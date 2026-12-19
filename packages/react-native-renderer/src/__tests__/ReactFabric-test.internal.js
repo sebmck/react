@@ -907,6 +907,49 @@ describe('ReactFabric', () => {
     ).toHaveBeenCalledWith(null, 'topTouchEnd', touchEvent);
   });
 
+  it('does not hold a Transition from another native event until an async action finishes', async () => {
+    const View = createReactNativeComponentClass('RCTView', () => ({
+      validAttributes: {title: true},
+      uiViewClassName: 'RCTView',
+    }));
+
+    let resolveSave;
+    let renderedTab;
+    const handlers = {
+      topSave() {
+        React.startTransition(async () => {
+          await new Promise(resolve => (resolveSave = resolve));
+        });
+      },
+    };
+    function App() {
+      const [tab, setTab] = React.useState('Home');
+      handlers.topNavigate = () => {
+        React.startTransition(() => setTab('About'));
+      };
+      React.useLayoutEffect(() => {
+        renderedTab = tab;
+      });
+      return <View title={tab} />;
+    }
+
+    // React Native calls the event handlers from here.
+    jest
+      .spyOn(ReactNativePrivateInterface, 'dispatchNativeEvent')
+      .mockImplementation((target, type) => handlers[type]());
+
+    await act(() => {
+      ReactFabric.render(<App />, 11, null, true);
+    });
+    const [, , , , instanceHandle] = fabricUIManager.createNode.mock.calls[0];
+    const [dispatchEvent] = fabricUIManager.registerEventHandler.mock.calls[0];
+
+    await act(() => dispatchEvent(instanceHandle, 'topSave', {}));
+    await act(() => dispatchEvent(instanceHandle, 'topNavigate', {}));
+    expect(renderedTab).toBe('About');
+    await act(() => resolveSave());
+  });
+
   it('findHostInstance_DEPRECATED should warn if used to find a host component inside StrictMode', async () => {
     const View = createReactNativeComponentClass('RCTView', () => ({
       validAttributes: {foo: true},

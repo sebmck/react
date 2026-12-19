@@ -208,6 +208,101 @@ describe('ReactDOMAsyncActions', () => {
     expect(text('slow')).toBe('new');
   });
 
+  // Regression test for #33545
+  it('reverts optimistic state when its own Action finishes, not an unrelated one', async () => {
+    function App() {
+      const [optimisticCount, setOptimisticCount] = useOptimistic(0);
+      return (
+        <>
+          <form
+            action={async () => {
+              setOptimisticCount(optimisticCount + 1);
+              // This fails, so the count is not updated.
+              await work('increment');
+            }}>
+            <button id="increment">{optimisticCount}</button>
+          </form>
+          <form action={async () => work('unrelated')}>
+            <button id="unrelated" />
+          </form>
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('unrelated');
+    await click('increment');
+    expect(text('increment')).toBe('1');
+    await finish('increment');
+    expect(text('increment')).toBe('0');
+    await finish('unrelated');
+    expect(text('increment')).toBe('0');
+  });
+
+  it('replaces the optimistic items of each Action when that Action finishes', async () => {
+    function AddForm({id, setCart, addOptimisticItem}) {
+      return (
+        <form
+          action={async () => {
+            addOptimisticItem(id + '?');
+            await work(id);
+            // Not a Transition, so this is shown right away.
+            setCart(c => [...c, id]);
+          }}>
+          <button id={id} />
+        </form>
+      );
+    }
+    function App() {
+      const [cart, setCart] = useState([]);
+      const [optimisticCart, addOptimisticItem] = useOptimistic(
+        cart,
+        (state, item) => [...state, item],
+      );
+      const props = {setCart, addOptimisticItem};
+      return (
+        <>
+          <AddForm id="a" {...props} />
+          <AddForm id="b" {...props} />
+          <AddForm id="c" {...props} />
+          <b id="cart">{optimisticCart.join(' ')}</b>
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('a');
+    await click('b');
+    await click('c');
+    expect(text('cart')).toBe('a? b? c?');
+    await finish('b');
+    expect(text('cart')).toBe('b a? c?');
+    await finish('a');
+    expect(text('cart')).toBe('b a c?');
+    await finish('c');
+    expect(text('cart')).toBe('b a c');
+  });
+
+  it('stays pending until every overlapping Action of the same useTransition finishes', async () => {
+    const names = ['first', 'second'];
+    function App() {
+      const [isPending, start] = useTransition();
+      return (
+        <button id="start" onClick={() => start(() => work(names.shift()))}>
+          {isPending ? 'pending' : 'idle'}
+        </button>
+      );
+    }
+    await render(<App />);
+
+    await click('start');
+    await click('start');
+    await finish('second');
+    expect(text('start')).toBe('pending');
+    await finish('first');
+    expect(text('start')).toBe('idle');
+  });
+
   it('runs form actions independently', async () => {
     function Form({id}) {
       const [saves, save, isPending] = useActionState(async count => {
