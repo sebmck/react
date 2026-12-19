@@ -104,6 +104,7 @@ function createScope(lane: Lane): AsyncActionScope {
       listeners.push(resolve);
     },
   };
+  holdLanes(lane);
   const scope: AsyncActionScope = {
     lane,
     thenable,
@@ -113,7 +114,6 @@ function createScope(lane: Lane): AsyncActionScope {
   };
   pendingScopes.push(scope);
   pendingScopeLanes |= lane;
-  holdLanes(lane);
   return scope;
 }
 
@@ -195,9 +195,9 @@ export function joinPendingActions(): Lane {
       // so only the oldest ones can be in a group already.
       group.pendingCount += otherGroup.pendingCount;
       scope.group = group;
-      combineLanes(pendingScopeLanes);
     }
   }
+  combineLanes(pendingScopeLanes);
   return pendingScopes[0].lane;
 }
 
@@ -208,8 +208,9 @@ export function peekPendingActionThenable(lane: Lane): Thenable<void> | null {
   return scope === null ? null : scope.thenable;
 }
 
-export function getPendingActionScopes(): Array<AsyncActionScope> {
-  return pendingScopes;
+// The lanes of all the actions that haven't finished.
+export function getPendingActionLanes(): Lanes {
+  return pendingScopeLanes;
 }
 
 export function chainThenableValue<T>(

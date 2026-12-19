@@ -96,8 +96,7 @@ import {
   mergeLanes,
   removeLanes,
   isTransitionLane,
-  intersectLanes,
-  markRootEntangled,
+  combineLanesOfQueue,
 } from './ReactFiberLane';
 import {
   enterDisallowedContextReadInDEV,
@@ -138,7 +137,6 @@ export type Update<State> = {
 
 export type SharedQueue<State> = {
   pending: Update<State> | null,
-  lanes: Lanes,
   hiddenCallbacks: Array<() => mixed> | null,
 };
 
@@ -178,7 +176,6 @@ export function initializeUpdateQueue<State>(fiber: Fiber): void {
     lastBaseUpdate: null,
     shared: {
       pending: null,
-      lanes: NoLanes,
       hiddenCallbacks: null,
     },
     callbacks: null,
@@ -280,22 +277,7 @@ export function entangleTransitions(root: FiberRoot, fiber: Fiber, lane: Lane) {
 
   const sharedQueue: SharedQueue<mixed> = (updateQueue as any).shared;
   if (isTransitionLane(lane)) {
-    let queueLanes = sharedQueue.lanes;
-
-    // If any entangled lanes are no longer pending on the root, then they must
-    // have finished. We can remove them from the shared queue, which represents
-    // a superset of the actually pending lanes. In some cases we may entangle
-    // more than we need to, but that's OK. In fact it's worse if we *don't*
-    // entangle when we should.
-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
-
-    // Entangle the new transition lane with the other transition lanes.
-    const newQueueLanes = mergeLanes(queueLanes, lane);
-    sharedQueue.lanes = newQueueLanes;
-    // Even if queue.lanes already include lane, we don't know for certain if
-    // the lane finished since the last time we entangled it. So we need to
-    // entangle it again, just to be sure.
-    markRootEntangled(root, newQueueLanes);
+    combineLanesOfQueue(root, sharedQueue, lane);
   }
 }
 
@@ -671,13 +653,6 @@ export function processUpdateQueue<State>(
     queue.baseState = newBaseState as any as State;
     queue.firstBaseUpdate = newFirstBaseUpdate;
     queue.lastBaseUpdate = newLastBaseUpdate;
-
-    // $FlowFixMe[invalid-compare]
-    if (firstBaseUpdate === null) {
-      // `queue.lanes` is used for entangling transitions. We can set it back to
-      // zero once the queue is empty.
-      queue.shared.lanes = NoLanes;
-    }
 
     // Set the remaining expiration time to be whatever is remaining in the queue.
     // This should be fine because the only two other things that contribute to

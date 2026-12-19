@@ -44,10 +44,21 @@ describe('ReactDOMAsyncActions', () => {
     pendingWork = new Map();
     container = document.createElement('div');
     document.body.appendChild(container);
+
+    // The parts of the View Transition API that React needs, since JSDOM doesn't
+    // implement it.
+    global.CSS = {escape: name => name};
+    document.fonts = {status: 'loaded'};
+    document.documentElement.getAnimations = () => [];
+    document.documentElement.animate = () => ({cancel() {}});
   });
 
   afterEach(() => {
     document.body.removeChild(container);
+    delete global.CSS;
+    delete document.fonts;
+    delete document.documentElement.getAnimations;
+    delete document.documentElement.animate;
   });
 
   // Returns a promise that resolves when the test calls `finish` with the
@@ -828,6 +839,208 @@ describe('ReactDOMAsyncActions', () => {
     expect(commits).toEqual([11]);
   });
 
+  // Renders an Activity that contains the given element. Its button toggles it.
+  function Toggle({children}) {
+    const [mode, setMode] = useState('visible');
+    return (
+      <>
+        <button
+          id="toggle"
+          onClick={() =>
+            flushSync(() =>
+              setMode(m => (m === 'visible' ? 'hidden' : 'visible')),
+            )
+          }
+        />
+        <React.Activity mode={mode}>{children}</React.Activity>
+      </>
+    );
+  }
+
+  function CounterWithLateUpdate() {
+    const [count, setCount] = useState(0);
+    const [isPending, start] = useTransition();
+    return (
+      <button
+        id="counter"
+        onClick={() =>
+          start(async () => {
+            setCount(c => c + 1);
+            await work('counter');
+            startTransition(() => setCount(c => c + 10));
+            await work('counter cleanup');
+          })
+        }>
+        {count + (isPending ? ' pending' : '')}
+      </button>
+    );
+  }
+
+  it('does not reveal part of an Action that has finished but is not shown yet', async () => {
+    await render(
+      <>
+        <Toggle>
+          <CounterWithLateUpdate />
+        </Toggle>
+        <SaveButton id="save" />
+      </>,
+    );
+    await click('counter');
+    await click('toggle');
+    await click('save');
+    // This update could belong to the save, so they are shown together.
+    await finish('counter');
+    // The second save has to wait for the first one, so now they all do.
+    await click('save');
+    await finish('save');
+    await finish('counter cleanup');
+    await click('toggle');
+    expect(text('counter')).toBe('0 pending');
+    await finish('save');
+    expect(text('counter')).toBe('11');
+    expect(text('save')).toBe('saved 2');
+  });
+
+  it('keeps updates to the same state in order when they are hidden and revealed', async () => {
+    function Log() {
+      const [log, setLog] = useState('');
+      const append = id =>
+        startTransition(async () => {
+          setLog(l => l + id);
+          await work(id);
+        });
+      return (
+        <>
+          <button id="a" onClick={() => append('A')} />
+          <button id="b" onClick={() => append('B')} />
+          <b id="log">{log}</b>
+        </>
+      );
+    }
+    await render(
+      <Toggle>
+        <Log />
+      </Toggle>,
+    );
+    await click('a');
+    await click('b');
+    await click('toggle');
+    await click('toggle');
+    await finish('B');
+    expect(text('log')).toBe('');
+    // The same, but one of them finishes while the tree is hidden.
+    await click('b');
+    await click('toggle');
+    await finish('B');
+    await click('toggle');
+    expect(text('log')).toBe('');
+    await finish('A');
+    expect(text('log')).toBe('ABB');
+  });
+
+  it('is not held by an Action that uses the lane of an earlier update', async () => {
+    function Counter({id}) {
+      const [count, setCount] = useState(0);
+      return (
+        <button
+          id={id}
+          onClick={() => startTransition(() => setCount(c => c + 1))}>
+          {count}
+        </button>
+      );
+    }
+    class ClassCounter extends React.Component {
+      state = {count: 0};
+      render() {
+        return (
+          <button
+            id="class counter"
+            onClick={() =>
+              startTransition(() =>
+                this.setState(prev => ({count: prev.count + 1})),
+              )
+            }>
+            {this.state.count}
+          </button>
+        );
+      }
+    }
+    await render(
+      <>
+        <Counter id="counter" />
+        <ClassCounter />
+        <Counter id="other" />
+        <SaveButton id="save" />
+      </>,
+    );
+    // Try every number of Transitions, so that the save gets each of the lanes.
+    let expected = 0;
+    for (let i = 0; i < 11; i++) {
+      await click('counter');
+      await click('class counter');
+      expected++;
+      for (let j = 0; j < i; j++) {
+        await click('other');
+      }
+      await click('save');
+      await click('counter');
+      await click('class counter');
+      expected++;
+      expect(text('counter')).toBe(String(expected));
+      expect(text('class counter')).toBe(String(expected));
+      await finish('save');
+    }
+  });
+
+  // @gate enableGestureTransition
+  it('is not held because of an earlier gesture', async () => {
+    let startGesture;
+    function Gesture() {
+      const [value, setValue] = useOptimistic('initial');
+      startGesture = () =>
+        React.unstable_startGestureTransition({currentTime: 0}, () =>
+          setValue('gesture'),
+        );
+      return value;
+    }
+    function Counter() {
+      const [count, setCount] = useState(0);
+      return (
+        <button
+          id="counter"
+          onClick={() => startTransition(() => setCount(c => c + 1))}>
+          {count}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <Gesture />
+        <Counter />
+        <SaveButton id="save" />
+      </>,
+    );
+    let expected = 0;
+    for (let i = 0; i < 11; i++) {
+      let cancelGesture;
+      await act(() => {
+        cancelGesture = startGesture();
+      });
+      await act(() => cancelGesture());
+      for (let j = 0; j < i; j++) {
+        await click('counter');
+        expected++;
+      }
+      await click('save');
+      for (let j = 0; j < 12; j++) {
+        await click('counter');
+        expected++;
+        expect(text('counter')).toBe(String(expected));
+      }
+      await finish('save');
+    }
+  });
+
   it('shows Actions at once if an update in another root could belong to either of them', async () => {
     const commits = [];
     let setOther;
@@ -924,6 +1137,46 @@ describe('ReactDOMAsyncActions', () => {
     });
 
     // @gate enableDefaultTransitionIndicator
+    it('can start a Transition that is shown before the one it is for', async () => {
+      const data = work('data');
+      let setIsLoading;
+      let setIndicator;
+      function Page() {
+        const [isLoading, _setIsLoading] = useState(false);
+        setIsLoading = _setIsLoading;
+        return <b id="page">{isLoading ? React.use(data) || 'new' : 'old'}</b>;
+      }
+      function Indicator() {
+        const [isOn, setIsOn] = useState(false);
+        setIndicator = setIsOn;
+        return <b id="indicator">{isOn ? 'on' : 'off'}</b>;
+      }
+      const root = ReactDOMClient.createRoot(container, {
+        onDefaultTransitionIndicator() {
+          if (setIndicator === undefined) {
+            return;
+          }
+          startTransition(() => setIndicator(true));
+          return () => setIndicator(false);
+        },
+      });
+      await act(() =>
+        root.render(
+          <>
+            <Page />
+            <Indicator />
+          </>,
+        ),
+      );
+      await act(() => startTransition(() => setIsLoading(true)));
+      expect(text('page')).toBe('old');
+      expect(text('indicator')).toBe('on');
+      await finish('data');
+      expect(text('page')).toBe('new');
+      expect(text('indicator')).toBe('off');
+    });
+
+    // @gate enableDefaultTransitionIndicator
     it('stops when the Action that needs it finishes', async () => {
       await renderWithIndicator(
         <>
@@ -1002,12 +1255,6 @@ describe('ReactDOMAsyncActions', () => {
 
     beforeEach(() => {
       viewTransitionTypes = [];
-      // The parts of the View Transition API that React needs, since JSDOM doesn't
-      // implement it.
-      global.CSS = {escape: name => name};
-      document.fonts = {status: 'loaded'};
-      document.documentElement.getAnimations = () => [];
-      document.documentElement.animate = () => ({cancel() {}});
       document.startViewTransition = ({update, types}) => {
         viewTransitionTypes.push(types);
         const ready = Promise.resolve().then(update);
@@ -1016,10 +1263,6 @@ describe('ReactDOMAsyncActions', () => {
     });
 
     afterEach(() => {
-      delete global.CSS;
-      delete document.fonts;
-      delete document.documentElement.getAnimations;
-      delete document.documentElement.animate;
       delete document.startViewTransition;
     });
 

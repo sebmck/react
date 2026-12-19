@@ -60,9 +60,8 @@ import {
   includesOnlyNonUrgentLanes,
   mergeLanes,
   removeLanes,
-  intersectLanes,
   isTransitionLane,
-  markRootEntangled,
+  combineLanesOfQueue,
   includesSomeLane,
   isGestureRender,
   GestureLane,
@@ -169,7 +168,6 @@ export type Update<S, A> = {
 
 export type UpdateQueue<S, A> = {
   pending: Update<S, A> | null,
-  lanes: Lanes,
   dispatch: (A => mixed) | null,
   lastRenderedReducer: ((S, A) => S) | null,
   lastRenderedState: S | null,
@@ -1316,7 +1314,6 @@ function mountReducer<S, I, A>(
   hook.memoizedState = hook.baseState = initialState;
   const queue: UpdateQueue<S, A> = {
     pending: null,
-    lanes: NoLanes,
     dispatch: null,
     lastRenderedReducer: reducer,
     lastRenderedState: initialState as any,
@@ -1648,14 +1645,6 @@ function updateReducerImpl<S, A>(
     hook.baseQueue = newBaseQueueLast;
 
     queue.lastRenderedState = newState;
-  }
-
-  if (baseQueue === null) {
-    // `queue.lanes` is used for entangling transitions. We can set it back to
-    // zero once the queue is empty. Keep the lanes of updates that were
-    // dispatched during this render. Those may be for this queue, and they
-    // are not in it yet: they are added later.
-    queue.lanes = intersectLanes(queue.lanes, getLanesUpdatedDuringRender());
   }
 
   const dispatch: Dispatch<A> = queue.dispatch as any;
@@ -2041,7 +2030,6 @@ function mountStateImpl<S>(initialState: (() => S) | S): Hook {
   hook.memoizedState = hook.baseState = initialState;
   const queue: UpdateQueue<S, BasicStateAction<S>> = {
     pending: null,
-    lanes: NoLanes,
     dispatch: null,
     lastRenderedReducer: basicStateReducer,
     lastRenderedState: initialState as any,
@@ -2084,7 +2072,6 @@ function mountOptimistic<S, A>(
   hook.memoizedState = hook.baseState = passthrough;
   const queue: UpdateQueue<S, A> = {
     pending: null,
-    lanes: NoLanes,
     dispatch: null,
     // Optimistic state does not use the eager update optimization.
     lastRenderedReducer: null,
@@ -2441,8 +2428,11 @@ function onActionSuccess<S, P>(
 
       // Run the next action.
       if (next.transitionLane !== NoLane) {
-        runQueuedAction(next.transitionLane, () =>
-          runActionStateAction(actionQueue, next),
+        runQueuedAction(
+          next.transitionLane,
+          runActionStateAction,
+          actionQueue,
+          next,
         );
       } else {
         runActionStateAction(actionQueue, next);
@@ -2518,7 +2508,6 @@ function mountActionState<S, P>(
   // const stateQueue: UpdateQueue<S | Awaited<S>, S | Awaited<S>> = {
   const stateQueue = {
     pending: null,
-    lanes: NoLanes,
     dispatch: null as any,
     lastRenderedReducer: actionStateReducer,
     lastRenderedState: initialState,
@@ -3481,7 +3470,6 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
     BasicStateAction<Thenable<TransitionStatus> | TransitionStatus>,
   > = {
     pending: null,
-    lanes: NoLanes,
     // We're going to cheat and intentionally not create a bound dispatch
     // method, because we can call it directly in startTransition.
     dispatch: null as any,
@@ -3504,7 +3492,6 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
   const initialResetState = {};
   const newResetStateQueue: UpdateQueue<Object, Object> = {
     pending: null,
-    lanes: NoLanes,
     // We're going to cheat and intentionally not create a bound dispatch
     // method, because we can call it directly in startTransition.
     dispatch: null as any,
@@ -3980,22 +3967,7 @@ function entangleTransitionUpdate<S, A>(
   lane: Lane,
 ): void {
   if (isTransitionLane(lane)) {
-    let queueLanes = queue.lanes;
-
-    // If any entangled lanes are no longer pending on the root, then they
-    // must have finished. We can remove them from the shared queue, which
-    // represents a superset of the actually pending lanes. In some cases we
-    // may entangle more than we need to, but that's OK. In fact it's worse if
-    // we *don't* entangle when we should.
-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
-
-    // Entangle the new transition lane with the other transition lanes.
-    const newQueueLanes = mergeLanes(queueLanes, lane);
-    queue.lanes = newQueueLanes;
-    // Even if queue.lanes already include lane, we don't know for certain if
-    // the lane finished since the last time we entangled it. So we need to
-    // entangle it again, just to be sure.
-    markRootEntangled(root, newQueueLanes);
+    combineLanesOfQueue(root, queue, lane);
   }
 }
 

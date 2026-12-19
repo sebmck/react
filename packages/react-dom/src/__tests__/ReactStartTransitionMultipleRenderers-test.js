@@ -157,11 +157,24 @@ describe('ReactStartTransitionMultipleRenderers', () => {
     expect(OtherReactDOMClient).not.toBe(ReactDOMClient);
 
     let finishSave;
+    let finishQueued;
     let setOtherTab;
     function App() {
       const [tab, setTab] = React.useState('Home');
+      const [, queueAction] = React.useActionState(async count => {
+        startTransition(() => {
+          setTab('Queued ' + count);
+          setOtherTab('Queued ' + count);
+        });
+        await new Promise(resolve => (finishQueued = resolve));
+        return count + 1;
+      }, 1);
       return (
         <>
+          <button
+            id="queue"
+            onClick={() => startTransition(() => queueAction())}
+          />
           <button
             id="save"
             onClick={() =>
@@ -199,6 +212,14 @@ describe('ReactStartTransitionMultipleRenderers', () => {
     await act(() => document.getElementById('about').click());
     expect(container.textContent).toBe('About');
     expect(otherContainer.textContent).toBe('About');
+
+    // The second action runs after the first one, outside of an event handler.
+    await act(() => container.querySelector('#queue').click());
+    await act(() => container.querySelector('#queue').click());
+    await act(() => finishQueued());
+    await act(() => finishQueued());
+    expect(container.textContent).toBe('Queued 2');
+    expect(otherContainer.textContent).toBe('Queued 2');
     await act(() => finishSave());
   });
 });

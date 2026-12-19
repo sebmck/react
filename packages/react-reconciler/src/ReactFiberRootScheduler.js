@@ -31,6 +31,7 @@ import {
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
+  combineLanes,
   getNextLanesToFlushSync,
   checkIfRootIsPrerendering,
   isGestureRender,
@@ -326,6 +327,7 @@ function processRootScheduleInMicrotask() {
     flushSyncWorkAcrossRoots_impl(syncTransitionLanes);
   }
 
+  currentEventReservedLane = NoLane;
   if (currentEventUpdatedTransitionLanes !== NoLanes) {
     // Reset Event Transition Lane so that we allocate a new one next time.
     currentEventTransitionLane = NoLane;
@@ -333,7 +335,6 @@ function processRootScheduleInMicrotask() {
     startDefaultTransitionIndicatorIfNeeded();
   }
 
-  currentEventReservedLane = NoLane;
   endLaneStorageEvent();
 }
 
@@ -703,13 +704,18 @@ export function runEventHandlers<A, B, R>(
   }
 }
 
-// Calls a queued action. Its transitions get the lane of the event that it was
-// dispatched in.
-export function runQueuedAction(lane: Lane, fn: () => void): void {
+// Calls a queued action. It's as if we call it in the event that it was
+// dispatched in: its transitions get the lane of that event.
+export function runQueuedAction<A, B>(
+  lane: Lane,
+  fn: (a: A, b: B) => void,
+  a: A,
+  b: B,
+): void {
   const prevQueuedActionLane = currentQueuedActionLane;
   currentQueuedActionLane = lane;
   try {
-    fn();
+    runEventHandlers(fn, a, b);
   } finally {
     currentQueuedActionLane = prevQueuedActionLane;
   }
@@ -736,6 +742,21 @@ export function peekExistingTransitionLane(): Lane {
 export function peekTransitionLane(): Lane {
   const lane = peekExistingTransitionLane();
   return lane !== NoLane ? lane : reserveCurrentEventLane();
+}
+
+// Shows the transitions that start in the current event together with the
+// updates in the given lane.
+export function joinCurrentEvent(lane: Lane): void {
+  const existingLane = peekExistingTransitionLane();
+  if (existingLane !== NoLane) {
+    combineLanes(existingLane | lane);
+  } else if (currentEventReservedLane !== NoLane) {
+    combineLanes(currentEventReservedLane | lane);
+  } else {
+    // Nothing started yet. If something does, it can use the same lane.
+    currentEventReservedLane = lane;
+    ensureScheduleIsScheduled();
+  }
 }
 
 function reserveCurrentEventLane(): Lane {
