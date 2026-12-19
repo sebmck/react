@@ -452,21 +452,27 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
   // For those exceptions where entanglement is semantically important,
   // we should ensure that there is no partial work at the
   // time we apply the entanglement.
-  const allEntangledLanes = root.entangledLanes;
-  if (allEntangledLanes !== NoLanes) {
-    const entanglements = root.entanglements;
-    let lanes = entangledLanes & allEntangledLanes;
+  let prevLanes;
+  do {
+    prevLanes = entangledLanes;
+    let lanes = entangledLanes & root.entangledLanes;
     while (lanes > 0) {
       const index = pickArbitraryLaneIndex(lanes);
       const lane = 1 << index;
 
-      entangledLanes |= entanglements[index];
+      entangledLanes |= root.entanglements[index];
 
       lanes &= ~lane;
     }
-  }
+    // Async actions can entangle lanes on every root. If that added any lanes,
+    // those may be entangled with others on this root.
+    entangledLanes = getLanesInSameGroups(entangledLanes);
+  } while (
+    entangledLanes !== prevLanes &&
+    (entangledLanes & combinedLanes) !== NoLanes
+  );
 
-  return getLanesInSameGroups(entangledLanes);
+  return entangledLanes;
 }
 
 function computeExpirationTime(lane: Lane, currentTime: number) {
@@ -831,23 +837,23 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
 
 // A bit names one lane until nothing uses it anymore. Wrapping around to a bit
 // that's still in use joins the existing lane, even on another root.
-export type LaneInstance = {
-  +lane: Lane,
+type LaneInstance = {
+  holds: number,
   storage: LaneStorage | null,
   // The queues that have received an update in this lane.
-  queues: WeakSet<interface {}>,
+  queues: WeakSet<interface {}> | Set<interface {}> | null,
   group: LaneGroup,
 };
 
-// The lanes in a group always render in the same batch, on every root. They are
-// in use for as long as any one of them is. A lane starts in its own group.
+// The lanes in a group always render in the same batch, on every root. A lane
+// starts in its own group.
 type LaneGroup = {
   lanes: Lanes,
-  // The number of holds on all of the lanes.
-  holds: number,
   // The Transition types that apply to the updates in the lanes.
   transitionTypes: null | TransitionTypes,
 };
+
+const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
 
 const laneInstances: LaneMap<LaneInstance | null> = createLaneMap(null);
 let lanesWithStorage = NoLanes;
@@ -857,119 +863,55 @@ let combinedLanes = NoLanes;
 function holdLane(index: number): void {
   const instance = laneInstances[index];
   if (instance !== null) {
-    instance.group.holds++;
+    instance.holds++;
     return;
   }
   laneInstances[index] = {
-    lane: 1 << index,
+    holds: 1,
     storage: null,
-    queues: new WeakSet(),
-    group: {lanes: 1 << index, holds: 1, transitionTypes: null},
+    queues: null,
+    group: {lanes: 1 << index, transitionTypes: null},
   };
 }
 
 function releaseLane(index: number): void {
   const instance = laneInstances[index];
-  if (instance === null) {
-    return;
-  }
-  const group = instance.group;
-  if (--group.holds === 0) {
-    lanesWithStorage &= ~group.lanes;
-    combinedLanes &= ~group.lanes;
-    let lanes = group.lanes;
-    while (lanes !== NoLanes) {
-      const laneIndex = pickArbitraryLaneIndex(lanes);
-      lanes &= ~(1 << laneIndex);
-      laneInstances[laneIndex] = null;
-    }
+  if (instance !== null && --instance.holds === 0) {
+    laneInstances[index] = null;
+    const lane = 1 << index;
+    lanesWithStorage &= ~lane;
+    combinedLanes &= ~lane;
+    // The next update to use this lane has nothing to do with the other lanes.
+    instance.group.lanes &= ~lane;
   }
 }
 
-// From now on, these lanes render in the same batch. At least one of them must
-// be in use. The others join even if nothing uses them yet.
+// From now on, these lanes render in the same batch. Unlike markRootEntangled,
+// this applies to every root, and to updates in hidden trees. The caller holds
+// the lanes.
 export function combineLanes(lanesToCombine: Lanes): void {
-  let lanes = lanesToCombine;
-  let group: LaneGroup | null = null;
-  let unusedLanes = NoLanes;
+  const group: LaneGroup = {lanes: NoLanes, transitionTypes: null};
+  let lanes = getLanesInSameGroups(lanesToCombine);
+  combinedLanes |= lanes;
   while (lanes !== NoLanes) {
     const index = pickArbitraryLaneIndex(lanes);
     const lane = 1 << index;
     lanes &= ~lane;
-    const instance = laneInstances[index];
-    if (instance === null) {
-      unusedLanes |= lane;
-    } else if (group === null) {
-      group = instance.group;
-    } else if (instance.group !== group) {
-      mergeLaneGroups(group, instance.group);
-    }
-  }
-  if (group !== null) {
-    while (unusedLanes !== NoLanes) {
-      const index = pickArbitraryLaneIndex(unusedLanes);
-      const lane = 1 << index;
-      unusedLanes &= ~lane;
-      laneInstances[index] = {
-        lane,
-        storage: null,
-        queues: new WeakSet(),
-        group,
-      };
-      group.lanes |= lane;
-    }
-    combinedLanes |= group.lanes;
-  }
-}
-
-function mergeLaneGroups(group: LaneGroup, otherGroup: LaneGroup): void {
-  let lanes = otherGroup.lanes;
-  while (lanes !== NoLanes) {
-    const index = pickArbitraryLaneIndex(lanes);
-    lanes &= ~(1 << index);
     const instance: LaneInstance = laneInstances[index] as any;
+    const prevTypes = instance.group.transitionTypes;
+    if (prevTypes !== null) {
+      group.transitionTypes = mergeTransitionTypes(
+        group.transitionTypes,
+        prevTypes,
+      );
+    }
+    group.lanes |= lane;
     instance.group = group;
   }
-  group.lanes |= otherGroup.lanes;
-  group.holds += otherGroup.holds;
-  if (otherGroup.transitionTypes !== null) {
-    group.transitionTypes = mergeTransitionTypes(
-      group.transitionTypes,
-      otherGroup.transitionTypes,
-    );
-  }
 }
 
-// Updates in the same queue have to be applied in order, so a transition can't
-// be shown before the ones that updated the queue before it. The caller has
-// already scheduled the update on the root.
-export function combineLanesOfQueue(
-  root: FiberRoot,
-  queue: interface {},
-  lane: Lane,
-): void {
-  let lanesOfQueue: Lanes = lane;
-  let lanes = root.pendingLanes & TransitionLanes & ~lane;
-  while (lanes !== NoLanes) {
-    const index = pickArbitraryLaneIndex(lanes);
-    const pendingLane = 1 << index;
-    lanes &= ~pendingLane;
-    const instance = laneInstances[index];
-    if (instance !== null && instance.queues.has(queue)) {
-      lanesOfQueue |= pendingLane;
-    }
-  }
-  const instance = laneInstances[laneToIndex(lane)];
-  if (instance !== null) {
-    instance.queues.add(queue);
-  }
-  if (lanesOfQueue !== lane) {
-    combineLanes(lanesOfQueue);
-  }
-}
-
-// Returns the given lanes and all lanes that render in the same batch.
-export function getLanesInSameGroups(lanes: Lanes): Lanes {
+// Returns the given lanes and all lanes that are in a group with them.
+function getLanesInSameGroups(lanes: Lanes): Lanes {
   let allLanes = lanes;
   let lanesInGroups = lanes & combinedLanes;
   while (lanesInGroups !== NoLanes) {
@@ -981,8 +923,37 @@ export function getLanesInSameGroups(lanes: Lanes): Lanes {
   return allLanes;
 }
 
-export function getLaneInstance(lane: Lane): LaneInstance | null {
-  return laneInstances[laneToIndex(lane)];
+// Records that the queue received an update in this lane. Returns the lane and
+// the ones among the given lanes that also have an update in the queue. We can't
+// store the lanes on the queue because we wouldn't know when they are reused.
+export function addLaneToQueue(
+  queue: interface {},
+  lane: Lane,
+  otherLanes: Lanes,
+): Lanes {
+  let lanesOfQueue: Lanes = lane;
+  let lanes = otherLanes & TransitionLanes & ~lane;
+  while (lanes !== NoLanes) {
+    const index = pickArbitraryLaneIndex(lanes);
+    const otherLane = 1 << index;
+    lanes &= ~otherLane;
+    const otherInstance = laneInstances[index];
+    if (
+      otherInstance !== null &&
+      otherInstance.queues !== null &&
+      otherInstance.queues.has(queue)
+    ) {
+      lanesOfQueue |= otherLane;
+    }
+  }
+  const instance = laneInstances[laneToIndex(lane)];
+  if (instance !== null) {
+    if (instance.queues === null) {
+      instance.queues = new PossiblyWeakSet();
+    }
+    instance.queues.add(queue);
+  }
+  return lanesOfQueue;
 }
 
 export function addTransitionTypesToLane(
@@ -1205,6 +1176,15 @@ export function markRootFinished(
   const expirationTimes = root.expirationTimes;
   const hiddenUpdates = root.hiddenUpdates;
 
+  // A lane that has finished may be given to an unrelated transition later, so
+  // remove it from the entanglements of the other lanes.
+  let entangledLanes = root.entangledLanes;
+  while (entangledLanes !== NoLanes) {
+    const index = pickArbitraryLaneIndex(entangledLanes);
+    entangledLanes &= ~(1 << index);
+    entanglements[index] &= ~noLongerPendingLanes;
+  }
+
   // Clear the lanes that no longer have pending work, and the hidden updates
   // of the lanes that we just rendered.
   let lanes = noLongerPendingLanes | finishedEntangledLanes;
@@ -1312,6 +1292,55 @@ function markSpawnedDeferredLane(
     // updates that the parent task did. We can exclude any lane that is not
     // used for updates (e.g. Offscreen).
     (entangledLanes & UpdateLanes);
+}
+
+export function markRootEntangled(root: FiberRoot, entangledLanes: Lanes) {
+  // In addition to entangling each of the given lanes with each other, we also
+  // have to consider _transitive_ entanglements. For each lane that is already
+  // entangled with *any* of the given lanes, that lane is now transitively
+  // entangled with *all* the given lanes.
+  //
+  // Translated: If C is entangled with A, then entangling A with B also
+  // entangles C with B.
+  //
+  // If this is hard to grasp, it might help to intentionally break this
+  // function and look at the tests that fail in ReactTransition-test.js. Try
+  // commenting out one of the conditions below.
+
+  const entanglements = root.entanglements;
+
+  // The given lanes may already be entangled with other lanes. Those are now
+  // entangled with all the given lanes, too. Add them first. This is so that
+  // each lane lists everything it is entangled with, however far: reading the
+  // entanglements of a lane does not follow them any further.
+  let lanes = entangledLanes;
+  while (lanes) {
+    const index = pickArbitraryLaneIndex(lanes);
+    const lane = 1 << index;
+    if ((root.entangledLanes & lane) !== NoLanes) {
+      entangledLanes |= entanglements[index];
+    } else {
+      // These are left over from an earlier use of the lane.
+      entanglements[index] = NoLanes;
+    }
+    lanes &= ~lane;
+  }
+
+  const rootEntangledLanes = (root.entangledLanes |= entangledLanes);
+  lanes = rootEntangledLanes;
+  while (lanes) {
+    const index = pickArbitraryLaneIndex(lanes);
+    const lane = 1 << index;
+    if (
+      // Is this one of the newly entangled lanes?
+      (lane & entangledLanes) |
+      // Is this lane transitively entangled with the newly entangled lanes?
+      (entanglements[index] & entangledLanes)
+    ) {
+      entanglements[index] |= entangledLanes;
+    }
+    lanes &= ~lane;
+  }
 }
 
 export function upgradePendingLanesToSync(

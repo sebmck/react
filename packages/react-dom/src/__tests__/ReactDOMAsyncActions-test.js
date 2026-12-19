@@ -913,6 +913,10 @@ describe('ReactDOMAsyncActions', () => {
         <>
           <button id="a" onClick={() => append('A')} />
           <button id="b" onClick={() => append('B')} />
+          <button
+            id="c"
+            onClick={() => startTransition(() => setLog(l => l + 'C'))}
+          />
           <b id="log">{log}</b>
         </>
       );
@@ -934,8 +938,14 @@ describe('ReactDOMAsyncActions', () => {
     await finish('B');
     await click('toggle');
     expect(text('log')).toBe('');
+    // The same, but the update happens while the tree is hidden. It's not even
+    // part of an Action.
+    await click('toggle');
+    await click('c');
+    await click('toggle');
+    expect(text('log')).toBe('');
     await finish('A');
-    expect(text('log')).toBe('ABB');
+    expect(text('log')).toBe('ABBC');
   });
 
   it('is not held by an Action that uses the lane of an earlier update', async () => {
@@ -1372,6 +1382,43 @@ describe('ReactDOMAsyncActions', () => {
         </>
       );
     }
+
+    // @gate enableViewTransition
+    it('only apply once when Transitions overlap', async () => {
+      const Scheduler = require('scheduler');
+      const waitFor = require('internal-test-utils').waitFor;
+      let go;
+      function Page() {
+        const [page, setPage] = useState('A');
+        go = (nextPage, type) =>
+          startTransition(() => {
+            React.addTransitionType(type);
+            setPage(nextPage);
+          });
+        Scheduler.log(page);
+        return (
+          <React.ViewTransition>
+            <b id="page">{page}</b>
+            <Rest page={page} />
+          </React.ViewTransition>
+        );
+      }
+      function Rest({page}) {
+        Scheduler.log('Rest of ' + page);
+        return null;
+      }
+      await render(<Page />);
+      Scheduler.unstable_clearLog();
+
+      await act(async () => {
+        go('B', 'next');
+        await waitFor(['B']);
+        go('A', 'prev');
+      });
+      Scheduler.unstable_clearLog();
+      expect(text('page')).toBe('A');
+      expect(viewTransitionTypes).toEqual([['next'], ['prev']]);
+    });
 
     // @gate enableViewTransition
     it('can be added after an await', async () => {

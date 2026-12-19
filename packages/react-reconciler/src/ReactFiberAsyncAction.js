@@ -12,6 +12,7 @@ import type {
   FulfilledThenable,
   RejectedThenable,
 } from 'shared/ReactTypes';
+import type {FiberRoot} from './ReactInternalTypes';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {Transition} from 'react/src/ReactStartTransition';
 
@@ -19,8 +20,12 @@ import {requestTransitionLane} from './ReactFiberRootScheduler';
 import {
   NoLane,
   NoLanes,
+  addLaneToQueue,
   combineLanes,
   holdLanes,
+  isTransitionLane,
+  markRootEntangled,
+  pickArbitraryLane,
   releaseLanes,
 } from './ReactFiberLane';
 import {
@@ -47,6 +52,10 @@ import reportGlobalError from 'shared/reportGlobalError';
 // like AsyncContext. So we entangle all the actions that are running at that
 // point into one group, which finishes when the last of them does. See
 // requestTransitionLane.
+//
+// Updates in the same queue have to be applied in order. So if a transition
+// updates a queue that is waiting for an action, it joins the group, too. See
+// entangleTransitionsOfQueue.
 export type AsyncActionScope = {
   +lane: Lane,
   // Resolves when the group that the scope is in has finished. It does not
@@ -95,7 +104,7 @@ function getPendingScope(lane: Lane): AsyncActionScope | null {
   return null;
 }
 
-function createScope(lane: Lane): AsyncActionScope {
+function createScope(lane: Lane, isAction: boolean): AsyncActionScope {
   const listeners: Array<() => mixed> = [];
   const thenable: Thenable<void> = {
     status: 'pending',
@@ -110,7 +119,7 @@ function createScope(lane: Lane): AsyncActionScope {
     thenable,
     listeners,
     group: {pendingCount: 0},
-    needsIndicator: enableDefaultTransitionIndicator,
+    needsIndicator: enableDefaultTransitionIndicator && isAction,
   };
   pendingScopes.push(scope);
   pendingScopeLanes |= lane;
@@ -123,7 +132,7 @@ export function entangleAsyncAction<S>(
   thenable: Thenable<S>,
 ): void {
   const lane = requestTransitionLane(transition);
-  const scope = getPendingScope(lane) || createScope(lane);
+  const scope = getPendingScope(lane) || createScope(lane, true);
   scope.group.pendingCount++;
   const onActionFinish = () => {
     // Read the group now. It may have changed since the action started.
@@ -186,19 +195,63 @@ export function joinPendingActions(): Lane {
   if (pendingScopes.length === 0) {
     return NoLane;
   }
-  const group = pendingScopes[0].group;
-  for (let i = 1; i < pendingScopes.length; i++) {
-    const scope = pendingScopes[i];
+  joinActions(pendingScopeLanes);
+  return pendingScopes[0].lane;
+}
+
+// None of these lanes can be shown before the others anymore. At least one of
+// them is part of an action that is running.
+function joinActions(lanesToJoin: Lanes): void {
+  let group: AsyncActionGroup | null = null;
+  let didJoin = false;
+  let lanes = lanesToJoin;
+  while (lanes !== NoLanes) {
+    const lane = pickArbitraryLane(lanes);
+    lanes &= ~lane;
+    const scope = getPendingScope(lane) || createScope(lane, false);
     const otherGroup = scope.group;
-    if (otherGroup !== group) {
-      // This is the only scope in its group: we always combine all the scopes,
-      // so only the oldest ones can be in a group already.
+    if (group === null) {
+      group = otherGroup;
+    } else if (otherGroup !== group) {
+      didJoin = true;
       group.pendingCount += otherGroup.pendingCount;
-      scope.group = group;
+      for (let i = 0; i < pendingScopes.length; i++) {
+        if (pendingScopes[i].group === otherGroup) {
+          pendingScopes[i].group = group;
+        }
+      }
     }
   }
-  combineLanes(pendingScopeLanes);
-  return pendingScopes[0].lane;
+  if (didJoin) {
+    combineLanes(lanesToJoin);
+  }
+}
+
+// Updates in the same queue have to be applied in order, so a transition can't
+// be shown before earlier ones that updated the same queue. The caller has
+// already scheduled the update on the root.
+export function entangleTransitionsOfQueue(
+  root: FiberRoot,
+  queue: interface {},
+  lane: Lane,
+): void {
+  if (!isTransitionLane(lane)) {
+    return;
+  }
+  // The lane of an action may not be pending on the root if the queue is in a
+  // hidden tree.
+  const lanesOfQueue = addLaneToQueue(
+    queue,
+    lane,
+    root.pendingLanes | pendingScopeLanes,
+  );
+  if (lanesOfQueue !== lane) {
+    if ((lanesOfQueue & pendingScopeLanes) !== NoLanes) {
+      joinActions(lanesOfQueue);
+    } else {
+      markRootEntangled(root, lanesOfQueue);
+    }
+  }
 }
 
 // If the lane is part of an action that hasn't finished, returns a thenable to
@@ -208,9 +261,8 @@ export function peekPendingActionThenable(lane: Lane): Thenable<void> | null {
   return scope === null ? null : scope.thenable;
 }
 
-// The lanes of all the actions that haven't finished.
-export function getPendingActionLanes(): Lanes {
-  return pendingScopeLanes;
+export function getPendingActionScopes(): Array<AsyncActionScope> {
+  return pendingScopes;
 }
 
 export function chainThenableValue<T>(

@@ -95,8 +95,6 @@ import {
   isSubsetOfLanes,
   mergeLanes,
   removeLanes,
-  isTransitionLane,
-  combineLanesOfQueue,
 } from './ReactFiberLane';
 import {
   enterDisallowedContextReadInDEV,
@@ -123,7 +121,10 @@ import {
 import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
 
 import assign from 'shared/assign';
-import {peekPendingActionThenable} from './ReactFiberAsyncAction';
+import {
+  entangleTransitionsOfQueue,
+  peekPendingActionThenable,
+} from './ReactFiberAsyncAction';
 
 export type Update<State> = {
   lane: Lane,
@@ -276,9 +277,7 @@ export function entangleTransitions(root: FiberRoot, fiber: Fiber, lane: Lane) {
   }
 
   const sharedQueue: SharedQueue<mixed> = (updateQueue as any).shared;
-  if (isTransitionLane(lane)) {
-    combineLanesOfQueue(root, sharedQueue, lane);
-  }
+  entangleTransitionsOfQueue(root, sharedQueue, lane);
 }
 
 export function enqueueCapturedUpdate<State>(

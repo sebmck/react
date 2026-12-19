@@ -22,7 +22,7 @@ import {
 } from './ReactFiberLane';
 import {
   ensureRootIsScheduled,
-  joinCurrentEvent,
+  entangleCurrentEvent,
 } from './ReactFiberRootScheduler';
 import {getCurrentGestureOffset, stopViewTransition} from './ReactFiberConfig';
 import {pingGestureRoot, restartGestureRoot} from './ReactFiberWorkLoop';
@@ -138,7 +138,7 @@ export function cancelScheduledGesture(
   // Entangle any Transitions started in this event with the revertLane of the gesture
   // so that we commit them all together.
   if (gesture.revertLane !== NoLane) {
-    joinCurrentEvent(gesture.revertLane);
+    entangleCurrentEvent(root, gesture.revertLane);
   }
 
   gesture.count--;

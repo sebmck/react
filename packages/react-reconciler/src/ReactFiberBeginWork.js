@@ -23,7 +23,8 @@ import type {
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {TypeOfMode} from './ReactTypeOfMode';
-import type {Lanes, Lane, LaneInstance} from './ReactFiberLane';
+import type {Lanes, Lane} from './ReactFiberLane';
+import type {AsyncActionScope} from './ReactFiberAsyncAction';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
   SuspenseState,
@@ -153,8 +154,6 @@ import {
   getLanesWithHiddenUpdates,
   getBumpedLaneForHydration,
   pickArbitraryLane,
-  getLaneInstance,
-  getLanesInSameGroups,
 } from './ReactFiberLane';
 import {StrictLegacyMode} from './ReactTypeOfMode';
 import {
@@ -196,7 +195,7 @@ import {
   getLaneStorageOfPosition,
   getHiddenLaneStorage,
 } from './ReactFiberLaneStorage';
-import {getPendingActionLanes} from './ReactFiberAsyncAction';
+import {getPendingActionScopes} from './ReactFiberAsyncAction';
 import {
   pushHiddenContext,
   reuseHiddenContextOnStack,
@@ -776,7 +775,7 @@ function updateOffscreenComponent(
       // Rendering at offscreen, so we can clear the base lanes.
       const nextState: OffscreenState = {
         baseLanes: NoLanes,
-        deferredLanes: null,
+        deferredActions: null,
         laneStorage: getHiddenLaneStorage(workInProgress),
       };
       workInProgress.memoizedState = nextState;
@@ -812,17 +811,18 @@ function updateOffscreenComponent(
 
       // Push the lanes that were skipped when we bailed out.
       let hiddenContext: OffscreenState = prevState;
-      const lanesToLeaveOut = getLanesNotShownYet(prevState.deferredLanes);
-      if (lanesToLeaveOut !== NoLanes) {
+      const deferredLanes = getLanesOfPendingActions(prevState.deferredActions);
+      if (deferredLanes !== NoLanes) {
         // The base lanes are the lanes that were rendered around this tree
-        // while it was hidden. Some of them still can't be shown (see
-        // getDeferredLanes). Nothing outside of this tree shows their updates
-        // yet: a component that reads one suspends until they can be. So the
-        // lanes are not added to the render lanes. The updates in them are
-        // skipped, and they render when the root renders those lanes.
+        // while it was hidden. Some of them are there only because of actions
+        // that have not finished (see getDeferredActions). Nothing outside of
+        // this tree shows the updates of those lanes yet: a component that
+        // reads one suspends until the action finishes. So the lanes are not
+        // added to the render lanes. The updates in them are skipped, and they
+        // render when the root renders those lanes.
         hiddenContext = {
-          baseLanes: removeLanes(prevState.baseLanes, lanesToLeaveOut),
-          deferredLanes: null,
+          baseLanes: removeLanes(prevState.baseLanes, deferredLanes),
+          deferredActions: null,
           laneStorage: null,
         };
       }
@@ -872,72 +872,74 @@ function bailoutOffscreenComponent(
 }
 
 // The lanes that render around a hidden tree are added to its base lanes, so
-// that they render inside the tree when it is revealed. Some of them may still
-// be waiting for an action. They only rendered because nothing outside of this
-// tree has an update in them that we could show too early. This returns those
-// lanes, so that a tree that is revealed before they can be shown can leave them
-// out. See updateOffscreenComponent.
+// that they render inside the tree when it is revealed. Some of them may be the
+// lanes of actions that have not finished. This returns the actions whose lanes
+// are in the base lanes only because of them, so that a tree that is revealed
+// before they finish can leave the lanes out. See updateOffscreenComponent.
 //
 // A lane number is not enough to tell. Lanes are reused, so the lane of an
 // action may already be in the base lanes because of an earlier transition
 // that has committed around this tree. Then the tree has to render that lane
-// to catch up with the rest of the screen, and we don't return it.
-function getDeferredLanes(
+// to catch up with the rest of the screen, and we don't return the action.
+function getDeferredActions(
   prevState: OffscreenState | null,
   renderLanes: Lanes,
-): Array<LaneInstance> | null {
-  const root: FiberRoot = getWorkInProgressRoot() as any;
-  const prevDeferredLanes = prevState !== null ? prevState.deferredLanes : null;
-  const deferredLanes: Array<LaneInstance> =
-    prevDeferredLanes !== null
-      ? prevDeferredLanes.filter(lane => !canShowLane(root, lane))
-      : [];
-  // The render lanes include the base lanes of a parent that is hidden or
-  // was hidden, so a lane may be one that the parent has to catch up with.
-  // TODO: This means that a tree nested in another hidden tree still shows
-  // a fallback when it is revealed while the action is running. To tell the
-  // two cases apart here, the parent would have to track which of its base
-  // lanes it has to catch up with.
-  if (!isCurrentTreeHidden()) {
-    const newLanes =
-      prevState !== null
-        ? removeLanes(renderLanes, prevState.baseLanes)
-        : renderLanes;
-    const waitingLanes = getLanesInSameGroups(getPendingActionLanes());
-    let lanes = intersectLanes(newLanes, waitingLanes);
-    while (lanes !== NoLanes) {
-      const lane = pickArbitraryLane(lanes);
-      lanes = removeLanes(lanes, lane);
-      deferredLanes.push(getLaneInstance(lane) as any);
+): Array<AsyncActionScope> | null {
+  let deferredActions: Array<AsyncActionScope> | null = null;
+  const actions = getPendingActionScopes();
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (isActionDeferred(action, prevState, renderLanes)) {
+      if (deferredActions === null) {
+        deferredActions = [action];
+      } else {
+        deferredActions.push(action);
+      }
     }
   }
-  return deferredLanes.length > 0 ? deferredLanes : null;
+  return deferredActions;
 }
 
-function getLanesNotShownYet(deferredLanes: Array<LaneInstance> | null): Lanes {
+function isActionDeferred(
+  action: AsyncActionScope,
+  prevState: OffscreenState | null,
+  renderLanes: Lanes,
+): boolean {
+  if (prevState !== null) {
+    const prevActions = prevState.deferredActions;
+    if (prevActions !== null && prevActions.indexOf(action) !== -1) {
+      // We already know that the lane is there because of this action.
+      return true;
+    }
+    if (includesSomeLane(prevState.baseLanes, action.lane)) {
+      // The lane was rendered around this tree before this action had it.
+      return false;
+    }
+  }
+  if (isCurrentTreeHidden()) {
+    // The render lanes include the base lanes of a parent that is hidden or
+    // was hidden, so the lane may be one that the parent has to catch up with.
+    // TODO: This means that a tree nested in another hidden tree still shows
+    // a fallback when it is revealed while the action is running. To tell the
+    // two cases apart here, the parent would have to track which of its base
+    // lanes it has to catch up with.
+    return false;
+  }
+  return includesSomeLane(renderLanes, action.lane);
+}
+
+function getLanesOfPendingActions(
+  actions: Array<AsyncActionScope> | null,
+): Lanes {
   let lanes: Lanes = NoLanes;
-  if (deferredLanes !== null) {
-    const root: FiberRoot = getWorkInProgressRoot() as any;
-    for (let i = 0; i < deferredLanes.length; i++) {
-      if (!canShowLane(root, deferredLanes[i])) {
-        lanes = mergeLanes(lanes, deferredLanes[i].lane);
+  if (actions !== null) {
+    for (let i = 0; i < actions.length; i++) {
+      if (actions[i].thenable.status === 'pending') {
+        lanes = mergeLanes(lanes, actions[i].lane);
       }
     }
   }
   return lanes;
-}
-
-function canShowLane(root: FiberRoot, laneInstance: LaneInstance): boolean {
-  if (getLaneInstance(laneInstance.lane) !== laneInstance) {
-    // Nothing uses the lane anymore.
-    return true;
-  }
-  // The lane may still be waiting for an action, or for anything else that it
-  // has to be shown together with.
-  return !includesSomeLane(
-    laneInstance.group.lanes,
-    mergeLanes(root.pendingLanes, getPendingActionLanes()),
-  );
 }
 
 function deferHiddenOffscreenComponent(
@@ -949,7 +951,7 @@ function deferHiddenOffscreenComponent(
 ) {
   const nextState: OffscreenState = {
     baseLanes: nextBaseLanes,
-    deferredLanes: getDeferredLanes(
+    deferredActions: getDeferredActions(
       current !== null ? current.memoizedState : null,
       renderLanes,
     ),
@@ -1283,7 +1285,7 @@ function updateActivityComponent(
         // This tree hasn't been mounted yet so there are no baseLanes to carry over.
         const nextState: OffscreenState = {
           baseLanes: NoLanes,
-          deferredLanes: null,
+          deferredActions: null,
           laneStorage: getHiddenLaneStorage(primaryChildFragment),
         };
         primaryChildFragment.memoizedState = nextState;
@@ -2263,7 +2265,7 @@ const SUSPENDED_MARKER: SuspenseState = {
 function mountSuspenseOffscreenState(renderLanes: Lanes): OffscreenState {
   return {
     baseLanes: renderLanes,
-    deferredLanes: getDeferredLanes(null, renderLanes),
+    deferredActions: getDeferredActions(null, renderLanes),
     // Hold the current position's storage so retries pick up the same entries.
     laneStorage: getLaneStorageOfPosition(),
   };
@@ -2275,7 +2277,7 @@ function updateSuspenseOffscreenState(
 ): OffscreenState {
   return {
     baseLanes: mergeLanes(prevOffscreenState.baseLanes, renderLanes),
-    deferredLanes: getDeferredLanes(prevOffscreenState, renderLanes),
+    deferredActions: getDeferredActions(prevOffscreenState, renderLanes),
     laneStorage: prevOffscreenState.laneStorage,
   };
 }

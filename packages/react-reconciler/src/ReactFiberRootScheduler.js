@@ -31,7 +31,7 @@ import {
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
-  combineLanes,
+  markRootEntangled,
   getNextLanesToFlushSync,
   checkIfRootIsPrerendering,
   isGestureRender,
@@ -745,13 +745,13 @@ export function peekTransitionLane(): Lane {
 }
 
 // Shows the transitions that start in the current event together with the
-// updates in the given lane.
-export function joinCurrentEvent(lane: Lane): void {
+// updates in the given lane of this root.
+export function entangleCurrentEvent(root: FiberRoot, lane: Lane): void {
   const existingLane = peekExistingTransitionLane();
   if (existingLane !== NoLane) {
-    combineLanes(existingLane | lane);
+    markRootEntangled(root, existingLane | lane);
   } else if (currentEventReservedLane !== NoLane) {
-    combineLanes(currentEventReservedLane | lane);
+    markRootEntangled(root, currentEventReservedLane | lane);
   } else {
     // Nothing started yet. If something does, it can use the same lane.
     currentEventReservedLane = lane;

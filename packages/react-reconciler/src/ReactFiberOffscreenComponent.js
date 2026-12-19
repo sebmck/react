@@ -8,7 +8,8 @@
  */
 
 import type {ReactNodeList, Wakeable} from 'shared/ReactTypes';
-import type {Lanes, LaneInstance} from './ReactFiberLane';
+import type {Lanes} from './ReactFiberLane';
+import type {AsyncActionScope} from './ReactFiberAsyncAction';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {RetryQueue} from './ReactFiberSuspenseComponent';
@@ -39,10 +40,10 @@ export type OffscreenState = {
   // will represent the pending work that must be included in the render in
   // order to unhide the component.
   baseLanes: Lanes,
-  // The base lanes that couldn't be shown yet when they were added, because they
-  // were waiting for an action. They are left out if the tree is revealed before
-  // they can be. See getDeferredLanes.
-  deferredLanes: Array<LaneInstance> | null,
+  // The actions that hadn't finished when their lanes were added to the base
+  // lanes. The lanes are left out if the tree is revealed while they still
+  // haven't. See getDeferredActions.
+  deferredActions: Array<AsyncActionScope> | null,
   // Storage held while hidden (captured by a suspended Suspense boundary, or
   // dedicated to hidden Activity content). Cleared when visible commits.
   laneStorage: HeldLaneStorage | null,

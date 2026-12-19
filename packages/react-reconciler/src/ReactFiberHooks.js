@@ -60,8 +60,6 @@ import {
   includesOnlyNonUrgentLanes,
   mergeLanes,
   removeLanes,
-  isTransitionLane,
-  combineLanesOfQueue,
   includesSomeLane,
   isGestureRender,
   GestureLane,
@@ -141,6 +139,7 @@ import type {ThenableState} from './ReactFiberThenable';
 import type {Transition} from 'react/src/ReactStartTransition';
 import {
   entangleAsyncAction,
+  entangleTransitionsOfQueue,
   peekPendingActionThenable,
   chainThenableValue,
 } from './ReactFiberAsyncAction';
@@ -3697,7 +3696,7 @@ function dispatchReducerAction<S, A>(
     if (root !== null) {
       startUpdateTimerByLane(lane, 'dispatch()', fiber);
       scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitionUpdate(root, queue, lane);
+      entangleTransitionsOfQueue(root, queue, lane);
     }
   }
 
@@ -3806,7 +3805,7 @@ function dispatchSetStateInternal<S, A>(
     const root = enqueueConcurrentHookUpdate(fiber, queue, update, lane);
     if (root !== null) {
       scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitionUpdate(root, queue, lane);
+      entangleTransitionsOfQueue(root, queue, lane);
       return true;
     }
   }
@@ -3910,7 +3909,7 @@ function dispatchOptimisticSetState<S, A>(
         scheduleUpdateOnFiber(root, fiber, revertLane);
       }
       // Optimistic updates are always synchronous, so we don't need to call
-      // entangleTransitionUpdate here.
+      // entangleTransitionsOfQueue here.
       if (enableGestureTransition && transition !== null) {
         const provider = transition.gesture;
         if (provider !== null) {
@@ -3958,17 +3957,6 @@ function enqueueRenderPhaseUpdate<S, A>(
     pending.next = update;
   }
   queue.pending = update;
-}
-
-// TODO: Move to ReactFiberConcurrentUpdates?
-function entangleTransitionUpdate<S, A>(
-  root: FiberRoot,
-  queue: UpdateQueue<S, A>,
-  lane: Lane,
-): void {
-  if (isTransitionLane(lane)) {
-    combineLanesOfQueue(root, queue, lane);
-  }
 }
 
 function markUpdateInDevTools<A>(fiber: Fiber, lane: Lane, action: A): void {
