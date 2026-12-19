@@ -141,6 +141,10 @@ export const enableCPUSuspense = __EXPERIMENTAL__;
 // Test this at Meta before enabling.
 export const enableNoCloningMemoCache: boolean = false;
 
+// Free the second fiber of every node when React is idle, instead of keeping two
+// trees.
+export const enableFreeingSpareFibers: boolean = false;
+
 // Test in www before enabling in open source.
 // Enables DOM-server to stream its instruction set as data-attributes
 // (handled with an MutationObserver) instead of inline-scripts

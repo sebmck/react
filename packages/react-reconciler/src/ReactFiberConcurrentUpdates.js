@@ -28,6 +28,7 @@ import {NoLane, NoLanes, mergeLanes, markHiddenUpdate} from './ReactFiberLane';
 import {NoFlags, Placement, Hydrating} from './ReactFiberFlags';
 import {HostRoot, OffscreenComponent} from './ReactWorkTags';
 import {OffscreenVisible} from './ReactFiberOffscreenComponent';
+import {getLiveFiber} from './ReactFiberLiveFiber';
 
 export type ConcurrentUpdate = {
   next: ConcurrentUpdate,
@@ -111,11 +112,12 @@ export function getConcurrentlyUpdatedLanesForRoot(root: FiberRoot): Lanes {
 }
 
 function enqueueUpdate(
-  fiber: Fiber,
+  boundFiber: Fiber,
   queue: ConcurrentQueue | null,
   update: ConcurrentUpdate | null,
   lane: Lane,
 ) {
+  const fiber = getLiveFiber(boundFiber);
   // Don't update the `childLanes` on the return path yet. If we already in
   // the middle of rendering, wait until after it has completed.
   concurrentQueues[concurrentQueuesIndex++] = fiber;
@@ -243,10 +245,11 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
 }
 
 function markUpdateLaneFromFiberToRoot(
-  sourceFiber: Fiber,
+  boundFiber: Fiber,
   update: ConcurrentUpdate | null,
   lane: Lane,
 ): null | FiberRoot {
+  const sourceFiber = getLiveFiber(boundFiber);
   // Update the source fiber's lanes
   sourceFiber.lanes = mergeLanes(sourceFiber.lanes, lane);
   let alternate = sourceFiber.alternate;
@@ -305,7 +308,8 @@ function markUpdateLaneFromFiberToRoot(
   return null;
 }
 
-function getRootForUpdatedFiber(sourceFiber: Fiber): FiberRoot | null {
+function getRootForUpdatedFiber(boundFiber: Fiber): FiberRoot | null {
+  const sourceFiber = getLiveFiber(boundFiber);
   // TODO: We will detect and infinite update loop and throw even if this fiber
   // has already unmounted. This isn't really necessary but it happens to be the
   // current behavior we've used for several release cycles. Consider not

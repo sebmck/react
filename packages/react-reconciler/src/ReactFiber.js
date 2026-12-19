@@ -35,6 +35,7 @@ import {
   isHostSingletonType,
 } from './ReactFiberConfig';
 import {
+  enableFreeingSpareFibers,
   enableProfilerTimer,
   enableScopeAPI,
   enableLegacyHidden,
@@ -85,6 +86,7 @@ import {
   StrictLegacyMode,
   StrictEffectsMode,
   SuspenseyImagesMode,
+  SpareFiberMode,
 } from './ReactTypeOfMode';
 import {
   REACT_FORWARD_REF_TYPE,
@@ -157,7 +159,7 @@ function FiberNode(
   this.memoizedState = null;
   this.dependencies = null;
 
-  this.mode = mode;
+  this.mode = enableFreeingSpareFibers ? mode & ~SpareFiberMode : mode;
 
   // Effects
   this.flags = NoFlags;
@@ -268,7 +270,7 @@ function createFiberImplObject(
     tag,
     key,
     pendingProps,
-    mode,
+    mode: enableFreeingSpareFibers ? mode & ~SpareFiberMode : mode,
   };
 
   if (enableProfilerTimer) {
@@ -344,6 +346,9 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
       workInProgress._debugHookTypes = current._debugHookTypes;
     }
 
+    if (enableFreeingSpareFibers) {
+      workInProgress.mode |= SpareFiberMode;
+    }
     workInProgress.alternate = current;
     current.alternate = workInProgress;
   } else {

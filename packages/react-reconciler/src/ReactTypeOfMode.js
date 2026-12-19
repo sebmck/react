@@ -19,3 +19,5 @@ export const StrictEffectsMode = /*              */ 0b0010000;
 // Keep track of if we're in a SuspenseyImages eligible subtree.
 // TODO: Remove this when enableSuspenseyImages ship where it's always on.
 export const SuspenseyImagesMode = /*            */ 0b0100000;
+// Not inherited by children. The node was mounted with another fiber.
+export const SpareFiberMode = /*                */ 0b1000000;

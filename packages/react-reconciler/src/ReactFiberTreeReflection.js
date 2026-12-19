@@ -31,6 +31,7 @@ import {
   Fragment,
 } from './ReactWorkTags';
 import {NoFlags, Placement, Hydrating} from './ReactFiberFlags';
+import {isSameNode} from './ReactFiberLiveFiber';
 
 export function getNearestMountedFiber(fiber: Fiber): null | Fiber {
   let node = fiber;
@@ -610,10 +611,7 @@ export function isFiberContainedByFragment(
 ): boolean {
   let current: Fiber | null = fiber;
   while (current !== null) {
-    if (
-      current.tag === Fragment &&
-      (current === fragmentFiber || current.alternate === fragmentFiber)
-    ) {
+    if (current.tag === Fragment && isSameNode(current, fragmentFiber)) {
       return true;
     }
     current = current.return;
@@ -633,7 +631,8 @@ export function isFragmentContainedByFiber(
       (current.tag === HostComponent ||
         current.tag === HostRoot ||
         current.tag === HostSingleton) &&
-      (current === fiberHostParent || current.alternate === fiberHostParent)
+      fiberHostParent !== null &&
+      isSameNode(current, fiberHostParent)
     ) {
       return true;
     }
@@ -772,7 +771,10 @@ export function getLowestCommonAncestor(
   // Walk in lockstep until we find a match.
   let depth = depthA;
   while (depth--) {
-    if (nodeA === nodeB || (nodeB !== null && nodeA === nodeB.alternate)) {
+    if (
+      nodeA === nodeB ||
+      (nodeA !== null && nodeB !== null && isSameNode(nodeA, nodeB))
+    ) {
       return nodeA;
     }
     nodeA = getParent(nodeA);
