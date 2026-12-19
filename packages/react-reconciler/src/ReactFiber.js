@@ -46,6 +46,11 @@ import {
   enableOptimisticKey,
 } from 'shared/ReactFeatureFlags';
 import {
+  enablePermanentTree,
+  enableScratchPool,
+  takeScratchFiber,
+} from './ReactFiberPermanentTree';
+import {
   currentRenderId,
   getWritableAlternate,
   markFiberOwner,
@@ -341,12 +346,27 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
     // node that we're free to reuse. This is lazily created to avoid allocating
     // extra objects for things that are never updated. It also allow us to
     // reclaim the extra memory if needed.
-    workInProgress = createFiber(
-      current.tag,
-      pendingProps,
-      current.key,
-      current.mode,
-    );
+    const scratch =
+      enablePermanentTree && enableScratchPool ? takeScratchFiber() : null;
+    if (scratch !== null) {
+      workInProgress = scratch;
+      workInProgress.tag = current.tag;
+      workInProgress.key = current.key;
+      workInProgress.mode = current.mode;
+      workInProgress.pendingProps = pendingProps;
+      workInProgress.subtreeFlags = NoFlags;
+      if (enableProfilerTimer) {
+        workInProgress.actualDuration = -0;
+        workInProgress.actualStartTime = -1.1;
+      }
+    } else {
+      workInProgress = createFiber(
+        current.tag,
+        pendingProps,
+        current.key,
+        current.mode,
+      );
+    }
     workInProgress.elementType = current.elementType;
     workInProgress.type = current.type;
     workInProgress.stateNode = current.stateNode;
