@@ -194,8 +194,11 @@ export function joinPendingActions(): Lane {
   }
   const group = pendingScopes[0].group;
   for (let i = 1; i < pendingScopes.length; i++) {
-    const otherGroup = pendingScopes[i].group;
+    const scope = pendingScopes[i];
+    const otherGroup = scope.group;
     if (otherGroup !== group) {
+      // This is the only scope in its group: we always combine all the scopes,
+      // so only the oldest ones can be in a group already.
       group.lanes |= otherGroup.lanes;
       group.pendingCount += otherGroup.pendingCount;
       if (otherGroup.transitionTypes !== null) {
@@ -204,12 +207,7 @@ export function joinPendingActions(): Lane {
           otherGroup.transitionTypes,
         );
       }
-      for (let j = i; j < pendingScopes.length; j++) {
-        const scope = pendingScopes[j];
-        if (scope.group === otherGroup) {
-          scope.group = group;
-        }
-      }
+      scope.group = group;
     }
   }
   return pendingScopes[0].lane;
