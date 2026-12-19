@@ -205,6 +205,8 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
+  intersectLanes,
+  markRootEntangled,
   holdLanes,
   releaseLanes,
   addFiberToLanesMap,
@@ -410,6 +412,7 @@ import {
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
 import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
+import {getLanesOfActionGroup} from './ReactFiberAsyncAction';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
 
@@ -1045,6 +1048,12 @@ export function scheduleUpdateOnFiber(
 
   // Mark that the root has a pending update.
   markRootUpdated(root, lane);
+  const actionLanes = getLanesOfActionGroup(lane);
+  if (actionLanes !== lane && actionLanes !== NoLanes) {
+    // This may be an update of any of several async actions. Show it together
+    // with the other updates of all of them.
+    markRootEntangled(root, intersectLanes(actionLanes, root.pendingLanes));
+  }
 
   if (
     (executionContext & RenderContext) !== NoContext &&
@@ -3839,6 +3848,12 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  // Claim any pending Transition Types for this commit, before the root forgets
+  // the ones of its finished lanes below.
+  const queuedTransitionTypes = enableViewTransition
+    ? claimQueuedTransitionTypes(root, mergeLanes(lanes, entangledLanes))
+    : null;
+
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
   holdLanes(lanes);
@@ -3864,8 +3879,7 @@ function commitRoot(
   if (enableViewTransition) {
     pendingViewTransitionEvents = null;
     if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-      // Claim any pending Transition Types for this commit.
-      pendingTransitionTypes = claimQueuedTransitionTypes(root);
+      pendingTransitionTypes = queuedTransitionTypes;
       passiveSubtreeMask = PassiveTransitionMask;
     } else {
       pendingTransitionTypes = null;

@@ -8,63 +8,58 @@
  */
 
 import type {FiberRoot} from './ReactInternalTypes';
+import type {Lane, Lanes} from './ReactFiberLane';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
 import {enableViewTransition} from 'shared/ReactFeatureFlags';
-import {includesTransitionLane} from './ReactFiberLane';
+import {
+  NoLanes,
+  includesSomeLane,
+  pickArbitraryLaneIndex,
+} from './ReactFiberLane';
+
+export function mergeTransitionTypes(
+  existingTypes: null | TransitionTypes,
+  newTypes: TransitionTypes,
+): TransitionTypes {
+  const merged = existingTypes === null ? [] : existingTypes;
+  for (let i = 0; i < newTypes.length; i++) {
+    const transitionType = newTypes[i];
+    if (merged.indexOf(transitionType) === -1) {
+      merged.push(transitionType);
+    }
+  }
+  return merged;
+}
 
 export function queueTransitionTypes(
   root: FiberRoot,
+  lane: Lane,
   transitionTypes: TransitionTypes,
 ): void {
-  if (enableViewTransition) {
-    // TODO: We should really store transitionTypes per lane in a LaneMap on
-    // the root. Then merge it when we commit. We currently assume that all
-    // Transitions are entangled.
-    if (includesTransitionLane(root.pendingLanes)) {
-      let queued = root.transitionTypes;
-      if (queued === null) {
-        queued = root.transitionTypes = [];
-      }
-      for (let i = 0; i < transitionTypes.length; i++) {
-        const transitionType = transitionTypes[i];
-        if (queued.indexOf(transitionType) === -1) {
-          queued.push(transitionType);
-        }
-      }
-    }
+  if (enableViewTransition && includesSomeLane(root.pendingLanes, lane)) {
+    const index = pickArbitraryLaneIndex(lane);
+    root.transitionTypes[index] = mergeTransitionTypes(
+      root.transitionTypes[index],
+      transitionTypes,
+    );
   }
-}
-
-// Store all types while we're entangled with an async Transition.
-export let entangledTransitionTypes: null | TransitionTypes = null;
-
-export function entangleAsyncTransitionTypes(
-  transitionTypes: TransitionTypes,
-): void {
-  if (enableViewTransition) {
-    let queued = entangledTransitionTypes;
-    if (queued === null) {
-      queued = entangledTransitionTypes = [];
-    }
-    for (let i = 0; i < transitionTypes.length; i++) {
-      const transitionType = transitionTypes[i];
-      if (queued.indexOf(transitionType) === -1) {
-        queued.push(transitionType);
-      }
-    }
-  }
-}
-
-export function clearEntangledAsyncTransitionTypes() {
-  // Called when all Async Actions are done.
-  entangledTransitionTypes = null;
 }
 
 export function claimQueuedTransitionTypes(
   root: FiberRoot,
+  finishedLanes: Lanes,
 ): null | TransitionTypes {
-  const claimed = root.transitionTypes;
-  root.transitionTypes = null;
+  let claimed: null | TransitionTypes = null;
+  let lanes = finishedLanes;
+  while (lanes !== NoLanes) {
+    const index = pickArbitraryLaneIndex(lanes);
+    lanes &= ~(1 << index);
+    const transitionTypes = root.transitionTypes[index];
+    if (transitionTypes !== null) {
+      root.transitionTypes[index] = null;
+      claimed = mergeTransitionTypes(claimed, transitionTypes);
+    }
+  }
   return claimed;
 }

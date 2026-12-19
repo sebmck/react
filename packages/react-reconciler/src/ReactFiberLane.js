@@ -28,6 +28,7 @@ import {
   retryLaneExpirationMs,
   enableDefaultTransitionIndicator,
   enableGestureTransition,
+  enableViewTransition,
   disableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
@@ -718,19 +719,31 @@ export function isGestureRender(lanes: Lanes): boolean {
   return lanes === GestureLane;
 }
 
-export function peekNextTransitionUpdateLane(): Lane {
-  return nextTransitionUpdateLane;
+function getTransitionUpdateLaneAfter(lane: Lane): Lane {
+  const nextLane = lane << 1;
+  return (nextLane & TransitionUpdateLanes) === NoLanes
+    ? TransitionLane1
+    : nextLane;
 }
 
-export function claimNextTransitionUpdateLane(): Lane {
+export function peekNextTransitionUpdateLane(reservedLanes: Lanes): Lane {
+  // An async action may hold on to its lane for much longer than it takes to
+  // cycle through all of them. Skip those lanes, unless they are all taken.
+  let lane = nextTransitionUpdateLane;
+  if ((TransitionUpdateLanes & ~reservedLanes) !== NoLanes) {
+    while ((lane & reservedLanes) !== NoLanes) {
+      lane = getTransitionUpdateLaneAfter(lane);
+    }
+  }
+  return lane;
+}
+
+export function claimNextTransitionUpdateLane(reservedLanes: Lanes): Lane {
   // Cycle through the lanes, assigning each new transition to the next lane.
   // In most cases, this means every transition gets its own lane, until we
   // run out of lanes and cycle back to the beginning.
-  const lane = nextTransitionUpdateLane;
-  nextTransitionUpdateLane <<= 1;
-  if ((nextTransitionUpdateLane & TransitionUpdateLanes) === NoLanes) {
-    nextTransitionUpdateLane = TransitionLane1;
-  }
+  const lane = peekNextTransitionUpdateLane(reservedLanes);
+  nextTransitionUpdateLane = getTransitionUpdateLaneAfter(lane);
   return lane;
 }
 
@@ -1036,6 +1049,9 @@ export function markRootFinished(
       releaseRootLane(index);
       entanglements[index] = NoLanes;
       expirationTimes[index] = NoTimestamp;
+      if (enableViewTransition) {
+        root.transitionTypes[index] = null;
+      }
     }
 
     const hiddenUpdatesForLane = hiddenUpdates[index];

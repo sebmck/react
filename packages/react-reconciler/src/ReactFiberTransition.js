@@ -27,19 +27,19 @@ import {
   getWorkInProgressTransitions,
   markTransitionStarted,
 } from './ReactFiberWorkLoop';
-import {
-  queueTransitionTypes,
-  entangleAsyncTransitionTypes,
-  entangledTransitionTypes,
-} from './ReactFiberTransitionTypes';
+import {queueTransitionTypes} from './ReactFiberTransitionTypes';
 
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
+  addTransitionTypesToLane,
   entangleAsyncAction,
-  peekEntangledActionLane,
 } from './ReactFiberAsyncAction';
 import {startAsyncTransitionTimer} from './ReactProfilerTimer';
-import {firstScheduledRoot} from './ReactFiberRootScheduler';
+import {
+  firstScheduledRoot,
+  peekExistingTransitionLane,
+  requestTransitionLane,
+} from './ReactFiberRootScheduler';
 import {
   startScheduledGesture,
   cancelScheduledGesture,
@@ -90,29 +90,23 @@ ReactSharedInternals.S = function onStartTransitionFinishForReconciler(
     entangleAsyncAction(transition, thenable);
   }
   if (enableViewTransition) {
-    if (entangledTransitionTypes !== null) {
-      // If we scheduled work on any new roots, we need to add any entangled async
-      // transition types to those roots too.
-      let root = firstScheduledRoot;
-      while (root !== null) {
-        queueTransitionTypes(root, entangledTransitionTypes);
-        root = root.next;
+    let lane = peekExistingTransitionLane();
+    // If there is no lane, there are no updates that the types could apply to.
+    if (lane !== NoLane) {
+      if (transition.types !== null) {
+        // This may entangle actions, same as if we had updated something.
+        lane = requestTransitionLane(transition);
       }
-    }
-    const transitionTypes = transition.types;
-    if (transitionTypes !== null) {
-      // Within this Transition we should've now scheduled any roots we have updates
-      // to work on. If there are no updates on a root, then the Transition type won't
-      // be applied to that root.
-      let root = firstScheduledRoot;
-      while (root !== null) {
-        queueTransitionTypes(root, transitionTypes);
-        root = root.next;
-      }
-      if (peekEntangledActionLane() !== NoLane) {
-        // If we have entangled, async actions going on, the update associated with
-        // these types might come later. We need to save them for later.
-        entangleAsyncTransitionTypes(transitionTypes);
+      const transitionTypes = addTransitionTypesToLane(lane, transition.types);
+      if (transitionTypes !== null) {
+        // Within this Transition we should've now scheduled any roots we have updates
+        // to work on. If there are no updates on a root, then the Transition type won't
+        // be applied to that root.
+        let root = firstScheduledRoot;
+        while (root !== null) {
+          queueTransitionTypes(root, lane, transitionTypes);
+          root = root.next;
+        }
       }
     }
   }

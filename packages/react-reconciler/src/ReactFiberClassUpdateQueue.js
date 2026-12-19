@@ -84,6 +84,7 @@
 // regardless of priority. Intermediate state may vary according to system
 // resources, but the final state is always the same.
 
+import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 
@@ -123,10 +124,7 @@ import {
 import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
 
 import assign from 'shared/assign';
-import {
-  peekEntangledActionLane,
-  peekEntangledActionThenable,
-} from './ReactFiberAsyncAction';
+import {peekPendingActionThenable} from './ReactFiberAsyncAction';
 
 export type Update<State> = {
   lane: Lane,
@@ -460,7 +458,8 @@ function getStateFromUpdate<State>(
   return prevState;
 }
 
-let didReadFromEntangledAsyncAction: boolean = false;
+// The async action that is still running, if we read one of its updates.
+let pendingActionThenable: Thenable<void> | null = null;
 
 // Each call to processUpdateQueue should be accompanied by a call to this. It's
 // only in a separate function because in updateHostRoot, it must happen after
@@ -473,14 +472,11 @@ export function suspendIfUpdateReadFromEntangledAsyncAction() {
   // TODO: Once we support hooks inside useMemo (or an equivalent
   // memoization boundary like Forget), hoist this logic so that it only
   // suspends if the memo boundary produces a new value.
-  if (didReadFromEntangledAsyncAction) {
-    const entangledActionThenable = peekEntangledActionThenable();
-    if (entangledActionThenable !== null) {
-      // TODO: Instead of the throwing the thenable directly, throw a
-      // special object like `use` does so we can detect if it's captured
-      // by userspace.
-      throw entangledActionThenable;
-    }
+  if (pendingActionThenable !== null) {
+    // TODO: Instead of the throwing the thenable directly, throw a
+    // special object like `use` does so we can detect if it's captured
+    // by userspace.
+    throw pendingActionThenable;
   }
 }
 
@@ -490,7 +486,7 @@ export function processUpdateQueue<State>(
   instance: any,
   renderLanes: Lanes,
 ): void {
-  didReadFromEntangledAsyncAction = false;
+  pendingActionThenable = null;
 
   // This is always non-null on a ClassComponent or HostRoot
   const queue: UpdateQueue<State> = workInProgress.updateQueue as any;
@@ -599,8 +595,9 @@ export function processUpdateQueue<State>(
         // Check if this update is part of a pending async action. If so,
         // we'll need to suspend until the action has finished, so that it's
         // batched together with future updates in the same action.
-        if (updateLane !== NoLane && updateLane === peekEntangledActionLane()) {
-          didReadFromEntangledAsyncAction = true;
+        const actionThenable = peekPendingActionThenable(updateLane);
+        if (actionThenable !== null) {
+          pendingActionThenable = actionThenable;
         }
 
         if (newLastBaseUpdate !== null) {

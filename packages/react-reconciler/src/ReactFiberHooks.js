@@ -141,11 +141,16 @@ import {
 import type {ThenableState} from './ReactFiberThenable';
 import type {Transition} from 'react/src/ReactStartTransition';
 import {
-  peekEntangledActionLane,
-  peekEntangledActionThenable,
+  entangleAsyncAction,
+  getPendingActionLanes,
+  peekPendingActionThenable,
   chainThenableValue,
 } from './ReactFiberAsyncAction';
-import {requestTransitionLane} from './ReactFiberRootScheduler';
+import {
+  peekTransitionLane,
+  requestTransitionLane,
+  runWithTransitionLane,
+} from './ReactFiberRootScheduler';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {requestCurrentTransition} from './ReactFiberTransition';
 
@@ -1398,7 +1403,8 @@ function updateReducerImpl<S, A>(
     let newBaseQueueFirst = null;
     let newBaseQueueLast: Update<S, A> | null = null;
     let update = first;
-    let didReadFromEntangledAsyncAction = false;
+    // The async action that is still running, if we read one of its updates.
+    let pendingActionThenable: Thenable<void> | null = null;
     // How many updates are in the queue, and how many of them we applied
     // without changing the state. See below.
     let updateCount = 0;
@@ -1512,8 +1518,9 @@ function updateReducerImpl<S, A>(
           // Check if this update is part of a pending async action. If so,
           // we'll need to suspend until the action has finished, so that it's
           // batched together with future updates in the same action.
-          if (updateLane === peekEntangledActionLane()) {
-            didReadFromEntangledAsyncAction = true;
+          const actionThenable = peekPendingActionThenable(updateLane);
+          if (actionThenable !== null) {
+            pendingActionThenable = actionThenable;
           }
         } else {
           // This is an optimistic update. If the "revert" priority is
@@ -1531,11 +1538,9 @@ function updateReducerImpl<S, A>(
             // We do this even if reverting would not change the state now:
             // the update has to stay in the queue, because the passthrough
             // may change before the action has finished.
-            if (revertLane === peekEntangledActionLane()) {
-              const entangledActionThenable = peekEntangledActionThenable();
-              if (entangledActionThenable !== null) {
-                throw entangledActionThenable;
-              }
+            const actionThenable = peekPendingActionThenable(revertLane);
+            if (actionThenable !== null) {
+              throw actionThenable;
             }
             continue;
           } else {
@@ -1631,14 +1636,11 @@ function updateReducerImpl<S, A>(
       // TODO: Once we support hooks inside useMemo (or an equivalent
       // memoization boundary like Forget), hoist this logic so that it only
       // suspends if the memo boundary produces a new value.
-      if (didReadFromEntangledAsyncAction) {
-        const entangledActionThenable = peekEntangledActionThenable();
-        if (entangledActionThenable !== null) {
-          // TODO: Instead of the throwing the thenable directly, throw a
-          // special object like `use` does so we can detect if it's captured
-          // by userspace.
-          throw entangledActionThenable;
-        }
+      if (pendingActionThenable !== null) {
+        // TODO: Instead of the throwing the thenable directly, throw a
+        // special object like `use` does so we can detect if it's captured
+        // by userspace.
+        throw pendingActionThenable;
       }
     }
 
@@ -2192,11 +2194,10 @@ type ActionStateQueueNode<S, P> = {
   // This is never null because it's part of a circular linked list.
   next: ActionStateQueueNode<S, P>,
 
-  // Whether or not the action was dispatched as part of a transition. We use
-  // this to restore the transition context when the queued action is run. Once
-  // we're able to track parallel async actions, this should be updated to
-  // represent the specific transition instance the action is associated with.
-  isTransition: boolean,
+  // The lane of the transition that the action was dispatched in, or NoLane if
+  // it wasn't part of one. We use this to restore the transition context when
+  // the queued action is run.
+  transitionLane: Lane,
 
   // Implements the Thenable interface. We use it to suspend until the action
   // finishes.
@@ -2228,7 +2229,7 @@ function dispatchActionState<S, P>(
     payload,
     action: currentAction,
     next: null as any, // circular
-    isTransition: true,
+    transitionLane: NoLane,
 
     status: 'pending',
     value: null,
@@ -2253,9 +2254,9 @@ function dispatchActionState<S, P>(
     // `actionNode` is a thenable that resolves to the return value of
     // the action.
     setState(actionNode);
+    actionNode.transitionLane = requestTransitionLane(prevTransition);
   } else {
     // This is not a transition.
-    actionNode.isTransition = false;
     setState(actionNode);
   }
 
@@ -2267,6 +2268,11 @@ function dispatchActionState<S, P>(
     runActionStateAction(actionQueue, actionNode);
   } else {
     // There's already an action running. Add to the queue.
+    if (prevTransition !== null) {
+      // The transition is waiting for this action, even though it's not
+      // running yet.
+      entangleAsyncAction(prevTransition, actionNode as any);
+    }
     const first = last.next;
     actionNode.next = first;
     actionQueue.pending = last.next = actionNode;
@@ -2287,7 +2293,7 @@ function runActionStateAction<S, P>(
   const payload = node.payload;
   const prevState = actionQueue.state;
 
-  if (node.isTransition) {
+  if (node.transitionLane !== NoLane) {
     // The original dispatch was part of a transition. We restore its
     // transition context here.
 
@@ -2398,7 +2404,7 @@ function handleActionReturnValue<S, P>(
     );
 
     if (__DEV__) {
-      if (!node.isTransition) {
+      if (node.transitionLane === NoLane) {
         console.error(
           'An async function with useActionState was called outside of a transition. ' +
             'This is likely not what you intended (for example, isPending will not update ' +
@@ -2439,7 +2445,13 @@ function onActionSuccess<S, P>(
       last.next = next;
 
       // Run the next action.
-      runActionStateAction(actionQueue, next);
+      if (next.transitionLane !== NoLane) {
+        runWithTransitionLane(next.transitionLane, () =>
+          runActionStateAction(actionQueue, next),
+        );
+      } else {
+        runActionStateAction(actionQueue, next);
+      }
     }
   }
 }
@@ -3850,8 +3862,8 @@ function dispatchOptimisticSetState<S, A>(
 
       // Once AsyncContext starts landing in browsers, we will provide better
       // warnings in development for these cases.
-      if (peekEntangledActionLane() !== NoLane) {
-        // There is a pending async action. Don't warn.
+      if (includesSomeLane(getPendingActionLanes(), peekTransitionLane())) {
+        // The update will be part of a pending async action. Don't warn.
       } else {
         // There's no pending async action. The most likely cause is that we're
         // inside a regular event handler (e.g. onSubmit) instead of an action.
