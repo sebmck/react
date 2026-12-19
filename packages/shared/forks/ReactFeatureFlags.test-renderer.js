@@ -33,6 +33,7 @@ export const enableSuspenseAvoidThisFallback: boolean = false;
 export const enableCPUSuspense: boolean = false;
 export const enableNoCloningMemoCache: boolean = false;
 export const enableResumingInterruptedRenders: boolean = false;
+export const enableFreeingSpareFibers: boolean = false;
 export const enableLegacyFBSupport: boolean = false;
 export const enableMoveBefore: boolean = false;
 

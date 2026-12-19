@@ -35,6 +35,7 @@ import {
   isHostSingletonType,
 } from './ReactFiberConfig';
 import {
+  enableFreeingSpareFibers,
   enableResumingInterruptedRenders,
   enableProfilerTimer,
   enableScopeAPI,
@@ -45,11 +46,6 @@ import {
   enableSuspenseyImages,
   enableOptimisticKey,
 } from 'shared/ReactFeatureFlags';
-import {
-  enablePermanentTree,
-  enableScratchPool,
-  takeScratchFiber,
-} from './ReactFiberPermanentTree';
 import {
   currentRenderId,
   getWritableAlternate,
@@ -179,6 +175,9 @@ function FiberNode(
   this.childLanes = NoLanes;
 
   this.alternate = null;
+  if (enableFreeingSpareFibers) {
+    this.isSpare = false;
+  }
 
   if (enableResumingInterruptedRenders) {
     this.renderId = currentRenderId;
@@ -287,6 +286,10 @@ function createFiberImplObject(
     mode,
   };
 
+  if (enableFreeingSpareFibers) {
+    fiber.isSpare = false;
+  }
+
   if (enableResumingInterruptedRenders) {
     fiber.renderId = currentRenderId;
     fiber.versions = null;
@@ -346,27 +349,12 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
     // node that we're free to reuse. This is lazily created to avoid allocating
     // extra objects for things that are never updated. It also allow us to
     // reclaim the extra memory if needed.
-    const scratch =
-      enablePermanentTree && enableScratchPool ? takeScratchFiber() : null;
-    if (scratch !== null) {
-      workInProgress = scratch;
-      workInProgress.tag = current.tag;
-      workInProgress.key = current.key;
-      workInProgress.mode = current.mode;
-      workInProgress.pendingProps = pendingProps;
-      workInProgress.subtreeFlags = NoFlags;
-      if (enableProfilerTimer) {
-        workInProgress.actualDuration = -0;
-        workInProgress.actualStartTime = -1.1;
-      }
-    } else {
-      workInProgress = createFiber(
-        current.tag,
-        pendingProps,
-        current.key,
-        current.mode,
-      );
-    }
+    workInProgress = createFiber(
+      current.tag,
+      pendingProps,
+      current.key,
+      current.mode,
+    );
     workInProgress.elementType = current.elementType;
     workInProgress.type = current.type;
     workInProgress.stateNode = current.stateNode;
@@ -380,6 +368,9 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
       workInProgress._debugHookTypes = current._debugHookTypes;
     }
 
+    if (enableFreeingSpareFibers) {
+      workInProgress.isSpare = true;
+    }
     workInProgress.alternate = current;
     current.alternate = workInProgress;
   } else {

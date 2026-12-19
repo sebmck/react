@@ -332,27 +332,29 @@ describe('ReactBrowserEventEmitter', () => {
   it('should invoke handlers that were removed while bubbling', async () => {
     await renderTree();
     const handleParentClick = jest.fn();
-    const handleChildClick = async function (event) {
-      await deleteAllListeners(PARENT);
+    let rendered;
+    const handleChildClick = function (event) {
+      rendered = deleteAllListeners(PARENT);
     };
     await putListener(CHILD, ON_CLICK_KEY, handleChildClick);
     await putListener(PARENT, ON_CLICK_KEY, handleParentClick);
-    await act(() => {
-      CHILD.click();
-    });
+    // The handler renders in its own `act`, so this can't be in another one.
+    CHILD.click();
+    await rendered;
     expect(handleParentClick).toHaveBeenCalledTimes(1);
   });
 
   it('should not invoke newly inserted handlers while bubbling', async () => {
     await renderTree();
     const handleParentClick = jest.fn();
-    const handleChildClick = async function (event) {
-      await putListener(PARENT, ON_CLICK_KEY, handleParentClick);
+    let rendered;
+    const handleChildClick = function (event) {
+      rendered = putListener(PARENT, ON_CLICK_KEY, handleParentClick);
     };
     await putListener(CHILD, ON_CLICK_KEY, handleChildClick);
-    await act(() => {
-      CHILD.click();
-    });
+    // The handler renders in its own `act`, so this can't be in another one.
+    CHILD.click();
+    await rendered;
     expect(handleParentClick).toHaveBeenCalledTimes(0);
   });
 });

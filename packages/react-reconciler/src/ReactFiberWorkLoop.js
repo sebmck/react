@@ -62,6 +62,7 @@ import {
   enableYieldingBeforePassive,
   enableThrottledScheduling,
   enableViewTransition,
+  enableFreeingSpareFibers,
   enableResumingInterruptedRenders,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
@@ -416,7 +417,7 @@ import {
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
 import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
-import {settlePermanentTree} from './ReactFiberPermanentTree';
+import {freeSpareFibers} from './ReactFiberSpareFibers';
 import {
   AlreadyComplete,
   ContinueWithChildren,
@@ -4428,6 +4429,40 @@ function flushLayoutEffects(): void {
   pendingEffectsStatus = PENDING_AFTER_MUTATION_PHASE;
 }
 
+let rootsWithSpareFibers: Set<FiberRoot> | null = null;
+
+function scheduleFreeingSpareFibers(root: FiberRoot): void {
+  if (!enableFreeingSpareFibers) {
+    return;
+  }
+  if (rootsWithSpareFibers === null) {
+    rootsWithSpareFibers = new Set();
+    // Not part of the work that `act` waits for.
+    Scheduler_scheduleCallback(IdleSchedulerPriority, () => {
+      const roots = rootsWithSpareFibers;
+      rootsWithSpareFibers = null;
+      if (roots !== null) {
+        roots.forEach(freeSpareFibersIfIdle);
+      }
+      return null;
+    });
+  }
+  rootsWithSpareFibers.add(root);
+}
+
+function freeSpareFibersIfIdle(root: FiberRoot): void {
+  if (
+    executionContext === NoContext &&
+    pendingEffectsStatus === NO_PENDING_EFFECTS &&
+    workInProgressRoot !== root &&
+    root.pendingLanes === NoLanes &&
+    root.cancelPendingCommit === null
+  ) {
+    freeSpareFibers(root);
+  }
+  // Otherwise there's going to be another commit, which schedules this again.
+}
+
 function flushSpawnedWork(): void {
   if (
     pendingEffectsStatus !== PENDING_SPAWNED_WORK &&
@@ -4669,7 +4704,7 @@ function flushSpawnedWork(): void {
 
   // If layout work was scheduled, flush it now.
   if (!rootDidHavePassiveEffects) {
-    settlePermanentTree(root);
+    scheduleFreeingSpareFibers(root);
   }
   flushSyncWorkOnAllRoots();
 
@@ -5061,8 +5096,7 @@ function flushPassiveEffectsImpl() {
     finalizeRender(lanes, passiveEffectsEndTime);
   }
 
-  settlePermanentTree(root);
-
+  scheduleFreeingSpareFibers(root);
   flushSyncWorkOnAllRoots();
 
   if (enableTransitionTracing) {

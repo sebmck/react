@@ -9,7 +9,10 @@
 
 import type {Fiber} from './ReactInternalTypes';
 
-import {enableResumingInterruptedRenders} from 'shared/ReactFeatureFlags';
+import {
+  enableFreeingSpareFibers,
+  enableResumingInterruptedRenders,
+} from 'shared/ReactFeatureFlags';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
 // is loaded before that.
@@ -34,15 +37,25 @@ export function getLiveFiber(fiber: Fiber): Fiber {
       return versions.live;
     }
   }
+  if (enableFreeingSpareFibers && fiber.isSpare) {
+    const alternate = fiber.alternate;
+    if (alternate !== null && alternate.alternate !== fiber) {
+      // This one was freed.
+      return alternate;
+    }
+  }
   return fiber;
 }
 
 export function isSameNode(a: Fiber, b: Fiber): boolean {
-  return (
-    a === b ||
-    a.alternate === b ||
-    (enableResumingInterruptedRenders &&
-      a.versions !== null &&
-      a.versions === b.versions)
-  );
+  if (a === b || a.alternate === b) {
+    return true;
+  }
+  if (enableResumingInterruptedRenders || enableFreeingSpareFibers) {
+    // One of them may not be used anymore.
+    const liveA = getLiveFiber(a);
+    const liveB = getLiveFiber(b);
+    return liveA === liveB || liveA.alternate === liveB;
+  }
+  return false;
 }

@@ -37,6 +37,7 @@ import {
   ScopeComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 import {getLowestCommonAncestor} from 'react-reconciler/src/ReactFiberTreeReflection';
+import {isSameNode} from 'react-reconciler/src/ReactFiberVersions';
 
 import getEventTarget from './getEventTarget';
 import {
@@ -817,8 +818,7 @@ export function accumulateSinglePhaseListeners(
       const detachedInterceptFiber = nativeEvent._detachedInterceptFiber;
       if (
         detachedInterceptFiber !== null &&
-        (detachedInterceptFiber === instance ||
-          detachedInterceptFiber === instance.alternate)
+        isSameNode(detachedInterceptFiber, instance)
       ) {
         listeners = [];
       }
@@ -909,13 +909,10 @@ function accumulateEnterLeaveListenersForEvent(
 
   let instance: null | Fiber = target;
   while (instance !== null) {
-    if (instance === common) {
+    if (common !== null && isSameNode(instance, common)) {
       break;
     }
-    const {alternate, stateNode, tag} = instance;
-    if (alternate !== null && alternate === common) {
-      break;
-    }
+    const {stateNode, tag} = instance;
     if (
       (tag === HostComponent ||
         tag === HostHoistable ||
