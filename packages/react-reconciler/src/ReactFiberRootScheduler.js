@@ -683,6 +683,23 @@ function scheduleImmediateRootScheduleTask() {
   }
 }
 
+// Calls event handlers. Renderers should use this for every event that they
+// dispatch, so that the transitions that start in it don't wait for the async
+// actions that were already running.
+export function runEventHandlers<A, B, R>(
+  fn: (a: A, b: B) => R,
+  a: A,
+  b: B,
+): R {
+  const prevIsTransitionLaneKnown = isTransitionLaneKnown;
+  isTransitionLaneKnown = true;
+  try {
+    return fn(a, b);
+  } finally {
+    isTransitionLaneKnown = prevIsTransitionLaneKnown;
+  }
+}
+
 // Calls a function as if it were called in the event that the lane is from.
 export function runWithTransitionLane(lane: Lane, fn: () => void): void {
   const prevIsTransitionLaneKnown = isTransitionLaneKnown;

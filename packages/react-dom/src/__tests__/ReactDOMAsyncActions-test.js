@@ -1,0 +1,838 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ * @emails react-core
+ */
+
+'use strict';
+
+// These tests start Actions and Transitions from React event handlers. React
+// knows that such a Transition is not part of an Action that was already
+// running. The behavior of Transitions that start anywhere else, where React
+// can't tell, is covered by ReactAsyncActions-test.
+describe('ReactDOMAsyncActions', () => {
+  let act;
+  let container;
+  let React;
+  let ReactDOMClient;
+  let assertConsoleErrorDev;
+  let flushSync;
+  let startTransition;
+  let useActionState;
+  let useOptimistic;
+  let useState;
+  let useTransition;
+  let pendingWork;
+
+  beforeEach(() => {
+    jest.resetModules();
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    React = require('react');
+    ReactDOMClient = require('react-dom/client');
+    flushSync = require('react-dom').flushSync;
+    act = require('internal-test-utils').act;
+    assertConsoleErrorDev =
+      require('internal-test-utils').assertConsoleErrorDev;
+    startTransition = React.startTransition;
+    useActionState = React.useActionState;
+    useOptimistic = React.useOptimistic;
+    useState = React.useState;
+    useTransition = React.useTransition;
+    pendingWork = new Map();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    document.body.removeChild(container);
+  });
+
+  // Returns a promise that resolves when the test calls `finish` with the
+  // same name.
+  function work(name) {
+    return new Promise(resolve => {
+      pendingWork.set(name, resolve);
+    });
+  }
+
+  async function finish(name) {
+    const resolve = pendingWork.get(name);
+    pendingWork.delete(name);
+    await act(() => resolve());
+  }
+
+  async function click(id) {
+    await act(() => document.getElementById(id).click());
+  }
+
+  function text(id) {
+    return document.getElementById(id).textContent;
+  }
+
+  async function render(element) {
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(element));
+    return root;
+  }
+
+  function SaveButton({id}) {
+    const [saves, save, isPending] = useActionState(async count => {
+      await work(id);
+      return count + 1;
+    }, 0);
+    return (
+      <button id={id} onClick={() => startTransition(() => save())}>
+        {isPending ? 'saving' : `saved ${saves}`}
+      </button>
+    );
+  }
+
+  function Tabs() {
+    const [tab, setTab] = useState('Home');
+    return (
+      <>
+        <button
+          id="home"
+          onClick={() => startTransition(() => setTab('Home'))}
+        />
+        <button
+          id="about"
+          onClick={() => startTransition(() => setTab('About'))}
+        />
+        <b id="tab">{tab}</b>
+      </>
+    );
+  }
+
+  it('does not hold a Transition from another event until an Action finishes', async () => {
+    await render(
+      <>
+        <SaveButton id="slow" />
+        <Tabs />
+      </>,
+    );
+
+    await click('slow');
+    expect(text('slow')).toBe('saving');
+
+    await click('about');
+    expect(text('tab')).toBe('About');
+    expect(text('slow')).toBe('saving');
+
+    await finish('slow');
+    expect(text('slow')).toBe('saved 1');
+    expect(text('tab')).toBe('About');
+  });
+
+  it('shows the result of an Action without waiting for a slower one', async () => {
+    await render(
+      <>
+        <SaveButton id="slow" />
+        <SaveButton id="fast" />
+      </>,
+    );
+
+    await click('slow');
+    await click('fast');
+    expect(text('slow')).toBe('saving');
+    expect(text('fast')).toBe('saving');
+
+    await finish('fast');
+    expect(text('slow')).toBe('saving');
+    expect(text('fast')).toBe('saved 1');
+
+    await finish('slow');
+    expect(text('slow')).toBe('saved 1');
+    expect(text('fast')).toBe('saved 1');
+  });
+
+  it('does not hold a Transition when the running Action has not updated anything', async () => {
+    function App() {
+      return (
+        <>
+          <button
+            id="log"
+            onClick={() => startTransition(async () => work('log'))}
+          />
+          <Tabs />
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('log');
+    await click('about');
+    expect(text('tab')).toBe('About');
+    await finish('log');
+  });
+
+  it('tracks useTransition and useOptimistic separately for each Action', async () => {
+    function Item({id}) {
+      const [name, setName] = useState('old');
+      const [optimisticName, setOptimisticName] = useOptimistic(name);
+      const [isPending, start] = useTransition();
+      return (
+        <button
+          id={id}
+          onClick={() =>
+            start(async () => {
+              setOptimisticName('optimistic');
+              setName('new');
+              await work(id);
+            })
+          }>
+          {optimisticName + (isPending ? ' (pending)' : '')}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <Item id="slow" />
+        <Item id="fast" />
+      </>,
+    );
+
+    await click('slow');
+    await click('fast');
+    expect(text('slow')).toBe('optimistic (pending)');
+    expect(text('fast')).toBe('optimistic (pending)');
+
+    await finish('fast');
+    expect(text('slow')).toBe('optimistic (pending)');
+    expect(text('fast')).toBe('new');
+
+    await finish('slow');
+    expect(text('slow')).toBe('new');
+  });
+
+  it('runs form actions independently', async () => {
+    function Form({id}) {
+      const [saves, save, isPending] = useActionState(async count => {
+        await work(id);
+        return count + 1;
+      }, 0);
+      return (
+        <form action={save}>
+          <button id={id}>{isPending ? 'saving' : `saved ${saves}`}</button>
+        </form>
+      );
+    }
+    await render(
+      <>
+        <Form id="slow" />
+        <Form id="fast" />
+      </>,
+    );
+
+    await click('slow');
+    await click('fast');
+    expect(text('slow')).toBe('saving');
+    expect(text('fast')).toBe('saving');
+
+    await finish('fast');
+    expect(text('slow')).toBe('saving');
+    expect(text('fast')).toBe('saved 1');
+
+    await finish('slow');
+    expect(text('slow')).toBe('saved 1');
+  });
+
+  it('keeps everything that starts in one event together', async () => {
+    function App() {
+      const [count, setCount] = useState(0);
+      const [optimisticCount, setOptimisticCount] = useOptimistic(count);
+      return (
+        <button
+          id="both"
+          onClick={() => {
+            startTransition(async () => {
+              setCount(1);
+              await work('first');
+            });
+            startTransition(async () => {
+              await work('second');
+            });
+            // Outside of an Action, but in the same event.
+            setOptimisticCount('optimistic');
+          }}>
+          {optimisticCount}
+        </button>
+      );
+    }
+    await render(<App />);
+
+    await click('both');
+    expect(text('both')).toBe('optimistic');
+    await finish('first');
+    expect(text('both')).toBe('optimistic');
+    await finish('second');
+    expect(text('both')).toBe('1');
+  });
+
+  it('does not join a running Action when an event outside of it sets optimistic state', async () => {
+    function App() {
+      const [value, setValue] = useOptimistic('initial');
+      return (
+        <button id="optimistic" onClick={() => setValue('optimistic')}>
+          {value}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <SaveButton id="slow" />
+        <App />
+      </>,
+    );
+
+    await click('slow');
+    await click('optimistic');
+    assertConsoleErrorDev([
+      'An optimistic state update occurred outside a transition or ' +
+        'action. To fix, move the update to an action, or wrap ' +
+        'with startTransition.\n' +
+        '    in button (at **)\n' +
+        '    in App (at **)',
+    ]);
+    expect(text('optimistic')).toBe('initial');
+    await finish('slow');
+  });
+
+  function UpdateAfterAwaitButton({id, onSaved}) {
+    const [isPending, start] = useTransition();
+    return (
+      <button
+        id={id}
+        onClick={() =>
+          start(async () => {
+            await work(id);
+            startTransition(() => onSaved());
+            await work(id + ' cleanup');
+          })
+        }>
+        {isPending ? 'saving' : 'idle'}
+      </button>
+    );
+  }
+
+  it('holds an update after an await until its Action finishes', async () => {
+    function App() {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <UpdateAfterAwaitButton
+            id="save"
+            onSaved={() => setCount(c => c + 1)}
+          />
+          <b id="count">{count}</b>
+          <Tabs />
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('save');
+    await finish('save');
+    expect(text('count')).toBe('0');
+
+    // This Transition is still independent.
+    await click('about');
+    expect(text('tab')).toBe('About');
+    expect(text('count')).toBe('0');
+    expect(text('save')).toBe('saving');
+
+    await finish('save cleanup');
+    expect(text('count')).toBe('1');
+    expect(text('save')).toBe('idle');
+  });
+
+  it('holds an update that could belong to any of the running Actions until all of them finish', async () => {
+    const commits = [];
+    function Snapshot({count}) {
+      React.useLayoutEffect(() => {
+        commits.push([text('count'), text('slow'), text('fast')].join(', '));
+      });
+      return <b id="count">{count}</b>;
+    }
+    function App() {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <UpdateAfterAwaitButton id="slow" onSaved={() => {}} />
+          <UpdateAfterAwaitButton
+            id="fast"
+            onSaved={() => setCount(c => c + 1)}
+          />
+          <Snapshot count={count} />
+          <Tabs />
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('slow');
+    await click('fast');
+    // After an await React can't tell which Action is updating the count.
+    await finish('fast');
+    await finish('fast cleanup');
+    expect(text('fast')).toBe('saving');
+    expect(text('count')).toBe('0');
+
+    // A Transition that is not part of either Action is still not held.
+    await click('about');
+    expect(text('tab')).toBe('About');
+
+    commits.length = 0;
+    await finish('slow');
+    await finish('slow cleanup');
+    expect(text('slow')).toBe('idle');
+    expect(text('fast')).toBe('idle');
+    expect(text('count')).toBe('1');
+    // The update and both Actions are shown in the same commit.
+    expect(commits).toEqual(['1, idle, idle']);
+  });
+
+  it('does not add a later Action to the ones that share an update', async () => {
+    function App() {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <UpdateAfterAwaitButton id="slow" onSaved={() => {}} />
+          <UpdateAfterAwaitButton
+            id="fast"
+            onSaved={() => setCount(c => c + 1)}
+          />
+          <b id="count">{count}</b>
+          <SaveButton id="later" />
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('slow');
+    await click('fast');
+    await finish('fast');
+    await click('later');
+    expect(text('later')).toBe('saving');
+    await finish('later');
+    expect(text('later')).toBe('saved 1');
+    expect(text('fast')).toBe('saving');
+    expect(text('count')).toBe('0');
+
+    await finish('fast cleanup');
+    await finish('slow');
+    await finish('slow cleanup');
+    expect(text('count')).toBe('1');
+  });
+
+  it('keeps a queued useActionState action separate from other Actions', async () => {
+    function App() {
+      const [status, setStatus] = useState('none');
+      const [saves, save, isPending] = useActionState(async count => {
+        // This runs in the event for the first action, but for the second one
+        // it runs when the first one has finished.
+        startTransition(() => setStatus('saved ' + (count + 1)));
+        await work('queued');
+        return count + 1;
+      }, 0);
+      return (
+        <>
+          <button id="queued" onClick={() => startTransition(() => save())}>
+            {isPending ? 'saving' : `saved ${saves}`}
+          </button>
+          <b id="status">{status}</b>
+        </>
+      );
+    }
+    await render(
+      <>
+        <SaveButton id="slow" />
+        <App />
+        <Tabs />
+      </>,
+    );
+
+    await click('slow');
+    await click('queued');
+    await click('queued');
+    expect(text('queued')).toBe('saving');
+
+    await finish('queued');
+    // The second action is running now.
+    expect(text('queued')).toBe('saving');
+    expect(text('status')).toBe('none');
+    await click('about');
+    expect(text('tab')).toBe('About');
+
+    await finish('queued');
+    expect(text('queued')).toBe('saved 2');
+    expect(text('status')).toBe('saved 2');
+    expect(text('slow')).toBe('saving');
+
+    await finish('slow');
+    expect(text('slow')).toBe('saved 1');
+  });
+
+  it('stays independent after more Transitions than there are lanes', async () => {
+    await render(
+      <>
+        <SaveButton id="slow" />
+        <Tabs />
+      </>,
+    );
+
+    await click('slow');
+    for (let i = 0; i < 15; i++) {
+      await click('about');
+      expect(text('tab')).toBe('About');
+      await click('home');
+      expect(text('tab')).toBe('Home');
+      expect(text('slow')).toBe('saving');
+    }
+
+    await finish('slow');
+    expect(text('slow')).toBe('saved 1');
+  });
+
+  it('finishes when there are more running Actions than there are lanes', async () => {
+    const ids = [];
+    for (let i = 0; i < 15; i++) {
+      ids.push('save' + i);
+    }
+    await render(ids.map(id => <SaveButton key={id} id={id} />));
+
+    for (let i = 0; i < ids.length; i++) {
+      await click(ids[i]);
+      expect(text(ids[i])).toBe('saving');
+    }
+    for (let i = 0; i < ids.length; i++) {
+      await finish(ids[i]);
+    }
+    for (let i = 0; i < ids.length; i++) {
+      expect(text(ids[i])).toBe('saved 1');
+    }
+  });
+
+  it('applies updates to the same state in order', async () => {
+    function App() {
+      const [log, setLog] = useState('');
+      return (
+        <>
+          <button
+            id="action"
+            onClick={() =>
+              startTransition(async () => {
+                setLog(l => l + 'A');
+                await work('action');
+              })
+            }
+          />
+          <button
+            id="transition"
+            onClick={() => startTransition(() => setLog(l => l + 'B'))}
+          />
+          <b id="log">{log}</b>
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('action');
+    await click('transition');
+    // B comes after A in the queue, so it can't be shown without it.
+    expect(text('log')).toBe('');
+    await finish('action');
+    expect(text('log')).toBe('AB');
+  });
+
+  it('can leave the screen that started an Action', async () => {
+    function App() {
+      const [page, setPage] = useState('form');
+      return (
+        <>
+          <button
+            id="leave"
+            onClick={() => startTransition(() => setPage('list'))}
+          />
+          <b id="page">{page}</b>
+          {page === 'form' ? <SaveButton id="slow" /> : null}
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('slow');
+    await click('leave');
+    expect(text('page')).toBe('list');
+    expect(document.getElementById('slow')).toBe(null);
+    await finish('slow');
+    expect(text('page')).toBe('list');
+  });
+
+  it('reveals a hidden tree that several running Actions have updated', async () => {
+    function App() {
+      const [mode, setMode] = useState('visible');
+      return (
+        <>
+          <button
+            id="toggle"
+            onClick={() =>
+              flushSync(() =>
+                setMode(m => (m === 'visible' ? 'hidden' : 'visible')),
+              )
+            }
+          />
+          <React.Suspense fallback={<i id="loading">Loading</i>}>
+            <React.Activity mode={mode}>
+              <SaveButton id="slow" />
+              <SaveButton id="fast" />
+            </React.Activity>
+          </React.Suspense>
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('slow');
+    await click('fast');
+    await click('toggle');
+    await click('toggle');
+    expect(document.getElementById('loading')).toBe(null);
+    expect(text('slow')).toBe('saving');
+    expect(text('fast')).toBe('saving');
+
+    await finish('fast');
+    expect(document.getElementById('loading')).toBe(null);
+    expect(text('slow')).toBe('saving');
+    expect(text('fast')).toBe('saved 1');
+
+    await finish('slow');
+    expect(text('slow')).toBe('saved 1');
+  });
+
+  it('shows the result of an Action while a Transition from another event is loading', async () => {
+    const data = work('data');
+    function Page({isLoading}) {
+      return <b id="page">{isLoading ? React.use(data) || 'loaded' : 'old'}</b>;
+    }
+    function App() {
+      const [isLoading, setIsLoading] = useState(false);
+      return (
+        <>
+          <button
+            id="load"
+            onClick={() => startTransition(() => setIsLoading(true))}
+          />
+          <Page isLoading={isLoading} />
+          <SaveButton id="before" />
+          <SaveButton id="after" />
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('before');
+    await click('load');
+    await click('after');
+    expect(text('page')).toBe('old');
+
+    await finish('before');
+    expect(text('before')).toBe('saved 1');
+    await finish('after');
+    expect(text('after')).toBe('saved 1');
+    expect(text('page')).toBe('old');
+
+    await finish('data');
+    expect(text('page')).toBe('loaded');
+  });
+
+  it('starts an independent Action when an Action dispatches an event', async () => {
+    function App() {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <button
+            id="outer"
+            onClick={() =>
+              startTransition(async () => {
+                await work('outer');
+                startTransition(() => setCount(1));
+                document.getElementById('about').click();
+                await work('outer cleanup');
+              })
+            }
+          />
+          <b id="count">{count}</b>
+          <Tabs />
+        </>
+      );
+    }
+    await render(<App />);
+
+    await click('outer');
+    await finish('outer');
+    expect(text('tab')).toBe('About');
+    expect(text('count')).toBe('0');
+    await finish('outer cleanup');
+    expect(text('count')).toBe('1');
+  });
+
+  it('holds a Transition that starts outside of a React event', async () => {
+    let navigate;
+    function App() {
+      const [url, setUrl] = useState('/');
+      navigate = () => startTransition(() => setUrl('/about'));
+      return <b id="url">{url}</b>;
+    }
+    await render(
+      <>
+        <SaveButton id="slow" />
+        <App />
+      </>,
+    );
+
+    await click('slow');
+    // This could be code that runs after an await in the Action.
+    await act(() => navigate());
+    expect(text('url')).toBe('/');
+    await finish('slow');
+    expect(text('url')).toBe('/about');
+  });
+
+  describe('Transition types', () => {
+    let viewTransitionTypes;
+
+    beforeEach(() => {
+      viewTransitionTypes = [];
+      // The parts of the View Transition API that React needs, since JSDOM doesn't
+      // implement it.
+      global.CSS = {escape: name => name};
+      document.fonts = {status: 'loaded'};
+      document.documentElement.getAnimations = () => [];
+      document.documentElement.animate = () => ({cancel() {}});
+      document.startViewTransition = ({update, types}) => {
+        viewTransitionTypes.push(types);
+        const ready = Promise.resolve().then(update);
+        return {ready, finished: ready, skipTransition() {}};
+      };
+    });
+
+    afterEach(() => {
+      delete global.CSS;
+      delete document.fonts;
+      delete document.documentElement.getAnimations;
+      delete document.documentElement.animate;
+      delete document.startViewTransition;
+    });
+
+    function Counter({id, type, afterAwait}) {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <button
+            id={id}
+            onClick={() =>
+              startTransition(async () => {
+                React.addTransitionType(type);
+                if (!afterAwait) {
+                  setCount(c => c + 1);
+                }
+                await work(id);
+                if (afterAwait) {
+                  startTransition(() => setCount(c => c + 1));
+                }
+              })
+            }
+          />
+          <React.ViewTransition>
+            <b id={id + ' count'}>{count}</b>
+          </React.ViewTransition>
+        </>
+      );
+    }
+
+    function Navigation() {
+      const [url, setUrl] = useState('/');
+      return (
+        <>
+          <button
+            id="navigate"
+            onClick={() =>
+              startTransition(() => {
+                React.addTransitionType('navigation');
+                setUrl('/about');
+              })
+            }
+          />
+          <React.ViewTransition>
+            <b id="url">{url}</b>
+          </React.ViewTransition>
+        </>
+      );
+    }
+
+    // @gate enableViewTransition
+    it('only apply to the Transition that added them', async () => {
+      await render(
+        <>
+          <Counter id="slow" type="slow save" />
+          <Navigation />
+        </>,
+      );
+
+      await click('slow');
+      await click('navigate');
+      expect(text('url')).toBe('/about');
+      expect(viewTransitionTypes).toEqual([['navigation']]);
+
+      await finish('slow');
+      expect(text('slow count')).toBe('1');
+      expect(viewTransitionTypes).toEqual([['navigation'], ['slow save']]);
+    });
+
+    // @gate enableViewTransition
+    it('apply to an update after an await', async () => {
+      await render(
+        <>
+          <Counter id="slow" type="slow save" afterAwait={true} />
+          <Navigation />
+        </>,
+      );
+
+      await click('slow');
+      await click('navigate');
+      expect(viewTransitionTypes).toEqual([['navigation']]);
+
+      await finish('slow');
+      expect(text('slow count')).toBe('1');
+      expect(viewTransitionTypes).toEqual([['navigation'], ['slow save']]);
+    });
+
+    // @gate enableViewTransition
+    it('are combined when Actions finish together', async () => {
+      await render(
+        <>
+          <Counter id="first" type="first save" />
+          <Counter id="second" type="second save" afterAwait={true} />
+        </>,
+      );
+
+      await click('first');
+      await click('second');
+      // The update could be part of either Action.
+      await finish('second');
+      expect(viewTransitionTypes).toEqual([]);
+      await finish('first');
+      expect(text('first count')).toBe('1');
+      expect(text('second count')).toBe('1');
+      expect(viewTransitionTypes.length).toBe(1);
+      expect(viewTransitionTypes[0].slice().sort()).toEqual([
+        'first save',
+        'second save',
+      ]);
+    });
+  });
+});
