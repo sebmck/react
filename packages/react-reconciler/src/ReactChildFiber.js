@@ -69,6 +69,12 @@ import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {hasPartialChildren} from './ReactFiberPermanentFiber';
 import {PartialChildrenMode} from './ReactTypeOfMode';
+import {
+  addLeafUpdate,
+  canHaveLeafUpdates,
+  clearLeafUpdates,
+  isLeafUpdate,
+} from './ReactFiberLeafUpdates';
 import {hasChangedProvider} from './ReactFiberNewContext';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
 import is from 'shared/objectIs';
@@ -2410,6 +2416,7 @@ export function reconcileChildrenInPlace(
   const count = isList ? nextChildren.length : 1;
   // Something in the children may read a context that changed.
   const mayHaveContextChange = hasChangedProvider();
+  const mayHaveLeafUpdates = canHaveLeafUpdates(workInProgress);
   const firstChild = current.child;
   let previous: Fiber | null = null;
   let child = firstChild;
@@ -2471,7 +2478,16 @@ export function reconcileChildrenInPlace(
     } else {
       break;
     }
-    if (!isUnchanged) {
+    if (isUnchanged) {
+      disconnectUnusedWork(child, workInProgress);
+    } else if (
+      mayHaveLeafUpdates &&
+      isLeafUpdate(child, nextProps) &&
+      child.ref === nextRef
+    ) {
+      disconnectUnusedWork(child, workInProgress);
+      addLeafUpdate(workInProgress, child, nextProps);
+    } else {
       const work =
         reuseChild(child, nextProps) || createWorkInProgress(child, nextProps);
       work.return = workInProgress;
@@ -2486,14 +2502,13 @@ export function reconcileChildrenInPlace(
         previous.sibling = work;
       }
       previous = work;
-    } else {
-      disconnectUnusedWork(child, workInProgress);
     }
     child = child.sibling;
   }
   if (i < count || child !== null) {
     // Something was added, removed or moved.
     workInProgress.child = firstChild;
+    clearLeafUpdates(workInProgress);
     return false;
   }
   // If nothing changed, it shares its children with the current fiber.
