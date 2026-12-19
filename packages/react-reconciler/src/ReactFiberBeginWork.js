@@ -934,10 +934,9 @@ function getLanesOfRunningActions(
 ): Lanes {
   let lanes: Lanes = NoLanes;
   if (actions !== null) {
-    const runningActions = getPendingActionScopes();
     for (let i = 0; i < actions.length; i++) {
       const action = actions[i];
-      if (runningActions.indexOf(action) !== -1) {
+      if (action.thenable.status === 'pending') {
         lanes = mergeLanes(lanes, action.lane);
       }
     }

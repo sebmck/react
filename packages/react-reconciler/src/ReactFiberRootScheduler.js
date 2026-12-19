@@ -31,7 +31,6 @@ import {
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
-  peekNextTransitionUpdateLane,
   getNextLanesToFlushSync,
   checkIfRootIsPrerendering,
   isGestureRender,
@@ -81,7 +80,6 @@ import {
   syncNestedUpdateFlag,
 } from './ReactProfilerTimer';
 import {
-  getPendingActionLanes,
   joinPendingActions,
   peekPendingActionLane,
 } from './ReactFiberAsyncAction';
@@ -122,10 +120,12 @@ let currentEventTransitionLane: Lane = NoLane;
 // lane above, it includes the lanes of actions that started in earlier events.
 let currentEventUpdatedTransitionLanes: Lanes = NoLanes;
 
-// Whether we know which transition the running code is part of. If we do, its
-// updates get the lane of the current event. If we don't, they may be part of
-// any async action that is still running. See requestTransitionLane.
-let isTransitionLaneKnown: boolean = false;
+// The lane that the transitions in the current event will get once there are
+// any, if we already had to know.
+let currentEventReservedLane: Lane = NoLane;
+
+// The lane of the queued action that is being called, if any.
+let currentQueuedActionLane: Lane = NoLane;
 
 export function ensureRootIsScheduled(root: FiberRoot): void {
   // This function is called whenever a root receives an update. It does two
@@ -333,6 +333,7 @@ function processRootScheduleInMicrotask() {
     startDefaultTransitionIndicatorIfNeeded();
   }
 
+  currentEventReservedLane = NoLane;
   endLaneStorageEvent();
 }
 
@@ -691,33 +692,36 @@ export function runEventHandlers<A, B, R>(
   a: A,
   b: B,
 ): R {
-  const prevIsTransitionLaneKnown = isTransitionLaneKnown;
-  isTransitionLaneKnown = true;
+  // This is shared by all renderers, because an event handler can update more
+  // than one of them.
+  const prevIsInsideEventHandler = ReactSharedInternals.E;
+  ReactSharedInternals.E = true;
   try {
     return fn(a, b);
   } finally {
-    isTransitionLaneKnown = prevIsTransitionLaneKnown;
+    ReactSharedInternals.E = prevIsInsideEventHandler;
   }
 }
 
-// Calls a function as if it were called in the event that the lane is from.
-export function runWithTransitionLane(lane: Lane, fn: () => void): void {
-  const prevIsTransitionLaneKnown = isTransitionLaneKnown;
-  const prevEventTransitionLane = currentEventTransitionLane;
-  isTransitionLaneKnown = true;
-  currentEventTransitionLane = lane;
+// Calls a queued action. Its transitions get the lane of the event that it was
+// dispatched in.
+export function runQueuedAction(lane: Lane, fn: () => void): void {
+  const prevQueuedActionLane = currentQueuedActionLane;
+  currentQueuedActionLane = lane;
   try {
     fn();
   } finally {
-    isTransitionLaneKnown = prevIsTransitionLaneKnown;
-    currentEventTransitionLane = prevEventTransitionLane;
+    currentQueuedActionLane = prevQueuedActionLane;
   }
 }
 
 // The lane that a transition update would receive if there is one already, or
 // NoLane if it would have to claim a new one.
 export function peekExistingTransitionLane(): Lane {
-  if (!isTransitionLaneKnown) {
+  if (currentQueuedActionLane !== NoLane) {
+    return currentQueuedActionLane;
+  }
+  if (!ReactSharedInternals.E) {
     const actionLane = peekPendingActionLane();
     if (actionLane !== NoLane) {
       return actionLane;
@@ -726,14 +730,22 @@ export function peekExistingTransitionLane(): Lane {
   return currentEventTransitionLane;
 }
 
-// Peek at the lane a transition update would receive without claiming it,
-// so reading lane storage alone doesn't advance the transition lane or
-// make a form submission look pending.
+// Peek at the lane a transition update would receive without marking it as
+// updated, so reading lane storage alone doesn't make a form submission look
+// pending.
 export function peekTransitionLane(): Lane {
   const lane = peekExistingTransitionLane();
-  return lane !== NoLane
-    ? lane
-    : peekNextTransitionUpdateLane(getPendingActionLanes());
+  return lane !== NoLane ? lane : reserveCurrentEventLane();
+}
+
+function reserveCurrentEventLane(): Lane {
+  if (currentEventReservedLane === NoLane) {
+    currentEventReservedLane = claimNextTransitionUpdateLane();
+    // The lane is reset when we process the schedule. Ensure that happens even
+    // if nothing is updated, so that the next event doesn't reuse the lane.
+    ensureScheduleIsScheduled();
+  }
+  return currentEventReservedLane;
 }
 
 export function requestTransitionLane(
@@ -742,8 +754,8 @@ export function requestTransitionLane(
   // TODO: Make this non-nullable. Requires a tweak to useOptimistic.
   transition: Transition | null,
 ): Lane {
-  let lane = NoLane;
-  if (!isTransitionLaneKnown) {
+  let lane = currentQueuedActionLane;
+  if (lane === NoLane && !ReactSharedInternals.E) {
     // This is not an event handler. We may be after an `await` in an async
     // action, so the update has to be shown together with that action. There is
     // no way to tell whether that's the case, or which action it is.
@@ -752,15 +764,13 @@ export function requestTransitionLane(
   if (lane === NoLane) {
     // All transitions within the same event share a lane.
     if (currentEventTransitionLane === NoLane) {
-      currentEventTransitionLane = claimNextTransitionUpdateLane(
-        getPendingActionLanes(),
-      );
+      currentEventTransitionLane = reserveCurrentEventLane();
     }
     lane = currentEventTransitionLane;
   }
   currentEventUpdatedTransitionLanes |= lane;
-  // The lanes are reset when we process the schedule. Ensure that happens even
-  // if nothing is updated, so that the next event doesn't reuse the lane.
+  // We start the default indicator and reset these lanes when we process the
+  // schedule, even if no root is updated.
   ensureScheduleIsScheduled();
   return lane;
 }
@@ -775,6 +785,6 @@ export function markIndicatorHandled(root: FiberRoot): void {
     // Clear its lanes from the indicator lanes. We don't need to show a
     // separate loading state for them.
     root.indicatorLanes &= ~currentEventUpdatedTransitionLanes;
-    markIsomorphicIndicatorHandled();
+    markIsomorphicIndicatorHandled(currentEventUpdatedTransitionLanes);
   }
 }

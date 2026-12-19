@@ -12,7 +12,7 @@ import type {
   GestureProvider,
   GestureOptions,
 } from 'shared/ReactTypes';
-import {NoLane, type Lanes} from './ReactFiberLane';
+import {NoLane, addTransitionTypesToLane, type Lanes} from './ReactFiberLane';
 import type {StackCursor} from './ReactFiberStack';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
@@ -27,13 +27,9 @@ import {
   getWorkInProgressTransitions,
   markTransitionStarted,
 } from './ReactFiberWorkLoop';
-import {queueTransitionTypes} from './ReactFiberTransitionTypes';
 
 import ReactSharedInternals from 'shared/ReactSharedInternals';
-import {
-  addTransitionTypesToLane,
-  entangleAsyncAction,
-} from './ReactFiberAsyncAction';
+import {entangleAsyncAction} from './ReactFiberAsyncAction';
 import {startAsyncTransitionTimer} from './ReactProfilerTimer';
 import {
   firstScheduledRoot,
@@ -90,24 +86,17 @@ ReactSharedInternals.S = function onStartTransitionFinishForReconciler(
     entangleAsyncAction(transition, thenable);
   }
   if (enableViewTransition) {
-    let lane = peekExistingTransitionLane();
-    // If there is no lane, there are no updates that the types could apply to.
-    if (lane !== NoLane) {
-      if (transition.types !== null) {
-        // This may entangle actions, same as if we had updated something.
-        lane = requestTransitionLane(transition);
-      }
-      const transitionTypes = addTransitionTypesToLane(lane, transition.types);
-      if (transitionTypes !== null) {
-        // Within this Transition we should've now scheduled any roots we have updates
-        // to work on. If there are no updates on a root, then the Transition type won't
-        // be applied to that root.
-        let root = firstScheduledRoot;
-        while (root !== null) {
-          queueTransitionTypes(root, lane, transitionTypes);
-          root = root.next;
-        }
-      }
+    const transitionTypes = transition.types;
+    if (
+      transitionTypes !== null &&
+      // If there is no lane yet, then nothing was updated that the types could
+      // apply to.
+      peekExistingTransitionLane() !== NoLane
+    ) {
+      addTransitionTypesToLane(
+        requestTransitionLane(transition),
+        transitionTypes,
+      );
     }
   }
   if (prevOnStartTransitionFinish !== null) {

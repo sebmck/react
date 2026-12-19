@@ -142,14 +142,13 @@ import type {ThenableState} from './ReactFiberThenable';
 import type {Transition} from 'react/src/ReactStartTransition';
 import {
   entangleAsyncAction,
-  getPendingActionLanes,
   peekPendingActionThenable,
   chainThenableValue,
 } from './ReactFiberAsyncAction';
 import {
-  peekTransitionLane,
+  peekExistingTransitionLane,
   requestTransitionLane,
-  runWithTransitionLane,
+  runQueuedAction,
 } from './ReactFiberRootScheduler';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {requestCurrentTransition} from './ReactFiberTransition';
@@ -2225,11 +2224,15 @@ function dispatchActionState<S, P>(
     return;
   }
 
+  // Check if we're inside a transition. If so, we'll need to restore the
+  // transition context when the action is run.
+  const prevTransition = ReactSharedInternals.T;
   const actionNode: ActionStateQueueNode<S, P> = {
     payload,
     action: currentAction,
     next: null as any, // circular
-    transitionLane: NoLane,
+    transitionLane:
+      prevTransition !== null ? requestTransitionLane(prevTransition) : NoLane,
 
     status: 'pending',
     value: null,
@@ -2244,21 +2247,13 @@ function dispatchActionState<S, P>(
     },
   };
 
-  // Check if we're inside a transition. If so, we'll need to restore the
-  // transition context when the action is run.
-  const prevTransition = ReactSharedInternals.T;
   if (prevTransition !== null) {
     // Optimistically update the pending state, similar to useTransition.
     // This will be reverted automatically when all actions are finished.
     setPendingState(true);
-    // `actionNode` is a thenable that resolves to the return value of
-    // the action.
-    setState(actionNode);
-    actionNode.transitionLane = requestTransitionLane(prevTransition);
-  } else {
-    // This is not a transition.
-    setState(actionNode);
   }
+  // `actionNode` is a thenable that resolves to the return value of the action.
+  setState(actionNode);
 
   const last = actionQueue.pending;
   if (last === null) {
@@ -2446,7 +2441,7 @@ function onActionSuccess<S, P>(
 
       // Run the next action.
       if (next.transitionLane !== NoLane) {
-        runWithTransitionLane(next.transitionLane, () =>
+        runQueuedAction(next.transitionLane, () =>
           runActionStateAction(actionQueue, next),
         );
       } else {
@@ -3862,7 +3857,7 @@ function dispatchOptimisticSetState<S, A>(
 
       // Once AsyncContext starts landing in browsers, we will provide better
       // warnings in development for these cases.
-      if (includesSomeLane(getPendingActionLanes(), peekTransitionLane())) {
+      if (peekPendingActionThenable(peekExistingTransitionLane()) !== null) {
         // The update will be part of a pending async action. Don't warn.
       } else {
         // There's no pending async action. The most likely cause is that we're

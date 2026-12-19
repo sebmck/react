@@ -14,13 +14,15 @@ import type {
 } from 'shared/ReactTypes';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {Transition} from 'react/src/ReactStartTransition';
-import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
+import {requestTransitionLane} from './ReactFiberRootScheduler';
 import {
-  requestTransitionLane,
-  ensureScheduleIsScheduled,
-} from './ReactFiberRootScheduler';
-import {NoLane, NoLanes, holdLanes, releaseLanes} from './ReactFiberLane';
+  NoLane,
+  NoLanes,
+  combineLanes,
+  holdLanes,
+  releaseLanes,
+} from './ReactFiberLane';
 import {
   hasScheduledTransitionWork,
   clearAsyncTransitionTimer,
@@ -30,7 +32,6 @@ import {
   enableProfilerTimer,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
-import {mergeTransitionTypes} from './ReactFiberTransitionTypes';
 
 import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
@@ -54,15 +55,14 @@ export type AsyncActionScope = {
   +thenable: Thenable<void>,
   +listeners: Array<() => mixed>,
   group: AsyncActionGroup,
+  // Whether nothing on the screen shows that the action is running, so that we
+  // have to show the default indicator (enableDefaultTransitionIndicator only).
+  needsIndicator: boolean,
 };
 
 type AsyncActionGroup = {
-  // The lanes of all the scopes in the group.
-  lanes: Lanes,
   // The number of actions in the group that are still running.
   pendingCount: number,
-  // Every Transition type that was added by an action in the group.
-  transitionTypes: null | TransitionTypes,
 };
 
 // The scopes of all the groups that haven't finished, oldest first.
@@ -82,7 +82,6 @@ let pendingIsomorphicIndicator: null | (() => void) = null;
 // The number of roots that have pending Transitions that depend on the
 // started isomorphic indicator.
 let pendingEntangledRoots: number = 0;
-let needsIsomorphicIndicator: boolean = false;
 
 function getPendingScope(lane: Lane): AsyncActionScope | null {
   if ((pendingScopeLanes & lane) !== NoLanes) {
@@ -109,17 +108,12 @@ function createScope(lane: Lane): AsyncActionScope {
     lane,
     thenable,
     listeners,
-    group: {lanes: lane, pendingCount: 0, transitionTypes: null},
+    group: {pendingCount: 0},
+    needsIndicator: enableDefaultTransitionIndicator,
   };
   pendingScopes.push(scope);
   pendingScopeLanes |= lane;
   holdLanes(lane);
-  if (enableDefaultTransitionIndicator) {
-    needsIsomorphicIndicator = true;
-    // We'll check if we need a default indicator in a microtask. Ensure
-    // we have this scheduled even if no root is scheduled.
-    ensureScheduleIsScheduled();
-  }
   return scope;
 }
 
@@ -144,8 +138,11 @@ export function entangleAsyncAction<S>(
 function finishActionGroup(group: AsyncActionGroup): void {
   const finishedScopes = pendingScopes.filter(scope => scope.group === group);
   pendingScopes = pendingScopes.filter(scope => scope.group !== group);
-  pendingScopeLanes &= ~group.lanes;
-  releaseLanes(group.lanes);
+  for (let i = 0; i < finishedScopes.length; i++) {
+    const lane = finishedScopes[i].lane;
+    pendingScopeLanes &= ~lane;
+    releaseLanes(lane);
+  }
 
   if (pendingScopes.length === 0) {
     if (enableProfilerTimer && enableComponentPerformanceTrack) {
@@ -159,11 +156,8 @@ function finishActionGroup(group: AsyncActionGroup): void {
         clearAsyncTransitionTimer();
       }
     }
-    needsIsomorphicIndicator = false;
-    if (pendingEntangledRoots === 0) {
-      stopIsomorphicDefaultIndicator();
-    }
   }
+  stopIsomorphicDefaultIndicatorIfNotNeeded();
 
   // Mark every scope as finished before notifying anyone.
   for (let i = 0; i < finishedScopes.length; i++) {
@@ -199,30 +193,12 @@ export function joinPendingActions(): Lane {
     if (otherGroup !== group) {
       // This is the only scope in its group: we always combine all the scopes,
       // so only the oldest ones can be in a group already.
-      group.lanes |= otherGroup.lanes;
       group.pendingCount += otherGroup.pendingCount;
-      if (otherGroup.transitionTypes !== null) {
-        group.transitionTypes = mergeTransitionTypes(
-          group.transitionTypes,
-          otherGroup.transitionTypes,
-        );
-      }
       scope.group = group;
+      combineLanes(pendingScopeLanes);
     }
   }
   return pendingScopes[0].lane;
-}
-
-// The lanes of every action that hasn't finished.
-export function getPendingActionLanes(): Lanes {
-  return pendingScopeLanes;
-}
-
-// If the lane is part of an action that hasn't finished, returns the lanes that
-// have to be shown together with it, including the lane itself.
-export function getLanesOfActionGroup(lane: Lane): Lanes {
-  const scope = getPendingScope(lane);
-  return scope === null ? NoLanes : scope.group.lanes;
 }
 
 // If the lane is part of an action that hasn't finished, returns a thenable to
@@ -234,27 +210,6 @@ export function peekPendingActionThenable(lane: Lane): Thenable<void> | null {
 
 export function getPendingActionScopes(): Array<AsyncActionScope> {
   return pendingScopes;
-}
-
-// Adds the types to the actions that the lane is part of, if any, because the
-// updates that they apply to may come later. Returns every type that applies to
-// the lane.
-export function addTransitionTypesToLane(
-  lane: Lane,
-  transitionTypes: null | TransitionTypes,
-): null | TransitionTypes {
-  const scope = getPendingScope(lane);
-  if (scope === null) {
-    return transitionTypes;
-  }
-  const group = scope.group;
-  if (transitionTypes !== null) {
-    group.transitionTypes = mergeTransitionTypes(
-      group.transitionTypes,
-      transitionTypes,
-    );
-  }
-  return group.transitionTypes;
 }
 
 export function chainThenableValue<T>(
@@ -326,7 +281,7 @@ export function startIsomorphicDefaultIndicatorIfNeeded() {
   if (!enableDefaultTransitionIndicator) {
     return;
   }
-  if (!needsIsomorphicIndicator) {
+  if (!pendingScopes.some(scope => scope.needsIndicator)) {
     return;
   }
   if (
@@ -355,7 +310,15 @@ function stopIsomorphicDefaultIndicator() {
 }
 
 function releaseIsomorphicIndicator() {
-  if (--pendingEntangledRoots === 0) {
+  pendingEntangledRoots--;
+  stopIsomorphicDefaultIndicatorIfNotNeeded();
+}
+
+function stopIsomorphicDefaultIndicatorIfNotNeeded() {
+  if (
+    pendingEntangledRoots === 0 &&
+    !pendingScopes.some(scope => scope.needsIndicator)
+  ) {
     stopIsomorphicDefaultIndicator();
   }
 }
@@ -369,6 +332,11 @@ export function retainIsomorphicIndicator(): () => void {
   return releaseIsomorphicIndicator;
 }
 
-export function markIsomorphicIndicatorHandled(): void {
-  needsIsomorphicIndicator = false;
+export function markIsomorphicIndicatorHandled(lanes: Lanes): void {
+  for (let i = 0; i < pendingScopes.length; i++) {
+    const scope = pendingScopes[i];
+    if ((scope.lane & lanes) !== NoLanes) {
+      scope.needsIndicator = false;
+    }
+  }
 }

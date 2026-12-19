@@ -744,6 +744,206 @@ describe('ReactDOMAsyncActions', () => {
     expect(text('page')).toBe('loaded');
   });
 
+  it('does not reuse the lane of an Action that has finished but is not shown yet', async () => {
+    function Counter() {
+      const [count, setCount] = useState(0);
+      return (
+        <button
+          id="counter"
+          onClick={() => startTransition(() => setCount(c => c + 1))}>
+          {count}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <SaveButton id="save" />
+        <Counter />
+      </>,
+    );
+
+    await click('save');
+    await click('save');
+    // The first save is not shown until the second one has finished, too.
+    await finish('save');
+    expect(text('save')).toBe('saving');
+
+    for (let i = 1; i <= 14; i++) {
+      await click('counter');
+      expect(text('counter')).toBe(String(i));
+    }
+    await finish('save');
+    expect(text('save')).toBe('saved 2');
+  });
+
+  it('shows all updates of an Action at once if it was hidden while running', async () => {
+    const commits = [];
+    function Counter() {
+      const [count, setCount] = useState(0);
+      React.useLayoutEffect(() => {
+        commits.push(count);
+      }, [count]);
+      return (
+        <button
+          id="counter"
+          onClick={() =>
+            startTransition(async () => {
+              setCount(c => c + 1);
+              await work('counter');
+              startTransition(() => setCount(c => c + 10));
+            })
+          }>
+          {count}
+        </button>
+      );
+    }
+    let setMode;
+    function App() {
+      const [mode, _setMode] = useState('visible');
+      setMode = _setMode;
+      return (
+        <React.Activity mode={mode}>
+          <Counter />
+        </React.Activity>
+      );
+    }
+    await render(
+      <>
+        <UpdateAfterAwaitButton id="slow" onSaved={() => {}} />
+        <App />
+      </>,
+    );
+
+    await click('slow');
+    await click('counter');
+    await act(() => flushSync(() => setMode('hidden')));
+    await finish('counter');
+    await act(() => flushSync(() => setMode('visible')));
+    expect(text('counter')).toBe('0');
+
+    commits.length = 0;
+    await finish('slow');
+    await finish('slow cleanup');
+    expect(text('counter')).toBe('11');
+    expect(commits).toEqual([11]);
+  });
+
+  it('shows Actions at once if an update in another root could belong to either of them', async () => {
+    const commits = [];
+    let setOther;
+    function Other() {
+      const [value, _setOther] = useState('initial');
+      setOther = _setOther;
+      return value;
+    }
+    function App() {
+      const [a, setA] = useState(0);
+      const [b, setB] = useState(0);
+      React.useLayoutEffect(() => {
+        commits.push(`a: ${a}, b: ${b}`);
+      }, [a, b]);
+      return (
+        <>
+          <button
+            id="a"
+            onClick={() =>
+              startTransition(async () => {
+                setA(1);
+                await work('a');
+              })
+            }
+          />
+          <button
+            id="b"
+            onClick={() =>
+              startTransition(async () => {
+                setB(1);
+                await work('b');
+                startTransition(() => setOther('updated'));
+              })
+            }
+          />
+        </>
+      );
+    }
+    await render(<App />);
+    const otherContainer = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(otherContainer);
+    await act(() => otherRoot.render(<Other />));
+
+    await click('a');
+    await click('b');
+    commits.length = 0;
+    await finish('b');
+    expect(commits).toEqual([]);
+    expect(otherContainer.textContent).toBe('initial');
+    await finish('a');
+    expect(commits).toEqual(['a: 1, b: 1']);
+    expect(otherContainer.textContent).toBe('updated');
+  });
+
+  describe('default Transition indicator', () => {
+    let log;
+
+    beforeEach(() => {
+      log = [];
+    });
+
+    async function renderWithIndicator(element) {
+      const root = ReactDOMClient.createRoot(container, {
+        onDefaultTransitionIndicator() {
+          log.push('start');
+          return () => log.push('stop');
+        },
+      });
+      await act(() => root.render(element));
+      log.length = 0;
+    }
+
+    function SilentAction({id}) {
+      return (
+        <button id={id} onClick={() => startTransition(async () => work(id))} />
+      );
+    }
+
+    // @gate enableDefaultTransitionIndicator
+    it('keeps running when an unrelated Transition commits', async () => {
+      await renderWithIndicator(
+        <>
+          <SilentAction id="silent" />
+          <Tabs />
+        </>,
+      );
+      await click('silent');
+      expect(log).toEqual(['start']);
+      await click('about');
+      expect(text('tab')).toBe('About');
+      expect(log).toEqual(['start']);
+      await finish('silent');
+      expect(log).toEqual(['start', 'stop']);
+    });
+
+    // @gate enableDefaultTransitionIndicator
+    it('stops when the Action that needs it finishes', async () => {
+      await renderWithIndicator(
+        <>
+          <SaveButton id="slow" />
+          <SilentAction id="silent" />
+        </>,
+      );
+      // This shows its own pending state.
+      await click('slow');
+      expect(log).toEqual([]);
+      await click('silent');
+      expect(log).toEqual(['start']);
+      await finish('silent');
+      expect(log).toEqual(['start', 'stop']);
+      expect(text('slow')).toBe('saving');
+      await finish('slow');
+      expect(log).toEqual(['start', 'stop']);
+    });
+  });
+
   it('starts an independent Action when an Action dispatches an event', async () => {
     function App() {
       const [count, setCount] = useState(0);
@@ -904,6 +1104,63 @@ describe('ReactDOMAsyncActions', () => {
       await finish('slow');
       expect(text('slow count')).toBe('1');
       expect(viewTransitionTypes).toEqual([['navigation'], ['slow save']]);
+    });
+
+    function TypeAfterAwaitButton({onSaved}) {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <button
+            id="fast"
+            onClick={() =>
+              startTransition(async () => {
+                setCount(1);
+                await work('fast');
+                if (onSaved) {
+                  onSaved();
+                }
+                React.addTransitionType('saved');
+              })
+            }
+          />
+          <React.ViewTransition>
+            <b id="fast count">{count}</b>
+          </React.ViewTransition>
+        </>
+      );
+    }
+
+    // @gate enableViewTransition
+    it('can be added after an await', async () => {
+      await render(<TypeAfterAwaitButton />);
+      await click('fast');
+      await finish('fast');
+      expect(text('fast count')).toBe('1');
+      expect(viewTransitionTypes).toEqual([['saved']]);
+    });
+
+    // @gate enableViewTransition
+    it('can be added after an await while another Action is running', async () => {
+      function App() {
+        const [toast, setToast] = useState('');
+        return (
+          <>
+            <button
+              id="slow"
+              onClick={() => startTransition(async () => work('slow'))}
+            />
+            <TypeAfterAwaitButton onSaved={() => setToast('Saved')} />
+            {toast}
+          </>
+        );
+      }
+      await render(<App />);
+      await click('slow');
+      await click('fast');
+      await finish('fast');
+      await finish('slow');
+      expect(text('fast count')).toBe('1');
+      expect(viewTransitionTypes).toEqual([['saved']]);
     });
 
     // @gate enableViewTransition

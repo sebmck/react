@@ -19,7 +19,6 @@ import type {
   ReactDebugInfo,
   ReactKey,
 } from 'shared/ReactTypes';
-import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Ledger} from 'react-server/src/ReactFlightLedgers';
 import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
@@ -292,8 +291,6 @@ type BaseFiberRootProperties = {
 
   formState: ReactFormState<any, any> | null,
 
-  // enableViewTransition only
-  transitionTypes: LaneMap<null | TransitionTypes>,
   // enableGestureTransition only
   pendingGestures: null | ScheduledGesture,
   gestureClone: null | Instance,

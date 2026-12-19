@@ -89,6 +89,11 @@ describe('ReactStartTransitionMultipleRenderers', () => {
 
   afterEach(() => {
     document.body.removeChild(container);
+    // Undo the mocks that share these modules between two copies of a renderer.
+    jest.mock('shared/ReactSharedInternals', () =>
+      jest.requireActual('react/src/ReactSharedInternalsClient'),
+    );
+    jest.mock('scheduler', () => jest.requireActual('scheduler/unstable_mock'));
   });
 
   // This test imports multiple reconcilers. Because of how the renderers are
@@ -139,5 +144,61 @@ describe('ReactStartTransitionMultipleRenderers', () => {
     assertLog(['Not pending', 'Not pending']);
     expect(container.textContent).toEqual('Not pending');
     expect(noopRoot).toMatchRenderedOutput('Not pending');
+  });
+
+  it('a Transition in an event handler is not held in any renderer by an Action from another event', async () => {
+    // Load a second copy of the renderer that shares the same copy of React.
+    const SharedInternals = require('shared/ReactSharedInternals');
+    const SharedScheduler = Scheduler;
+    jest.resetModules();
+    jest.doMock('shared/ReactSharedInternals', () => SharedInternals);
+    jest.doMock('scheduler', () => SharedScheduler);
+    const OtherReactDOMClient = require('react-dom/client');
+    expect(OtherReactDOMClient).not.toBe(ReactDOMClient);
+
+    let finishSave;
+    let setOtherTab;
+    function App() {
+      const [tab, setTab] = React.useState('Home');
+      return (
+        <>
+          <button
+            id="save"
+            onClick={() =>
+              startTransition(
+                () => new Promise(resolve => (finishSave = resolve)),
+              )
+            }
+          />
+          <button
+            id="about"
+            onClick={() =>
+              startTransition(() => {
+                setTab('About');
+                setOtherTab('About');
+              })
+            }
+          />
+          {tab}
+        </>
+      );
+    }
+    function OtherApp() {
+      const [tab, setTab] = React.useState('Home');
+      setOtherTab = setTab;
+      return tab;
+    }
+
+    const otherContainer = document.createElement('div');
+    await act(() => {
+      ReactDOMClient.createRoot(container).render(<App />);
+      OtherReactDOMClient.createRoot(otherContainer).render(<OtherApp />);
+    });
+
+    await act(() => document.getElementById('save').click());
+    await act(() => document.getElementById('about').click());
+    expect(container.textContent).toBe('About');
+    expect(otherContainer.textContent).toBe('About');
+    await act(() => finishSave());
   });
 });
