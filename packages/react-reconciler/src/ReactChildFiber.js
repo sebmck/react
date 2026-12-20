@@ -607,6 +607,19 @@ function createChildReconciler(
     const inPlace = existing.filter(isInPlace);
     const childInUse = getChildInUse(returnFiber, firstChild);
     keepLongestRun(existing, childInUse === null ? [] : [childInUse]);
+    if (
+      existing.filter(isInPlace).length <= inPlace.length &&
+      (childInUse === null || inPlace.includes(childInUse))
+    ) {
+      // It doesn't save anything. Moving others than usual can still be visible,
+      // because the browser scrolls with the first one that's on the screen.
+      existing.forEach(fiber => {
+        fiber.flags |= Placement;
+      });
+      inPlace.forEach(fiber => {
+        fiber.flags &= ~Placement;
+      });
+    }
     const isReset = (fiber: Fiber) =>
       fiber === childInUse || wouldMoveResetFiber(fiber.alternate as any);
     if (existing.some(fiber => !isInPlace(fiber) && isReset(fiber))) {
