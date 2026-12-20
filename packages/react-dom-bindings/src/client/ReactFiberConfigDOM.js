@@ -29,7 +29,7 @@ import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
 import {NotPending} from '../shared/ReactDOMFormActions';
 
-import {isTemplate} from 'shared/ReactElementTemplate';
+import {expandTemplate, isTemplate} from 'shared/ReactElementTemplate';
 import {setSrcObject} from './ReactDOMSrcObject';
 
 import {getCurrentRootHostContainer} from 'react-reconciler/src/ReactFiberHostContext';
@@ -300,7 +300,10 @@ let selectionInformation: null | SelectionInformation = null;
 
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
 
-import {appendPlainChildren} from './ReactDOMPlainChildren';
+import {
+  appendPlainChildren,
+  updatePlainChildren,
+} from './ReactDOMPlainChildren';
 import {fillTemplate, getPlaceholders} from './ReactDOMTemplate';
 export {
   supportsPlainChildren,
@@ -1114,13 +1117,19 @@ export function commitUpdate(
 ): void {
   // Diff and update the properties.
   if (isTemplate(newProps)) {
-    fillTemplate(
+    const didFill = fillTemplate(
       domElement,
       (newProps as any).$t,
       isTemplate(oldProps) ? (oldProps as any).$v : null,
       (newProps as any).$v,
       false,
     );
+    if (!didFill) {
+      const prev = expandTemplate(oldProps);
+      const next = expandTemplate(newProps);
+      updateProperties(domElement, type, prev, next);
+      updatePlainChildren(domElement, prev.children, next.children);
+    }
   } else {
     updateProperties(domElement, type, oldProps, newProps);
   }

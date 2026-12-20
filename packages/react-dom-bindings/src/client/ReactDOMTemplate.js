@@ -22,12 +22,27 @@ import {
 } from './ReactDOMComponent';
 import setTextContent from './setTextContent';
 
-function getNode(root: any, path: Array<number>): any {
+// Returns null if something else added or removed nodes next to it.
+function getNode(root: any, templateRoot: any, path: Array<number>): any {
   let node = root;
+  let templateNode = templateRoot;
   for (let i = 0; i < path.length; i++) {
-    node = node.firstChild;
-    for (let j = path[i]; j > 0; j--) {
-      node = node.nextSibling;
+    let child = node.firstChild;
+    let templateChild = templateNode.firstChild;
+    let position = path[i];
+    while (templateChild !== null) {
+      if (child === null) {
+        return null;
+      }
+      if (position-- === 0) {
+        node = child;
+        templateNode = templateChild;
+      }
+      child = child.nextSibling;
+      templateChild = templateChild.nextSibling;
+    }
+    if (child !== null) {
+      return null;
     }
   }
   return node;
@@ -40,13 +55,14 @@ export function getPlaceholders(template: ElementTemplate): Array<any> {
   );
 }
 
+// Returns false if it can't be updated by position.
 export function fillTemplate(
   root: any,
   template: ElementTemplate,
   prevValues: Array<any> | null,
   values: Array<any>,
   isNew: boolean,
-): void {
+): boolean {
   const holes = template.holes;
   for (let i = 0; i < holes.length; i++) {
     const value = values[i];
@@ -55,29 +71,32 @@ export function fillTemplate(
       continue;
     }
     const [path, kind, type, name] = holes[i];
+    if (kind === Handler && (name !== 'onClick' || value == null)) {
+      // Events look for these in the props.
+      continue;
+    }
+    const node = getNode(root, template.node, path);
+    if (node === null) {
+      return false;
+    }
     switch (kind) {
       case TextContent:
         // eslint-disable-next-line react-internal/safe-string-coercion
-        setTextContent(getNode(root, path), '' + value);
+        setTextContent(node, '' + value);
         break;
       case TextNode:
         // eslint-disable-next-line react-internal/safe-string-coercion
-        getNode(root, path).nodeValue = '' + value;
+        node.nodeValue = '' + value;
         break;
       case Attribute:
-        updateProperties(
-          getNode(root, path),
-          type,
-          {[name]: prevValue},
-          {[name]: value},
-        );
+        updateProperties(node, type, {[name]: prevValue}, {[name]: value});
         break;
       case Handler:
-        // Events look for these in the props.
-        if (name === 'onClick' && prevValue == null && value != null) {
-          trapClickOnNonInteractiveElement(getNode(root, path));
+        if (prevValue == null) {
+          trapClickOnNonInteractiveElement(node);
         }
         break;
     }
   }
+  return true;
 }

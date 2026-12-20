@@ -10,6 +10,7 @@
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {Instance} from './ReactFiberConfig';
 
+import {expandTemplate} from 'shared/ReactElementTemplate';
 import {
   getCurrentSibling,
   getCurrentFirstChild,
@@ -124,7 +125,10 @@ export function createTestNameSelector(id: string): TestNameSelector {
 function findFiberRootForHostRoot(hostRoot: Instance): Fiber {
   const maybeFiber = getInstanceFromNode(hostRoot as any);
   if (maybeFiber != null) {
-    if (typeof maybeFiber.memoizedProps['data-testname'] !== 'string') {
+    if (
+      typeof expandTemplate(maybeFiber.memoizedProps)['data-testname'] !==
+      'string'
+    ) {
       throw new Error(
         'Invalid host root specified. Should be either a React container or a node with a testname attribute.',
       );
@@ -198,7 +202,7 @@ function matchSelector(fiber: Fiber, selector: Selector): boolean {
         tag === HostHoistable ||
         tag === HostSingleton
       ) {
-        const dataTestID = fiber.memoizedProps['data-testname'];
+        const dataTestID = expandTemplate(fiber.memoizedProps)['data-testname'];
         if (
           typeof dataTestID === 'string' &&
           dataTestID.toLowerCase() ===
