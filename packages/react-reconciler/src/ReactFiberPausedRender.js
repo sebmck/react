@@ -37,7 +37,6 @@ import {
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {forEachDirectUpdate, hasDirectUpdates} from './ReactFiberDirectUpdates';
-import {isInRevealedTree} from './ReactFiberHiddenContext';
 import {hasChangedProvider} from './ReactFiberNewContext';
 import {
   DidCapture,
@@ -1201,7 +1200,6 @@ function canAddChildrenWithWork(
     enablePermanentTree &&
     current !== null &&
     canRenderPartialChildren(current, renderLanes) &&
-    !isInRevealedTree() &&
     !hasChangedProvider()
   );
 }
