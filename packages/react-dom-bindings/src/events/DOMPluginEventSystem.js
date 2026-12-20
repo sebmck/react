@@ -43,15 +43,19 @@ import {
   getClosestInstanceFromNode,
   getEventListenerSet,
   getEventHandlerListeners,
+  getFiberCurrentPropsFromNode,
 } from '../client/ReactDOMComponentTree';
 import {COMMENT_NODE, DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
-import getListener from './getListener';
+import getListener, {getListenerFromProps} from './getListener';
+import {hasPlainChildren} from 'react-reconciler/src/ReactFiberPlainChildren';
+import {forEachPlainParent} from '../client/ReactDOMPlainChildren';
 import {passiveBrowserEventsSupported} from './checkPassiveEvents';
 
 import {
   enableLegacyFBSupport,
   enableCreateEventHandleAPI,
+  enableElementsWithoutFibers,
   enableScopeAPI,
   disableCommentsAsDOMContainers,
   enableScrollEndPolyfill,
@@ -269,10 +273,15 @@ function processDispatchQueueItemsInOrder(
   inCapturePhase: boolean,
 ): void {
   let previousInstance;
+  let previousTarget;
   if (inCapturePhase) {
     for (let i = dispatchListeners.length - 1; i >= 0; i--) {
       const {instance, currentTarget, listener} = dispatchListeners[i];
-      if (instance !== previousInstance && event.isPropagationStopped()) {
+      if (
+        // Elements without fibers have the same instance.
+        (instance !== previousInstance || currentTarget !== previousTarget) &&
+        event.isPropagationStopped()
+      ) {
         return;
       }
       if (__DEV__ && instance !== null) {
@@ -287,11 +296,16 @@ function processDispatchQueueItemsInOrder(
         executeDispatch(event, listener, currentTarget);
       }
       previousInstance = instance;
+      previousTarget = currentTarget;
     }
   } else {
     for (let i = 0; i < dispatchListeners.length; i++) {
       const {instance, currentTarget, listener} = dispatchListeners[i];
-      if (instance !== previousInstance && event.isPropagationStopped()) {
+      if (
+        // Elements without fibers have the same instance.
+        (instance !== previousInstance || currentTarget !== previousTarget) &&
+        event.isPropagationStopped()
+      ) {
         return;
       }
       if (__DEV__ && instance !== null) {
@@ -306,6 +320,7 @@ function processDispatchQueueItemsInOrder(
         executeDispatch(event, listener, currentTarget);
       }
       previousInstance = instance;
+      previousTarget = currentTarget;
     }
   }
 }
@@ -728,6 +743,41 @@ export function accumulateSinglePhaseListeners(
 
   let instance = targetFiber;
   let lastHostComponent = null;
+
+  if (
+    enableElementsWithoutFibers &&
+    targetFiber !== null &&
+    targetFiber.tag === HostComponent &&
+    hasPlainChildren(targetFiber)
+  ) {
+    // The target may be an element that has no fiber.
+    const target = getEventTarget(nativeEvent);
+    const props = getFiberCurrentPropsFromNode(targetFiber.stateNode);
+    if (target !== targetFiber.stateNode && props !== null) {
+      const isInside = forEachPlainParent(
+        target as any,
+        targetFiber.stateNode,
+        props.children,
+        (node, type, nodeProps) => {
+          if (reactEventName !== null) {
+            const listener = getListenerFromProps(
+              type,
+              nodeProps,
+              reactEventName,
+            );
+            if (listener != null) {
+              listeners.push(
+                createDispatchListener(targetFiber, listener, node),
+              );
+            }
+          }
+        },
+      );
+      if (isInside && accumulateTargetOnly) {
+        return listeners;
+      }
+    }
+  }
 
   // Accumulate all instances and listeners via the target -> root path.
   while (instance !== null) {

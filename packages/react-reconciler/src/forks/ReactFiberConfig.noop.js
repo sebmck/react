@@ -281,3 +281,6 @@ export const acquireSingletonInstance = $$$config.acquireSingletonInstance;
 export const releaseSingletonInstance = $$$config.releaseSingletonInstance;
 export const isHostSingletonType = $$$config.isHostSingletonType;
 export const isSingletonScope = $$$config.isSingletonScope;
+
+// Not something that a renderer can provide yet.
+export * from '../ReactFiberConfigWithNoPlainChildren';

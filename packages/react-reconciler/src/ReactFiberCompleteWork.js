@@ -102,6 +102,8 @@ import {
   createTextInstance,
   resolveSingletonInstance,
   appendInitialChild,
+  appendPlainChildren,
+  getChildHostContext,
   finalizeInitialChildren,
   finalizeHydratedChildren,
   supportsMutation,
@@ -181,6 +183,7 @@ import {
 import {resetChildFibers} from './ReactChildFiber';
 import {createScopeInstance} from './ReactFiberScope';
 import {transferActualDuration} from './ReactProfilerTimer';
+import {hasPlainChildren} from './ReactFiberPlainChildren';
 import {canHavePartialChildren} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
@@ -1563,7 +1566,17 @@ function completeWork(
           // TODO: For persistent renderers, we should pass children as part
           // of the initial instance creation
           markCloned(workInProgress);
-          appendAllChildren(instance, workInProgress, false, false);
+          if (hasPlainChildren(workInProgress)) {
+            appendPlainChildren(
+              instance,
+              newProps.children,
+              rootContainerInstance,
+              getChildHostContext(currentHostContext, type),
+              workInProgress,
+            );
+          } else {
+            appendAllChildren(instance, workInProgress, false, false);
+          }
           workInProgress.stateNode = instance;
 
           // Certain renderers require commit-time effects for initial mount.

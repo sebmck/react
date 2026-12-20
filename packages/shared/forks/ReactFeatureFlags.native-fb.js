@@ -47,6 +47,7 @@ export const enableLegacyHidden: boolean = false;
 export const enableNoCloningMemoCache: boolean = false;
 export const enablePermanentTree: boolean = false;
 export const enableResumingInterruptedRenders: boolean = false;
+export const enableElementsWithoutFibers: boolean = false;
 export const enableProfilerCommitHooks: boolean = __PROFILE__;
 export const enableProfilerNestedUpdatePhase: boolean = __PROFILE__;
 export const enableProfilerTimer: boolean = __PROFILE__;

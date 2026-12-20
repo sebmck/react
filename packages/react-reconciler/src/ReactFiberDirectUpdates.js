@@ -18,6 +18,12 @@ import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {maySuspendCommit, shouldSetTextContent} from './ReactFiberConfig';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {HostUpdate, NoFlags} from './ReactFiberFlags';
+import {
+  NeedsChildFibers,
+  UpdatedPlainChildren,
+  compareChildren,
+  hasPlainChildren,
+} from './ReactFiberPlainChildren';
 import {NeedsFiberMode, NoMode} from './ReactTypeOfMode';
 import {
   ForwardRef,
@@ -167,7 +173,16 @@ function updateChangedElement(
   const prevChildren = prevProps.children;
   const nextChildren = nextProps.children;
   let didChildrenChange = false;
-  if (isText(prevChildren) !== isText(nextChildren)) {
+  if (hasPlainChildren(fiber)) {
+    if (isText(nextChildren)) {
+      return NeedsFiber;
+    }
+    const status = compareChildren(prevChildren, nextChildren);
+    if (status === NeedsChildFibers) {
+      return NeedsFiber;
+    }
+    didChildrenChange = status === UpdatedPlainChildren;
+  } else if (isText(prevChildren) !== isText(nextChildren)) {
     return NeedsFiber;
   }
   if (

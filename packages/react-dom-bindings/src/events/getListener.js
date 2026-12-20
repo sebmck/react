@@ -62,9 +62,17 @@ export default function getListener(
     // Work in progress.
     return null;
   }
+  return getListenerFromProps(inst.type, props, registrationName);
+}
+
+export function getListenerFromProps(
+  type: string,
+  props: Props,
+  registrationName: string,
+): Function | null {
   // $FlowFixMe[invalid-computed-prop]
   const listener = props[registrationName];
-  if (shouldPreventMouseEvent(registrationName, inst.type, props)) {
+  if (shouldPreventMouseEvent(registrationName, type, props)) {
     return null;
   }
 

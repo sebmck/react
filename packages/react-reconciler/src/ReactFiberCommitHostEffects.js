@@ -37,6 +37,7 @@ import {
   commitUpdate,
   resetTextContent,
   commitTextUpdate,
+  updatePlainChildren,
   appendChild,
   appendChildToContainer,
   insertBefore,
@@ -59,6 +60,7 @@ import {
   isSingletonScope,
 } from './ReactFiberConfig';
 import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {hasPlainChildren} from './ReactFiberPlainChildren';
 import {
   getFirstChildInFinishedTree,
   getSiblingInFinishedTree,
@@ -139,6 +141,16 @@ export function commitHostUpdate(
         oldProps,
         newProps,
         finishedWork,
+      );
+    }
+    if (
+      hasPlainChildren(finishedWork) &&
+      oldProps.children !== newProps.children
+    ) {
+      updatePlainChildren(
+        finishedWork.stateNode,
+        oldProps.children,
+        newProps.children,
       );
     }
     // Mutations are tracked manually from within commitUpdate.

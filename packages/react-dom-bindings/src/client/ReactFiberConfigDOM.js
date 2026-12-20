@@ -39,6 +39,15 @@ import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 import {REACT_CONTEXT_TYPE} from 'shared/ReactSymbols';
 
 export {
+  supportsPlainChildren,
+  arePlainChildren,
+  appendPlainChildren,
+  comparePlainChildren,
+  updatePlainChildren,
+  findPlainNode,
+  connectPlainNode,
+} from './ReactDOMPlainChildren';
+export {
   setCurrentUpdatePriority,
   getCurrentUpdatePriority,
   resolveUpdatePriority,
@@ -549,6 +558,24 @@ export function createInstance(
   hostContext: HostContext,
   internalInstanceHandle: Object,
 ): Instance {
+  const domElement = createPlainInstance(
+    type,
+    props,
+    rootContainerInstance,
+    hostContext,
+  );
+  precacheFiberNode(internalInstanceHandle, domElement);
+  updateFiberProps(domElement, props);
+  return domElement;
+}
+
+// Creates an element that has no fiber.
+export function createPlainInstance(
+  type: string,
+  props: Props,
+  rootContainerInstance: Container,
+  hostContext: HostContext,
+): Instance {
   let hostContextProd: HostContextProd;
   if (__DEV__) {
     // TODO: take namespace into account when validating.
@@ -668,8 +695,6 @@ export function createInstance(
         }
       }
   }
-  precacheFiberNode(internalInstanceHandle, domElement);
-  updateFiberProps(domElement, props);
   return domElement;
 }
 
@@ -770,6 +795,21 @@ export function createTextInstance(
   hostContext: HostContext,
   internalInstanceHandle: Object,
 ): TextInstance {
+  const textNode = createPlainTextInstance(
+    text,
+    rootContainerInstance,
+    hostContext,
+  );
+  precacheFiberNode(internalInstanceHandle, textNode);
+  return textNode;
+}
+
+// Creates text that has no fiber.
+export function createPlainTextInstance(
+  text: string,
+  rootContainerInstance: Container,
+  hostContext: HostContext,
+): TextInstance {
   if (__DEV__) {
     const hostContextDev = hostContext as any as HostContextDev;
     const ancestor = hostContextDev.ancestorInfo.current;
@@ -784,7 +824,6 @@ export function createTextInstance(
   const textNode: TextInstance = getOwnerDocumentFromRootContainer(
     rootContainerInstance,
   ).createTextNode(text);
-  precacheFiberNode(internalInstanceHandle, textNode);
   return textNode;
 }
 

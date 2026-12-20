@@ -302,6 +302,11 @@ export function markClassInstanceUsed(workInProgress: Fiber): void {
   }
 }
 
+// Called when children that had no fibers got some.
+export function markPermanentChildrenCreated(permanent: Fiber): void {
+  markClassInstanceUsed(permanent);
+}
+
 function didChange(previous: Fiber, finished: Fiber): boolean {
   return (
     (finished.flags & PerformedWork) !== NoFlags ||

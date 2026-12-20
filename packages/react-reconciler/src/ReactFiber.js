@@ -1008,6 +1008,22 @@ export function createFiberFromTracingMarker(
   return fiber;
 }
 
+// Creates one for an element that the renderer created without it.
+export function createFiberFromHostElement(
+  element: ReactElement,
+  mode: TypeOfMode,
+): Fiber {
+  const fiber = createFiber(HostComponent, element.props, element.key, mode);
+  fiber.elementType = element.type;
+  fiber.type = element.type;
+  if (__DEV__) {
+    fiber._debugOwner = element._owner;
+    fiber._debugStack = element._debugStack;
+    fiber._debugTask = element._debugTask;
+  }
+  return fiber;
+}
+
 export function createFiberFromText(
   content: string,
   mode: TypeOfMode,

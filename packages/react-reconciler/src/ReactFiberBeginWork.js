@@ -100,6 +100,7 @@ import {
   LayoutStatic,
 } from './ReactFiberFlags';
 import {
+  enableElementsWithoutFibers,
   enablePermanentTree,
   disableLegacyContext,
   disableLegacyContextForFunctionComponents,
@@ -157,7 +158,11 @@ import {
   getBumpedLaneForHydration,
   pickArbitraryLane,
 } from './ReactFiberLane';
-import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  PartialChildrenMode,
+  StrictLegacyMode,
+  PlainChildrenMode,
+} from './ReactTypeOfMode';
 import {clearDirectUpdates} from './ReactFiberDirectUpdates';
 import {
   shouldSetTextContent,
@@ -180,6 +185,13 @@ import {
   markViewTransitionInParents,
 } from './ReactFiberPermanentTree';
 import {getParentOfChildren} from './ReactFiberPermanentFiber';
+import {
+  NeedsChildFibers,
+  canMountPlainChildren,
+  compareChildren,
+  createPermanentChildren,
+  hasPlainChildren,
+} from './ReactFiberPlainChildren';
 import {
   pushHostContext,
   pushHostContainer,
@@ -2024,6 +2036,29 @@ function updateHostComponent(
     // If we're switching from a direct text child to a normal child, or to
     // empty, we need to schedule the text content to be reset.
     workInProgress.flags |= ContentReset;
+  }
+
+  if (enableElementsWithoutFibers) {
+    if (current === null) {
+      if (!getIsHydrating() && canMountPlainChildren(nextChildren)) {
+        workInProgress.mode |= PlainChildrenMode;
+        nextChildren = null;
+      } else {
+        workInProgress.mode &= ~PlainChildrenMode;
+      }
+    } else if (hasPlainChildren(current)) {
+      if (
+        !isDirectTextChild &&
+        compareChildren(current.memoizedProps.children, nextChildren) !==
+          NeedsChildFibers
+      ) {
+        nextChildren = null;
+      } else {
+        createPermanentChildren(current);
+        workInProgress.child = current.child;
+        workInProgress.mode &= ~PlainChildrenMode;
+      }
+    }
   }
 
   const memoizedState = workInProgress.memoizedState;

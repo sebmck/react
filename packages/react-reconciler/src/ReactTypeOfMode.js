@@ -30,5 +30,10 @@ export const HasViewTransitionMode = /*         */ 0b10000000;
 // It's an element that can't be updated without a fiber, because of something in
 // it. See ReactFiberDirectUpdates.
 export const NeedsFiberMode = /*               */ 0b100000000;
+// Its children have no fibers. See ReactFiberPlainChildren.
+export const PlainChildrenMode = /*           */ 0b1000000000;
 export const ModesOfOneFiber: TypeOfMode =
-  PartialChildrenMode | HasViewTransitionMode | NeedsFiberMode;
+  PartialChildrenMode |
+  HasViewTransitionMode |
+  NeedsFiberMode |
+  PlainChildrenMode;

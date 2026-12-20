@@ -66,6 +66,9 @@ export const enableSchedulingProfiler: boolean =
 export const enableResumingInterruptedRenders: boolean =
   dynamicFeatureFlags.enablePermanentTree &&
   dynamicFeatureFlags.enableResumingInterruptedRenders;
+export const enableElementsWithoutFibers: boolean =
+  dynamicFeatureFlags.enablePermanentTree &&
+  dynamicFeatureFlags.enableElementsWithoutFibers;
 
 export const disableLegacyContext = __EXPERIMENTAL__;
 
