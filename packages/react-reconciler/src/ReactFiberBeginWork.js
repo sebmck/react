@@ -341,6 +341,28 @@ if (__DEV__) {
   didWarnAboutClassNameOnViewTransition = {} as {[string]: boolean};
 }
 
+// Whether the children are an iterator, and the same one as before.
+function isSameIterator(current: Fiber, nextChildren: any): boolean {
+  if (
+    typeof nextChildren !== 'object' ||
+    nextChildren === null ||
+    typeof nextChildren.next !== 'function'
+  ) {
+    return false;
+  }
+  switch (current.tag) {
+    case Fragment:
+      return current.memoizedProps === nextChildren;
+    case HostComponent:
+    case ContextProvider:
+    case Mode:
+    case Profiler:
+      return current.memoizedProps.children === nextChildren;
+    default:
+      return false;
+  }
+}
+
 export function reconcileChildren(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -365,6 +387,16 @@ export function reconcileChildren(
     !isInRevealedTree() &&
     reconcileChildrenInPlace(current, workInProgress, nextChildren, renderLanes)
   ) {
+    return;
+  }
+  if (
+    enablePermanentTree &&
+    current !== null &&
+    workInProgress.child === current.child &&
+    isSameIterator(current, nextChildren)
+  ) {
+    // It can only be read once, so it would be empty now.
+    cloneChildFibers(current, workInProgress, renderLanes);
     return;
   }
   if (current === null) {
