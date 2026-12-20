@@ -2042,7 +2042,7 @@ function updateHostComponent(
 
   if (enableElementsWithoutFibers) {
     if (current === null) {
-      if (!getIsHydrating() && canMountPlainChildren(nextChildren)) {
+      if (!getIsHydrating() && canMountPlainChildren(type, nextChildren)) {
         workInProgress.mode |= PlainChildrenMode;
         nextChildren = null;
       } else {

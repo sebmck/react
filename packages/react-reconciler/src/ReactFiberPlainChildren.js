@@ -37,7 +37,7 @@ import {PlainChildrenMode} from './ReactTypeOfMode';
 // at a time.
 
 // Whether a new element can be created without fibers for its children.
-export function canMountPlainChildren(children: any): boolean {
+export function canMountPlainChildren(type: string, children: any): boolean {
   return (
     enableElementsWithoutFibers &&
     supportsPlainChildren &&
@@ -45,7 +45,7 @@ export function canMountPlainChildren(children: any): boolean {
     children !== null &&
     // DevTools wants to know about every element.
     !isDevToolsPresent &&
-    arePlainChildren(children)
+    arePlainChildren(type, children)
   );
 }
 

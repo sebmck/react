@@ -147,7 +147,8 @@ function isPlainChild(child: any, isInList: boolean, depth: number): boolean {
     if (
       child._debugInfo != null ||
       // The reconciler warns about these.
-      (isInList && child.key === null && child._store.validated !== 1)
+      (isInList && child.key === null && child._store.validated !== 1) ||
+      child._store.validated === 2
     ) {
       return false;
     }
@@ -190,8 +191,9 @@ function arePlainChildrenAtDepth(children: any, depth: number): boolean {
 }
 
 // Whether these can be created and updated without fibers.
-export function arePlainChildren(children: any): boolean {
-  return arePlainChildrenAtDepth(children, 0);
+export function arePlainChildren(type: string, children: any): boolean {
+  // Custom elements handle some events differently, depending on the target.
+  return type.indexOf('-') === -1 && arePlainChildrenAtDepth(children, 0);
 }
 
 export function appendPlainChildren(
@@ -213,6 +215,7 @@ export function appendPlainChildren(
       appendPlainChildInDEV(
         parent,
         child,
+        isList ? children[i + 1] : null,
         rootContainer,
         hostContext,
         parentFiber,
@@ -236,6 +239,7 @@ export function appendPlainChildren(
 function appendPlainChildInDEV(
   parent: Instance,
   child: any,
+  nextChild: any,
   rootContainer: Container,
   hostContext: HostContext,
   parentFiber: Fiber,
@@ -246,6 +250,10 @@ function appendPlainChildInDEV(
     fiber = createFiber(child, parentFiber.mode);
     fiber.return = parentFiber;
     parentFiber.child = fiber;
+    // They show that there's more next to it.
+    if (typeof nextChild === 'object' && nextChild !== null) {
+      fiber.sibling = createFiber(nextChild, parentFiber.mode);
+    }
   }
   try {
     runWithFiberInDEV(fiber, () =>
