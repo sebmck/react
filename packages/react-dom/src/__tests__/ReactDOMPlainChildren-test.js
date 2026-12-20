@@ -395,6 +395,62 @@ describe('ReactDOMPlainChildren', () => {
     );
   });
 
+  describe('on a page from the server', () => {
+    function Row({n, onClick}) {
+      return (
+        <li>
+          <b className="name">Row {n}</b>
+          <i onClick={onClick}>
+            <u>deep</u> text {n} {n * 2}
+          </i>
+          {null}
+        </li>
+      );
+    }
+
+    it('hydrates without fibers, updates and gets events', async () => {
+      const ReactDOMServer = require('react-dom/server');
+      const log = [];
+      const onClick = () => log.push('click');
+      container.innerHTML = ReactDOMServer.renderToString(
+        <Row n={1} onClick={onClick} />,
+      );
+      const nodes = Array.from(container.querySelectorAll('*'));
+      const errors = [];
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(
+          container,
+          <Row n={1} onClick={onClick} />,
+          {onRecoverableError: error => errors.push(error)},
+        );
+      });
+      expect(errors).toEqual([]);
+      if (!__DEV__) {
+        expect(countFibers(container)).toBe(
+          gate(flags => flags.enableElementsWithoutFibers) ? 3 : 13,
+        );
+      }
+      container.querySelector('u').click();
+      expect(log).toEqual(['click']);
+      await act(() => root.render(<Row n={2} onClick={onClick} />));
+      expect(container.textContent).toBe('Row 2deep text 2 4');
+      expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
+    });
+
+    it('renders again if something is different', async () => {
+      container.innerHTML = '<li><b class="name">Row 1</b><i>other</i></li>';
+      const errors = [];
+      await act(() => {
+        ReactDOMClient.hydrateRoot(container, <Row n={1} />, {
+          onRecoverableError: error => errors.push(error),
+        });
+      });
+      expect(errors.length).toBe(1);
+      expect(container.textContent).toBe('Row 1deep text 1 2');
+    });
+  });
+
   it('names the right element in a warning', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = () => (

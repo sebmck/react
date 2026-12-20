@@ -64,6 +64,7 @@ import {
   isFormStateMarkerMatching,
   validateHydratableInstance,
   validateHydratableTextInstance,
+  hydratePlainChildren,
 } from './ReactFiberConfig';
 import {OffscreenLane} from './ReactFiberLane';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
@@ -556,6 +557,23 @@ export function tryToClaimNextHydratableFormMarkerInstance(
   // useActionState is a new API, so backwards compat is not an issue.
   throwOnHydrationMismatch(fiber);
   return false;
+}
+
+// Called instead of hydrating what's in an element, if that has no fibers.
+export function tryToHydratePlainChildren(
+  fiber: Fiber,
+  children: any,
+): boolean {
+  if (
+    __DEV__ ||
+    fiber.stateNode === null ||
+    !hydratePlainChildren(fiber.stateNode, children)
+  ) {
+    // In development, everything is compared to warn about differences.
+    return false;
+  }
+  nextHydratableInstance = null;
+  return true;
 }
 
 function prepareToHydrateHostInstance(

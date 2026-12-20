@@ -263,6 +263,7 @@ import {
   resetHydrationState,
   claimHydratableSingleton,
   tryToClaimNextHydratableInstance,
+  tryToHydratePlainChildren,
   tryToClaimNextHydratableTextInstance,
   claimNextHydratableActivityInstance,
   claimNextHydratableSuspenseInstance,
@@ -2042,7 +2043,11 @@ function updateHostComponent(
 
   if (enableElementsWithoutFibers) {
     if (current === null) {
-      if (!getIsHydrating() && canMountPlainChildren(type, nextChildren)) {
+      if (
+        canMountPlainChildren(type, nextChildren) &&
+        (!getIsHydrating() ||
+          tryToHydratePlainChildren(workInProgress, nextChildren))
+      ) {
         workInProgress.mode |= PlainChildrenMode;
         nextChildren = null;
       } else {
