@@ -27,3 +27,7 @@ export const updatePlainChildren = shim;
 export const hydratePlainChildren = shim;
 export const findPlainNode = shim;
 export const connectPlainNode = shim;
+
+export const updatePlainChildAt: any = shim;
+export const startComparison: any = shim;
+export const getChangedPath: any = shim;

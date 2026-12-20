@@ -19,6 +19,7 @@ import {
   connectPlainNode,
   findPlainNode,
   shouldSetTextContent,
+  startComparison,
   supportsPlainChildren,
 } from './ReactFiberConfig';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
@@ -57,7 +58,8 @@ export function compareChildren(
   prevChildren: any,
   nextChildren: any,
 ): 0 | 1 | 2 {
-  return comparePlainChildren(prevChildren, nextChildren);
+  startComparison();
+  return comparePlainChildren(prevChildren, nextChildren, 0);
 }
 
 function createChildFibers(parent: Fiber, isTemporary: boolean): Fiber | null {

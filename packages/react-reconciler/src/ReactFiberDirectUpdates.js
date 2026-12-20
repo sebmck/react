@@ -15,7 +15,11 @@ import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 
-import {maySuspendCommit, shouldSetTextContent} from './ReactFiberConfig';
+import {
+  getChangedPath,
+  maySuspendCommit,
+  shouldSetTextContent,
+} from './ReactFiberConfig';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {HostUpdate, NoFlags} from './ReactFiberFlags';
 import {hasPlainChildren} from './ReactFiberPermanentFiber';
@@ -173,6 +177,7 @@ function updateChangedElement(
   const prevChildren = prevProps.children;
   const nextChildren = nextProps.children;
   let didChildrenChange = false;
+  let changedPath = -1;
   if (hasPlainChildren(fiber)) {
     if (isText(nextChildren)) {
       return NeedsFiber;
@@ -182,6 +187,7 @@ function updateChangedElement(
       return NeedsFiber;
     }
     didChildrenChange = status === UpdatedPlainChildren;
+    changedPath = didChildrenChange ? getChangedPath() : 0;
   } else if (isText(prevChildren) !== isText(nextChildren)) {
     return NeedsFiber;
   }
@@ -205,7 +211,7 @@ function updateChangedElement(
     if (maySuspendCommit(fiber.type, nextProps)) {
       return AlwaysNeedsFiber;
     }
-    updates.push(fiber, nextProps);
+    updates.push(fiber, nextProps, changedPath);
     return UpdatedDirectly;
   }
   return Unchanged;
@@ -233,7 +239,7 @@ function updateChildren(parent: Fiber, nextChildren: any): DirectUpdateStatus {
       // eslint-disable-next-line react-internal/safe-string-coercion
       const nextText = '' + nextChild;
       if (child.memoizedProps !== nextText) {
-        updates.push(child, nextText);
+        updates.push(child, nextText, 0);
         childStatus = UpdatedDirectly;
       }
     } else if (child.tag === HostComponent) {
@@ -290,7 +296,7 @@ export function updateDirectly(
   let status: DirectUpdateStatus;
   if (child.tag === HostText) {
     status = UpdatedDirectly;
-    updates.push(child, nextProps);
+    updates.push(child, nextProps, 0);
   } else {
     status = child.tag === HostComponent ? updateElement(child, nextProps) : 2;
   }
@@ -318,12 +324,12 @@ export function clearDirectUpdates(workInProgress: Fiber): void {
 
 export function forEachDirectUpdate(
   finishedWork: Fiber,
-  callback: (fiber: Fiber, nextProps: any) => void,
+  callback: (fiber: Fiber, nextProps: any, changedPath: number) => void,
 ): void {
   if (hasDirectUpdates(finishedWork)) {
     const list = getDirectUpdates(finishedWork);
-    for (let i = 0; i < list.length; i += 2) {
-      callback(list[i], list[i + 1]);
+    for (let i = 0; i < list.length; i += 3) {
+      callback(list[i], list[i + 1], list[i + 2]);
     }
   }
 }

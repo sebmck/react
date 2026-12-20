@@ -37,6 +37,7 @@ import {
   commitUpdate,
   resetTextContent,
   commitTextUpdate,
+  updatePlainChildAt,
   updatePlainChildren,
   appendChild,
   appendChildToContainer,
@@ -122,6 +123,7 @@ export function commitHostUpdate(
   finishedWork: Fiber,
   newProps: any,
   oldProps: any,
+  changedPath: number = -1,
 ): void {
   try {
     if (__DEV__) {
@@ -147,11 +149,20 @@ export function commitHostUpdate(
       hasPlainChildren(finishedWork) &&
       oldProps.children !== newProps.children
     ) {
-      updatePlainChildren(
-        finishedWork.stateNode,
-        oldProps.children,
-        newProps.children,
-      );
+      if (changedPath > 0) {
+        updatePlainChildAt(
+          finishedWork.stateNode,
+          oldProps.children,
+          newProps.children,
+          changedPath,
+        );
+      } else if (changedPath < 0) {
+        updatePlainChildren(
+          finishedWork.stateNode,
+          oldProps.children,
+          newProps.children,
+        );
+      }
     }
     // Mutations are tracked manually from within commitUpdate.
   } catch (error) {
@@ -159,11 +170,15 @@ export function commitHostUpdate(
   }
 }
 
-function commitDirectUpdate(leaf: Fiber, nextProps: any): void {
+function commitDirectUpdate(
+  leaf: Fiber,
+  nextProps: any,
+  changedPath: number,
+): void {
   if (leaf.tag === HostText) {
     commitHostTextUpdate(leaf, nextProps, leaf.memoizedProps);
   } else {
-    commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
+    commitHostUpdate(leaf, nextProps, leaf.memoizedProps, changedPath);
   }
   // There's no other fiber for this commit, and effects can look at the props.
   leaf.pendingProps = nextProps;

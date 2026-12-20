@@ -348,9 +348,34 @@ function compareAttributes(prevProps: any, nextProps: any): 0 | 1 | 2 {
   return count === 0 ? result : AttributesChanged;
 }
 
+// Where the only change was, so that the commit can go straight to it. Each level
+// takes five bits, so that it's a small integer.
+const NoChange = 0;
+const ManyChanges = -1;
+let changedPath: number = NoChange;
+
+export function startComparison(): void {
+  changedPath = NoChange;
+}
+
+export function getChangedPath(): number {
+  return changedPath;
+}
+
+function addChange(path: number): void {
+  changedPath = changedPath === NoChange && path > 0 ? path : ManyChanges;
+}
+
+function getPathOfChild(path: number, index: number): number {
+  return path < 0 || path >= 1 << 25 || index > 30
+    ? ManyChanges
+    : (path << 5) | (index + 1);
+}
+
 function comparePlainChild(
   prevChild: any,
   nextChild: any,
+  path: number,
 ): PlainChildrenStatus {
   if (prevChild === nextChild) {
     return Same;
@@ -360,12 +385,15 @@ function comparePlainChild(
   }
   if (typeof prevChild !== 'object') {
     // They're strings or numbers.
-    return !isText(nextChild)
-      ? NeedsFibers
-      : // eslint-disable-next-line react-internal/safe-string-coercion
-        '' + prevChild === '' + nextChild
-        ? Same
-        : Updated;
+    if (!isText(nextChild)) {
+      return NeedsFibers;
+    }
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    if ('' + prevChild === '' + nextChild) {
+      return Same;
+    }
+    addChange(path);
+    return Updated;
   }
   if (
     typeof nextChild !== 'object' ||
@@ -392,11 +420,15 @@ function comparePlainChild(
   if (shouldSetTextContent(prevChild.type, prevProps) !== hasText) {
     return NeedsFibers;
   }
+  const didTextChange = hasText && prevProps.children !== nextProps.children;
+  if (didTextChange || attributes === AttributesChanged) {
+    addChange(path);
+  }
   const status = hasText
-    ? prevProps.children === nextProps.children
-      ? Same
-      : Updated
-    : comparePlainChildren(prevProps.children, nextProps.children);
+    ? didTextChange
+      ? Updated
+      : Same
+    : comparePlainChildren(prevProps.children, nextProps.children, path);
   return status === Same && attributes !== SameProps ? Updated : status;
 }
 
@@ -404,6 +436,7 @@ function comparePlainChild(
 export function comparePlainChildren(
   prevChildren: any,
   nextChildren: any,
+  path: number,
 ): PlainChildrenStatus {
   if (prevChildren === nextChildren) {
     return Same;
@@ -411,14 +444,18 @@ export function comparePlainChildren(
   if (!isArray(prevChildren)) {
     return isArray(nextChildren)
       ? NeedsFibers
-      : comparePlainChild(prevChildren, nextChildren);
+      : comparePlainChild(prevChildren, nextChildren, getPathOfChild(path, 0));
   }
   if (!isArray(nextChildren) || prevChildren.length !== nextChildren.length) {
     return NeedsFibers;
   }
   let status: PlainChildrenStatus = Same;
   for (let i = 0; i < nextChildren.length; i++) {
-    const childStatus = comparePlainChild(prevChildren[i], nextChildren[i]);
+    const childStatus = comparePlainChild(
+      prevChildren[i],
+      nextChildren[i],
+      getPathOfChild(path, i),
+    );
     if (childStatus === NeedsFibers) {
       return NeedsFibers;
     }
@@ -446,9 +483,51 @@ function needsDOMUpdate(prevChild: any, nextChild: any): boolean {
     (compareAttributes(prevProps, nextProps) === AttributesChanged ||
       (shouldSetTextContent(nextChild.type, nextProps)
         ? prevProps.children !== nextProps.children
-        : comparePlainChildren(prevProps.children, nextProps.children) !==
+        : comparePlainChildren(prevProps.children, nextProps.children, 0) !==
           Same))
   );
+}
+
+// Updates the only child that changed, with its path from the comparison.
+export function updatePlainChildAt(
+  root: Instance,
+  prevChildren: any,
+  nextChildren: any,
+  path: number,
+): void {
+  let shift = 0;
+  while (path >> (shift + 5) !== 0) {
+    shift += 5;
+  }
+  let parent: any = root;
+  let prevSiblings = prevChildren;
+  let nextSiblings = nextChildren;
+  while (true) {
+    const index = ((path >> shift) & 31) - 1;
+    const isList = isArray(nextSiblings);
+    const prevChild = isList ? prevSiblings[index] : prevSiblings;
+    const nextChild = isList ? nextSiblings[index] : nextSiblings;
+    let node;
+    if (isList) {
+      let position = 0;
+      for (let i = 0; i < index; i++) {
+        if (!isNothing(nextSiblings[i])) {
+          position++;
+        }
+      }
+      node = getPlainNodes(parent, nextSiblings)[position];
+    } else {
+      node = findNextNode(parent.firstChild, nextChild);
+    }
+    if (shift === 0 || node === null) {
+      updatePlainNode(node, prevChild, nextChild);
+      return;
+    }
+    shift -= 5;
+    parent = node;
+    prevSiblings = prevChild.props.children;
+    nextSiblings = nextChild.props.children;
+  }
 }
 
 // The children are the same nodes as before, only their attributes and text can be
