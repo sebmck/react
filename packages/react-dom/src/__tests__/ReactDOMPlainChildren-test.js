@@ -144,7 +144,9 @@ describe('ReactDOMPlainChildren', () => {
       [null, '<div></div>'],
       [<p key="q">text</p>, '<div><p>text</p></div>'],
     ];
-    for (const [children, html] of states.concat(states)) {
+    const twice = states.concat(states);
+    for (let i = 0; i < twice.length; i++) {
+      const [children, html] = twice[i];
       await act(() => root.render(<App>{children}</App>));
       expect(container.innerHTML).toBe(html);
     }
