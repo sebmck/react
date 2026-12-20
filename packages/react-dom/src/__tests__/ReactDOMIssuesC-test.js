@@ -274,6 +274,57 @@ describe('issues', () => {
       assertLog(['state data']);
     });
 
+    it('keeps an update that is only the same as in an unfinished render', async () => {
+      global.IS_REACT_ACT_ENVIRONMENT = false;
+      const {waitFor, waitForAll} = require('internal-test-utils');
+      let setFlag;
+      let setValue;
+      let setOther;
+      function Slow({name}) {
+        Scheduler.log(name);
+        return null;
+      }
+      function Child({flag}) {
+        const [value, _setValue] = useState(flag);
+        const [other, _setOther] = useState(0);
+        const [prevFlag, setPrevFlag] = useState(flag);
+        setValue = _setValue;
+        setOther = _setOther;
+        if (flag !== prevFlag) {
+          setPrevFlag(flag);
+          _setValue(flag);
+        }
+        return `${String(value)} ${other}`;
+      }
+      function App() {
+        const [flag, _setFlag] = useState(true);
+        setFlag = _setFlag;
+        return (
+          <>
+            <Child flag={flag} />
+            <Slow flag={flag} name="a" />
+            <Slow flag={flag} name="b" />
+          </>
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      root.render(<App />);
+      await waitForAll(['a', 'b']);
+      React.startTransition(() => setFlag(false));
+      await waitFor(['a']);
+      // The unfinished render has set it to false as well.
+      setValue(false);
+      // But that's never shown.
+      React.startTransition(() => setFlag(true));
+      await null;
+      Scheduler.unstable_flushAllWithoutAsserting();
+      Scheduler.unstable_clearLog();
+      setOther(1);
+      await null;
+      Scheduler.unstable_flushAllWithoutAsserting();
+      expect(container.textContent).toBe('false 1');
+    });
+
     it('#28725 set something else and back', async () => {
       function App() {
         const [state, setState] = useState(0);
