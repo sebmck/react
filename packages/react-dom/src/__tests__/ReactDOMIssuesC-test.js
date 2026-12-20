@@ -117,6 +117,36 @@ describe('issues', () => {
       expect(container.textContent).toBe('1abc');
     });
 
+    [
+      ['returned by a component', ({items}) => items],
+      [
+        'returned in a fragment',
+        ({items, count}) => (
+          <>
+            {items}
+            <i>{count}</i>
+          </>
+        ),
+      ],
+      [
+        'returned in a changed element',
+        ({items, count}) => <div title={count}>{items}</div>,
+      ],
+    ].forEach(([name, renderList]) => {
+      it(`#20707 ${name}`, async () => {
+        let update;
+        function List({items}) {
+          const [count, setCount] = useState(0);
+          update = () => setCount(count + 1);
+          return renderList({items, count});
+        }
+        await render(<List items={rows()} />);
+        expect(container.textContent).toContain('abc');
+        await act(() => update());
+        expect(container.textContent).toContain('abc');
+      });
+    });
+
     it('#11864 generator component, StrictMode', async () => {
       let update;
       function* Component() {
@@ -400,7 +430,8 @@ describe('issues', () => {
         Scheduler.unstable_flushAll();
         await null;
         Scheduler.unstable_flushAll();
-        for (const store of stores) {
+        for (let i = 0; i < stores.length; i++) {
+          const store = stores[i];
           await new Promise(resolve => later(resolve, 0));
           try {
             store.load();
@@ -633,6 +664,120 @@ describe('issues', () => {
       await act(() => next());
       expect(container.textContent).toBe('3');
       expect(await alive(refs)).toEqual([false, false, true]);
+      expect(root).not.toBe(null);
+    });
+
+    it('#25658 the steps of the issue, with one update', async () => {
+      const refs = [];
+      let next;
+      function A({big}) {
+        return big.id;
+      }
+      function App() {
+        const [id, setId] = useState(1);
+        next = () => setId(id + 1);
+        const big = {id};
+        refs.push(new WeakRef(big));
+        return (
+          <div>
+            <A big={big} />
+          </div>
+        );
+      }
+      const root = await render(<App />);
+      await act(() => next());
+      expect(await alive(refs)).toEqual([false, true]);
+      expect(root).not.toBe(null);
+    });
+
+    it('#16138, #18790 the example of the issues', async () => {
+      const refs = [];
+      const items = [];
+      let id = 0;
+      function createBigData() {
+        const data = {id: id++};
+        refs.push(new WeakRef(data));
+        return data;
+      }
+      class MyItem extends React.Component {
+        constructor(props) {
+          super(props);
+          items.push(new WeakRef(this));
+          this.state = {list: []};
+        }
+        render() {
+          return this.props.item.id;
+        }
+      }
+      class MyApp extends React.Component {
+        state = {list: []};
+        componentDidMount() {
+          this.updateList(() => {
+            this.updateList(() => {
+              this.updateList();
+            });
+          });
+        }
+        updateList(callback) {
+          this.setState({list: [createBigData()]}, callback);
+        }
+        render() {
+          return this.state.list.map(item => (
+            <MyItem key={item.id} item={item} />
+          ));
+        }
+      }
+      const root = await render(<MyApp />);
+      expect(container.textContent).toBe('2');
+      expect(await alive(refs)).toEqual([false, false, true]);
+      expect(await alive(items)).toEqual([false, false, true]);
+      expect(root).not.toBe(null);
+    });
+
+    it('#27423 a DOM node in the state, after unmounting the root', async () => {
+      const refs = [];
+      function Child() {
+        const [, setNode] = useState(null);
+        return (
+          <input
+            ref={node => {
+              if (node) {
+                refs.push(new WeakRef(node));
+              }
+              setNode(node);
+            }}
+          />
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      const element = <Child />;
+      await act(() => root.render(element));
+      refs.length = 1;
+      await act(() => root.unmount());
+      expect(await alive(refs)).toEqual([false]);
+      expect(root).not.toBe(null);
+    });
+
+    it('#27423, #25391 a DOM node in the state of its parent, once removed', async () => {
+      const refs = [];
+      let setShown;
+      function App() {
+        const [shown, _setShown] = useState(true);
+        setShown = _setShown;
+        const [, setNode] = useState(null);
+        const ref = React.useCallback(node => {
+          if (node) {
+            refs.push(new WeakRef(node));
+          }
+          setNode(node);
+        }, []);
+        return <div>{shown ? <p ref={ref}>text</p> : null}</div>;
+      }
+      const root = await render(<App />);
+      await act(() => setShown(false));
+      expect(container.textContent).toBe('');
+      expect(refs.length).toBe(1);
+      expect(await alive(refs)).toEqual([false]);
       expect(root).not.toBe(null);
     });
 

@@ -122,6 +122,12 @@ describe('issues, part 2', () => {
       load();
       global.IS_REACT_ACT_ENVIRONMENT = false;
       let thrown = null;
+      const seen = [];
+      const observe = () => {
+        if (seen[seen.length - 1] !== container.textContent) {
+          seen.push(container.textContent);
+        }
+      };
       function runTimers() {
         for (let i = 0; i < timers.length; i++) {
           const fn = timers[i];
@@ -133,6 +139,7 @@ describe('issues, part 2', () => {
           } catch (error) {
             thrown = thrown || error;
           }
+          observe();
         }
       }
       let value = 0;
@@ -178,10 +185,12 @@ describe('issues, part 2', () => {
       const rootB = ReactDOMClient.createRoot(containerB);
       function Writer() {
         useEffect(() => {
+          queueMicrotask(observe);
           if (how === 'store') {
             store.set(1);
           } else {
             ReactDOM.flushSync(() => rootA.render(<A extra="!" />));
+            observe();
           }
         }, []);
         return 'b';
@@ -206,11 +215,11 @@ describe('issues, part 2', () => {
         await microtasks();
         Scheduler.unstable_advanceTime(400);
         Scheduler.unstable_flushAllWithoutAsserting();
+        observe();
         runTimers();
       }
-      expect(container.querySelector('b').textContent).toBe('content');
-      expect(container.querySelector('span').textContent).toBe(
-        how === 'store' ? '1' : '0!',
+      expect(container.textContent).toBe(
+        how === 'store' ? '1content' : '0!content',
       );
       expect(thrown).toBe(null);
     });
