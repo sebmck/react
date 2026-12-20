@@ -9,10 +9,7 @@
 
 import type {Fiber} from './ReactInternalTypes';
 
-import {
-  enableElementsWithoutFibers,
-  enablePermanentTree,
-} from 'shared/ReactFeatureFlags';
+import {enablePermanentTree} from 'shared/ReactFeatureFlags';
 import {isTemplate} from 'shared/ReactElementTemplate';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
@@ -174,10 +171,7 @@ function updateChangedElement(
     return AlwaysNeedsFiber;
   }
 
-  if (
-    enableElementsWithoutFibers &&
-    (isTemplate(prevProps) || isTemplate(nextProps))
-  ) {
+  if (isTemplate(prevProps) || isTemplate(nextProps)) {
     if (prevProps.$t !== nextProps.$t) {
       return NeedsFiber;
     }

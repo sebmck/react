@@ -2027,19 +2027,15 @@ function updateHostComponent(
   pushHostContext(workInProgress);
 
   const type = workInProgress.type;
-  let usesTemplate = false;
-  if (enableElementsWithoutFibers) {
-    if (
-      canUseTemplate(current, workInProgress.pendingProps, getHostContext()) &&
-      (current !== null || !getIsHydrating())
-    ) {
-      usesTemplate = true;
-      workInProgress.mode |= PlainChildrenMode;
-    } else {
-      workInProgress.pendingProps = expandTemplate(workInProgress.pendingProps);
-      if (current !== null && isTemplate(current.memoizedProps)) {
-        expandPermanentTemplate(current);
-      }
+  const usesTemplate =
+    canUseTemplate(current, workInProgress.pendingProps, getHostContext()) &&
+    (current !== null || !getIsHydrating());
+  if (usesTemplate) {
+    workInProgress.mode |= PlainChildrenMode;
+  } else {
+    workInProgress.pendingProps = expandTemplate(workInProgress.pendingProps);
+    if (current !== null && isTemplate(current.memoizedProps)) {
+      expandPermanentTemplate(current);
     }
   }
   const nextProps = workInProgress.pendingProps;
