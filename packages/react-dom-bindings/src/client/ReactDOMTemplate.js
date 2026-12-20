@@ -23,25 +23,19 @@ import {
 import setTextContent from './setTextContent';
 
 // Returns null if something else added or removed nodes next to it.
-function getNode(root: any, templateRoot: any, path: Array<number>): any {
+function getNode(root: any, path: Array<number>): any {
   let node = root;
-  let templateNode = templateRoot;
-  for (let i = 0; i < path.length; i++) {
+  for (let i = 0; i < path.length; i += 2) {
+    const position = path[i];
+    let count = 0;
     let child = node.firstChild;
-    let templateChild = templateNode.firstChild;
-    let position = path[i];
-    while (templateChild !== null) {
-      if (child === null) {
-        return null;
-      }
-      if (position-- === 0) {
+    while (child !== null) {
+      if (count++ === position) {
         node = child;
-        templateNode = templateChild;
       }
       child = child.nextSibling;
-      templateChild = templateChild.nextSibling;
     }
-    if (child !== null) {
+    if (count !== path[i + 1]) {
       return null;
     }
   }
@@ -75,7 +69,7 @@ export function fillTemplate(
       // Events look for these in the props.
       continue;
     }
-    const node = getNode(root, template.node, path);
+    const node = getNode(root, path);
     if (node === null) {
       return false;
     }

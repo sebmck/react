@@ -58,14 +58,7 @@ module.exports = function (babel, options) {
     const addHole = (kind, propName, value) => {
       const index = found.values.length;
       found.values.push(value);
-      found.holes.push(
-        t.arrayExpression([
-          t.arrayExpression(path.map(i => t.numericLiteral(i))),
-          t.numericLiteral(kind),
-          t.stringLiteral(type),
-          t.stringLiteral(propName),
-        ])
-      );
+      found.holes.push({path: [...path], kind, type, propName});
       return t.jsxExpressionContainer(
         t.memberExpression(t.identifier('v'), t.numericLiteral(index), true)
       );
@@ -116,10 +109,16 @@ module.exports = function (babel, options) {
     const children = [];
     const all = t.react.buildChildren(node);
     let position = 0;
+    const siblings = {count: 0};
     for (let i = 0; i < all.length; i++) {
       const child = all[i];
       if (t.isJSXElement(child)) {
-        const converted = convert(child, [...path, position++], false, found);
+        const converted = convert(
+          child,
+          [...path, {position: position++, siblings}],
+          false,
+          found
+        );
         if (converted === null) {
           return null;
         }
@@ -140,7 +139,7 @@ module.exports = function (babel, options) {
         if (all.length === 1) {
           children.push(addHole(TEXT_CONTENT, '', child));
         } else {
-          path.push(position++);
+          path.push({position: position++, siblings});
           children.push(addHole(TEXT_NODE, '', child));
           path.pop();
         }
@@ -148,12 +147,30 @@ module.exports = function (babel, options) {
         return null;
       }
     }
+    siblings.count = position;
     return t.jsxElement(
       t.jsxOpeningElement(t.jsxIdentifier(type), attributes, false),
       t.jsxClosingElement(t.jsxIdentifier(type)),
       children,
       false
     );
+  }
+
+  function createHole({path, kind, type, propName}) {
+    // Each level is the position of the node, and how many there are.
+    const numbers = [];
+    path.forEach(({position, siblings}) => {
+      numbers.push(
+        t.numericLiteral(position),
+        t.numericLiteral(siblings.count)
+      );
+    });
+    return t.arrayExpression([
+      t.arrayExpression(numbers),
+      t.numericLiteral(kind),
+      t.stringLiteral(type),
+      t.stringLiteral(propName),
+    ]);
   }
 
   function isReturned(path) {
@@ -196,7 +213,7 @@ module.exports = function (babel, options) {
                       [t.identifier('v'), t.identifier('k')],
                       element
                     ),
-                    t.arrayExpression(found.holes),
+                    t.arrayExpression(found.holes.map(createHole)),
                   ])
                 ),
               ])

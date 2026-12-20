@@ -2029,7 +2029,12 @@ function updateHostComponent(
   const type = workInProgress.type;
   const usesTemplate =
     canUseTemplate(current, workInProgress.pendingProps, getHostContext()) &&
-    (current !== null || !getIsHydrating());
+    (current !== null ||
+      !getIsHydrating() ||
+      tryToHydratePlainChildren(
+        workInProgress,
+        expandTemplate(workInProgress.pendingProps).children,
+      ));
   if (usesTemplate) {
     workInProgress.mode |= PlainChildrenMode;
   } else {

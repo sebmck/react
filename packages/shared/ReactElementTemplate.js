@@ -24,7 +24,8 @@ export const TextNode = 1;
 export const Attribute = 2;
 export const Handler = 3;
 
-// The path from the element to a node, what it's for, the type of the node, and
+// The path from the element to a node (at each level its position, and how many
+// nodes there are), what it's for, the type of the node, and
 // the name of the prop.
 export type TemplateHole = [Array<number>, 0 | 1 | 2 | 3, string, string];
 

@@ -65,7 +65,7 @@ describe('ReactDOMPlainChildren', () => {
     );
     // The root, the component and the li.
     expect(countFibers(container)).toBe(
-      gate(flags => flags.enableElementsWithoutFibers) ? 3 : 8,
+      gate(flags => flags.enableElementsWithoutFibers) ? 3 : 7,
     );
   });
 
@@ -428,7 +428,7 @@ describe('ReactDOMPlainChildren', () => {
       expect(errors).toEqual([]);
       if (!__DEV__) {
         expect(countFibers(container)).toBe(
-          gate(flags => flags.enableElementsWithoutFibers) ? 3 : 13,
+          gate(flags => flags.enableElementsWithoutFibers) ? 3 : 12,
         );
       }
       container.querySelector('u').click();

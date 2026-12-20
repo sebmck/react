@@ -4713,7 +4713,7 @@ export function hydrateInstance(
   // get attached.
   updateFiberProps(instance, props);
 
-  return hydrateProperties(instance, type, props, hostContext);
+  return hydrateProperties(instance, type, expandTemplate(props), hostContext);
 }
 
 // Returns a Map of properties that were different on the server.
