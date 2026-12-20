@@ -37,7 +37,7 @@ describe('ReactDOMPlainChildren', () => {
       name.startsWith('__reactContainer'),
     );
     let count = 0;
-    const fibers = [node[key]];
+    const fibers = [node[key].stateNode.current];
     while (fibers.length > 0) {
       count++;
       for (let child = fibers.pop().child; child; child = child.sibling) {
