@@ -3853,7 +3853,13 @@ function completeRoot(
   completedRenderStartTime: number, // Profiling-only
   completedRenderEndTime: number, // Profiling-only
 ): void {
-  root.cancelPendingCommit = null;
+  let didStartNewRender = false;
+  root.cancelPendingCommit =
+    enablePermanentTree && pendingEffectsStatus !== NO_PENDING_EFFECTS
+      ? () => {
+          didStartNewRender = true;
+        }
+      : null;
 
   do {
     // `flushPassiveEffects` will call `flushSyncUpdateQueue` at the end, which
@@ -3864,6 +3870,12 @@ function completeRoot(
     // flush synchronous work at the end, to avoid factoring hazards like this.
     flushPendingEffects();
   } while (pendingEffectsStatus !== NO_PENDING_EFFECTS);
+  if (didStartNewRender) {
+    // An effect updated this root synchronously, and that has rendered it again.
+    // What finished before is outdated. Its lanes are still pending.
+    return;
+  }
+  root.cancelPendingCommit = null;
   flushRenderPhaseStrictModeWarningsInDEV();
 
   if ((executionContext & (RenderContext | CommitContext)) !== NoContext) {
