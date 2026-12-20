@@ -3875,7 +3875,9 @@ function completeRoot(
     // What finished before is outdated. Its lanes are still pending.
     return;
   }
-  root.cancelPendingCommit = null;
+  if (enablePermanentTree) {
+    root.cancelPendingCommit = null;
+  }
   flushRenderPhaseStrictModeWarningsInDEV();
 
   if ((executionContext & (RenderContext | CommitContext)) !== NoContext) {
