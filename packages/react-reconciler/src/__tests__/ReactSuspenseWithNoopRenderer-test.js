@@ -3424,7 +3424,11 @@ describe('ReactSuspenseWithNoopRenderer', () => {
 
     await waitForMicrotasks();
     Scheduler.unstable_flushNumberOfYields(1);
-    assertLog(['Async', 'A', 'B', 'C']);
+    assertLog(
+      gate(flags => flags.enableResumingInterruptedRenders)
+        ? []
+        : ['Async', 'A', 'B', 'C'],
+    );
 
     expect(root).toMatchRenderedOutput(
       <>

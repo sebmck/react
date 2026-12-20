@@ -504,6 +504,77 @@ describe('ReactIssuesA', () => {
     });
   });
 
+  for (const target of ['input', 'fallback']) {
+    for (const isMounted of [false, true]) {
+      it(`a reveal that is interrupted by the ${target}${isMounted ? ', of content that was there before' : ''}`, async () => {
+        let resolve;
+        let promise = isMounted ? null : new Promise(r => (resolve = r));
+        const sets = {};
+        function Counter({name}) {
+          const [value, set] = useState(0);
+          sets[name] = set;
+          return '[' + value + ']';
+        }
+        const Row = React.memo(function Row({n, version}) {
+          Scheduler.log('Row ' + n);
+          return n + version + ' ';
+        });
+        const Data = React.memo(function Data({version}) {
+          if (promise) {
+            use(promise);
+          }
+          return ['A', 'B', 'C'].map(n => (
+            <Row key={n} n={n} version={version} />
+          ));
+        });
+        const root = ReactNoop.createRoot();
+        function App({version}) {
+          return (
+            <>
+              <Counter name="input" />
+              <Suspense fallback={<Counter name="fallback" />}>
+                <Data version={version} />
+              </Suspense>
+            </>
+          );
+        }
+        const settle = async () => {
+          for (let i = 0; i < 5; i++) {
+            await null;
+            Scheduler.unstable_flushAllWithoutAsserting();
+          }
+        };
+        root.render(<App version={0} />);
+        await settle();
+        if (isMounted) {
+          promise = new Promise(r => (resolve = r));
+          root.render(<App version={1} />);
+          await settle();
+        }
+        log();
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+        resolve('data');
+        for (let i = 0; i < 5; i++) {
+          await null;
+        }
+        const all = [];
+        for (let i = 0; i < 3; i++) {
+          await null;
+          Scheduler.unstable_flushNumberOfYields(1);
+          const rendered = log();
+          expect(rendered.length).toBe(1);
+          all.push(...rendered);
+          ReactNoop.flushSync(() => sets[target](i));
+          all.push(...log());
+        }
+        await act(() => {});
+        all.push(...log());
+        expect(all).toEqual(['Row A', 'Row B', 'Row C']);
+      });
+    }
+  }
+
   it('content that is about to be revealed continues after an interruption', async () => {
     let resolve;
     const promise = new Promise(r => (resolve = r));
@@ -550,10 +621,12 @@ describe('ReactIssuesA', () => {
     Scheduler.unstable_advanceTime(1000);
     jest.advanceTimersByTime(1000);
     resolve('data ');
-    await null;
-    await null;
+    for (let i = 0; i < 5; i++) {
+      await null;
+    }
     const all = [];
     for (let i = 0; i < 12; i++) {
+      await null;
       Scheduler.unstable_flushNumberOfYields(1);
       all.push(...log());
       ReactNoop.flushSync(() => setInput(String(i)));
