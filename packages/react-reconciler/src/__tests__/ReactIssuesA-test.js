@@ -1111,6 +1111,35 @@ describe('ReactIssuesA', () => {
     expect(logs).toEqual(['effect undefined', 'effect 1']);
   });
 
+  it('#34556: the order that works', async () => {
+    let value;
+    let update;
+    let setExample;
+    function App() {
+      const [, _setExample] = useState(0);
+      const [, setSignal] = useState(undefined);
+      setExample = _setExample;
+      update = v => {
+        value = v;
+        startTransition(() => setSignal(v));
+      };
+      const data = value;
+      useEffect(() => {
+        logs.push('effect ' + data);
+      }, [data]);
+      return null;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    await act(() => setExample(1));
+    await act(() => setExample(0));
+    await act(() => {
+      startTransition(() => setExample(0));
+      update(1);
+    });
+    expect(logs).toEqual(['effect undefined', 'effect 1']);
+  });
+
   it('#38474 (1): a consumer in memo next to something that suspended', async () => {
     const Ctx = React.createContext('init');
     function Consumer() {
