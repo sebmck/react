@@ -16,11 +16,12 @@ import type {
   TextInstance,
 } from './ReactFiberConfigDOM';
 
+import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
+import is from 'shared/objectIs';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
 import {createFiberFromHostElement} from 'react-reconciler/src/ReactFiber';
-import {hasSameAttributes} from 'react-reconciler/src/ReactFiberDirectUpdates';
 
 import {precacheFiberNode, updateFiberProps} from './ReactDOMComponentTree';
 import {updateProperties} from './ReactDOMComponent';
@@ -275,6 +276,47 @@ function appendPlainChild(
   parent.appendChild(instance);
 }
 
+const SameProps = 0;
+// Events look for handlers in the props, so the element stays as it is.
+const OnlyHandlersChanged = 1;
+const AttributesChanged = 2;
+
+function isHandler(name: string, value: mixed): boolean {
+  return (
+    typeof value === 'function' &&
+    name.charCodeAt(0) === 111 /* o */ &&
+    name.charCodeAt(1) === 110 /* n */
+  );
+}
+
+// Compares all props except for the children.
+function compareAttributes(prevProps: any, nextProps: any): 0 | 1 | 2 {
+  let result: 0 | 1 | 2 = SameProps;
+  let count = 0;
+  for (const name in nextProps) {
+    if (name !== 'children' && hasOwnProperty.call(nextProps, name)) {
+      count++;
+      const prevProp = prevProps[name];
+      const nextProp = nextProps[name];
+      if (!is(prevProp, nextProp)) {
+        if (!isHandler(name, nextProp) || !isHandler(name, prevProp)) {
+          return AttributesChanged;
+        }
+        result = OnlyHandlersChanged;
+      }
+    }
+  }
+  for (const name in prevProps) {
+    if (name !== 'children' && hasOwnProperty.call(prevProps, name)) {
+      count--;
+      if (!hasOwnProperty.call(nextProps, name)) {
+        return AttributesChanged;
+      }
+    }
+  }
+  return count === 0 ? result : AttributesChanged;
+}
+
 function comparePlainChild(
   prevChild: any,
   nextChild: any,
@@ -311,11 +353,12 @@ function comparePlainChild(
   if (prevProps === nextProps) {
     return Same;
   }
+  const attributes = compareAttributes(prevProps, nextProps);
+  if (attributes === AttributesChanged && !arePlainProps(nextProps)) {
+    return NeedsFibers;
+  }
   const hasText = shouldSetTextContent(nextChild.type, nextProps);
-  if (
-    shouldSetTextContent(prevChild.type, prevProps) !== hasText ||
-    !arePlainProps(nextProps)
-  ) {
+  if (shouldSetTextContent(prevChild.type, prevProps) !== hasText) {
     return NeedsFibers;
   }
   const status = hasText
@@ -323,9 +366,7 @@ function comparePlainChild(
       ? Same
       : Updated
     : comparePlainChildren(prevProps.children, nextProps.children);
-  return status === Same && !hasSameAttributes(prevProps, nextProps)
-    ? Updated
-    : status;
+  return status === Same && attributes !== SameProps ? Updated : status;
 }
 
 // Compares children that have no fibers with the next ones.
@@ -374,48 +415,113 @@ function findNextNode(start: Node | null, child: any): Node | null {
   return null;
 }
 
+// Whether an element, or something in it, has to be updated in the DOM.
+function needsDOMUpdate(prevChild: any, nextChild: any): boolean {
+  if (prevChild === nextChild || isNothing(nextChild)) {
+    return false;
+  }
+  if (typeof nextChild !== 'object') {
+    // They're strings or numbers.
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    return '' + prevChild !== '' + nextChild;
+  }
+  const prevProps = prevChild.props;
+  const nextProps = nextChild.props;
+  return (
+    prevProps !== nextProps &&
+    (compareAttributes(prevProps, nextProps) === AttributesChanged ||
+      (shouldSetTextContent(nextChild.type, nextProps)
+        ? prevProps.children !== nextProps.children
+        : comparePlainChildren(prevProps.children, nextProps.children) !==
+          Same))
+  );
+}
+
+// The children are the same nodes as before, only their attributes and text can be
+// different.
 export function updatePlainChildren(
   parent: Instance,
   prevChildren: any,
   nextChildren: any,
 ): void {
-  if (prevChildren === nextChildren) {
+  if (!isArray(nextChildren)) {
+    if (needsDOMUpdate(prevChildren, nextChildren)) {
+      updatePlainNode(
+        findNextNode(parent.firstChild, nextChildren),
+        prevChildren,
+        nextChildren,
+      );
+    }
     return;
   }
-  const isList = isArray(nextChildren);
-  const count = isList ? nextChildren.length : 1;
-  let next: Node | null = parent.firstChild;
-  for (let i = 0; i < count; i++) {
-    const nextChild = isList ? nextChildren[i] : nextChildren;
+  // Only look for the nodes if there's something to update.
+  let nodes: null | $ReadOnly<{[number]: Node | null, ...}> = null;
+  let position = 0;
+  for (let i = 0; i < nextChildren.length; i++) {
+    const nextChild = nextChildren[i];
     if (isNothing(nextChild)) {
       continue;
     }
-    const node: any = findNextNode(next, nextChild);
-    if (node === null) {
-      // It was removed by something else. It won't be on the screen again, as if
-      // React updated a node that isn't in the document.
-      continue;
-    }
-    next = node.nextSibling;
-    const prevChild = isList ? prevChildren[i] : prevChildren;
-    if (prevChild === nextChild) {
-      continue;
-    }
-    if (typeof nextChild !== 'object') {
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      const text = '' + nextChild;
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      if ('' + prevChild !== text) {
-        node.nodeValue = text;
+    const prevChild = prevChildren[i];
+    if (needsDOMUpdate(prevChild, nextChild)) {
+      if (nodes === null) {
+        nodes = getPlainNodes(parent, nextChildren);
       }
-      continue;
+      updatePlainNode(nodes[position], prevChild, nextChild);
     }
-    const {type, props} = nextChild;
-    updateProperties(node, type, prevChild.props, props);
-    if (!shouldSetTextContent(type, props)) {
-      updatePlainChildren(node, prevChild.props.children, props.children);
+    position++;
+  }
+}
+
+function updatePlainNode(
+  node: any | null,
+  prevChild: any,
+  nextChild: any,
+): void {
+  if (node === null) {
+    // Something else removed it.
+    return;
+  }
+  if (typeof nextChild !== 'object') {
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    node.nodeValue = '' + nextChild;
+    return;
+  }
+  const {type, props} = nextChild;
+  updateProperties(node, type, prevChild.props, props);
+  if (!shouldSetTextContent(type, props)) {
+    updatePlainChildren(node, prevChild.props.children, props.children);
+  }
+}
+
+// Returns the nodes of all children that render something.
+function getPlainNodes(
+  parent: Instance,
+  children: Array<any>,
+): $ReadOnly<{[number]: Node | null, ...}> {
+  let count = 0;
+  for (let i = 0; i < children.length; i++) {
+    if (!isNothing(children[i])) {
+      count++;
     }
   }
+  const childNodes: any = parent.childNodes;
+  if (childNodes.length === count) {
+    return childNodes;
+  }
+  // Something else added or removed nodes.
+  const nodes: Array<Node | null> = [];
+  let next: Node | null = parent.firstChild;
+  for (let i = 0; i < children.length; i++) {
+    if (!isNothing(children[i])) {
+      const node = findNextNode(next, children[i]);
+      if (node !== null) {
+        next = node.nextSibling;
+      }
+      nodes.push(node);
+    }
+  }
+  return nodes;
 }
 
 // Returns the node of a child that has no fiber.
