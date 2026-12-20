@@ -19,6 +19,7 @@ import type {
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
+import {isTemplate} from 'shared/ReactElementTemplate';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
 
@@ -142,6 +143,8 @@ function isPlainChild(child: any, isInList: boolean, depth: number): boolean {
     child.$$typeof !== REACT_ELEMENT_TYPE ||
     typeof child.type !== 'string' ||
     !isPlainType(child.type) ||
+    // It's created with its own fiber.
+    isTemplate(child.props) ||
     !arePlainProps(child.props)
   ) {
     return false;
@@ -372,6 +375,7 @@ function comparePlainChild(
     nextChild === null ||
     nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
     prevChild.type !== nextChild.type ||
+    isTemplate(nextChild.props) ||
     prevChild.key !== nextChild.key
   ) {
     return NeedsFibers;

@@ -9,6 +9,7 @@ import getComponentNameFromType from 'shared/getComponentNameFromType';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import assign from 'shared/assign';
+import {expandTemplate} from 'shared/ReactElementTemplate';
 import {
   REACT_ELEMENT_TYPE,
   REACT_FRAGMENT_TYPE,
@@ -777,7 +778,7 @@ export function cloneElement(element, config, children) {
   let propName;
 
   // Original props are copied
-  const props = assign({}, element.props);
+  const props = assign({}, expandTemplate(element.props));
 
   // Reserved names are extracted
   let key = element.key;

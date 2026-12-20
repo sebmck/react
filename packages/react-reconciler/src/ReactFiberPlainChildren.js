@@ -11,10 +11,12 @@ import type {Fiber} from './ReactInternalTypes';
 
 import {enableElementsWithoutFibers} from 'shared/ReactFeatureFlags';
 import isArray from 'shared/isArray';
+import {expandTemplate, isTemplate} from 'shared/ReactElementTemplate';
 
 import {createFiberFromHostElement, createFiberFromText} from './ReactFiber';
 import {
   arePlainChildren,
+  canCopyTemplate,
   comparePlainChildren,
   connectPlainNode,
   findPlainNode,
@@ -60,8 +62,36 @@ export function compareChildren(
   return comparePlainChildren(prevChildren, nextChildren);
 }
 
+// Whether an element can be created or updated from the values of its template.
+export function canUseTemplate(
+  current: Fiber | null,
+  nextProps: any,
+  hostContext: any,
+): boolean {
+  return (
+    enableElementsWithoutFibers &&
+    isTemplate(nextProps) &&
+    !isDevToolsPresent &&
+    canCopyTemplate(hostContext) &&
+    (current === null || current.memoizedProps.$t === nextProps.$t)
+  );
+}
+
+// If something doesn't fit the template anymore, it goes on with the elements that
+// it stands for.
+export function expandPermanentTemplate(permanent: Fiber): void {
+  permanent.memoizedProps = expandTemplate(permanent.memoizedProps);
+  permanent.pendingProps = permanent.memoizedProps;
+  if (
+    !canMountPlainChildren(permanent.type, permanent.memoizedProps.children)
+  ) {
+    // It only has text.
+    permanent.mode &= ~PlainChildrenMode;
+  }
+}
+
 function createChildFibers(parent: Fiber, isTemporary: boolean): Fiber | null {
-  const children = parent.memoizedProps.children;
+  const children = expandTemplate(parent.memoizedProps).children;
   const isList = isArray(children);
   const count = isList ? children.length : 1;
   let first: Fiber | null = null;

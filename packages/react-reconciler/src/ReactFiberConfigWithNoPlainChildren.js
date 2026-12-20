@@ -20,6 +20,7 @@ function shim(...args: any): any {
 
 // Elements without fibers (when unsupported)
 export const supportsPlainChildren = false;
+export const canCopyTemplate: any = () => false;
 export const arePlainChildren = shim;
 export const appendPlainChildren = shim;
 export const comparePlainChildren = shim;

@@ -9,7 +9,11 @@
 
 import type {Fiber} from './ReactInternalTypes';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
+import {
+  enableElementsWithoutFibers,
+  enablePermanentTree,
+} from 'shared/ReactFeatureFlags';
+import {isTemplate} from 'shared/ReactElementTemplate';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
@@ -168,6 +172,24 @@ function updateChangedElement(
     nextProps.dangerouslySetInnerHTML != null
   ) {
     return AlwaysNeedsFiber;
+  }
+
+  if (
+    enableElementsWithoutFibers &&
+    (isTemplate(prevProps) || isTemplate(nextProps))
+  ) {
+    if (prevProps.$t !== nextProps.$t) {
+      return NeedsFiber;
+    }
+    const prevValues = prevProps.$v;
+    const nextValues = nextProps.$v;
+    for (let i = 0; i < nextValues.length; i++) {
+      if (!is(prevValues[i], nextValues[i])) {
+        updates.push(fiber, nextProps);
+        return UpdatedDirectly;
+      }
+    }
+    return Unchanged;
   }
 
   const prevChildren = prevProps.children;

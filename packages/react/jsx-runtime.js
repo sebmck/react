@@ -6,4 +6,4 @@
  *
  * @flow
  */
-export {Fragment, jsx, jsxs} from './src/jsx/ReactJSX';
+export {Fragment, jsx, jsxs, createTemplate} from './src/jsx/ReactJSX';

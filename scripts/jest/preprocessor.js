@@ -28,6 +28,9 @@ const pathToTransformReactVersionPragma = require.resolve(
 const pathToTransformLazyJSXImport = require.resolve(
   '../babel/transform-lazy-jsx-import'
 );
+const pathToTransformElementTemplates = require.resolve(
+  '../babel/transform-element-templates'
+);
 const pathToBabelrc = path.join(__dirname, '..', '..', 'babel.config.js');
 const pathToErrorCodes = require.resolve('../error-codes/codes.json');
 
@@ -76,6 +79,10 @@ module.exports = {
       const plugins = [].concat(babelOptions.plugins);
       if (isTestFile && isInDevToolsPackages) {
         plugins.push(pathToTransformReactVersionPragma);
+      }
+
+      if (isTestFile && process.env.ELEMENT_TEMPLATES) {
+        plugins.unshift(pathToTransformElementTemplates);
       }
 
       // This is only for React DevTools tests with React 16.x
@@ -135,10 +142,12 @@ module.exports = {
       pathToTransformTestGatePragma,
       pathToTransformReactVersionPragma,
       pathToTransformLazyJSXImport,
+      pathToTransformElementTemplates,
       pathToErrorCodes,
     ],
     [
       (process.env.REACT_VERSION != null).toString(),
+      String(process.env.ELEMENT_TEMPLATES),
       (process.env.NODE_ENV === 'development').toString(),
     ]
   ),

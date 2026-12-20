@@ -125,6 +125,7 @@ import {
   REACT_MEMO_TYPE,
   REACT_CONTEXT_TYPE,
 } from 'shared/ReactSymbols';
+import {expandTemplate, isTemplate} from 'shared/ReactElementTemplate';
 import {REACT_RECOVERABLE_DIGEST} from 'shared/ReactRecoverable';
 import {setCurrentFiber} from './ReactCurrentFiber';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
@@ -193,11 +194,14 @@ import {
   canMountPlainChildren,
   compareChildren,
   createPermanentChildren,
+  canUseTemplate,
+  expandPermanentTemplate,
 } from './ReactFiberPlainChildren';
 import {
   pushHostContext,
   pushHostContainer,
   getRootHostContainer,
+  getHostContext,
 } from './ReactFiberHostContext';
 import {
   suspenseStackCursor,
@@ -2023,6 +2027,21 @@ function updateHostComponent(
   pushHostContext(workInProgress);
 
   const type = workInProgress.type;
+  let usesTemplate = false;
+  if (enableElementsWithoutFibers) {
+    if (
+      canUseTemplate(current, workInProgress.pendingProps, getHostContext()) &&
+      (current !== null || !getIsHydrating())
+    ) {
+      usesTemplate = true;
+      workInProgress.mode |= PlainChildrenMode;
+    } else {
+      workInProgress.pendingProps = expandTemplate(workInProgress.pendingProps);
+      if (current !== null && isTemplate(current.memoizedProps)) {
+        expandPermanentTemplate(current);
+      }
+    }
+  }
   const nextProps = workInProgress.pendingProps;
   const prevProps = current !== null ? current.memoizedProps : null;
 
@@ -2041,7 +2060,7 @@ function updateHostComponent(
     workInProgress.flags |= ContentReset;
   }
 
-  if (enableElementsWithoutFibers) {
+  if (enableElementsWithoutFibers && !usesTemplate) {
     if (current === null) {
       if (
         canMountPlainChildren(type, nextChildren) &&

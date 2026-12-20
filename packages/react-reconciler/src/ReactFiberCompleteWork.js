@@ -11,6 +11,7 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {RootState} from './ReactFiberRoot';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ReactScopeInstance, ReactContext} from 'shared/ReactTypes';
+import {isTemplate} from 'shared/ReactElementTemplate';
 import type {
   Instance,
   Type,
@@ -1567,7 +1568,9 @@ function completeWork(
           // TODO: For persistent renderers, we should pass children as part
           // of the initial instance creation
           markCloned(workInProgress);
-          if (hasPlainChildren(workInProgress)) {
+          if (isTemplate(newProps)) {
+            // It was created with everything in it.
+          } else if (hasPlainChildren(workInProgress)) {
             appendPlainChildren(
               instance,
               newProps.children,

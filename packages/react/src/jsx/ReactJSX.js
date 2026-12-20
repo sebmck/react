@@ -7,6 +7,7 @@
  * @flow
  */
 import {REACT_FRAGMENT_TYPE} from 'shared/ReactSymbols';
+import {createTemplate} from 'shared/ReactElementTemplate';
 import {
   jsxProd,
   jsxProdSignatureRunningInDevWithDynamicChildren,
@@ -25,4 +26,4 @@ const jsxs: any = __DEV__
 
 const jsxDEV: any = __DEV__ ? _jsxDEV : undefined;
 
-export {REACT_FRAGMENT_TYPE as Fragment, jsx, jsxs, jsxDEV};
+export {REACT_FRAGMENT_TYPE as Fragment, jsx, jsxs, jsxDEV, createTemplate};

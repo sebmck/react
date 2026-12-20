@@ -24,6 +24,7 @@ import type {
   RootResources,
 } from './ReactFiberConfigDOM';
 
+import {expandTemplate} from 'shared/ReactElementTemplate';
 import {
   HostComponent,
   HostHoistable,
@@ -287,9 +288,11 @@ export function getFiberCurrentPropsFromNode(
     | ActivityInstance,
 ): Props | null {
   if (enableInternalInstanceMap) {
-    return internalPropsMap.get(node) || null;
+    const props = internalPropsMap.get(node);
+    return props ? expandTemplate(props) : null;
   }
-  return (node as any)[internalPropsKey] || null;
+  const props = (node as any)[internalPropsKey];
+  return props ? expandTemplate(props) : null;
 }
 
 export function updateFiberProps(node: Instance, props: Props): void {

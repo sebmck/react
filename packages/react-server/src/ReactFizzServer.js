@@ -201,6 +201,7 @@ import {
 
 import assign from 'shared/assign';
 import noop from 'shared/noop';
+import {expandTemplate} from 'shared/ReactElementTemplate';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
 import isArray from 'shared/isArray';
 import {REACT_RECOVERABLE_DIGEST} from 'shared/ReactRecoverable';
@@ -2543,8 +2544,9 @@ function renderHostElement(
   task: Task,
   keyPath: KeyNode,
   type: string,
-  props: Object,
+  elementProps: Object,
 ): void {
+  const props = expandTemplate(elementProps);
   const segment = task.blockedSegment;
   if (segment === null) {
     // Replay

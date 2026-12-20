@@ -29,7 +29,10 @@ import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
 import {NotPending} from '../shared/ReactDOMFormActions';
 
+import {isTemplate} from 'shared/ReactElementTemplate';
 import {setSrcObject} from './ReactDOMSrcObject';
+import {fillTemplate, getPlaceholders} from './ReactDOMTemplate';
+import {appendPlainChildren} from './ReactDOMPlainChildren';
 
 import {getCurrentRootHostContainer} from 'react-reconciler/src/ReactFiberHostContext';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
@@ -560,15 +563,63 @@ export function createInstance(
   hostContext: HostContext,
   internalInstanceHandle: Object,
 ): Instance {
-  const domElement = createPlainInstance(
-    type,
-    props,
-    rootContainerInstance,
-    hostContext,
-  );
+  const domElement = isTemplate(props)
+    ? createTemplateInstance(
+        type,
+        props,
+        rootContainerInstance,
+        hostContext,
+        internalInstanceHandle,
+      )
+    : createPlainInstance(type, props, rootContainerInstance, hostContext);
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
   return domElement;
+}
+
+// Whether an element can be created by copying the nodes of its template.
+export function canCopyTemplate(hostContext: HostContext): boolean {
+  return !__DEV__ && (hostContext as any) === HostContextNamespaceNone;
+}
+
+function createTemplateInstance(
+  type: string,
+  props: Props,
+  rootContainerInstance: Container,
+  hostContext: HostContext,
+  internalInstanceHandle: Object,
+): Instance {
+  const template = (props as any).$t;
+  if (template.node === null) {
+    const {props: placeholderProps} = template.render(
+      getPlaceholders(template),
+    );
+    const node = createPlainInstance(
+      type,
+      placeholderProps,
+      rootContainerInstance,
+      hostContext,
+    );
+    appendPlainChildren(
+      node,
+      placeholderProps.children,
+      rootContainerInstance,
+      getChildHostContext(hostContext, type),
+      internalInstanceHandle as any,
+      null as any,
+    );
+    finalizeInitialChildren(node, type, placeholderProps, hostContext);
+    template.node = node;
+  }
+  const ownerDocument = getOwnerDocumentFromRootContainer(
+    rootContainerInstance,
+  );
+  const instance =
+    template.node.ownerDocument === ownerDocument
+      ? template.node.cloneNode(true)
+      : ownerDocument.importNode(template.node, true);
+  fillTemplate(instance, template, null, (props as any).$v, true);
+  return instance as any;
 }
 
 // Creates an element that has no fiber.
@@ -743,6 +794,9 @@ export function finalizeInitialChildren(
   props: Props,
   hostContext: HostContext,
 ): boolean {
+  if (isTemplate(props)) {
+    return false;
+  }
   setInitialProperties(domElement, type, props);
   switch (type) {
     case 'button':
@@ -1059,7 +1113,17 @@ export function commitUpdate(
   internalInstanceHandle: Object,
 ): void {
   // Diff and update the properties.
-  updateProperties(domElement, type, oldProps, newProps);
+  if (isTemplate(newProps)) {
+    fillTemplate(
+      domElement,
+      (newProps as any).$t,
+      isTemplate(oldProps) ? (oldProps as any).$v : null,
+      (newProps as any).$v,
+      false,
+    );
+  } else {
+    updateProperties(domElement, type, oldProps, newProps);
+  }
 
   // Update the props handle so that we know which props are the ones with
   // with current event handlers.
