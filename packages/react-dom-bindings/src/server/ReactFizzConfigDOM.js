@@ -83,6 +83,8 @@ import hyphenateStyleName from '../shared/hyphenateStyleName';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import sanitizeURL from '../shared/sanitizeURL';
 import isArray from 'shared/isArray';
+import type {ElementTemplate} from 'shared/ReactElementTemplate';
+import {Attribute, Handler} from 'shared/ReactElementTemplate';
 
 import {
   clientRenderBoundary as clientRenderFunction,
@@ -4468,6 +4470,160 @@ export function pushStartInstance(
   }
   // Generic element
   return pushStartGenericElement(target, props, type, formatContext);
+}
+
+// What a template always renders, with the numbers of its holes in between. It's
+// null if an element in it is special.
+type TemplateChunks = Array<Chunk | PrecomputedChunk | number>;
+const templateChunks: WeakMap<ElementTemplate, TemplateChunks | null> =
+  new WeakMap();
+
+// Newlines at the start of these are doubled.
+function eatsNewlines(type: string): boolean {
+  return type === 'pre' || type === 'listing';
+}
+
+function createTemplateChunks(
+  template: ElementTemplate,
+  resumableState: ResumableState,
+  renderState: RenderState,
+  formatContext: FormatContext,
+): TemplateChunks | null {
+  // Holes are functions here, because nothing else in a template can be.
+  const holes = template.holes.map((_, index) => {
+    const hole = () => index;
+    return hole;
+  });
+  const result: TemplateChunks = [];
+  let isSpecial = false;
+  let didPushText = false;
+  const pushChild = (child: any): void => {
+    if (child == null || typeof child === 'boolean' || child === '') {
+      return;
+    }
+    if (typeof child !== 'object') {
+      if (didPushText) {
+        result.push(textSeparator);
+      }
+      result.push(
+        typeof child === 'function'
+          ? child()
+          : // eslint-disable-next-line react-internal/safe-string-coercion
+            stringToPrecomputedChunk(encodeHTMLTextNode('' + child)),
+      );
+      didPushText = true;
+      return;
+    }
+    const {type, props} = child;
+    isSpecial = isSpecial || eatsNewlines(type);
+    const fixedProps: any = {};
+    const changing = [];
+    for (const name in props) {
+      if (name === 'children') {
+        continue;
+      }
+      if (typeof props[name] === 'function') {
+        changing.push(props[name]());
+      } else {
+        fixedProps[name] = props[name];
+      }
+    }
+    pushStartInstance(
+      result as any,
+      type,
+      fixedProps,
+      resumableState,
+      renderState,
+      null,
+      null,
+      formatContext,
+      false,
+    );
+    const end = result.pop();
+    result.push(...changing, end);
+    didPushText = false;
+    if (isArray(props.children)) {
+      props.children.forEach(pushChild);
+    } else {
+      pushChild(props.children);
+    }
+    pushEndInstance(
+      result as any,
+      type,
+      fixedProps,
+      resumableState,
+      formatContext,
+    );
+    didPushText = false;
+  };
+  pushChild(template.render(holes, undefined));
+  if (isSpecial) {
+    return null;
+  }
+  const merged: TemplateChunks = [];
+  for (let i = 0; i < result.length; i++) {
+    const chunk = result[i];
+    const last = merged[merged.length - 1];
+    if (typeof chunk === 'string' && typeof last === 'string') {
+      merged[merged.length - 1] = (last + chunk) as any;
+    } else if (
+      chunk instanceof Uint8Array &&
+      (last as any) instanceof Uint8Array
+    ) {
+      const both = new Uint8Array((last as any).length + chunk.length);
+      both.set(last as any);
+      both.set(chunk, (last as any).length);
+      merged[merged.length - 1] = both as any;
+    } else {
+      merged.push(chunk);
+    }
+  }
+  return merged;
+}
+
+// Returns false if it has to render the elements instead.
+export function pushTemplateInstance(
+  target: Array<Chunk | PrecomputedChunk>,
+  template: ElementTemplate,
+  values: Array<any>,
+  resumableState: ResumableState,
+  renderState: RenderState,
+  formatContext: FormatContext,
+): boolean {
+  if (__DEV__ || formatContext.viewTransition !== null) {
+    return false;
+  }
+  let chunks = templateChunks.get(template);
+  if (chunks === undefined) {
+    chunks = createTemplateChunks(
+      template,
+      resumableState,
+      renderState,
+      formatContext,
+    );
+    templateChunks.set(template, chunks);
+  }
+  if (chunks === null) {
+    return false;
+  }
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    if (typeof chunk !== 'number') {
+      target.push(chunk);
+      continue;
+    }
+    const value = values[chunk];
+    const hole = template.holes[chunk];
+    if (hole[1] === Attribute) {
+      if (value != null) {
+        pushAttribute(target, hole[3], value);
+      }
+    } else if (hole[1] !== Handler) {
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      target.push(stringToChunk(encodeHTMLTextNode('' + value)));
+    }
+  }
+  return true;
 }
 
 const endTagCache = new Map<string, PrecomputedChunk>();

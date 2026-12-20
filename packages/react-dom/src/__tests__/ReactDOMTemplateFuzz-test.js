@@ -14,6 +14,7 @@ const babel = require('@babel/core');
 let React;
 let ReactDOM;
 let ReactDOMClient;
+let ReactDOMServer;
 let act;
 
 const SEEDS = parseInt(process.env.TEMPLATE_SEEDS, 10) || 40;
@@ -26,6 +27,7 @@ describe('ReactDOMTemplateFuzz', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
+    ReactDOMServer = require('react-dom/server');
     ({act} = require('internal-test-utils'));
   });
 
@@ -37,7 +39,7 @@ describe('ReactDOMTemplateFuzz', () => {
     };
   }
 
-  const TYPES = ['div', 'section', 'article', 'b', 'a', 'button'];
+  const TYPES = ['div', 'section', 'article', 'main', 'span', 'u'];
 
   // Values are in `p`, with a kind for each.
   function createSource(random, kinds, depth) {
@@ -77,6 +79,20 @@ describe('ReactDOMTemplateFuzz', () => {
       }
     }
     return `<${type}${attributes}>${children}</${type}>`;
+  }
+
+  // The server separates text with comments, and writes styles without spaces.
+  function removeServerDifferences(node) {
+    Array.from(node.childNodes).forEach(child => {
+      if (child.nodeType === 8) {
+        child.remove();
+      } else {
+        if (child.nodeType === 1 && child.hasAttribute('style')) {
+          child.style.cssText = String(child.style.cssText);
+        }
+        removeServerDifferences(child);
+      }
+    });
   }
 
   function createValue(random, kind, log) {
@@ -154,7 +170,7 @@ describe('ReactDOMTemplateFuzz', () => {
     const container = document.createElement('div');
     const expectedContainer = document.createElement('div');
     document.body.append(container, expectedContainer);
-    const root = ReactDOMClient.createRoot(container);
+    let root = ReactDOMClient.createRoot(container);
     const expectedRoot = ReactDOMClient.createRoot(expectedContainer);
     let values = [];
     let ns = [];
@@ -176,17 +192,45 @@ describe('ReactDOMTemplateFuzz', () => {
         const Type = i === 0 && random(6) === 0 ? null : Row;
         const props = {n: ns[i], p: values[i]};
         rows.push(
-          <p key={i}>
+          <section key={i}>
             {Type === null ? ExpectedRow(props) : Row(props)}
             <Row {...props} />
-          </p>,
+          </section>,
         );
         expectedRows.push(
-          <p key={i}>
+          <section key={i}>
             {ExpectedRow(props)}
             <ExpectedRow {...props} />
-          </p>,
+          </section>,
         );
+      }
+      if (step === 0) {
+        const html = ReactDOMServer.renderToString(rows);
+        const expectedHTML = ReactDOMServer.renderToString(expectedRows);
+        container.innerHTML = html;
+        expectedContainer.innerHTML = expectedHTML;
+        if (!container.isEqualNode(expectedContainer)) {
+          expect({seed, source, html}).toEqual({
+            seed,
+            source,
+            html: expectedHTML,
+          });
+        }
+        if (random(2) === 0) {
+          // Continue with this HTML.
+          await act(() => root.unmount());
+          container.innerHTML = html;
+          await act(() => {
+            root = ReactDOMClient.hydrateRoot(container, rows, {
+              onRecoverableError(error) {
+                throw error;
+              },
+            });
+          });
+        } else {
+          container.innerHTML = '';
+        }
+        expectedContainer.innerHTML = '';
       }
       if (random(3) === 0) {
         // Leave a render behind, and start with others.
@@ -196,7 +240,9 @@ describe('ReactDOMTemplateFuzz', () => {
       await act(() => root.render(rows));
       await act(() => expectedRoot.render(expectedRows));
       // The order of attributes can be different.
-      if (!container.isEqualNode(expectedContainer)) {
+      const actualCopy = container.cloneNode(true);
+      removeServerDifferences(actualCopy);
+      if (!actualCopy.isEqualNode(expectedContainer)) {
         expect({seed, step, source, html: container.innerHTML}).toEqual({
           seed,
           step,

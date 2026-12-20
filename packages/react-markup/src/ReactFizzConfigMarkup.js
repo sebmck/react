@@ -106,6 +106,10 @@ export function getViewTransitionFormatContext(
   return parentContext;
 }
 
+export function pushTemplateInstance(): boolean {
+  return false;
+}
+
 export function pushStartInstance(
   target: Array<Chunk | PrecomputedChunk>,
   type: string,

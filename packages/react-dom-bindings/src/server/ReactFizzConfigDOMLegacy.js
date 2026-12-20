@@ -155,6 +155,7 @@ export {
   getSuspenseContentFormatContext,
   makeId,
   pushStartInstance,
+  pushTemplateInstance,
   pushEndInstance,
   pushFormStateMarkerIsMatching,
   pushFormStateMarkerIsNotMatching,

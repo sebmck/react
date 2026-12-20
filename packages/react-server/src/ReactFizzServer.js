@@ -77,6 +77,7 @@ import {
   writeHoistablesForBoundary,
   pushTextInstance,
   pushStartInstance,
+  pushTemplateInstance,
   pushEndInstance,
   pushSegmentFinale,
   getChildFormatContext,
@@ -201,7 +202,7 @@ import {
 
 import assign from 'shared/assign';
 import noop from 'shared/noop';
-import {expandTemplate} from 'shared/ReactElementTemplate';
+import {expandTemplate, isTemplate} from 'shared/ReactElementTemplate';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
 import isArray from 'shared/isArray';
 import {REACT_RECOVERABLE_DIGEST} from 'shared/ReactRecoverable';
@@ -2546,8 +2547,23 @@ function renderHostElement(
   type: string,
   elementProps: Object,
 ): void {
-  const props = expandTemplate(elementProps);
   const segment = task.blockedSegment;
+  if (
+    segment !== null &&
+    isTemplate(elementProps) &&
+    pushTemplateInstance(
+      segment.chunks,
+      elementProps.$t,
+      elementProps.$v,
+      request.resumableState,
+      request.renderState,
+      task.formatContext,
+    )
+  ) {
+    segment.lastPushedText = false;
+    return;
+  }
+  const props = expandTemplate(elementProps);
   if (segment === null) {
     // Replay
     const children = props.children; // TODO: Make this a Config for replaying.
