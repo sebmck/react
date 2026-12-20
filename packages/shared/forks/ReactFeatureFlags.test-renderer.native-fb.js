@@ -35,6 +35,7 @@ export const enableLegacyHidden = false;
 export const enableNoCloningMemoCache = false;
 export const enablePermanentTree = false;
 export const enableResumingInterruptedRenders = false;
+export const enableElementsWithoutFibers = false;
 export const enableObjectFiber = false;
 export const enableProfilerCommitHooks = __PROFILE__;
 export const enableProfilerNestedUpdatePhase = __PROFILE__;

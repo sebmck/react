@@ -149,6 +149,10 @@ export const enablePermanentTree: boolean = false;
 // instead of starting over. Needs enablePermanentTree.
 export const enableResumingInterruptedRenders: boolean = false;
 
+// Elements in an element, like `<li><b /><i /></li>`, only get fibers once something
+// needs them. Needs enablePermanentTree.
+export const enableElementsWithoutFibers: boolean = false;
+
 // Test in www before enabling in open source.
 // Enables DOM-server to stream its instruction set as data-attributes
 // (handled with an MutationObserver) instead of inline-scripts

@@ -10,10 +10,8 @@
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {Instance} from './ReactFiberConfig';
 
-import {
-  getCurrentFirstChild,
-  getCurrentSibling,
-} from './ReactFiberPermanentFiber';
+import {getCurrentSibling} from './ReactFiberPermanentFiber';
+import {getFirstChildOnScreen} from './ReactFiberPlainChildren';
 import {
   HostComponent,
   HostHoistable,
@@ -261,7 +259,7 @@ function findPaths(root: Fiber, selectors: Array<Selector>): Array<Fiber> {
     if (selectorIndex === selectors.length) {
       matchingFibers.push(fiber);
     } else {
-      let child = getCurrentFirstChild(fiber);
+      let child = getFirstChildOnScreen(fiber);
       while (child !== null) {
         stack.push(child, selectorIndex);
         child = getCurrentSibling(child);
@@ -299,7 +297,7 @@ function hasMatchingPaths(root: Fiber, selectors: Array<Selector>): boolean {
     if (selectorIndex === selectors.length) {
       return true;
     } else {
-      let child = getCurrentFirstChild(fiber);
+      let child = getFirstChildOnScreen(fiber);
       while (child !== null) {
         stack.push(child, selectorIndex);
         child = getCurrentSibling(child);
@@ -338,7 +336,7 @@ export function findAllNodes(
       }
       instanceRoots.push(node.stateNode);
     } else {
-      let child = getCurrentFirstChild(node);
+      let child = getFirstChildOnScreen(node);
       while (child !== null) {
         stack.push(child);
         child = getCurrentSibling(child);
@@ -388,7 +386,7 @@ export function getFindAllNodesFailureDescription(
     }
 
     if (selectorIndex < selectors.length) {
-      let child = getCurrentFirstChild(fiber);
+      let child = getFirstChildOnScreen(fiber);
       while (child !== null) {
         stack.push(child, selectorIndex);
         child = getCurrentSibling(child);
@@ -539,7 +537,7 @@ export function focusWithin(
         return true;
       }
     }
-    let child = getCurrentFirstChild(fiber);
+    let child = getFirstChildOnScreen(fiber);
     while (child !== null) {
       stack.push(child);
       child = getCurrentSibling(child);

@@ -49,6 +49,7 @@ export const enableSuspenseAvoidThisFallback: boolean = false;
 export const enableNoCloningMemoCache: boolean = false;
 export const enablePermanentTree: boolean = false;
 export const enableResumingInterruptedRenders: boolean = false;
+export const enableElementsWithoutFibers: boolean = false;
 export const alwaysThrottleRetries: boolean = true;
 export const passChildrenWhenCloningPersistedNodes: boolean = false;
 export const enableRetryLaneExpiration: boolean = false;

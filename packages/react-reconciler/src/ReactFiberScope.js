@@ -14,10 +14,8 @@ import type {
   ReactScopeQuery,
 } from 'shared/ReactTypes';
 
-import {
-  getCurrentFirstChild,
-  getCurrentSibling,
-} from './ReactFiberPermanentFiber';
+import {getCurrentSibling} from './ReactFiberPermanentFiber';
+import {getFirstChildOnScreen} from './ReactFiberPlainChildren';
 import {
   getPublicInstance,
   getInstanceFromNode,
@@ -29,8 +27,8 @@ import {HostComponent, ScopeComponent, ContextProvider} from './ReactWorkTags';
 import {enableScopeAPI} from 'shared/ReactFeatureFlags';
 
 function getSuspenseFallbackChild(fiber: Fiber): Fiber | null {
-  return getCurrentFirstChild(
-    getCurrentSibling(getCurrentFirstChild(fiber) as any) as any,
+  return getFirstChildOnScreen(
+    getCurrentSibling(getFirstChildOnScreen(fiber) as any) as any,
   );
 }
 
@@ -53,7 +51,7 @@ function collectScopedNodes(
         scopedNodes.push(instance);
       }
     }
-    let child = getCurrentFirstChild(node);
+    let child = getFirstChildOnScreen(node);
 
     if (isFiberSuspenseAndTimedOut(node)) {
       child = getSuspenseFallbackChild(node);
@@ -77,7 +75,7 @@ function collectFirstScopedNode(
         return instance;
       }
     }
-    let child = getCurrentFirstChild(node);
+    let child = getFirstChildOnScreen(node);
 
     if (isFiberSuspenseAndTimedOut(node)) {
       child = getSuspenseFallbackChild(node);
@@ -125,7 +123,7 @@ function collectNearestContextValues<T>(
     const contextValue = node.memoizedProps.value;
     childContextValues.push(contextValue);
   } else {
-    let child = getCurrentFirstChild(node);
+    let child = getFirstChildOnScreen(node);
 
     if (isFiberSuspenseAndTimedOut(node)) {
       child = getSuspenseFallbackChild(node);
@@ -157,7 +155,7 @@ function DO_NOT_USE_queryAllNodes(
   if (currentFiber === null) {
     return null;
   }
-  const child = getCurrentFirstChild(currentFiber);
+  const child = getFirstChildOnScreen(currentFiber);
   const scopedNodes: Array<any> = [];
   // $FlowFixMe[invalid-compare]
   if (child !== null) {
@@ -175,7 +173,7 @@ function DO_NOT_USE_queryFirstNode(
   if (currentFiber === null) {
     return null;
   }
-  const child = getCurrentFirstChild(currentFiber);
+  const child = getFirstChildOnScreen(currentFiber);
   // $FlowFixMe[invalid-compare]
   if (child !== null) {
     return collectFirstScopedNodeFromChildren(child, fn);
@@ -203,7 +201,7 @@ function getChildContextValues<T>(
   if (currentFiber === null) {
     return [];
   }
-  const child = getCurrentFirstChild(currentFiber);
+  const child = getFirstChildOnScreen(currentFiber);
   const childContextValues: Array<T> = [];
   // $FlowFixMe[invalid-compare]
   if (child !== null) {
