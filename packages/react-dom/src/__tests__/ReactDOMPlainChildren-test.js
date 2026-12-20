@@ -251,6 +251,26 @@ describe('ReactDOMPlainChildren', () => {
     expect(i.textContent).toBe('2');
   });
 
+  it('leaves what something else replaced, and updates the rest', async () => {
+    // This is what translating a page does.
+    const App = ({n}) => (
+      <p>
+        {'text ' + n} <b>{n}</b>
+      </p>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    const p = container.firstChild;
+    const translated = document.createElement('font');
+    translated.textContent = 'texto 1';
+    p.replaceChild(translated, p.firstChild);
+    await act(() => root.render(<App n={2} />));
+    expect(p.querySelector('b').textContent).toBe('2');
+    expect(translated.parentNode).toBe(p);
+    await act(() => root.unmount());
+    expect(container.innerHTML).toBe('');
+  });
+
   it('uses fibers for what needs them', async () => {
     const ref = React.createRef();
     const log = [];
