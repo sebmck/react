@@ -31,8 +31,6 @@ import {NotPending} from '../shared/ReactDOMFormActions';
 
 import {isTemplate} from 'shared/ReactElementTemplate';
 import {setSrcObject} from './ReactDOMSrcObject';
-import {fillTemplate, getPlaceholders} from './ReactDOMTemplate';
-import {appendPlainChildren} from './ReactDOMPlainChildren';
 
 import {getCurrentRootHostContainer} from 'react-reconciler/src/ReactFiberHostContext';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
@@ -302,6 +300,8 @@ let selectionInformation: null | SelectionInformation = null;
 
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
 
+import {appendPlainChildren} from './ReactDOMPlainChildren';
+import {fillTemplate, getPlaceholders} from './ReactDOMTemplate';
 export {
   supportsPlainChildren,
   arePlainChildren,
