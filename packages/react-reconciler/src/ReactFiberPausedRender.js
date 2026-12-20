@@ -38,6 +38,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {forEachDirectUpdate, hasDirectUpdates} from './ReactFiberDirectUpdates';
 import {hasChangedProvider} from './ReactFiberNewContext';
+import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
   DidPropagateContext,
@@ -49,7 +50,6 @@ import {
   PlacementDEV,
   ScheduleRetry,
   ShouldCapture,
-  StoreConsistency,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
@@ -706,10 +706,7 @@ function markOutdatedReadsInTree(
   const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
-    if (
-      readsChangedContext(node, changedContexts) ||
-      ((node.flags & StoreConsistency) !== NoFlags && readsChangedStore(node))
-    ) {
+    if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
       markChanged(root, node);
     }
     if (includeShared) {
@@ -739,32 +736,6 @@ function readsChangedContext(
       return true;
     }
     dependency = dependency.next;
-  }
-  return false;
-}
-
-function readsChangedStore(fiber: Fiber): boolean {
-  switch (fiber.tag) {
-    case FunctionComponent:
-    case ForwardRef:
-    case SimpleMemoComponent: {
-      const updateQueue: FunctionComponentUpdateQueue | null =
-        fiber.updateQueue as any;
-      const checks = updateQueue !== null ? updateQueue.stores : null;
-      if (checks !== null) {
-        for (let i = 0; i < checks.length; i++) {
-          const {getSnapshot, value} = checks[i];
-          try {
-            if (!is(getSnapshot(), value)) {
-              return true;
-            }
-          } catch (error) {
-            // Render it again, so that the component throws.
-            return true;
-          }
-        }
-      }
-    }
   }
   return false;
 }
@@ -1012,7 +983,7 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       hasNewData ||
       kept.notStarted.has(node) ||
       hasDifferentContext(node) ||
-      ((node.flags & StoreConsistency) !== NoFlags && readsChangedStore(node))
+      readsChangedStore(node)
     ) {
       notStarted.add(node);
       markParentsIncomplete(incomplete, node, kept.firstChild.return);
