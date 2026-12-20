@@ -25,6 +25,7 @@ import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
 import {precacheFiberNode, updateFiberProps} from './ReactDOMComponentTree';
 import {updateProperties} from './ReactDOMComponent';
 import {findNextNode, isNothing} from './ReactDOMPlainNodes';
+import setTextContent from './setTextContent';
 import {
   createPlainInstance,
   createPlainTextInstance,
@@ -490,9 +491,18 @@ function updatePlainNode(
     return;
   }
   const {type, props} = nextChild;
-  updateProperties(node, type, prevChild.props, props);
+  const prevProps = prevChild.props;
   if (!shouldSetTextContent(type, props)) {
-    updatePlainChildren(node, prevChild.props.children, props.children);
+    if (compareAttributes(prevProps, props) === AttributesChanged) {
+      updateProperties(node, type, prevProps, props);
+    }
+    updatePlainChildren(node, prevProps.children, props.children);
+  } else if (compareAttributes(prevProps, props) === AttributesChanged) {
+    // This includes the text.
+    updateProperties(node, type, prevProps, props);
+  } else {
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    setTextContent(node, '' + props.children);
   }
 }
 
