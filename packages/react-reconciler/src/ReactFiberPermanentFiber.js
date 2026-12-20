@@ -10,9 +10,16 @@
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
+import {
+  enableElementsWithoutFibers,
+  enablePermanentTree,
+} from 'shared/ReactFeatureFlags';
 
-import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
+import {
+  NoMode,
+  PartialChildrenMode,
+  PlainChildrenMode,
+} from './ReactTypeOfMode';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
 // is loaded before that.
@@ -58,6 +65,13 @@ export function getParentOfChildren(fiber: Fiber): Fiber {
     permanent.child === fiber.child
     ? permanent
     : fiber;
+}
+
+// Whether what's in an element has no fibers. See ReactFiberPlainChildren.
+export function hasPlainChildren(fiber: Fiber): boolean {
+  return (
+    enableElementsWithoutFibers && (fiber.mode & PlainChildrenMode) !== NoMode
+  );
 }
 
 // If a fiber was worked on in the render that's committing, returns the fiber
@@ -152,7 +166,20 @@ export function getCurrentFiber(fiber: Fiber): Fiber {
 // To go through what's on the screen from outside of a render or commit. These
 // work with any fiber of a node, and also while effects run.
 export function getCurrentFirstChild(fiber: Fiber): Fiber | null {
-  return getFirstChildInFinishedTree(getCurrentFiber(fiber), unsettledRenderId);
+  const current = getCurrentFiber(fiber);
+  if (readPlainChildren !== null && hasPlainChildren(current)) {
+    return readPlainChildren(current);
+  }
+  return getFirstChildInFinishedTree(current, unsettledRenderId);
+}
+
+// Creates fibers that are only good for reading, for children that have none.
+let readPlainChildren: null | ((fiber: Fiber) => Fiber | null) = null;
+
+export function setPlainChildrenReader(
+  reader: (fiber: Fiber) => Fiber | null,
+): void {
+  readPlainChildren = reader;
 }
 
 export function getCurrentSibling(fiber: Fiber): Fiber | null {

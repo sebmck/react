@@ -184,13 +184,15 @@ import {
   canRenderPartialChildren,
   markViewTransitionInParents,
 } from './ReactFiberPermanentTree';
-import {getParentOfChildren} from './ReactFiberPermanentFiber';
+import {
+  getParentOfChildren,
+  hasPlainChildren,
+} from './ReactFiberPermanentFiber';
 import {
   NeedsChildFibers,
   canMountPlainChildren,
   compareChildren,
   createPermanentChildren,
-  hasPlainChildren,
 } from './ReactFiberPlainChildren';
 import {
   pushHostContext,

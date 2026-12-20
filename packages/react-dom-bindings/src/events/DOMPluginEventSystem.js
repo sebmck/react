@@ -48,8 +48,8 @@ import {
 import {COMMENT_NODE, DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
 import getListener, {getListenerFromProps} from './getListener';
-import {hasPlainChildren} from 'react-reconciler/src/ReactFiberPlainChildren';
-import {forEachPlainParent} from '../client/ReactDOMPlainChildren';
+import {hasPlainChildren} from 'react-reconciler/src/ReactFiberPermanentFiber';
+import {forEachPlainParent} from '../client/ReactDOMPlainNodes';
 import {passiveBrowserEventsSupported} from './checkPassiveEvents';
 
 import {

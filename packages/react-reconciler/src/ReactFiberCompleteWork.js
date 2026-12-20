@@ -183,11 +183,12 @@ import {
 import {resetChildFibers} from './ReactChildFiber';
 import {createScopeInstance} from './ReactFiberScope';
 import {transferActualDuration} from './ReactProfilerTimer';
-import {hasPlainChildren} from './ReactFiberPlainChildren';
+import {createFiberFromHostElement} from './ReactFiber';
 import {canHavePartialChildren} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
   hasPartialChildren,
+  hasPlainChildren,
 } from './ReactFiberPermanentFiber';
 import {popTreeContext, pushTreeFork} from './ReactFiberTreeContext';
 import {popRootTransition, popTransition} from './ReactFiberTransition';
@@ -1573,6 +1574,7 @@ function completeWork(
               rootContainerInstance,
               getChildHostContext(currentHostContext, type),
               workInProgress,
+              createFiberFromHostElement,
             );
           } else {
             appendAllChildren(instance, workInProgress, false, false);

@@ -26,22 +26,15 @@ import {NoLanes} from './ReactFiberLane';
 import {markPermanentChildrenCreated} from './ReactFiberPausedRender';
 import {
   PermanentFiberId,
-  getCurrentFirstChild,
+  setPlainChildrenReader,
 } from './ReactFiberPermanentFiber';
-import {NoMode, PlainChildrenMode} from './ReactTypeOfMode';
-import {HostComponent} from './ReactWorkTags';
+import {PlainChildrenMode} from './ReactTypeOfMode';
 
 // Most elements only contain other elements and text. The renderer can create and
 // update all of that by itself, by comparing the elements. So only the outermost
 // one gets a fiber, and it's marked with PlainChildrenMode. If something changes
 // that needs fibers, like the number of children, they're created then, one level
 // at a time.
-
-export function hasPlainChildren(fiber: Fiber): boolean {
-  return (
-    enableElementsWithoutFibers && (fiber.mode & PlainChildrenMode) !== NoMode
-  );
-}
 
 // Whether a new element can be created without fibers for its children.
 export function canMountPlainChildren(children: any): boolean {
@@ -128,18 +121,6 @@ export function createPermanentChildren(permanent: Fiber): void {
   markPermanentChildrenCreated(permanent);
 }
 
-// To go through what's on the screen from outside of a render or commit. If the
-// children have no fibers, this returns some that are only good for reading.
-export function getFirstChildOnScreen(fiber: Fiber): Fiber | null {
-  const child = getCurrentFirstChild(fiber);
-  if (child === null && fiber.tag === HostComponent) {
-    const alternate = fiber.alternate;
-    if (
-      hasPlainChildren(fiber) &&
-      (alternate === null || hasPlainChildren(alternate))
-    ) {
-      return createChildFibers(fiber, true);
-    }
-  }
-  return child;
+if (enableElementsWithoutFibers) {
+  setPlainChildrenReader(fiber => createChildFibers(fiber, true));
 }

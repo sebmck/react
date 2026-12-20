@@ -60,10 +60,10 @@ import {
   isSingletonScope,
 } from './ReactFiberConfig';
 import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
-import {hasPlainChildren} from './ReactFiberPlainChildren';
 import {
   getFirstChildInFinishedTree,
   getSiblingInFinishedTree,
+  hasPlainChildren,
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {trackHostMutation} from './ReactFiberMutationTracking';

@@ -21,10 +21,10 @@ import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
-import {createFiberFromHostElement} from 'react-reconciler/src/ReactFiber';
 
 import {precacheFiberNode, updateFiberProps} from './ReactDOMComponentTree';
 import {updateProperties} from './ReactDOMComponent';
+import {findNextNode, isNothing} from './ReactDOMPlainNodes';
 import {
   createPlainInstance,
   createPlainTextInstance,
@@ -129,15 +129,6 @@ function isText(child: any): boolean {
   );
 }
 
-function isNothing(child: any): boolean {
-  return (
-    child === null ||
-    child === undefined ||
-    child === '' ||
-    typeof child === 'boolean'
-  );
-}
-
 function isPlainChild(child: any, isInList: boolean, depth: number): boolean {
   if (isText(child) || isNothing(child)) {
     return true;
@@ -208,6 +199,7 @@ export function appendPlainChildren(
   rootContainer: Container,
   hostContext: HostContext,
   parentFiber: Fiber,
+  createFiber: (element: any, mode: number) => Fiber,
 ): void {
   const isList = isArray(children);
   const count = isList ? children.length : 1;
@@ -217,31 +209,56 @@ export function appendPlainChildren(
       continue;
     }
     if (__DEV__) {
-      // Warnings describe the current fiber and its parents.
-      const isElement = typeof child === 'object';
-      const fiber = isElement
-        ? createFiberFromHostElement(child, parentFiber.mode)
-        : parentFiber;
-      if (isElement) {
-        fiber.return = parentFiber;
-        parentFiber.child = fiber;
-      }
-      try {
-        runWithFiberInDEV(
-          fiber,
-          appendPlainChild,
-          parent,
-          child,
-          rootContainer,
-          hostContext,
-          fiber,
-        );
-      } finally {
-        parentFiber.child = null;
-      }
+      appendPlainChildInDEV(
+        parent,
+        child,
+        rootContainer,
+        hostContext,
+        parentFiber,
+        createFiber,
+      );
     } else {
-      appendPlainChild(parent, child, rootContainer, hostContext, parentFiber);
+      appendPlainChild(
+        parent,
+        child,
+        rootContainer,
+        hostContext,
+        parentFiber,
+        createFiber,
+      );
     }
+  }
+}
+
+// Warnings describe the current fiber and its parents, so this creates some that
+// are only used for that.
+function appendPlainChildInDEV(
+  parent: Instance,
+  child: any,
+  rootContainer: Container,
+  hostContext: HostContext,
+  parentFiber: Fiber,
+  createFiber: (element: any, mode: number) => Fiber,
+): void {
+  let fiber = parentFiber;
+  if (typeof child === 'object') {
+    fiber = createFiber(child, parentFiber.mode);
+    fiber.return = parentFiber;
+    parentFiber.child = fiber;
+  }
+  try {
+    runWithFiberInDEV(fiber, () =>
+      appendPlainChild(
+        parent,
+        child,
+        rootContainer,
+        hostContext,
+        fiber,
+        createFiber,
+      ),
+    );
+  } finally {
+    parentFiber.child = null;
   }
 }
 
@@ -251,6 +268,7 @@ function appendPlainChild(
   rootContainer: Container,
   hostContext: HostContext,
   fiber: Fiber,
+  createFiber: (element: any, mode: number) => Fiber,
 ): void {
   if (typeof child !== 'object') {
     // It's a string or a number.
@@ -270,6 +288,7 @@ function appendPlainChild(
       rootContainer,
       getChildHostContext(hostContext, type),
       fiber,
+      createFiber,
     );
   }
   finalizeInitialChildren(instance, type, props, hostContext);
@@ -396,23 +415,6 @@ export function comparePlainChildren(
     }
   }
   return status;
-}
-
-// Something else may have added nodes in between, or replaced one. So this looks
-// for the next one that fits.
-function findNextNode(start: Node | null, child: any): Node | null {
-  let node = start;
-  while (node !== null) {
-    if (
-      typeof child === 'object'
-        ? node.nodeType === 1 && (node as any).localName === child.type
-        : node.nodeType === 3
-    ) {
-      return node;
-    }
-    node = node.nextSibling;
-  }
-  return null;
 }
 
 // Whether an element, or something in it, has to be updated in the DOM.
@@ -557,54 +559,4 @@ export function connectPlainNode(
   if (node.nodeType === 1) {
     updateFiberProps(node as any, props);
   }
-}
-
-// Calls back for every element without a fiber from the target of an event up to
-// the one that has a fiber, starting at the target.
-export function forEachPlainParent(
-  target: Node,
-  root: Instance,
-  children: any,
-  callback: (node: Instance, type: string, props: Props) => void,
-): boolean {
-  const path: Array<Node> = [];
-  let node: Node | null = target;
-  while (node !== null && node !== root) {
-    path.push(node);
-    node = node.parentNode;
-  }
-  const found: Array<any> = [];
-  let parent: Node = root;
-  let siblings = children;
-  search: for (let i = path.length - 1; i >= 0; i--) {
-    const isList = isArray(siblings);
-    const count = isList ? siblings.length : 1;
-    let next: Node | null = parent.firstChild;
-    for (let j = 0; j < count; j++) {
-      const child = isList ? siblings[j] : siblings;
-      if (isNothing(child)) {
-        continue;
-      }
-      const childNode = findNextNode(next, child);
-      if (childNode === null) {
-        break search;
-      }
-      if (childNode === path[i]) {
-        if (typeof child !== 'object') {
-          break search;
-        }
-        found.push(childNode, child);
-        parent = childNode;
-        siblings = child.props.children;
-        continue search;
-      }
-      next = childNode.nextSibling;
-    }
-    // It's not from React.
-    break;
-  }
-  for (let i = found.length - 2; i >= 0; i -= 2) {
-    callback(found[i], found[i + 1].type, found[i + 1].props);
-  }
-  return found.length > 0;
 }
