@@ -23,7 +23,10 @@ import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
 
 import {precacheFiberNode, updateFiberProps} from './ReactDOMComponentTree';
-import {updateProperties} from './ReactDOMComponent';
+import {
+  trapClickOnNonInteractiveElement,
+  updateProperties,
+} from './ReactDOMComponent';
 import {findNextNode, isNothing} from './ReactDOMPlainNodes';
 import setTextContent from './setTextContent';
 import {
@@ -512,6 +515,47 @@ function updatePlainNode(
     // eslint-disable-next-line react-internal/safe-string-coercion
     setTextContent(node, '' + props.children);
   }
+}
+
+function hydratePlainChild(node: any, child: any): boolean {
+  if (typeof child !== 'object') {
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    return node.nodeType === 3 && node.nodeValue === '' + child;
+  }
+  const {type, props} = child;
+  if (node.nodeType !== 1 || node.localName !== type) {
+    return false;
+  }
+  if (typeof props.onClick === 'function') {
+    trapClickOnNonInteractiveElement(node);
+  }
+  return shouldSetTextContent(type, props)
+    ? // eslint-disable-next-line react-internal/safe-string-coercion
+      node.textContent === '' + props.children
+    : hydratePlainChildren(node, props.children);
+}
+
+// Whether the nodes from the server are what these would render. If not, they
+// hydrate with fibers, which find out what's different.
+export function hydratePlainChildren(parent: Instance, children: any): boolean {
+  const isList = isArray(children);
+  const count = isList ? children.length : 1;
+  let node: any = parent.firstChild;
+  for (let i = 0; i < count; i++) {
+    const child = isList ? children[i] : children;
+    if (isNothing(child)) {
+      continue;
+    }
+    // The server separates text with comments.
+    while (node !== null && node.nodeType === 8 && node.data === ' ') {
+      node = node.nextSibling;
+    }
+    if (node === null || !hydratePlainChild(node, child)) {
+      return false;
+    }
+    node = node.nextSibling;
+  }
+  return node === null;
 }
 
 // Returns the nodes of all children that render something.

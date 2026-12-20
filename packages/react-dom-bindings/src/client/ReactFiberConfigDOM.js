@@ -305,6 +305,7 @@ export {
   appendPlainChildren,
   comparePlainChildren,
   updatePlainChildren,
+  hydratePlainChildren,
   findPlainNode,
   connectPlainNode,
 } from './ReactDOMPlainChildren';

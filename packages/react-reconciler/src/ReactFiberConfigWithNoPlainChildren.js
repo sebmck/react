@@ -24,5 +24,6 @@ export const arePlainChildren = shim;
 export const appendPlainChildren = shim;
 export const comparePlainChildren = shim;
 export const updatePlainChildren = shim;
+export const hydratePlainChildren = shim;
 export const findPlainNode = shim;
 export const connectPlainNode = shim;
