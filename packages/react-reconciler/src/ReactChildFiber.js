@@ -595,31 +595,35 @@ function createChildReconciler(
   // can reset it, like an iframe or the focus. So if a child would have stayed,
   // and it can't move without that, it still does.
   function minimizeMoves(returnFiber: Fiber, firstChild: Fiber | null): void {
-    const inPlace: Array<Fiber> = [];
+    const existing: Array<Fiber> = [];
     let child = firstChild;
     while (child !== null) {
-      if (child.alternate !== null && (child.flags & Placement) === NoFlags) {
-        inPlace.push(child);
+      if (child.alternate !== null) {
+        existing.push(child);
       }
       child = child.sibling;
     }
+    const isInPlace = (fiber: Fiber) => (fiber.flags & Placement) === NoFlags;
+    const inPlace = existing.filter(isInPlace);
     const childInUse = getChildInUse(returnFiber, firstChild);
-    keepLongestRun(firstChild, childInUse === null ? [] : [childInUse]);
-    const isReset = (stayed: Fiber) =>
-      stayed === childInUse || wouldMoveResetFiber(stayed.alternate as any);
-    if (
-      inPlace.some(
-        stayed => (stayed.flags & Placement) !== NoFlags && isReset(stayed),
-      )
-    ) {
-      keepLongestRun(firstChild, inPlace.filter(isReset));
+    keepLongestRun(existing, childInUse === null ? [] : [childInUse]);
+    const isReset = (fiber: Fiber) =>
+      fiber === childInUse || wouldMoveResetFiber(fiber.alternate as any);
+    if (existing.some(fiber => !isInPlace(fiber) && isReset(fiber))) {
+      // First decide between those, and then keep the others that fit.
+      const resets = existing.filter(isReset);
+      keepLongestRun(
+        resets,
+        inPlace.filter(fiber => resets.includes(fiber)),
+      );
+      keepLongestRun(existing, resets.filter(isInPlace));
     }
   }
 
   // Keeps the fixed children in place, which are in the right order already, and
   // as many of the others as possible.
   function keepLongestRun(
-    firstChild: Fiber | null,
+    children: Array<Fiber>,
     fixedChildren: Array<Fiber>,
   ): void {
     // For each length, the child with the lowest old index that a run of children
@@ -629,39 +633,36 @@ function createChildReconciler(
     const getOldIndex = (fiber: Fiber): number =>
       (fiber.alternate as any).index;
     let nextFixed = 0;
-    let child = firstChild;
-    while (child !== null) {
-      if (child.alternate !== null) {
-        const oldIndex = getOldIndex(child);
-        child.flags |= Placement;
-        const isFixed = child === fixedChildren[nextFixed];
-        if (
-          isFixed ||
-          ((nextFixed === 0 ||
-            oldIndex > getOldIndex(fixedChildren[nextFixed - 1])) &&
-            (nextFixed === fixedChildren.length ||
-              oldIndex < getOldIndex(fixedChildren[nextFixed])))
-        ) {
-          let low = 0;
-          let high = ends.length;
-          while (low < high) {
-            const middle = (low + high) >> 1;
-            if (getOldIndex(ends[middle]) < oldIndex) {
-              low = middle + 1;
-            } else {
-              high = middle;
-            }
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      const oldIndex = getOldIndex(child);
+      child.flags |= Placement;
+      const isFixed = child === fixedChildren[nextFixed];
+      if (
+        isFixed ||
+        ((nextFixed === 0 ||
+          oldIndex > getOldIndex(fixedChildren[nextFixed - 1])) &&
+          (nextFixed === fixedChildren.length ||
+            oldIndex < getOldIndex(fixedChildren[nextFixed])))
+      ) {
+        let low = 0;
+        let high = ends.length;
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (getOldIndex(ends[middle]) < oldIndex) {
+            low = middle + 1;
+          } else {
+            high = middle;
           }
-          if (low > 0) {
-            previousInRun.set(child, ends[low - 1]);
-          }
-          ends[low] = child;
         }
-        if (isFixed) {
-          nextFixed++;
+        if (low > 0) {
+          previousInRun.set(child, ends[low - 1]);
         }
+        ends[low] = child;
       }
-      child = child.sibling;
+      if (isFixed) {
+        nextFixed++;
+      }
     }
     let stays: void | Fiber = ends[ends.length - 1];
     while (stays !== undefined) {
@@ -784,7 +785,7 @@ function createChildReconciler(
       return created;
     } else {
       // Update
-      const existing = useFiber(current, portal.children || []);
+      const existing = useFiber(current, portal.children !== null ? portal.children : []);
       if (enableOptimisticKey) {
         // If the old key was optimistic we need to now save the real one.
         existing.key = portal.key;
@@ -1976,7 +1977,7 @@ function createChildReconciler(
           child.stateNode.implementation === portal.implementation
         ) {
           deleteRemainingChildren(returnFiber, child.sibling);
-          const existing = useFiber(child, portal.children || []);
+          const existing = useFiber(child, portal.children !== null ? portal.children : []);
           if (enableOptimisticKey) {
             // If the old key was optimistic we need to now save the real one.
             existing.key = key;

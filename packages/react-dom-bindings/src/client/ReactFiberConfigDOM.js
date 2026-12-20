@@ -4795,6 +4795,8 @@ export function commitHydratedContainer(container: Container): void {
 export function commitHydratedActivityInstance(
   activityInstance: ActivityInstance,
 ): void {
+  // The comment stays, but it isn't a dehydrated boundary anymore.
+  detachDeletedInstance(activityInstance as any);
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(activityInstance);
 }
@@ -4802,6 +4804,8 @@ export function commitHydratedActivityInstance(
 export function commitHydratedSuspenseInstance(
   suspenseInstance: SuspenseInstance,
 ): void {
+  // The comment stays, but it isn't a dehydrated boundary anymore.
+  detachDeletedInstance(suspenseInstance as any);
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(suspenseInstance);
 }

@@ -659,6 +659,20 @@ function commitImmutablePlacementNodeToFragmentInstances(
   }
 }
 
+// Hydrated nodes aren't inserted, but they're still new to the fragments that are
+// around the boundary.
+export function commitHydratedNodeToFragmentInstances(
+  finishedWork: Fiber,
+): void {
+  const parentFragmentInstances = getParentFragmentInstances(finishedWork);
+  if (parentFragmentInstances !== null) {
+    commitImmutablePlacementNodeToFragmentInstances(
+      finishedWork,
+      parentFragmentInstances,
+    );
+  }
+}
+
 export function commitHostPlacement(finishedWork: Fiber) {
   try {
     if (__DEV__) {

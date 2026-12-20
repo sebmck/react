@@ -584,7 +584,16 @@ export function resetWorkInProgress(
 
     workInProgress.dependencies = null;
 
-    workInProgress.stateNode = null;
+    switch (workInProgress.tag) {
+      case HostPortal:
+      case Profiler:
+      case ViewTransitionComponent:
+      case TracingMarkerComponent:
+        // These are created with the fiber.
+        break;
+      default:
+        workInProgress.stateNode = null;
+    }
 
     if (enableProfilerTimer) {
       // Note: We don't reset the actualTime counts. It's useful to accumulate

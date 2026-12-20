@@ -250,6 +250,7 @@ import {
   commitShowHideHostInstance,
   commitShowHideHostTextInstance,
   commitHostPlacement,
+  commitHydratedNodeToFragmentInstances,
   commitHostRootContainerChildren,
   commitHostPortalContainerChildren,
   commitHostHydratedContainer,
@@ -2713,6 +2714,10 @@ function commitMutationEffectsOnFiber(
       if (enableViewTransition) {
         if (flags & Ref) {
           if (!offscreenSubtreeWasHidden && current !== null) {
+            if (__DEV__) {
+              // It may have another name now.
+              untrackNamedViewTransition(current);
+            }
             safelyDetachRef(current, current.return);
           }
         }
@@ -2847,6 +2852,7 @@ function commitReconciliationEffects(
     finishedWork.flags &= ~Placement;
   }
   if (flags & Hydrating) {
+    commitHydratedNodeToFragmentInstances(finishedWork);
     finishedWork.flags &= ~Hydrating;
   }
 }

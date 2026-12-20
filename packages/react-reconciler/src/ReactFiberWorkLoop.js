@@ -3642,7 +3642,7 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
 }
 
 function beginAgain(unitOfWork: Fiber): void {
-  const {flags, key, stateNode: instance} = unitOfWork;
+  const {flags, key} = unitOfWork;
   keepMemoCache(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
   // The parent set these, and may not render again.
@@ -3651,15 +3651,6 @@ function beginAgain(unitOfWork: Fiber): void {
     unitOfWork.key = key;
   }
   if (unitOfWork.alternate === null) {
-    switch (unitOfWork.tag) {
-      case HostPortal:
-      case Profiler:
-      case ViewTransitionComponent:
-      case TracingMarkerComponent:
-        // These are created with the fiber.
-        unitOfWork.stateNode = instance;
-        break;
-    }
     unitOfWork.deletions = null;
   }
 }
