@@ -3354,7 +3354,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     },
   );
 
-  // @gate enableRetryLaneExpiration
+  // @gate enableRetryLaneExpiration || enableResumingInterruptedRenders
   it('recurring updates in siblings should not block expensive content in suspense boundary from committing', async () => {
     const {useState} = React;
 
