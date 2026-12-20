@@ -178,6 +178,7 @@ import {
 
 import ReactSharedInternals from './ReactSharedInternalsServer';
 import isArray from 'shared/isArray';
+import {expandTemplate} from 'shared/ReactElementTemplate';
 import getPrototypeOf from 'shared/getPrototypeOf';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import binaryToComparableString from 'shared/binaryToComparableString';
@@ -4855,7 +4856,7 @@ function renderModelDestructive(
           }
         }
 
-        const props = element.props;
+        const props = expandTemplate(element.props);
         // TODO: We should get the ref off the props object right before using
         // it.
         const refProp = props.ref;
@@ -4885,7 +4886,7 @@ function renderModelDestructive(
                 'The props of this element may help locate this element: %o',
               element.type,
               key,
-              element.props,
+              props,
             );
           }
           // TODO: Pop this. Since we currently don't have a point where we can pop the stack
