@@ -39,15 +39,6 @@ import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 import {REACT_CONTEXT_TYPE} from 'shared/ReactSymbols';
 
 export {
-  supportsPlainChildren,
-  arePlainChildren,
-  appendPlainChildren,
-  comparePlainChildren,
-  updatePlainChildren,
-  findPlainNode,
-  connectPlainNode,
-} from './ReactDOMPlainChildren';
-export {
   setCurrentUpdatePriority,
   getCurrentUpdatePriority,
   resolveUpdatePriority,
@@ -307,6 +298,16 @@ let eventsEnabled: ?boolean = null;
 let selectionInformation: null | SelectionInformation = null;
 
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
+
+export {
+  supportsPlainChildren,
+  arePlainChildren,
+  appendPlainChildren,
+  comparePlainChildren,
+  updatePlainChildren,
+  findPlainNode,
+  connectPlainNode,
+} from './ReactDOMPlainChildren';
 
 function getOwnerDocumentFromRootContainer(
   rootContainerElement: Element | Document | DocumentFragment,

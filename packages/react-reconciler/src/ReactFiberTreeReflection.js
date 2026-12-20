@@ -37,8 +37,8 @@ import {
   getPermanentFiber,
   isSameNode,
   getCurrentSibling,
+  getCurrentFirstChild,
 } from './ReactFiberPermanentFiber';
-import {getFirstChildOnScreen} from './ReactFiberPlainChildren';
 
 export function getNearestMountedFiber(fiberToFind: Fiber): null | Fiber {
   const fiber = getPermanentFiber(fiberToFind);
@@ -298,7 +298,7 @@ function findCurrentHostFiberImpl(node: Fiber): Fiber | null {
     return node;
   }
 
-  let child = getFirstChildOnScreen(node);
+  let child = getCurrentFirstChild(node);
   while (child !== null) {
     const match = findCurrentHostFiberImpl(child);
     if (match !== null) {
@@ -329,7 +329,7 @@ function findCurrentHostFiberWithNoPortalsImpl(node: Fiber): Fiber | null {
     return node;
   }
 
-  let child = getFirstChildOnScreen(node);
+  let child = getCurrentFirstChild(node);
   while (child !== null) {
     if (child.tag !== HostPortal) {
       const match = findCurrentHostFiberWithNoPortalsImpl(child);
@@ -374,7 +374,7 @@ export function traverseFragmentInstancesAndTextInstances<A, B, C>(
   c: C,
 ): void {
   traverseVisibleInstancesAndTextInstances(
-    getFirstChildOnScreen(fragmentFiber),
+    getCurrentFirstChild(fragmentFiber),
     false,
     fn,
     a,
@@ -391,7 +391,7 @@ export function traverseFragmentInstancesAndTextInstancesDeeply<A, B, C>(
   c: C,
 ): void {
   traverseVisibleInstancesAndTextInstances(
-    getFirstChildOnScreen(fragmentFiber),
+    getCurrentFirstChild(fragmentFiber),
     true,
     fn,
     a,
@@ -425,7 +425,7 @@ function traverseVisibleInstancesAndTextInstances<A, B, C>(
         (searchWithinHosts ||
           (child.tag !== HostComponent && child.tag !== HostSingleton)) &&
         traverseVisibleInstancesAndTextInstances(
-          getFirstChildOnScreen(child),
+          getCurrentFirstChild(child),
           searchWithinHosts,
           fn,
           a,
@@ -519,7 +519,7 @@ export function getFragmentInstanceOrTextInstanceSiblings(
   findFragmentInstanceOrTextInstanceSiblings(
     result,
     fiber,
-    getFirstChildOnScreen(parentHostFiber),
+    getCurrentFirstChild(parentHostFiber),
     {foundSelf: false},
   );
   return result;
@@ -564,7 +564,7 @@ function findFragmentInstanceOrTextInstanceSiblings(
         findFragmentInstanceOrTextInstanceSiblings(
           result,
           self,
-          getFirstChildOnScreen(child),
+          getCurrentFirstChild(child),
           state,
         )
       ) {

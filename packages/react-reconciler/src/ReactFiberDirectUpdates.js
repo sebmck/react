@@ -18,11 +18,11 @@ import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {maySuspendCommit, shouldSetTextContent} from './ReactFiberConfig';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {HostUpdate, NoFlags} from './ReactFiberFlags';
+import {hasPlainChildren} from './ReactFiberPermanentFiber';
 import {
   NeedsChildFibers,
   UpdatedPlainChildren,
   compareChildren,
-  hasPlainChildren,
 } from './ReactFiberPlainChildren';
 import {NeedsFiberMode, NoMode} from './ReactTypeOfMode';
 import {
