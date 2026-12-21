@@ -223,7 +223,7 @@ describe('ReactDOMComponentsWithoutFibers', () => {
     // This one doesn't show the fallback. It continues where it stopped, and then
     // each promise has to be the one that was used in that place before.
     cache.d = Promise.resolve('D');
-    await change(() => set(['a', 'd']));
+    await change(() => React.startTransition(() => set(['a', 'd'])));
     expect(container.textContent).toBe('A D');
   });
 
