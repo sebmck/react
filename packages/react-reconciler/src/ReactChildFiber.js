@@ -76,7 +76,7 @@ import {
 import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 import {
   canHaveDirectUpdates,
-  clearDirectUpdates,
+  discardDirectUpdates,
   hasSameAttributes,
   isText,
   rendersNothing,
@@ -2505,7 +2505,7 @@ export function reconcileChildrenInPlace(
       (!__DEV__ || nextChild._debugInfo == null) &&
       // A component somewhere below may have work, even if its element is the same.
       !includesSomeLane(child.lanes | child.childLanes, lanes) &&
-      updateDirectly(workInProgress, child, nextProps)
+      updateDirectly(workInProgress, child, nextProps, previous === null)
     ) {
       disconnectUnusedWork(child, workInProgress);
     } else {
@@ -2535,7 +2535,7 @@ export function reconcileChildrenInPlace(
   if (i < count || child !== null) {
     // Something was added, removed or moved.
     workInProgress.child = firstChild;
-    clearDirectUpdates(workInProgress);
+    discardDirectUpdates(workInProgress);
     return false;
   }
   // If nothing changed, it shares its children with the current fiber.

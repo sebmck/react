@@ -158,7 +158,10 @@ import {
   pickArbitraryLane,
 } from './ReactFiberLane';
 import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
-import {clearDirectUpdates} from './ReactFiberDirectUpdates';
+import {
+  discardDirectUpdates,
+  takeRenderResult,
+} from './ReactFiberDirectUpdates';
 import {
   shouldSetTextContent,
   isSuspenseInstancePending,
@@ -226,6 +229,7 @@ import {
 } from './ReactFiberNewContext';
 import {
   renderWithHooks,
+  waitForThenables,
   checkDidRenderIdHook,
   bailoutHooks,
   replaySuspendedComponentWithHooks,
@@ -348,7 +352,7 @@ export function reconcileChildren(
   renderLanes: Lanes,
 ) {
   if (enablePermanentTree) {
-    clearDirectUpdates(workInProgress);
+    discardDirectUpdates(workInProgress);
     if (nextChildren === null && current !== null && current.child === null) {
       // There's nothing to compare, for example in an element with only text.
       workInProgress.child = null;
@@ -1578,15 +1582,28 @@ function updateFunctionComponent(
     );
     hasId = checkDidRenderIdHook();
   } else {
-    nextChildren = renderWithHooks(
-      current,
-      workInProgress,
-      Component,
-      nextProps,
-      context,
-      renderLanes,
-    );
-    hasId = checkDidRenderIdHook();
+    const result =
+      enablePermanentTree && current !== null
+        ? takeRenderResult(current, nextProps)
+        : null;
+    if (result === null || result.thenables !== null) {
+      nextChildren = renderWithHooks(
+        current,
+        workInProgress,
+        result !== null && result.thenables !== null
+          ? waitForThenables(Component, result.thenables)
+          : Component,
+        nextProps,
+        context,
+        renderLanes,
+      );
+      hasId = checkDidRenderIdHook();
+    } else if (result.didThrow) {
+      throw result.error;
+    } else {
+      nextChildren = result.children;
+      hasId = false;
+    }
   }
   if (enableSchedulingProfiler) {
     markComponentRenderStopped();

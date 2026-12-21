@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {RenderResult} from './ReactFiberDirectUpdates';
 import type {
   ReactContext,
   StartTransitionOptions,
@@ -4076,6 +4077,109 @@ export const ContextOnlyDispatcher: Dispatcher = {
   useMemoCache: throwInvalidHookError,
   useEffectEvent: throwInvalidHookError,
 };
+
+const WithoutFiberDispatcher: Dispatcher = {
+  readContext: throwNeedsFiber,
+
+  use: useWithoutFiber,
+  useCallback: throwNeedsFiber,
+  useContext: throwNeedsFiber,
+  useEffect: throwNeedsFiber,
+  useImperativeHandle: throwNeedsFiber,
+  useLayoutEffect: throwNeedsFiber,
+  useInsertionEffect: throwNeedsFiber,
+  useMemo: throwNeedsFiber,
+  useReducer: throwNeedsFiber,
+  useRef: throwNeedsFiber,
+  useState: throwNeedsFiber,
+  useDebugValue: mountDebugValue,
+  useDeferredValue: throwNeedsFiber,
+  useTransition: throwNeedsFiber,
+  useSyncExternalStore: throwNeedsFiber,
+  useId: throwNeedsFiber,
+  useHostTransitionStatus: throwNeedsFiber,
+  useFormState: throwNeedsFiber,
+  useActionState: throwNeedsFiber,
+  useOptimistic: throwNeedsFiber,
+  useMemoCache: throwNeedsFiber,
+  useEffectEvent: throwNeedsFiber,
+};
+
+let didCallHook = false;
+let usedThenables: Array<Thenable<any>> | null = null;
+let isWaiting = false;
+
+function throwNeedsFiber(): any {
+  didCallHook = true;
+  // Nothing reads this.
+  // eslint-disable-next-line no-throw-literal
+  throw null;
+}
+
+// The only hook that doesn't store anything on the fiber, unless it's a context.
+function useWithoutFiber<T>(usable: Usable<T>): T {
+  if (
+    usable !== null &&
+    typeof usable === 'object' &&
+    typeof usable.then === 'function'
+  ) {
+    const thenable: Thenable<T> = usable as any;
+    if (usedThenables === null) {
+      usedThenables = [thenable];
+    } else {
+      usedThenables.push(thenable);
+    }
+    switch (thenable.status) {
+      case 'fulfilled':
+        return thenable.value;
+      case 'rejected':
+        throw thenable.reason;
+      default:
+        isWaiting = true;
+    }
+  }
+  return throwNeedsFiber();
+}
+
+// Calls a component that hasn't stored anything with hooks so far. Returns false if
+// it does now, and so has to render again with a fiber.
+export function renderWithoutFiber<Props>(
+  Component: (p: Props, arg: void) => any,
+  props: Props,
+  result: RenderResult,
+): boolean {
+  const prevDispatcher = ReactSharedInternals.H;
+  ReactSharedInternals.H = WithoutFiberDispatcher;
+  didCallHook = false;
+  usedThenables = null;
+  isWaiting = false;
+  try {
+    result.children = Component(props, undefined);
+  } catch (error) {
+    result.error = error;
+    result.didThrow = true;
+  }
+  ReactSharedInternals.H = prevDispatcher;
+  if (isWaiting) {
+    result.thenables = usedThenables;
+    return true;
+  }
+  // It may have caught what the hook threw.
+  return !didCallHook;
+}
+
+// The component was already called, and has to wait for the last of these. So its
+// fiber waits before it calls the component again. That then uses the same ones in the
+// same order, because it didn't use other hooks before.
+export function waitForThenables(
+  Component: (p: any, arg: any) => any,
+  thenables: Array<Thenable<any>>,
+): (p: any, arg: any) => any {
+  return (props, secondArg) => {
+    thenables.forEach(useThenable);
+    return Component(props, secondArg);
+  };
+}
 
 const HooksDispatcherOnMount: Dispatcher = {
   readContext,

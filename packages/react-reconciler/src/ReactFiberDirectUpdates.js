@@ -7,13 +7,20 @@
  * @flow
  */
 
+import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
+import {
+  disableLegacyContext,
+  disableLegacyContextForFunctionComponents,
+  enablePermanentTree,
+  enableProfilerTimer,
+} from 'shared/ReactFeatureFlags';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
-import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
+import shallowEqual from 'shared/shallowEqual';
+import {REACT_ELEMENT_TYPE, REACT_FRAGMENT_TYPE} from 'shared/ReactSymbols';
 
 import {
   canSkipUpdate,
@@ -23,6 +30,9 @@ import {
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {HostUpdate, NoFlags} from './ReactFiberFlags';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
+import {renderWithoutFiber} from './ReactFiberHooks';
+import {currentRenderId} from './ReactFiberPausedRender';
+import {shouldPauseRender} from './ReactFiberWorkLoop';
 import {
   ForwardRef,
   FunctionComponent,
@@ -37,9 +47,16 @@ import {
 // ones that changed. So instead of creating fibers for them, it compares them
 // with the permanent ones, and keeps a list on the nearest fiber that it does
 // work on. That one updates them when it commits.
+//
+// A component without hooks has no state or effects either. It's called while
+// comparing, and what it returns is compared as if it was written in its place.
+// If it does use a hook, throws, suspends, or returns something that needs a fiber,
+// it gets one after all. Its result is kept for that, so that it's called only once,
+// and in the same order as if all of them had fibers.
 
-// The permanent fiber of an element or text, followed by its next props.
+// The permanent fiber, its next props, and its result if it's a component.
 type DirectUpdates = Array<any>;
+export const DirectUpdateLength = 3;
 
 // Host components have no update queue, and function components no instance.
 export function getDirectUpdates(workInProgress: Fiber): DirectUpdates {
@@ -141,7 +158,8 @@ export function rendersNothing(children: mixed): boolean {
 }
 
 // Compares an element with its permanent fiber, and adds what changed to the list.
-// The caller has made sure that it has the same type, key and ref.
+// It's one of an element or a component. The caller has made sure that it has the
+// same type, key and ref.
 function updateElement(
   fiber: Fiber,
   nextProps: any,
@@ -158,10 +176,17 @@ function updateElement(
     fiber.mode &= ~NeedsFiberOnceMode;
     return NeedsFiber;
   }
-  const status = updateChangedElement(fiber, prevProps, nextProps, updates);
+  const status =
+    fiber.tag === HostComponent
+      ? updateChangedElement(fiber, prevProps, nextProps, updates)
+      : updateChangedComponent(fiber, prevProps, nextProps, updates);
   if (status === AlwaysNeedsFiber) {
     fiber.mode |= NeedsFiberMode;
-  } else if (status === NeedsFiber) {
+  } else if (
+    status === NeedsFiber &&
+    // Otherwise it wasn't called yet, because it's time to pause.
+    (fiber.tag === HostComponent || fiber.stateNode !== null)
+  ) {
     // Every element around the one that needs it gets a fiber now, and then
     // compares its children. Without this, that would start over at each level.
     fiber.mode |= NeedsFiberOnceMode;
@@ -214,10 +239,124 @@ function updateChangedElement(
     if (maySuspendCommit(fiber.type, nextProps)) {
       return AlwaysNeedsFiber;
     }
-    updates.push(fiber, nextProps);
+    updates.push(fiber, nextProps, null);
     return UpdatedDirectly;
   }
   return Unchanged;
+}
+
+function canRenderWithoutFiber(fiber: Fiber): boolean {
+  return (
+    // In development, warnings, stacks and Strict Mode depend on the fiber. When
+    // profiling, the time it takes is stored on it.
+    !__DEV__ &&
+    !enableProfilerTimer &&
+    fiber.memoizedState === null &&
+    fiber.updateQueue === null &&
+    fiber.dependencies === null &&
+    (disableLegacyContext ||
+      disableLegacyContextForFunctionComponents ||
+      fiber.type.contextTypes == null)
+  );
+}
+
+function updateChangedComponent(
+  fiber: Fiber,
+  prevProps: any,
+  nextProps: any,
+  updates: DirectUpdates,
+): DirectUpdateStatus {
+  if (!canRenderWithoutFiber(fiber)) {
+    return AlwaysNeedsFiber;
+  }
+  if (fiber.tag === SimpleMemoComponent && shallowEqual(prevProps, nextProps)) {
+    return Unchanged;
+  }
+  let result = takeRenderResult(fiber, nextProps);
+  if (result === null) {
+    if (!canRenderNow || shouldPauseRender()) {
+      return NeedsFiber;
+    }
+    result = {
+      renderId: currentRenderId,
+      props: nextProps,
+      children: null,
+      error: null,
+      didThrow: false,
+      thenables: null,
+    };
+    if (!renderWithoutFiber(fiber.type, nextProps, result)) {
+      return AlwaysNeedsFiber;
+    }
+  }
+  if (result.didThrow || result.thenables !== null) {
+    // The fiber is what fails or suspends.
+    fiber.stateNode = result;
+    return NeedsFiber;
+  }
+  const children = result.children;
+  const isTopLevelFragment =
+    typeof children === 'object' &&
+    children !== null &&
+    children.type === REACT_FRAGMENT_TYPE &&
+    children.key === null &&
+    children.props.ref === undefined;
+  const status = updateChildren(
+    fiber,
+    isTopLevelFragment ? children.props.children : children,
+    updates,
+  );
+  if (status > UpdatedDirectly) {
+    fiber.stateNode = result;
+    return status;
+  }
+  updates.push(fiber, nextProps, result);
+  return UpdatedDirectly;
+}
+
+// Components are called in the order that they are in. If one needs a fiber, the
+// ones after it have to wait until it's done.
+let canRenderNow = true;
+
+// What a component returned or threw before it turned out that it needs a fiber, or
+// that something next to it does. It's on the permanent fiber until it's compared or
+// begins, so that it isn't called again.
+export type RenderResult = {
+  renderId: number,
+  props: any,
+  children: any,
+  error: mixed,
+  didThrow: boolean,
+  // If it suspends, what it used until then.
+  thenables: Array<Thenable<any>> | null,
+};
+
+function keepRenderResults(updates: DirectUpdates, start: number): void {
+  for (let i = start; i < updates.length; i += DirectUpdateLength) {
+    const fiber: Fiber = updates[i];
+    if (fiber.tag === FunctionComponent || fiber.tag === SimpleMemoComponent) {
+      fiber.stateNode = updates[i + 2];
+    }
+  }
+}
+
+export function takeRenderResult(
+  current: Fiber,
+  nextProps: any,
+): RenderResult | null {
+  const result: RenderResult | null = current.stateNode;
+  if (result === null) {
+    return null;
+  }
+  current.stateNode = null;
+  const work = current.alternate;
+  if (work !== null && work.stateNode === result) {
+    // It was copied when this was created.
+    work.stateNode = null;
+  }
+  return result.renderId === currentRenderId && result.props === nextProps
+    ? result
+    : null;
 }
 
 function updateChildren(
@@ -246,10 +385,14 @@ function updateChildren(
       // eslint-disable-next-line react-internal/safe-string-coercion
       const nextText = '' + nextChild;
       if (child.memoizedProps !== nextText) {
-        updates.push(child, nextText);
+        updates.push(child, nextText, null);
         childStatus = UpdatedDirectly;
       }
-    } else if (child.tag === HostComponent) {
+    } else if (
+      child.tag === HostComponent ||
+      child.tag === FunctionComponent ||
+      child.tag === SimpleMemoComponent
+    ) {
       if (
         typeof nextChild !== 'object' ||
         nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
@@ -287,12 +430,15 @@ let unusedList: DirectUpdates = [];
 
 // If a child is an element or text that can be updated without a fiber, adds that
 // to the list of the parent. Returns false if it needs one. The caller has made
-// sure that it has the same type, key and ref.
+// sure that it has the same type, key and ref, and knows if none of the children
+// before it need one.
 export function updateDirectly(
   workInProgress: Fiber,
   child: Fiber,
   nextProps: any,
+  isBeforeFibers: boolean,
 ): boolean {
+  canRenderNow = isBeforeFibers;
   const isFirst = !hasDirectUpdates(workInProgress);
   const updates = isFirst ? unusedList : getDirectUpdates(workInProgress);
   if (isFirst && updates.length !== 0) {
@@ -303,13 +449,18 @@ export function updateDirectly(
   let status: DirectUpdateStatus = NeedsFiber;
   if (child.tag === HostText) {
     status = UpdatedDirectly;
-    updates.push(child, nextProps);
-  } else if (child.tag === HostComponent) {
+    updates.push(child, nextProps, null);
+  } else if (
+    child.tag === HostComponent ||
+    child.tag === FunctionComponent ||
+    child.tag === SimpleMemoComponent
+  ) {
     status = updateElement(child, nextProps, updates);
     // This one gets its fiber right away.
     child.mode &= ~NeedsFiberOnceMode;
   }
   if (status > UpdatedDirectly) {
+    keepRenderResults(updates, length);
     updates.length = length;
     return false;
   }
@@ -319,6 +470,15 @@ export function updateDirectly(
     unusedList = [];
   }
   return true;
+}
+
+// If the children are compared again, the components in the list don't have to be
+// called again.
+export function discardDirectUpdates(workInProgress: Fiber): void {
+  if (hasDirectUpdates(workInProgress)) {
+    keepRenderResults(getDirectUpdates(workInProgress), 0);
+    clearDirectUpdates(workInProgress);
+  }
 }
 
 export function clearDirectUpdates(workInProgress: Fiber): void {
@@ -334,7 +494,7 @@ export function forEachDirectUpdate(
 ): void {
   if (hasDirectUpdates(finishedWork)) {
     const list = getDirectUpdates(finishedWork);
-    for (let i = 0; i < list.length; i += 2) {
+    for (let i = 0; i < list.length; i += DirectUpdateLength) {
       callback(list[i], list[i + 1]);
     }
   }

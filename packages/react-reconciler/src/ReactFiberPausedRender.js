@@ -1176,6 +1176,20 @@ function canAddChildrenWithWork(
   );
 }
 
+// Something in an element that was updated without a fiber may have an update now.
+function directUpdatesNeedFibers(
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  let needsFibers = false;
+  forEachDirectUpdate(workInProgress, fiber => {
+    if (includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)) {
+      needsFibers = true;
+    }
+  });
+  return needsFibers;
+}
+
 export const RenderNormally = 0;
 export const AlreadyComplete = 1;
 export const ContinueWithChildren = 2;
@@ -1281,8 +1295,9 @@ export function getResumedWorkStatus(workInProgress: Fiber): 0 | 1 | 2 | 3 {
   if (
     !canContinueInside(workInProgress) ||
     hasUnmountedInstance(workInProgress) ||
-    // Something in an element that was updated without a fiber may need one now.
-    hasDirectUpdates(workInProgress) ||
+    (hasDirectUpdates(workInProgress) &&
+      ((changes !== undefined && changes.below > since) ||
+        directUpdatesNeedFibers(workInProgress, resumed.entangledLanes))) ||
     ((isShared || hasPartialChildren(workInProgress)) &&
       !canAddChildrenWithWork(workInProgress, resumed.entangledLanes))
   ) {
