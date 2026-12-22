@@ -104,12 +104,35 @@ function AppWithRouter() {
   );
 }
 
-window.mountApp = hasRouter => {
+// The text is in the state of the component around the page, like in many small apps.
+// So that and the page itself render again with each key.
+function AppWithText() {
+  const [text, setText] = useState('');
+  const [isOpen, setIsOpen] = useState(false);
+  setIsPageOpen = setIsOpen;
+  return (
+    <>
+      <input
+        value={text}
+        readOnly={true}
+        onKeyDown={event => setText(text + event.key)}
+      />
+      {isOpen ? <Messages /> : null}
+    </>
+  );
+}
+
+const apps = {
+  default: App,
+  router: AppWithRouter,
+  text: AppWithText,
+};
+
+window.mountApp = name => {
+  const TestedApp = apps[name];
   const container = document.createElement('div');
   document.body.append(container);
-  flushSync(() =>
-    createRoot(container).render(hasRouter ? <AppWithRouter /> : <App />)
-  );
+  flushSync(() => createRoot(container).render(<TestedApp />));
 };
 
 // Opens the page in a transition. Resolves when it's in the document, which may
