@@ -50,6 +50,20 @@ async function checkBuild(build) {
         await measureMedian(page, 'measureMixedSnapshots', pairs)
       );
     }
+    for (const cells of [1000, 2000, 4000]) {
+      print(
+        `Reveal ${cells} empty cells before a stable tail`,
+        await measureMedian(page, 'measureRevealingCells', cells, false)
+      );
+      print(
+        `Reveal ${cells} empty cells through their own state`,
+        await measureMedian(page, 'measureRevealingCells', cells, true)
+      );
+      print(
+        `Move ${cells} keyed elements past empty cells`,
+        await measureMedian(page, 'measureMovesPastEmptyCells', cells)
+      );
+    }
     for (const mode of ['end', 'holes', 'alternate']) {
       for (const rows of [8000, 16000]) {
         print(
