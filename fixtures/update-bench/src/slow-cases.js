@@ -1,7 +1,9 @@
 'use strict';
 
 // Small apps where an update needed more work than with React today, or did in one of our
-// builds. find-slow.js found most of them. `CASES=1 yarn find-slow <build of React today> <build>` counts all of them.
+// builds. find-slow.js found most of them, and this counts all of them:
+//
+//   CASES=1 yarn find-slow <build of React today> <build>
 
 const node = (id, kind, children = [], options = {}) => ({
   id,

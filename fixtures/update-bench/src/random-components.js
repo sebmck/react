@@ -11,12 +11,13 @@
  * - `useCounter(id)`: the number of the component that updates increase
  * - `getPathProps(id)`: props that say which component an element is from
  * - `createPortal(children)`: a portal to somewhere outside of the app
+ * - `isHydrated`: whether the app starts with HTML from a server
  * - `waitForAction()`: a promise that the app resolves later in the same step
  */
 function createSharedComponents(React, tools) {
   const {createElement} = React;
   const {log, trackRender, useCounter, renderChildren, ThemeContext} = tools;
-  const {getPathProps, createPortal, waitForAction} = tools;
+  const {getPathProps, createPortal, waitForAction, isHydrated} = tools;
 
   // Has state, so it shows whether it's still the same one.
   function Leaf({id, value}) {
@@ -154,12 +155,15 @@ function createSharedComponents(React, tools) {
           )
         );
       case 3:
-        // Only its first children matter.
-        return createElement(
-          'textarea',
-          {readOnly: true},
-          isOpen ? 'text ' + state : state
-        );
+        // Only its first children matter. React without this branch loses them when it
+        // hydrates, so then it's another prop.
+        return isHydrated
+          ? createElement('textarea', {defaultValue: 'text ' + state})
+          : createElement(
+              'textarea',
+              {readOnly: true},
+              isOpen ? 'text ' + state : state
+            );
       case 4:
         return createElement(
           'noscript',

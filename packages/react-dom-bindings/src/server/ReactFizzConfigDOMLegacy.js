@@ -80,6 +80,7 @@ export type RenderState = {
     style: string | void,
   },
   stylesToHoist: boolean,
+  lateStylesheets: BaseRenderState['lateStylesheets'],
   // This is an extra field for the legacy renderer
   generateStaticMarkup: boolean,
 };
@@ -124,6 +125,7 @@ export function createRenderState(
     preloads: renderState.preloads,
     nonce: renderState.nonce,
     stylesToHoist: renderState.stylesToHoist,
+    lateStylesheets: renderState.lateStylesheets,
 
     // This is an extra field for the legacy renderer
     generateStaticMarkup,

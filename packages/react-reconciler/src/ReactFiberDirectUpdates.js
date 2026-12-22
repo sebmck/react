@@ -47,7 +47,6 @@ import {
   getEarlyRender,
   getEarlyRenderedProps,
   isEarlyRenderedType,
-  forgetUpdate,
   keepMounts,
   keepUpdate,
   needsFiberAfterRender,
@@ -85,6 +84,7 @@ import {
   RefStatic,
   Snapshot,
   StaticMask,
+  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {
@@ -99,6 +99,7 @@ import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
+  ContextConsumer,
   ContextProvider,
   ForwardRef,
   Fragment,
@@ -127,11 +128,10 @@ export type ListedUpdate = {
   // The permanent one.
   fiber: Fiber,
   change: DirectChange,
-  // If it was added or removed, that's its parent, because it may not lead there anymore.
-  parent: Fiber | null,
   // The child of the fiber with the list that it's in.
   child: Fiber,
-  // Its next props, and the previous ones once this has committed.
+  // Its next props, and the previous ones once this has committed. If it was added or
+  // removed, that's its parent, because it may not lead there anymore.
   props: any,
   // Its next ref, or undefined if that's the same.
   ref: any,
@@ -330,7 +330,9 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
   if (!didContextChange && !hasWork(fiber)) {
     return Unchanged;
   }
-  releaseAbandonedWork(fiber);
+  if (fiber.alternate !== null) {
+    releaseAbandonedWork(fiber);
+  }
   if (
     (parentsOfFailed.size !== 0 && parentsOfFailed.delete(fiber)) ||
     // DevTools changed them, or Fast Refresh replaces it.
@@ -357,7 +359,9 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
     case ActivityComponent:
       return showsContent(fiber) ? GoInside : NeedsFiber;
     default:
-      return canUpdateDirectly(fiber) ? GoInside : NeedsFiber;
+      return canPassThrough(fiber) || isEarlyRenderedType(fiber)
+        ? GoInside
+        : NeedsFiber;
   }
 }
 
@@ -461,11 +465,6 @@ export function canPassThrough(fiber: Fiber): boolean {
   }
 }
 
-// Whether there's a way to update this kind of node without a fiber.
-function canUpdateDirectly(fiber: Fiber): boolean {
-  return canPassThrough(fiber) || isEarlyRenderedType(fiber);
-}
-
 // This is recursive, but a tree can be deeper than the stack.
 const MAX_COMPARED_DEPTH = 100;
 let comparedDepth: number = 0;
@@ -505,9 +504,10 @@ function compareNode(
     return prevProps !== nextProps ? AlwaysNeedsFiber : NeedsFiber;
   }
   comparedDepth++;
-  const status = canUpdateRefDirectly(fiber, nextRef)
-    ? updateByTag(fiber, prevProps, nextProps, nextRef)
-    : AlwaysNeedsFiber;
+  const status =
+    fiber.ref === nextRef || canUpdateRefDirectly(fiber, nextRef)
+      ? updateByTag(fiber, prevProps, nextProps, nextRef)
+      : AlwaysNeedsFiber;
   comparedDepth--;
   if (status === AlwaysNeedsFiber) {
     fiber.mode |= NeedsFiberMode;
@@ -548,16 +548,19 @@ function updateByTag(
     case SuspenseComponent:
     case ActivityComponent:
       return updateBoundary(fiber, prevProps, nextProps);
-    default:
+    case FunctionComponent:
+    case SimpleMemoComponent:
+    case ForwardRef:
+    case ClassComponent:
+    case ContextConsumer:
       return updateComponent(fiber, prevProps, nextProps, nextRef);
+    default:
+      return AlwaysNeedsFiber;
   }
 }
 
 // Refs are detached and attached when this commits, in the same phases as always.
 function canUpdateRefDirectly(fiber: Fiber, nextRef: any): boolean {
-  if (fiber.ref === nextRef) {
-    return true;
-  }
   switch (fiber.tag) {
     case HostComponent:
     case ClassComponent:
@@ -576,7 +579,6 @@ function addUpdate(
   previous: ListedUpdate | null,
   fiber: Fiber,
   change: DirectChange,
-  parent: Fiber | null,
   props: any,
   ref: any,
   work: Fiber | null,
@@ -584,7 +586,6 @@ function addUpdate(
   const update: ListedUpdate = {
     fiber,
     change,
-    parent,
     child: childOfOwner,
     props,
     ref,
@@ -625,7 +626,6 @@ function pushUpdate(
     lastUpdate,
     fiber,
     Updated,
-    null,
     nextProps,
     didRefChange ? nextRef : undefined,
     work,
@@ -635,7 +635,7 @@ function pushUpdate(
     if ((flags & Update) !== NoFlags) {
       flagsOfUpdates |= Callback | HostUpdate;
     }
-    flagsOfUpdates |= flags & Passive;
+    flagsOfUpdates |= flags & (Passive | StoreConsistency);
     // This is for what's inside of the owner. It can mean something else for itself.
     staticFlagsOfUpdates |=
       (flags & StaticMask & ~fiber.flags) | (flags & Snapshot);
@@ -659,7 +659,7 @@ export function canAddElement(count: number = 1): boolean {
 
 // Something that's added runs its effects between those of its siblings.
 function pushAdded(added: Fiber, parent: Fiber): void {
-  addUpdate(lastUpdate, added, Added, parent, null, undefined, null);
+  addUpdate(lastUpdate, added, Added, parent, undefined, null);
   didAddDirectly = true;
   flagsOfUpdates |= HostUpdate;
 }
@@ -840,7 +840,8 @@ function updateComponent(
     work.dependencies = fiber.dependencies;
   }
   disconnectEarlyWork(fiber, work);
-  forgetUpdate(work);
+  // It isn't one of those that need a fiber after all.
+  render.isKept = false;
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 
@@ -1302,7 +1303,6 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       removed[i],
       Removed,
       parent,
-      null,
       undefined,
       null,
     );
@@ -1312,7 +1312,6 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       previous,
       reindexed[0],
       Reindexed,
-      parent,
       reindexed,
       undefined,
       null,
@@ -1378,7 +1377,9 @@ function releaseAbandonedWork(fiber: Fiber): void {
 
 // Updates a node with the next child that's in the same place.
 function updateChild(child: Fiber, nextChild: any): DirectUpdateStatus {
-  releaseAbandonedWork(child);
+  if (child.alternate !== null) {
+    releaseAbandonedWork(child);
+  }
   if (
     __DEV__ &&
     typeof nextChild === 'object' &&
@@ -1392,7 +1393,7 @@ function updateChild(child: Fiber, nextChild: any): DirectUpdateStatus {
     return NeedsFiber;
   }
   const status = updateNode(child, nextProps, refOfNextProps);
-  if (status <= UpdatedDirectly) {
+  if (status <= UpdatedDirectly && child.alternate !== null) {
     releaseFinishedWork(child);
   }
   return status;
@@ -1421,9 +1422,7 @@ function updateNode(
     flagsOfUpdates |= HostUpdate;
     return pushUpdate(Unchanged, fiber, nextProps, null, null);
   }
-  return canUpdateDirectly(fiber)
-    ? updateElement(fiber, nextProps, nextRef)
-    : AlwaysNeedsFiber;
+  return updateElement(fiber, nextProps, nextRef);
 }
 
 function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
@@ -1459,7 +1458,9 @@ export function markStructureChanged(permanentParent: Fiber): void {
 // stay in memory until the next update, even if its root is gone.
 export function releaseComparedFibers(): void {
   firstUpdate = lastUpdate = null;
-  parentsOfFailed.clear();
+  if (parentsOfFailed.size !== 0) {
+    parentsOfFailed.clear();
+  }
   releasePlainNodes();
   ownerOfList = childOfOwner = null as any;
 }
@@ -1669,14 +1670,9 @@ export function forEachDirectUpdate(
 ): void {
   let update = getFirstUpdate(finishedWork);
   for (; update !== null; update = update.next) {
-    const {fiber, change, parent, props, work} = update;
+    const {fiber, change, props, work} = update;
     if (change !== Reindexed) {
-      callback(
-        fiber,
-        change === Updated ? props : parent,
-        work,
-        change === Updated ? null : (change as any),
-      );
+      callback(fiber, props, work, change === Updated ? null : (change as any));
     }
   }
 }

@@ -372,6 +372,7 @@ export function markClassInstanceUsed(
   }
 }
 
+/** @noinline */
 function didChange(previous: Fiber, finished: Fiber): boolean {
   return (
     (finished.flags & PerformedWork) !== NoFlags ||
@@ -386,6 +387,7 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
 }
 
 // Called when a tree is about to commit.
+/** @noinline */
 export function trackChangesOfCommit(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -681,9 +683,16 @@ function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
 function forgetAttempt(): void {
   resumedRender = null;
   attempt = null;
-  keptFibers.clear();
-  childrenToReuse.clear();
-  mountsToReuse.clear();
+  // Usually they're empty. Clearing them creates new storage in V8, also then.
+  if (keptFibers.size !== 0) {
+    keptFibers.clear();
+  }
+  if (childrenToReuse.size !== 0) {
+    childrenToReuse.clear();
+  }
+  if (mountsToReuse.size !== 0) {
+    mountsToReuse.clear();
+  }
   forgetKeptEarlyRenders();
 }
 
@@ -812,16 +821,16 @@ function markOutdatedReadsInTree(
   const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
-    if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
+    if (hasOutdatedReads(node, changedContexts)) {
       markChanged(root, node, change);
     }
     forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
       if (addedOrRemoved === Added) {
-        if (anyReadsChangedContext(fiber, changedContexts)) {
+        if (hasOutdatedReadsInside(fiber, changedContexts)) {
           // It was created with the old value, so its parent has to add it again.
           markChanged(root, nextProps, change);
         }
-      } else if (work !== null && readsChangedContext(work, changedContexts)) {
+      } else if (work !== null && hasOutdatedReads(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -841,17 +850,26 @@ function markOutdatedReadsInTree(
   }
 }
 
-// The same for a new node, and everything in it.
-function anyReadsChangedContext(
+function hasOutdatedReads(
   fiber: Fiber,
   changedContexts: Set<ReactContext<any>>,
 ): boolean {
-  if (readsChangedContext(fiber, changedContexts)) {
+  return (
+    readsChangedContext(fiber, changedContexts) || readsChangedStore(fiber)
+  );
+}
+
+// The same for a new node, and everything in it.
+function hasOutdatedReadsInside(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  if (hasOutdatedReads(fiber, changedContexts)) {
     return true;
   }
   let child = fiber.child;
   while (child !== null) {
-    if (anyReadsChangedContext(child, changedContexts)) {
+    if (hasOutdatedReadsInside(child, changedContexts)) {
       return true;
     }
     child = child.sibling;
@@ -1140,6 +1158,7 @@ function isWaiting(boundary: Fiber): boolean {
 
 // Called when a boundary renders its children again after it showed its fallback.
 // From here on, this render continues with what was kept.
+/** @noinline */
 function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
   const kept = keptBehindFallback.get(boundary);
   if (kept === undefined) {
@@ -1315,6 +1334,7 @@ export function takeKeptHooks(mount: Fiber): boolean {
   return resumedRender !== null && resumedRender.mountsWithHooks.delete(mount);
 }
 
+/** @noinline */
 function isSameKindOfMount(created: Fiber, mounted: Fiber): boolean {
   return (
     created.elementType === mounted.elementType &&
@@ -1326,6 +1346,7 @@ function isSameKindOfMount(created: Fiber, mounted: Fiber): boolean {
   );
 }
 
+/** @noinline */
 function replaceCreatedChild(created: Fiber, mounted: Fiber): void {
   const flagsFromParent = Placement | PlacementDEV | Forked;
   mounted.pendingProps = mounted.memoizedProps;
@@ -1528,6 +1549,7 @@ export function getKeptMemoCache(
 
 // If a row suspends, a SuspenseList goes through its rows again, so that they don't
 // show any new content. Everything else in them stays the same.
+/** @noinline */
 export function continueWithRows(suspenseList: Fiber): void {
   resumedRender = getAttempt();
   let row = suspenseList.child;

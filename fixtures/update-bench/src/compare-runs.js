@@ -27,7 +27,7 @@ function createRandom(seed) {
 
 // Puts one build into a single script. Running that gives a fresh copy of React,
 // so each app starts without anything from the one before.
-async function loadVersion(name, folder) {
+async function loadVersion(name, folder, isDevelopment = false) {
   const result = await esbuild.build({
     stdin: {
       contents: `module.exports = {
@@ -44,7 +44,9 @@ async function loadVersion(name, folder) {
       'react-dom': path.join(folder, 'react-dom'),
       scheduler: path.join(folder, 'scheduler/unstable_mock.js'),
     },
-    define: {'process.env.NODE_ENV': '"production"'},
+    define: {
+      'process.env.NODE_ENV': isDevelopment ? '"development"' : '"production"',
+    },
     bundle: true,
     write: false,
     format: 'iife',

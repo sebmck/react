@@ -11,6 +11,8 @@
 function createInputComponents(React, tools) {
   const {createElement} = React;
   const {log, trackRender, useCounter, renderChildren, getPathProps} = tools;
+  // How often something changed depends on what was shown in between.
+  const {countsChanges} = tools;
 
   const InputContext = React.createContext(0);
   const PassedContext = React.createContext(0);
@@ -202,7 +204,7 @@ function createInputComponents(React, tools) {
     }
     render() {
       const {input, changes} = this.state;
-      return createElement('u', null, input, '/', changes);
+      return createElement('u', null, input, '/', countsChanges && changes);
     }
   }
 
@@ -300,7 +302,7 @@ function createInputComponents(React, tools) {
         setPrevious(input);
         setChanges(changes + 1);
       }
-      return {shown: changes};
+      return {shown: countsChanges ? changes : previous};
     },
     'the initial state'(input) {
       const [initial] = React.useState(() => input);

@@ -28,7 +28,6 @@ const SCENARIOS = {
   'animation-sync': 'The same, with flushSync in each frame',
   'animation-above': 'The same, but each frame undoes the work',
   'animation-slow': 'The same, but each frame undoes nearly all of it',
-  'animation-back': 'The same, but it goes back and forth',
   'animation-state': 'The same, with setState in each frame',
   'animation-other': 'The same, with an animation of 10 ms in each frame',
   'compete-other': 'The same, and another transition after 3 seconds',

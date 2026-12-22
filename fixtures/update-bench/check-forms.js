@@ -164,6 +164,34 @@ const checks = [
     {checkbox: true, select: 'c'},
   ],
   [
+    'newDefaults',
+    '#21025',
+    async page => {
+      const read = () =>
+        page.evaluate(() =>
+          ['text', 'select', 'multiple'].map(
+            id => document.getElementById(id).value
+          )
+        );
+      const results = [];
+      await page.fill('#text', 'b');
+      await page.selectOption('#select', 'b');
+      await page.selectOption('#multiple', 'b');
+      await page.click('#save');
+      await settle(page);
+      results.push(await read());
+      await page.click('#change');
+      await page.click('#back');
+      await settle(page);
+      results.push(await read());
+      return results;
+    },
+    [
+      ['b', 'b', 'b'],
+      ['c', 'c', 'c'],
+    ],
+  ],
+  [
     'resetUncontrolled',
     '#19078',
     async page => {
@@ -254,6 +282,27 @@ const checks = [
       return readFields(page);
     },
     {select: 'b'},
+  ],
+  [
+    'parentRendersFirst',
+    '#31358',
+    async page => {
+      await type(page, '#text', 'abc');
+      await page.click('#checkbox');
+      await page.click('#radio-b');
+      await settle(page);
+      return [await readFields(page), await readLog(page)];
+    },
+    [
+      {
+        text: 'abc',
+        checkbox: true,
+        'radio-a': false,
+        'radio-b': true,
+        'radio-c': false,
+      },
+      ['text=a', 'text=ab', 'text=abc', 'checkbox=true', 'radio=b'],
+    ],
   ],
   [
     'ignoredRadios',
