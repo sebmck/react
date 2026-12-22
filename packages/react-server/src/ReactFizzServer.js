@@ -2528,7 +2528,7 @@ function renderSuspenseList(
             // eslint-disable-next-line no-throw-literal
             throw null;
           }
-          renderSuspenseListRows(request, task, keyPath, children, revealOrder);
+          renderSuspenseListRows(request, task, keyPath, rows, revealOrder);
         }
         return;
       }

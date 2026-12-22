@@ -205,6 +205,33 @@ describe('ReactDOMFizzSuspenseList', () => {
   });
 
   // @gate enableSuspenseList
+  it('shows rows that are in an iterable', async () => {
+    // "backwards" expects its rows in reverse, as in an array.
+    const rows = new Set([<b key="A">A</b>, <b key="B">B</b>]);
+    await serverAct(async () => {
+      const {pipe} = ReactDOMFizzServer.renderToPipeableStream(
+        <div>
+          <SuspenseList revealOrder="forwards" tail="visible">
+            {rows}
+          </SuspenseList>
+          <SuspenseList revealOrder="backwards" tail="visible">
+            {rows}
+          </SuspenseList>
+        </div>,
+      );
+      pipe(writable);
+    });
+    expect(getVisibleChildren(container)).toEqual(
+      <div>
+        <b>A</b>
+        <b>B</b>
+        <b>B</b>
+        <b>A</b>
+      </div>,
+    );
+  });
+
+  // @gate enableSuspenseList
   it('independently with revealOrder="independent"', async () => {
     const A = createAsyncText('A');
     const B = createAsyncText('B');
