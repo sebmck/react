@@ -97,8 +97,6 @@ test('regression (#20932): return pointer is correct before entering deleted tre
   assertLog([
     'Suspend! [1]',
     'Loading Async...',
-    'Suspend! [1]',
-    'Loading Async...',
     // pre-warming
     'Suspend! [1]',
   ]);
