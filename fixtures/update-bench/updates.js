@@ -83,7 +83,7 @@ async function main() {
     const medians = runs.map(getMedian);
     console.log(
       name.padEnd(44) +
-        medians.map(ms => ms.toFixed(2).padStart(12)).join('') +
+        medians.map(ms => ms.toFixed(3).padStart(12)).join('') +
         medians
           .slice(1)
           .map(ms => `${(medians[0] / ms).toFixed(2)}x`.padStart(8))

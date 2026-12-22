@@ -24,6 +24,16 @@ function Row({index, value}) {
   );
 }
 
+function Wrapped({depth, children}) {
+  return depth === 0 ? (
+    children
+  ) : (
+    <div>
+      <Wrapped depth={depth - 1}>{children}</Wrapped>
+    </div>
+  );
+}
+
 function Nested({depth, value}) {
   return depth === 0 ? (
     <b title={value}>text</b>
@@ -40,6 +50,43 @@ const CASES = {
   '10,000 components update their own state': {
     create: () => range(10000, i => <Counter key={i} index={i} />),
     update: value => setters.forEach(setValue => setValue(value)),
+  },
+  // Too fast for the browser's clock, so these are repeated.
+  '100 of 4,000 components update their own state': {
+    create: () => range(4000, i => <Counter key={i} index={i} />),
+    update: value => {
+      for (let i = 0; i < 4000; i += 40) {
+        setters[i](value);
+      }
+    },
+    repeat: 20,
+  },
+  'state in 100 places, 10 levels deep': {
+    create: () =>
+      range(100, i => (
+        <section key={i}>
+          <Wrapped depth={10}>
+            <Counter index={i} />
+          </Wrapped>
+          {range(10, j => (
+            <Row key={j} index={j} value={0} />
+          ))}
+        </section>
+      )),
+    update: value => {
+      for (let i = 0; i < 100; i++) {
+        setters[i](value);
+      }
+    },
+    repeat: 20,
+  },
+  '1 of 2,000 rows reads a context': {
+    create: value => (
+      <ValueContext value={value}>
+        <RowsWithReader />
+      </ValueContext>
+    ),
+    repeat: 20,
   },
   '10,000 components read a context': {
     create: value => (
@@ -66,6 +113,13 @@ const Readers = memo(function Readers() {
   return range(10000, i => <Reader key={i} />);
 });
 
+const RowsWithReader = memo(function RowsWithReader() {
+  return [
+    <Reader key="reader" />,
+    ...range(2000, i => <Row key={i} index={i} value={0} />),
+  ];
+});
+
 function measure(callback) {
   const start = performance.now();
   flushSync(callback);
@@ -80,7 +134,7 @@ let step = 0;
 let updateOnce;
 
 window.mountCase = async (name, warmUp) => {
-  const {create, update, isMount, isUnmount} = CASES[name];
+  const {create, update, isMount, isUnmount, repeat = 1} = CASES[name];
   let setValue;
   function App() {
     const [value, setState] = useState(0);
@@ -101,12 +155,14 @@ window.mountCase = async (name, warmUp) => {
   } else {
     flushSync(() => root.render(<App />));
     updateOnce = () => {
-      const value = ++step;
-      const duration = measure(() =>
-        update ? update(value) : setValue(value)
-      );
-      if (container.querySelector('b').title !== String(value)) {
-        throw new Error(`${name} doesn't show ${value}.`);
+      const start = performance.now();
+      for (let i = 0; i < repeat; i++) {
+        const value = ++step;
+        flushSync(() => (update ? update(value) : setValue(value)));
+      }
+      const duration = (performance.now() - start) / repeat;
+      if (container.querySelector('b').title !== String(step)) {
+        throw new Error(`${name} doesn't show ${step}.`);
       }
       return duration;
     };

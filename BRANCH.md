@@ -1,5 +1,14 @@
 # About this branch
 
+<!-- post -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/post-dark.png">
+  <img alt="Current status, December 22, 2026, 5:15 AM CST" src="branch-graphs/post-light.png">
+</picture>
+
+<!-- /post -->
+
 **I want React to be as small and as fast as possible, without changing how it behaves.** This branch is where I'm trying that.
 
 It started as [react/react#38863](https://github.com/react/react/pull/38863). Unfinished renders continue instead of starting over, and every node has one fiber instead of two. Those two changes made a lot of other things possible, so this branch keeps pulling on them: less code, less memory, and maybe answers to a few problems that people have had with React for years. Some of that will turn out to be a bad idea, and then it says so here.
@@ -201,11 +210,14 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 2.0x faster |
 | Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 17% faster |
 | Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | About the same |
-| Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | Unclear, the runs overlap |
-| Update nested components. 100 chains, each 300 deep | 4.10 ms | 5.30 ms | 29% slower |
-| Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | Unclear, the runs overlap |
+| Update 100 of 4,000 rows. Each one sets its own state | 0.20 ms | 0.0550 ms | 3.6x faster |
+| Update 100 places in a page. State that is 10 levels deep | 0.16 ms | 0.21 ms | 35% slower |
+| Change a context for 1 reader. In a page with 2,000 rows | 0.11 ms | 0.14 ms | 33% slower |
+| Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | Unclear |
+| Update nested components. 100 chains, each 300 deep | 3.80 ms | 6.80 ms | 79% slower |
+| Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | Unclear |
 | Remove 10,000 rows. After a warm-up | 3.40 ms | 3.30 ms | About the same |
-| Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | Unclear, the runs overlap |
+| Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | Unclear |
 | Memory after an update. 10,000 rows | 21.0 MB | 15.8 MB | 25% less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | About the same |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 22.3 MB | 5% more |
@@ -237,7 +249,7 @@ How well it behaves:
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
 - **DevTools on this branch can still crash** when a `Suspense` boundary that was visible suspends again, and in the Profiler. Seven of their own tests fail because of that.
-- **Some small updates are slower than in React today.** In milliseconds: setting state in 100 places of a page takes 0.32 instead of 0.22, a context that 1 of 2,000 rows reads 0.14 instead of 0.08, a store that 4,000 components read 2.3 instead of 1.9, and state in a component 300 levels deep 0.06 instead of 0.04.
+- **Small updates inside of a page are slower than in React today.** Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.16, a context that 1 of 2,000 rows reads 0.14 instead of 0.11, and a store that 4,000 components read 2.3 instead of 1.9. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.20.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
 
