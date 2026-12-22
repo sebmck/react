@@ -10,7 +10,13 @@
 //
 //   import type {} from 'react/types';
 
-import type {ExoticComponent, ReactElement, ReactNode} from 'react';
+import type {
+  ActivityProps,
+  ExoticComponent,
+  ReactElement,
+  ReactNode,
+  ViewTransitionProps,
+} from 'react';
 
 type SuspenseListInOrderProps = {
   /** More than one child, or an array. */
@@ -48,4 +54,13 @@ declare module 'react' {
   export const SuspenseList: ExoticComponent<
     SuspenseListInOrderProps | SuspenseListAnyOrderProps
   >;
+
+  // The names from before these were stable. They're the same components.
+
+  /** @deprecated Use `SuspenseList`. */
+  export const unstable_SuspenseList: typeof SuspenseList;
+  /** @deprecated Use `Activity`. */
+  export const unstable_Activity: ExoticComponent<ActivityProps>;
+  /** @deprecated Use `ViewTransition`. */
+  export const unstable_ViewTransition: ExoticComponent<ViewTransitionProps>;
 }
