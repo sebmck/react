@@ -302,6 +302,32 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 <!-- /graphs -->
 
+### In an ordinary app
+
+The graphs above are about React alone, often with long lists. This is what someone waits for in an app with pages, forms, a table, a feed and a dialog, on a slow processor:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
+  <img alt="How long it takes until people see something in an ordinary app, on a slow processor" src="branch-graphs/app-seen-light.png">
+</picture>
+
+Most of that time is the browser's own work, so nearly everything looks the same as with React today. Going to another page takes longer, and opening a big page while someone types is faster. It was measured with [a build from 13:40](https://github.com/sebmck/react/commit/4c6f6c52d2), so without today's later changes.
+
+<details>
+<summary>Only React's part, and what happens on servers and while developing</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-react-dark.png">
+  <img alt="Only the time that React takes, in an ordinary app on a slow processor" src="branch-graphs/app-react-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-other-dark.png">
+  <img alt="Rendering on a server, and developing" src="branch-graphs/app-other-light.png">
+</picture>
+
+</details>
+
 ### In each browser
 
 <picture>
