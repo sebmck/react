@@ -113,6 +113,19 @@ Didn't work out:
 | Clean up removed rows when the browser is idle          | Saves at most 2.5 of 16 ms, and keeps them in memory for longer                                                            |
 | One fiber for a component and the element it returns    | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean                 |
 
+## Experiments
+
+Larger problems that this design may make possible. Each has its own branch, and nothing from there comes here before its question is answered. "Not worth it" is an answer too. Write it down here with the reason.
+
+| Question                                                                                                                                  | Branch                           | Answer |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------ |
+| Can a commit pause? The page can't be half updated, and layout effects expect to see all of it. So which parts are independent?           | `sebmck/wip-pausable-commits`    | Open   |
+| Can React hydrate a page without running every component? Event handlers, state and effects only exist after a component has run.         | `sebmck/wip-lazy-hydration`      | Open   |
+| Can a store outside of React update in a transition? Each render needs its own version of it, while the page still shows an older one.    | `sebmck/wip-concurrent-stores`   | Open   |
+| Can a component move to another parent and keep its state? There's only one fiber to move now.                                            | `sebmck/wip-reparenting`         | Open   |
+| Can React start requests earlier, so that they don't wait for each other? What a child loads can depend on its parent.                    | `sebmck/wip-data-waterfalls`     | Open   |
+| Can several Actions run at once without waiting for the slowest? What should the page show if they finish in another order, or one fails? | `sebmck/wip-overlapping-actions` | Open   |
+
 ## Fuzzing
 
 This found most of the bugs. There are two kinds.
