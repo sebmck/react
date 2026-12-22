@@ -989,6 +989,39 @@ describe('ReactDOMDirectUpdates', () => {
     expect(twice.reads).toBeLessThan(reads * 2.5);
   });
 
+  it('keeps the value of a context if something added in it has more to do later', async () => {
+    const Context = React.createContext('default');
+    const Reader = ({value}) => (
+      <i title={value}>{React.useContext(Context)}</i>
+    );
+    const App = ({value}) => (
+      <Context value="outer">
+        <div title={value}>
+          <p title={value}>
+            {value === 1 ? (
+              <Context value="inner">
+                <React.Activity mode="hidden">
+                  <b>later</b>
+                </React.Activity>
+              </Context>
+            ) : null}
+          </p>
+          <p title={value}>
+            <Reader value={value} />
+          </p>
+        </div>
+      </Context>
+    );
+    await render(<App value={0} />);
+    await render(<App value={1} />);
+    expect(container.querySelector('i').textContent).toBe('outer');
+    expect(container.querySelector('b').textContent).toBe('later');
+    const other = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(other);
+    await act(() => otherRoot.render(<Reader value={0} />));
+    expect(other.textContent).toBe('default');
+  });
+
   it('fails once in each parent if several elements cannot be created', async () => {
     class Boundary extends React.Component {
       state = {error: null};

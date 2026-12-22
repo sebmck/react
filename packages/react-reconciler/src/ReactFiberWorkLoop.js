@@ -3140,17 +3140,16 @@ export function mountDirectly(fiber: Fiber): boolean {
             if ((unit.lanes | unit.childLanes) === NoLanes) {
               return true;
             }
-            // Its parents have to know that there's more to do later.
-            break;
+            // Its parents have to know that there's more to do later. Everything in here
+            // completed, so nothing is left on the stack.
+            keepMounts(rendered);
+            return false;
           }
           next = unit.sibling;
           if (next === null) {
             unit = unit.return as any;
           }
         }
-      }
-      if (next === null) {
-        break;
       }
       unit = next;
     }
