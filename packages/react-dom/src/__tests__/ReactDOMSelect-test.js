@@ -35,6 +35,31 @@ describe('ReactDOMSelect', () => {
       require('internal-test-utils').assertConsoleErrorDev;
   });
 
+  it('uses the MutationObserver of the window that the select is in', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const otherDocument = frame.contentWindow.document;
+    const globalObserver = global.MutationObserver;
+    delete global.MutationObserver;
+    try {
+      const container = otherDocument.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <select value="b" onChange={noop}>
+            <option value="a" />
+            <option value="b" />
+          </select>,
+        ),
+      );
+      expect(container.firstChild.value).toBe('b');
+      await act(() => root.unmount());
+    } finally {
+      global.MutationObserver = globalObserver;
+      frame.remove();
+    }
+  });
+
   it('should allow setting `defaultValue`', async () => {
     const stub = (
       <select defaultValue="giraffe">

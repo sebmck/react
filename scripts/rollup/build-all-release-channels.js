@@ -91,16 +91,6 @@ const argv = yargs.wrap(yargs.terminalWidth()).options({
     requiresArg: false,
     type: 'boolean',
   },
-  'sync-fbsource': {
-    describe: 'Include to sync build to fbsource.',
-    requiresArg: false,
-    type: 'string',
-  },
-  'sync-www': {
-    describe: 'Include to sync build to www.',
-    requiresArg: false,
-    type: 'string',
-  },
   'unsafe-partial': {
     describe: 'Do not clean ./build first.',
     requiresArg: false,
@@ -230,32 +220,10 @@ function processStable(buildDir) {
       );
     }
 
-    const rnVersionString =
-      ReactVersion + '-native-fb-' + sha + '-' + dateString;
-    if (fs.existsSync(buildDir + '/facebook-react-native')) {
-      updatePlaceholderReactVersionInCompiledArtifacts(
-        buildDir + '/facebook-react-native',
-        rnVersionString
-      );
-
-      // Also save a file with the version number.
-      fs.writeFileSync(
-        buildDir + '/facebook-react-native/VERSION_NATIVE_FB',
-        rnVersionString
-      );
-    }
-
     if (fs.existsSync(buildDir + '/react-native')) {
       updatePlaceholderReactVersionInCompiledArtifacts(
         buildDir + '/react-native',
-        rnVersionString,
-        filename => filename.endsWith('.fb.js')
-      );
-
-      updatePlaceholderReactVersionInCompiledArtifacts(
-        buildDir + '/react-native',
-        ReactVersion,
-        filename => !filename.endsWith('.fb.js') && filename.endsWith('.js')
+        ReactVersion
       );
     }
 
@@ -276,24 +244,6 @@ function processStable(buildDir) {
       buildDir + '/oss-stable-semver',
       ReactVersion
     );
-  }
-
-  if (fs.existsSync(buildDir + '/facebook-www')) {
-    for (const fileName of fs.readdirSync(buildDir + '/facebook-www')) {
-      const filePath = buildDir + '/facebook-www/' + fileName;
-      const stats = fs.statSync(filePath);
-      if (!stats.isDirectory()) {
-        fs.renameSync(filePath, filePath.replace('.js', '.classic.js'));
-      }
-    }
-    const versionString =
-      ReactVersion + '-www-classic-' + sha + '-' + dateString;
-    updatePlaceholderReactVersionInCompiledArtifacts(
-      buildDir + '/facebook-www',
-      versionString
-    );
-    // Also save a file with the version number
-    fs.writeFileSync(buildDir + '/facebook-www/VERSION_CLASSIC', versionString);
   }
 
   if (fs.existsSync(buildDir + '/sizes')) {
@@ -328,48 +278,6 @@ function processExperimental(buildDir, version) {
     );
   }
 
-  if (fs.existsSync(buildDir + '/facebook-www')) {
-    for (const fileName of fs.readdirSync(buildDir + '/facebook-www')) {
-      const filePath = buildDir + '/facebook-www/' + fileName;
-      const stats = fs.statSync(filePath);
-      if (!stats.isDirectory()) {
-        fs.renameSync(filePath, filePath.replace('.js', '.modern.js'));
-      }
-    }
-    const versionString =
-      ReactVersion + '-www-modern-' + sha + '-' + dateString;
-    updatePlaceholderReactVersionInCompiledArtifacts(
-      buildDir + '/facebook-www',
-      versionString
-    );
-
-    // Also save a file with the version number
-    fs.writeFileSync(buildDir + '/facebook-www/VERSION_MODERN', versionString);
-  }
-
-  const rnVersionString = ReactVersion + '-native-fb-' + sha + '-' + dateString;
-  if (fs.existsSync(buildDir + '/facebook-react-native')) {
-    updatePlaceholderReactVersionInCompiledArtifacts(
-      buildDir + '/facebook-react-native',
-      rnVersionString
-    );
-    // NOTE: VERSION_NATIVE_FB is written in processStable
-  }
-
-  if (fs.existsSync(buildDir + '/react-native')) {
-    updatePlaceholderReactVersionInCompiledArtifacts(
-      buildDir + '/react-native',
-      rnVersionString,
-      filename => filename.endsWith('.fb.js')
-    );
-
-    updatePlaceholderReactVersionInCompiledArtifacts(
-      buildDir + '/react-native',
-      ReactVersion,
-      filename => !filename.endsWith('.fb.js') && filename.endsWith('.js')
-    );
-  }
-
   if (fs.existsSync(buildDir + '/sizes')) {
     fs.renameSync(buildDir + '/sizes', buildDir + '/sizes-experimental');
   }
@@ -387,7 +295,6 @@ function processExperimental(buildDir, version) {
   for (const pathName of fs.readdirSync(buildDir)) {
     if (
       pathName !== 'oss-experimental' &&
-      pathName !== 'facebook-www' &&
       pathName !== 'sizes-experimental' &&
       // Not a duplicate: this worker's shard timings, merged into the build
       // weights cache by process_artifacts_combined.
@@ -473,15 +380,10 @@ function updatePackageVersions(
 
 function updatePlaceholderReactVersionInCompiledArtifacts(
   artifactsDirectory,
-  newVersion,
-  filteringClosure
+  newVersion
 ) {
   // Update the version of React in the compiled artifacts by searching for
   // the placeholder string and replacing it with a new one.
-  if (filteringClosure == null) {
-    filteringClosure = filename => filename.endsWith('.js');
-  }
-
   const artifactFilenames = String(
     spawnSync('grep', [
       '-lr',
@@ -492,7 +394,7 @@ function updatePlaceholderReactVersionInCompiledArtifacts(
   )
     .trim()
     .split('\n')
-    .filter(filteringClosure);
+    .filter(filename => filename.endsWith('.js'));
 
   for (const artifactFilename of artifactFilenames) {
     const originalText = fs.readFileSync(artifactFilename, 'utf8');

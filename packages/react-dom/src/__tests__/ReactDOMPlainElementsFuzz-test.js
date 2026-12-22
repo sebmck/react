@@ -82,6 +82,13 @@ describe('ReactDOMPlainElementsFuzz', () => {
     const children = node.children.map(child =>
       random(3) === 0 ? child : change(random, child, depth + 1, create),
     );
+    if (node.single && random(3) === 0) {
+      // A text without siblings isn't a node of its own.
+      children[0] =
+        random(2) === 0
+          ? {text: ['', 'only', 'text'][random(3)]}
+          : {type: 'span', key: null, children: []};
+    }
     if (random(10) === 0) {
       children.reverse();
     } else if (random(12) === 0) {
@@ -166,7 +173,8 @@ describe('ReactDOMPlainElementsFuzz', () => {
         const keys = new Set();
         const children = node.children.map((child, i) => {
           let element = build(child, i, log, isFirst);
-          if (element !== null && typeof element === 'object') {
+          // An only child often has no key, for example `{isOpen ? <b /> : 'text'}`.
+          if (!node.single && element !== null && typeof element === 'object') {
             let key = element.key;
             if (key === null || keys.has(key)) {
               key = 'index' + i;

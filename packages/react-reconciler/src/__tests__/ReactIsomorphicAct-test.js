@@ -43,13 +43,7 @@ describe('isomorphic act()', () => {
 
   it('behavior in production', () => {
     if (!__DEV__) {
-      if (gate('fb')) {
-        expect(() => act(() => {})).toThrow(
-          'act(...) is not supported in production builds of React',
-        );
-      } else {
-        expect(React).not.toHaveProperty('act');
-      }
+      expect(React).not.toHaveProperty('act');
     }
   });
 

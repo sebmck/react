@@ -31,6 +31,7 @@ import type {
 } from './ReactFiberOffscreenComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import {
+  disableLegacyContext,
   enableLegacyHidden,
   enableSuspenseCallback,
   enableScopeAPI,
@@ -134,14 +135,9 @@ import {
   popHostContainer,
 } from './ReactFiberHostContext';
 import {
-  suspenseStackCursor,
-  popSuspenseListContext,
   popSuspenseHandler,
   pushSuspenseListContext,
   pushSuspenseListCatch,
-  setShallowSuspenseListContext,
-  ForceSuspenseFallback,
-  setDefaultShallowSuspenseListContext,
 } from './ReactFiberSuspenseContext';
 import {isCurrentTreeHidden, popHiddenContext} from './ReactFiberHiddenContext';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
@@ -1305,7 +1301,7 @@ function completeWork(
       popRootTransition(workInProgress, fiberRoot, renderLanes);
       popHostContainer(workInProgress);
       popTopLevelLegacyContextObject(workInProgress);
-      if (fiberRoot.pendingContext) {
+      if (!disableLegacyContext && fiberRoot.pendingContext) {
         fiberRoot.context = fiberRoot.pendingContext;
         fiberRoot.pendingContext = null;
       }
@@ -1857,7 +1853,7 @@ function completeWork(
       bubbleProperties(workInProgress);
       return null;
     case SuspenseListComponent: {
-      popSuspenseListContext(workInProgress);
+      popSuspenseHandler(workInProgress);
 
       const renderState: null | SuspenseListRenderState =
         workInProgress.memoizedState;
@@ -1941,13 +1937,7 @@ function completeWork(
 
                 // Set up the Suspense List Context to force suspense and
                 // immediately rerender the children.
-                pushSuspenseListContext(
-                  workInProgress,
-                  setShallowSuspenseListContext(
-                    suspenseStackCursor.current,
-                    ForceSuspenseFallback,
-                  ),
-                );
+                pushSuspenseListContext(workInProgress, true);
                 if (getIsHydrating()) {
                   // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
                   pushTreeFork(workInProgress, renderState.treeForkCount);
@@ -2065,16 +2055,6 @@ function completeWork(
         // Restore the context.
         // TODO: We can probably just avoid popping it instead and only
         // setting it the first time we go from not suspended to suspended.
-        let suspenseContext = suspenseStackCursor.current;
-        if (didSuspendAlready) {
-          suspenseContext = setShallowSuspenseListContext(
-            suspenseContext,
-            ForceSuspenseFallback,
-          );
-        } else {
-          suspenseContext =
-            setDefaultShallowSuspenseListContext(suspenseContext);
-        }
         if (
           renderState.tailMode === 'visible' ||
           renderState.tailMode === 'collapsed' ||
@@ -2085,7 +2065,7 @@ function completeWork(
           // never be needed.
           getIsHydrating()
         ) {
-          pushSuspenseListContext(workInProgress, suspenseContext);
+          pushSuspenseListContext(workInProgress, didSuspendAlready);
         } else {
           // If we are rendering in 'hidden' (default) tail mode, then we if we suspend in the
           // tail itself, we can delete it rather than suspend the parent. So we act as a catch in that
@@ -2093,7 +2073,7 @@ function completeWork(
           // have cut off the rest to never attempt it so it never hits this case.
           // If this is an updated node, we cannot delete it from the tail so it's effectively visible.
           // As a consequence, if it resuspends it actually suspends the parent by taking the other path.
-          pushSuspenseListCatch(workInProgress, suspenseContext);
+          pushSuspenseListCatch(workInProgress, didSuspendAlready);
         }
         // Do a pass over the next row.
         if (getIsHydrating()) {

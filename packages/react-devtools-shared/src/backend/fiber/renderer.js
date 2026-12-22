@@ -495,6 +495,7 @@ export function attach(
     didChildrenChange,
     getActualDuration,
     getFirstChild,
+    getPreviousFirstChild,
     getSibling,
   } = createCommittedTree(
     renderer.forEachDirectUpdate,
@@ -4636,7 +4637,7 @@ export function attach(
         try {
           updateFlags |= updateChildrenRecursively(
             getFirstChild(nextFiber),
-            prevFiber.child,
+            getPreviousFirstChild(prevFiber, nextFiber),
             false,
           );
         } finally {
@@ -4649,10 +4650,10 @@ export function attach(
         const stashedDisconnected = isInDisconnectedSubtree;
         isInDisconnectedSubtree = true;
         try {
-          if (nextFiber.child !== null) {
+          if (getFirstChild(nextFiber) !== null) {
             updateFlags |= updateChildrenRecursively(
               getFirstChild(nextFiber),
-              prevFiber.child,
+              getPreviousFirstChild(prevFiber, nextFiber),
               false,
             );
           }
@@ -4674,7 +4675,7 @@ export function attach(
           // Whether staying hidden or transitioning to hidden, update normally.
           updateFlags |= updateChildrenRecursively(
             getFirstChild(nextFiber),
-            prevFiber.child,
+            getPreviousFirstChild(prevFiber, nextFiber),
             traceNearestHostComponentUpdate,
           );
         } else if (prevWasHidden) {
@@ -4691,7 +4692,7 @@ export function attach(
           // Activity children were never unmounted, so just update normally.
           updateFlags |= updateChildrenRecursively(
             getFirstChild(nextFiber),
-            prevFiber.child,
+            getPreviousFirstChild(prevFiber, nextFiber),
             traceNearestHostComponentUpdate,
           );
         } else {
@@ -4714,8 +4715,8 @@ export function attach(
       ) {
         // Modern Suspense path
         const suspenseNode = fiberInstance.suspenseNode;
-        const prevContentFiber = prevFiber.child;
-        const nextContentFiber = nextFiber.child;
+        const prevContentFiber = getPreviousFirstChild(prevFiber, nextFiber);
+        const nextContentFiber = getFirstChild(nextFiber);
         const previousHydrated = isFiberHydrated(prevFiber);
         const nextHydrated = isFiberHydrated(nextFiber);
         if (previousHydrated && nextHydrated) {
@@ -4795,7 +4796,7 @@ export function attach(
         if (didChildrenChange(prevFiber, nextFiber)) {
           updateFlags |= updateChildrenRecursively(
             getFirstChild(nextFiber),
-            prevFiber.child,
+            getPreviousFirstChild(prevFiber, nextFiber),
             traceNearestHostComponentUpdate,
           );
         } else {
@@ -4822,7 +4823,7 @@ export function attach(
           } else {
             const childrenUpdateFlags = updateChildrenRecursively(
               getFirstChild(nextFiber),
-              prevFiber.child,
+              getPreviousFirstChild(prevFiber, nextFiber),
               false,
             );
             // If this fiber is filtered there might be changes to this set elsewhere so we have
@@ -4844,8 +4845,8 @@ export function attach(
           nextFiber.tag === ActivityComponent &&
           fiberInstance.kind === FIBER_INSTANCE
         ) {
-          const prevOffscreen = prevFiber.child;
-          const nextOffscreen = nextFiber.child;
+          const prevOffscreen = getPreviousFirstChild(prevFiber, nextFiber);
+          const nextOffscreen = getFirstChild(nextFiber);
           if (prevOffscreen !== null && nextOffscreen !== null) {
             const prevHidden = isHiddenOffscreen(prevOffscreen);
             const nextHidden = isHiddenOffscreen(nextOffscreen);

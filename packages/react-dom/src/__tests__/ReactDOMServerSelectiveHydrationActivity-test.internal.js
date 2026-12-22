@@ -9,8 +9,6 @@
 
 'use strict';
 
-import {createEventTarget} from 'dom-event-testing-library';
-
 let React;
 let ReactDOM;
 let ReactDOMClient;
@@ -24,6 +22,7 @@ let waitForAll;
 let waitFor;
 let waitForPaint;
 
+let runWithPriority;
 let IdleEventPriority;
 let ContinuousEventPriority;
 
@@ -104,7 +103,7 @@ function dispatchClickEvent(target) {
 // and there's no native DOM event that maps to idle priority, so this is a
 // temporary workaround. Need something like ReactDOM.unstable_IdleUpdates.
 function TODO_scheduleIdleDOMSchedulerTask(fn) {
-  ReactDOM.unstable_runWithPriority(IdleEventPriority, () => {
+  runWithPriority(IdleEventPriority, () => {
     const prevEvent = window.event;
     window.event = {type: 'message'};
     try {
@@ -116,7 +115,7 @@ function TODO_scheduleIdleDOMSchedulerTask(fn) {
 }
 
 function TODO_scheduleContinuousSchedulerTask(fn) {
-  ReactDOM.unstable_runWithPriority(ContinuousEventPriority, () => {
+  runWithPriority(ContinuousEventPriority, () => {
     const prevEvent = window.event;
     window.event = {type: 'message'};
     try {
@@ -147,6 +146,8 @@ describe('ReactDOMServerSelectiveHydrationActivity', () => {
     waitFor = InternalTestUtils.waitFor;
     waitForPaint = InternalTestUtils.waitForPaint;
 
+    runWithPriority =
+      require('react-dom-bindings/src/client/ReactDOMUpdatePriority').runWithPriority;
     IdleEventPriority = require('react-reconciler/constants').IdleEventPriority;
     ContinuousEventPriority =
       require('react-reconciler/constants').ContinuousEventPriority;
@@ -366,254 +367,6 @@ describe('ReactDOMServerSelectiveHydrationActivity', () => {
     dispatchClickEvent(spanA);
     dispatchClickEvent(spanC);
     dispatchClickEvent(spanD);
-
-    assertLog(['App', 'C', 'Clicked C']);
-
-    await act(async () => {
-      suspend = false;
-      resolve();
-      await promise;
-    });
-
-    assertLog([
-      'A',
-      'D',
-      // B should render last since it wasn't clicked.
-      'B',
-    ]);
-
-    document.body.removeChild(container);
-  });
-
-  // @gate www
-  it('hydrates the target boundary synchronously during a click (createEventHandle)', async () => {
-    const setClick = ReactDOM.unstable_createEventHandle('click');
-    let isServerRendering = true;
-
-    function Child({text}) {
-      const ref = React.useRef(null);
-      Scheduler.log(text);
-      if (!isServerRendering) {
-        React.useLayoutEffect(() => {
-          return setClick(ref.current, () => {
-            Scheduler.log('Clicked ' + text);
-          });
-        });
-      }
-
-      return <span ref={ref}>{text}</span>;
-    }
-
-    function App() {
-      Scheduler.log('App');
-      return (
-        <div>
-          <Activity>
-            <Child text="A" />
-          </Activity>
-          <Activity>
-            <Child text="B" />
-          </Activity>
-        </div>
-      );
-    }
-
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    assertLog(['App', 'A', 'B']);
-
-    const container = document.createElement('div');
-    // We need this to be in the document since we'll dispatch events on it.
-    document.body.appendChild(container);
-
-    container.innerHTML = finalHTML;
-
-    isServerRendering = false;
-
-    ReactDOMClient.hydrateRoot(container, <App />);
-
-    // Nothing has been hydrated so far.
-    assertLog([]);
-
-    const span = container.getElementsByTagName('span')[1];
-
-    const target = createEventTarget(span);
-
-    // This should synchronously hydrate the root App and the second suspense
-    // boundary.
-    target.virtualclick();
-
-    // We rendered App, B and then invoked the event without rendering A.
-    assertLog(['App', 'B', 'Clicked B']);
-
-    // After continuing the scheduler, we finally hydrate A.
-    await waitForAll(['A']);
-
-    document.body.removeChild(container);
-  });
-
-  // @gate www
-  it('hydrates at higher pri if sync did not work first time (createEventHandle)', async () => {
-    let suspend = false;
-    let isServerRendering = true;
-    let resolve;
-    const promise = new Promise(resolvePromise => (resolve = resolvePromise));
-    const setClick = ReactDOM.unstable_createEventHandle('click');
-
-    function Child({text}) {
-      const ref = React.useRef(null);
-      if ((text === 'A' || text === 'D') && suspend) {
-        throw promise;
-      }
-      Scheduler.log(text);
-
-      if (!isServerRendering) {
-        React.useLayoutEffect(() => {
-          return setClick(ref.current, () => {
-            Scheduler.log('Clicked ' + text);
-          });
-        });
-      }
-
-      return <span ref={ref}>{text}</span>;
-    }
-
-    function App() {
-      Scheduler.log('App');
-      return (
-        <div>
-          <Activity>
-            <Child text="A" />
-          </Activity>
-          <Activity>
-            <Child text="B" />
-          </Activity>
-          <Activity>
-            <Child text="C" />
-          </Activity>
-          <Activity>
-            <Child text="D" />
-          </Activity>
-        </div>
-      );
-    }
-
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    assertLog(['App', 'A', 'B', 'C', 'D']);
-
-    const container = document.createElement('div');
-    // We need this to be in the document since we'll dispatch events on it.
-    document.body.appendChild(container);
-
-    container.innerHTML = finalHTML;
-
-    const spanD = container.getElementsByTagName('span')[3];
-
-    suspend = true;
-    isServerRendering = false;
-
-    // A and D will be suspended. We'll click on D which should take
-    // priority, after we unsuspend.
-    ReactDOMClient.hydrateRoot(container, <App />);
-
-    // Nothing has been hydrated so far.
-    assertLog([]);
-
-    // Continuing rendering will render B next.
-    await act(() => {
-      const target = createEventTarget(spanD);
-      target.virtualclick();
-    });
-    assertLog(['App', 'B', 'C']);
-
-    // After the click, we should prioritize D and the Click first,
-    // and only after that render A and C.
-    await act(async () => {
-      suspend = false;
-      resolve();
-      await promise;
-    });
-
-    // no replay
-    assertLog(['D', 'A']);
-
-    document.body.removeChild(container);
-  });
-
-  // @gate www
-  it('hydrates at higher pri for secondary discrete events (createEventHandle)', async () => {
-    const setClick = ReactDOM.unstable_createEventHandle('click');
-    let suspend = false;
-    let isServerRendering = true;
-    let resolve;
-    const promise = new Promise(resolvePromise => (resolve = resolvePromise));
-
-    function Child({text}) {
-      const ref = React.useRef(null);
-      if ((text === 'A' || text === 'D') && suspend) {
-        throw promise;
-      }
-      Scheduler.log(text);
-
-      if (!isServerRendering) {
-        React.useLayoutEffect(() => {
-          return setClick(ref.current, () => {
-            Scheduler.log('Clicked ' + text);
-          });
-        });
-      }
-      return <span ref={ref}>{text}</span>;
-    }
-
-    function App() {
-      Scheduler.log('App');
-      return (
-        <div>
-          <Activity>
-            <Child text="A" />
-          </Activity>
-          <Activity>
-            <Child text="B" />
-          </Activity>
-          <Activity>
-            <Child text="C" />
-          </Activity>
-          <Activity>
-            <Child text="D" />
-          </Activity>
-        </div>
-      );
-    }
-
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    assertLog(['App', 'A', 'B', 'C', 'D']);
-
-    const container = document.createElement('div');
-    // We need this to be in the document since we'll dispatch events on it.
-    document.body.appendChild(container);
-
-    container.innerHTML = finalHTML;
-
-    const spanA = container.getElementsByTagName('span')[0];
-    const spanC = container.getElementsByTagName('span')[2];
-    const spanD = container.getElementsByTagName('span')[3];
-
-    suspend = true;
-    isServerRendering = false;
-
-    // A and D will be suspended. We'll click on D which should take
-    // priority, after we unsuspend.
-    ReactDOMClient.hydrateRoot(container, <App />);
-
-    // Nothing has been hydrated so far.
-    assertLog([]);
-
-    // This click target cannot be hydrated yet because the first is Suspended.
-    createEventTarget(spanA).virtualclick();
-    createEventTarget(spanC).virtualclick();
-    createEventTarget(spanD).virtualclick();
 
     assertLog(['App', 'C', 'Clicked C']);
 
@@ -1084,7 +837,6 @@ describe('ReactDOMServerSelectiveHydrationActivity', () => {
     await waitForAll(['App', 'C', 'B', 'A']);
   });
 
-  // @gate www
   it('hydrates before an update even if hydration moves away from it', async () => {
     function Child({text}) {
       Scheduler.log(text);
@@ -1360,7 +1112,6 @@ describe('ReactDOMServerSelectiveHydrationActivity', () => {
     expect(initialSpan).toBe(spanRef);
   });
 
-  // @gate www
   it('can force hydration in response to continuous update', async () => {
     function Child({text}) {
       Scheduler.log(`Child ${text}`);
@@ -1429,7 +1180,6 @@ describe('ReactDOMServerSelectiveHydrationActivity', () => {
     expect(initialSpan).toBe(spanRef);
   });
 
-  // @gate www
   it('regression test: can unwind context on selective hydration interruption', async () => {
     const Context = React.createContext('DefaultContext');
 

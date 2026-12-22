@@ -16,15 +16,9 @@ const bundleTypes = {
   NODE_PROFILING: 'NODE_PROFILING',
   BUN_DEV: 'BUN_DEV',
   BUN_PROD: 'BUN_PROD',
-  FB_WWW_DEV: 'FB_WWW_DEV',
-  FB_WWW_PROD: 'FB_WWW_PROD',
-  FB_WWW_PROFILING: 'FB_WWW_PROFILING',
   RN_OSS_DEV: 'RN_OSS_DEV',
   RN_OSS_PROD: 'RN_OSS_PROD',
   RN_OSS_PROFILING: 'RN_OSS_PROFILING',
-  RN_FB_DEV: 'RN_FB_DEV',
-  RN_FB_PROD: 'RN_FB_PROD',
-  RN_FB_PROFILING: 'RN_FB_PROFILING',
   BROWSER_SCRIPT: 'BROWSER_SCRIPT',
   CJS_DTS: 'CJS_DTS',
   ESM_DTS: 'ESM_DTS',
@@ -39,15 +33,9 @@ const {
   NODE_PROFILING,
   BUN_DEV,
   BUN_PROD,
-  FB_WWW_DEV,
-  FB_WWW_PROD,
-  FB_WWW_PROFILING,
   RN_OSS_DEV,
   RN_OSS_PROD,
   RN_OSS_PROFILING,
-  RN_FB_DEV,
-  RN_FB_PROD,
-  RN_FB_PROFILING,
   BROWSER_SCRIPT,
   CJS_DTS,
   ESM_DTS,
@@ -69,23 +57,13 @@ const {ISOMORPHIC, RENDERER, RENDERER_UTILS, RECONCILER} = moduleTypes;
 const bundles = [
   /******* Isomorphic *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      ESM_PROD,
-      FB_WWW_DEV,
-      FB_WWW_PROD,
-      FB_WWW_PROFILING,
-      RN_FB_DEV,
-      RN_FB_PROD,
-      RN_FB_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD, ESM_PROD],
     moduleType: ISOMORPHIC,
     entry: 'react',
     global: 'React',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: true,
-    externals: ['ReactNativeInternalFeatureFlags'],
+    externals: [],
   },
 
   /******* Isomorphic Shared Subset *******/
@@ -103,22 +81,13 @@ const bundles = [
 
   /******* React JSX Runtime *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      NODE_PROFILING,
-      ESM_PROD,
-      // TODO: use on WWW.
-      RN_FB_DEV,
-      RN_FB_PROD,
-      RN_FB_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD, NODE_PROFILING, ESM_PROD],
     moduleType: ISOMORPHIC,
     entry: 'react/jsx-runtime',
     global: 'JSXRuntime',
     minifyWithProdErrorCodes: true,
     wrapWithModuleBoundaries: false,
-    externals: ['react', 'ReactNativeInternalFeatureFlags'],
+    externals: ['react'],
   },
 
   /******* Compiler Runtime *******/
@@ -142,28 +111,18 @@ const bundles = [
     global: 'JSXRuntime',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
-    externals: ['react', 'ReactNativeInternalFeatureFlags'],
+    externals: ['react'],
   },
 
   /******* React JSX DEV Runtime *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      NODE_PROFILING,
-      FB_WWW_DEV,
-      FB_WWW_PROD,
-      FB_WWW_PROFILING,
-      RN_FB_DEV,
-      RN_FB_PROD,
-      RN_FB_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD, NODE_PROFILING],
     moduleType: ISOMORPHIC,
     entry: 'react/jsx-dev-runtime',
     global: 'JSXDEVRuntime',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
-    externals: ['react', 'ReactNativeInternalFeatureFlags'],
+    externals: ['react'],
   },
 
   /******* React JSX DEV Runtime React Server *******/
@@ -176,7 +135,7 @@ const bundles = [
     global: 'JSXDEVRuntime',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
-    externals: ['react', 'ReactNativeInternalFeatureFlags'],
+    externals: ['react'],
   },
 
   /******* React DOM *******/
@@ -210,61 +169,6 @@ const bundles = [
     minifyWithProdErrorCodes: true,
     wrapWithModuleBoundaries: true,
     externals: ['react', 'react-dom'],
-  },
-
-  /******* React DOM (www) *******/
-  {
-    bundleTypes: [FB_WWW_DEV, FB_WWW_PROD, FB_WWW_PROFILING],
-    moduleType: RENDERER,
-    entry: 'react-dom/src/ReactDOMFB.js',
-    global: 'ReactDOM',
-    minifyWithProdErrorCodes: true,
-    wrapWithModuleBoundaries: true,
-    externals: ['react'],
-  },
-
-  /******* React DOM (fbsource) *******/
-  {
-    bundleTypes: [RN_FB_DEV, RN_FB_PROD, RN_FB_PROFILING],
-    moduleType: RENDERER,
-    entry: 'react-dom',
-    global: 'ReactDOM',
-    minifyWithProdErrorCodes: true,
-    wrapWithModuleBoundaries: false,
-    externals: ['react', 'ReactNativeInternalFeatureFlags'],
-  },
-
-  /******* React DOM Client (fbsource) *******/
-  {
-    bundleTypes: [RN_FB_DEV, RN_FB_PROD, RN_FB_PROFILING],
-    moduleType: RENDERER,
-    entry: 'react-dom/client',
-    global: 'ReactDOMClient',
-    minifyWithProdErrorCodes: true,
-    wrapWithModuleBoundaries: false,
-    externals: ['react', 'react-dom', 'ReactNativeInternalFeatureFlags'],
-  },
-
-  /******* React DOM Profiling (fbsource) *******/
-  {
-    bundleTypes: [RN_FB_DEV, RN_FB_PROD, RN_FB_PROFILING],
-    moduleType: RENDERER,
-    entry: 'react-dom/profiling',
-    global: 'ReactDOMProfiling',
-    minifyWithProdErrorCodes: true,
-    wrapWithModuleBoundaries: true,
-    externals: ['react', 'react-dom', 'ReactNativeInternalFeatureFlags'],
-  },
-
-  /******* React DOM Test Utils (fbsource) *******/
-  {
-    moduleType: RENDERER_UTILS,
-    bundleTypes: [RN_FB_DEV, RN_FB_PROD, RN_FB_PROFILING],
-    entry: 'react-dom/test-utils',
-    global: 'ReactDOMTestUtils',
-    minifyWithProdErrorCodes: false,
-    wrapWithModuleBoundaries: false,
-    externals: ['react', 'react-dom', 'ReactNativeInternalFeatureFlags'],
   },
 
   /******* React DOM React Server *******/
@@ -302,20 +206,9 @@ const bundles = [
     externals: ['react', 'react-dom'],
   },
 
-  /******* React DOM - www - Testing *******/
-  {
-    moduleType: RENDERER,
-    bundleTypes: [FB_WWW_DEV, FB_WWW_PROD],
-    entry: 'react-dom/src/ReactDOMTestingFB.js',
-    global: 'ReactDOMTesting',
-    minifyWithProdErrorCodes: true,
-    wrapWithModuleBoundaries: false,
-    externals: ['react'],
-  },
-
   /******* React DOM Server *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD, FB_WWW_DEV, FB_WWW_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: RENDERER,
     entry: 'react-dom/src/server/ReactDOMLegacyServerBrowser.js',
     name: 'react-dom-server-legacy.browser',
@@ -373,15 +266,6 @@ const bundles = [
       'stream',
       'util',
     ],
-  },
-  {
-    bundleTypes: __EXPERIMENTAL__ ? [FB_WWW_DEV, FB_WWW_PROD] : [],
-    moduleType: RENDERER,
-    entry: 'react-server-dom-fb/src/ReactDOMServerFB.js',
-    global: 'ReactDOMServerStreaming',
-    minifyWithProdErrorCodes: false,
-    wrapWithModuleBoundaries: false,
-    externals: ['react', 'react-dom'],
   },
 
   /******* React DOM Fizz Server Edge *******/
@@ -758,29 +642,6 @@ const bundles = [
     externals: ['acorn'],
   },
 
-  /******* React Flight Server FB Server *******/
-  {
-    bundleTypes: [FB_WWW_DEV, FB_WWW_PROD],
-    moduleType: RENDERER,
-    entry: 'react-flight-server-fb/src/server/react-flight-dom-server.node',
-    global: 'ReactFlightServer',
-    condition: 'react-server',
-    minifyWithProdErrorCodes: false,
-    wrapWithModuleBoundaries: false,
-    externals: ['react', 'react-dom', 'stream'],
-  },
-
-  /******* React Flight Client FB *******/
-  {
-    bundleTypes: [FB_WWW_DEV, FB_WWW_PROD],
-    moduleType: RENDERER,
-    entry: 'react-flight-server-fb/client.browser',
-    global: 'ReactFlightClient',
-    minifyWithProdErrorCodes: false,
-    wrapWithModuleBoundaries: false,
-    externals: ['react', 'react-dom'],
-  },
-
   /******* React Server DOM Unbundled Server *******/
   {
     bundleTypes: [NODE_DEV, NODE_PROD],
@@ -851,7 +712,7 @@ const bundles = [
 
   /******* React ART *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD, FB_WWW_DEV, FB_WWW_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: RENDERER,
     entry: 'react-art',
     global: 'ReactART',
@@ -873,30 +734,11 @@ const bundles = [
 
   /******* React Native Fabric *******/
   {
-    bundleTypes: __EXPERIMENTAL__
-      ? []
-      : [RN_FB_DEV, RN_FB_PROD, RN_FB_PROFILING],
-    moduleType: RENDERER,
-    entry: 'react-native-renderer/fabric',
-    global: 'ReactFabric',
-    externals: ['react-native', 'ReactNativeInternalFeatureFlags'],
-    minifyWithProdErrorCodes: false,
-    wrapWithModuleBoundaries: true,
-    babel: opts =>
-      Object.assign({}, opts, {
-        plugins: opts.plugins.concat([
-          [require.resolve('@babel/plugin-transform-classes'), {loose: true}],
-        ]),
-      }),
-  },
-  {
     bundleTypes: [RN_OSS_DEV, RN_OSS_PROD, RN_OSS_PROFILING],
     moduleType: RENDERER,
     entry: 'react-native-renderer/fabric',
     global: 'ReactFabric',
-    // ReactNativeInternalFeatureFlags temporary until we land enableRemoveConsolePatches.
-    // Needs to be done before the next RN OSS release.
-    externals: ['react-native', 'ReactNativeInternalFeatureFlags'],
+    externals: ['react-native'],
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: true,
     babel: opts =>
@@ -909,23 +751,11 @@ const bundles = [
 
   /******* React Test Renderer *******/
   {
-    bundleTypes: [
-      FB_WWW_DEV,
-      NODE_DEV,
-      NODE_PROD,
-      RN_FB_DEV,
-      RN_FB_PROD,
-      RN_FB_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: RENDERER,
     entry: 'react-test-renderer',
     global: 'ReactTestRenderer',
-    externals: [
-      'react',
-      'scheduler',
-      'scheduler/unstable_mock',
-      'ReactNativeInternalFeatureFlags',
-    ],
+    externals: ['react', 'scheduler', 'scheduler/unstable_mock'],
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
     babel: opts =>
@@ -1004,7 +834,7 @@ const bundles = [
 
   /******* React Reconciler *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD, NODE_PROFILING, FB_WWW_DEV, FB_WWW_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD, NODE_PROFILING],
     moduleType: RECONCILER,
     entry: 'react-reconciler',
     global: 'ReactReconciler',
@@ -1061,7 +891,7 @@ const bundles = [
   /******* Reconciler Constants *******/
   {
     moduleType: RENDERER_UTILS,
-    bundleTypes: [NODE_DEV, NODE_PROD, FB_WWW_DEV, FB_WWW_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     entry: 'react-reconciler/constants',
     global: 'ReactReconcilerConstants',
     minifyWithProdErrorCodes: true,
@@ -1071,21 +901,13 @@ const bundles = [
 
   /******* React Is *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      FB_WWW_DEV,
-      FB_WWW_PROD,
-      RN_FB_DEV,
-      RN_FB_PROD,
-      RN_FB_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: ISOMORPHIC,
     entry: 'react-is',
     global: 'ReactIs',
     minifyWithProdErrorCodes: true,
     wrapWithModuleBoundaries: false,
-    externals: ['ReactNativeInternalFeatureFlags'],
+    externals: [],
   },
 
   /******* React Debug Tools *******/
@@ -1101,7 +923,7 @@ const bundles = [
 
   /******* React Cache (experimental, old) *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD, FB_WWW_DEV, FB_WWW_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: ISOMORPHIC,
     entry: 'react-cache',
     global: 'ReactCacheOld',
@@ -1178,40 +1000,24 @@ const bundles = [
 
   /******* React Scheduler (experimental) *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      FB_WWW_DEV,
-      FB_WWW_PROD,
-      FB_WWW_PROFILING,
-      RN_FB_DEV,
-      RN_FB_PROD,
-      RN_FB_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: ISOMORPHIC,
     entry: 'scheduler',
     global: 'Scheduler',
     minifyWithProdErrorCodes: true,
     wrapWithModuleBoundaries: true,
-    externals: ['ReactNativeInternalFeatureFlags'],
+    externals: [],
   },
 
   /******* React Scheduler Mock (experimental) *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      FB_WWW_DEV,
-      FB_WWW_PROD,
-      RN_FB_DEV,
-      RN_FB_PROD,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: ISOMORPHIC,
     entry: 'scheduler/unstable_mock',
     global: 'SchedulerMock',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
-    externals: ['ReactNativeInternalFeatureFlags'],
+    externals: [],
   },
 
   /******* React Scheduler Native *******/
@@ -1222,18 +1028,12 @@ const bundles = [
     global: 'SchedulerNative',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
-    externals: ['ReactNativeInternalFeatureFlags'],
+    externals: [],
   },
 
   /******* React Scheduler Post Task (experimental) *******/
   {
-    bundleTypes: [
-      NODE_DEV,
-      NODE_PROD,
-      FB_WWW_DEV,
-      FB_WWW_PROD,
-      FB_WWW_PROFILING,
-    ],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: ISOMORPHIC,
     entry: 'scheduler/unstable_post_task',
     global: 'SchedulerPostTask',
@@ -1260,15 +1060,12 @@ const bundles = [
     // currently required in order for the package to be copied over correctly.
     // So, it would be worth improving that flow.
     name: 'eslint-plugin-react-hooks',
-    bundleTypes: [NODE_DEV, NODE_PROD, FB_WWW_DEV, CJS_DTS],
+    bundleTypes: [NODE_DEV, NODE_PROD, CJS_DTS],
     moduleType: ISOMORPHIC,
     entry: 'eslint-plugin-react-hooks/src/index.ts',
     global: 'ESLintPluginReactHooks',
     minifyWithProdErrorCodes: false,
     wrapWithModuleBoundaries: false,
-    // This is a Node.js build tool (ESLint plugin), not a www runtime bundle.
-    // Use process.env.NODE_ENV guard instead of __DEV__ for the dev wrapper.
-    wrapWithNodeDevGuard: true,
     preferBuiltins: true,
     externals: [
       '@babel/core',
@@ -1295,7 +1092,7 @@ const bundles = [
     externals: [],
   },
   {
-    bundleTypes: [NODE_DEV, NODE_PROD, FB_WWW_DEV],
+    bundleTypes: [NODE_DEV, NODE_PROD],
     moduleType: ISOMORPHIC,
     entry: 'react-refresh/runtime',
     global: 'ReactFreshRuntime',
@@ -1347,16 +1144,10 @@ function getFilename(bundle, bundleType) {
       return `${name}.production.js`;
     case NODE_PROFILING:
       return `${name}.profiling.js`;
-    case FB_WWW_DEV:
     case RN_OSS_DEV:
-    case RN_FB_DEV:
       return `${globalName}-dev.js`;
-    case FB_WWW_PROD:
     case RN_OSS_PROD:
-    case RN_FB_PROD:
       return `${globalName}-prod.js`;
-    case FB_WWW_PROFILING:
-    case RN_FB_PROFILING:
     case RN_OSS_PROFILING:
       return `${globalName}-profiling.js`;
     case BROWSER_SCRIPT:

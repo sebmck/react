@@ -127,7 +127,7 @@ function updateOptions(
   }
 }
 
-let optionObserver: null | MutationObserver = null;
+let optionObserver: any = null;
 
 /**
  * Options can come from components that render without the select, for example
@@ -136,7 +136,9 @@ let optionObserver: null | MutationObserver = null;
  */
 function observeOptions(node: HTMLSelectElement) {
   if (optionObserver === null) {
-    optionObserver = new MutationObserver(records => {
+    // If only the window is a global, as in some setups with JSDOM, this isn't one.
+    const view: any = node.ownerDocument.defaultView || window;
+    optionObserver = new view.MutationObserver(records => {
       const selects: Set<any> = new Set();
       records.forEach(({target}: any) => {
         selects.add(

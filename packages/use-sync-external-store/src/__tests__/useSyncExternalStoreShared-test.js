@@ -24,10 +24,14 @@ let assertConsoleErrorDev;
 
 // This tests shared behavior between the built-in and shim implementations of
 // of useSyncExternalStore.
-describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
+describe.each([
+  // This has to come first, because the tests of the shim mock React.
+  ['built-in', false],
+  ['shim', true],
+])('Shared useSyncExternalStore behavior (%s)', (name, isShim) => {
   beforeEach(() => {
     jest.resetModules();
-    if (gate(flags => flags.enableUseSyncExternalStoreShim)) {
+    if (isShim) {
       // Test the shim against React 17.
       jest.mock('react', () => {
         return jest.requireActual(
@@ -90,7 +94,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
   function createRoot(container) {
     // This wrapper function exists so we can test both legacy roots and
     // concurrent roots.
-    if (gate(flags => !flags.enableUseSyncExternalStoreShim)) {
+    if (!isShim) {
       // The native implementation only exists in 18+, so we test using
       // concurrent mode. To test the legacy root behavior in the native
       // implementation (which is supported in the sense that it needs to have
@@ -277,50 +281,51 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
 
   // In React 18, you can't observe in between a sync render and its
   // passive effects, so this is only relevant to legacy roots
-  // @gate enableUseSyncExternalStoreShim
-  it(
-    "compares to current state before bailing out, even when there's a " +
-      'mutation in between the sync and passive effects',
-    async () => {
-      const store = createExternalStore(0);
-      function App() {
-        const value = useSyncExternalStore(store.subscribe, store.getState);
-        useEffect(() => {
-          Scheduler.log('Passive effect: ' + value);
-        }, [value]);
-        return React.createElement(Text, {
-          text: value,
-        });
-      }
-      const container = document.createElement('div');
-      const root = createRoot(container);
-      await act(() => root.render(React.createElement(App, null)));
-      assertLog([0, 'Passive effect: 0']);
+  if (isShim) {
+    it(
+      "compares to current state before bailing out, even when there's a " +
+        'mutation in between the sync and passive effects',
+      async () => {
+        const store = createExternalStore(0);
+        function App() {
+          const value = useSyncExternalStore(store.subscribe, store.getState);
+          useEffect(() => {
+            Scheduler.log('Passive effect: ' + value);
+          }, [value]);
+          return React.createElement(Text, {
+            text: value,
+          });
+        }
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(() => root.render(React.createElement(App, null)));
+        assertLog([0, 'Passive effect: 0']);
 
-      // Schedule an update. We'll intentionally not use `act` so that we can
-      // insert a mutation before React subscribes to the store in a
-      // passive effect.
-      store.set(1);
-      assertLog([
-        1,
-        // Passive effect hasn't fired yet
-      ]);
-      expect(container.textContent).toEqual('1');
+        // Schedule an update. We'll intentionally not use `act` so that we can
+        // insert a mutation before React subscribes to the store in a
+        // passive effect.
+        store.set(1);
+        assertLog([
+          1,
+          // Passive effect hasn't fired yet
+        ]);
+        expect(container.textContent).toEqual('1');
 
-      // Flip the store state back to the previous value.
-      store.set(0);
-      assertLog([
-        'Passive effect: 1',
-        // Re-render. If the current state were tracked by updating a ref in a
-        // passive effect, then this would break because the previous render's
-        // passive effect hasn't fired yet, so we'd incorrectly think that
-        // the state hasn't changed.
-        0,
-      ]);
-      // Should flip back to 0
-      expect(container.textContent).toEqual('0');
-    },
-  );
+        // Flip the store state back to the previous value.
+        store.set(0);
+        assertLog([
+          'Passive effect: 1',
+          // Re-render. If the current state were tracked by updating a ref in a
+          // passive effect, then this would break because the previous render's
+          // passive effect hasn't fired yet, so we'd incorrectly think that
+          // the state hasn't changed.
+          0,
+        ]);
+        // Should flip back to 0
+        expect(container.textContent).toEqual('0');
+      },
+    );
+  }
   it('mutating the store in between render and commit when getSnapshot has changed', async () => {
     const store = createExternalStore({
       a: 1,
@@ -580,7 +585,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
     expect(container.textContent).toEqual('0');
 
     // Update that throws in a getSnapshot. We can catch it with an error boundary.
-    if (__DEV__ && gate(flags => flags.enableUseSyncExternalStoreShim)) {
+    if (__DEV__ && isShim) {
       // In 17, the error is re-thrown in DEV.
       await expect(async () => {
         await act(() => {
@@ -601,7 +606,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
       });
     }
     assertLog(
-      gate(flags => flags.enableUseSyncExternalStoreShim)
+      isShim
         ? ['Error in getSnapshot']
         : [
             'Error in getSnapshot',
@@ -635,7 +640,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
     );
 
     assertConsoleErrorDev(
-      gate(flags => flags.enableUseSyncExternalStoreShim)
+      isShim
         ? [
             'The result of getSnapshot should be cached to avoid an infinite loop',
             'Error: Maximum update depth exceeded. ' +
@@ -823,7 +828,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
       const container = document.createElement('div');
       container.innerHTML = '<div>server</div>';
       const serverRenderedDiv = container.getElementsByTagName('div')[0];
-      if (gate(flags => !flags.enableUseSyncExternalStoreShim)) {
+      if (!isShim) {
         await act(() => {
           ReactDOMClient.hydrateRoot(container, React.createElement(App, null));
         });
@@ -1020,7 +1025,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
       );
       assertLog(['A']);
       expect(container.textContent).toEqual('A');
-      if (__DEV__ && gate(flags => flags.enableUseSyncExternalStoreShim)) {
+      if (__DEV__ && isShim) {
         // In 17, the error is re-thrown in DEV.
         await expect(async () => {
           await act(() => {
@@ -1070,7 +1075,7 @@ describe('Shared useSyncExternalStore behavior (shim and built-in)', () => {
       );
       assertLog(['A']);
       expect(container.textContent).toEqual('A');
-      if (__DEV__ && gate(flags => flags.enableUseSyncExternalStoreShim)) {
+      if (__DEV__ && isShim) {
         // In 17, the error is re-thrown in DEV.
         await expect(async () => {
           await act(() => {

@@ -11,7 +11,7 @@ import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Thenable} from 'shared/ReactTypes';
-import type {ConcurrentUpdate} from './ReactFiberConcurrentUpdates';
+import type {StateUpdate} from './ReactFiberStateQueue';
 
 // TODO: Ideally these types would be opaque but that doesn't work well with
 // our reconciler fork infra, since these leak into non-reconciler packages.
@@ -92,9 +92,6 @@ const TransitionDeferredLanes =
 
 export const RetryLanes: Lanes = /*                     */ 0b0000011110000000000000000000000;
 const RetryLane1: Lane = /*                             */ 0b0000000010000000000000000000000;
-const RetryLane2: Lane = /*                             */ 0b0000000100000000000000000000000;
-const RetryLane3: Lane = /*                             */ 0b0000001000000000000000000000000;
-const RetryLane4: Lane = /*                             */ 0b0000010000000000000000000000000;
 
 export const SomeRetryLane: Lane = RetryLane1;
 
@@ -181,65 +178,16 @@ function getHighestPriorityLanes(lanes: Lanes | Lane): Lanes {
   if (pendingSyncLanes !== 0) {
     return pendingSyncLanes;
   }
-  switch (getHighestPriorityLane(lanes)) {
-    case SyncHydrationLane:
-      return SyncHydrationLane;
-    case SyncLane:
-      return SyncLane;
-    case InputContinuousHydrationLane:
-      return InputContinuousHydrationLane;
-    case InputContinuousLane:
-      return InputContinuousLane;
-    case DefaultHydrationLane:
-      return DefaultHydrationLane;
-    case DefaultLane:
-      return DefaultLane;
-    case GestureLane:
-      return GestureLane;
-    case TransitionHydrationLane:
-      return TransitionHydrationLane;
-    case TransitionLane1:
-    case TransitionLane2:
-    case TransitionLane3:
-    case TransitionLane4:
-    case TransitionLane5:
-    case TransitionLane6:
-    case TransitionLane7:
-    case TransitionLane8:
-    case TransitionLane9:
-    case TransitionLane10:
-      return getHighestPriorityLane(lanes);
-    case TransitionLane11:
-    case TransitionLane12:
-    case TransitionLane13:
-    case TransitionLane14:
-      return lanes & TransitionDeferredLanes;
-    case RetryLane1:
-    case RetryLane2:
-    case RetryLane3:
-    case RetryLane4:
-      return lanes & RetryLanes;
-    case SelectiveHydrationLane:
-      return SelectiveHydrationLane;
-    case IdleHydrationLane:
-      return IdleHydrationLane;
-    case IdleLane:
-      return IdleLane;
-    case OffscreenLane:
-      return OffscreenLane;
-    case DeferredLane:
-      // This shouldn't be reachable because deferred work is always entangled
-      // with something else.
-      return NoLanes;
-    default:
-      if (__DEV__) {
-        console.error(
-          'Should have found matching lanes. This is a bug in React.',
-        );
-      }
-      // This shouldn't be reachable, but as a fallback, return the entire bitmask.
-      return lanes;
+  const lane = getHighestPriorityLane(lanes);
+  if (lane & TransitionDeferredLanes) {
+    return lanes & TransitionDeferredLanes;
   }
+  if (lane & RetryLanes) {
+    return lanes & RetryLanes;
+  }
+  // Deferred work is always entangled with other work, so there's always another
+  // lane before this one.
+  return lane === DeferredLane ? NoLanes : lane;
 }
 
 export function getNextLanes(
@@ -274,62 +222,34 @@ export function getNextLanes(
 
   // Do not work on any idle work until all the non-idle work has finished,
   // even if the work is suspended.
+  // TODO: Idle isn't really used anywhere, and the thinking around
+  // speculative rendering has evolved since this was implemented. Consider
+  // removing until we've thought about this again.
   const nonIdlePendingLanes = pendingLanes & NonIdleLanes;
-  if (nonIdlePendingLanes !== NoLanes) {
-    // First check for fresh updates.
-    const nonIdleUnblockedLanes = nonIdlePendingLanes & ~suspendedLanes;
-    if (nonIdleUnblockedLanes !== NoLanes) {
-      nextLanes = getHighestPriorityLanes(nonIdleUnblockedLanes);
-    } else {
-      // No fresh updates. Check if suspended work has been pinged.
-      const nonIdlePingedLanes = nonIdlePendingLanes & pingedLanes;
-      if (nonIdlePingedLanes !== NoLanes) {
-        nextLanes = getHighestPriorityLanes(nonIdlePingedLanes);
-      } else {
-        // Nothing has been pinged. Check for lanes that need to be prewarmed.
-        if (!rootHasPendingCommit) {
-          const lanesToPrewarm = nonIdlePendingLanes & ~warmLanes;
-          if (lanesToPrewarm !== NoLanes) {
-            // Finish the current prewarm before starting another one. Otherwise,
-            // an update and the deferred render that it spawns keep interrupting
-            // each other, and neither gets warm.
-            if (includesSomeLane(lanesToPrewarm, wipLanes)) {
-              nextLanes = wipLanes;
-              if (includesSomeLane(wipLanes, SyncUpdateLanes)) {
-                // These are always batched. Otherwise, one of them could show
-                // before the others.
-                nextLanes |= lanesToPrewarm & SyncUpdateLanes;
-              }
-            } else {
-              nextLanes = getHighestPriorityLanes(lanesToPrewarm);
-            }
-          }
-        }
-      }
-    }
-  } else {
-    // The only remaining work is Idle.
-    // TODO: Idle isn't really used anywhere, and the thinking around
-    // speculative rendering has evolved since this was implemented. Consider
-    // removing until we've thought about this again.
+  const candidateLanes =
+    nonIdlePendingLanes !== NoLanes ? nonIdlePendingLanes : pendingLanes;
 
-    // First check for fresh updates.
-    const unblockedLanes = pendingLanes & ~suspendedLanes;
-    if (unblockedLanes !== NoLanes) {
-      nextLanes = getHighestPriorityLanes(unblockedLanes);
-    } else {
-      // No fresh updates. Check if suspended work has been pinged.
-      if (pingedLanes !== NoLanes) {
-        nextLanes = getHighestPriorityLanes(pingedLanes);
-      } else {
-        // Nothing has been pinged. Check for lanes that need to be prewarmed.
-        if (!rootHasPendingCommit) {
-          const lanesToPrewarm = pendingLanes & ~warmLanes;
-          if (lanesToPrewarm !== NoLanes) {
-            nextLanes = getHighestPriorityLanes(lanesToPrewarm);
-          }
-        }
+  // First check for fresh updates. If there are none, check if suspended work has
+  // been pinged.
+  const unblockedLanes =
+    candidateLanes & ~suspendedLanes || candidateLanes & pingedLanes;
+  if (unblockedLanes !== NoLanes) {
+    nextLanes = getHighestPriorityLanes(unblockedLanes);
+  } else if (!rootHasPendingCommit) {
+    // Nothing has been pinged. Check for lanes that need to be prewarmed.
+    const lanesToPrewarm = candidateLanes & ~warmLanes;
+    // Finish the current prewarm before starting another one. Otherwise,
+    // an update and the deferred render that it spawns keep interrupting
+    // each other, and neither gets warm.
+    if (includesSomeLane(lanesToPrewarm, wipLanes)) {
+      nextLanes = wipLanes;
+      if (includesSomeLane(wipLanes, SyncUpdateLanes)) {
+        // These are always batched. Otherwise, one of them could show
+        // before the others.
+        nextLanes |= lanesToPrewarm & SyncUpdateLanes;
       }
+    } else {
+      nextLanes = getHighestPriorityLanes(lanesToPrewarm);
     }
   }
 
@@ -535,67 +455,44 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
 }
 
 function computeExpirationTime(lane: Lane, currentTime: number) {
-  switch (lane) {
-    case SyncHydrationLane:
-    case SyncLane:
-    case InputContinuousHydrationLane:
-    case InputContinuousLane:
-    case GestureLane:
-      // User interactions should expire slightly more quickly.
-      //
-      // NOTE: This is set to the corresponding constant as in Scheduler.js.
-      // When we made it larger, a product metric in www regressed, suggesting
-      // there's a user interaction that's being starved by a series of
-      // synchronous updates. If that theory is correct, the proper solution is
-      // to fix the starvation. However, this scenario supports the idea that
-      // expiration times are an important safeguard when starvation
-      // does happen.
-      return currentTime + syncLaneExpirationMs;
-    case DefaultHydrationLane:
-    case DefaultLane:
-    case TransitionHydrationLane:
-    case TransitionLane1:
-    case TransitionLane2:
-    case TransitionLane3:
-    case TransitionLane4:
-    case TransitionLane5:
-    case TransitionLane6:
-    case TransitionLane7:
-    case TransitionLane8:
-    case TransitionLane9:
-    case TransitionLane10:
-    case TransitionLane11:
-    case TransitionLane12:
-    case TransitionLane13:
-    case TransitionLane14:
-      return currentTime + transitionLaneExpirationMs;
-    case RetryLane1:
-    case RetryLane2:
-    case RetryLane3:
-    case RetryLane4:
-      // TODO: Retries should be allowed to expire if they are CPU bound for
-      // too long, but when I made this change it caused a spike in browser
-      // crashes. There must be some other underlying bug; not super urgent but
-      // ideally should figure out why and fix it. Unfortunately we don't have
-      // a repro for the crashes, only detected via production metrics.
-      return enableRetryLaneExpiration
-        ? currentTime + retryLaneExpirationMs
-        : NoTimestamp;
-    case SelectiveHydrationLane:
-    case IdleHydrationLane:
-    case IdleLane:
-    case OffscreenLane:
-    case DeferredLane:
-      // Anything idle priority or lower should never expire.
-      return NoTimestamp;
-    default:
-      if (__DEV__) {
-        console.error(
-          'Should have found matching lanes. This is a bug in React.',
-        );
-      }
-      return NoTimestamp;
+  if (
+    lane &
+    (SyncHydrationLane |
+      SyncLane |
+      InputContinuousHydrationLane |
+      InputContinuousLane |
+      GestureLane)
+  ) {
+    // User interactions should expire slightly more quickly.
+    //
+    // NOTE: This is set to the corresponding constant as in Scheduler.js.
+    // When we made it larger, a product metric in www regressed, suggesting
+    // there's a user interaction that's being starved by a series of
+    // synchronous updates. If that theory is correct, the proper solution is
+    // to fix the starvation. However, this scenario supports the idea that
+    // expiration times are an important safeguard when starvation
+    // does happen.
+    return currentTime + syncLaneExpirationMs;
   }
+  if (
+    lane &
+    (DefaultHydrationLane |
+      DefaultLane |
+      TransitionHydrationLane |
+      TransitionLanes)
+  ) {
+    return currentTime + transitionLaneExpirationMs;
+  }
+  // TODO: Retries should be allowed to expire if they are CPU bound for
+  // too long, but when I made this change it caused a spike in browser
+  // crashes. There must be some other underlying bug; not super urgent but
+  // ideally should figure out why and fix it. Unfortunately we don't have
+  // a repro for the crashes, only detected via production metrics.
+  if (enableRetryLaneExpiration && lane & RetryLanes) {
+    return currentTime + retryLaneExpirationMs;
+  }
+  // Anything idle priority or lower should never expire.
+  return NoTimestamp;
 }
 
 export function markStarvedLanesAsExpired(
@@ -1618,7 +1515,7 @@ export function upgradePendingLanesToSync(
 
 export function markHiddenUpdate(
   root: FiberRoot,
-  update: ConcurrentUpdate,
+  update: StateUpdate<any, any>,
   lane: Lane,
 ) {
   const index = laneToIndex(lane);
@@ -1674,46 +1571,15 @@ export function getBumpedLaneForHydration(
 }
 
 export function getBumpedLaneForHydrationByLane(lane: Lane): Lane {
-  switch (lane) {
-    case SyncLane:
-      lane = SyncHydrationLane;
-      break;
-    case InputContinuousLane:
-      lane = InputContinuousHydrationLane;
-      break;
-    case DefaultLane:
-      lane = DefaultHydrationLane;
-      break;
-    case TransitionLane1:
-    case TransitionLane2:
-    case TransitionLane3:
-    case TransitionLane4:
-    case TransitionLane5:
-    case TransitionLane6:
-    case TransitionLane7:
-    case TransitionLane8:
-    case TransitionLane9:
-    case TransitionLane10:
-    case TransitionLane11:
-    case TransitionLane12:
-    case TransitionLane13:
-    case TransitionLane14:
-    case RetryLane1:
-    case RetryLane2:
-    case RetryLane3:
-    case RetryLane4:
-      lane = TransitionHydrationLane;
-      break;
-    case IdleLane:
-      lane = IdleHydrationLane;
-      break;
-    default:
-      // Everything else is already either a hydration lane, or shouldn't
-      // be retried at a hydration lane.
-      lane = NoLane;
-      break;
+  if (lane & (SyncUpdateLanes | IdleLane)) {
+    // The hydration lane is the one before it.
+    return lane >> 1;
   }
-  return lane;
+  // Everything else is already either a hydration lane, or shouldn't
+  // be retried at a hydration lane.
+  return lane & (TransitionLanes | RetryLanes)
+    ? TransitionHydrationLane
+    : NoLane;
 }
 
 export function addFiberToLanesMap(

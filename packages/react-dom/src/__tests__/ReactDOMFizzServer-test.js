@@ -102,22 +102,7 @@ describe('ReactDOMFizzServer', () => {
       SuspenseList = React.SuspenseList;
     }
     PropTypes = require('prop-types');
-    if (__VARIANT__) {
-      const originalConsoleError = console.error;
-      console.error = (error, ...args) => {
-        if (
-          typeof error !== 'string' ||
-          error.indexOf('ReactDOM.useFormState has been renamed') === -1
-        ) {
-          originalConsoleError(error, ...args);
-        }
-      };
-
-      // Remove after API is deleted.
-      useActionState = ReactDOM.useFormState;
-    } else {
-      useActionState = React.useActionState;
-    }
+    useActionState = React.useActionState;
 
     ({
       assertConsoleErrorDev,
@@ -7534,6 +7519,30 @@ describe('ReactDOMFizzServer', () => {
       ReactDOMClient.hydrateRoot(container, <App />);
     });
     expect(childRef.current).toBe(child);
+  });
+
+  it('useFormState hydrates like useActionState', async () => {
+    function App() {
+      const [state] = ReactDOM.useFormState(s => s, 0);
+      return <div>{'State: ' + state}</div>;
+    }
+
+    await act(() => {
+      const {pipe} = renderToPipeableStream(<App />);
+      pipe(writable);
+    });
+    const div = container.firstChild;
+    expect(getVisibleChildren(container)).toEqual(<div>State: 0</div>);
+
+    ReactDOMClient.hydrateRoot(container, <App />);
+    await waitForAll([]);
+    assertConsoleErrorDev([
+      'ReactDOM.useFormState has been renamed to React.useActionState. ' +
+        'Please update App to use React.useActionState.\n' +
+        '    in App (at **)',
+    ]);
+    expect(container.firstChild).toBe(div);
+    expect(getVisibleChildren(container)).toEqual(<div>State: 0</div>);
   });
 
   it("useActionState hydrates without a mismatch if there's a render phase update", async () => {
