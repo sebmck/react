@@ -1,8 +1,9 @@
 'use strict';
 
-// Measures updates that need a fiber for each component, and mounting and removing
-// rows. These are the cases where a build is most likely to be slower than React
-// without its changes. See the README for how to run it.
+// Measures one kind of work at a time, on pages with many components: what rows.js
+// doesn't have, because every row changes there. That's own state, contexts, stores,
+// inputs, Suspense, Activity, many roots, mounting and removing. See the README for
+// how to run it.
 
 const {
   findBuilds,
@@ -62,7 +63,7 @@ async function main() {
     return;
   }
   console.log(
-    'ms'.padEnd(44) + builds.map(({name}) => name.padStart(12)).join('')
+    'ms'.padEnd(50) + builds.map(({name}) => name.padStart(12)).join('')
   );
   for (const name of names) {
     const runs = builds.map(() => []);
@@ -73,8 +74,11 @@ async function main() {
       }
       for (const i of order) {
         const durations = await withNewPage(scripts[i], async page => {
-          await mount(page, name);
-          return page.evaluate(count => window.measureUpdates(count), MEASURED);
+          const enoughRuns = await mount(page, name);
+          return page.evaluate(
+            count => window.measureUpdates(count),
+            enoughRuns ?? MEASURED
+          );
         });
         runs[i].push(getLowerQuartile(durations));
       }
@@ -82,8 +86,8 @@ async function main() {
     saveRuns(name, builds, runs);
     const medians = runs.map(getMedian);
     console.log(
-      name.padEnd(44) +
-        medians.map(ms => ms.toFixed(3).padStart(12)).join('') +
+      name.padEnd(50) +
+        medians.map(ms => ms.toFixed(ms < 0.1 ? 4 : 3).padStart(12)).join('') +
         medians
           .slice(1)
           .map(ms => `${(medians[0] / ms).toFixed(2)}x`.padStart(8))

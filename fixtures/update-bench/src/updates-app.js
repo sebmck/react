@@ -2,6 +2,8 @@ import {createContext, memo, useContext, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
+const range = (length, create) => Array.from({length}, (_, i) => create(i));
+
 const ValueContext = createContext(0);
 
 const setters = [];
@@ -13,6 +15,10 @@ const Counter = memo(function Counter({index}) {
 
 const Reader = memo(function Reader() {
   return <b title={useContext(ValueContext)}>text</b>;
+});
+
+const Readers = memo(function Readers() {
+  return range(10000, i => <Reader key={i} />);
 });
 
 function Row({index, value}) {
@@ -42,16 +48,76 @@ function Nested({depth, value}) {
   );
 }
 
-const range = (length, create) => Array.from({length}, (_, i) => create(i));
+function TextRow({value}) {
+  return (
+    <div>
+      <b>x</b>
+      <i>{value}</i>
+    </div>
+  );
+}
 
-// What each case shows for a value. If `update` is there, that changes the value
-// instead of a render from the top.
+const TextCounter = memo(function TextCounter({index}) {
+  const [value, setValue] = useState(0);
+  setters[index] = setValue;
+  return <TextRow value={value} />;
+});
+
+function RowsWithLists({ids, itemCount}) {
+  return (
+    <ul>
+      {ids.map(id => (
+        <li key={id}>
+          <ol>
+            {range(itemCount, i => (
+              <b key={i}>{i}</b>
+            ))}
+          </ol>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// What each case shows for a value. Options:
+//
+// - update: changes the value, instead of a render from the top
+// - before: runs before each update, and isn't measured
+// - isShown: whether the page shows the value. Without this, it has to be the title
+//   of the first <b>.
+// - repeat: how often to update for one result, if it's too fast for the clock of
+//   the browser. That has steps of 0.1 ms.
+// - runs: how many results are enough, if one takes long
+// - isVisible: lay out the page after `before`, like for someone who looks at it
 const CASES = {
+  '1 of 10,000 rows updates its own state': {
+    create: () => range(10000, i => <TextCounter key={i} index={i} />),
+    update: value => setters[5000](value),
+    isShown: value =>
+      container.querySelectorAll('i')[5000].textContent === String(value),
+    repeat: 1000,
+    runs: 5,
+  },
+  '10,000 rows get new props': {
+    create: value => range(10000, i => <TextRow key={i} value={value} />),
+    isShown: value =>
+      container.querySelectorAll('i')[9999].textContent === String(value),
+  },
+  'reverse 10,000 rows with their own lists': {
+    before: () =>
+      show(<RowsWithLists ids={range(10000, i => i)} itemCount={2} />),
+    // Each of them also gets one more item.
+    create: () => (
+      <RowsWithLists ids={range(10000, i => 9999 - i)} itemCount={3} />
+    ),
+    isShown: () => container.querySelectorAll('b').length === 30000,
+    runs: 7,
+    isVisible: true,
+  },
   '10,000 components update their own state': {
     create: () => range(10000, i => <Counter key={i} index={i} />),
     update: value => setters.forEach(setValue => setValue(value)),
   },
-  // Too fast for the browser's clock, so these are repeated.
   '100 of 4,000 components update their own state': {
     create: () => range(4000, i => <Counter key={i} index={i} />),
     update: value => {
@@ -109,10 +175,6 @@ const CASES = {
   },
 };
 
-const Readers = memo(function Readers() {
-  return range(10000, i => <Reader key={i} />);
-});
-
 const RowsWithReader = memo(function RowsWithReader() {
   return [
     <Reader key="reader" />,
@@ -132,18 +194,33 @@ let container;
 let root;
 let step = 0;
 let updateOnce;
+let show;
+let setValue;
 
+// Returns how many results are enough for this case.
 window.mountCase = async (name, warmUp) => {
-  const {create, update, isMount, isUnmount, repeat = 1} = CASES[name];
-  let setValue;
+  const {
+    create,
+    update = value => setValue(value),
+    before,
+    isShown = value => container.querySelector('b').title === String(value),
+    isMount,
+    isUnmount,
+    isVisible,
+    repeat = 1,
+    runs = null,
+  } = CASES[name];
   function App() {
-    const [value, setState] = useState(0);
-    setValue = setState;
-    return <div>{create(value)}</div>;
+    const [children, setChildren] = useState(() => create(0));
+    show = element => flushSync(() => setChildren(element));
+    setValue = value => setChildren(create(value));
+    return <div>{children}</div>;
   }
   container = document.createElement('div');
-  // Layout and painting would be the same for each build.
-  container.style.display = 'none';
+  if (!isVisible) {
+    // Layout and painting would be the same for each build.
+    container.style.display = 'none';
+  }
   document.body.append(container);
   root = createRoot(container);
   if (isMount || isUnmount) {
@@ -154,26 +231,33 @@ window.mountCase = async (name, warmUp) => {
     };
   } else {
     flushSync(() => root.render(<App />));
-    updateOnce = () => {
+    updateOnce = async () => {
+      if (before !== undefined) {
+        await before();
+        document.body.getBoundingClientRect();
+        // Otherwise it could be collected during the update.
+        window.gc();
+      }
       const start = performance.now();
       for (let i = 0; i < repeat; i++) {
         const value = ++step;
-        flushSync(() => (update ? update(value) : setValue(value)));
+        flushSync(() => update(value));
       }
       const duration = (performance.now() - start) / repeat;
-      if (container.querySelector('b').title !== String(step)) {
+      if (!isShown(step)) {
         throw new Error(`${name} doesn't show ${step}.`);
       }
       return duration;
     };
   }
-  await window.measureUpdates(warmUp);
+  await window.measureUpdates(runs === null ? warmUp : 1);
+  return runs;
 };
 
 window.measureUpdates = async count => {
   const durations = [];
   for (let i = 0; i < count; i++) {
-    durations.push(updateOnce());
+    durations.push(await updateOnce());
     // Passive effects and the garbage collector run between updates.
     await new Promise(resolve => setTimeout(resolve));
   }

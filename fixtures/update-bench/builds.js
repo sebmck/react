@@ -50,7 +50,8 @@ async function bundleWithBuild(build, file, options) {
 // Runs a callback with a page in a new browser, so that nothing is left over
 // from what was measured before.
 async function withNewPage(script, callback) {
-  const browser = await chromium.launch();
+  // Lets a page collect garbage before it measures something.
+  const browser = await chromium.launch({args: ['--js-flags=--expose-gc']});
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
