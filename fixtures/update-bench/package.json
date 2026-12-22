@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build-react": "node build.js",
+    "pack-react": "node pack.js",
     "rows": "node rows.js",
     "lists": "node lists.js",
     "size": "node size.js",

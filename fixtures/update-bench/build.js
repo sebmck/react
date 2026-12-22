@@ -70,6 +70,43 @@ function hasJava() {
   return spawnSync('java', ['-version']).status === 0;
 }
 
+// Runs React's build in a temporary copy, and calls `callback` with the result.
+function buildInCopy(commit, options, env, callback) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
+  try {
+    copySource(folder, commit);
+    linkPackages(
+      path.join(REPOSITORY, 'node_modules'),
+      path.join(folder, 'node_modules')
+    );
+    execFileSync(
+      process.execPath,
+      ['./scripts/rollup/build-all-release-channels.js', ...options],
+      {
+        cwd: folder,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          ...env,
+          NODE_OPTIONS: [
+            process.env.NODE_OPTIONS,
+            hasJava()
+              ? null
+              : `--require ${JSON.stringify(
+                  path.join(__dirname, 'closure-without-java.js')
+                )}`,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        },
+      }
+    );
+    return callback(path.join(folder, 'build'));
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true});
+  }
+}
+
 function main() {
   const [result, commit] = process.argv.slice(2);
   if (result === undefined) {
@@ -81,45 +118,23 @@ function main() {
     console.error(`${resultFolder} exists already.`);
     process.exit(2);
   }
-
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
-  try {
-    copySource(folder, commit);
-    linkPackages(
-      path.join(REPOSITORY, 'node_modules'),
-      path.join(folder, 'node_modules')
-    );
-    execFileSync(
-      process.execPath,
-      [
-        './scripts/rollup/build-all-release-channels.js',
-        ENTRY_POINTS,
-        `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
-        '--release-channel=experimental',
-      ],
-      {
-        cwd: folder,
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          RELEASE_CHANNEL: 'experimental',
-          NODE_OPTIONS: [
-            process.env.NODE_OPTIONS,
-            hasJava()
-              ? null
-              : `--require ${JSON.stringify(path.join(__dirname, 'closure-without-java.js'))}`,
-          ]
-            .filter(Boolean)
-            .join(' '),
-        },
-      }
-    );
-    fs.cpSync(path.join(folder, 'build/oss-experimental'), resultFolder, {
-      recursive: true,
-    });
-  } finally {
-    fs.rmSync(folder, {recursive: true, force: true});
-  }
+  buildInCopy(
+    commit,
+    [
+      ENTRY_POINTS,
+      `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
+      '--release-channel=experimental',
+    ],
+    {RELEASE_CHANNEL: 'experimental'},
+    build =>
+      fs.cpSync(path.join(build, 'oss-experimental'), resultFolder, {
+        recursive: true,
+      })
+  );
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {REPOSITORY, buildInCopy};

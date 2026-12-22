@@ -22,6 +22,8 @@ yarn build-react /tmp/after
 
 The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build.
 
+`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install.
+
 ## Scripts
 
 Each takes the folders of the builds. The first is what the others are compared to.
