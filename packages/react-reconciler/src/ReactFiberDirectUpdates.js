@@ -294,13 +294,14 @@ function getBegunWork(fiber: Fiber): Fiber | null {
 
 // Adds a child that has a fiber. Its parent gets one as well then, as if it had begun with
 // these props. Until all of its children are compared, its sibling is its last child.
+// Returns the fiber of the parent.
 function addWork(
   parent: Fiber,
   nextProps: any,
   nextRef: any,
   earlyWork: Fiber | null,
   child: Fiber,
-): void {
+): Fiber {
   let work = getBegunWork(parent);
   if (work === null) {
     hasOtherOwners = true;
@@ -328,6 +329,7 @@ function addWork(
   work.sibling = child;
   child.return = work;
   child.sibling = null;
+  return work;
 }
 
 function hasWork(fiber: Fiber): boolean {
@@ -412,6 +414,7 @@ function updateInside(
   if (!didContextChange && !includesSomeLane(parent.childLanes, renderLanes)) {
     return status;
   }
+  let parentWork: Fiber | null = null;
   let node: Fiber = parent;
   let rows = didContextChange ? null : getChildrenWithWork(node);
   let child: Fiber | null = rows === null ? node.child : rows[0];
@@ -453,7 +456,7 @@ function updateInside(
     }
     if (work !== null) {
       if (node === parent) {
-        addWork(node, nextProps, nextRef, earlyWork, work);
+        parentWork = addWork(node, nextProps, nextRef, earlyWork, work);
       } else {
         addWork(node, node.memoizedProps, node.ref, null, work);
       }
@@ -463,18 +466,10 @@ function updateInside(
         ? previous.sibling
         : rows[rows.indexOf(previous) + 1] || null;
   }
-  return getStatusOfParent(parent, status);
-}
-
-function getStatusOfParent(
-  parent: Fiber,
-  status: DirectUpdateStatus,
-): DirectUpdateStatus {
-  const work = hasOtherOwners ? getBegunWork(parent) : null;
-  if (work === null) {
+  if (parentWork === null) {
     return status;
   }
-  newWork = work;
+  newWork = parentWork;
   return HasFiber;
 }
 
@@ -877,8 +872,7 @@ function updateMemo(
   }
   releaseUnusedWork(component, false);
   if (updateNode(component, nextProps, nextRef) === HasFiber) {
-    addWork(fiber, nextProps, nextRef, null, newWork);
-    getStatusOfParent(fiber, HasFiber);
+    newWork = addWork(fiber, nextProps, nextRef, null, newWork);
     // React DevTools reads this flag.
     newWork.flags |= PerformedWork;
     return HasFiber;
@@ -946,8 +940,8 @@ function updateBoundary(
       ? updateInsideChanged(content, contentProps, null)
       : updateChildren(content, nextProps.children, contentProps, null, null);
   if (status === HasFiber) {
-    addWork(fiber, nextProps, nextRef, null, newWork);
-    return getStatusOfParent(fiber, status);
+    newWork = addWork(fiber, nextProps, nextRef, null, newWork);
+    return status;
   }
   pushUpdate(status, content, contentProps, null, null, NoFlags);
   return pushUpdate(status, fiber, nextProps, null, null, NoFlags);
@@ -1404,7 +1398,7 @@ function updateChildren(
     }
     status = UpdatedDirectly;
   }
-  let didCreateWork = false;
+  let parentWork: Fiber | null = null;
   let next: Fiber | null = parent.child;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
@@ -1461,8 +1455,7 @@ function updateChildren(
         }
       }
       newWork.index = i;
-      addWork(parent, nextProps, nextRef, earlyWork, newWork);
-      didCreateWork = true;
+      parentWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
     } else {
       if (child.alternate !== null) {
         releaseUnusedWork(child, true);
@@ -1472,7 +1465,11 @@ function updateChildren(
       }
     }
   }
-  return didCreateWork ? getStatusOfParent(parent, HasFiber) : status;
+  if (parentWork === null) {
+    return status;
+  }
+  newWork = parentWork;
+  return HasFiber;
 }
 
 // If a render was abandoned, what it had would stay in memory. If a node doesn't need a
