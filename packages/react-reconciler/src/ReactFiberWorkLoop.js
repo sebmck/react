@@ -1954,7 +1954,8 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     // Some boundaries wait for the next retry, and that has to look at all of them.
     (enableSuspenseThrottleConfig &&
       workInProgressRootRevealThrottleCutoff !== -1) ||
-    getIsHydrating()
+    // A boundary that's hydrating starts over, but the page around it doesn't.
+    (getIsHydrating() && isRootDehydrated(root))
   ) {
     return null;
   }

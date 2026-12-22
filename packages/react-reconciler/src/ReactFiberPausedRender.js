@@ -154,11 +154,14 @@ export type PausedRender = {
   deletions: Map<Fiber, Array<Fiber>>,
   // Suspense boundaries that switched to their fallback, as they were before.
   boundaries: Map<Fiber, SuspenseBoundaryCheckpoint>,
-  // Boundaries that have to begin again. Those that weren't hydrated, because
+  // Boundaries that have to begin again. Those that aren't hydrated yet, because
   // what was decided about them, like whether to give up on hydrating, may be
   // different now. Those that suspended, but can't go back to a checkpoint. And those
   // that handled an error, because it may be gone, or has to be reported again.
   boundariesToRestart: Set<Fiber>,
+  // Boundaries that finished hydrating. If something in one changed since, all of it
+  // hydrates again, because nothing in it can be used for another place in the HTML.
+  hydratedBoundaries: WeakSet<Fiber>,
   // Contexts that another tree changed since, and whether external stores were
   // read. Those can have changed without a change to the nodes that read them.
   changedContexts: Set<ReactContext<any>>,
@@ -285,6 +288,7 @@ export function getAttempt(): PausedRender {
       deletions: new Map(),
       boundaries: new Map(),
       boundariesToRestart: new Set(),
+      hydratedBoundaries: new WeakSet(),
       changedContexts: new Set(),
       didReadStore: false,
       behindFallback: new Map(),
@@ -634,6 +638,10 @@ export function pauseRender(
     isDeferredRender(paused.lanes, paused.entangledLanes),
   );
   boundariesToRestart.forEach(boundary => {
+    if (isDehydrated(boundary.alternate) && boundary.memoizedState === null) {
+      paused.hydratedBoundaries.add(boundary);
+      return;
+    }
     boundary.mode |= NotStartedMode;
     markParentsIncomplete(boundary, visited);
   });
@@ -902,6 +910,7 @@ function collectChildrenToReuse(
   if (
     child === null ||
     child.renderId !== workInProgress.renderId ||
+    resumed.hydratedBoundaries.has(workInProgress) ||
     // They're already in an instance that is going to be replaced.
     (hasUnmountedInstance(workInProgress) &&
       !canMoveInitialChildren(workInProgress.type))

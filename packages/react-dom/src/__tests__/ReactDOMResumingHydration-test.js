@@ -83,6 +83,86 @@ describe('ReactDOMResumingHydration', () => {
     Scheduler.unstable_clearLog();
   });
 
+  it.each(['nothing', 'a context', 'a click'])(
+    'keeps the boundaries that hydrated before an interruption, unless %s changed them',
+    async change => {
+      const Context = React.createContext('light');
+      let setTheme;
+      let setFrame;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const id = React.useId();
+        const theme = React.useContext(Context);
+        const [count, setCount] = React.useState(0);
+        Scheduler.log(name + theme);
+        return (
+          <button id={id} onClick={() => setCount(count + 1)}>
+            {name + theme + count}
+          </button>
+        );
+      }
+      const boundaries = ['A', 'B', 'C'].map(name => (
+        <React.Suspense key={name}>
+          <p>
+            <Row name={name} />
+          </p>
+          <Row name={name.toLowerCase()} />
+        </React.Suspense>
+      ));
+      function App() {
+        const [theme, _setTheme] = React.useState('light');
+        setTheme = _setTheme;
+        return (
+          <Context value={theme}>
+            <Animation />
+            {boundaries}
+          </Context>
+        );
+      }
+      const errors = [];
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      const buttons = Array.from(container.querySelectorAll('button'));
+      const ids = buttons.map(button => button.id);
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+
+      await waitFor(['Alight', 'alight', 'Blight']);
+      if (change === 'nothing') {
+        ReactDOM.flushSync(() => setFrame(1));
+        // B was in the middle of it, so it starts over. A doesn't.
+        await waitForAll(['Blight', 'blight', 'Clight', 'clight']);
+      } else if (change === 'a context') {
+        React.startTransition(() => setTheme('dark'));
+        await act(() => {});
+        Scheduler.unstable_clearLog();
+        const text = Array.from(
+          container.querySelectorAll('button'),
+          button => button.textContent,
+        );
+        expect(text).toEqual(
+          ['A', 'a', 'B', 'b', 'C', 'c'].map(name => name + 'dark0'),
+        );
+      } else {
+        await act(() => buttons[0].click());
+        Scheduler.unstable_clearLog();
+        expect(buttons[0].textContent).toBe('Alight1');
+      }
+      expect(errors).toEqual([]);
+      const nextButtons = Array.from(container.querySelectorAll('button'));
+      expect(nextButtons).toEqual(buttons);
+      expect(nextButtons.map(button => button.id)).toEqual(ids);
+      await act(() => buttons[3].click());
+      Scheduler.unstable_clearLog();
+      expect(buttons[3].textContent).toMatch(/^b.*1$/);
+    },
+  );
+
   it('retries a boundary like every other one if its fallback rendered again', async () => {
     let resolve;
     const data = new Promise(r => (resolve = r));
