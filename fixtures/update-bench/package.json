@@ -22,6 +22,7 @@
     "interruptions": "node interruptions.js",
     "hydration": "node hydration.js",
     "development": "node development.js",
+    "devtools-updates": "node devtools-updates.js",
     "compare-apps": "node compare-apps.js",
     "compare-props": "node compare-props.js",
     "check-fixtures": "node check-fixtures.js",

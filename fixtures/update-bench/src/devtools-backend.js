@@ -31,7 +31,33 @@ function installDevTools(window, file) {
   // It complains about builds that aren't minified, like these.
   hook.checkDCE = () => {};
 
-  const devTools = {hook, errors: [], updateCount: 0, inspectedCount: 0};
+  const devTools = {
+    hook,
+    errors: [],
+    updateCount: 0,
+    inspectedCount: 0,
+    // What React gave to connect(), and the roots that it told us about.
+    renderers: [],
+  };
+  if (hook.connect) {
+    const {connect} = hook;
+    hook.connect = renderer => {
+      const listener = connect(renderer);
+      const roots = new Set();
+      devTools.renderers.push({id: hook.renderers.size, renderer, roots});
+      return {
+        ...listener,
+        onCommit(root, ...args) {
+          roots.add(root);
+          try {
+            listener.onCommit(root, ...args);
+          } catch (error) {
+            devTools.errors.push(`onCommit: ${error.message}`);
+          }
+        },
+      };
+    };
+  }
   // React catches errors of DevTools, so they wouldn't be noticed.
   for (const name of [
     'onCommitFiberRoot',
@@ -67,9 +93,93 @@ function readBackend(file) {
   return sources.get(file);
 }
 
+// React doesn't tell if an element only got another object with the same props. What's in
+// it is compared by itself.
+function hasSameValues(a, b) {
+  if (a === b || !a || !b || typeof a !== 'object' || typeof b !== 'object') {
+    return a === b;
+  }
+  const names = new Set([...Object.keys(a), ...Object.keys(b)]);
+  names.delete('children');
+  return [...names].every(name => Object.is(a[name], b[name]));
+}
+
+// Whether there's nothing but elements and text in an element.
+function hasOnlyElements(info, infos) {
+  return (
+    info.kind === 5 &&
+    info.children.every(child => {
+      const {kind, children} = infos.get(child);
+      return kind === 6 || children.length === 0
+        ? kind === 5 || kind === 6
+        : hasOnlyElements(infos.get(child), infos);
+    })
+  );
+}
+
+// DevTools only hear about what changed. This compares the tree that they made of that
+// with all of React's tree.
+function checkTree(devTools) {
+  for (const {id, renderer, roots} of devTools.renderers) {
+    const trees = new Map();
+    for (const root of devTools.hook.getFiberRoots(id)) {
+      trees.set(root.node, root.current);
+    }
+    for (const root of roots) {
+      const infos = new Map();
+      // DevTools leave out what's in elements, because those are hidden by default.
+      renderer.readTree(root, null, false, info =>
+        infos.set(info.node, {...info})
+      );
+      if (!trees.has(root)) {
+        if (infos.get(root).state.element) {
+          devTools.errors.push('tree: a root is missing');
+        }
+        continue;
+      }
+      const pending = [trees.get(root)];
+      while (pending.length > 0) {
+        const version = pending.pop();
+        const info = infos.get(version.node);
+        const children = [];
+        for (let child = version.child; child !== null; child = child.sibling) {
+          children.push(child.node);
+          pending.push(child);
+          if (child.return.node !== version.node) {
+            devTools.errors.push('tree: a child has another parent');
+          }
+        }
+        if (children.length === 0 && hasOnlyElements(info, infos)) {
+          // Later on, those can have fibers. DevTools still don't know about them then.
+          continue;
+        }
+        const difference = [
+          ['children', children.length !== info.children.length],
+          ['order', children.some((child, i) => child !== info.children[i])],
+          ['kind', version.tag !== info.kind],
+          ['type', version.type !== info.type],
+          ['key', version.key !== info.key],
+          ['props', !hasSameValues(version.memoizedProps, info.props)],
+          // React changes the one of a view transition after the commit.
+          ['state', version.memoizedState !== info.state && info.kind !== 30],
+        ].find(([, isDifferent]) => isDifferent);
+        if (difference !== undefined) {
+          const name = info.type && (info.type.name || info.type);
+          devTools.errors.push(
+            `tree: ${String(name)} (${info.kind}) has other ${difference[0]}: ` +
+              `${children.length} instead of ${info.children.length}`
+          );
+          return;
+        }
+      }
+    }
+  }
+}
+
 // Does what the Components panel does when someone selects or hovers something. The
 // numbers don't come from the app's random ones, so that its steps stay the same.
 function inspectComponents(devTools, random) {
+  checkTree(devTools);
   const report = (action, error) =>
     devTools.errors.push(`${action}: ${error.message}`);
   for (const renderer of devTools.hook.rendererInterfaces.values()) {
