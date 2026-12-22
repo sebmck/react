@@ -22,6 +22,12 @@ yarn build-react /tmp/after
 
 The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
 
+`FAST=1` takes 10 to 20 seconds the first time, and 2 to 4 after that, because it remembers each file that it compiled. It's for the scripts that check or compare what React does, such as `compare-apps`. Those behave the same with it, but it isn't the code we ship: it leaves out Closure, and uses another bundler for some files. So the scripts that measure size, memory or speed refuse such a build. Check with a real build too before you ship something.
+
+```sh
+FAST=1 yarn build-react /tmp/after
+```
+
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
 
 ## Scripts
@@ -38,7 +44,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
 | `PACKAGES=/tmp/packages node library-apps.js /tmp/before /tmp/after` | How many components render, how much is allocated and how many instructions it takes to use apps made with react-admin (MUI), antd and tldraw, and a realistic one of our own. It also checks that the pages are the same. The packages aren't a part of this repository. The top of [library-apps.js](library-apps.js) says which ones to install in another folder, and `PACKAGES` is that folder. `--only realistic` needs none. `METRIC` is `renders`, `kilobytes` or `instructions`, for only one of them. |
 | `yarn memory /tmp/before /tmp/after` | How much memory React needs: for a list of 10,000 rows, and for an app that someone uses for a while, see [src/memory-app.js](src/memory-app.js). It shows what stays after collecting garbage, how much each update allocates, and how many elements exist. `--only table feed` runs the scenarios with that in their name, and `ROUNDS=9` more rounds than 5. The page from the server needs a build with `SERVER=1`. |
-| `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, also in an app with a router, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
+| `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, also in an app with a router and in one that has the text in the same component as the page, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
 | `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
 | `yarn size /tmp/before /tmp/after` | The size of React in four small apps, minified and gzipped, with esbuild and with Rolldown, which Vite 8 uses: only `createRoot`, only `hydrateRoot`, a library that uses `require('react')`, and most of React's features. |
@@ -47,6 +53,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn check-browsers /tmp/before /tmp/after` | Uses pages like a person would, and compares what happens: the focus and the selection while a list changes, the mouse, touch, events, media, view transitions, and a page that streams in. `SERVER=/tmp/before` includes the last one, with a build that has `react-dom/server`. |
 | `yarn check-forms /tmp/before /tmp/after` | Types, clicks, composes text and resets forms, and checks if the fields and the state are right. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
+| `BROWSER=chromium,firefox,webkit yarn check-loading /tmp/before /tmp/after` | Loads pages from a server that stops in the middle of the HTML until React has started, and checks that React keeps every element once the rest is there. Make the first build with `SERVER=1`. The top of [check-loading.js](check-loading.js) has its options. |
 | `yarn compare-props /tmp/before /tmp/after` | Updates random elements with random props, sends them events, and compares the page, the state of form controls, the listeners and errors. `DEV=1` also compares the warnings of development builds. The top of [compare-props.js](compare-props.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |

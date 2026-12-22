@@ -411,7 +411,9 @@ export function commitDirectUpdates(
         commitRemoved(fiber, parent as any, permanentParent);
         break;
       case Reindexed:
-        fiber.index = props;
+        for (let i = 0; i < props.length; i += 2) {
+          props[i].index = props[i + 1];
+        }
         break;
       default:
         // Its next props are in the fiber then. DevTools compares them with these.

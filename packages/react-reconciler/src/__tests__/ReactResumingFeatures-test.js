@@ -129,6 +129,82 @@ describe('ReactResumingFeatures', () => {
     expect(root).toMatchRenderedOutput('[xy]ACaught: OopsC');
   });
 
+  it('continues next to an error that a boundary handled', async () => {
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null
+          ? 'Caught: ' + this.state.error.message
+          : this.props.children;
+      }
+    }
+    function Throws() {
+      throw new Error('Oops');
+    }
+    const root = await setup(() => (
+      <>
+        <ErrorBoundary>
+          <Throws />
+        </ErrorBoundary>
+        <Text text="A" />
+        <Text text="B" />
+        <Text text="C" />
+      </>
+    ));
+    startTransition(() => set.page(1));
+    await waitFor(['A']);
+    ReactNoop.flushSync(() => set.input('1'));
+    await waitFor(['B']);
+    ReactNoop.flushSync(() => set.input('2'));
+    // At the end, React tries again without pausing, like after every error.
+    await waitForAll(['C', 'A', 'B', 'C']);
+    expect(root).toMatchRenderedOutput('[2]Caught: OopsABC');
+  });
+
+  it('tries again after an error that was handled next to missing data', async () => {
+    class ErrorBoundary extends React.Component {
+      state = {hasError: false};
+      static getDerivedStateFromError() {
+        return {hasError: true};
+      }
+      render() {
+        return this.state.hasError ? 'Caught' : this.props.children;
+      }
+    }
+    let isBroken = true;
+    function Widget() {
+      if (isBroken) {
+        throw new Error('Oops');
+      }
+      return 'Works';
+    }
+    let resolve;
+    const promise = new Promise(_resolve => {
+      resolve = _resolve;
+    });
+    function Data() {
+      return React.use(promise);
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <Suspense fallback="Loading">
+          <ErrorBoundary>
+            <Widget />
+          </ErrorBoundary>
+          <Data />
+        </Suspense>,
+      ),
+    );
+    expect(root).toMatchRenderedOutput('Loading');
+    isBroken = false;
+    await act(() => resolve('Data'));
+    expect(root).toMatchRenderedOutput('WorksData');
+  });
+
   it('keeps ids unique', async () => {
     const ids = [];
     function Id() {
