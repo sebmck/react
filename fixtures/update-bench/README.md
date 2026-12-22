@@ -22,7 +22,7 @@ yarn build-react /tmp/after
 
 The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`.
 
-`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install.
+`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
 
 ## Scripts
 

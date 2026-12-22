@@ -109,15 +109,26 @@ The old names `unstable_SuspenseList`, `unstable_Activity` and `unstable_ViewTra
 
 ### TypeScript
 
-Keep `@types/react` and `@types/react-dom`, version 19.3 or later. They have everything except `SuspenseList`. To add it, import our types once, in any file of your app:
+The next release has our own `@types/react`. It's the published one, plus what's stable here. Put its link in the place of the version you have, and keep `@types/react-dom`, 19.3 or later:
 
-```ts
-import type {} from 'react/types';
+```json
+{
+  "devDependencies": {
+    "@types/react": "<link to types-react-….tgz>",
+    "@types/react-dom": "^19.3.0"
+  }
+}
 ```
 
-It works with TypeScript 5.0 to 7.1. We tested 5.0, 5.4, 5.7, 5.9 and 7.1.
+Some libraries bring their own copy of `@types/react`. So tell your package manager to use this one everywhere:
 
-This needs a release after `one-update-path-e9f3e9fd74`.
+| Package manager | Where | What |
+| --- | --- | --- |
+| aube, pnpm | `pnpm-workspace.yaml` | `overrides:` with `'@types/react': <the same link>` |
+| yarn | `package.json` | `"resolutions": {"@types/react": "<the same link>"}` |
+| npm | `package.json` | `"overrides": {"@types/react": "$@types/react"}` |
+
+We tested this with aube and yarn, not with pnpm and npm. It works with TypeScript 5.0 to 7.1. To go back, put the version back and remove the override.
 
 Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
@@ -149,7 +160,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
-- **Dec 22, 06:27:** `Activity`, `ViewTransition` and `SuspenseList` are [stable on this branch](https://github.com/sebmck/react/commit/1484b9230f). They're exported in every channel with TypeScript types, and their old names with `unstable_` in front still work.
+- **Dec 22, 06:27:** `Activity`, `ViewTransition` and `SuspenseList` are [stable on this branch](https://github.com/sebmck/react/commit/1484b9230f). They're exported in every channel and in [our types](#typescript), and their old names with `unstable_` in front still work.
 - **Dec 22, 06:27:** Deep chains of components [aren't compared twice](https://github.com/sebmck/react/commit/fa21c4ba3a) anymore, so updating 100 chains of 300 takes 3.2 ms instead of 4.7. React today takes 2.9.
 - **Dec 22, 06:13:** Updating 10,000 rows leaves [12.8 MB instead of 15.8](https://github.com/sebmck/react/commit/8c7973cb77) in memory, because elements don't keep their previous content. React today needs 21.0.
 - **Dec 22, 06:13:** 11 more of React's open issues are fixed, such as [a page that stays on its fallback](https://github.com/sebmck/react/commit/bb16ee1342) and [state that gets lost](https://github.com/sebmck/react/commit/047cabf1fd) with lazy components.
@@ -188,7 +199,7 @@ Check every change for these:
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
 
-4. **Bundle size.** This is the biggest problem of this branch. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
+4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
