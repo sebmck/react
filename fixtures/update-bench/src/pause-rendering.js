@@ -2,6 +2,10 @@
 //
 // React continues a render that it paused when it gets a message from itself. This
 // holds these messages back. Import it before React.
+//
+// React doesn't pause an update that's older than 5 seconds, and on a busy machine,
+// rendering and measuring can take that long. So from the first pause on, the clock
+// that React uses only moves when this says so.
 
 let isPaused = false;
 let heldMessages = [];
@@ -18,8 +22,8 @@ MessagePort.prototype.postMessage = function (...args) {
 export function pauseRendering() {
   isPaused = true;
   // React only pauses if it has rendered for a while.
-  const end = performance.now() + 50;
-  while (performance.now() < end) {}
+  const time = performance.now() + 50;
+  performance.now = () => time;
 }
 
 export function continueRendering() {

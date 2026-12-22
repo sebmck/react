@@ -139,8 +139,8 @@ function unmountList() {
 }
 
 const UPDATES = 5;
-// React finishes an update without pausing once it has waited for 5 seconds, so
-// this can't be a lot more.
+// The clock moves by 50 ms for each, and React finishes an update without pausing after
+// 5 seconds. So this can't be more than 100.
 const INTERRUPTIONS = 10;
 const REMOUNTS = 10;
 

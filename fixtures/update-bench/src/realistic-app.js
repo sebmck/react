@@ -178,9 +178,10 @@ export function App({firstPage, data, navigate = startTransition}) {
 
 // Waits until a check returns true. An update that never arrives is an error.
 export async function waitUntil(isDone) {
-  const end = performance.now() + 10000;
+  // Not performance.now(), because pause-rendering.js can stop that.
+  const end = Date.now() + 10000;
   while (!isDone()) {
-    if (performance.now() > end) {
+    if (Date.now() > end) {
       throw new Error(`This never happened: ${isDone}`);
     }
     await new Promise(resolve => setTimeout(resolve, 0));
