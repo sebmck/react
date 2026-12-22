@@ -21,6 +21,7 @@ const {findBuilds, bundleWithBuild} = require('../builds');
 const run = require('./run');
 const {getParts} = require('./names');
 const {summarize} = require('./summary');
+const {readAll, print} = require('./report');
 
 const OUTPUT = path.resolve(process.env.OUTPUT || '/tmp/profile-apps');
 const PACKAGES = process.env.PACKAGES;
@@ -145,6 +146,16 @@ async function main() {
             );
           }
         }
+      }
+    }
+  }
+  // Exact calls, allocations and V8's log are in the same folder, for calls.js,
+  // allocations.js and engine-log.js.
+  const all = readAll(OUTPUT);
+  for (const action of Object.keys(all)) {
+    for (const phase of ['open', ...Object.keys(run.TIMES)]) {
+      if (phase !== 'more') {
+        print(all, action, phase);
       }
     }
   }

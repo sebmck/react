@@ -52,6 +52,13 @@ function getCount(rounds, phase, name) {
   return values.length === 0 ? NaN : median(values) / (TIMES[phase] ?? 1);
 }
 
+// How much of what the processor did is in the samples. If it's much less than all of
+// it, the kernel left some out, and those that are missing aren't a random choice.
+function getCaptured(rounds, sum, phase, counter, count) {
+  const period = Number(process.env.PERIOD || 2000003);
+  return (sum.total * period) / (count * (TIMES[phase] ?? 1) * rounds.length);
+}
+
 const COUNTERS = {
   instructions: 'instructions',
   cycles: 'cycles',
@@ -125,6 +132,23 @@ function print(all, action, phase) {
     console.log(
       `-- ${label}: ${totals.map(total => total.toFixed(1)).join(' / ')} million, ${sums.map(sum => sum.total).join(' / ')} samples`
     );
+    if (counts?.b && counter !== COUNTERS['L2 fills']) {
+      const captured = VERSIONS.map((version, i) =>
+        getCaptured(
+          samples[version] ?? [],
+          sums[i],
+          phase,
+          counter,
+          totals[i] * 1e6
+        )
+      );
+      console.log(
+        `   in the samples: ${captured.map(share => `${(share * 100).toFixed(0)}%`).join(' / ')}`
+      );
+      if (captured.some(share => share < 0.8)) {
+        console.log('   Too many are missing. Set a higher PERIOD.');
+      }
+    }
     table('everything', sum => sum.what, 14);
     if (process.env.SHORT !== '1') {
       table('parts of React', sum => sum.parts, 14);
