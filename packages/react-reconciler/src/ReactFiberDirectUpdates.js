@@ -273,6 +273,16 @@ function getStatusOfUnchanged(fiber: Fiber): DirectUpdateStatus {
     : Unchanged;
 }
 
+// The same for something with other props that has the same children. A context can be one
+// of them. Then the parent itself is what reads it.
+function getStatusOfSameChildren(parent: Fiber): DirectUpdateStatus {
+  return didContextChange &&
+    parent.dependencies !== null &&
+    checkIfContextChanged(parent.dependencies)
+    ? NeedsFiber
+    : getStatusOfUnchangedChildren(parent);
+}
+
 // The same if only its children are unchanged.
 function getStatusOfUnchangedChildren(parent: Fiber): DirectUpdateStatus {
   return didContextChange && mayChildrenReadChangedContext(parent, 0)
@@ -656,7 +666,7 @@ function updateChangedElement(
       didChildrenChange = true;
       plainNodes = nextPlainNodes;
     }
-  } else if (getStatusOfUnchangedChildren(fiber) !== Unchanged) {
+  } else if (getStatusOfSameChildren(fiber) !== Unchanged) {
     return NeedsFiber;
   }
   // If something below it changed, it needs the next props as well. Otherwise, it
@@ -868,7 +878,7 @@ function updateChildrenOfProps(
   nextProps: any,
 ): DirectUpdateStatus {
   return prevProps.children === nextProps.children
-    ? getStatusOfUnchangedChildren(parent)
+    ? getStatusOfSameChildren(parent)
     : updateChildren(parent, nextProps.children);
 }
 
