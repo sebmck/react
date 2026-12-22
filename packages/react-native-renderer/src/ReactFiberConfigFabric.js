@@ -362,7 +362,10 @@ function getPublicInstanceFromHostFiber(fiber: Fiber): PublicInstance {
   return publicInstance;
 }
 
-export function prepareForCommit(containerInfo: Container): null | Object {
+export function prepareForCommit(
+  containerInfo: Container,
+  mayRunCallbacks?: boolean,
+): null | Object {
   // Noop
   return null;
 }

@@ -100,6 +100,7 @@ import {
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
   enableCPUSuspense,
+  enableGestureTransition,
 } from 'shared/ReactFeatureFlags';
 import {validateSuspenseThrottle} from 'shared/ReactSuspenseThrottle';
 import shallowEqual from 'shared/shallowEqual';
@@ -3469,9 +3470,11 @@ function updateViewTransition(
     const instance: ViewTransitionState = {
       autoName: null,
       paired: null,
-      clones: null,
       ref: null,
-    };
+    } as any;
+    if (enableGestureTransition) {
+      instance.clones = null;
+    }
     workInProgress.stateNode = instance;
   }
   if (current === null) {

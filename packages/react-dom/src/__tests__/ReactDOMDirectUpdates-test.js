@@ -3690,4 +3690,47 @@ describe('ReactDOMDirectUpdates', () => {
     await checkElement({}, null);
     await checkElement({}, undefined);
   });
+
+  describe('if something has the focus', () => {
+    it('gives it back after a cleanup or a custom element took it', async () => {
+      class Greedy extends HTMLElement {
+        static observedAttributes = ['title'];
+        attributeChangedCallback() {
+          document.getElementById('other').focus();
+        }
+      }
+      customElements.define('greedy-element', Greedy);
+      let update;
+      const App = () => {
+        const [state, setState] = React.useState({});
+        update = setState;
+        React.useLayoutEffect(
+          () => () => document.getElementById('other').focus(),
+          [state.effect],
+        );
+        return (
+          <main title={state.title}>
+            <input id="first" />
+            <input id="other" />
+            <greedy-element title={state.greedy} />
+            {state.isGone ? null : (
+              <b ref={() => () => document.getElementById('other').focus()} />
+            )}
+          </main>
+        );
+      };
+      await render(<App />);
+      const first = document.getElementById('first');
+      [
+        {title: 'a'},
+        {title: 'a', effect: 1},
+        {title: 'a', effect: 1, greedy: 'b'},
+        {title: 'a', effect: 1, greedy: 'b', isGone: true},
+      ].forEach(state => {
+        first.focus();
+        ReactDOM.flushSync(() => update(state));
+        expect(document.activeElement).toBe(first);
+      });
+    });
+  });
 });

@@ -421,7 +421,7 @@ import {
   ContinueWithChildren,
   RenderFromCurrent,
   didResumePausedRender,
-  getAttempt,
+  getAttemptToKeep,
   trackChangesOfCommit,
   discardPausedRenders,
   discardAllBehindFallbacks,
@@ -1984,7 +1984,7 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
   ) {
     return null;
   }
-  const render = getAttempt();
+  const render = getAttemptToKeep();
   render.root = root.current.alternate as any;
   render.lanes = lanes;
   render.entangledLanes = entangledLanes;
@@ -2033,7 +2033,7 @@ function pauseForHydration(
 // isn't told about.
 export function discardUncommittedRenders(root: FiberRoot): void {
   if (workInProgressRoot === root) {
-    getAttempt().mustStartOver = true;
+    getAttemptToKeep().mustStartOver = true;
   }
   root.finishedRender = null;
   discardPausedRenders(root);
@@ -4758,6 +4758,9 @@ export function flushPendingEffects(): boolean {
     }
     pendingViewTransition = null;
     pendingDelayedCommitReason = ABORTED_VIEW_TRANSITION_COMMIT;
+  }
+  if (pendingEffectsStatus === NO_PENDING_EFFECTS) {
+    return false;
   }
   flushGestureMutations();
   flushGestureAnimations();

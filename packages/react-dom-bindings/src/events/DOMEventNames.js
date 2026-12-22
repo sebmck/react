@@ -65,6 +65,8 @@ export type DOMEventName =
   | 'mouseenter'
   | 'mouseleave'
   | 'mousemove'
+  // Not a real one, see listenAtRoot.
+  | 'mouseoutside'
   | 'mouseout'
   | 'mouseover'
   | 'mouseup'
@@ -109,13 +111,3 @@ export type DOMEventName =
   | 'volumechange'
   | 'waiting'
   | 'wheel';
-
-export const ANIMATION_CANCEL: DOMEventName = 'animationcancel';
-export const ANIMATION_END: DOMEventName = 'animationend';
-export const ANIMATION_ITERATION: DOMEventName = 'animationiteration';
-export const ANIMATION_START: DOMEventName = 'animationstart';
-
-export const TRANSITION_RUN: DOMEventName = 'transitionrun';
-export const TRANSITION_START: DOMEventName = 'transitionstart';
-export const TRANSITION_CANCEL: DOMEventName = 'transitioncancel';
-export const TRANSITION_END: DOMEventName = 'transitionend';

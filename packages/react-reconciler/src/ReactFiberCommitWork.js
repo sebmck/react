@@ -330,7 +330,15 @@ export function commitBeforeMutationEffects(
   firstChild: Fiber,
   committedLanes: Lanes,
 ): void {
-  prepareForCommit(root.containerInfo);
+  const flags = firstChild.flags | firstChild.subtreeFlags;
+  prepareForCommit(
+    root.containerInfo,
+    // If only elements change, no effects or refs run while they do.
+    (flags &
+      (BeforeMutationMask | MutationMask | Callback) &
+      ~(HostUpdate | DirectUpdate)) !==
+      NoFlags,
+  );
 
   if ((hydration as any) !== null) {
     hydration.commitHostHydratedInstances(firstChild);
@@ -339,9 +347,7 @@ export function commitBeforeMutationEffects(
   const isViewTransitionEligible =
     includesOnlyViewTransitionEligibleLanes(committedLanes) &&
     // If only the state of components changed, nothing on the page can move.
-    ((firstChild.flags | firstChild.subtreeFlags) &
-      (MutationMask & ~DirectUpdate)) !==
-      NoFlags;
+    (flags & (MutationMask & ~DirectUpdate)) !== NoFlags;
 
   nextEffect = firstChild;
   commitBeforeMutationEffects_begin(isViewTransitionEligible);
@@ -3459,16 +3465,16 @@ function commitPassiveMountOnFiber(
           profilerInstance.passiveEffectDuration += bubbleNestedEffectDurations(
             prevProfilerEffectDuration,
           );
-        }
 
-        commitProfilerPostCommit(
-          finishedWork,
-          finishedWork.alternate,
-          // This value will still reflect the previous commit phase.
-          // It does not get reset until the start of the next commit phase.
-          commitStartTime,
-          profilerInstance.passiveEffectDuration,
-        );
+          commitProfilerPostCommit(
+            finishedWork,
+            finishedWork.alternate,
+            // This value will still reflect the previous commit phase.
+            // It does not get reset until the start of the next commit phase.
+            commitStartTime,
+            profilerInstance.passiveEffectDuration,
+          );
+        }
       } else {
         recursivelyTraversePassiveMountEffects(
           finishedRoot,

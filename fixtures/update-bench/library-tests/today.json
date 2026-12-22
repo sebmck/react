@@ -23,6 +23,10 @@
     "tests": 10,
     "failed": []
   },
+  "cmdk in Chromium": {
+    "tests": 41,
+    "failed": []
+  },
   "downshift": {
     "tests": 1112,
     "failed": [
@@ -208,13 +212,27 @@
       "test/use-swr-suspense.test.tsx > useSWR - suspense should work for non-promises"
     ]
   },
+  "tanstack-form": {
+    "tests": 77,
+    "failed": []
+  },
   "tanstack-router": {
     "tests": 1036,
+    "failed": []
+  },
+  "tanstack-table": {
+    "tests": 37,
     "failed": []
   },
   "testing-library": {
     "tests": 251,
     "failed": []
+  },
+  "vaul in Chromium": {
+    "tests": 20,
+    "failed": [
+      "tests/with-handle.spec.ts > With handle click should cycle to the next snap point"
+    ]
   },
   "zustand": {
     "tests": 298,

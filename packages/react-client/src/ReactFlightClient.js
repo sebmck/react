@@ -4638,6 +4638,9 @@ function resolveLedgerTotalsAtClose(response: Response): void {
 }
 
 function initializeLedgerChunk<T>(chunk: ResolvedLedgerChunk<T>): void {
+  if (!enableFlightLedgers) {
+    return;
+  }
   const record = chunk.value;
   const response = chunk.reason;
   const state = cloneLedgerCellValue(readLedgerTotal(record));

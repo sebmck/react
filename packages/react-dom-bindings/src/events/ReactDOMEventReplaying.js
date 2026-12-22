@@ -23,7 +23,6 @@ import {
 } from 'scheduler';
 import {getNearestMountedFiber} from 'react-reconciler/src/ReactFiberTreeReflection';
 import {
-  findInstanceBlockingEvent,
   findInstanceBlockingTarget,
   return_targetInst,
   setEventReplaying,
@@ -31,6 +30,7 @@ import {
 } from './ReactDOMEventListener';
 import {isDiscreteEventThatRequiresHydration} from './DOMEventProperties';
 import {dispatchEventForPluginEventSystem} from './DOMPluginEventSystem';
+import getEventTarget from './getEventTarget';
 import {type EventSystemFlags, IS_CAPTURE_PHASE} from './EventSystemFlags';
 import {setReplayingEvent, resetReplayingEvent} from './CurrentReplayingEvent';
 import {
@@ -222,7 +222,9 @@ function attemptReplayContinuousQueuedEvent(
   }
   const targetContainers = queuedEvent.targetContainers;
   while (targetContainers.length > 0) {
-    const nextBlockedOn = findInstanceBlockingEvent(queuedEvent.nativeEvent);
+    const nextBlockedOn = findInstanceBlockingTarget(
+      getEventTarget(queuedEvent.nativeEvent),
+    );
     if (nextBlockedOn === null) {
       const nativeEvent = queuedEvent.nativeEvent;
       const nativeEventClone = new nativeEvent.constructor(
@@ -481,6 +483,7 @@ function dispatchBlockedEvent(
   // queueing is accumulative.
   clearIfContinuousEvent(domEventName, nativeEvent);
 
+  const nativeEventTarget = getEventTarget(nativeEvent);
   if (
     eventSystemFlags & IS_CAPTURE_PHASE &&
     isDiscreteEventThatRequiresHydration(domEventName)
@@ -490,7 +493,7 @@ function dispatchBlockedEvent(
       if (fiber !== null) {
         attemptSynchronousHydration(fiber);
       }
-      const nextBlockedOn = findInstanceBlockingEvent(nativeEvent);
+      const nextBlockedOn = findInstanceBlockingTarget(nativeEventTarget);
       if (nextBlockedOn === null) {
         dispatchEventForPluginEventSystem(
           domEventName,
@@ -498,6 +501,7 @@ function dispatchBlockedEvent(
           nativeEvent,
           return_targetInst,
           targetContainer,
+          nativeEventTarget,
         );
       }
       if (nextBlockedOn === blockedOn) {
@@ -519,6 +523,7 @@ function dispatchBlockedEvent(
     nativeEvent,
     null,
     targetContainer,
+    nativeEventTarget,
   );
 }
 
