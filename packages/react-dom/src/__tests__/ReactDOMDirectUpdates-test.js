@@ -2404,6 +2404,47 @@ describe('ReactDOMDirectUpdates', () => {
       expect(getTitles()).toEqual(['a1', 'b1', 'c1']);
     });
 
+    it('keeps an update that a class made for another one while it rendered', async () => {
+      const {assertConsoleErrorDev} = require('internal-test-utils');
+      let other;
+      class Other extends React.Component {
+        state = {value: 0};
+        render() {
+          other = this;
+          return <b id="b" title={this.state.value} />;
+        }
+      }
+      class Updating extends React.Component {
+        state = {value: 0};
+        render() {
+          setters.a = value => this.setState({value});
+          if (this.state.value === 1 && !this.didUpdate) {
+            this.didUpdate = true;
+            other.setState({value: 5});
+          }
+          return <b id="a" title={this.state.value} />;
+        }
+      }
+      const Page = React.memo(() => (
+        <main>
+          <p>
+            <Other />
+          </p>
+          <p>
+            <Updating />
+          </p>
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => setters.a(1));
+      assertConsoleErrorDev([
+        'Cannot update during an existing state transition (such as within `render`). ' +
+          'Render methods should be a pure function of props and state.\n' +
+          '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)',
+      ]);
+      expect(getTitles()).toEqual(['b5', 'a1']);
+    });
+
     it('leaves nothing behind that looks like an update', async () => {
       const Page = React.memo(() => (
         <main>
