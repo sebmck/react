@@ -48,7 +48,7 @@ function extractEvents(
     return;
   }
   // TODO: Disabled elements should not respond to mouse events
-  const {reactName, type, EventCtor} = simpleEvent;
+  const {reactName, captureName, type, EventCtor} = simpleEvent;
 
   const inCapturePhase = (eventSystemFlags & IS_CAPTURE_PHASE) !== 0;
   // Some events don't bubble in the browser.
@@ -68,7 +68,7 @@ function extractEvents(
 
   const listeners = accumulateListeners(
     targetInst,
-    inCapturePhase ? reactName + 'Capture' : null,
+    inCapturePhase ? captureName : null,
     inCapturePhase ? null : reactName,
     accumulateTargetOnly,
   );
