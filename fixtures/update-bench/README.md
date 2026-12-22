@@ -13,7 +13,7 @@ yarn install
 yarn playwright install chromium
 ```
 
-Then make a build of each version you want to compare. This needs Java, like every build of React:
+Then make a build of each version you want to compare:
 
 ```sh
 yarn build-react /tmp/before main

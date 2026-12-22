@@ -31,6 +31,8 @@
  *     kinds           What's rarer: StrictMode, Context.Consumer, keys that
  *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
  *     lateeffect      Suspense and Activity without passive effects at first.
+ *     memorows        Lists of memoized rows, where only some change.
+ *     single          Elements that have one child, or the same one next to others.
  *
  *   More features also change what the app of each seed is.
  *
@@ -91,6 +93,8 @@ const EXTRA_FEATURES = [
   'viewtransition',
   'kinds',
   'lateeffect',
+  'single',
+  'memorows',
 ];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
@@ -133,7 +137,12 @@ function getComponentKinds(features) {
           'memocontext'
         );
       }
-      if (feature === 'toggle' || feature === 'lateeffect') {
+      if (
+        feature === 'toggle' ||
+        feature === 'lateeffect' ||
+        feature === 'single' ||
+        feature === 'memorows'
+      ) {
         kinds.push(feature, feature);
       }
       if (feature === 'suspense' || feature === 'viewtransition') {
@@ -238,6 +247,10 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   function trackRender(id) {
     app.renderCount++;
     Scheduler.log(id);
+    if (IS_DEV) {
+      // React only measures components that take some time.
+      Scheduler.unstable_advanceTime(0.1);
+    }
   }
 
   function renderChildren(node, id, value) {
@@ -639,6 +652,59 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
+  const MemoRow = React.memo(function MemoRow({id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    React.useEffect(() => {
+      log(`row effect ${id} ${value}`);
+    }, [value]);
+    return createElement('li', {title: value}, state);
+  });
+
+  // The rows change their order, and a few of them get another value.
+  function MemoRows({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const order = [0, 1, 2, 3, 4].filter(row => (state + row) % 4 !== 3);
+    for (let i = 0; i < state % 3; i++) {
+      order.push(order.shift());
+    }
+    return createElement(
+      'ol',
+      null,
+      order.map(row =>
+        createElement(MemoRow, {
+          key: row,
+          id: id + '#' + row,
+          value: row % 3 === node.variant ? state : 0,
+        })
+      )
+    );
+  }
+
+  // Its first child is the same component, but it's not always the only one.
+  function OneOrMoreChildren({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const child = createElement(FunctionComponent, {
+      node: {...node, children: node.children.slice(0, 1)},
+      id: id + '/one',
+      value,
+    });
+    const next = [
+      [null, child],
+      [child],
+      [false, null, child, 'text'],
+      [child, createElement('i', null, state)],
+      [createElement('i', null, state), child],
+    ][(state + node.variant) % 5];
+    return createElement(
+      node.passesValue ? 'div' : React.Fragment,
+      null,
+      createElement('article', null, ...next)
+    );
+  }
+
   // These only have a passive effect while their state is odd, and nothing else that
   // the passive phase has to visit.
   function PassiveEffect({id, state}) {
@@ -986,6 +1052,10 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(DeferredValue, {node, id});
       case 'toggle':
         return createElement(Toggle, {node, id, value});
+      case 'memorows':
+        return createElement(MemoRows, {node, id});
+      case 'single':
+        return createElement(OneOrMoreChildren, {node, id, value});
       case 'lateeffect':
         return createElement(BoundaryWithLateEffects, {node, id});
       case 'strict':
@@ -1628,8 +1698,20 @@ function parseArguments() {
   };
 }
 
+// A browser throws if a time is negative. Node doesn't, or not for everything.
+function checkMeasuredTimes() {
+  const check = (...times) => {
+    if (times.some(time => time < 0)) {
+      throw new TypeError('A measured time cannot be negative.');
+    }
+  };
+  console.timeStamp = (name, start, end) => check(start, end);
+  performance.measure = (name, {start, end}) => check(start, end);
+}
+
 async function main() {
   const options = parseArguments();
+  checkMeasuredTimes();
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
   printWhatIsCompared([versionA, versionB], options);
