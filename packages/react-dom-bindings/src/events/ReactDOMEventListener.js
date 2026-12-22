@@ -177,61 +177,54 @@ export function findInstanceBlockingTarget(
 
   return_targetInst = null;
 
-  let targetInst = getClosestInstanceFromNode(targetNode);
-
+  const targetInst = getClosestInstanceFromNode(targetNode);
   if (targetInst !== null) {
+    // If this is null, the tree has been unmounted already.
     const nearestMounted = getNearestMountedFiber(targetInst);
-    if (nearestMounted === null) {
-      // This tree has been unmounted already. Dispatch without a target.
-      targetInst = null;
-    } else {
-      const tag = nearestMounted.tag;
-      if (tag === SuspenseComponent) {
-        const instance = getSuspenseInstanceFromFiber(nearestMounted);
-        if (instance !== null) {
-          // Queue the event to be replayed later. Abort dispatching since we
-          // don't want this event dispatched twice through the event system.
-          // TODO: If this is the first discrete event in the queue. Schedule an increased
-          // priority for this boundary.
-          return instance;
-        }
-        // This shouldn't happen, something went wrong but to avoid blocking
-        // the whole system, dispatch the event without a target.
-        // TODO: Warn.
-        targetInst = null;
-      } else if (tag === ActivityComponent) {
-        const instance = getActivityInstanceFromFiber(nearestMounted);
-        if (instance !== null) {
-          // Queue the event to be replayed later. Abort dispatching since we
-          // don't want this event dispatched twice through the event system.
-          // TODO: If this is the first discrete event in the queue. Schedule an increased
-          // priority for this boundary.
-          return instance;
-        }
-        // This shouldn't happen, something went wrong but to avoid blocking
-        // the whole system, dispatch the event without a target.
-        // TODO: Warn.
-        targetInst = null;
-      } else if (tag === HostRoot) {
-        const root: FiberRoot = nearestMounted.stateNode;
-        if (isRootDehydrated(root)) {
-          // If this happens during a replay something went wrong and it might block
-          // the whole system.
-          return getContainerFromFiber(nearestMounted);
-        }
-        targetInst = null;
-      } else if (nearestMounted !== targetInst) {
-        // If we get an event (ex: img onload) before committing that
-        // component's mount, ignore it for now (that is, treat it as if it was an
-        // event on a non-React tree). We might also consider queueing events and
-        // dispatching them after the mount.
-        targetInst = null;
+    if (nearestMounted !== null) {
+      const blockedOn = getDehydratedInstance(nearestMounted);
+      if (blockedOn !== null) {
+        // Queue the event to be replayed later. Abort dispatching since we
+        // don't want this event dispatched twice through the event system.
+        // TODO: If this is the first discrete event in the queue. Schedule an increased
+        // priority for this boundary.
+        return blockedOn;
+      }
+      // If we get an event (ex: img onload) before committing that
+      // component's mount, ignore it for now (that is, treat it as if it was an
+      // event on a non-React tree). We might also consider queueing events and
+      // dispatching them after the mount.
+      // A boundary or root that isn't dehydrated shouldn't be a target.
+      // Something went wrong but to avoid blocking the whole system, dispatch
+      // the event without a target.
+      // TODO: Warn.
+      if (nearestMounted === targetInst && !canBeDehydrated(targetInst)) {
+        return_targetInst = targetInst;
       }
     }
   }
-  return_targetInst = targetInst;
   // We're not blocked on anything.
   return null;
+}
+
+function canBeDehydrated(fiber: Fiber): boolean {
+  const tag = fiber.tag;
+  return (
+    tag === SuspenseComponent || tag === ActivityComponent || tag === HostRoot
+  );
+}
+
+// Returns what events inside of this mounted fiber have to wait for.
+export function getDehydratedInstance(
+  fiber: Fiber,
+): null | Container | SuspenseInstance | ActivityInstance {
+  if (fiber.tag === HostRoot) {
+    const root: FiberRoot = fiber.stateNode;
+    return isRootDehydrated(root) ? getContainerFromFiber(fiber) : null;
+  }
+  return (
+    getSuspenseInstanceFromFiber(fiber) || getActivityInstanceFromFiber(fiber)
+  );
 }
 
 export function getEventPriority(domEventName: string): EventPriority {
