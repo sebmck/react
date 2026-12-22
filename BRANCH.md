@@ -209,7 +209,7 @@ Check every change for these:
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
-**Fix things instead of writing them down.** If a test fails, find out why and fix it, also if it isn't because of this branch. A list of failures that are fine hides the ones that aren't. [Known gaps](#known-gaps) and [known failures](#known-failures) are for what someone is working on.
+**Fix things instead of writing them down.** If a test fails, find out why and fix it, also if it isn't because of this branch. [Known gaps](#known-gaps) and [known failures](#known-failures) are for what someone is working on.
 
 What we work on, in this order:
 
@@ -533,7 +533,7 @@ Also run `yarn test --persistent` after a change to the commit, because React Na
 
 ### Known failures
 
-These tests fail on our machines, but not because of this branch. We're fixing them, so that every failure means something. We ran the first four with React without our changes as well, and there they fail too, with Node 24 and 26:
+These tests fail on our machines, but not because of this branch. We're fixing them. We ran the first four with React without our changes as well, and there they fail too, with Node 24 and 26:
 
 | Test | What goes wrong |
 | --- | --- |
