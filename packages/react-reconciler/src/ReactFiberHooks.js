@@ -153,6 +153,8 @@ import {
   chainThenableValue,
 } from './ReactFiberAsyncAction';
 import {
+  enterActionOfQueue,
+  exitActionOfQueue,
   peekUpdatedTransitionLane,
   requestTransitionLane,
   runQueuedAction,
@@ -3341,6 +3343,7 @@ function startTransition<S>(
   // diverges; for example, both an optimistic update and this one should
   // share the same lane.
   ReactSharedInternals.T = currentTransition;
+  const prevActionLane = enterActionOfQueue(queue);
   dispatchOptimisticSetState(fiber, false, queue, pendingState);
 
   try {
@@ -3405,6 +3408,7 @@ function startTransition<S>(
       requestUpdateLane(fiber),
     );
   } finally {
+    exitActionOfQueue(prevActionLane);
     setCurrentUpdatePriority(previousPriority);
 
     if (prevTransition !== null && currentTransition.types !== null) {

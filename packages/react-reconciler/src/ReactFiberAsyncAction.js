@@ -52,7 +52,9 @@ import reportGlobalError from 'shared/reportGlobalError';
 // can't tell which of the running actions it is part of without a mechanism
 // like AsyncContext. So we combine the lanes of all the actions that are
 // running at that point, and they finish when the last of them does. See
-// requestTransitionLane.
+// requestTransitionLane. The exception is an update that uses the function
+// returned by useTransition, while an action that was started with the same
+// function is running. Then we know that it's a part of that one.
 //
 // Updates in the same queue have to be applied in order. So if a transition
 // updates a queue that is waiting for an action, it waits for it, too. See
