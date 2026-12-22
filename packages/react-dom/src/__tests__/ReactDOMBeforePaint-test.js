@@ -105,8 +105,11 @@ describe('ReactDOMBeforePaint', () => {
     expect(list.textContent).toBe('2,0');
   });
 
+  // @gate __DEV__
   it('does not wait for a frame in act', async () => {
-    await act(() => dispatch('scroll'));
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    await React.act(() => dispatch('scroll'));
+    global.IS_REACT_ACT_ENVIRONMENT = false;
     expect(list.textContent).toBe('1,0');
     expect(frameCallbacks.length).toBe(0);
   });
