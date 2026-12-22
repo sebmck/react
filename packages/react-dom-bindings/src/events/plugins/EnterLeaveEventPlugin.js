@@ -44,64 +44,57 @@ function registerEvents() {
   registerDirectEvent('onPointerLeave');
 }
 
-// Where the last out event said that the mouse or pointer goes next.
-const nextTargets: {[outEventName: string]: null | EventTarget} = {
-  mouseout: null,
-  pointerout: null,
+type LastMove = {
+  // Where the last out event said that the mouse goes next. Null after an over event.
+  next: null | EventTarget,
+  // What the last over event was for, with all parents. Empty after an out event,
+  // because React may not hear about what the mouse is over next.
+  path: Array<any>,
 };
-// Where the out event right before an over event said that it goes. Each root around
-// the element gets the over event, so this is the same for all of them.
-const announcedTargets: WeakMap<AnyNativeEvent, null | EventTarget> =
-  new WeakMap();
+const lastMoves: {[eventTypePrefix: string]: LastMove} = {
+  mouse: {next: null, path: []},
+  pointer: {next: null, path: []},
+};
+// What was the last move before an over event. Each root around the element gets the
+// event, so this is the same for all of them.
+const movesBefore: WeakMap<AnyNativeEvent, LastMove> = new WeakMap();
+
+function getMoveBefore(eventTypePrefix: string, nativeEvent: any): LastMove {
+  let move = movesBefore.get(nativeEvent);
+  if (move === undefined) {
+    move = lastMoves[eventTypePrefix];
+    movesBefore.set(nativeEvent, move);
+    lastMoves[eventTypePrefix] = {
+      next: null,
+      // Several fingers can be at different places at once.
+      path:
+        nativeEvent.pointerType === undefined ||
+        nativeEvent.pointerType === 'mouse'
+          ? nativeEvent.composedPath()
+          : [],
+    };
+  }
+  return move;
+}
 
 // Usually, an over event comes right after an out event for the same movement, and
 // then the out event already did everything. Firefox doesn't send one if the element
 // under the mouse was removed.
-function didHandleOutEvent(
-  outEventName: string,
-  nativeEvent: AnyNativeEvent,
-  nativeEventTarget: null | EventTarget,
-): boolean {
-  if (!announcedTargets.has(nativeEvent)) {
-    announcedTargets.set(nativeEvent, nextTargets[outEventName]);
-    nextTargets[outEventName] = null;
-  }
-  const announcedTarget = announcedTargets.get(nativeEvent);
-  let target: any = nativeEventTarget;
-  while (target) {
-    if (target === announcedTarget) {
-      return true;
-    }
+function didHandleOutEvent({next}: LastMove, target: any): boolean {
+  while (target && target !== next) {
     // Outside of a shadow root, the mouse went to the element that has it.
     target = target.getRootNode ? target.getRootNode().host : null;
   }
-  return false;
+  return !!target;
 }
-
-// What the mouse was over last, with all parents, and the over event that said so.
-const lastPaths: {[overEventName: string]: Array<any>} = {};
-const previousPaths: WeakMap<AnyNativeEvent, Array<any>> = new WeakMap();
 
 // If the element under the mouse was removed, Safari says that the mouse comes from
 // nowhere, like from outside of the window. But it's still inside of the parents.
-function getParentOfRemoved(
-  overEventName: string,
-  nativeEvent: any,
-): null | Fiber {
-  if (!previousPaths.has(nativeEvent)) {
-    previousPaths.set(nativeEvent, lastPaths[overEventName] || []);
-    // Several fingers can be at different places at once.
-    lastPaths[overEventName] =
-      nativeEvent.pointerType === undefined ||
-      nativeEvent.pointerType === 'mouse'
-        ? nativeEvent.composedPath()
-        : [];
-  }
-  const path = previousPaths.get(nativeEvent) as any;
-  if (path.length === 0 || path[0].isConnected) {
-    return null;
-  }
-  const parent = path.find(node => node.isConnected);
+function getParentOfRemoved({path}: LastMove): null | Fiber {
+  const parent =
+    path.length > 0 && !path[0].isConnected
+      ? path.find(node => node.isConnected)
+      : null;
   return parent ? getClosestInstanceFromNode(parent) : null;
 }
 
@@ -137,6 +130,13 @@ function extractEvents(
     domEventName === 'mouseover' || domEventName === 'pointerover';
   const isOutEvent =
     domEventName === 'mouseout' || domEventName === 'pointerout';
+  if (!isOutEvent && !isOverEvent) {
+    // Must not be a mouse or pointer in or out - ignoring.
+    return;
+  }
+  const isPointerEvent = domEventName[0] === 'p';
+  const eventTypePrefix = isPointerEvent ? 'pointer' : 'mouse';
+  const related = (nativeEvent as any).relatedTarget;
 
   // Where an over event without an out event came from.
   let overFrom: null | Fiber = null;
@@ -146,30 +146,19 @@ function extractEvents(
     // the event in the out event of the other target. If this is replayed,
     // then it's because we couldn't dispatch against this target previously
     // so we have to do it now instead.
-    const related = (nativeEvent as any).relatedTarget;
-    const didHandle = didHandleOutEvent(
-      domEventName === 'mouseover' ? 'mouseout' : 'pointerout',
-      nativeEvent,
-      nativeEventTarget,
-    );
-    const parentOfRemoved = getParentOfRemoved(domEventName, nativeEvent);
+    const moveBefore = getMoveBefore(eventTypePrefix, nativeEvent);
     if (!related) {
-      overFrom = parentOfRemoved;
+      overFrom = getParentOfRemoved(moveBefore);
     } else {
       overFrom = getClosestInstanceFromNode(related);
       // If the related node isn't managed by React, we didn't get its mouseout.
       if (
-        didHandle &&
+        didHandleOutEvent(moveBefore, nativeEventTarget) &&
         (overFrom !== null || isContainerMarkedAsRoot(related))
       ) {
         return;
       }
     }
-  }
-
-  if (!isOutEvent && !isOverEvent) {
-    // Must not be a mouse or pointer in or out - ignoring.
-    return;
   }
 
   // The first root that gets the event calls the listeners in all of them.
@@ -190,10 +179,7 @@ function extractEvents(
   let from;
   let to;
   if (isOutEvent) {
-    const related = (nativeEvent as any).relatedTarget;
-    nextTargets[domEventName] = related;
-    // It left the element. React may not hear about what the mouse is over next.
-    lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];
+    lastMoves[eventTypePrefix] = {next: related, path: []};
     from = targetInst;
     to = related
       ? getMountedElement(getClosestInstanceFromNode(related as any))
@@ -210,16 +196,11 @@ function extractEvents(
     return;
   }
 
-  let SyntheticEventCtor = SyntheticMouseEvent;
-  let leaveEventType = 'onMouseLeave';
-  let enterEventType = 'onMouseEnter';
-  let eventTypePrefix = 'mouse';
-  if (domEventName === 'pointerout' || domEventName === 'pointerover') {
-    SyntheticEventCtor = SyntheticPointerEvent;
-    leaveEventType = 'onPointerLeave';
-    enterEventType = 'onPointerEnter';
-    eventTypePrefix = 'pointer';
-  }
+  const SyntheticEventCtor = isPointerEvent
+    ? SyntheticPointerEvent
+    : SyntheticMouseEvent;
+  const leaveEventType = isPointerEvent ? 'onPointerLeave' : 'onMouseLeave';
+  const enterEventType = isPointerEvent ? 'onPointerEnter' : 'onMouseEnter';
 
   const fromNode = from == null ? win : getNodeFromInstance(from);
   const toNode = to == null ? win : getNodeFromInstance(to);
