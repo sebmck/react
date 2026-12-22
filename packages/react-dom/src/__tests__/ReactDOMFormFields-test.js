@@ -852,6 +852,7 @@ describe('ReactDOMFormFields', () => {
         );
       }
 
+      node.focus();
       await composition('start');
       await input('n', true);
       await input('ni', true);
@@ -883,6 +884,32 @@ describe('ReactDOMFormFields', () => {
     },
   );
 
+  it('writes to a field again if it was removed while text was composed', async () => {
+    const render = value =>
+      act(() =>
+        root.render(
+          <div id="parent">
+            <input id="text" value={value} readOnly={true} />
+          </div>,
+        ),
+      );
+    await render('a');
+    const node = find('text');
+    node.focus();
+    node.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true}),
+    );
+    await render('b');
+    expect(node.value).toBe('a');
+    // Firefox and Safari don't fire blur for this.
+    node.addEventListener('blur', e => e.stopImmediatePropagation(), true);
+    const parent = find('parent');
+    parent.removeChild(node);
+    parent.appendChild(node);
+    await render('c');
+    expect(node.value).toBe('c');
+  });
+
   it('writes to a field again if a composition ends without an event', async () => {
     const render = value =>
       act(() =>
@@ -890,6 +917,7 @@ describe('ReactDOMFormFields', () => {
       );
     await render('a');
     const node = find('text');
+    node.focus();
     node.dispatchEvent(
       new CompositionEvent('compositionstart', {bubbles: true}),
     );
@@ -917,6 +945,7 @@ describe('ReactDOMFormFields', () => {
       }
       await act(() => root.render(<App />));
       const node = find('text');
+      node.focus();
       node.dispatchEvent(
         new CompositionEvent('compositionstart', {bubbles: true}),
       );
@@ -952,6 +981,7 @@ describe('ReactDOMFormFields', () => {
       }
       await act(() => root.render(<App />));
       const node = find('text');
+      node.focus();
       node.dispatchEvent(
         new CompositionEvent('compositionstart', {bubbles: true}),
       );

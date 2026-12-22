@@ -163,8 +163,13 @@ export function isChanging(
   // An app clears a field when it's done with the text, for example after it sent a
   // message. If that stayed in the field, it would be a part of the next one.
   const isCleared = hasNewValue && nextValue === '';
-  if (node === composingField && !isCleared) {
-    return true;
+  if (node === composingField) {
+    if (node.getRootNode().activeElement !== node) {
+      // Someone removed or moved it. Only Chromium has an event for that.
+      composingField = null;
+    } else if (!isCleared) {
+      return true;
+    }
   }
   if (waitForQueuedChangeEvent(node)) {
     return true;
