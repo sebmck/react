@@ -28,7 +28,7 @@ Compared to React today:
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
 - **It needs less memory.** 10,000 rows take 40% less after a few updates.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
-- **It behaves the same.** Random apps ran the same in 199 of 200 cases. The last one shows one view transition too many.
+- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 292 of the last 293 were the same. In the other one, one animation is missing.
 
 ### What doesn't yet
 
@@ -160,7 +160,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
-- **Dec 22, 06:56:** 200 random apps that hydrate [all do the same](https://github.com/sebmck/react/commit/dd634f7c14) as in React today.
+- **Dec 22, 06:56:** Pages that were rendered on the server become interactive [exactly like in React today](https://github.com/sebmck/react/commit/dd634f7c14). We checked that with 200 randomly generated apps. Before, a click could make a loading state flash.
 - **Dec 22, 06:56:** Development builds [mount 15% faster](https://github.com/sebmck/react/commit/d9a1e05486), with the same warnings.
 - **Dec 22, 06:27:** `Activity`, `ViewTransition` and `SuspenseList` are [stable on this branch](https://github.com/sebmck/react/commit/1484b9230f). They're exported in every channel and in [our types](#typescript), and their old names with `unstable_` in front still work.
 - **Dec 22, 06:27:** Deep chains of components [aren't compared twice](https://github.com/sebmck/react/commit/fa21c4ba3a) anymore, so updating 100 chains of 300 takes 3.2 ms instead of 4.7. React today takes 2.9.
@@ -177,7 +177,7 @@ When the branch got somewhere, latest first, in Central Time. The numbers are fr
 - **Dec 22, 03:10:** What T3 Code found [is fixed](https://github.com/sebmck/react/commit/4864af3ae7), for example `setState` in a component with 1,200 hooks, which takes 58 ns instead of 2,382.
 - **Dec 22, 02:49:** Reading all of the code again finds a page that [froze for several seconds](https://github.com/sebmck/react/commit/5979fbf1b0) if two elements couldn't be created, and it's fixed.
 - **Dec 22, 01:51:** Interruptions [don't add up in memory](https://github.com/sebmck/react/commit/c1b94d35b5), so 10,000 rows need 22 MB after 10 of them instead of 73.
-- **Dec 21, 22:39:** Random apps, compared with React today, find the worst bugs so far, such as [updates that got lost](https://github.com/sebmck/react/commit/ff5babace5) and [a render that never ended](https://github.com/sebmck/react/commit/a005ed946e), and these are fixed.
+- **Dec 21, 22:39:** Randomly generated apps, compared with React today, find the worst bugs so far, such as [updates that got lost](https://github.com/sebmck/react/commit/ff5babace5) and [a render that never ended](https://github.com/sebmck/react/commit/a005ed946e), and these are fixed.
 - **Dec 21, 21:52:** The [flags are gone](https://github.com/sebmck/react/commit/08d4df26e1), so there's only one way to update.
 - **Dec 21, 03:58:** Components render [while their parent's children are compared](https://github.com/sebmck/react/commit/9140a8c73d), and 4,000 rows that are split into components update in 22 to 44% less time than in React today.
 - **Dec 20, 14:33:** Content that waits for data [no longer renders over and over](https://github.com/sebmck/react/commit/66804d5937), which had kept the main thread 96% busy on a page that looked done.
@@ -296,7 +296,7 @@ Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [
 
 How well it behaves:
 
-- **Random apps:** the last 200 that hydrate all do the same as in React today, and so do 92 of 93 others. In the last one, React today animates one more boundary. We're looking into it.
+- **Randomly generated apps:** we run each one with React today and with this branch, and compare the page, effects and errors after every step. The last 200 that start with HTML from a server were all the same, and so were 92 of 93 others. In the last one, React today animates one more boundary. We're looking into it.
 - **React's own tests:** only [known failures](#tests) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
 
 ### In progress
