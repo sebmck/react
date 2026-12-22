@@ -87,3 +87,5 @@ Each takes the folders of the builds. The first is what the others are compared 
   - `refs`: a changed `ref` doesn't count as a change in a view transition.
   - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
   - `names`: elements don't keep the names of a view transition that's done.
+  - `mouse`: if what the mouse was over is gone, Safari says that the mouse comes from nowhere. The elements around it aren't entered again then. That's a bug in React today.
+  - `textarea`: `<textarea>text</textarea>` from a server keeps its text when it renders again. That's a bug in React today.
