@@ -11,6 +11,7 @@ const {
   describeSpeedup,
   findBuilds,
   bundleWithBuild,
+  withBrowser,
   withNewPage,
   getMedian,
   getTypicalDuration,
@@ -98,4 +99,4 @@ async function main() {
   console.log(UNCLEAR);
 }
 
-main();
+withBrowser(main);
