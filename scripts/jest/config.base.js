@@ -20,7 +20,7 @@ module.exports = {
   ],
   transform: {
     '^.+\\.ts$': [
-      'babel-jest',
+      require.resolve('./lazyBabelJest.js'),
       {configFile: require.resolve('../../babel.config-ts.js')},
     ],
     '.(?!ts$)': require.resolve('./preprocessor.js'),
