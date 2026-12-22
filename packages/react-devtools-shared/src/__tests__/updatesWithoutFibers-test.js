@@ -188,4 +188,45 @@ describe('updates without fibers', () => {
       }
     }
   });
+
+  // @reactVersion >= 18.0
+  it('shows elements that have no fiber, and keeps them when they get one', () => {
+    store.componentFilters = [];
+    const Leaf = () => 'leaf';
+    mount(value => (
+      <section>
+        <div>
+          <b title={value}>text</b>
+          <i>
+            <u /> text
+          </i>
+          {value > 1 ? <Leaf /> : null}
+        </div>
+      </section>
+    ));
+    const before = printStore(store);
+    expect(before).toContain('<b>');
+    expect(before).toContain('<u>');
+    const getElements = () =>
+      Array.from({length: store.numElements}, (_, i) =>
+        store.getElementAtIndex(i),
+      ).filter(element => element.displayName !== 'Leaf');
+    const getIDs = () => getElements().map(element => element.id);
+    const ids = getIDs();
+    const getTitle = () => {
+      const {id} = getElements().find(({displayName}) => displayName === 'b');
+      const {rendererInterfaces} = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+      const [renderer] = rendererInterfaces.values();
+      return renderer.inspectElement(1, id, null, true).value.props.data.title;
+    };
+    expect(getTitle()).toBe(0);
+    utils.act(() => set(1));
+    expect(printStore(store)).toBe(before);
+    expect(getIDs()).toEqual(ids);
+    expect(getTitle()).toBe(1);
+    utils.act(() => set(2));
+    expect(printStore(store)).toContain('<Leaf>');
+    expect(getIDs()).toEqual(ids);
+    expect(getTitle()).toBe(2);
+  });
 });

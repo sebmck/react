@@ -365,12 +365,13 @@ export function commitPlainChildren(
   }
 }
 
+// Those of an element that already had some are used again, with the latest props. They're
+// in the order of the nodes.
 function createFibers(
   parent: Fiber,
   children: any,
   nodes: PlainNodes,
-  // If it's only to look at them, they're collected here in the order of the nodes.
-  standIns: Array<Fiber> | null,
+  fibers: Array<Fiber>,
 ): Fiber | null {
   const isList = isArray(children);
   const count = isList ? children.length : 1;
@@ -382,58 +383,46 @@ function createFibers(
       continue;
     }
     const isElement = typeof child === 'object';
-    let fiber: Fiber = isElement
-      ? createFiberFromPlainElement(child, parent.mode)
-      : // eslint-disable-next-line react-internal/safe-string-coercion
-        createFiberFromText('' + child, parent.mode, NoLanes);
-    if (standIns !== null && nextNode < standIns.length) {
-      standIns[nextNode].pendingProps = fiber.pendingProps;
-      fiber = standIns[nextNode];
+    let fiber: Fiber;
+    if (nextNode < fibers.length) {
+      fiber = fibers[nextNode];
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      fiber.pendingProps = isElement ? child.props : '' + child;
+    } else {
+      fiber = isElement
+        ? createFiberFromPlainElement(child, parent.mode)
+        : // eslint-disable-next-line react-internal/safe-string-coercion
+          createFiberFromText('' + child, parent.mode, NoLanes);
+      fibers.push(fiber);
+      fiber.renderId = PermanentFiberId;
+      fiber.stateNode = nodes[nextNode];
+      fiber.index = i;
+      fiber.return = parent;
+      if (previous === null) {
+        first = fiber;
+      } else {
+        previous.sibling = fiber;
+      }
     }
-    const node = nodes[nextNode++];
-    fiber.renderId = PermanentFiberId;
+    nextNode++;
     fiber.memoizedProps = fiber.pendingProps;
-    fiber.stateNode = node;
-    fiber.index = i;
-    fiber.return = parent;
-    if (standIns !== null) {
-      standIns[nextNode - 1] = fiber;
-    } else {
-      connectInstance(fiber, node);
-    }
     if (isElement && !shouldSetTextContent(child.type, child.props)) {
-      fiber.child = createFibers(fiber, child.props.children, nodes, standIns);
-    }
-    if (previous === null) {
-      first = fiber;
-    } else {
-      previous.sibling = fiber;
+      const firstChild = createFibers(
+        fiber,
+        child.props.children,
+        nodes,
+        fibers,
+      );
+      fiber.child = firstChild || fiber.child;
     }
     previous = fiber;
   }
   return first;
 }
 
-// Called while rendering, before the children of a permanent fiber render as fibers.
-export function createPermanentChildren(permanent: Fiber): void {
-  const nodes = getPlainNodes(permanent);
-  if (nodes !== null) {
-    nextNode = 0;
-    permanent.child = createFibers(
-      permanent,
-      permanent.memoizedProps.children,
-      nodes,
-      null,
-    );
-    permanent.updateQueue = null;
-    // A paused render may have compared the elements.
-    markClassInstanceUsed(permanent);
-  }
-}
-
 // Events and tools can ask for the fiber of any node. They don't change it, so they get
-// others that only point to the tree. As long as there are no permanent ones, these are
-// always the same, and have the latest props once someone asks again.
+// one that points to the tree, but that isn't in it. As long as nothing else needs them,
+// these are always the same, and have the latest props once someone asks again.
 type StandIns = {props: any, fibers: Array<Fiber>};
 const standInsOfNodes: WeakMap<PlainNodes, StandIns> = new WeakMap();
 
@@ -451,6 +440,21 @@ function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
     createFibers(fiber, props.children, nodes, fibers);
   }
   return fibers;
+}
+
+// Called while rendering, before the children of a permanent fiber render as fibers.
+export function createPermanentChildren(permanent: Fiber): void {
+  const nodes = getPlainNodes(permanent);
+  if (nodes !== null) {
+    const fibers = getStandIns(permanent, nodes);
+    for (let i = 0; i < nodes.length; i++) {
+      connectInstance(fibers[i], nodes[i]);
+    }
+    permanent.child = nodes.length > 0 ? fibers[0] : null;
+    permanent.updateQueue = null;
+    // A paused render may have compared the elements.
+    markClassInstanceUsed(permanent);
+  }
 }
 
 export function getFiberOfNode(fiber: Fiber, node: any): Fiber {

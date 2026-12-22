@@ -167,6 +167,7 @@ export type ReactRenderer = {
   // Only injected by React v16.8+ in order to support hooks inspection.
   // Only with one permanent tree.
   forEachDirectUpdate?: ForEachDirectUpdate,
+  getFirstStandIn?: (fiber: Fiber) => Fiber | null,
   currentDispatcherRef?: LegacyDispatcherRef | CurrentDispatcherRef,
   // Only injected by React v16.9+ in DEV mode.
   // Enables DevTools to append owners-only component stack to error messages.
