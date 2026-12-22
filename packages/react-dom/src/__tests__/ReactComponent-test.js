@@ -520,6 +520,77 @@ describe('ReactComponent', () => {
     );
   });
 
+  describe.each([
+    'react.element',
+    'react.transitional.element',
+    'Symbol(react.transitional.element)',
+  ])('with an object from JSON that looks like an element (%s)', name => {
+    const message = 'Objects are not valid as a React child';
+    const json = JSON.parse(
+      JSON.stringify({
+        $$typeof: name,
+        type: 'b',
+        key: null,
+        ref: null,
+        props: {title: 'title', children: 'text'},
+      }),
+    );
+    function Returns({value}) {
+      return value;
+    }
+    const places = {
+      'the root': child => child,
+      'an element': child => <div>{child}</div>,
+      'one of several children': child => (
+        <div>
+          <i />
+          {child}
+          text
+        </div>
+      ),
+      'an array': child => <div>{[<i key="i" />, child]}</div>,
+      'an element inside of others': child => (
+        <main>
+          <section>
+            <p>{child}</p>
+          </section>
+        </main>
+      ),
+      'what a component returns': child => <Returns value={child} />,
+    };
+
+    it.each(Object.keys(places))('rejects it in %s', async place => {
+      const render = places[place];
+
+      // When it's created.
+      const container = document.createElement('div');
+      await expect(
+        act(() => ReactDOMClient.createRoot(container).render(render(json))),
+      ).rejects.toThrow(message);
+      expect(container.innerHTML).toBe('');
+
+      // Instead of something that's there already.
+      const previous = ['before', <b key="b">before</b>, null];
+      for (let i = 0; i < previous.length; i++) {
+        const otherContainer = document.createElement('div');
+        const root = ReactDOMClient.createRoot(otherContainer);
+        await act(() => root.render(render(previous[i])));
+        await expect(act(() => root.render(render(json)))).rejects.toThrow(
+          message,
+        );
+        expect(otherContainer.innerHTML).toBe('');
+      }
+    });
+
+    it.each(Object.keys(places))('rejects it in %s on the server', place => {
+      const element = places[place](json);
+      expect(() => ReactDOMServer.renderToString(element)).toThrow(message);
+      expect(() => ReactDOMServer.renderToStaticMarkup(element)).toThrow(
+        message,
+      );
+    });
+  });
+
   it('throws if a plain object is used as a child when using SSR', async () => {
     const children = {
       x: <span />,

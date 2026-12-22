@@ -639,4 +639,81 @@ describe('ReactDOMResuming', () => {
     await waitForAll(['B2']);
     expect(container.textContent).toBe('idleidle');
   });
+
+  // @gate enableSuspenseList
+  it('commits a transition once if a SuspenseList in it was finished before', async () => {
+    let commits = 0;
+    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject: () => 1,
+      onCommitFiberRoot: () => commits++,
+      onPostCommitFiberRoot() {},
+      onCommitFiberUnmount() {},
+      onScheduleFiberRoot() {},
+    };
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactDOM = require('react-dom');
+      ReactDOMClient = require('react-dom/client');
+      Scheduler = require('scheduler');
+      ({act, waitFor} = require('internal-test-utils'));
+      const List = React.unstable_SuspenseList;
+      const set = {};
+      const never = new Promise(() => {});
+      const Counter = ({name}) => {
+        const [count, setCount] = React.useState(0);
+        set[name] = setCount;
+        Scheduler.log(name + count);
+        return name + count + ' ';
+      };
+      const Inner = React.memo(() => (
+        <List revealOrder="together">
+          <Counter name="Inner" />
+          <i />
+        </List>
+      ));
+      const Data = () => React.use(never);
+      const Row = () => {
+        const [isWaiting, setIsWaiting] = React.useState(false);
+        set.isWaiting = setIsWaiting;
+        return (
+          <React.Suspense fallback="Loading ">
+            {isWaiting ? <Data /> : <Counter name="Row" />}
+          </React.Suspense>
+        );
+      };
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <>
+            <Counter name="Before" />
+            <List revealOrder="together">
+              <Inner />
+              <Row />
+            </List>
+            <Counter name="After" />
+          </>,
+        ),
+      );
+      Scheduler.unstable_clearLog();
+      await act(() => set.isWaiting(true));
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => {
+          set.isWaiting(false);
+          set.Inner(1);
+          set.After(1);
+        });
+        await waitFor(['Inner1', 'Row0']);
+        ReactDOM.flushSync(() => set.Before(1));
+        commits = 0;
+      });
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe('Before1 Inner1 Row0 After1 ');
+      expect(commits).toBe(1);
+    } finally {
+      delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    }
+  });
 });

@@ -381,6 +381,19 @@ export const cases = {
   compositionReplace: () => (
     <Controlled name="text" change={value => value.replace(/に/g, 'ニ')} />
   ),
+  compositionLater() {
+    const [value, setValue] = useField('text', '');
+    return (
+      <input
+        id="text"
+        value={value}
+        onChange={event => {
+          const next = event.target.value.toUpperCase();
+          setTimeout(() => setValue(next), 20);
+        }}
+      />
+    );
+  },
   compositionIgnored: () => (
     <Controlled name="text" change={(value, old) => old} />
   ),
@@ -485,6 +498,22 @@ export const cases = {
         <button id="toggle" onClick={() => setChecked(!checked)} />
       </>
     );
+  },
+  movedEditor() {
+    const [moved, setMoved] = useState(false);
+    window.move = () => flushSync(() => setMoved(true));
+    const editor = (
+      <p
+        key="editor"
+        id="editor"
+        contentEditable={true}
+        suppressContentEditableWarning={true}>
+        <b>one</b>
+        {moved ? ' tw' : ' two'}
+      </p>
+    );
+    const line = <hr key="line" />;
+    return <div>{moved ? [line, editor] : [editor, line]}</div>;
   },
   hydrated: () => (
     <form>

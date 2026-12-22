@@ -88,13 +88,31 @@ import {
 } from './ReactFiberCallUserSpace';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
+import hasOwnProperty from 'shared/hasOwnProperty';
 
 function shouldProfile(current: Fiber): boolean {
-  return (
+  return (current.mode & ProfileMode) !== NoMode;
+}
+
+// These are nothing in a build without the profiler.
+function startTimer(fiber: Fiber): void {
+  if (
     enableProfilerTimer &&
     enableProfilerCommitHooks &&
-    (current.mode & ProfileMode) !== NoMode
-  );
+    shouldProfile(fiber)
+  ) {
+    startEffectTimer();
+  }
+}
+
+function recordDuration(fiber: Fiber): void {
+  if (
+    enableProfilerTimer &&
+    enableProfilerCommitHooks &&
+    shouldProfile(fiber)
+  ) {
+    recordEffectDuration(fiber);
+  }
 }
 
 export function commitHookLayoutEffects(
@@ -105,13 +123,9 @@ export function commitHookLayoutEffects(
   // This is done to prevent sibling component effects from interfering with each other,
   // e.g. a destroy function in one component should never override a ref set
   // by a create function in another component during the same commit.
-  if (shouldProfile(finishedWork)) {
-    startEffectTimer();
-    commitHookEffectListMount(hookFlags, finishedWork);
-    recordEffectDuration(finishedWork);
-  } else {
-    commitHookEffectListMount(hookFlags, finishedWork);
-  }
+  startTimer(finishedWork);
+  commitHookEffectListMount(hookFlags, finishedWork);
+  recordDuration(finishedWork);
 }
 
 export function commitHookLayoutUnmountEffects(
@@ -124,21 +138,9 @@ export function commitHookLayoutUnmountEffects(
   // This prevents sibling component effects from interfering with each other,
   // e.g. a destroy function in one component should never override a ref set
   // by a create function in another component during the same commit.
-  if (shouldProfile(finishedWork)) {
-    startEffectTimer();
-    commitHookEffectListUnmount(
-      hookFlags,
-      finishedWork,
-      nearestMountedAncestor,
-    );
-    recordEffectDuration(finishedWork);
-  } else {
-    commitHookEffectListUnmount(
-      hookFlags,
-      finishedWork,
-      nearestMountedAncestor,
-    );
-  }
+  startTimer(finishedWork);
+  commitHookEffectListUnmount(hookFlags, finishedWork, nearestMountedAncestor);
+  recordDuration(finishedWork);
 }
 
 export function commitHookEffectListMount(
@@ -266,7 +268,8 @@ export function commitHookEffectListUnmount(
           // Unmount
           const inst = effect.inst;
           const destroy = inst.destroy;
-          if (destroy !== undefined) {
+          // An effect that returns null only gets a warning in development.
+          if (destroy != null) {
             inst.destroy = undefined;
             if (enableSchedulingProfiler) {
               if ((flags & HookPassive) !== NoHookEffect) {
@@ -309,13 +312,9 @@ export function commitHookPassiveMountEffects(
   finishedWork: Fiber,
   hookFlags: HookFlags,
 ) {
-  if (shouldProfile(finishedWork)) {
-    startEffectTimer();
-    commitHookEffectListMount(hookFlags, finishedWork);
-    recordEffectDuration(finishedWork);
-  } else {
-    commitHookEffectListMount(hookFlags, finishedWork);
-  }
+  startTimer(finishedWork);
+  commitHookEffectListMount(hookFlags, finishedWork);
+  recordDuration(finishedWork);
 }
 
 export function commitHookPassiveUnmountEffects(
@@ -323,21 +322,9 @@ export function commitHookPassiveUnmountEffects(
   nearestMountedAncestor: null | Fiber,
   hookFlags: HookFlags,
 ) {
-  if (shouldProfile(finishedWork)) {
-    startEffectTimer();
-    commitHookEffectListUnmount(
-      hookFlags,
-      finishedWork,
-      nearestMountedAncestor,
-    );
-    recordEffectDuration(finishedWork);
-  } else {
-    commitHookEffectListUnmount(
-      hookFlags,
-      finishedWork,
-      nearestMountedAncestor,
-    );
-  }
+  startTimer(finishedWork);
+  commitHookEffectListUnmount(hookFlags, finishedWork, nearestMountedAncestor);
+  recordDuration(finishedWork);
 }
 
 export function commitClassLayoutLifecycles(
@@ -377,39 +364,22 @@ export function commitClassLayoutLifecycles(
         }
       }
     }
-    if (shouldProfile(finishedWork)) {
-      startEffectTimer();
-      if (__DEV__) {
-        runWithFiberInDEV(
-          finishedWork,
-          callComponentDidMountInDEV,
-          finishedWork,
-          instance,
-        );
-      } else {
-        try {
-          instance.componentDidMount();
-        } catch (error) {
-          captureCommitPhaseError(finishedWork, finishedWork.return, error);
-        }
-      }
-      recordEffectDuration(finishedWork);
+    startTimer(finishedWork);
+    if (__DEV__) {
+      runWithFiberInDEV(
+        finishedWork,
+        callComponentDidMountInDEV,
+        finishedWork,
+        instance,
+      );
     } else {
-      if (__DEV__) {
-        runWithFiberInDEV(
-          finishedWork,
-          callComponentDidMountInDEV,
-          finishedWork,
-          instance,
-        );
-      } else {
-        try {
-          instance.componentDidMount();
-        } catch (error) {
-          captureCommitPhaseError(finishedWork, finishedWork.return, error);
-        }
+      try {
+        instance.componentDidMount();
+      } catch (error) {
+        captureCommitPhaseError(finishedWork, finishedWork.return, error);
       }
     }
+    recordDuration(finishedWork);
   } else {
     const prevProps = resolveClassComponentProps(
       finishedWork.type,
@@ -447,53 +417,29 @@ export function commitClassLayoutLifecycles(
         }
       }
     }
-    if (shouldProfile(finishedWork)) {
-      startEffectTimer();
-      if (__DEV__) {
-        runWithFiberInDEV(
-          finishedWork,
-          callComponentDidUpdateInDEV,
-          finishedWork,
-          instance,
-          prevProps,
-          prevState,
-          instance.__reactInternalSnapshotBeforeUpdate,
-        );
-      } else {
-        try {
-          instance.componentDidUpdate(
-            prevProps,
-            prevState,
-            instance.__reactInternalSnapshotBeforeUpdate,
-          );
-        } catch (error) {
-          captureCommitPhaseError(finishedWork, finishedWork.return, error);
-        }
-      }
-      recordEffectDuration(finishedWork);
+    startTimer(finishedWork);
+    if (__DEV__) {
+      runWithFiberInDEV(
+        finishedWork,
+        callComponentDidUpdateInDEV,
+        finishedWork,
+        instance,
+        prevProps,
+        prevState,
+        instance.__reactInternalSnapshotBeforeUpdate,
+      );
     } else {
-      if (__DEV__) {
-        runWithFiberInDEV(
-          finishedWork,
-          callComponentDidUpdateInDEV,
-          finishedWork,
-          instance,
+      try {
+        instance.componentDidUpdate(
           prevProps,
           prevState,
           instance.__reactInternalSnapshotBeforeUpdate,
         );
-      } else {
-        try {
-          instance.componentDidUpdate(
-            prevProps,
-            prevState,
-            instance.__reactInternalSnapshotBeforeUpdate,
-          );
-        } catch (error) {
-          captureCommitPhaseError(finishedWork, finishedWork.return, error);
-        }
+      } catch (error) {
+        captureCommitPhaseError(finishedWork, finishedWork.return, error);
       }
     }
+    recordDuration(finishedWork);
   }
 }
 
@@ -721,41 +667,23 @@ export function safelyCallComponentWillUnmount(
     current.memoizedProps,
   );
   instance.state = current.memoizedState;
-  if (shouldProfile(current)) {
-    startEffectTimer();
-    if (__DEV__) {
-      runWithFiberInDEV(
-        current,
-        callComponentWillUnmountInDEV,
-        current,
-        nearestMountedAncestor,
-        instance,
-      );
-    } else {
-      try {
-        instance.componentWillUnmount();
-      } catch (error) {
-        captureCommitPhaseError(current, nearestMountedAncestor, error);
-      }
-    }
-    recordEffectDuration(current);
+  startTimer(current);
+  if (__DEV__) {
+    runWithFiberInDEV(
+      current,
+      callComponentWillUnmountInDEV,
+      current,
+      nearestMountedAncestor,
+      instance,
+    );
   } else {
-    if (__DEV__) {
-      runWithFiberInDEV(
-        current,
-        callComponentWillUnmountInDEV,
-        current,
-        nearestMountedAncestor,
-        instance,
-      );
-    } else {
-      try {
-        instance.componentWillUnmount();
-      } catch (error) {
-        captureCommitPhaseError(current, nearestMountedAncestor, error);
-      }
+    try {
+      instance.componentWillUnmount();
+    } catch (error) {
+      captureCommitPhaseError(current, nearestMountedAncestor, error);
     }
   }
+  recordDuration(current);
 }
 
 // Hardly any refs return a cleanup function, so there's no field for it on every
@@ -806,7 +734,11 @@ function commitAttachRef(finishedWork: Fiber) {
         instanceToUse = finishedWork.stateNode;
     }
     if (typeof ref === 'function') {
-      if (shouldProfile(finishedWork)) {
+      if (
+        enableProfilerTimer &&
+        enableProfilerCommitHooks &&
+        shouldProfile(finishedWork)
+      ) {
         try {
           startEffectTimer();
           setRefCleanup(finishedWork, ref(instanceToUse));
@@ -822,7 +754,7 @@ function commitAttachRef(finishedWork: Fiber) {
         // phase (markRef).
         if (typeof ref === 'string') {
           console.error('String refs are no longer supported.');
-        } else if (!ref.hasOwnProperty('current')) {
+        } else if (!hasOwnProperty.call(ref, 'current')) {
           console.error(
             'Unexpected ref object provided for %s. ' +
               'Use either a ref-setter function or React.createRef().',
@@ -863,7 +795,11 @@ export function safelyDetachRef(
     const refCleanup = getRefCleanup(current);
     if (typeof refCleanup === 'function') {
       try {
-        if (shouldProfile(current)) {
+        if (
+          enableProfilerTimer &&
+          enableProfilerCommitHooks &&
+          shouldProfile(current)
+        ) {
           try {
             startEffectTimer();
             if (__DEV__) {
@@ -889,7 +825,11 @@ export function safelyDetachRef(
       }
     } else if (typeof ref === 'function') {
       try {
-        if (shouldProfile(current)) {
+        if (
+          enableProfilerTimer &&
+          enableProfilerCommitHooks &&
+          shouldProfile(current)
+        ) {
           try {
             startEffectTimer();
             if (__DEV__) {

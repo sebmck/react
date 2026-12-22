@@ -438,7 +438,7 @@ async function runCheck(browser, build, index, server, check) {
 }
 
 async function main() {
-  const builds = findBuilds(process.argv.slice(2));
+  const builds = findBuilds(process.argv.slice(2), {allowFastBuilds: true});
   if (builds.length === 0) {
     console.error('Usage: node check-browsers.js <build> [more builds]');
     process.exit(2);
@@ -447,7 +447,10 @@ async function main() {
     build.script = (await bundleWithBuild(build, 'src/browser-app.js')).text;
   }
   const server = process.env.SERVER
-    ? await startServer(findBuilds([process.env.SERVER])[0], builds)
+    ? await startServer(
+        findBuilds([process.env.SERVER], {allowFastBuilds: true})[0],
+        builds
+      )
     : null;
   const only = process.env.ONLY ? process.env.ONLY.split(',') : [''];
 

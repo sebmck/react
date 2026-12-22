@@ -4,11 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 const playwright = require('playwright');
+const {FAST_BUILD_MARKER} = require('./build');
 
 const PACKAGES = ['react', 'react-dom', 'scheduler'];
 
 // Each argument is a folder that has react, react-dom and scheduler in it.
-function findBuilds(folders) {
+function findBuilds(folders, {allowFastBuilds = false} = {}) {
   return folders.map(folder => {
     const given = path.resolve(folder);
     // Bundlers follow links in some imports. If the folder is a link, like /tmp on a
@@ -19,6 +20,12 @@ function findBuilds(folders) {
         console.error(`There's no build of ${name} in ${root}.`);
         process.exit(2);
       }
+    }
+    if (!allowFastBuilds && fs.existsSync(path.join(root, FAST_BUILD_MARKER))) {
+      console.error(
+        `${root} was built with FAST=1. That isn't what we ship, so it can't be measured.`
+      );
+      process.exit(2);
     }
     return {name: path.basename(given), root};
   });
@@ -44,6 +51,12 @@ function resolveInBuild(build, request, conditions) {
     : path.join(folder, target);
 }
 
+// Without this, a bundle that isn't an ES module runs in sloppy mode, also what comes from
+// ES modules. Only CommonJS files with their own 'use strict' would be in strict mode, and
+// that's React today, but not this branch. Then a function that uses `arguments`, such as
+// createElement, needs twice the memory in one of them. Apps load ES modules.
+const STRICT = {js: '"use strict";'};
+
 // Bundles a file of this fixture with the React of one build.
 async function bundleWithBuild(build, file, options) {
   const define = {
@@ -60,6 +73,7 @@ async function bundleWithBuild(build, file, options) {
     bundle: true,
     write: false,
     format: 'iife',
+    banner: STRICT,
     jsx: 'automatic',
     loader: {'.js': 'jsx'},
     ...options,
@@ -124,12 +138,26 @@ async function launchBrowser(name = process.env.BROWSER || 'chromium') {
   });
 }
 
-// Runs a callback with a page in a new browser, so that nothing is left over
-// from what was measured before.
-async function withNewPage(script, callback) {
-  const browser = await launchBrowser();
+let browser = null;
+
+// Runs a script that opens pages. They're all in one browser, because starting one
+// takes longer than many of the measurements.
+async function withBrowser(main) {
+  browser = await launchBrowser();
   try {
-    const page = await browser.newPage();
+    await main();
+  } finally {
+    await browser.close();
+  }
+}
+
+// Runs a callback with a new page. Each one is in a context of its own. Chromium, Firefox
+// and WebKit all start another process for that, so nothing is left over from what was
+// measured before, also no compiled code.
+async function withNewPage(script, callback) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
     await page.setContent('<body></body>');
     // Only what was created recently. If the browser has to collect everything it can, with
     // HeapProfiler.collectGarbage, it also throws away what it knows about the code. That
@@ -142,7 +170,7 @@ async function withNewPage(script, callback) {
     await page.addScriptTag({content: script});
     return await callback(page);
   } finally {
-    await browser.close();
+    await context.close();
   }
 }
 
@@ -163,6 +191,11 @@ function getLowerQuartile(numbers) {
 // example removing what the one before added. Often only one of them is slow, and a fast
 // one of all updates would never show that. So this is the average of both.
 function getTypicalDuration(durations) {
+  // WebKit's clock only has whole milliseconds. One update takes 0 or 1 of them, but
+  // the mean of many is right.
+  if (process.env.BROWSER === 'webkit') {
+    return durations.reduce((sum, ms) => sum + ms, 0) / durations.length;
+  }
   const even = durations.filter((_, i) => i % 2 === 0);
   const odd = durations.filter((_, i) => i % 2 === 1);
   return odd.length === 0
@@ -210,6 +243,7 @@ function saveRuns(label, builds, runs) {
 }
 
 module.exports = {
+  STRICT,
   UNCLEAR,
   addCopy,
   describeSpeedup,
@@ -217,6 +251,7 @@ module.exports = {
   findBuilds,
   bundleWithBuild,
   launchBrowser,
+  withBrowser,
   withNewPage,
   getMedian,
   getTypicalDuration,

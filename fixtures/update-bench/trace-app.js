@@ -915,7 +915,7 @@ function parseOptions() {
     throw new TraceError('It needs --component, --functions, or both.');
   }
   return {
-    builds: findBuilds([folderA, folderB]),
+    builds: findBuilds([folderA, folderB], {allowFastBuilds: true}),
     seed,
     features: parseFeatures(features),
     component,

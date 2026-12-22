@@ -33,6 +33,8 @@ describe('EnterLeaveEventPlugin', () => {
   afterEach(() => {
     document.body.removeChild(container);
     container = null;
+    // A test may have replaced it.
+    delete document.readyState;
   });
 
   it('should set onMouseLeave relatedTarget properly in iframe', async () => {
@@ -494,6 +496,98 @@ describe('EnterLeaveEventPlugin', () => {
     log.length = 0;
     await move(null, below, ['mouseover']);
     expect(log).toEqual(['enter parent', 'enter below']);
+  });
+
+  it('enters an element if the mouse comes from what is not hydrated yet', async () => {
+    const log = [];
+    const listen = name => ({
+      onMouseEnter: () => log.push('enter ' + name),
+      onMouseLeave: () => log.push('leave ' + name),
+      onMouseOver: () => log.push('over ' + name),
+    });
+    // The server still sends what's in the boundary, so it only has a fallback.
+    Object.defineProperty(document, 'readyState', {
+      configurable: true,
+      get: () => 'loading',
+    });
+    container.innerHTML =
+      '<div><!--$?--><template id="B:0"></template><i></i><!--/$--><b></b></div>' +
+      '<section></section>';
+    await act(() => {
+      ReactDOMClient.hydrateRoot(
+        container,
+        <>
+          <div {...listen('parent')}>
+            <React.Suspense fallback={<i />}>text</React.Suspense>
+            <b {...listen('button')} />
+          </div>
+          <section {...listen('section')} />
+        </>,
+      );
+    });
+    const inside = container.querySelector('i');
+    const button = container.querySelector('b');
+    const move = (from, to, types) =>
+      act(() => {
+        types.forEach(type => {
+          const [target, relatedTarget] =
+            type === 'mouseout' ? [from, to] : [to, from];
+          target.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              relatedTarget,
+            }),
+          );
+        });
+      });
+    await move(inside, button, ['mouseout', 'mouseover']);
+    expect(log).toEqual([
+      'over button',
+      'over parent',
+      'enter parent',
+      'enter button',
+    ]);
+    log.length = 0;
+    await move(button, inside, ['mouseout', 'mouseover']);
+    expect(log).toEqual(['leave button', 'leave parent']);
+    // The browser removes what the mouse is over, so it only says where it is now.
+    log.length = 0;
+    await move(inside, button, ['mouseover']);
+    expect(log).toEqual([
+      'over button',
+      'over parent',
+      'enter parent',
+      'enter button',
+    ]);
+  });
+
+  it('enters an element if HTML from the server that is not hydrated yet was replaced', async () => {
+    const log = [];
+    container.innerHTML = '<div><p><i></i></p><b></b></div>';
+    const outside = document.createElement('main');
+    container.appendChild(outside);
+    await act(() => {
+      ReactDOMClient.createRoot(outside).render(
+        <button
+          onMouseOver={() => log.push('over')}
+          onMouseEnter={() => log.push('enter')}
+        />,
+      );
+      // It's marked as a root, but nothing in it is from React.
+      ReactDOMClient.createRoot(container.firstChild);
+    });
+    const over = (target, relatedTarget) =>
+      act(() =>
+        target.dispatchEvent(
+          new MouseEvent('mouseover', {bubbles: true, relatedTarget}),
+        ),
+      );
+    const inside = container.querySelector('i');
+    await over(inside, document.body);
+    inside.remove();
+    await over(outside.firstChild, null);
+    expect(log).toEqual(['over', 'enter']);
   });
 
   it('does not leave what is around a shadow root when the mouse moves into a root inside', async () => {

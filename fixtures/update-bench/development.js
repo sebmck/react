@@ -20,6 +20,7 @@ const {chromium} = require('playwright');
 const {
   findBuilds,
   bundleWithBuild,
+  withBrowser,
   withNewPage,
   getMedian,
 } = require('./builds');
@@ -223,4 +224,4 @@ async function main() {
   }
 }
 
-main();
+withBrowser(main);

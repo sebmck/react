@@ -98,6 +98,8 @@ export type EarlyRender = {
   renderedLanes: Lanes,
   // The number of the last change to anything when it rendered.
   change: number,
+  // How many components mounted before it. They render in the order of the page.
+  order: number,
   // A class only has one place for this, so it says which fiber it belongs to.
   work: Fiber,
   // Whether it's in mountedEarly or updatedEarly.
@@ -198,6 +200,8 @@ export function getEarlyRenderedProps(current: Fiber): any {
   return work.pendingProps;
 }
 
+let mountCount = 0;
+
 function renderWork(
   // It's null for a component that's added.
   current: Fiber | null,
@@ -212,6 +216,7 @@ function renderWork(
     lanes: 0,
     renderedLanes: renderLanes,
     change: lastChange,
+    order: current === null ? mountCount++ : 0,
     work,
     isKept: false,
   };
@@ -339,9 +344,10 @@ function needsMountWarning(type: any): boolean {
 
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once. Then they're taken in the same order. What created
-// the element can render again before that, so nothing in here keeps these in memory.
-type EarlyMounts = WeakMap<any, {fibers: Array<Fiber>, next: number}>;
+// but it can be used more than once. Then they're taken in the order in which they
+// rendered, which is the one of the page. What created the element can render again before
+// that, so nothing in here keeps these in memory.
+type EarlyMounts = WeakMap<any, Array<EarlyRender>>;
 let mountedEarly: EarlyMounts | null = null;
 // The same for components that were there already. Their permanent fibers point to these,
 // until another render works on them.
@@ -418,10 +424,8 @@ export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
       (permanent.alternate === null ||
         permanent.alternate.renderId !== currentRenderId)
     ) {
-      if (permanent.alternate !== null) {
-        // Another paused render may still need that one.
-        rememberReplacedWork(permanent.alternate);
-      }
+      // Another paused render may still need that one.
+      rememberReplacedWork(permanent.alternate);
       permanent.alternate = work;
       work.childLanes = permanent.childLanes;
     }
@@ -438,9 +442,14 @@ export function keepMounts(fiber: Fiber): void {
     mountedEarly = allMounts;
     const mounts = allMounts.get(props);
     if (mounts === undefined) {
-      allMounts.set(props, {fibers: [fiber], next: 0});
+      allMounts.set(props, [render]);
     } else {
-      mounts.fibers.push(fiber);
+      // The one that needs a fiber is kept before those that were added in front of it.
+      let index = mounts.length;
+      while (index > 0 && mounts[index - 1].order > render.order) {
+        index--;
+      }
+      mounts.splice(index, 0, render);
     }
   }
   let child = fiber.child;
@@ -466,12 +475,12 @@ export function takeMount(
     return null;
   }
   const mounts = mountedEarly.get(element.props);
-  if (mounts === undefined || mounts.next === mounts.fibers.length) {
+  if (mounts === undefined || mounts.length === 0) {
     return null;
   }
-  const fiber = mounts.fibers[mounts.next++];
-  const render = getEarlyRender(fiber);
-  if (render === null) {
+  const render: EarlyRender = mounts.shift() as any;
+  const fiber = render.work;
+  if (getEarlyRender(fiber) !== render) {
     return null;
   }
   render.isKept = false;
@@ -524,9 +533,7 @@ export function connectEarlyWork(permanent: Fiber, work: Fiber): void {
   if (previousWork === work) {
     return;
   }
-  if (previousWork !== null) {
-    rememberReplacedWork(previousWork);
-  }
+  rememberReplacedWork(previousWork);
   permanent.alternate = work;
 }
 

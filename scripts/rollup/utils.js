@@ -4,8 +4,6 @@ const ncp = require('ncp').ncp;
 const path = require('path');
 const mkdirp = require('mkdirp');
 const rimraf = require('rimraf');
-const exec = require('child_process').exec;
-const targz = require('targz');
 
 function asyncCopyTo(from, to) {
   return asyncMkDirP(path.dirname(to)).then(
@@ -23,30 +21,6 @@ function asyncCopyTo(from, to) {
           }
         });
       })
-  );
-}
-
-function asyncExecuteCommand(command) {
-  return new Promise((resolve, reject) =>
-    exec(command, (error, stdout) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve(stdout);
-    })
-  );
-}
-
-function asyncExtractTar(options) {
-  return new Promise((resolve, reject) =>
-    targz.decompress(options, error => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve();
-    })
   );
 }
 
@@ -85,8 +59,6 @@ function resolvePath(filepath) {
 module.exports = {
   asyncCopyTo,
   resolvePath,
-  asyncExecuteCommand,
-  asyncExtractTar,
   asyncMkDirP,
   asyncRimRaf,
 };

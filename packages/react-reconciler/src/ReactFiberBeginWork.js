@@ -456,7 +456,7 @@ export function renderForwardRef(
     markComponentRenderStopped();
   }
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return DidBailOut;
   }
   if (propsWithoutRef !== nextProps) {
@@ -1488,7 +1488,7 @@ export function renderFunctionComponent(
     markComponentRenderStopped();
   }
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return DidBailOut;
   }
   return nextChildren;
@@ -1597,7 +1597,7 @@ export function replayFunctionComponent(
   }
 
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -2450,6 +2450,9 @@ function updateSuspenseComponent(
           renderLanes,
         );
       }
+      // Only the first try to replace a fallback comes before the next paint, see
+      // updateDehydratedSuspenseComponent. If this one doesn't commit, it's still over.
+      prevState.retryLane = NoLane;
     }
 
     if (
