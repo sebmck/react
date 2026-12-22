@@ -39,7 +39,6 @@ import {
   enableLegacyHidden,
   enableTransitionTracing,
   enableViewTransition,
-  enableSuspenseyImages,
 } from 'shared/ReactFeatureFlags';
 import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
 import {
@@ -727,11 +726,8 @@ export function createFiberFromViewTransition(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  if (!enableSuspenseyImages) {
-    // Render a ViewTransition component opts into SuspenseyImages mode even
-    // when the flag is off.
-    mode |= SuspenseyImagesMode;
-  }
+  // Commits wait for the images in a ViewTransition.
+  mode |= SuspenseyImagesMode;
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
   fiber.lanes = lanes;

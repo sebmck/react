@@ -40,7 +40,6 @@ import {
   enableViewTransition,
   disableClientCache,
   enableViewTransitionParentEnterExit,
-  enableSuspenseyImages,
   enableSuspenseThrottleConfig,
 } from 'shared/ReactFeatureFlags';
 
@@ -553,8 +552,7 @@ function preloadInstanceAndSuspendIfNeeded(
   renderLanes: Lanes,
 ) {
   const maySuspend =
-    (enableSuspenseyImages ||
-      (workInProgress.mode & SuspenseyImagesMode) !== NoMode) &&
+    (workInProgress.mode & SuspenseyImagesMode) !== NoMode &&
     maySuspendCommit(type, newProps);
 
   if (!maySuspend) {

@@ -134,7 +134,6 @@ import {
   enableScopeAPI,
   enableMoveBefore,
   disableCommentsAsDOMContainers,
-  enableSuspenseyImages,
   enableSrcObject,
   enableViewTransition,
   enableHydrationChangeEvent,
@@ -6147,7 +6146,7 @@ export function isHostHoistableType(
 }
 
 export function maySuspendCommit(type: Type, props: Props): boolean {
-  if (!enableSuspenseyImages && !enableViewTransition) {
+  if (!enableViewTransition) {
     return false;
   }
   // Suspensey images are the default, unless you opt-out of with either
@@ -6257,7 +6256,7 @@ export function suspendInstance(
   type: Type,
   props: Props,
 ): void {
-  if (!enableSuspenseyImages && !enableViewTransition) {
+  if (!enableViewTransition) {
     return;
   }
   if (

@@ -1312,7 +1312,9 @@ describe('ReactResumingRegressions', () => {
         startTransition(() =>
           second.render([
             <Other key="a" />,
-            <suspensey-thing key="b" src="A" timeout={100} />,
+            <React.ViewTransition key="b">
+              <suspensey-thing src="A" timeout={100} />
+            </React.ViewTransition>,
           ]),
         ),
       );
@@ -1320,7 +1322,7 @@ describe('ReactResumingRegressions', () => {
       first = ReactNoop.createRoot();
     }
 
-    // @gate enableSuspenseyImages
+    // @gate enableViewTransition
     it('still cleans up what was deleted', async () => {
       await createRoots();
       function Child() {
@@ -1346,7 +1348,7 @@ describe('ReactResumingRegressions', () => {
       expect(log).toEqual(['cleanup']);
     });
 
-    // @gate enableSuspenseyImages
+    // @gate enableViewTransition
     it('does not create what is next to a deleted component again', async () => {
       await createRoots();
       function Child() {
@@ -1371,7 +1373,7 @@ describe('ReactResumingRegressions', () => {
       );
     });
 
-    // @gate enableSuspenseyImages
+    // @gate enableViewTransition
     it('calls componentDidUpdate with the previous props', async () => {
       await createRoots();
       function Notifier({count}) {

@@ -4,6 +4,7 @@ let Scheduler;
 let act;
 let LegacyHidden;
 let Activity;
+let ViewTransition;
 let Suspense;
 let useState;
 let useEffect;
@@ -24,6 +25,7 @@ describe('Activity Suspense', () => {
     act = require('internal-test-utils').act;
     LegacyHidden = React.unstable_LegacyHidden;
     Activity = React.Activity;
+    ViewTransition = React.ViewTransition;
     Suspense = React.Suspense;
     useState = React.useState;
     useEffect = React.useEffect;
@@ -1445,7 +1447,7 @@ describe('Activity Suspense', () => {
     );
   });
 
-  // @gate enableSuspenseyImages
+  // @gate enableViewTransition
   test('detect updates to a hidden tree during a concurrent event, when another root renders before the commit', async () => {
     // The same as the test with idle updates, but the commit that hides the
     // tree has to wait, and another root renders in the meantime. This must
@@ -1476,7 +1478,11 @@ describe('Activity Suspense', () => {
           <span>
             <Text text={'Sibling: ' + outer} />
           </span>
-          {image ? <suspensey-thing src="A" timeout={100} /> : null}
+          {image ? (
+            <ViewTransition>
+              <suspensey-thing src="A" timeout={100} />
+            </ViewTransition>
+          ) : null}
         </>
       );
     }

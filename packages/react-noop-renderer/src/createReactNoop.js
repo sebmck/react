@@ -890,6 +890,7 @@ function createReactNoop(
     },
 
     startViewTransition(
+      suspendedState: null | SuspendedState,
       rootContainer: Container,
       transitionTypes: null | TransitionTypes,
       mutationCallback: () => void,

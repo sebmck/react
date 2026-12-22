@@ -100,8 +100,6 @@ export const enableGestureTransition = __EXPERIMENTAL__;
 
 export const enableScrollEndPolyfill: boolean = true;
 
-export const enableSuspenseyImages: boolean = false;
-
 export const enableFizzBlockingRender = __EXPERIMENTAL__; // rel="expect"
 
 export const enableSrcObject: boolean = true;
