@@ -199,11 +199,11 @@ function extractEvents(
 export {extractEvents};
 
 export function dispatchReplayedFormAction(
-  formInst: Fiber,
   form: HTMLFormElement,
   clickedButton: null | void | HTMLInputElement | HTMLButtonElement,
   action: FormData => void | Promise<void>,
   formData: FormData,
+  formInst: Fiber,
 ): void {
   startHostTransition(
     formInst,

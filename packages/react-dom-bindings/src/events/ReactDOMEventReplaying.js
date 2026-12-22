@@ -14,6 +14,7 @@ import type {
   SuspenseInstance,
 } from '../client/ReactFiberConfigDOM';
 import type {DOMEventName} from '../events/DOMEventNames';
+import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
 
 import {
@@ -286,14 +287,9 @@ function scheduleCallbackIfUnblocked(
 }
 
 type FormAction = FormData => void | Promise<void>;
+type DispatchFormAction = (formInst: Fiber) => void;
 
-type FormReplayingQueue = Array<any>; // [form, submitter or action, formData...]
-
-// The action takes the place of the button in the queue, but its formMethod still counts.
-const replayedSubmitters: WeakMap<
-  FormData,
-  HTMLInputElement | HTMLButtonElement,
-> = new WeakMap();
+type FormReplayingQueue = Array<any>; // [form, submitter or dispatch, formData...]
 
 let lastScheduledReplayQueue: null | FormReplayingQueue = null;
 
@@ -303,16 +299,15 @@ function replayUnblockedFormActions(formReplayingQueue: FormReplayingQueue) {
   }
   for (let i = 0; i < formReplayingQueue.length; i += 3) {
     const form: HTMLFormElement = formReplayingQueue[i];
-    const submitterOrAction:
+    const submitterOrDispatch:
       | null
       | HTMLInputElement
       | HTMLButtonElement
-      | FormAction = formReplayingQueue[i + 1];
-    const formData: FormData = formReplayingQueue[i + 2];
-    if (typeof submitterOrAction !== 'function') {
+      | DispatchFormAction = formReplayingQueue[i + 1];
+    if (typeof submitterOrDispatch !== 'function') {
       // This action is not hydrated yet. This might be because it's blocked on
       // a different React instance or higher up our tree.
-      const blockedOn = findInstanceBlockingTarget(submitterOrAction || form);
+      const blockedOn = findInstanceBlockingTarget(submitterOrDispatch || form);
       if (blockedOn === null) {
         // We're not blocked but we don't have an action. This must mean that
         // this is in another React instance. We'll just skip past it.
@@ -328,13 +323,7 @@ function replayUnblockedFormActions(formReplayingQueue: FormReplayingQueue) {
       // We're ready to replay this. Let's delete it from the queue.
       formReplayingQueue.splice(i, 3);
       i -= 3;
-      dispatchReplayedFormAction(
-        formInst,
-        form,
-        replayedSubmitters.get(formData),
-        submitterOrAction,
-        formData,
-      );
+      submitterOrDispatch(formInst);
       // Continue without incrementing the index.
       continue;
     }
@@ -396,13 +385,13 @@ export function retryIfBlockedOn(
   if (formReplayingQueue != null) {
     for (let i = 0; i < formReplayingQueue.length; i += 3) {
       const form: HTMLFormElement = formReplayingQueue[i];
-      const submitterOrAction:
+      const submitterOrDispatch:
         | null
         | HTMLInputElement
         | HTMLButtonElement
-        | FormAction = formReplayingQueue[i + 1];
+        | DispatchFormAction = formReplayingQueue[i + 1];
       const formProps = getFiberCurrentPropsFromNode(form);
-      if (typeof submitterOrAction === 'function') {
+      if (typeof submitterOrDispatch === 'function') {
         // This action has already resolved. We're just waiting to dispatch it.
         if (!formProps) {
           // This was not part of this React instance. It might have been recently
@@ -417,7 +406,7 @@ export function retryIfBlockedOn(
         // This form belongs to this React instance but the submitter might
         // not be done yet.
         let action: null | FormAction = null;
-        const submitter = submitterOrAction;
+        const submitter = submitterOrDispatch;
         if (submitter && submitter.hasAttribute('formAction')) {
           // The submitter is the one that is responsible for the action.
           target = submitter;
@@ -438,10 +427,14 @@ export function retryIfBlockedOn(
           action = (formProps as any).action;
         }
         if (typeof action === 'function') {
-          if (submitter) {
-            replayedSubmitters.set(formReplayingQueue[i + 2], submitter);
-          }
-          formReplayingQueue[i + 1] = action;
+          // Another copy of React can read the queue, too. It skips functions.
+          formReplayingQueue[i + 1] = dispatchReplayedFormAction.bind(
+            null,
+            form,
+            submitter,
+            action,
+            formReplayingQueue[i + 2],
+          );
         } else {
           // Something went wrong so let's just delete this action.
           formReplayingQueue.splice(i, 3);
