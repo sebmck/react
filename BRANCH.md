@@ -102,7 +102,8 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
-- React Native was only tested with its test suites, not in an app.
+- **React DevTools** that are already released may not work with this build. They read fibers directly, and only the version on this branch knows about updates without one. Nobody has tried it yet.
+- **React Native** was only tested with its test suites, not in an app.
 
 ## Decisions
 
@@ -128,18 +129,23 @@ Worth continuing:
 | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | No fibers at all for plain elements like `<li><b /></li>` (`sebmck/elements-without-fibers`) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger |
 
+Worth continuing, but not on this branch, because they need a compiler:
+
+| Idea                                                                                   | What we know                                                                                |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| A compiler that splits JSX into a template and its values (`sebmck/element-templates`) | Faster in every case, for example updating every row in 5.8 instead of 10.6 ms. A prototype |
+
 Didn't work out:
 
-| Idea                                                                                   | Why not                                                                                                                    |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| A compiler that splits JSX into a template and its values (`sebmck/element-templates`) | Faster in every case, for example updating every row in 5.8 instead of 10.6 ms. But it needs a compiler                    |
-| Reuse temporary fibers from a pool                                                     | 6.5 instead of 6.6 ms, and it keeps 0.4 MB                                                                                 |
-| Smaller permanent fibers                                                               | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
-| Start a render at the component that changed                                           | The way down only takes about 10 µs in a normal app, and it would need another way to commit                               |
-| Remember what components returned, and render from that                                | It creates all DOM nodes again, so it isn't faster                                                                         |
-| Clear a list in one step                                                               | No difference if every row is still cleaned up                                                                             |
-| Clean up removed rows when the browser is idle                                         | Saves at most 2.5 of 16 ms, and keeps them in memory for longer                                                            |
-| One fiber for a component and the element it returns                                   | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean                 |
+| Idea                                                    | Why not                                                                                                                    |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Reuse temporary fibers from a pool                      | 6.5 instead of 6.6 ms, and it keeps 0.4 MB                                                                                 |
+| Smaller permanent fibers                                | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
+| Start a render at the component that changed            | The way down only takes about 10 µs in a normal app, and it would need another way to commit                               |
+| Remember what components returned, and render from that | It creates all DOM nodes again, so it isn't faster                                                                         |
+| Clear a list in one step                                | No difference if every row is still cleaned up                                                                             |
+| Clean up removed rows when the browser is idle          | Saves at most 2.5 of 16 ms, and keeps them in memory for longer                                                            |
+| One fiber for a component and the element it returns    | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean                 |
 
 ## Experiments
 
@@ -280,7 +286,8 @@ yarn
 yarn test ReactResuming
 ```
 
-- **Find something that breaks.** This helps the most. Run random apps with seeds that nobody has tried, or use a build in your own app. A good report has the seed or a small component, and what React does today.
+- **Find something that breaks.** This helps the most. Run random apps with seeds that nobody has tried, or use a build in your own app. A good report has the seed or a small component, and what React does today. [Open an issue](https://github.com/sebmck/react/issues) on this fork, not on React's own repository.
+- **Try React DevTools and React Native.** We don't know how well they work, see [Known gaps](#known-gaps). For DevTools, use the extension that you already have with an app on this branch, and look at the component tree, the Profiler and highlighted updates. For React Native, run a real app. It helps to know what works, too.
 - **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
 - **Take something from [Known gaps](#known-gaps) or [Ideas](#ideas).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
 
@@ -292,7 +299,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 
 - [Aiden Bai](https://github.com/aidenybai) fixed bugs in the first version of the single tree, and made lists and `memo` faster.
 - [imanbinamran](https://github.com/imanbinamran) reviewed the pull request and found four bugs in it.
-- [MaxwellCohen](https://github.com/MaxwellCohen) found that added functions showed up as text, and that a component could wait for the wrong promise.
+- [MaxwellCohen](https://github.com/MaxwellCohen) found that added functions showed up as text, and that a component could wait for the wrong promise. They also found three slow cases: filling a list took quadratic time, added elements could be created twice, and adding many of them didn't pause.
 - [Jacob Groß](https://github.com/kurtextrem) showed that moving fewer rows can clear the focus or a selection, so lists move the same rows as in React again. They also noticed that a store that changed threw away finished work.
 - [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
 
