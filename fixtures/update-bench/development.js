@@ -11,18 +11,15 @@
 //   DEVTOOLS=1   With a debugger attached, like when DevTools is open.
 //   PROFILE=1    Print the slowest functions instead. Also attaches one.
 
-const {spawn} = require('child_process');
 const fs = require('fs');
-const http = require('http');
-const os = require('os');
 const path = require('path');
-const {chromium} = require('playwright');
 const {
   findBuilds,
   bundleWithBuild,
   withNewPage,
   getMedian,
 } = require('./builds');
+const {runInPlainBrowser} = require('./src/plain-browser');
 
 const ROWS = Number(process.env.ROWS || 1000);
 const ROUNDS = Number(process.env.ROUNDS || 3);
@@ -34,81 +31,19 @@ function isDevelopmentBuild(build) {
   return fs.readdirSync(folder).some(name => /client\.development/.test(name));
 }
 
-// Playwright only says where the browser with a window is, but it may only have
-// installed the one without.
-function findBrowser() {
-  const [, folder, version] = chromium
-    .executablePath()
-    .match(/^(.*)chromium-(\d+)/);
-  const shellFolder = `${folder}chromium_headless_shell-${version}`;
-  const name = fs
-    .readdirSync(shellFolder)
-    .find(file => file.startsWith('chrome-headless-shell'));
-  return path.join(shellFolder, name, 'chrome-headless-shell');
-}
-
-// Playwright attaches a debugger, and then V8 captures the whole stack of each error,
-// and not only 10 frames. So this starts the browser without one, and the page sends
-// its result to a server.
-async function measureWithoutDebugger(script) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-development-'));
-  let browser;
-  const server = http.createServer();
-  try {
-    return await new Promise((resolve, reject) => {
-      server.on('request', (request, response) => {
-        if (request.method === 'POST') {
-          let body = '';
-          request.on('data', chunk => (body += chunk));
-          request.on('end', () => {
-            response.end();
-            const {error, ...result} = JSON.parse(body);
-            error ? reject(new Error(error)) : resolve(result);
-          });
-          return;
-        }
-        response.setHeader('Content-Type', 'text/html; charset=utf-8');
-        const isScript = request.url === '/script.js';
-        response.end(
-          isScript
-            ? `${script}
-              let result;
-              try {
-                result = window.measure(${ROWS}, ${IS_STRICT}, ${RUNS});
-              } catch (error) {
-                result = {error: String(error && error.stack)};
-              }
-              fetch('/', {method: 'POST', body: JSON.stringify(result)});`
-            : '<!doctype html><body><script src="/script.js"></script></body>'
-        );
-      });
-      server.listen(0, '127.0.0.1', () => {
-        browser = spawn(
-          findBrowser(),
-          [
-            '--headless',
-            '--no-first-run',
-            '--disable-background-networking',
-            '--disable-extensions',
-            `--user-data-dir=${folder}`,
-            `http://127.0.0.1:${server.address().port}/`,
-          ],
-          {stdio: 'ignore'}
-        );
-        browser.on('error', reject);
-        browser.on('exit', () => reject(new Error('The browser stopped.')));
-      });
-    });
-  } finally {
-    server.closeAllConnections();
-    server.close();
-    if (browser !== undefined && browser.exitCode === null) {
-      const didExit = new Promise(resolve => browser.once('exit', resolve));
-      browser.kill();
-      await didExit;
-    }
-    fs.rmSync(folder, {recursive: true, force: true, maxRetries: 5});
-  }
+// Playwright attaches a debugger, so this doesn't use it.
+function measureWithoutDebugger(script) {
+  return runInPlainBrowser({
+    '/': '<!doctype html><body><script src="/script.js"></script></body>',
+    '/script.js': `${script}
+      let result;
+      try {
+        result = window.measure(${ROWS}, ${IS_STRICT}, ${RUNS});
+      } catch (error) {
+        result = {error: String(error && error.stack)};
+      }
+      fetch('/', {method: 'POST', body: JSON.stringify(result)});`,
+  });
 }
 
 function measureWithDebugger(script) {
