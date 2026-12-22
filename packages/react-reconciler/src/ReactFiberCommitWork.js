@@ -3469,16 +3469,16 @@ function commitPassiveMountOnFiber(
           profilerInstance.passiveEffectDuration += bubbleNestedEffectDurations(
             prevProfilerEffectDuration,
           );
-        }
 
-        commitProfilerPostCommit(
-          finishedWork,
-          finishedWork.alternate,
-          // This value will still reflect the previous commit phase.
-          // It does not get reset until the start of the next commit phase.
-          commitStartTime,
-          profilerInstance.passiveEffectDuration,
-        );
+          commitProfilerPostCommit(
+            finishedWork,
+            finishedWork.alternate,
+            // This value will still reflect the previous commit phase.
+            // It does not get reset until the start of the next commit phase.
+            commitStartTime,
+            profilerInstance.passiveEffectDuration,
+          );
+        }
       } else {
         recursivelyTraversePassiveMountEffects(
           finishedRoot,
