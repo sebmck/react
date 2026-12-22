@@ -10,7 +10,7 @@
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
-import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
+import {ContextRowsMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
 // is loaded before that.
@@ -199,11 +199,32 @@ export function getCurrentSibling(fiber: Fiber): Fiber | null {
 // next commit so a render can skip the rest. Never build a second list of
 // every child when the whole list updates.
 const childrenWithWork: WeakMap<Fiber, Array<Fiber>> = new WeakMap();
-const MANY_CHILDREN = 32;
-const MAX_TRACKED_CHILDREN = 32;
+export const MANY_CHILDREN = 32;
+export const MAX_TRACKED_CHILDREN = 32;
 // The same as in ReactFiberLane, which has to be loaded later.
 const NoLanes: Lanes = 0;
 let hasTrackedChildren = false;
+
+// Only for wide lists that a context change already searched. Each entry
+// contains whole rows, not individual readers. A row can change which
+// contexts it reads without changing the list.
+const contextRows: WeakMap<Fiber, Array<Fiber>> = new WeakMap();
+
+export function getContextRows(parent: Fiber): Array<Fiber> | null {
+  return (parent.mode & ContextRowsMode) !== NoMode
+    ? contextRows.get(parent) || null
+    : null;
+}
+
+export function rememberContextRows(parent: Fiber, rows: Array<Fiber>): void {
+  parent.mode |= ContextRowsMode;
+  contextRows.set(parent, rows);
+}
+
+export function forgetContextRows(parent: Fiber): void {
+  parent.mode &= ~ContextRowsMode;
+  contextRows.delete(parent);
+}
 
 // Called before an update is added to the lanes of a parent.
 export function markChildWithWork(parent: Fiber, child: Fiber): void {

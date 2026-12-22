@@ -73,6 +73,7 @@ import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   hasPartialChildren,
   getChildrenWithWork,
+  getContextRows,
 } from './ReactFiberPermanentFiber';
 import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 import {
@@ -2202,14 +2203,17 @@ function cloneChildrenWithWork(
   renderLanes: Lanes,
   // Children that also have to be worked on.
   outdatedChildren: OutdatedChildren | null,
+  contextRows: Array<Fiber> | null = null,
 ): boolean {
   const isShared = workInProgress.child === current.child;
   const rows =
-    isShared && outdatedChildren === null ? getChildrenWithWork(current) : null;
+    isShared && outdatedChildren === null
+      ? contextRows || getChildrenWithWork(current)
+      : null;
   let index = 0;
   // If this was paused, it may already have some of them, in the same order.
   let nextKept = isShared ? null : workInProgress.child;
-  let child = rows === null ? current.child : rows[0];
+  let child = rows === null ? current.child : rows[0] || null;
   let previous: Fiber | null = null;
   while (child !== null) {
     let work: Fiber | null = null;
@@ -2272,17 +2276,24 @@ export function cloneChildFibers(
   current: Fiber | null,
   workInProgress: Fiber,
   renderLanes: Lanes,
+  propagated: boolean,
 ): void {
   if (workInProgress.child === null) {
     return;
   }
 
+  // Only use the context rows if there was no other work in these lanes
+  // before propagation. Otherwise a state update could be in another row.
+  const rows =
+    propagated && current !== null && workInProgress.child === current.child
+      ? getContextRows(current)
+      : null;
   if (
     current !== null &&
     canRenderPartialChildren(current, renderLanes) &&
-    !hasChangedProvider() &&
+    (rows !== null || !hasChangedProvider()) &&
     !needsToRemountChild(workInProgress) &&
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null)
+    cloneChildrenWithWork(current, workInProgress, renderLanes, null, rows)
   ) {
     return;
   }

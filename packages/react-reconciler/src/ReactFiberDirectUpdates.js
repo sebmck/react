@@ -79,7 +79,12 @@ import {
   PlainUpdated,
   comparePlainChildren,
 } from './ReactFiberPlainElements';
-import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
+import {
+  ContextRowsMode,
+  NeedsFiberMode,
+  NeedsFiberOnceMode,
+  NoMode,
+} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
@@ -312,6 +317,11 @@ function mayReadChangedContext(fiber: Fiber, depth: number): boolean {
 }
 
 function mayChildrenReadChangedContext(fiber: Fiber, depth: number): boolean {
+  // A wide list with few readers can answer this more cheaply when it
+  // propagates context. Don't search the whole list first.
+  if ((fiber.mode & ContextRowsMode) !== NoMode) {
+    return true;
+  }
   let child = fiber.child;
   while (child !== null) {
     if (mayReadChangedContext(child, depth)) {

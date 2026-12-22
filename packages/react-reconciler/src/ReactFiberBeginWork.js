@@ -3893,6 +3893,7 @@ function bailoutOnAlreadyFinishedWork(
   markSkippedUpdateLanes(workInProgress.lanes);
 
   // Check if the children have any pending work.
+  let propagated = false;
   if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
     // The children don't have any work either. We can skip them.
     // TODO: Once we add back resuming, we should check if the children are
@@ -3901,7 +3902,11 @@ function bailoutOnAlreadyFinishedWork(
     if (current !== null) {
       // Before bailing out, check if there are any context changes in
       // the children.
-      lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
+      propagated = lazilyPropagateParentContextChanges(
+        current,
+        workInProgress,
+        renderLanes,
+      );
       if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
         return null;
       }
@@ -3912,7 +3917,7 @@ function bailoutOnAlreadyFinishedWork(
 
   // This fiber doesn't have work, but its subtree does. Clone the child
   // fibers and continue.
-  cloneChildFibers(current, workInProgress, renderLanes);
+  cloneChildFibers(current, workInProgress, renderLanes, propagated);
   return workInProgress.child;
 }
 

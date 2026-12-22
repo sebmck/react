@@ -39,7 +39,10 @@ export const NeedsFiberOnceMode = /*          */ 0b1000000000;
 export const IncompleteMode = /*             */ 0b10000000000;
 // It has to begin, because it didn't, or because it suspended.
 export const NotStartedMode = /*            */ 0b100000000000;
+// The permanent parent knows which of its children may read context.
+export const ContextRowsMode = /*          */ 0b1000000000000;
 export const ModesOfOneFiber: TypeOfMode =
+  ContextRowsMode |
   IncompleteMode |
   NotStartedMode |
   PartialChildrenMode |

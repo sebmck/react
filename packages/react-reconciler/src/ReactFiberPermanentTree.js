@@ -18,12 +18,15 @@ import {
 
 import {
   clearDirectUpdates,
+  hasDirectUpdates,
   releaseComparedFibers,
 } from './ReactFiberDirectUpdates';
 import {detachRemovedTrees} from './ReactFiberDirectChildren';
 import {currentRootRenderLanes} from './ReactFiberPausedRender';
 import {
   hasPartialChildren,
+  forgetContextRows,
+  getContextRows,
   forgetChildrenWithWork,
   markTreeSettled,
   unsettledRootFiber,
@@ -51,7 +54,11 @@ import {
   ViewTransitionComponent,
 } from './ReactWorkTags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
-import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
+import {
+  ContextRowsMode,
+  HasViewTransitionMode,
+  NoMode,
+} from './ReactTypeOfMode';
 import {
   hasContextChanged as hasLegacyContextChanged,
   isContextProvider as isLegacyContextProvider,
@@ -181,7 +188,36 @@ function moveContent(work: Fiber, permanent: Fiber): void {
 const deepWork: Array<Fiber> = [];
 const MAX_DEPTH = 500;
 
+// A partial commit keeps the child list. If it worked only on rows that
+// we already visit, the other rows still cannot read context.
+function checkContextRows(work: Fiber, permanent: Fiber): void {
+  if (!hasDirectUpdates(work)) {
+    if (work.child === permanent.child) {
+      return;
+    }
+    if (hasPartialChildren(work)) {
+      const rows = getContextRows(permanent);
+      let child = work.child;
+      while (
+        child !== null &&
+        rows !== null &&
+        child.alternate !== null &&
+        rows.includes(child.alternate)
+      ) {
+        child = child.sibling;
+      }
+      if (child === null) {
+        return;
+      }
+    }
+  }
+  forgetContextRows(permanent);
+}
+
 function settle(work: Fiber, permanent: Fiber, depth: number): void {
+  if ((permanent.mode & ContextRowsMode) !== NoMode) {
+    checkContextRows(work, permanent);
+  }
   const firstChild = work.child;
   const isShared = firstChild === permanent.child;
   clearDirectUpdates(work);

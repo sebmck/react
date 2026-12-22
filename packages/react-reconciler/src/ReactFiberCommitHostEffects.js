@@ -111,7 +111,7 @@ import {
   pushComponentEffectErrors,
   pushComponentEffectStart,
 } from './ReactProfilerTimer';
-import {NoMode, ProfileMode} from './ReactTypeOfMode';
+import {ContextRowsMode, NoMode, ProfileMode} from './ReactTypeOfMode';
 import {
   enableComponentPerformanceTrack,
   enableProfilerCommitHooks,
@@ -123,6 +123,7 @@ import {
   getFirstChildInFinishedTree,
   getPermanentFiber,
   getSiblingInFinishedTree,
+  forgetContextRows,
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {trackHostMutation} from './ReactFiberMutationTracking';
@@ -216,6 +217,9 @@ function commitDirectUpdate(
   isHidden: boolean,
   permanentParent: Fiber | null,
 ): void {
+  if ((leaf.mode & ContextRowsMode) !== NoMode) {
+    forgetContextRows(leaf);
+  }
   const addedFlags =
     work !== null || nextRef !== undefined
       ? getAddedStaticFlags(leaf, work, nextRef)

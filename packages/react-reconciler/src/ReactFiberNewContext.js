@@ -33,6 +33,10 @@ import {
 } from './ReactFiberLane';
 import {
   forgetChildrenWithWork,
+  getContextRows,
+  rememberContextRows,
+  MANY_CHILDREN,
+  MAX_TRACKED_CHILDREN,
   getParentOfChildren,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
@@ -247,6 +251,18 @@ function propagateContextChanges<T>(
   let fiber = workInProgress.child;
   // If the children are still the permanent ones, so is their parent.
   const parent = getParentOfChildren(workInProgress);
+  // Only index the committed list. A render may change or abandon its own.
+  const shared = parent !== workInProgress && !forcePropagateEntireTree;
+  const rows = shared ? getContextRows(parent) : null;
+  let index = 0;
+  if (rows !== null) {
+    fiber = rows[0] || null;
+  }
+  let row = fiber;
+  let candidates: Array<Fiber> | null =
+    shared && rows === null && fiber !== null && fiber.sibling !== null
+      ? []
+      : null;
   if (fiber !== null) {
     // Set the return pointer of the child to the work-in-progress fiber.
     fiber.return = parent;
@@ -256,6 +272,22 @@ function propagateContextChanges<T>(
 
     // Visit this fiber.
     const list = fiber.dependencies;
+    if (
+      candidates !== null &&
+      row !== null &&
+      (list !== null ||
+        fiber.tag === SuspenseComponent ||
+        fiber.tag === DehydratedFragment)
+    ) {
+      // Everything in this row will be searched again, including anything
+      // we skip below a matching consumer.
+      if (candidates.length === MAX_TRACKED_CHILDREN) {
+        candidates = null;
+      } else {
+        candidates.push(row);
+      }
+      row = null;
+    }
     if (list !== null) {
       nextFiber = fiber.child;
 
@@ -365,7 +397,20 @@ function propagateContextChanges<T>(
           nextFiber = null;
           break;
         }
-        const sibling = nextFiber.sibling;
+        let sibling;
+        if (nextFiber.return === parent) {
+          sibling = rows === null ? nextFiber.sibling : rows[++index] || null;
+          row = sibling;
+          if (
+            sibling === null &&
+            candidates !== null &&
+            nextFiber.index >= MANY_CHILDREN
+          ) {
+            rememberContextRows(parent, candidates);
+          }
+        } else {
+          sibling = nextFiber.sibling;
+        }
         if (sibling !== null) {
           // Set the return pointer of the sibling to the work-in-progress fiber.
           sibling.return = nextFiber.return;
