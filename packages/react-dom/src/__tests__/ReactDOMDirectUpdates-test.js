@@ -598,6 +598,22 @@ describe('ReactDOMDirectUpdates', () => {
     expect(log).toEqual(__DEV__ ? ['attach', 'detach', 'attach'] : ['attach']);
   });
 
+  it('compares the ref of a memoized component like its other props', async () => {
+    const Child = React.memo(props => ('ref' in props ? 'has a ref' : 'none'));
+    let setHasRef;
+    const App = () => {
+      const [hasRef, _setHasRef] = React.useState(false);
+      setHasRef = _setHasRef;
+      return hasRef ? <Child ref={null} /> : <Child />;
+    };
+    await render(<App />);
+    expect(container.textContent).toBe('none');
+    await act(() => setHasRef(true));
+    expect(container.textContent).toBe('has a ref');
+  });
+
+
+
   it('ignores functions and symbols that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({replaced, added}) => (

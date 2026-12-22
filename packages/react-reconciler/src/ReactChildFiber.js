@@ -2465,6 +2465,10 @@ function hasSameProps(prevProps: any, nextProps: any): boolean {
     // If they're undefined, they may also be missing in one of them.
     hasOwnProperty.call(prevProps, 'children') ===
       hasOwnProperty.call(nextProps, 'children') &&
+    // For a component, it's a prop like the others.
+    is(prevProps.ref, nextProps.ref) &&
+    hasOwnProperty.call(prevProps, 'ref') ===
+      hasOwnProperty.call(nextProps, 'ref') &&
     hasSameAttributes(prevProps, nextProps)
   );
 }
