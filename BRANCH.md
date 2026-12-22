@@ -407,7 +407,7 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 
 ### Known gaps
 
-- **Small updates take about 40% more instructions than with React today.** Our benchmarks were about long lists, and nobody had measured one element that changes. We found it by letting random apps do the same with both versions. These are instructions, and we haven't measured the time yet. Fixing this comes before everything else:
+- **Small updates take 10 to 28% longer than with React today,** and about 40% more instructions. One element that changes with `flushSync` takes 1.55 µs instead of 1.25, with `setState` 4.15 instead of 3.70, and with `startTransition` 14.3 instead of 12.1. Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. A prototype takes 1.40, 3.95 and 13.2 µs. Fixing this comes before everything else. The instructions, before that prototype:
 
   | | The first 10 times | After 1,500 times |
   | --- | --- | --- |
