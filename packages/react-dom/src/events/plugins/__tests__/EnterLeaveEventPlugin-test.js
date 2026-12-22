@@ -485,6 +485,15 @@ describe('EnterLeaveEventPlugin', () => {
       'enter parent',
       'enter below',
     ]);
+
+    // It left to what's around the root, before the element that it was over was removed.
+    await act(() => root.render(<App isCovered={true} />));
+    await move(below, parent.childNodes[1], both);
+    await move(parent.childNodes[1], document.body, ['mouseout']);
+    await act(() => root.render(<App isCovered={false} />));
+    log.length = 0;
+    await move(null, below, ['mouseover']);
+    expect(log).toEqual(['enter parent', 'enter below']);
   });
 
   it('does not leave what is around a shadow root when the mouse moves into a root inside', async () => {

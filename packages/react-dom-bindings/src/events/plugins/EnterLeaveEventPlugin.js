@@ -79,7 +79,7 @@ function didHandleOutEvent(
 }
 
 // What the mouse was over last, with all parents, and the over event that said so.
-let lastPaths: {[overEventName: string]: Array<any>} = {};
+const lastPaths: {[overEventName: string]: Array<any>} = {};
 const previousPaths: WeakMap<AnyNativeEvent, Array<any>> = new WeakMap();
 
 // If the element under the mouse was removed, Safari says that the mouse comes from
@@ -180,10 +180,8 @@ function extractEvents(
   if (isOutEvent) {
     const related = nativeEvent.relatedTarget;
     nextTargets[domEventName] = related;
-    if (!related) {
-      // It left the window.
-      lastPaths = {};
-    }
+    // It left the element. React may not hear about what the mouse is over next.
+    lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;
     if (to !== null) {
