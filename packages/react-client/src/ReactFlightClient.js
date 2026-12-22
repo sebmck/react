@@ -6220,37 +6220,40 @@ function processFullStringRow(
         resolveLedgerType(response, id, row);
         return;
       }
-      // Fallthrough to be treated as model data.
+      // Fallthrough to share the error with the other ledger rows.
     }
     case 89 /* "Y" */: {
       if (enableFlightLedgers) {
         resolveLedgerTotal(response, id, row);
         return;
       }
-      // Fallthrough to be treated as model data.
+      // Fallthrough to share the error with the other ledger rows.
     }
     case 81 /* "Q" */: {
       if (enableFlightLedgers) {
         resolveUnitDeclaration(response, id, row);
         return;
       }
-      // Fallthrough to be treated as model data.
+      // Fallthrough to share the error with the other ledger rows.
     }
     case 90 /* "Z" */: {
       if (enableFlightLedgers) {
         resolveLedgerDelta(response, id, row);
         return;
       }
-      // Fallthrough to be treated as model data.
+      // Fallthrough to share the error with the other ledger rows.
     }
     case 70 /* "F" */: {
       if (enableFlightLedgers) {
         resolveUnitReferences(response, id, row);
         return;
       }
-      // Fallthrough to be treated as model data.
+      throw new Error(
+        'Failed to read a RSC payload created by an experimental version of React ' +
+          'on the server while using a stable version on the client. Always use ' +
+          'matching versions on the server and the client.',
+      );
     }
-    // Fallthrough
     default: /* """ "{" "[" "t" "f" "n" "0" - "9" */ {
       if (__DEV__ && row === '') {
         resolveDebugHalt(response, id);

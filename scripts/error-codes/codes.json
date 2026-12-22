@@ -609,5 +609,6 @@
   "672": "Only a global symbol received from Symbol.for(...) can be added to a set ledger. A set ledger nets entries by value, but a symbol that is not registered has no name to net it by, so no other entry could ever equal it and it could not reach the client.",
   "673": "NaN cannot be added to a min or max ledger. NaN compares as neither smaller nor larger than any number, so the total would depend on the order of the writes.",
   "674": "The arguments of a Server Function are larger than a limit that was passed to Busboy, so a part of them is missing.",
-  "675": "Expected resolveFamily to be set during hot reload."
+  "675": "Expected resolveFamily to be set during hot reload.",
+  "676": "Failed to read a RSC payload created by an experimental version of React on the server while using a stable version on the client. Always use matching versions on the server and the client."
 }
