@@ -1,162 +1,287 @@
-import {startTransition, useLayoutEffect, useState} from 'react';
-import {flushSync} from 'react-dom';
-import {createRoot} from 'react-dom/client';
+// What memory.js measures. Each scenario is a list of steps, and memory.js looks at
+// the memory after each of them. `times` is how often it calls `run`, with the number
+// of the time.
 
-const ROW_COUNT = 10000;
-const ROWS_BEFORE_PAUSE = 9000;
+import {continueRendering, pauseRendering} from './pause-rendering';
+import {list} from './memory-list';
+import {
+  OTHER_PAGES,
+  hydrateApp,
+  openApp,
+  rendering,
+  waitUntil,
+} from './realistic-app';
+
+let container;
+let app;
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// React continues a render that it paused when it gets a message from itself.
-// Holding these messages back keeps the render paused, for as long as it takes
-// to measure the memory.
-let isPaused = false;
-let heldMessages = [];
-const postMessage = MessagePort.prototype.postMessage;
-MessagePort.prototype.postMessage = function (...args) {
-  if (isPaused) {
-    heldMessages.push(() => postMessage.apply(this, args));
-  } else {
-    postMessage.apply(this, args);
-  }
-};
-
-function continueRendering() {
-  isPaused = false;
-  const messages = heldMessages;
-  heldMessages = [];
-  messages.forEach(send => send());
-}
-
-let renderedRows = 0;
-let onPause = null;
-
-function Row({number, value}) {
-  const [clicks, setClicks] = useState(0);
-  renderedRows++;
-  if (onPause !== null && renderedRows === ROWS_BEFORE_PAUSE) {
-    isPaused = true;
-    // React only pauses if it has rendered for a while.
-    const end = performance.now() + 50;
-    while (performance.now() < end) {}
-    onPause();
-  }
-  return (
-    <li className="row">
-      <span className="name">{'Row ' + number}</span>
-      <b className="count">{value + clicks}</b>
-      <button onClick={() => setClicks(clicks + 1)}>Add</button>
-    </li>
-  );
-}
-
-let setListValue;
-let setInputText;
-let onListCommit = () => {};
-
-function List() {
-  const [value, setValue] = useState(0);
-  setListValue = setValue;
-  useLayoutEffect(() => onListCommit(), [value]);
-  return (
-    <ul>
-      {Array.from({length: ROW_COUNT}, (_, i) => (
-        <Row key={i} number={i} value={value} />
-      ))}
-    </ul>
-  );
-}
-
-function Input() {
-  const [text, setText] = useState('');
-  setInputText = setText;
-  return <input value={text} readOnly={true} />;
-}
-
-let root;
-let container;
-let lastValue = 0;
-let typedCount = 0;
-
-function checkRows(expectedValue) {
-  const counts = container.querySelectorAll('.count');
-  if (
-    counts.length !== ROW_COUNT ||
-    counts[0].textContent !== String(expectedValue) ||
-    counts[ROW_COUNT - 1].textContent !== String(expectedValue)
-  ) {
-    throw new Error(`The rows don't show ${expectedValue}.`);
-  }
-}
-
-window.mountList = () => {
+async function open(page) {
   container = document.createElement('div');
-  // Layout and painting would be the same for each build.
-  container.style.display = 'none';
   document.body.append(container);
-  root = createRoot(container);
-  flushSync(() =>
-    root.render(
-      <>
-        <Input />
-        <List />
-      </>
-    )
-  );
-  lastValue = 0;
-  checkRows(0);
-};
+  app = openApp(container, {page});
+  await waitUntil(app.isOpen);
+}
 
-window.updateList = () => {
-  lastValue++;
-  flushSync(() => setListValue(lastValue));
-  checkRows(lastValue);
-};
-
-// Starts to update the list in a transition, and pauses it at 9,000 rows.
-window.pauseUpdate = async () => {
-  const shownValue = container.querySelector('.count').textContent;
-  renderedRows = 0;
-  lastValue++;
-  await new Promise(resolve => {
-    onPause = resolve;
-    continueRendering();
-    startTransition(() => setListValue(lastValue));
-  });
-  onPause = null;
-  await wait(20);
-  if (renderedRows !== ROWS_BEFORE_PAUSE) {
-    throw new Error(`The render paused at ${renderedRows} rows.`);
-  }
-  checkRows(shownValue);
-};
-
-// Updates the input while the list is paused.
-window.typeInInput = () => {
-  const text = `typed ${++typedCount}`;
-  flushSync(() => setInputText(text));
-  if (container.querySelector('input').value !== text) {
-    throw new Error("The input wasn't updated.");
-  }
-};
-
-window.finishUpdate = async () => {
-  await new Promise(resolve => {
-    onListCommit = resolve;
-    continueRendering();
-  });
-  onListCommit = () => {};
-  checkRows(lastValue);
-};
-
-window.unmountList = () => {
-  flushSync(() => root.unmount());
-  if (container.childNodes.length !== 0) {
-    throw new Error("The list wasn't removed.");
-  }
+function close() {
+  app.close();
   container.remove();
-  // These would keep parts of the list in memory, which isn't React's fault.
-  root = container = setListValue = setInputText = null;
+  // These would keep parts of the page in memory, which isn't React's fault.
+  app = container = null;
+}
+
+// What people do on a page, as a series of 10 that repeats.
+const USES = [
+  () => app.search('t'),
+  () => app.search('th'),
+  number => app.toggleStep(number),
+  number => app.toggleStar(number),
+  number => app.toggleDetails(number),
+  () => app.search(''),
+  () => app.filter('open'),
+  () => app.filter('all'),
+  number => app.toggleStep(number),
+  () => app.changeTheme(),
+];
+
+const useForAWhile = {
+  name: 'after 200 updates',
+  times: 200,
+  run: number => waitUntil(USES[number % USES.length](number)),
 };
 
-window.getOutput = () => container.innerHTML;
+const LETTERS = ['t', 'th', 'the', 'th'];
+const CARDS_BEFORE_PAUSE = 10;
+
+// Types into the search field while the list still renders what was typed before.
+async function typeWhileListRenders(number) {
+  const text = LETTERS[number % LETTERS.length];
+  const shownQuery = container.querySelector('.cards').dataset.query;
+  const pause = new Promise(resolve => {
+    let cards = 0;
+    rendering.onRender = name => {
+      if (name === 'TaskCard' && ++cards === CARDS_BEFORE_PAUSE) {
+        rendering.onRender = null;
+        pauseRendering();
+        resolve();
+      }
+    };
+  });
+  app.search(text);
+  continueRendering();
+  await pause;
+  const renderedCards = rendering.counts.TaskCard;
+  await wait(10);
+  if (rendering.counts.TaskCard !== renderedCards) {
+    throw new Error("The render of the list didn't pause.");
+  }
+  if (
+    !app.hasTyped(text) ||
+    container.querySelector('.cards').dataset.query !== shownQuery
+  ) {
+    throw new Error('Only the field should show the new text.');
+  }
+}
+
+export const scenarios = {
+  list,
+
+  'ordinary page': {
+    steps: [
+      {name: 'opened', run: () => open('tasks')},
+      useForAWhile,
+      {...useForAWhile, name: 'after 400 updates'},
+      // How much each kind of update allocates.
+      {
+        name: 'typing',
+        times: 20,
+        run: number => waitUntil(app.search(LETTERS[number % 4])),
+      },
+      {
+        name: 'checking off a step',
+        times: 20,
+        run: number => waitUntil(app.toggleStep(number * 5)),
+      },
+      {
+        name: 'changing the filter',
+        times: 20,
+        run: number => waitUntil(app.filter(number % 2 ? 'all' : 'open')),
+      },
+      {
+        name: 'changing the theme',
+        times: 20,
+        run: () => waitUntil(app.changeTheme()),
+      },
+      // What's left is mostly React's and the app's compiled code. A large app has
+      // that only once, no matter how much is on the page.
+      {name: 'closed', run: close},
+      // Compared to that, the next two are what the page itself takes.
+      {name: 'opened again', run: () => open('tasks')},
+      {...useForAWhile, name: 'opened again, after 200 updates'},
+    ],
+  },
+
+  // The first page again, after 20 others. Only what's needed to open them should be
+  // left, for example compiled code.
+  'going through an app': {
+    steps: [
+      {name: 'first page opened', run: () => open('tasks')},
+      {
+        name: 'back after 20 other pages',
+        times: OTHER_PAGES.length + 1,
+        run: number => waitUntil(app.goTo(OTHER_PAGES[number] ?? 'tasks')),
+      },
+      {
+        name: 'back after the same 20 again',
+        times: OTHER_PAGES.length + 1,
+        run: number => waitUntil(app.goTo(OTHER_PAGES[number] ?? 'tasks')),
+      },
+    ],
+  },
+
+  'dialogs and menus': {
+    steps: [
+      {name: 'page opened', run: () => open('tasks')},
+      {name: 'opened and closed twice', times: 2, run: openAndClose},
+      {name: 'opened and closed 200 times', times: 200, run: openAndClose},
+    ],
+  },
+
+  'table with 1,000 rows': {
+    steps: [
+      {name: 'opened', run: () => open('orders')},
+      {
+        name: 'sorted and filtered 8 times',
+        times: 8,
+        run: number =>
+          waitUntil(
+            [
+              () => app.sortTable('price'),
+              () => app.sortTable('price'),
+              () => app.filter('done'),
+              () => app.sortTable('person'),
+              () => app.filter('all'),
+              () => app.sortTable('date'),
+              () => app.filter('open'),
+              () => app.filter('all'),
+            ][number]()
+          ),
+      },
+      {
+        name: '20 rows selected',
+        times: 20,
+        run: number => waitUntil(app.selectOrder(number * 40)),
+      },
+    ],
+  },
+
+  'page from the server': {
+    needsHTML: 'tasks',
+    steps: [
+      {
+        name: 'hydrated',
+        async run() {
+          container = document.createElement('div');
+          container.innerHTML = window.serverHTML;
+          document.body.append(container);
+          const lastCard = container.querySelector('.card:last-child');
+          app = hydrateApp(container, {page: 'tasks'});
+          await waitUntil(app.isOpen);
+          // React would replace the elements if it couldn't hydrate them.
+          if (container.querySelector('.card:last-child') !== lastCard) {
+            throw new Error('The page was rendered again.');
+          }
+        },
+      },
+      useForAWhile,
+    ],
+  },
+
+  feed: {
+    steps: [
+      {name: '50 posts', run: () => open('feed')},
+      {
+        name: '2,000 posts',
+        times: 39,
+        run: () => waitUntil(app.loadMore()),
+      },
+    ],
+  },
+
+  'hidden tab': {
+    steps: [
+      {name: 'one tab opened', run: () => open('tabs')},
+      {
+        name: 'second tab opened, first one hidden',
+        run: () => waitUntil(app.openTab('archive')),
+      },
+      {
+        name: 'switched 20 times',
+        times: 20,
+        run: number =>
+          waitUntil(app.openTab(number % 2 === 0 ? 'tasks' : 'archive')),
+      },
+    ],
+  },
+
+  '100 Suspense boundaries': {
+    steps: [
+      {name: 'all loaded', run: () => open('dashboard')},
+      {
+        name: 'everything updated twice',
+        times: 2,
+        run: () => waitUntil(app.toggleNames()),
+      },
+    ],
+  },
+
+  'typing while a list renders': {
+    steps: [
+      {name: 'page opened', run: () => open('tasks')},
+      {
+        name: '20 letters typed, the list still renders',
+        times: 20,
+        run: typeWhileListRenders,
+      },
+      {
+        name: 'the list is done',
+        run() {
+          continueRendering();
+          return waitUntil(
+            () => container.querySelector('.cards').dataset.query === 'th'
+          );
+        },
+      },
+    ],
+  },
+};
+
+async function openAndClose(number) {
+  if (number % 2 === 0) {
+    await waitUntil(app.openDialog(number));
+    await waitUntil(app.typeInDialog('Another title'));
+    await waitUntil(app.closeDialog());
+  } else {
+    await waitUntil(app.openMenu(number));
+    await waitUntil(app.closeMenu());
+  }
+}
+
+export async function runStep(scenario, index) {
+  const {times = 1, run} = scenarios[scenario].steps[index];
+  for (let i = 0; i < times; i++) {
+    await run(i);
+    // Effects run after the page shows the result.
+    await wait(0);
+  }
+}
+
+export function getRenderCount() {
+  return Object.values(rendering.counts).reduce((sum, count) => sum + count, 0);
+}
+
+// What the page shows at the end, which has to be the same with each build.
+// The ids from useId only have to be unique, and an interrupted render uses some up.
+export const getOutput = () =>
+  document.body.innerHTML.replace(/_r_\w+_/g, 'some-id');
