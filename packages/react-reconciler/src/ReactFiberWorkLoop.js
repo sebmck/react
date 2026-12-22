@@ -1460,6 +1460,7 @@ function recoverFromConcurrentError(
     rootWorkInProgress.flags |= ForceClientRender;
   }
 
+  const prevShellSuspendCounter = root.shellSuspendCounter;
   const exitStatus = renderRootSync(root, errorRetryLanes, false);
   if (exitStatus === RootSuspendedAtTheShell) {
     // The retry unwound to the root without completing (e.g. something
@@ -1469,7 +1470,13 @@ function recoverFromConcurrentError(
     //
     // On a dehydrated root, the retry is the client render, not a check for
     // data races, so we leave error recovery enabled.
-    if (!wasRootDehydrated) {
+    //
+    // If nothing suspended, then the retry only stopped because a boundary has
+    // to hydrate first. It can still recover after that.
+    if (
+      !wasRootDehydrated &&
+      root.shellSuspendCounter !== prevShellSuspendCounter
+    ) {
       // The retry couldn't finish, so it can't tell us whether the error was
       // caused by a data race. Disable error recovery for these lanes so the
       // next attempt commits the error boundary instead of retrying again.

@@ -4877,4 +4877,73 @@ describe('ReactDOMServerPartialHydration', () => {
       expect(container.textContent).toBe('dark');
     }
   });
+
+  it('retries after an error if it only had to hydrate a boundary first', async () => {
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        const {error} = this.state;
+        return error ? 'Caught: ' + error.message : this.props.children;
+      }
+    }
+    let setTheme;
+    function Row({items, index}) {
+      if (index >= items.length) {
+        throw new Error('Out of range');
+      }
+      return items[index];
+    }
+    function List() {
+      const [items, setItems] = React.useState(['a']);
+      const [index, setIndex] = React.useState(0);
+      React.useEffect(() => {
+        React.startTransition(() => {
+          setItems(['a', 'b', 'c']);
+          setTheme('dark');
+        });
+        // This only works together with the transition.
+        setIndex(2);
+      }, []);
+      return (
+        <ErrorBoundary>
+          <Row items={items} index={index} />
+        </ErrorBoundary>
+      );
+    }
+    function Theme({theme}) {
+      return <span>{theme}</span>;
+    }
+    function Sidebar() {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return (
+        <Suspense fallback="Loading">
+          <Theme theme={theme} />
+        </Suspense>
+      );
+    }
+    const app = (
+      <div>
+        <List />
+        <Sidebar />
+      </div>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    ReactDOMClient.hydrateRoot(container, app, {
+      onCaughtError(error) {
+        Scheduler.log('Caught: ' + error.message);
+      },
+      onRecoverableError(error) {
+        Scheduler.log('Recovered: ' + normalizeError(error.message));
+      },
+    });
+    await waitForAll([
+      'Recovered: There was an error during concurrent rendering but React was able to recover by instead synchronously rendering the entire root.',
+    ]);
+    expect(container.textContent).toBe('cdark');
+  });
 });
