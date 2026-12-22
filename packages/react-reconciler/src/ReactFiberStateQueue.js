@@ -113,14 +113,17 @@ export function createStateUpdate<S, A>(
   lane: Lane,
   action: A,
 ): StateUpdate<S, A> {
-  return {
+  const update: StateUpdate<S, A> = {
     lane,
     revertLane: NoLane,
-    gesture: null,
     action,
     hasEagerState: false,
     eagerState: null,
-  };
+  } as any;
+  if (enableGestureTransition) {
+    update.gesture = null;
+  }
+  return update;
 }
 
 export function addPendingUpdate<S, A>(
@@ -291,13 +294,13 @@ export function applyUpdates<S, A>(
         assign(
           {},
           update,
-          shouldSkipUpdate
-            ? {lane: updateLane}
-            : // This update is going to be committed so we never want uncommit
-              // it. Using NoLane works because 0 is a subset of all bitmasks, so
-              // this will never be skipped by the check above. It's also no longer
-              // a gesture update.
-              {lane: NoLane, gesture: null},
+          enableGestureTransition && !shouldSkipUpdate
+            ? // It's no longer a gesture update.
+              {lane: NoLane, gesture: null}
+            : // An update that isn't skipped is going to be committed so we never
+              // want to uncommit it. Using NoLane works because 0 is a subset of all
+              // bitmasks, so this will never be skipped by the check above.
+              {lane: shouldSkipUpdate ? updateLane : NoLane},
         ),
       );
     }

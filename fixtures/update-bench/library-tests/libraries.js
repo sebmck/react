@@ -28,6 +28,16 @@ const JEST =
 // The packages without React can't differ.
 const LEXICAL = VITEST.replace('$FILES', '${FILES:-packages/lexical-react/}');
 
+const PLAYWRIGHT =
+  'PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/result.json' +
+  ' playwright test --reporter=json --workers=$CORES $FILES';
+// Next.js 13 has its own React.
+const WITHOUT_NEXT = [
+  'playwright.config.ts',
+  'npm run dev',
+  'node /tmp/pages-server.js',
+];
+
 const ACTIONS =
   'Actions that start in different events do not wait for each other';
 const RENDERS = 'It counts renders, and there are fewer';
@@ -79,9 +89,7 @@ module.exports = {
       },
       'react-virtual in Chromium, production': {
         folder: 'packages/react-virtual',
-        command:
-          'PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/result.json' +
-          ' playwright test --reporter=json --workers=$CORES $FILES',
+        command: PLAYWRIGHT,
       },
     },
   },
@@ -436,5 +444,67 @@ module.exports = {
         },
       },
     },
+  },
+  'tanstack-table': {
+    repository: 'TanStack/table',
+    tag: '@tanstack/react-table@9.3.7',
+    commit: '32ff83bb6abdad2cc5d7b91ab3ea7bfefcaadbb6',
+    edits: [['pnpm-workspace.yaml', /^ *- '?"?(examples|docs)\/.*\n/gm, '']],
+    install: AUBE,
+    // It fails at the end, because it checks the package with pnpm.
+    build: 'cd packages/table-core && (tsdown || test -d dist)',
+    suites: {
+      'tanstack-table': {
+        folder: 'packages/react-table',
+        command: `${VITEST} --typecheck.enabled=false`,
+      },
+    },
+  },
+  'tanstack-form': {
+    repository: 'TanStack/form',
+    tag: '@tanstack/react-form@1.33.6',
+    commit: '9e4588b8109c52bb37f378367f10434116d5a27d',
+    edits: [['pnpm-workspace.yaml', /^ *- '?"?examples\/.*\n/gm, '']],
+    install: AUBE,
+    build: 'rm -r examples; cd packages/form-core && vite build',
+    suites: {
+      'tanstack-form': {
+        folder: 'packages/react-form',
+        // It wants Chrome on CI.
+        command: `CI= ${VITEST} --typecheck.enabled=false --coverage.enabled=false`,
+      },
+    },
+  },
+  cmdk: {
+    repository: 'pacocoursey/cmdk',
+    tag: 'v1.1.1',
+    commit: 'fb4ea04e9ec211777fbb39c6104e3c5f2ee107d2',
+    edits: [
+      WITHOUT_NEXT,
+      ['playwright.config.ts', 'Desktop Safari', 'Desktop Chrome'],
+    ],
+    install: PNPM_LOCKFILE,
+    build: 'cd cmdk && tsup src',
+    suites: {'cmdk in Chromium': {command: PLAYWRIGHT}},
+  },
+  vaul: {
+    repository: 'emilkowalski/vaul',
+    tag: 'v1.1.2',
+    commit: '73d06cdd3fd990bf4b83214cfe240c246908af0d',
+    edits: [
+      WITHOUT_NEXT,
+      // For esbuild.
+      [
+        'package.json',
+        '"devDependencies": {',
+        '"devDependencies": {"tsup": "8.0.1",',
+      ],
+    ],
+    // aube can't read this old lockfile.
+    install: `rm pnpm-lock.yaml && ${AUBE}`,
+    build:
+      'tsup src/index.tsx --format esm,cjs --no-dts && cd test &&' +
+      ' tailwindcss -i src/app/globals.css -o pages.css',
+    suites: {'vaul in Chromium': {command: `${PLAYWRIGHT} --project Pixel`}},
   },
 };

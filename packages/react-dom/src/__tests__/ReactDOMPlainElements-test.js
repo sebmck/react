@@ -199,6 +199,161 @@ describe('ReactDOMPlainElements', () => {
     ]);
   });
 
+  it('finds what is around both elements if one is much deeper', async () => {
+    const log = [];
+    let deep = <i id="deep" />;
+    for (let i = 0; i < 90; i++) {
+      deep = <div>{deep}</div>;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <main>
+          <section
+            onMouseEnter={() => log.push('enter')}
+            onMouseLeave={() => log.push('leave')}>
+            {deep}
+            <b id="near" />
+          </section>
+        </main>,
+      ),
+    );
+    expect(countFibers(container)).toBe(2);
+    const move = (type, from, to) =>
+      from.dispatchEvent(
+        new MouseEvent(type, {bubbles: true, relatedTarget: to}),
+      );
+    const deepNode = container.querySelector('#deep');
+    const near = container.querySelector('#near');
+    move('mouseover', deepNode, null);
+    expect(log).toEqual(['enter']);
+    move('mouseout', deepNode, near);
+    move('mouseover', near, deepNode);
+    move('mouseout', near, deepNode);
+    move('mouseover', deepNode, near);
+    expect(log).toEqual(['enter']);
+  });
+
+  it('does not leave an element that rendered again around the same children', async () => {
+    const log = [];
+    const first = <b key="first" />;
+    const second = <i key="second" />;
+    const App = ({count}) => (
+      <main>
+        <section
+          onMouseEnter={() => log.push('enter ' + count)}
+          onMouseLeave={() => log.push('leave ' + count)}>
+          {first}
+          {second}
+        </section>
+        <u />
+      </main>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App count={1} />));
+    const [from, to, outside] = ['b', 'i', 'u'].map(name =>
+      container.querySelector(name),
+    );
+    const move = (a, b) => {
+      a.dispatchEvent(
+        new MouseEvent('mouseout', {bubbles: true, relatedTarget: b}),
+      );
+      b.dispatchEvent(
+        new MouseEvent('mouseover', {bubbles: true, relatedTarget: a}),
+      );
+    };
+    move(outside, from);
+    expect(log).toEqual(['enter 1']);
+    await act(() => root.render(<App count={2} />));
+    move(from, to);
+    expect(log).toEqual(['enter 1']);
+    move(to, outside);
+    expect(log).toEqual(['enter 1', 'leave 2']);
+  });
+
+  it('calls the handlers of the parent in React if a node was moved', async () => {
+    const log = [];
+    const icon = <b />;
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <main>
+          <p onClick={() => log.push('first')}>{icon}</p>
+          <p onClick={() => log.push('second')}>{icon}</p>
+        </main>,
+      ),
+    );
+    const [firstParent, secondParent] = container.querySelectorAll('p');
+    const [firstIcon, secondIcon] = container.querySelectorAll('b');
+    // For example by a library that sorts by dragging.
+    secondParent.appendChild(firstIcon);
+    firstParent.appendChild(secondIcon);
+    const click = node =>
+      node.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    click(firstIcon);
+    click(secondIcon);
+    expect(log).toEqual(['first', 'second']);
+  });
+
+  it('handles events if the array of the children changed later', async () => {
+    const log = [];
+    const children = ['b', 'i', 'u'].map(type =>
+      React.createElement(type, {key: type}),
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        React.createElement(
+          'main',
+          {onClick: () => log.push('click')},
+          children,
+        ),
+      ),
+    );
+    const last = container.querySelector('u');
+    children.length = 1;
+    last.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    expect(log).toEqual(['click']);
+  });
+
+  it('does not go through all elements again for each event', async () => {
+    let reads = 0;
+    const counts = [];
+    function List({count}) {
+      const rows = [<b key="b">{'row ' + count}</b>, <i key="i">last</i>];
+      const first = rows[0];
+      Object.defineProperty(rows, 0, {
+        enumerable: true,
+        get() {
+          reads++;
+          return first;
+        },
+      });
+      return React.createElement(
+        'div',
+        {onClick: () => counts.push(count)},
+        rows,
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<List count={1} />));
+    const click = () =>
+      container
+        .querySelector('i')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    click();
+    reads = 0;
+    click();
+    click();
+    expect(reads).toBe(0);
+    await act(() => root.render(<List count={2} />));
+    click();
+    reads = 0;
+    click();
+    expect(reads).toBe(0);
+    expect(counts).toEqual([1, 1, 1, 2, 2]);
+  });
+
   it('stops where a handler stops the event', async () => {
     const log = [];
     const root = ReactDOMClient.createRoot(container);

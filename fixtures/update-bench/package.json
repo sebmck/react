@@ -15,6 +15,7 @@
     "instructions": "node instructions.js",
     "plain-rows": "node plain-rows.js",
     "updates": "node updates.js",
+    "small": "node small.js",
     "lists": "node lists.js",
     "list-operations": "node list-operations.js",
     "size": "node size.js",
