@@ -1478,69 +1478,117 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
-// Inline elements that we show as a block or inline-block during a transition.
-const inlineViewTransitionInstances: WeakSet<Instance> = new WeakSet();
+type PendingViewTransitionName = {
+  name: string,
+  className: ?string,
+  // Only for an inline element that is shown as a block or inline-block.
+  display: null | string,
+  marginTop: string,
+  marginBottom: string,
+};
+
+// After writing a name, the browser has to calculate styles again before the next
+// element can be measured. With hundreds of names that takes seconds. So we collect
+// them while we measure, and then write them all at once.
+const pendingViewTransitionNames: Map<HTMLElement, PendingViewTransitionName> =
+  new Map();
+
+// How many names the old or the new state of the current transition has.
+let viewTransitionNameCount: number = 0;
+
+// Inline elements that are shown as a block or inline-block during a transition.
+const inlineViewTransitionInstances: WeakSet<HTMLElement> = new WeakSet();
 
 export function applyViewTransitionName(
   instance: Instance,
   name: string,
   className: ?string,
 ): void {
-  instance = instance as any as HTMLElement;
-  // If the name isn't valid CSS identifier, base64 encode the name instead.
-  // This doesn't let you select it in custom CSS selectors but it does work in current
-  // browsers.
-  const escapedName =
-    CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name;
-  // $FlowFixMe[prop-missing]
-  instance.style.viewTransitionName = escapedName;
-  if (className != null) {
-    // $FlowFixMe[prop-missing]
-    instance.style.viewTransitionClass = className;
+  const element: HTMLElement = instance as any;
+  if (className == null) {
+    // If an element gets two names, it keeps the class of the first.
+    const previous = pendingViewTransitionNames.get(element);
+    className = previous && previous.className;
   }
-  const computedStyle = getComputedStyle(instance);
-  if (computedStyle.display === 'inline') {
-    // WebKit has a bug where assigning a name to display: inline elements errors
-    // if they have display: block children. We try to work around this bug in the
-    // simple case by converting it automatically to display: inline-block.
-    // https://bugs.webkit.org/show_bug.cgi?id=290923
-    const rects = instance.getClientRects();
-    if (
-      // $FlowFixMe[incompatible-type]
-      countClientRects(rects) === 1
-    ) {
-      // If the instance has a single client rect, that means that it can be
-      // expressed as a display: inline-block or block.
-      // This will cause layout thrash but we live with it since inline view transitions
-      // are unusual.
-      const style = instance.style;
-      inlineViewTransitionInstances.add(instance);
-      // If there's literally only one rect, then it's likely on a single line like an
-      // inline-block. If it's multiple rects but all but one of them are empty it's
-      // likely because it's a single block that caused a line break.
-      style.display = rects.length === 1 ? 'inline-block' : 'block';
-      // Margin doesn't apply to inline so should be zero. However, padding top/bottom
-      // applies to inline-block positioning which we can offset by setting the margin
-      // to the negative padding to get it back into original position.
-      style.marginTop = '-' + computedStyle.paddingTop;
-      style.marginBottom = '-' + computedStyle.paddingBottom;
-    } else {
-      // This case cannot be easily fixed if it has blocks but it's also fine if
-      // it doesn't have blocks. So we only warn in DEV about this being an issue.
-      warnForBlockInsideInline(instance);
+  pendingViewTransitionNames.set(element, {
+    name,
+    className,
+    display: null,
+    marginTop: '',
+    marginBottom: '',
+  });
+}
+
+function flushViewTransitionNames(): void {
+  // First read from all of the elements, and then write to them.
+  pendingViewTransitionNames.forEach((pendingName, element) => {
+    const computedStyle = getComputedStyle(element);
+    if (computedStyle.display === 'inline') {
+      // WebKit has a bug where assigning a name to display: inline elements errors
+      // if they have display: block children. We try to work around this bug in the
+      // simple case by converting it automatically to display: inline-block.
+      // https://bugs.webkit.org/show_bug.cgi?id=290923
+      const rects = element.getClientRects();
+      if (
+        // $FlowFixMe[incompatible-type]
+        countClientRects(rects) === 1
+      ) {
+        // If the instance has a single client rect, that means that it can be
+        // expressed as a display: inline-block or block.
+        // If there's literally only one rect, then it's likely on a single line like an
+        // inline-block. If it's multiple rects but all but one of them are empty it's
+        // likely because it's a single block that caused a line break.
+        pendingName.display = rects.length === 1 ? 'inline-block' : 'block';
+        // Margin doesn't apply to inline so should be zero. However, padding top/bottom
+        // applies to inline-block positioning which we can offset by setting the margin
+        // to the negative padding to get it back into original position.
+        pendingName.marginTop = '-' + computedStyle.paddingTop;
+        pendingName.marginBottom = '-' + computedStyle.paddingBottom;
+      } else {
+        // This case cannot be easily fixed if it has blocks but it's also fine if
+        // it doesn't have blocks. So we only warn in DEV about this being an issue.
+        warnForBlockInsideInline(element);
+      }
     }
-  }
+  });
+  pendingViewTransitionNames.forEach((pendingName, element) => {
+    const {name, className, display} = pendingName;
+    const style = element.style;
+    // If the name isn't valid CSS identifier, base64 encode the name instead.
+    // This doesn't let you select it in custom CSS selectors but it does work in current
+    // browsers.
+    // $FlowFixMe[prop-missing]
+    style.viewTransitionName =
+      CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name;
+    if (className != null) {
+      // $FlowFixMe[prop-missing]
+      style.viewTransitionClass = className;
+    }
+    if (display !== null) {
+      inlineViewTransitionInstances.add(element);
+      style.display = display;
+      style.marginTop = pendingName.marginTop;
+      style.marginBottom = pendingName.marginBottom;
+    }
+  });
+  viewTransitionNameCount = Math.max(
+    viewTransitionNameCount,
+    pendingViewTransitionNames.size,
+  );
+  pendingViewTransitionNames.clear();
 }
 
 export function restoreViewTransitionName(
   instance: Instance,
   props: Props,
 ): void {
-  const style: any = (instance as any as HTMLElement).style;
+  const element: HTMLElement = instance as any;
+  const style: any = element.style;
   const styleProp = props[STYLE];
+  pendingViewTransitionNames.delete(element);
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
-  if (inlineViewTransitionInstances.delete(instance)) {
+  if (inlineViewTransitionInstances.delete(element)) {
     // Reset what we've overridden to what it should be.
     style.display = style.marginTop = style.marginBottom = '';
     for (const styleName in styleProp) {
@@ -1554,16 +1602,21 @@ export function restoreViewTransitionName(
   }
 }
 
+// The ones we started ourselves for the current transition.
+let startedViewTransitionAnimations: Array<Animation> = [];
+
 // Keeps something at its end state while the view transition runs.
 function setDuringViewTransition(
   documentElement: Element,
   pseudoElement: string,
   keyframes: any,
 ): void {
-  documentElement.animate(
-    keyframes,
-    // $FlowFixMe[incompatible-type]
-    {duration: 0, fill: 'forwards', pseudoElement},
+  startedViewTransitionAnimations.push(
+    documentElement.animate(
+      keyframes,
+      // $FlowFixMe[incompatible-type]
+      {duration: 0, fill: 'forwards', pseudoElement},
+    ),
   );
 }
 
@@ -2092,6 +2145,12 @@ function waitForImageToLoad(this: HTMLImageElement, resolve: () => void) {
   this.addEventListener('error', resolve);
 }
 
+// Below, we read all animations of a transition to make them cheaper. In Chrome, that
+// takes time cubic to their number: 13 ms for 50 names, and 5 s for 400. Then it's
+// better to leave them as they are. They look the same.
+// https://issues.chromium.org/issues/591290408
+const MAX_NAMES_TO_OPTIMIZE = 50;
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2109,7 +2168,14 @@ export function startViewTransition(
     rootContainer.nodeType === DOCUMENT_NODE
       ? (rootContainer as any)
       : rootContainer.ownerDocument;
+  const nameNewState = () => {
+    afterMutationCallback();
+    flushViewTransitionNames();
+  };
   try {
+    startedViewTransitionAnimations = [];
+    viewTransitionNameCount = 0;
+    flushViewTransitionNames();
     // $FlowFixMe[prop-missing]
     const transition = ownerDocument.startViewTransition({
       update() {
@@ -2186,16 +2252,13 @@ export function startViewTransition(
           const allReady = pendingNavigation
             ? Promise.allSettled([pendingNavigation.finished, blockingReady])
             : blockingReady;
-          return allReady.then(afterMutationCallback, afterMutationCallback);
+          return allReady.then(nameNewState, nameNewState);
         }
         layoutCallback();
         if (pendingNavigation) {
-          return pendingNavigation.finished.then(
-            afterMutationCallback,
-            afterMutationCallback,
-          );
+          return pendingNavigation.finished.then(nameNewState, nameNewState);
         } else {
-          afterMutationCallback();
+          nameNewState();
         }
       },
       types: transitionTypes,
@@ -2203,9 +2266,17 @@ export function startViewTransition(
     // $FlowFixMe[prop-missing]
     ownerDocument.__reactViewTransition = transition;
 
-    const viewTransitionAnimations: Array<Animation> = [];
+    let viewTransitionAnimations: Array<Animation> = [];
 
     const readyCallback = () => {
+      if (
+        viewTransitionNameCount > MAX_NAMES_TO_OPTIMIZE &&
+        navigator.userAgent.indexOf('Chrome') !== -1
+      ) {
+        viewTransitionAnimations = startedViewTransitionAnimations;
+        spawnedWorkCallback();
+        return;
+      }
       const documentElement: Element = ownerDocument.documentElement as any;
       // Loop through all View Transition Animations.
       // $FlowFixMe[prop-missing]
@@ -2542,13 +2613,18 @@ export function startGestureTransition(
       ? (rootContainer as any)
       : rootContainer.ownerDocument;
   try {
+    startedViewTransitionAnimations = [];
+    flushViewTransitionNames();
     // Force layout before we start the Transition. This works around a bug in Safari
     // if one of the clones end up being a stylesheet that isn't loaded or uncached.
     // https://bugs.webkit.org/show_bug.cgi?id=290146
     forceLayout(ownerDocument);
     // $FlowFixMe[prop-missing]
     const transition = ownerDocument.startViewTransition({
-      update: mutationCallback,
+      update() {
+        mutationCallback();
+        flushViewTransitionNames();
+      },
       types: transitionTypes,
     });
     // $FlowFixMe[prop-missing]
