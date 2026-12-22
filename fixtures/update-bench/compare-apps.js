@@ -30,6 +30,7 @@
  *     viewtransition  ViewTransition, with a stand-in for what the browser does.
  *     kinds           What's rarer: StrictMode, Context.Consumer, keys that
  *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
+ *     lateeffect      Suspense and Activity without passive effects at first.
  *
  *   More features also change what the app of each seed is.
  *
@@ -89,6 +90,7 @@ const EXTRA_FEATURES = [
   'suspenselist',
   'viewtransition',
   'kinds',
+  'lateeffect',
 ];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
@@ -131,7 +133,7 @@ function getComponentKinds(features) {
           'memocontext'
         );
       }
-      if (feature === 'toggle') {
+      if (feature === 'toggle' || feature === 'lateeffect') {
         kinds.push(feature, feature);
       }
       if (feature === 'suspense' || feature === 'viewtransition') {
@@ -637,6 +639,46 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
+  // These only have a passive effect while their state is odd, and nothing else that
+  // the passive phase has to visit.
+  function PassiveEffect({id, state}) {
+    React.useEffect(() => {
+      log(`late effect ${id} ${state}`);
+      return () => log(`late cleanup ${id} ${state}`);
+    }, [id, state]);
+    return null;
+  }
+
+  function LateEffect({id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'span',
+      null,
+      state % 2 === 1 ? createElement(PassiveEffect, {id, state}) : null
+    );
+  }
+
+  // A boundary without any passive effects when it mounts. The first one can come from
+  // an update around the boundary, which doesn't have to visit it, or from one inside.
+  function BoundaryWithLateEffects({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      node.variant === 0 ? React.Suspense : React.Activity,
+      node.variant === 0
+        ? {fallback: null}
+        : {mode: state % 3 === 2 ? 'hidden' : 'visible'},
+      createElement('p', null, state),
+      createElement(
+        'div',
+        null,
+        state % 3 > 0 ? createElement(PassiveEffect, {id, state: 0}) : null
+      ),
+      createElement(LateEffect, {id: id + '/inside'})
+    );
+  }
+
   // Its children have no keys, and come and go with its state, or with the value of the
   // parent. So they can be added and removed without a fiber around them.
   function Toggle({node, id, value}) {
@@ -944,6 +986,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(DeferredValue, {node, id});
       case 'toggle':
         return createElement(Toggle, {node, id, value});
+      case 'lateeffect':
+        return createElement(BoundaryWithLateEffects, {node, id});
       case 'strict':
         return createElement(Strict, {node, id, value});
       case 'contextconsumer':

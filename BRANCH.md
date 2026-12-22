@@ -90,12 +90,11 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 ### In progress
 
-| Work                                                                                                  | State                           |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Effects that mount twice or aren't cleaned up in some boundaries, and leftover view transition styles | Fix written, needs a review     |
-| Bundle size                                                                                           | 0.4 KB saved so far, not merged |
-| Mounting, hydrating and moving: what's still slower than it could be                                  | Measuring                       |
-| Random apps for hydration                                                                             | Being written                   |
+| Work                                                                 | State                           |
+| -------------------------------------------------------------------- | ------------------------------- |
+| Bundle size                                                          | 0.4 KB saved so far, not merged |
+| Mounting, hydrating and moving: what's still slower than it could be | Measuring                       |
+| Random apps for hydration                                            | Being written                   |
 
 ### Known gaps
 
@@ -307,11 +306,13 @@ Effects and refs:
 
 - A ref wasn't detached or attached if its element needed a fiber after a pause. \*
 - A cleanup didn't run if its component got an update while it was removed.
+- The first effect inside of a Suspense or Activity boundary could mount twice, or never get cleaned up. \*
 - StrictMode attached the refs of added elements only once. \*
 
 View transitions:
 
 - Some boundaries were animated without a reason, and others jumped instead of being animated. \*
+- Elements kept the names they had during a transition. React does that today too. \*
 - A boundary was animated if only a ref changed. React does that today, so this is different on purpose.
 
 Speed and memory:
