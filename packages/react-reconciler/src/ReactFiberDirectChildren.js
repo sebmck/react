@@ -21,7 +21,12 @@ import {
   mountChildFibers,
   resetChildReconcilerOnUnwind,
 } from './ReactChildFiber';
-import {isText} from './ReactFiberDirectUpdates';
+import {
+  Added,
+  canAddElement,
+  forEachDirectUpdate,
+  isText,
+} from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
   commitMutationEffectsOfMount,
@@ -43,7 +48,14 @@ import {
   shouldSetTextContent,
   supportsResources,
 } from './ReactFiberConfig';
-import {NoFlags, Ref, RefStatic, StaticMask, Update} from './ReactFiberFlags';
+import {
+  Callback,
+  NoFlags,
+  Ref,
+  RefStatic,
+  StaticMask,
+  Update,
+} from './ReactFiberFlags';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
@@ -208,8 +220,9 @@ function appendToInstance(instance: Instance, node: Fiber | null): void {
   }
 }
 
-// Creates the children and instances of a new fiber. Returns false if it's made of
-// anything else than elements and text.
+// Creates the children of a new fiber. Returns false if it's made of anything else than
+// elements, text and components. Its instances are created later, once it's sure that
+// nothing next to it needs a fiber, or they would all be created again.
 function mount(
   fiber: Fiber,
   hostContext: HostContext,
@@ -261,12 +274,6 @@ function mountNode(
   }
   switch (fiber.tag) {
     case HostText:
-      fiber.stateNode = createTextInstance(
-        props,
-        container,
-        hostContext,
-        fiber,
-      );
       return true;
     case Fragment:
       return mountChildren(fiber, props, hostContext, container, renderLanes);
@@ -293,6 +300,7 @@ function mountNode(
     case HostComponent: {
       const type = fiber.type;
       if (
+        !canAddElement() ||
         // Its tag comes from the host context of the closest parent with a fiber. But
         // in here, it can be one that's hoisted, like a title in a foreignObject.
         (supportsResources && isHostHoistableType(type, props, hostContext)) ||
@@ -308,21 +316,100 @@ function mountNode(
       ) {
         return false;
       }
-      const instance = createInstance(
-        type,
-        props,
-        container,
-        hostContext,
-        fiber,
-      );
-      appendToInstance(instance, fiber.child);
-      fiber.stateNode = instance;
-      // If this is true, there's more to do when it commits, like to focus it.
-      return !finalizeInitialChildren(instance, type, props, hostContext);
+      return true;
     }
     default:
       return false;
   }
+}
+
+function createInstances(
+  fiber: Fiber,
+  hostContext: HostContext,
+  container: Container,
+): void {
+  if (fiber.tag === HostText) {
+    fiber.stateNode = createTextInstance(
+      fiber.pendingProps,
+      container,
+      hostContext,
+      fiber,
+    );
+    return;
+  }
+  const isElement = fiber.tag === HostComponent;
+  let child = fiber.child;
+  if (child !== null) {
+    const childContext = isElement
+      ? getChildHostContext(hostContext, fiber.type)
+      : hostContext;
+    let subtreeFlags: Flags = NoFlags;
+    while (child !== null) {
+      if (__DEV__) {
+        runWithFiberInDEV(
+          child,
+          createInstances,
+          child,
+          childContext,
+          container,
+        );
+      } else {
+        createInstances(child, childContext, container);
+      }
+      subtreeFlags |= getFlagsOfTree(child);
+      child = child.sibling;
+    }
+    fiber.subtreeFlags = subtreeFlags;
+  }
+  if (isElement) {
+    const {type, pendingProps: props} = fiber;
+    const instance = createInstance(type, props, container, hostContext, fiber);
+    appendToInstance(instance, fiber.child);
+    fiber.stateNode = instance;
+    if (finalizeInitialChildren(instance, type, props, hostContext)) {
+      // There's more to do once it's on the page, like to focus it.
+      fiber.flags |= Update;
+    }
+  }
+}
+
+// Called when everything in a list is known. Returns the parent of what couldn't be
+// created, or null.
+export function createAddedInstances(workInProgress: Fiber): Fiber | null {
+  const parentWithFiber: Fiber = workInProgress.alternate as any;
+  const container = getRootHostContainer();
+  let previousParent: Fiber | null = null;
+  let hostContext: HostContext = null as any;
+  let failedParent: Fiber | null = null;
+  forEachDirectUpdate(workInProgress, (added, parent, work, change) => {
+    if (change !== Added || failedParent !== null) {
+      return;
+    }
+    if (parent !== previousParent) {
+      previousParent = parent;
+      hostContext = getHostContextInside(parent, parentWithFiber);
+    }
+    try {
+      if (__DEV__) {
+        runWithFiberInDEV(
+          added,
+          createInstances,
+          added,
+          hostContext,
+          container,
+        );
+      } else {
+        createInstances(added, hostContext, container);
+      }
+    } catch {
+      // It throws again when it renders with a fiber.
+      failedParent = parent;
+    }
+    if ((getFlagsOfTree(added) & Update) !== NoFlags) {
+      workInProgress.flags |= Callback;
+    }
+  });
+  return failedParent;
 }
 
 function mountChildren(

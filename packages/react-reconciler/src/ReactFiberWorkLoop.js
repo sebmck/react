@@ -3274,6 +3274,10 @@ function renderRootConcurrent(root: FiberRoot, lanes: Lanes): RootExitStatus {
 // Whether the current work loop stops when the browser has something to do.
 let isRenderingConcurrently = false;
 
+export function canPauseRender(): boolean {
+  return isRenderingConcurrently;
+}
+
 export function shouldPauseRender(): boolean {
   return isRenderingConcurrently && shouldYield();
 }

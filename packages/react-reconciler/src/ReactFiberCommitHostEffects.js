@@ -706,7 +706,7 @@ function forEachMounted(
 
 export function commitMutationEffectsOfMount(added: Fiber): void {
   forEachMounted(added, Update, fiber => {
-    if (fiber.tag !== ClassComponent) {
+    if (fiber.tag !== ClassComponent && fiber.tag !== HostComponent) {
       commitEffects(fiber, null, commitHookMutationEffects);
     }
   });
@@ -714,7 +714,11 @@ export function commitMutationEffectsOfMount(added: Fiber): void {
 
 function commitLayoutEffectsOfMount(fiber: Fiber): void {
   if ((fiber.flags & Update) !== NoFlags) {
-    commitEffects(fiber, null, commitLayoutEffects);
+    if (fiber.tag === HostComponent) {
+      commitHostMount(fiber);
+    } else {
+      commitEffects(fiber, null, commitLayoutEffects);
+    }
   }
   if ((fiber.flags & Ref) !== NoFlags) {
     safelyAttachRef(fiber, fiber.return);

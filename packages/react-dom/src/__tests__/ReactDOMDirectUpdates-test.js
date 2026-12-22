@@ -287,6 +287,94 @@ describe('ReactDOMDirectUpdates', () => {
     expect(log).toEqual(['first', 'second', 'detach', 'second passive']);
   });
 
+  it('creates each element once, whatever is next to it', async () => {
+    const kinds = {
+      image: <img alt="" />,
+      focus: <input autoFocus={true} />,
+      boundary: (
+        <React.Suspense>
+          <i />
+        </React.Suspense>
+      ),
+      invalid: <img alt="" ref={() => {}} />,
+    };
+    const names = Object.keys(kinds);
+    for (let j = 0; j < names.length; j++) {
+      const kind = names[j];
+      const App = ({count}) => (
+        <div>
+          <ul>
+            {Array.from({length: count}, (_, i) => (
+              <li key={i}>
+                <b>{i}</b>
+                {i === count - 1 ? kinds[kind] : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+      await render(<App count={0} />);
+      const createElement = jest.spyOn(document, 'createElement');
+      try {
+        await act(() =>
+          ReactDOM.flushSync(() => root.render(<App count={10} />)),
+        );
+        expect(createElement).toHaveBeenCalledTimes(21);
+      } finally {
+        createElement.mockRestore();
+      }
+      expect(container.querySelectorAll('b').length).toBe(10);
+      if (kind === 'focus') {
+        expect(document.activeElement).toBe(container.querySelector('input'));
+      }
+    }
+  });
+
+  it('can pause while it adds or compares elements', async () => {
+    let setCount;
+    function App() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <div>
+          <ul>
+            {Array.from({length: 1000}, (_, i) =>
+              i < count ? <li key={i} title={count} /> : null,
+            )}
+          </ul>
+        </div>
+      );
+    }
+    await render(<App />);
+    const {unstable_requestPaint: requestPaint} = Scheduler;
+    const update = async count => {
+      let calls = 0;
+      let callsBeforePause = null;
+      const createElement = jest
+        .spyOn(document, 'createElement')
+        .mockImplementation(function (type) {
+          calls++;
+          if (calls === 10) {
+            requestPaint();
+          }
+          return Document.prototype.createElement.call(document, type);
+        });
+      try {
+        React.startTransition(() => setCount(count));
+        await null;
+        await null;
+        Scheduler.unstable_flushUntilNextPaint();
+        callsBeforePause = calls;
+        Scheduler.unstable_flushAllWithoutAsserting();
+      } finally {
+        createElement.mockRestore();
+      }
+      return callsBeforePause;
+    };
+    expect(await update(1000)).toBeLessThan(1000);
+    expect(container.querySelectorAll('li').length).toBe(1000);
+  });
+
   it('ignores functions and symbols that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({replaced, added}) => (

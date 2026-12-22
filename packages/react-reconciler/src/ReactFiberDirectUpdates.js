@@ -45,6 +45,7 @@ import {
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {popProvider, pushProvider} from './ReactFiberNewContext';
 import {shouldSuspend} from './ReactFiberReconciler';
+import {canPauseRender, shouldPauseRender} from './ReactFiberWorkLoop';
 import {
   currentRenderId,
   hasViewTransitions,
@@ -345,6 +346,29 @@ function pushUpdate(
   }
 }
 
+// How many elements the node that's compared now adds without fibers. They're all
+// created at once, so if this render can pause, there can't be too many of them.
+const MAX_ADDED_AT_ONCE = 200;
+let addedElements: number = 0;
+let didAddDirectly: boolean = false;
+
+export function resetAddedElements(): void {
+  addedElements = 0;
+  didAddDirectly = false;
+}
+
+export function hasAddedElements(): boolean {
+  return didAddDirectly;
+}
+
+export function canAddElement(): boolean {
+  if (shouldPauseComparing()) {
+    return false;
+  }
+  addedElements++;
+  return addedElements <= MAX_ADDED_AT_ONCE || !canPauseRender();
+}
+
 // Something that's added runs its effects between those of its siblings.
 function pushAdded(updates: DirectUpdates, added: Fiber, parent: Fiber): void {
   updates[endOfUpdates++] = added;
@@ -352,6 +376,7 @@ function pushAdded(updates: DirectUpdates, added: Fiber, parent: Fiber): void {
   updates[endOfUpdates++] = null;
   updates[endOfUpdates++] = Added;
   updates[endOfUpdates++] = undefined;
+  didAddDirectly = true;
   flagsOfUpdates |= HostUpdate;
   const flags = getFlagsOfTree(added);
   if ((flags & (Update | Ref)) !== NoFlags) {
@@ -383,6 +408,23 @@ function insertRemoved(
   }
 }
 
+// Comparing and adding is a lot faster than rendering, but it also adds up.
+const NODES_PER_CHECK = 16;
+let nodesUntilCheck = 0;
+
+function shouldPauseComparing(): boolean {
+  if (nodesUntilCheck > 0) {
+    nodesUntilCheck--;
+    return false;
+  }
+  if (shouldPauseRender()) {
+    // The next one asks again, so everything up to the next unit of work stops.
+    return true;
+  }
+  nodesUntilCheck = NODES_PER_CHECK;
+  return false;
+}
+
 function updateChangedElement(
   fiber: Fiber,
   prevProps: any,
@@ -390,6 +432,9 @@ function updateChangedElement(
   nextRef: any,
   updates: DirectUpdates,
 ): DirectUpdateStatus {
+  if (shouldPauseComparing()) {
+    return NeedsFiber;
+  }
   if (
     fiber.memoizedState !== null ||
     prevProps.dangerouslySetInnerHTML != null ||

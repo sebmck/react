@@ -23,6 +23,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ThenableState} from './ReactFiberThenable';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
+import {createAddedInstances} from './ReactFiberDirectChildren';
 
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {
@@ -89,6 +90,8 @@ import {
   rendersNothing,
   markStructureChanged,
   getChildrenOfFragment,
+  hasAddedElements,
+  resetAddedElements,
   isSameFragment,
   unwrapTopLevelFragment,
   updateDirectly,
@@ -2554,6 +2557,7 @@ export function reconcileChildrenInPlace(
   let previous: Fiber | null = null;
   let child = firstChild;
   let i = 0;
+  resetAddedElements();
   for (; i < count; i++) {
     const nextChild = (isList ? nextChildren[i] : nextChildren) as any;
     if (rendersNothing(nextChild)) {
@@ -2668,6 +2672,17 @@ export function reconcileChildrenInPlace(
   // If nothing changed, it shares its children with the current fiber.
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
+  }
+  if (hasAddedElements()) {
+    const failedParent = createAddedInstances(workInProgress);
+    if (failedParent !== null) {
+      // What's around it gets fibers now, so that the right boundary handles the error.
+      workInProgress.child = firstChild;
+      workInProgress.mode &= ~PartialChildrenMode;
+      discardDirectUpdates(workInProgress);
+      markStructureChanged(failedParent);
+      return reconcileChildrenInPlace(current, workInProgress, children, lanes);
+    }
   }
   return true;
 }
