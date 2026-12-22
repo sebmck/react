@@ -144,7 +144,34 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.innerHTML).toBe('<div><i>2</i>2</div>');
   });
 
-
+  it('warns about the same key in every update', async () => {
+    await mount(
+      value => (
+        <ul>
+          {['a', 'b', 'a'].map(key => (
+            <li key={key}>{value}</li>
+          ))}
+        </ul>
+      ),
+      0,
+    );
+    const warning =
+      'Encountered two children with the same key, `a`. ' +
+      'Keys should be unique so that components maintain their identity across updates. ' +
+      'Non-unique keys may cause children to be duplicated and/or omitted — ' +
+      'the behavior is unsupported and could change in a future version.\n' +
+      '    in li (at **)\n' +
+      '    in **/ReactDOMEarlyRender-test.js:**:** (at **)\n' +
+      '    in Array.map (at **)\n' +
+      '    in **/ReactDOMEarlyRender-test.js:**:** (at **)\n' +
+      '    in App (at **)';
+    assertConsoleErrorDev([warning]);
+    await act(() => setApp(1));
+    assertConsoleErrorDev([warning]);
+    await act(() => setApp(2));
+    assertConsoleErrorDev([warning]);
+    expect(container.textContent).toBe('222');
+  });
 
   it('updates elements inside of nested components', async () => {
     const Inner = ({value}) => (

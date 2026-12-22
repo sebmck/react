@@ -868,28 +868,34 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
   return false;
 }
 
-// Check the prefix we already saw, then scan only the siblings since the
-// last addition. Those can include children that stayed in the list.
-function hasDuplicateKey(
-  children: Array<any>,
-  start: number,
-  index: number,
-  knownKeys: Set<string> | null,
-): boolean {
-  const key = children[index].key;
-  if (knownKeys !== null && knownKeys.has(key)) {
-    return true;
+// The normal way to add a child warns if it has no key.
+function needsKeyWarning(child: any): boolean {
+  return (
+    typeof child === 'object' &&
+    child !== null &&
+    child.key === null &&
+    child._store != null &&
+    !child._store.validated
+  );
+}
+
+// Only for a warning.
+export function hasDuplicateKeys(children: any): boolean {
+  if (!isArray(children)) {
+    return false;
   }
-  for (let i = start; i < index; i++) {
-    const other = children[i];
-    if (typeof other === 'object' && other !== null) {
-      const otherKey = other.key;
-      if (otherKey === key) {
+  const keys: Set<string> = new Set();
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (
+      typeof child === 'object' &&
+      child !== null &&
+      typeof child.key === 'string'
+    ) {
+      if (keys.has(child.key)) {
         return true;
       }
-      if (knownKeys !== null) {
-        knownKeys.add(otherKey);
-      }
+      keys.add(child.key);
     }
   }
   return false;
@@ -956,13 +962,14 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
   const nextChildren = unwrapTopLevelFragment(children);
   const isList = isArray(nextChildren);
   const count = isList ? nextChildren.length : 1;
+  if (__DEV__ && hasDuplicateKeys(nextChildren)) {
+    return NeedsFiber;
+  }
   let status: DirectUpdateStatus = Unchanged;
   let child = parent.child;
   const start = endOfUpdates;
   let removed = NONE;
   let reindexed = NONE;
-  let knownKeys: Set<string> | null = null;
-  let firstUnchecked = 0;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
     if (rendersNothing(nextChild) || nextChild === '') {
@@ -1024,26 +1031,10 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
     if (existing === null) {
       if (
         !canChangeChildrenDirectly(parent) ||
-        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY)
+        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY) ||
+        (__DEV__ && isList && needsKeyWarning(nextChild))
       ) {
         return NeedsFiber;
-      }
-      if (__DEV__ && isList && typeof nextChild === 'object') {
-        // Let the normal path warn about missing or duplicate keys.
-        if (nextChild.key === null) {
-          if (nextChild._store != null && !nextChild._store.validated) {
-            return NeedsFiber;
-          }
-        } else if (i > 0) {
-          // Remember earlier keys only if another addition can use them.
-          if (knownKeys === null && i + 1 < count) {
-            knownKeys = new Set();
-          }
-          if (hasDuplicateKey(nextChildren, firstUnchecked, i, knownKeys)) {
-            return NeedsFiber;
-          }
-          firstUnchecked = i;
-        }
       }
       const added = create(parent, nextChild, i);
       if (added === null) {

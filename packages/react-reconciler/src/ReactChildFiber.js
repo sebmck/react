@@ -87,6 +87,7 @@ import {
   startDirectUpdates,
   abandonDirectUpdates,
   finishDirectUpdates,
+  hasDuplicateKeys,
   unwrapTopLevelFragment,
   updateDirectly,
 } from './ReactFiberDirectUpdates';
@@ -2540,6 +2541,10 @@ export function reconcileChildrenInPlace(
         !includesSomeLane(child.lanes | child.childLanes, lanes))
         ? compareWithProps(child, nextProps)
         : NeedsWork;
+    if (__DEV__ && hasDuplicateKeys(nextChildren)) {
+      // The normal way warns about it, each time.
+      return false;
+    }
     const didCompareProps = comparison === HasDifferentProps;
     if (comparison === Unchanged) {
       disconnectUnusedWork(child, workInProgress);
