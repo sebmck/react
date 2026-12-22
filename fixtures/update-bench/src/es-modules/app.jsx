@@ -77,6 +77,13 @@ window.getResult = () => {
     problems.push("A replaced createElement isn't used.");
   }
   problems.push(...checkDefaultImport(React));
+  if (
+    ['default', '__esModule', 'createFactory'].some(
+      name => name in commonjs.React
+    )
+  ) {
+    problems.push("require('react') has names that it doesn't have in Node.");
+  }
   // This only works if react-dom and react-dom/client know each other.
   flushSync(() => root.render(<Reader />));
   const updated = document.getElementById('root').innerHTML;

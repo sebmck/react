@@ -144,19 +144,23 @@ function getEntryWithoutMode(productionFile, entry) {
 
 // What require() returns in a bundler. It has to lead to the ES module, because
 // there would be two copies of React otherwise. But an ES module can't be changed,
-// and some libraries replace functions of React. So this returns an object, like
-// in Node.
+// and some libraries replace functions of React. So this returns an object with the
+// same names as in Node. A module also has `default`, and names that are undefined.
 function getEntryForRequire(productionFile, entry) {
   const production = path.basename(productionFile);
   const development = production.replace('.production.', '.development.');
-  let result = `require('../esm/${production}').default`;
-  if (exportsItselfAsDefault(entry)) {
-    result = `Object.assign({}, ${result})`;
-  }
+  const getObject = exportsItselfAsDefault(entry)
+    ? `var all = require('../esm/${production}');
+  for (var name in all) {
+    if (name !== 'default' && all[name] !== undefined) {
+      exports[name] = all[name];
+    }
+  }`
+    : `module.exports = require('../esm/${production}').default;`;
   return `'use strict';
 
 if (process.env.NODE_ENV === 'production') {
-  module.exports = ${result};
+  ${getObject}
 } else {
   module.exports = require('./${development}');
 }
