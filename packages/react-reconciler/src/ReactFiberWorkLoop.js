@@ -261,8 +261,13 @@ import {
   disconnectPassiveEffect,
   accumulateSuspenseyCommit,
 } from './ReactFiberCommitWork';
-import {resetShouldStartViewTransition} from './ReactFiberCommitViewTransitions';
-import {shouldStartViewTransition} from './ReactFiberCommitViewTransitions';
+import {
+  canAnimateCommit,
+  mayAnimateCommit,
+  resetShouldStartViewTransition,
+  setCanAnimateCommit,
+  shouldStartViewTransition,
+} from './ReactFiberCommitViewTransitions';
 import {
   insertDestinationClones,
   applyDepartureTransitions,
@@ -1671,7 +1676,8 @@ function completeRootWhenReady(
     (subtreeFlags & BothVisibilityAndMaySuspendCommit) ===
       BothVisibilityAndMaySuspendCommit;
   let suspendedState: null | SuspendedState = null;
-  if (isViewTransitionEligible || maySuspendCommit || isGestureTransition) {
+  let mayHaveToWait = maySuspendCommit || isGestureTransition;
+  if (isViewTransitionEligible || mayHaveToWait) {
     // Before committing, ask the renderer whether the host tree is ready.
     // If it's not, we'll wait until it notifies us.
     suspendedState = startSuspendingCommit();
@@ -1681,7 +1687,10 @@ function completeRootWhenReady(
     // transaction, so it track state in its own module scope.
     // This will also track any newly added or appearing ViewTransition
     // components for the purposes of forming pairs.
-    accumulateSuspenseyCommit(finishedWork, lanes, suspendedState);
+    if (mayHaveToWait || mayAnimateCommit(finishedWork, lanes)) {
+      mayHaveToWait = true;
+      accumulateSuspenseyCommit(finishedWork, lanes, suspendedState);
+    }
     if (
       isViewTransitionEligible ||
       (isGestureTransition &&
@@ -1691,9 +1700,17 @@ function completeRootWhenReady(
         // on the gesture committing later on in completeRoot.
         root.pendingGestures.running === null)
     ) {
-      // Wait for any pending View Transition (including gestures) to finish.
-      suspendOnActiveViewTransition(suspendedState, root.containerInfo);
+      // Wait for any pending View Transition (including gestures) to finish. It can also be
+      // one of another root. Renderers of others may not say whether there is one.
+      if (
+        suspendOnActiveViewTransition(suspendedState, root.containerInfo) !==
+        false
+      ) {
+        mayHaveToWait = true;
+      }
     }
+  }
+  if (suspendedState !== null && mayHaveToWait) {
     // For timeouts we use the previous fallback commit for retries and
     // the start time of the transition for transitions. This offset
     // represents the time already passed.
@@ -4143,11 +4160,12 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  setCanAnimateCommit(mayAnimateCommit(finishedWork, lanes));
   // Read the Transition Types for this commit before the root releases its
   // finished lanes below.
-  const transitionTypes = getTransitionTypesOfLanes(
-    mergeLanes(lanes, entangledLanes),
-  );
+  pendingTransitionTypes = canAnimateCommit
+    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
+    : null;
 
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
@@ -4171,15 +4189,10 @@ function commitRoot(
   // might get scheduled in the commit phase. (See #16714.)
   // TODO: Delete all other places that schedule the passive effect callback
   // They're redundant.
-  let passiveSubtreeMask;
+  const passiveSubtreeMask = canAnimateCommit
+    ? PassiveTransitionMask
+    : PassiveMask;
   pendingViewTransitionEvents = null;
-  if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-    pendingTransitionTypes = transitionTypes;
-    passiveSubtreeMask = PassiveTransitionMask;
-  } else {
-    pendingTransitionTypes = null;
-    passiveSubtreeMask = PassiveMask;
-  }
   if (
     // If this subtree rendered with profiling this commit, we need to visit it to log it.
     (enableProfilerTimer &&
@@ -4689,7 +4702,7 @@ function flushSpawnedWork(): void {
   const lanes = pendingEffectsLanes;
   const recoverableErrors = pendingRecoverableErrors;
 
-  const passiveSubtreeMask = includesOnlyViewTransitionEligibleLanes(lanes)
+  const passiveSubtreeMask = canAnimateCommit
     ? PassiveTransitionMask
     : PassiveMask;
   const rootDidHavePassiveEffects = // If this subtree rendered with profiling this commit, we need to visit it to log it.

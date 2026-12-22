@@ -678,10 +678,11 @@ export function suspendInstance(
 export function suspendOnActiveViewTransition(
   state: SuspendedState,
   container: Container,
-): void {
+): boolean {
   if (fabricSuspendOnActiveViewTransition != null) {
     fabricSuspendOnActiveViewTransition();
   }
+  return false;
 }
 
 export function waitForCommitToBeReady(

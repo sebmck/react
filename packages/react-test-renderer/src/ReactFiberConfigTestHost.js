@@ -593,7 +593,9 @@ export function suspendInstance(
 export function suspendOnActiveViewTransition(
   state: SuspendedState,
   container: Container,
-): void {}
+): boolean {
+  return false;
+}
 
 export function waitForCommitToBeReady(
   state: SuspendedState,
