@@ -191,7 +191,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
-- **Dec 22, 12:32:** The [fifth release](https://github.com/sebmck/react/releases/tag/one-update-path-4e230ff05f) fixes serious bugs that all earlier ones have. Above all, [`useDeferredValue`](https://github.com/sebmck/react/commit/8551af456f) never showed a new value that came from props.
+- **Dec 22, 12:28:** The [fifth release](https://github.com/sebmck/react/releases/tag/one-update-path-4e230ff05f) fixes serious bugs that all earlier ones have. Above all, [`useDeferredValue`](https://github.com/sebmck/react/commit/8551af456f) never showed a new value that came from props.
 - **Dec 22, 12:23:** Agents that hadn't written them reviewed today's fixes, and found 15 things that these had made worse than in React today. All are fixed: 8 in [React DOM](https://github.com/sebmck/react/commit/3a31b9be1a), for example fields that showed something other than their state, and 7 in the [reconciler and on the server](https://github.com/sebmck/react/commit/41bb36d510), such as `useDeferredValue` with a value from props.
 - **Dec 22, 12:23:** [Random apps and pages](https://github.com/sebmck/react/commit/f9a310bea8) also run in Firefox and in WebKit, Safari's engine, and behave the same as with React today.
 - **Dec 22, 12:13:** The [fourth release](https://github.com/sebmck/react/releases/tag/one-update-path-1b3e32af8b) fixes three bugs of our own that a review found. For example, a field could [show something other than its state](https://github.com/sebmck/react/commit/ba4400941b).
