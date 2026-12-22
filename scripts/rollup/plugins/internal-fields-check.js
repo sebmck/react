@@ -82,7 +82,12 @@ module.exports = function checkInternalFields(code, names, file) {
         } else {
           wrap(node.object, '__field(', `, "${node.property.name}", ${line})`);
         }
-      } else if (node.computed && node.property.type !== 'NumericLiteral') {
+      } else if (
+        node.computed &&
+        node.property.type !== 'NumericLiteral' &&
+        // Random, such as __reactFiber$h2k1.
+        !/^internal\w*Key$/.test(node.property.name)
+      ) {
         wrapDynamic(node.object, node);
       }
     },

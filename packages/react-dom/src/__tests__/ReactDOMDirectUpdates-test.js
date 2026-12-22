@@ -2379,10 +2379,11 @@ describe('ReactDOMDirectUpdates', () => {
         get: () => current,
         set(next) {
           if (next !== container[key]) {
+            const renderId = getFieldName(next, 'renderId');
             const visit = fiber => {
               count++;
               let child = fiber.child;
-              while (child !== null && child.renderId === next.renderId) {
+              while (child !== null && child[renderId] === next[renderId]) {
                 visit(child);
                 child = child.sibling;
               }
