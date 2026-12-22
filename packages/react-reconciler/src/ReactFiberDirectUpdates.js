@@ -121,7 +121,8 @@ type DirectUpdates = Array<any>;
 export const DirectUpdateLength = 6;
 export const Added = 1;
 export const Removed = 2;
-// It has another index now, which is in the place of the ref.
+// Some have another index now. They're all in one entry, in the place of the ref: each is
+// followed by its next index.
 export const Reindexed = 3;
 
 // Function components have no instance, and the others no update queue.
@@ -567,15 +568,8 @@ function addChangedChildren(updates: DirectUpdates): DirectUpdates {
     for (let j = 0; j < removed.length; j++) {
       result.push(removed[j], parent, null, Removed, undefined, null);
     }
-    for (let j = 0; j < reindexed.length; j += 2) {
-      result.push(
-        reindexed[j],
-        parent,
-        null,
-        Reindexed,
-        reindexed[j + 1],
-        null,
-      );
+    if (reindexed.length > 0) {
+      result.push(reindexed[0], parent, null, Reindexed, reindexed, null);
     }
   }
   while (next < updates.length) {
@@ -1123,8 +1117,9 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
           !places.existing.has(getPlace(getKey(nextChild), i));
         // The ones before it are gone, unless they come later. Then they moved.
         while (
-          existing !== null &&
-          !isSamePlace(existing, nextChild, i, isList)
+          !isNew &&
+          child !== null &&
+          !isSamePlace(child, nextChild, i, isList)
         ) {
           if (
             (places !== null &&
@@ -1137,6 +1132,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
           removed.push(child);
           child = child.sibling;
         }
+        existing = isNew ? null : child;
       }
     }
     if (existing !== null && isReplaced(existing, nextChild)) {

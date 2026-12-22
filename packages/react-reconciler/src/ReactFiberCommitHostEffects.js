@@ -396,7 +396,10 @@ export function commitDirectUpdates(
       if (updates[i + 3] === Added) {
         commitAdded(updates[i], updates[i + 1], permanentParent);
       } else if (updates[i + 3] === Reindexed) {
-        updates[i].index = updates[i + 4];
+        const reindexed = updates[i + 4];
+        for (let j = 0; j < reindexed.length; j += 2) {
+          reindexed[j].index = reindexed[j + 1];
+        }
       } else {
         commitRemoved(updates[i], updates[i + 1], permanentParent);
       }
