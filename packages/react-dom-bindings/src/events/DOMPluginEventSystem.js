@@ -30,6 +30,7 @@ import getEventTarget from './getEventTarget';
 import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
 import {DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
+import {listenToRestoredFields} from './ReactDOMMissedChanges';
 import getListener from './getListener';
 
 import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
@@ -401,6 +402,7 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
       if (!(ownerDocument as any)[selectionListeningMarker]) {
         (ownerDocument as any)[selectionListeningMarker] = true;
         listenToNativeEvent('selectionchange', false, ownerDocument);
+        listenToRestoredFields(ownerDocument as any);
       }
     }
   }
