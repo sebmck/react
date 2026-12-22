@@ -257,11 +257,9 @@ function canContinueInside(fiber: Fiber): boolean {
     case Profiler:
       return true;
     case ActivityComponent:
-      // Not dehydrated.
-      return fiber.memoizedState === null;
     case SuspenseComponent:
     case OffscreenComponent: {
-      // Showing its primary children, and did so before.
+      // Showing its primary children, and did so before. It may have just hydrated.
       const current = fiber.alternate;
       return (
         fiber.memoizedState === null &&
@@ -1716,7 +1714,9 @@ export function getResumedWorkStatus(
   if (
     !isIncomplete &&
     changes.below <= since &&
-    !forgetRetries(workInProgress, renderLanes)
+    // What's left in a boundary that hydrated are others, which come after the commit.
+    (resumed.hydratedBoundaries.has(workInProgress) ||
+      !forgetRetries(workInProgress, renderLanes))
   ) {
     return AlreadyComplete;
   }

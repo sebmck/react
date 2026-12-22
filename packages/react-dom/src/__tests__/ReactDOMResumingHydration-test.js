@@ -330,6 +330,76 @@ describe('ReactDOMResumingHydration', () => {
     },
   );
 
+  it.each([
+    ['Suspense', 'Suspense'],
+    ['Suspense', 'Activity'],
+    ['Activity', 'Suspense'],
+    ['Activity', 'Activity'],
+  ])(
+    'keeps %s with %s in it if that hydrated before an interruption',
+    async (outer, inner) => {
+      const Outer = React[outer];
+      const Inner = React[inner];
+      const Context = React.createContext('light');
+      let setTheme;
+      let setFrame;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const theme = React.useContext(Context);
+        Scheduler.log(name);
+        return <i>{name + theme}</i>;
+      }
+      const boundaries = ['A', 'B', 'C'].map(name => (
+        <Outer key={name}>
+          <p>
+            <Row name={name} />
+            <Inner>
+              <Row name={'in ' + name} />
+            </Inner>
+            <Row name={name.toLowerCase()} />
+          </p>
+        </Outer>
+      ));
+      function App() {
+        const [theme, _setTheme] = React.useState('light');
+        setTheme = _setTheme;
+        return (
+          <Context value={theme}>
+            <Animation />
+            {boundaries}
+          </Context>
+        );
+      }
+      const errors = [];
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      const rows = Array.from(container.querySelectorAll('i'));
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+
+      await waitFor(['A', 'a', 'B']);
+      ReactDOM.flushSync(() => setFrame(1));
+      await waitFor(['B', 'b', 'C']);
+      ReactDOM.flushSync(() => setFrame(2));
+      await waitForAll(['C', 'c', 'in A', 'in B', 'in C']);
+      expect(Array.from(container.querySelectorAll('i'))).toEqual(rows);
+
+      await act(() => setTheme('dark'));
+      Scheduler.unstable_clearLog();
+      expect(rows.map(row => row.textContent)).toEqual(
+        ['A', 'in A', 'a', 'B', 'in B', 'b', 'C', 'in C', 'c'].map(
+          name => name + 'dark',
+        ),
+      );
+      expect(errors).toEqual([]);
+    },
+  );
+
   it('retries a boundary like every other one if its fallback rendered again', async () => {
     let resolve;
     const data = new Promise(r => (resolve = r));
