@@ -378,10 +378,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
           fiber.alternate.memoizedState !== null;
         for (let i = 0; i < deletions.length; i++) {
           const deletion = deletions[i];
-          commitBeforeMutationEffectsDeletion(
-            deletion,
-            isViewTransitionEligible && !wasHidden,
-          );
+          commitBeforeMutationEffectsDeletion(deletion, !wasHidden);
         }
       }
     }
