@@ -4063,6 +4063,17 @@ export function pushResumedWork(
   }
 }
 
+// What's in a boundary may read any context. If one changes before it has
+// hydrated, it has to hydrate first, with the values that the server had.
+function didContextOfDehydratedBoundaryChange(
+  current: Fiber,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
+  return includesSomeLane(renderLanes, workInProgress.childLanes);
+}
+
 function attemptEarlyBailoutIfNoScheduledUpdate(
   current: Fiber,
   workInProgress: Fiber,
@@ -4131,6 +4142,15 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
     case ActivityComponent: {
       const state: ActivityState | null = workInProgress.memoizedState;
       if (state !== null) {
+        if (
+          didContextOfDehydratedBoundaryChange(
+            current,
+            workInProgress,
+            renderLanes,
+          )
+        ) {
+          return updateActivityComponent(current, workInProgress, renderLanes);
+        }
         // We're dehydrated so we're not going to render the children. This is just
         // to maintain push/pop symmetry.
         // We know that this component will suspend again because if it has
@@ -4146,6 +4166,22 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       const state: SuspenseState | null = workInProgress.memoizedState;
       if (state !== null) {
         if (state.dehydrated !== null) {
+          if (
+            // It can't hydrate before its content is here. It stays as it is,
+            // because rendering it on the client would show the fallback.
+            !isSuspenseInstancePending(state.dehydrated) &&
+            didContextOfDehydratedBoundaryChange(
+              current,
+              workInProgress,
+              renderLanes,
+            )
+          ) {
+            return updateSuspenseComponent(
+              current,
+              workInProgress,
+              renderLanes,
+            );
+          }
           // We're not going to render the children, so this is just to maintain
           // push/pop symmetry
           pushPrimaryTreeSuspenseHandler(workInProgress);

@@ -4706,4 +4706,43 @@ describe('ReactDOMServerPartialHydration', () => {
     );
     expect(document.body.firstChild).toBe(serverRenderedDiv);
   });
+
+  it('hydrates with the previous context if a direct parent changes it', async () => {
+    const Theme = React.createContext('light');
+    let setTheme;
+    function Themed() {
+      const theme = React.useContext(Theme);
+      Scheduler.log(theme);
+      return <span>{theme}</span>;
+    }
+    function ThemeProvider({children}) {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return <Theme.Provider value={theme}>{children}</Theme.Provider>;
+    }
+    const app = (
+      <ThemeProvider>
+        <Suspense fallback="Loading">
+          <Themed />
+        </Suspense>
+      </ThemeProvider>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    assertLog(['light']);
+    const span = container.querySelector('span');
+
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + error.message);
+      },
+    });
+    // Only what's around the boundary.
+    await waitForPaint([]);
+
+    await act(() => setTheme('dark'));
+    assertLog(['light', 'dark']);
+    expect(container.querySelector('span')).toBe(span);
+    expect(span.textContent).toBe('dark');
+  });
 });
