@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/post-dark.png">
-  <img alt="Current status, December 22, 2026, 3:54 AM CST" src="branch-graphs/post-light.png">
+  <img alt="Current status, December 22, 2026, 8:31 AM CST" src="branch-graphs/post-light.png">
 </picture>
 
 <!-- /post -->
@@ -26,14 +26,14 @@ I'm not on the React team, and I don't know if any of this will end up in React.
 Compared to React today:
 
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
-- **It needs less memory.** 10,000 rows take 40% less after a few updates.
+- **It needs less memory.** 10,000 rows take less than half after an update, and 23% less after they mount.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 91 of the last 92 were the same. The other one shows an error that React today recovers from, and [we're fixing that](#known-gaps).
 
 ### ⚠️ What doesn't yet
 
-- **It's larger.** `react-dom/client` is 89.8 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
-- **Small updates deep in a page are slower.** They take 1.3 to 1.8x as long as in React today.
+- **It's larger.** `react-dom/client` is 89.9 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **Small updates deep in a page are slower.** They take 1.2 to 1.4x as long as in React today. [We're working on it](#known-gaps).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
 [Status](#-status) has the rest.
@@ -219,27 +219,27 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| Update 1 row of 10,000. The other rows are memoized | 0.37 ms | 0.0016 ms | 🟢 230x faster |
-| Open a page while someone types. Until it opens | 5.93 s | 0.98 s | 🟢 6.1x faster |
-| Fill an empty list. 16,000 rows, script only | 216.1 ms | 4.40 ms | 🟢 49x faster |
-| Reverse a list. 10,000 rows with their own lists | 125.1 ms | 22.8 ms | 🟢 5.5x faster |
-| Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 🟢 2.0x faster |
-| Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 🟢 17% faster |
-| Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | ⚪ About the same |
-| Update 100 of 4,000 rows. Each one sets its own state | 0.20 ms | 0.0550 ms | 🟢 3.6x faster |
-| Update 100 places in a page. State that is 10 levels deep | 0.16 ms | 0.21 ms | 🔴 35% slower |
-| Change a context for 1 reader. In a page with 2,000 rows | 0.11 ms | 0.14 ms | 🔴 33% slower |
-| Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | ⚪ Unclear |
-| Update nested components. 100 chains, each 300 deep | 3.80 ms | 6.80 ms | 🔴 79% slower |
-| Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | ⚪ Unclear |
-| Remove 10,000 rows. After a warm-up | 3.40 ms | 3.30 ms | ⚪ About the same |
-| Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | ⚪ Unclear |
-| Memory after an update. 10,000 rows | 21.0 MB | 12.7 MB | 🟢 40% less |
-| Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | ⚪ About the same |
-| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 19.3 MB | 🟢 9% less |
-| react-dom/client in an app. Minified and gzipped | 77.0 KB | 89.8 KB | 🔴 17% larger |
+| Update 1 row of 10,000. The other rows are memoized | 0.34 ms | 0.0016 ms | 🟢 210x faster |
+| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 🟢 6.1x faster |
+| Fill an empty list. 16,000 rows, script only | 209.6 ms | 4.30 ms | 🟢 49x faster |
+| Reverse a list. 10,000 rows with their own lists | 126.1 ms | 23.9 ms | 🟢 5.3x faster |
+| Switch pages. While another one still opens | 127.9 ms | 74.4 ms | 🟢 72% faster |
+| Update all 10,000 rows. Every row has new props | 4.10 ms | 3.30 ms | 🟢 24% faster |
+| Update 10,000 components. Each one sets its own state | 2.60 ms | 3.50 ms | 🔴 35% slower |
+| Update 100 of 4,000 rows. Each one sets its own state | 0.17 ms | 0.0550 ms | 🟢 3.2x faster |
+| Update 100 places in a page. State that is 10 levels deep | 0.15 ms | 0.21 ms | 🔴 40% slower |
+| Change a context for 1 reader. In a page with 2,000 rows | 0.0950 ms | 0.11 ms | 🔴 16% slower |
+| Change a context. 10,000 components read it | 2.30 ms | 2.90 ms | 🔴 26% slower |
+| Update nested components. 100 chains, each 300 deep | 3.20 ms | 4.10 ms | 🔴 28% slower |
+| Mount 10,000 rows. After a warm-up | 7.80 ms | 7.60 ms | ⚪ About the same |
+| Remove 10,000 rows. After a warm-up | 2.90 ms | 1.30 ms | 🟢 2.2x faster |
+| Hydrate 10,000 rows. The first time in a page | 20.9 ms | 17.8 ms | 🟢 17% faster |
+| Memory after an update. 10,000 rows | 21.0 MB | 9.5 MB | 🟢 2.2x less |
+| Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
+| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
+| react-dom/client in an app. Minified and gzipped | 77.0 KB | 89.9 KB | 🔴 17% larger |
 
-Measured on [`6d17cfd`](https://github.com/sebmck/react/commit/6d17cfdb4d) and [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`3a68d63`](https://github.com/sebmck/react/commit/3a68d6361c) and [`07ee333`](https://github.com/sebmck/react/commit/07ee333e73).
+Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c).
 
 <!-- /numbers -->
 
@@ -267,7 +267,7 @@ How well it behaves:
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
 - **DevTools on this branch crash often,** and we're fixing it. In 198 of 200 random apps they had an error, for example when a visible `Suspense` boundary suspends again. Seven of their own tests fail because of it.
-- **Small updates inside of a page are slower than in React today.** Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.16, a context that 1 of 2,000 rows reads 0.14 instead of 0.11, and a store that 4,000 components read 2.3 instead of 1.9. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.20.
+- **Small updates inside of a page are slower than in React today,** and we're fixing it. Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.15, 10,000 components that each set their state 3.5 instead of 2.6, and a context that 10,000 components read 2.9 instead of 2.3. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.17.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
 
