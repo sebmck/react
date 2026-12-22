@@ -77,6 +77,7 @@ import {
   Callback,
   ContentReset,
   DidCapture,
+  DirectUpdate,
   Update,
   Ref,
   RefStatic,
@@ -319,7 +320,10 @@ export function reconcileChildren(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
-  discardDirectUpdates(workInProgress);
+  // Most have none, and this is called for each fiber that mounts.
+  if ((workInProgress.flags & DirectUpdate) !== NoFlags) {
+    discardDirectUpdates(workInProgress);
+  }
   if (nextChildren === null && current !== null && current.child === null) {
     // There's nothing to compare, for example in an element with only text.
     workInProgress.child = null;

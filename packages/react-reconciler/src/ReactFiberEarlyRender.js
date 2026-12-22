@@ -33,6 +33,7 @@ import {isUpdateQueued} from './ReactFiberConcurrentUpdates';
 import {canPassThrough} from './ReactFiberDirectUpdates';
 import {forgetChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
+  DirectUpdate,
   NeedsPropagation,
   NoFlags,
   Passive,
@@ -157,7 +158,7 @@ export function getEarlyRender(work: Fiber): EarlyRender | null {
   }
   // It has a list of direct updates once it began.
   const render = work.stateNode;
-  return render !== null && !Array.isArray(render) ? render : null;
+  return (work.flags & DirectUpdate) === NoFlags ? render : null;
 }
 
 // Returns the fiber if it was already rendered with these props, or if it's memoized,
