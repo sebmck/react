@@ -30,7 +30,7 @@ const {
   toFileName,
   INPUTS,
 } = require('./apps');
-const {compare} = require('./numbers');
+const {compare, compareRounds} = require('./numbers');
 
 const FOLDER = path.resolve(process.env.OUTPUT || '/tmp/metrics');
 const SCRIPTS = path.join(FOLDER, 'apps');
@@ -157,7 +157,7 @@ function readResults(selected) {
     if (match === null) {
       continue;
     }
-    const [, app, action, , version] = match;
+    const [, app, action, kind, version, round] = match;
     if (!selected.has(app)) {
       continue;
     }
@@ -177,7 +177,14 @@ function readResults(selected) {
       }
       const all = results.get(label);
       for (const [metric, value] of Object.entries(metrics)) {
-        ((all[metric] ??= {})[version] ??= []).push(value);
+        const values = ((all[metric] ??= {rounds: kind === 'times'})[
+          version
+        ] ??= []);
+        if (kind === 'times') {
+          values[round] = value;
+        } else {
+          values.push(value);
+        }
       }
     }
   }
@@ -208,12 +215,9 @@ function printReport(selected, names) {
     for (const [metric, [title, digits]] of Object.entries(METRICS)) {
       const values = results.get(label)[metric];
       if (values?.a && values.b && values.a2) {
-        const it = compare(
-          values.a,
-          values.b,
-          values.a2,
-          EXACT.includes(metric)
-        );
+        const it = values.rounds
+          ? compareRounds(values.a, values.b, values.a2)
+          : compare(values.a, values.b, values.a2, EXACT.includes(metric));
         byMetric.set(metric, it);
         const change =
           it.result === 'clear' ? formatChange(it.change) : it.result;

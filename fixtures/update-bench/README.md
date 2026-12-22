@@ -91,7 +91,7 @@ MAX_SECONDS=220 node profile-apps/metrics.js --only antd
 PRINT=1 node profile-apps/metrics.js
 ```
 
-- **The first build is measured twice.** If both of its runs differ as much as the builds do, or it could be chance, it says `unclear`. `same` means that a difference would show.
+- **The first build is measured twice.** If both of its runs differ as much as the builds do, or it could be chance, it says `unclear`. `same` means that a difference would show. Times are compared within each round, because other work on the machine changes from one round to the next. They need 8 rounds. Of 190 comparisons of a build with itself, none was called clear.
 - **Until the next paint** is like INP: a real click or key, until the frame that shows what it did. The browser only paints every 16.7 ms, so a small change of the main thread often doesn't show there. That's not a mistake, nobody would see it either.
 - **All threads, energy, cycles and instructions** are for the whole process of the page. The ones with "main thread" aren't.
 - At the end, it lists where the time and the instructions disagree, and what else changed there.

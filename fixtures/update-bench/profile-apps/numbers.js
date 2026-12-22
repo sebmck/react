@@ -71,4 +71,62 @@ function compare(a, b, a2, isExact) {
   };
 }
 
-module.exports = {getMedian, compare};
+// How often these differences would be on one side by this much if each could as well be
+// the other way around.
+function getChanceOfDifferences(differences) {
+  const getSum = signs =>
+    Math.abs(
+      differences.reduce(
+        (sum, difference, i) =>
+          sum + ((signs >> i) & 1 ? difference : -difference),
+        0
+      )
+    );
+  const count = 2 ** differences.length;
+  const sum = getSum(count - 1);
+  let larger = 0;
+  for (let signs = 0; signs < count; signs++) {
+    if (getSum(signs) >= sum * (1 - 1e-9)) {
+      larger++;
+    }
+  }
+  return larger / count;
+}
+
+// The same for times. What else runs on a machine changes from one round to the next, by
+// more than what we look for, but it's about the same for all builds of a round. So this
+// compares within each round. Less than 8 of them are never clear.
+function compareRounds(a, b, a2) {
+  const rounds = Math.min(a.length, b.length, a2.length);
+  const changes = [];
+  const copies = [];
+  for (let i = 0; i < rounds; i++) {
+    const base = (a[i] + a2[i]) / 2;
+    if (base > 0 && b[i] > 0) {
+      changes.push(b[i] / base - 1);
+      copies.push((a2[i] - a[i]) / base);
+    }
+  }
+  if (changes.length < rounds || rounds === 0) {
+    return compare(a, b, a2, false);
+  }
+  const base = getMedian([...a, ...a2]);
+  const change = getMedian(changes);
+  const copy = getMedian(copies);
+  const isClear =
+    Math.abs(change) > Math.abs(copy) &&
+    getChanceOfDifferences(changes.map(Math.log1p)) < 0.01;
+  return {
+    base,
+    value: base * (1 + change),
+    change,
+    copy,
+    result: isClear
+      ? 'clear'
+      : rounds >= 8 && Math.abs(change) <= 0.02 && Math.abs(copy) <= 0.02
+        ? 'same'
+        : 'unclear',
+  };
+}
+
+module.exports = {getMedian, compare, compareRounds, getChanceOfDifferences};
