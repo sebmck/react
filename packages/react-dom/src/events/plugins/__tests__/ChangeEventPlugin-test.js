@@ -293,6 +293,37 @@ describe('ChangeEventPlugin', () => {
     expect(called).toBe(1);
   });
 
+  it('tracks a programmatic write on the input that receives it', async () => {
+    const onChange = jest.fn();
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <>
+          <input defaultValue="first" onChange={onChange} />
+          <input defaultValue="second" onChange={onChange} />
+          <input type="checkbox" onChange={onChange} />
+        </>,
+      );
+    });
+    const [first, second, checkbox] = container.children;
+    const {set} = Object.getOwnPropertyDescriptor(first, 'value');
+    set.call(second, 'updated');
+    expect(first.value).toBe('first');
+    expect(second.value).toBe('updated');
+    first.dispatchEvent(new Event('input', {bubbles: true}));
+    second.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(onChange).not.toHaveBeenCalled();
+
+    setUntrackedValue.call(second, 'typed');
+    second.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    // A checkbox tracks checked, so writing to value must not hide a click.
+    set.call(checkbox, 'true');
+    checkbox.click();
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
   it('should not distinguish equal string and number values', async () => {
     let called = 0;
 

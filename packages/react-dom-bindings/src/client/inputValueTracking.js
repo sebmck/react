@@ -18,7 +18,9 @@ import {
 import {isBeforeChange} from '../events/ReactDOMControlledComponent';
 import {isSelectionChanged} from './ReactDOMSelect';
 
+type Setter = (value: any) => void;
 type ValueTracker = {
+  setter: Setter,
   getValue(): string,
   setValue(value: string | boolean): void,
 };
@@ -34,6 +36,53 @@ export function isCheckable(node: HTMLInputElement): boolean {
 
 export function getTrackedValue(node: HTMLInputElement): string {
   return isCheckable(node) ? (node.checked ? 'true' : 'false') : node.value;
+}
+
+// Avoid closing over the field. V8 can retain a setter after the page is removed.
+// Sharing the accessor lets the engine use the same shape for all the fields
+// with this property. Other windows and custom elements can have their own
+// accessors. A script can also replace just one of the pair.
+const trackedSetters: WeakMap<Setter, {get: () => any, set: Setter}> =
+  new WeakMap();
+
+function getTrackedSetter(get: () => any, set: Setter): Setter {
+  const cached = trackedSetters.get(set);
+  if (cached && cached.get === get) {
+    return cached.set;
+  }
+  function setTrackedValue(this: ElementWithValueTracker, value: any): void {
+    const tracker = this._valueTracker;
+    // A borrowed setter might write to a field that tracks another property.
+    if (!tracker || tracker.setter !== setTrackedValue) {
+      set.call(this, value);
+      return;
+    }
+    // Asking for the event is slow, and a commit can write many fields.
+    const event: any =
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      '' + (get.call(this) as any) !== tracker.getValue() ? window.event : null;
+    if (
+      event &&
+      !event._reactHandled &&
+      event.target === this &&
+      wasChanged(this)
+    ) {
+      // A person changed the field, and a listener outside of React does it again
+      // before React knows. So the event remembers the value from before both.
+      event._reactValueBefore = getKnownValue(this);
+      event._reactField = this;
+    }
+    tracker.setValue(value);
+    if (isComposingIn(this) && this.value !== tracker.getValue()) {
+      // This ends the composition, and Chromium doesn't have an event for that.
+      forgetComposition();
+    }
+    set.call(this, value);
+    // The browser may have changed it, for example because a number is too high.
+    tracker.setValue(get.call(this));
+  }
+  trackedSetters.set(set, {get, set: setTrackedValue});
+  return setTrackedValue;
 }
 
 /**
@@ -63,57 +112,29 @@ export function track(
     return;
   }
   const {get, set} = descriptor;
-  // The functions below must not use `node`, only `this`. V8 can keep the setter of a removed
-  // field for as long as there's another field, and with it everything that it knows: the
-  // field, and the page that it was in.
   let knownValue =
     serverValue === null
       ? // eslint-disable-next-line react-internal/safe-string-coercion
         '' + (get.call(node) as any)
       : serverValue;
-  const setValue = (value: any) => {
-    if (__DEV__) {
-      checkFormFieldValueStringCoercion(value);
-    }
-    knownValue = '' + value;
-  };
+  const setter = getTrackedSetter(get, set);
   Object.defineProperty(node, valueField, {
     configurable: true,
     enumerable: descriptor.enumerable,
     get,
-    // $FlowFixMe[missing-local-annot]
-    // $FlowFixMe[missing-this-annot]
-    set: function (value) {
-      // Asking for the event is slow, and a commit can write many fields.
-      const event: any =
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        '' + (get.call(this) as any) !== knownValue ? window.event : null;
-      if (
-        event &&
-        !event._reactHandled &&
-        event.target === this &&
-        wasChanged(this)
-      ) {
-        // A person changed the field, and a listener outside of React does it again
-        // before React knows. So the event remembers the value from before both.
-        event._reactValueBefore = getKnownValue(this);
-        event._reactField = this;
-      }
-      setValue(value);
-      if (isComposingIn(this) && this.value !== knownValue) {
-        // This ends the composition, and Chromium doesn't have an event for that.
-        forgetComposition();
-      }
-      set.call(this, value);
-      // The browser may have changed it, for example because a number is too high.
-      setValue(get.call(this));
-    },
+    set: setter,
   });
   node._valueTracker = {
+    setter,
     getValue() {
       return knownValue;
     },
-    setValue,
+    setValue(value: any) {
+      if (__DEV__) {
+        checkFormFieldValueStringCoercion(value);
+      }
+      knownValue = '' + value;
+    },
   };
 }
 
