@@ -38,7 +38,7 @@ describe('useId', () => {
     useId = React.useId;
     useState = React.useState;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
 
     const InternalTestUtils = require('internal-test-utils');

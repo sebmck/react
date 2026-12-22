@@ -98,6 +98,7 @@ export {
   useMemo,
   version,
   // Experimental
+  REACT_SUSPENSE_LIST_TYPE as SuspenseList,
   REACT_SUSPENSE_LIST_TYPE as unstable_SuspenseList,
   // enableOptimisticKey
   REACT_OPTIMISTIC_KEY as optimisticKey,

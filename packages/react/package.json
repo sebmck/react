@@ -18,7 +18,8 @@
     "jsx-runtime.react-server.js",
     "jsx-dev-runtime.js",
     "jsx-dev-runtime.react-server.js",
-    "react.react-server.js"
+    "react.react-server.js",
+    "types.d.ts"
   ],
   "main": "index.js",
   "exports": {
@@ -38,6 +39,9 @@
     "./compiler-runtime": {
       "react-server": "./compiler-runtime.js",
       "default": "./compiler-runtime.js"
+    },
+    "./types": {
+      "types": "./types.d.ts"
     },
     "./src/*": "./src/*"
   },

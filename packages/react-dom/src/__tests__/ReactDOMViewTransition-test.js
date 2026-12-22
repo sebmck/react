@@ -39,7 +39,7 @@ describe('ReactDOMViewTransition', () => {
     ViewTransition = React.ViewTransition;
     startTransition = React.startTransition;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
     container = document.createElement('div');
     document.body.appendChild(container);

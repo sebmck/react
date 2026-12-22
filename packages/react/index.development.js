@@ -50,7 +50,7 @@ export {
   ViewTransition,
   addTransitionType,
   unstable_Scope,
-  unstable_SuspenseList,
+  SuspenseList,
   unstable_TracingMarker,
   useId,
   useCallback,

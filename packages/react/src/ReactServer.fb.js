@@ -72,5 +72,6 @@ export {
   version,
   captureOwnerStack, // DEV-only
   // Experimental
+  REACT_SUSPENSE_LIST_TYPE as SuspenseList,
   REACT_SUSPENSE_LIST_TYPE as unstable_SuspenseList,
 };

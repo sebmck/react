@@ -236,7 +236,7 @@ describe('ReactDOMClientCache', () => {
 
   // @gate enableSuspenseList && !disableClientCache
   it('reuses cached promises as SuspenseList reveals hidden rows', async () => {
-    const SuspenseList = React.unstable_SuspenseList;
+    const SuspenseList = React.SuspenseList;
     const root = ReactDOMClient.createRoot(container);
     await act(() => {
       root.render(
@@ -265,7 +265,7 @@ describe('ReactDOMClientCache', () => {
 
   // @gate enableSuspenseList && !disableClientCache
   it('releases held storage after revealing a nested SuspenseList', async () => {
-    const SuspenseList = React.unstable_SuspenseList;
+    const SuspenseList = React.SuspenseList;
     const root = ReactDOMClient.createRoot(container);
     await act(() => {
       root.render(

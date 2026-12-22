@@ -32,6 +32,7 @@ export {
   cache,
   cacheSignal,
   startTransition,
+  SuspenseList,
   useId,
   useCallback,
   useContext,

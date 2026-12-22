@@ -18,6 +18,7 @@ export {
   PureComponent,
   StrictMode,
   Suspense,
+  SuspenseList,
   ViewTransition,
   addTransitionType,
   cloneElement,

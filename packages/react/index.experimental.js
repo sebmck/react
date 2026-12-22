@@ -32,6 +32,7 @@ export {
   optimisticKey,
   Activity,
   Activity as unstable_Activity,
+  SuspenseList,
   unstable_SuspenseList,
   ViewTransition,
   unstable_startGestureTransition,

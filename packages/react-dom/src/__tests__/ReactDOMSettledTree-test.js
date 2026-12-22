@@ -382,7 +382,7 @@ describe('ReactDOMSettledTree', () => {
 
   // @gate enableSuspenseList
   it('does not leave an element if the mouse moves between two SuspenseLists', async () => {
-    const SuspenseList = React.unstable_SuspenseList;
+    const SuspenseList = React.SuspenseList;
     const log = [];
     const setPending = [];
     const never = new Promise(() => {});

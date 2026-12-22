@@ -81,7 +81,7 @@ function getTestFlags() {
       fb: www || xplat,
 
       // These aren't flags, just a useful aliases for tests.
-      enableSuspenseList: releaseChannel === 'experimental' || www || xplat,
+      enableSuspenseList: true,
       enableLegacyHidden: www,
       // TODO: Suspending the work loop during the render phase is currently
       // not compatible with sibling prerendering. We will add this optimization

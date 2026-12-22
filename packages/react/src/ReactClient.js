@@ -111,6 +111,7 @@ export {
   useTransition,
   startTransition,
   useDeferredValue,
+  REACT_SUSPENSE_LIST_TYPE as SuspenseList,
   REACT_SUSPENSE_LIST_TYPE as unstable_SuspenseList,
   REACT_LEGACY_HIDDEN_TYPE as unstable_LegacyHidden,
   REACT_ACTIVITY_TYPE as Activity,

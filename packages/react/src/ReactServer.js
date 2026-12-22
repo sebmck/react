@@ -16,6 +16,7 @@ import {
   REACT_PROFILER_TYPE,
   REACT_STRICT_MODE_TYPE,
   REACT_SUSPENSE_TYPE,
+  REACT_SUSPENSE_LIST_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
 } from 'shared/ReactSymbols';
 import {
@@ -47,6 +48,7 @@ export {
   REACT_PROFILER_TYPE as Profiler,
   REACT_STRICT_MODE_TYPE as StrictMode,
   REACT_SUSPENSE_TYPE as Suspense,
+  REACT_SUSPENSE_LIST_TYPE as SuspenseList,
   REACT_VIEW_TRANSITION_TYPE as ViewTransition,
   cloneElement,
   createElement,

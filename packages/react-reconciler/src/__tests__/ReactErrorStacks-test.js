@@ -282,7 +282,7 @@ describe('ReactFragment', () => {
 
   // @gate enableSuspenseList
   it('includes built-in for SuspenseList', async () => {
-    const SuspenseList = React.unstable_SuspenseList;
+    const SuspenseList = React.SuspenseList;
 
     ReactNoop.createRoot({
       onCaughtError,

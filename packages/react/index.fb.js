@@ -37,6 +37,7 @@ export {
   Activity as unstable_Activity,
   unstable_LegacyHidden,
   unstable_Scope,
+  SuspenseList,
   unstable_SuspenseList,
   ViewTransition,
   ViewTransition as unstable_ViewTransition,

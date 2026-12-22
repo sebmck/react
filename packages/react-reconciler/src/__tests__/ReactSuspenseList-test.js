@@ -30,7 +30,7 @@ describe('ReactSuspenseList', () => {
     Profiler = React.Profiler;
     Suspense = React.Suspense;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
 
     const InternalTestUtils = require('internal-test-utils');

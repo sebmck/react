@@ -49,7 +49,7 @@ export {
   unstable_LegacyHidden,
   Activity,
   unstable_Scope,
-  unstable_SuspenseList,
+  SuspenseList,
   unstable_TracingMarker,
   ViewTransition,
   addTransitionType,
