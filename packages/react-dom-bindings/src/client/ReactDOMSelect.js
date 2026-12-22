@@ -104,6 +104,12 @@ function getExpectedOptions(
   return expected;
 }
 
+// The options that React selected last, or found in the HTML.
+const knownOptions: WeakMap<
+  HTMLSelectElement,
+  Set<HTMLOptionElement>,
+> = new WeakMap();
+
 function updateOptions(
   node: HTMLSelectElement,
   multiple: boolean,
@@ -112,6 +118,7 @@ function updateOptions(
 ) {
   const options = node.options;
   const expected = getExpectedOptions(node, multiple, propValue);
+  knownOptions.set(node, expected);
   for (let i = 0; i < options.length; i++) {
     const option = options[i];
     const selected = expected.has(option);
@@ -126,6 +133,38 @@ function updateOptions(
       option.defaultSelected = true;
     }
   }
+}
+
+/**
+ * Whether a person or a script selected something else than React did. If the options
+ * that React selected were removed or moved, the browser did that.
+ */
+function hasOtherChoice(
+  node: HTMLSelectElement,
+  addedNodes: Set<Node>,
+): boolean {
+  const known = knownOptions.get(node);
+  if (known === undefined) {
+    return false;
+  }
+  const wasAdded = (option: HTMLOptionElement) => {
+    // It can also be in something that was added, such as an <optgroup>.
+    let parent: ?Node = option;
+    while (parent && parent !== node) {
+      if (addedNodes.has(parent)) {
+        return true;
+      }
+      parent = parent.parentNode;
+    }
+    // Or it was removed.
+    return !parent;
+  };
+  return (
+    !Array.from(known).some(wasAdded) &&
+    Array.from(node.options).some(
+      option => option.selected !== known.has(option) && !wasAdded(option),
+    )
+  );
 }
 
 let optionObserver: any = null;
@@ -145,29 +184,23 @@ function observeOptions(node: HTMLSelectElement) {
         ? MutationObserver
         : (node.ownerDocument.defaultView as any).MutationObserver;
     optionObserver = new Observer(records => {
-      const selects: Set<any> = new Set();
-      records.forEach(({target}: any) => {
+      const changedSelects: Map<any, Set<Node>> = new Map();
+      records.forEach(({target, addedNodes}: any) => {
         // It's null for a text that was removed after it changed.
         const element = target.closest ? target : target.parentNode;
-        // The browser copies the option that a person chose into <selectedcontent>,
-        // before it tells anyone about the choice.
-        if (element && element.closest('selectedcontent') === null) {
-          selects.add(element.closest('select'));
+        const select = element && element.closest('select');
+        if (select) {
+          const allAddedNodes = changedSelects.get(select) || new Set();
+          addedNodes.forEach(addedNode => allAddedNodes.add(addedNode));
+          changedSelects.set(select, allAddedNodes);
         }
       });
-      const event: any = window.event;
-      selects.forEach(select => {
-        if (
-          event &&
-          event.type === 'input' &&
-          event.target === select &&
-          !event._reactHandled
-        ) {
-          // Someone chose an option. The `change` event is next, and restores the select.
-          return;
-        }
-        const props = select && getFiberCurrentPropsFromNode(select);
-        if (props) {
+      changedSelects.forEach((addedNodes, select) => {
+        const props = getFiberCurrentPropsFromNode(select);
+        // React doesn't know yet what a person chose before the `change` event, but the
+        // options can change by then. In Chrome they always do if the select has a
+        // <selectedcontent>, because it copies the option into that.
+        if (props && !hasOtherChoice(select, addedNodes)) {
           updateSelect(select, props, null);
         }
       });
@@ -241,35 +274,28 @@ export function hydrateSelect(
   if (value != null) {
     observeOptions(node);
   }
-  if (
-    hasOtherOptions(node, multiple, value != null ? value : defaultValue) &&
-    wasChangedBeforeHydration(node)
-  ) {
+  knownOptions.set(
+    node,
+    getExpectedOptions(node, !!multiple, value != null ? value : defaultValue),
+  );
+  if (hasOtherSelection(node) && wasChangedBeforeHydration(node)) {
     // If the current selection is different than our initial that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);
   }
 }
 
-function hasOtherOptions(
-  node: HTMLSelectElement,
-  multiple: ?boolean,
-  value: any,
-): boolean {
-  const expected = getExpectedOptions(node, !!multiple, value);
+function hasOtherSelection(node: HTMLSelectElement): boolean {
+  const known: any = knownOptions.get(node);
   return Array.from(node.options).some(
-    option => option.selected !== expected.has(option),
+    option => option.selected !== known.has(option),
   );
 }
 
-// React only knows what's selected if it's controlled.
+// If it isn't controlled, React doesn't know what a person has selected since then.
 export function isSelectionChanged(node: any): boolean {
   const props: any = getFiberCurrentPropsFromNode(node);
-  return (
-    !!props &&
-    props.value != null &&
-    hasOtherOptions(node, props.multiple, props.value)
-  );
+  return !!props && props.value != null && hasOtherSelection(node);
 }
 
 export function updateSelect(

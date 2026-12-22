@@ -900,23 +900,8 @@ function bubbleProperties(completedWork: Fiber) {
   let lanes: Lanes = NoLanes;
   let flags: Flags = NoFlags;
 
-  if (current !== null && (isPartial || isShared)) {
-    // Start from what's known about all the children, and add the ones that
-    // were worked on.
-    flags = current.subtreeFlags & StaticMask;
-    if (
-      isPartial
-        ? // Usually there's nothing else.
-          removeLanes(current.childLanes, renderLanesOfCompletedWork) !==
-          NoLanes
-        : // An update to something that never mounted. None of the children has it.
-          includesSomeLane(current.childLanes, renderLanesOfCompletedWork)
-    ) {
-      lanes = getLanesOfOtherChildren(current, completedWork);
-    } else if (isShared) {
-      lanes = current.childLanes;
-    }
-  }
+  let previousLanes: Lanes = NoLanes;
+
   if (!isShared) {
     // "Static" flags share the lifetime of the fiber/hook they belong to,
     // so we should bubble those up even during a bailout. All the other
@@ -931,8 +916,30 @@ function bubbleProperties(completedWork: Fiber) {
         // Update the return pointer so the tree is consistent.
         child.return = completedWork;
       }
+      if (isPartial && child.alternate !== null) {
+        previousLanes |= child.alternate.lanes | child.alternate.childLanes;
+      }
       child = child.sibling;
     }
+  }
+  if (current !== null && (isPartial || isShared)) {
+    // Add what's known about the other children. Everything that had an update in this
+    // render has a fiber or is in the list. If neither is true, it was for something that
+    // never mounted.
+    flags |= current.subtreeFlags & StaticMask;
+    let otherLanes = removeLanes(
+      current.childLanes,
+      renderLanesOfCompletedWork,
+    );
+    if (includesSomeLane(otherLanes, removeLanes(previousLanes, lanes))) {
+      // For example, a boundary that tried to show its content doesn't need its other
+      // retries anymore. Find out if something else has the same lanes.
+      otherLanes = removeLanes(
+        getLanesOfOtherChildren(current, completedWork),
+        renderLanesOfCompletedWork,
+      );
+    }
+    lanes = mergeLanes(lanes, otherLanes);
   }
   if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
     if (current !== null && (isPartial || isShared)) {
@@ -1171,7 +1178,7 @@ function completeWork(
               // If this was a forced client render, there may have been
               // recoverable errors during first hydration attempt. If so, add
               // them to a queue so we can log them in the commit phase.
-              if (hydration !== null) {
+              if ((hydration as any) !== null) {
                 hydration.upgradeHydrationErrorsToRecoverable();
               }
             }
@@ -1498,7 +1505,7 @@ function completeWork(
       const nextState: null | ActivityState = workInProgress.memoizedState;
 
       if (
-        hydration !== null &&
+        (hydration as any) !== null &&
         (current === null || current.memoizedState !== null)
       ) {
         const fallthroughToNormalOffscreenPath =
@@ -1546,7 +1553,7 @@ function completeWork(
       // of such a refactor, all the hydration logic is contained in
       // this branch.
       if (
-        hydration !== null &&
+        (hydration as any) !== null &&
         (current === null ||
           (current.memoizedState !== null &&
             current.memoizedState.dehydrated !== null))

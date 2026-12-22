@@ -1,8 +1,8 @@
 'use strict';
 
 // Measures how long a page takes to open in a transition: when nothing else happens,
-// while someone keeps typing, and when another page is still opening. The first two
-// have 240 components that take 4 ms each. See the README for how to run it.
+// while someone keeps typing, also with the context of a router, and when another page
+// is still opening. All but the last have 240 components that take 4 ms each. See the README for how to run it.
 
 const {
   findBuilds,
@@ -17,9 +17,9 @@ const TIME_LIMIT = 30000;
 
 // Returns null if the page didn't open in time. A build that starts over after
 // each key may never get to the end.
-function measureRound(script, isTyping) {
+function measureRound(script, isTyping, hasRouter) {
   return withNewPage(script, async page => {
-    await page.evaluate(() => window.mountApp());
+    await page.evaluate(router => window.mountApp(router), hasRouter);
     let timer;
     const timeLimit = new Promise(resolve => {
       timer = setTimeout(resolve, TIME_LIMIT, null);
@@ -114,11 +114,17 @@ async function main() {
       isSameOutput = false;
     }
   };
-  for (const isTyping of [false, true]) {
+  for (const [title, label, isTyping, hasRouter] of [
+    ['Open a page', 'no typing', false, false],
+    ['Open a page while typing', 'typing', true, false],
+    ['Open a page with a router while typing', 'router', true, true],
+  ]) {
     report(
-      isTyping ? 'Open a page while typing' : 'Open a page',
-      isTyping ? 'typing' : 'no typing',
-      await runRounds(builds, i => measureRound(scripts[i], isTyping)),
+      title,
+      label,
+      await runRounds(builds, i =>
+        measureRound(scripts[i], isTyping, hasRouter)
+      ),
       printResults
     );
   }

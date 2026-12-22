@@ -16,6 +16,7 @@ let ReactDOMClient;
 let act;
 let Scheduler;
 let waitFor;
+let waitForAll;
 let assertLog;
 let assertConsoleErrorDev;
 
@@ -48,6 +49,7 @@ describe('ReactUpdates', () => {
 
     const InternalTestUtils = require('internal-test-utils');
     waitFor = InternalTestUtils.waitFor;
+    waitForAll = InternalTestUtils.waitForAll;
     assertLog = InternalTestUtils.assertLog;
   });
 
@@ -1910,6 +1912,32 @@ describe('ReactUpdates', () => {
 
   // TODO: Replace this branch with @gate pragmas
   if (__DEV__) {
+    it('warns about an effect that loops and also starts a request', async () => {
+      let count = 0;
+      function App() {
+        const [options, setOptions] = React.useState({});
+        const [data, setData] = React.useState(null);
+        React.useEffect(() => {
+          if (count++ < 100) {
+            setOptions({});
+            Promise.resolve(count).then(setData);
+          }
+        }, [options]);
+        return data;
+      }
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      root.render(<App />);
+      await waitForAll([]);
+      expect(container.textContent).toBe('100');
+      assertConsoleErrorDev([
+        'Maximum update depth exceeded. This can happen when a component ' +
+          "calls setState inside useEffect, but useEffect either doesn't " +
+          'have a dependency array, or one of the dependencies changes on ' +
+          'every render.',
+      ]);
+    });
+
     it('warns about a deferred infinite update loop with useEffect', async () => {
       function NonTerminating() {
         const [step, setStep] = React.useState(0);

@@ -425,7 +425,7 @@ function getHostParentOfContainer(container: Node): null | Fiber {
     ) {
       return inst;
     }
-    node = node.parentNode;
+    node = node.parentNode as any as null | Node;
   }
   return null;
 }

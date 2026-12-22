@@ -87,6 +87,7 @@ import {
   startDirectUpdates,
   abandonDirectUpdates,
   finishDirectUpdates,
+  getUpdatedChildren,
   hasDuplicateKeys,
   unwrapTopLevelFragment,
   updateDirectly,
@@ -521,6 +522,27 @@ function canHaveKey(child: Fiber, key: ReactKey): boolean {
   return true;
 }
 
+// An iterator, like a generator or map.values(), can only be read once. But a render
+// that continues can need the children again, because it doesn't call the component
+// that returned them a second time.
+const childrenOfIterators: WeakMap<
+  Iterable<mixed>,
+  Array<mixed>,
+> = new WeakMap();
+
+function readChildrenOfIterator(iterator: ?Iterator<mixed>): Array<mixed> {
+  if (iterator == null) {
+    throw new Error('An iterable object provided no iterator.');
+  }
+  const children: Array<mixed> = [];
+  let step = iterator.next();
+  while (!step.done) {
+    children.push(step.value);
+    step = iterator.next();
+  }
+  return children;
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -896,7 +918,7 @@ function createChildReconciler(
         const context: ReactContext<mixed> = newChild as any;
         return createChild(
           returnFiber,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1039,7 +1061,7 @@ function createChildReconciler(
         return updateSlot(
           returnFiber,
           oldFiber,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1173,7 +1195,7 @@ function createChildReconciler(
           existingChildren,
           returnFiber,
           newIdx,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1457,6 +1479,16 @@ function createChildReconciler(
       );
     }
 
+    const itemsOfIterator = childrenOfIterators.get(newChildrenIterable);
+    if (itemsOfIterator !== undefined) {
+      return reconcileChildrenArray(
+        returnFiber,
+        currentFirstChild,
+        itemsOfIterator,
+        lanes,
+      );
+    }
+
     const newChildren = iteratorFn.call(newChildrenIterable);
 
     if (__DEV__) {
@@ -1497,12 +1529,11 @@ function createChildReconciler(
       }
     }
 
-    return reconcileChildrenIterator(
-      returnFiber,
-      currentFirstChild,
-      newChildren,
-      lanes,
-    );
+    const items = readChildrenOfIterator(newChildren);
+    if (newChildren === newChildrenIterable) {
+      childrenOfIterators.set(newChildrenIterable, items);
+    }
+    return reconcileChildrenArray(returnFiber, currentFirstChild, items, lanes);
   }
 
   function reconcileChildrenAsyncIteratable(
@@ -1553,31 +1584,12 @@ function createChildReconciler(
       },
     } as any;
 
-    return reconcileChildrenIterator(
+    return reconcileChildrenArray(
       returnFiber,
       currentFirstChild,
-      iterator,
+      readChildrenOfIterator(iterator),
       lanes,
     );
-  }
-
-  function reconcileChildrenIterator(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChildren: ?Iterator<mixed>,
-    lanes: Lanes,
-  ): Fiber | null {
-    if (newChildren == null) {
-      throw new Error('An iterable object provided no iterator.');
-    }
-
-    const array: Array<mixed> = [];
-    let step = newChildren.next();
-    while (!step.done) {
-      array.push(step.value);
-      step = newChildren.next();
-    }
-    return reconcileChildrenArray(returnFiber, currentFirstChild, array, lanes);
   }
 
   function reconcileSingleTextNode(
@@ -1886,7 +1898,7 @@ function createChildReconciler(
         return reconcileChildFibersImpl(
           returnFiber,
           currentFirstChild,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -2027,18 +2039,43 @@ function disconnectUnusedWork(child: Fiber, workInProgress: Fiber): void {
   }
 }
 
-// Works on the children that have work, and leaves out the others. Returns false if
-// there are none.
+// Creates what the list adds. Returns false if that failed, and the children have to be
+// compared again. What's around those that failed gets fibers then.
+function finishChildren(current: Fiber, workInProgress: Fiber): boolean {
+  if (finishDirectUpdates(workInProgress)) {
+    return true;
+  }
+  workInProgress.child = current.child;
+  workInProgress.mode &= ~PartialChildrenMode;
+  discardDirectUpdates(workInProgress);
+  return false;
+}
+
+// Works on the children that have work, and leaves out the others.
 function cloneChildrenWithWork(
   current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
   // Children that also have to be worked on.
   outdatedChildren: OutdatedChildren | null,
-): boolean {
+): void {
   const isShared = workInProgress.child === current.child;
+  // If this was paused, these are done, but they keep their lanes until it commits.
+  const updatedChildren = getUpdatedChildren(workInProgress);
+  // The list has the order of the tree, so nothing can be added to it later.
+  const canUpdateDirectly =
+    isShared &&
+    outdatedChildren === null &&
+    updatedChildren === null &&
+    canHaveDirectUpdates(workInProgress);
+  const mayHaveContextChange = hasChangedProvider();
+  if (canUpdateDirectly) {
+    startDirectUpdates(current, renderLanes, mayHaveContextChange);
+  }
   const rows =
-    isShared && outdatedChildren === null ? getChildrenWithWork(current) : null;
+    isShared && outdatedChildren === null && !mayHaveContextChange
+      ? getChildrenWithWork(current)
+      : null;
   let index = 0;
   // If this was paused, it may already have some of them, in the same order.
   let nextKept = isShared ? null : workInProgress.child;
@@ -2055,9 +2092,28 @@ function cloneChildrenWithWork(
       work = reuseOrCreateWork(child, outdated.props);
       work.ref = outdated.ref;
       work.return = workInProgress;
-    } else if (includesSomeLane(child.lanes | child.childLanes, renderLanes)) {
-      work = reuseOrCreateWork(child, child.pendingProps);
-      work.return = workInProgress;
+    } else if (
+      (mayHaveContextChange ||
+        includesSomeLane(child.lanes | child.childLanes, renderLanes)) &&
+      (updatedChildren === null || !updatedChildren.has(child))
+    ) {
+      if (
+        canUpdateDirectly &&
+        // It, or something in it, may have been finished before a pause.
+        !hasChildToReuse(child) &&
+        updateDirectly(
+          child,
+          child.memoizedProps,
+          child.ref,
+          previous === null,
+          false,
+        )
+      ) {
+        disconnectUnusedWork(child, workInProgress);
+      } else {
+        work = reuseOrCreateWork(child, child.pendingProps);
+        work.return = workInProgress;
+      }
     } else {
       disconnectUnusedWork(child, workInProgress);
     }
@@ -2071,12 +2127,13 @@ function cloneChildrenWithWork(
     }
     child = rows === null ? child.sibling : rows[++index] || null;
   }
-  if (previous === null) {
-    return false;
+  if (previous !== null) {
+    previous.sibling = null;
+    workInProgress.mode |= PartialChildrenMode;
   }
-  previous.sibling = null;
-  workInProgress.mode |= PartialChildrenMode;
-  return true;
+  if (canUpdateDirectly && !finishChildren(current, workInProgress)) {
+    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+  }
 }
 
 // If a paused tree only has the children that had work, adds those that got some
@@ -2101,22 +2158,29 @@ export function addChildrenWithWork(
   }
 }
 
-export function cloneChildFibers(
-  current: Fiber | null,
+// Called if a node has nothing to do, but something inside of it may. Returns false if that
+// needs all of its children.
+export function continueWithUpdatedChildren(
+  current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
-): void {
-  if (workInProgress.child === null) {
-    return;
-  }
-
+): boolean {
   if (
-    current !== null &&
     canRenderPartialChildren(current, renderLanes) &&
-    !hasChangedProvider() &&
     !needsToRemountChild(workInProgress) &&
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null)
+    // If a context changed, comparing the children finds what reads it.
+    (!hasChangedProvider() ||
+      (workInProgress.child === current.child &&
+        canHaveDirectUpdates(workInProgress)))
   ) {
+    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+    return true;
+  }
+  return false;
+}
+
+export function cloneChildFibers(workInProgress: Fiber): void {
+  if (workInProgress.child === null) {
     return;
   }
 
@@ -2425,13 +2489,13 @@ export function reconcileChildrenInPlace(
       disconnectUnusedWork(child, workInProgress);
     } else if (
       mayHaveDirectUpdates &&
-      (child.mode & NeedsFiberMode) === NoMode &&
+      // That's only about new props.
+      (nextProps === child.memoizedProps ||
+        (child.mode & NeedsFiberMode) === NoMode) &&
       // The fiber has a copy of this.
       (!__DEV__ || nextChild._debugInfo == null) &&
       // It, or something in it, may have been finished before a pause.
       !hasChildToReuse(child) &&
-      // A component somewhere below may have work, even if its element is the same.
-      !includesSomeLane(child.lanes | child.childLanes, lanes) &&
       updateDirectly(
         child,
         nextProps,
@@ -2476,12 +2540,8 @@ export function reconcileChildrenInPlace(
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (!finishDirectUpdates(workInProgress)) {
-    // What's around those that failed gets fibers now. They can't fail in here again.
-    workInProgress.child = firstChild;
-    workInProgress.mode &= ~PartialChildrenMode;
-    discardDirectUpdates(workInProgress);
-    return reconcileChildrenInPlace(current, workInProgress, children, lanes);
-  }
-  return true;
+  return (
+    finishChildren(current, workInProgress) ||
+    reconcileChildrenInPlace(current, workInProgress, children, lanes)
+  );
 }

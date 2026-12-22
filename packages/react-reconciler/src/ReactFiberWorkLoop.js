@@ -407,6 +407,7 @@ import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
+  getPermanentFiber,
   markTreeUnsettled,
   warnIfPermanentFibersPointElsewhereInDEV,
 } from './ReactFiberPermanentFiber';
@@ -621,6 +622,10 @@ let didScheduleUpdateDuringPassiveEffects = false;
 const NESTED_PASSIVE_UPDATE_LIMIT = 50;
 let nestedPassiveUpdateCount: number = 0;
 let rootWithPassiveNestedUpdates: FiberRoot | null = null;
+// DEV-only. The components whose effects made those updates, and whether something
+// else updated since the last one.
+let fibersWithPassiveNestedUpdates: WeakSet<Fiber> = new WeakSet();
+let didUpdateBetweenPassiveEffects = false;
 
 let isRunningInsertionEffect = false;
 
@@ -824,6 +829,25 @@ export function peekDeferredLane(): Lane {
   return workInProgressDeferredLane;
 }
 
+// An update from outside of React usually means that nothing loops. But an effect
+// that loops can also start a request each time, so its result doesn't say that. It
+// does if the next update is from the effect of another component.
+function trackPassiveNestedUpdateInDEV(): void {
+  if (currentDebugFiber === null) {
+    return;
+  }
+  const fiber = getPermanentFiber(currentDebugFiber);
+  if (
+    didUpdateBetweenPassiveEffects &&
+    !fibersWithPassiveNestedUpdates.has(fiber)
+  ) {
+    nestedPassiveUpdateCount = 0;
+    fibersWithPassiveNestedUpdates = new WeakSet();
+  }
+  didUpdateBetweenPassiveEffects = false;
+  fibersWithPassiveNestedUpdates.add(fiber);
+}
+
 export function scheduleUpdateOnFiber(
   root: FiberRoot,
   fiber: Fiber,
@@ -838,6 +862,7 @@ export function scheduleUpdateOnFiber(
   if (__DEV__) {
     if (isFlushingPassiveEffects) {
       didScheduleUpdateDuringPassiveEffects = true;
+      trackPassiveNestedUpdateInDEV();
     }
   }
 
@@ -897,7 +922,7 @@ export function scheduleUpdateOnFiber(
       // ones before it, even if some of those haven't rendered yet.
       nestedUpdateCount = 0;
       if (__DEV__) {
-        nestedPassiveUpdateCount = 0;
+        didUpdateBetweenPassiveEffects = true;
       }
     }
 
@@ -4370,7 +4395,7 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (hydration !== null) {
+  if ((hydration as any) !== null) {
     hydration.flushHydrationEvents();
   }
 
@@ -4728,6 +4753,7 @@ function flushPassiveEffectsImpl() {
       }
     } else {
       nestedPassiveUpdateCount = 0;
+      fibersWithPassiveNestedUpdates = new WeakSet();
     }
     isFlushingPassiveEffects = false;
     didScheduleUpdateDuringPassiveEffects = false;
