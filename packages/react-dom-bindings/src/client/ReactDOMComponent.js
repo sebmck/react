@@ -1049,6 +1049,9 @@ function setChangedProps(
       );
     }
   }
+  if (isCustom && lastProps === null) {
+    waitForDefinition(domElement);
+  }
 }
 
 // These only look at one prop at a time, so they come before the props are set.
@@ -1132,10 +1135,6 @@ export function setInitialProperties(
         setBuiltInProp(domElement, tag, 'src', props.src, props, null);
       }
       break;
-    default:
-      if (isCustomElement(tag, props)) {
-        waitForDefinition(domElement);
-      }
   }
 }
 

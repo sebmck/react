@@ -395,6 +395,50 @@ describe('ReactDOMCustomElementProperties', () => {
       expect(shadowRoot.firstChild.data).toBe(data);
     });
 
+    it('does not set old props if a setter updates or removes the element', async () => {
+      const ReactDOM = require('react-dom');
+      const Tag = getTag();
+      let update;
+      function App() {
+        const [data, setData] = React.useState('old');
+        update = setData;
+        return data === null ? null : (
+          <Tag first={1} data={data} last={1} never={1} ref={() => {}} />
+        );
+      }
+      await mountIntoContainer(<App />);
+      const node = container.firstChild;
+      log = [];
+      await act(() => {
+        const names = ['first', 'data', 'last', 'never', 'ref'];
+        class UpdatingElement extends HTMLElement {}
+        names.forEach(name => {
+          Object.defineProperty(UpdatingElement.prototype, name, {
+            get() {
+              return this['_' + name];
+            },
+            set(value) {
+              log.push([name, value]);
+              this['_' + name] = value;
+              if (name === 'first') {
+                ReactDOM.flushSync(() => update('new'));
+              } else if (name === 'last') {
+                ReactDOM.flushSync(() => update(null));
+              }
+            },
+          });
+        });
+        customElements.define(Tag, UpdatingElement);
+      });
+      expect(node.data).toBe('new');
+      expect(log).toEqual([
+        ['first', 1],
+        ['data', 'new'],
+        ['last', 1],
+      ]);
+      expect(container.firstChild).toBe(null);
+    });
+
     it('reports an error of a setter and goes on with the next element', async () => {
       const Tag = getTag();
       await mountIntoContainer([

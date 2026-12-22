@@ -78,12 +78,14 @@ export function waitForDefinition(element: Element): void {
 }
 
 function setLateProperties(element: any): void {
-  const props: any = getFiberCurrentPropsFromNode(element);
   const {HTMLElement} = element.ownerDocument.defaultView;
-  for (const propKey in props) {
-    const value = props[propKey];
+  for (const propKey in getFiberCurrentPropsFromNode(element)) {
+    // A setter can update the element or remove it, so these can be newer.
+    const props: any = getFiberCurrentPropsFromNode(element);
+    const value = props !== null ? props[propKey] : undefined;
     if (
       value === undefined ||
+      propKey === 'ref' ||
       !props.hasOwnProperty(propKey) ||
       !(propKey in element) ||
       // Every element has these, so they're set already.
