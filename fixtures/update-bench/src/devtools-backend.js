@@ -1,8 +1,13 @@
 'use strict';
 
 const fs = require('fs');
+const {createDevToolsWindow, HIDE_ELEMENTS} = require('./devtools-window');
 
 const INSPECTED_PER_STEP = 4;
+
+// Which components are hidden. DevTools hide elements like <div> if nobody changes that.
+// `none` shows everything, and `change` changes it while the app runs.
+const {FILTERS} = process.env;
 
 // Installs the part of DevTools that runs in the page, and connects it to nothing.
 // `file` is the backend.js of react-devtools-core, of any version.
@@ -21,12 +26,14 @@ function installDevTools(window, file) {
     readBackend(file)
   )(module, module.exports, window, window, window);
   const {initialize, connectWithCustomMessagingProtocol} = module.exports;
-  initialize({
+  const filters = FILTERS === 'none' ? [] : HIDE_ELEMENTS;
+  const settings = {
     appendComponentStack: false,
     breakOnConsoleErrors: false,
     showInlineWarningsAndErrors: true,
     hideConsoleLogsInStrictMode: false,
-  });
+  };
+  initialize(settings, false, undefined, filters);
   const hook = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
   // It complains about builds that aren't minified, like these.
   hook.checkDCE = () => {};
@@ -36,6 +43,10 @@ function installDevTools(window, file) {
     errors: [],
     updateCount: 0,
     inspectedCount: 0,
+    filters,
+    window: createDevToolsWindow(error =>
+      devTools.errors.push(`window: ${error}`)
+    ),
     // What React gave to connect(), and the roots that it told us about.
     renderers: [],
   };
@@ -76,8 +87,9 @@ function installDevTools(window, file) {
   connectWithCustomMessagingProtocol({
     onSubscribe() {},
     onUnsubscribe() {},
-    onMessage(event) {
+    onMessage(event, payload) {
       if (event === 'operations') {
+        devTools.window.update(payload);
         devTools.updateCount++;
       }
     },
@@ -127,8 +139,9 @@ function checkTree(devTools) {
     }
     for (const root of roots) {
       const infos = new Map();
-      // DevTools leave out what's in elements, because those are hidden by default.
-      renderer.readTree(root, null, false, info =>
+      // DevTools leave out what's in elements if those are hidden.
+      const hasElements = devTools.filters.length === 0;
+      renderer.readTree(root, null, hasElements, info =>
         infos.set(info.node, {...info})
       );
       if (!trees.has(root)) {
@@ -149,7 +162,11 @@ function checkTree(devTools) {
             devTools.errors.push('tree: a child has another parent');
           }
         }
-        if (children.length === 0 && hasOnlyElements(info, infos)) {
+        if (
+          !hasElements &&
+          children.length === 0 &&
+          hasOnlyElements(info, infos)
+        ) {
           // Later on, those can have fibers. DevTools still don't know about them then.
           continue;
         }
@@ -182,12 +199,44 @@ function checkTree(devTools) {
   }
 }
 
+// Changing the filters sends the whole tree again. Without a change, it has to be the one
+// that the window already has.
+function checkWindow(devTools, random) {
+  const setFilters = filters => {
+    devTools.filters = filters;
+    for (const renderer of devTools.hook.rendererInterfaces.values()) {
+      renderer.updateComponentFilters(filters);
+    }
+  };
+  const before = devTools.window.print();
+  setFilters(devTools.filters);
+  const after = devTools.window.print();
+  const at = after.findIndex((line, i) => line !== before[i]);
+  if (at !== -1 || before.length !== after.length) {
+    devTools.errors.push(
+      `window: it has "${before[at]}" instead of "${after[at]}", ` +
+        `and ${before.length} instead of ${after.length} components`
+    );
+  }
+  if (FILTERS === 'change') {
+    setFilters(random(2) === 0 ? HIDE_ELEMENTS : []);
+  }
+}
+
 // Does what the Components panel does when someone selects or hovers something. The
 // numbers don't come from the app's random ones, so that its steps stay the same.
 function inspectComponents(devTools, random) {
   checkTree(devTools);
   const report = (action, error) =>
     devTools.errors.push(`${action}: ${error.message}`);
+  // Not each time, because it makes DevTools forget what they had.
+  if (random(3) === 0) {
+    try {
+      checkWindow(devTools, random);
+    } catch (error) {
+      report('filters', error);
+    }
+  }
   for (const renderer of devTools.hook.rendererInterfaces.values()) {
     const ids = [];
     // DevTools numbers elements from 1, and doesn't have a list of them.

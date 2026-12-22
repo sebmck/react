@@ -91,6 +91,8 @@
  *       | tar -xz -C /tmp/devtools
  *
  *                     Then the file is /tmp/devtools/package/dist/backend.js.
+ *   FILTERS=none      With DEVTOOLS, show elements like <div> in DevTools too. With
+ *                     FILTERS=change, they show and hide them while the app runs.
  *
  *   It exits with 1 if anything was different.
  *
