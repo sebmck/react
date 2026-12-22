@@ -51,9 +51,8 @@ function validateProperty(tagName, name, value, eventRegistry) {
     }
     // We can't rely on the event system being injected on the server.
     if (eventRegistry != null) {
-      const {registrationNameDependencies, possibleRegistrationNames} =
-        eventRegistry;
-      if (registrationNameDependencies.hasOwnProperty(name)) {
+      const {registrationNames, possibleRegistrationNames} = eventRegistry;
+      if (registrationNames.hasOwnProperty(name)) {
         return true;
       }
       const registrationName = possibleRegistrationNames.hasOwnProperty(

@@ -11082,6 +11082,38 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
         </div>,
       );
     });
+
+    it('does not listen to the page anymore after the frame', async () => {
+      visibilityState = 'visible';
+      const frames = [];
+      global.requestAnimationFrame = window.requestAnimationFrame = callback =>
+        frames.push(callback);
+      const listeners = new Set();
+      const {addEventListener, removeEventListener} = document;
+      document.addEventListener = function (type, listener, options) {
+        if (type === 'visibilitychange') {
+          listeners.add(listener);
+        }
+        addEventListener.call(this, type, listener, options);
+      };
+      document.removeEventListener = function (type, listener, options) {
+        listeners.delete(listener);
+        removeEventListener.call(this, type, listener, options);
+      };
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      await act(() => resolveText('A'));
+      expect(listeners.size).toBe(1);
+      frames.forEach(callback => callback());
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'Loading B'}
+        </div>,
+      );
+      expect(listeners.size).toBe(0);
+    });
   });
 
   it('does not hydrate a script with the import map of the importMap option', async () => {

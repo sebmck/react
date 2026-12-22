@@ -26,6 +26,25 @@ export function enqueueStateRestore(target: Node): void {
   }
 }
 
+/**
+ * An update can leave a field as it is, because a person is changing it and React
+ * didn't hear the event yet. If something stops the event, React never does, and
+ * then the field still has to show its state.
+ */
+export function restoreAfterEvent(target: Node): void {
+  const event: any = window.event;
+  if (!event) {
+    // The field waits for a change event from before hydration, and is restored after it.
+    return;
+  }
+  setTimeout(() => {
+    if (!event._reactHandled) {
+      enqueueStateRestore(target);
+      restoreStateIfNeeded();
+    }
+  });
+}
+
 export function needsStateRestore(): boolean {
   return restoreQueue !== null;
 }
