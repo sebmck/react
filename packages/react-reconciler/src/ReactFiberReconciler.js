@@ -59,6 +59,7 @@ import {
 } from './ReactFiberLegacyContext';
 import {createFiberRoot} from './ReactFiberRoot';
 import {isRootDehydrated} from './ReactFiberShellHydration';
+import {enableHydration} from './ReactFiberHydration';
 import {
   injectInternals,
   markRenderScheduled,
@@ -79,6 +80,7 @@ import {
   discreteUpdates,
   flushPendingEffects,
 } from './ReactFiberWorkLoop';
+import {runEventHandlers} from './ReactFiberRootScheduler';
 import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {
   createUpdate,
@@ -127,6 +129,7 @@ export {
 import {getLabelForLane, TotalLanes} from 'react-reconciler/src/ReactFiberLane';
 import {registerDefaultIndicator} from './ReactFiberAsyncAction';
 import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {getFirstStandIn} from './ReactFiberPlainElements';
 
 type OpaqueRoot = FiberRoot;
 
@@ -309,6 +312,7 @@ export function createHydrationContainer(
   transitionCallbacks: null | TransitionTracingCallbacks,
   formState: ReactFormState<any, any> | null,
 ): OpaqueRoot {
+  enableHydration();
   const hydrate = true;
   const root = createFiberRoot(
     containerInfo,
@@ -461,6 +465,7 @@ export {
   flushSyncWork,
   isAlreadyRendering,
   flushPendingEffects as flushPassiveEffects,
+  runEventHandlers,
 };
 
 export function getPublicRootInstance(
@@ -883,13 +888,18 @@ export function injectIntoDevTools(): boolean {
     bundleType: __DEV__ ? 1 : 0, // Might add PROFILE later.
     version: rendererVersion,
     rendererPackageName: rendererPackageName,
-    currentDispatcherRef: ReactSharedInternals,
+    // React DevTools that were released before this looked for `currentDispatcherRef`,
+    // and don't attach without it. They can't read these fibers, and what they write to
+    // them breaks the page. The ones in this repository know both names.
+    dispatcherRef: ReactSharedInternals,
     // Enables DevTools to detect reconciler version rather than renderer version
     // which may not match for third party renderers.
     reconcilerVersion: ReactVersion,
   };
   // What an update changed without a fiber.
   internals.forEachDirectUpdate = forEachDirectUpdate;
+  // Elements that have no fiber get one for this.
+  internals.getFirstStandIn = getFirstStandIn;
   // $FlowFixMe[invalid-compare]
   if (extraDevToolsConfig !== null) {
     internals.rendererConfig = extraDevToolsConfig as RendererInspectionConfig;

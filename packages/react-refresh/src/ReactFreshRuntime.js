@@ -532,50 +532,25 @@ export function injectIntoGlobalHook(globalObject: any): void {
     ) {
       const helpers = helpersByRendererID.get(id);
       if (helpers !== undefined) {
-        helpersByRoot.set(root, helpers);
-
-        const current = root.current;
-        const alternate = current.alternate;
-
-        // We need to determine whether this root has just (un)mounted.
-        // This logic is copy-pasted from similar logic in the DevTools backend.
-        // If this breaks with some refactoring, you'll want to update DevTools too.
-
-        if (alternate !== null) {
-          const wasMounted =
-            alternate.memoizedState != null &&
-            alternate.memoizedState.element != null &&
-            mountedRoots.has(root);
-
-          const isMounted =
-            current.memoizedState != null &&
-            current.memoizedState.element != null;
-
-          if (!wasMounted && isMounted) {
-            // Mount a new root.
-            mountedRoots.add(root);
-            failedRoots.delete(root);
-          } else if (wasMounted && isMounted) {
-            // Update an existing root.
-            // This doesn't affect our mounted root Set.
-          } else if (wasMounted && !isMounted) {
-            // Unmount an existing root.
-            mountedRoots.delete(root);
-            if (didError) {
-              // We'll remount it on future edits.
-              failedRoots.add(root);
-            } else {
-              helpersByRoot.delete(root);
-            }
-          } else if (!wasMounted && !isMounted) {
-            if (didError) {
-              // We'll remount it on future edits.
-              failedRoots.add(root);
-            }
-          }
-        } else {
-          // Mount a new root.
+        const state = root.current.memoizedState;
+        const isMounted = state != null && state.element != null;
+        if (isMounted) {
           mountedRoots.add(root);
+          failedRoots.delete(root);
+        } else {
+          mountedRoots.delete(root);
+          if (didError) {
+            // We'll remount it on future edits.
+            failedRoots.add(root);
+          }
+        }
+
+        if (isMounted || failedRoots.has(root)) {
+          helpersByRoot.set(root, helpers);
+        } else {
+          // There's nothing to refresh. This keeps us from holding on to roots
+          // that unmounted, also if they never rendered anything before.
+          helpersByRoot.delete(root);
         }
       }
 

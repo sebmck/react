@@ -50,7 +50,8 @@ async function bundleWithBuild(build, file, options) {
 // Runs a callback with a page in a new browser, so that nothing is left over
 // from what was measured before.
 async function withNewPage(script, callback) {
-  const browser = await chromium.launch();
+  // Lets a page collect garbage before it measures something.
+  const browser = await chromium.launch({args: ['--js-flags=--expose-gc']});
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
@@ -66,4 +67,23 @@ function getMedian(numbers) {
   return sorted[sorted.length >> 1];
 }
 
-module.exports = {findBuilds, bundleWithBuild, withNewPage, getMedian};
+const savedRuns = {};
+
+// With JSON=<file>, the benchmarks also write down each run, for each build.
+function saveRuns(label, builds, runs) {
+  if (process.env.JSON === undefined) {
+    return;
+  }
+  savedRuns[label] = Object.fromEntries(
+    builds.map((build, i) => [build.name, runs[i]])
+  );
+  fs.writeFileSync(process.env.JSON, JSON.stringify(savedRuns, null, 2) + '\n');
+}
+
+module.exports = {
+  findBuilds,
+  bundleWithBuild,
+  withNewPage,
+  getMedian,
+  saveRuns,
+};

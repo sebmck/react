@@ -9,6 +9,7 @@
 
 import type {ReactContext, Thenable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {RetryQueue} from './ReactFiberSuspenseComponent';
@@ -65,6 +66,8 @@ import {
   PlacementDEV,
   ScheduleRetry,
   ShouldCapture,
+  Snapshot,
+  StaticMask,
   StoreConsistency,
 } from './ReactFiberFlags';
 import {
@@ -132,6 +135,8 @@ export type PausedRender = {
   entangledLanes: Lanes,
   skippedLanes: Lanes,
   deferredLane: Lane,
+  // enableSuspenseThrottleConfig only. When the boundaries that finished can be shown.
+  revealTimes: RevealTimes | null,
   // The number of the last change when the tree was first paused.
   startedAt: number,
   // Nodes that rendered again after that, and the last change at that time. A render
@@ -163,17 +168,34 @@ export type PausedRender = {
   mustStartOver: boolean,
 };
 
+export type RevealTimes = {
+  prewarm: number,
+  first: number,
+  last: number,
+  hasSuspenseListRetry: boolean,
+};
+
+// Showing the fallback only changes these. The primary child stays as it is, because
+// it gets another fiber.
 type SuspenseBoundaryCheckpoint = {
-  boundary: {[string]: any},
   primaryChild: Fiber,
-  primaryChildFields: {[string]: any},
+  flags: Flags,
+  childLanes: Lanes,
+  actualDuration: number | void,
 };
 
 export let lastChange: number = 0;
 let lastRenderId: number = 0;
+// The number for everything that the current render or commit does to an instance. What's
+// paused was before it, and it doesn't make its own work outdated.
+let changeOfInstances: number = 0;
 
 // The render in progress.
 export let currentRenderId: number = 0;
+// The last render that didn't commit, or didn't yet. What rendered after it is what's on
+// the screen.
+export let lastUncommittedRenderId: number = 0;
+let uncommittedRenderIdBefore: number = 0;
 // Without the ones that they're entangled with.
 export let currentRootRenderLanes: Lanes = NoLanes;
 
@@ -245,6 +267,7 @@ export function getAttempt(): PausedRender {
       entangledLanes: NoLanes,
       skippedLanes: NoLanes,
       deferredLane: NoLane,
+      revealTimes: null,
       startedAt: lastChange,
       renderedAt: new WeakMap(),
       incomplete: new WeakSet(),
@@ -288,14 +311,19 @@ export function markFiberOwner(current: Fiber, workInProgress: Fiber): void {
   }
 }
 
-function markChanged(root: FiberRoot, fiber: Fiber): void {
-  const change = ++lastChange;
+function markChanged(root: FiberRoot, fiber: Fiber, change: number): void {
   const node = getPermanentFiber(fiber);
-  getNodeChanges(root, node).self = change;
+  const nodeChanges = getNodeChanges(root, node);
+  nodeChanges.self = Math.max(nodeChanges.self, change);
   let parent = node.return;
   while (parent !== null) {
     const permanentParent = getPermanentFiber(parent);
-    getNodeChanges(root, permanentParent).below = change;
+    const changes = getNodeChanges(root, permanentParent);
+    if (changes.below >= change) {
+      // Then everything above it has that too.
+      return;
+    }
+    changes.below = change;
     parent = permanentParent.return;
   }
 }
@@ -307,7 +335,7 @@ export function markUpdatedWhilePaused(root: FiberRoot, fiber: Fiber): void {
     // Not paused anymore, but we haven't looked at it yet.
     (resumedRender !== null && currentRoot === root)
   ) {
-    markChanged(root, fiber);
+    markChanged(root, fiber, ++lastChange);
   }
 }
 
@@ -318,7 +346,7 @@ export function markClassInstanceUsed(
   root: FiberRoot | null = currentRoot,
 ): void {
   if (root !== null && root.pausedRenders !== null) {
-    markChanged(root, fiber);
+    markChanged(root, fiber, changeOfInstances);
   }
 }
 
@@ -344,7 +372,7 @@ export function trackChangesOfCommit(
   if (pausedRenders === null) {
     return;
   }
-  const change = ++lastChange;
+  const change = (changeOfInstances = ++lastChange);
   const nodes = [finishedWork];
   while (nodes.length > 0) {
     const finished: Fiber = nodes.pop() as any;
@@ -446,10 +474,12 @@ export function markUnwound(
 function markParentsIncomplete(
   incomplete: WeakSet<Fiber>,
   node: Fiber,
-  end: Fiber | null = null,
+  // Those that this was already called for. Many nodes can have the same parents.
+  visited: Set<Fiber | null>,
 ): void {
   let parent = node.return;
-  while (parent !== null && parent !== end) {
+  while (parent !== null && !visited.has(parent)) {
+    visited.add(parent);
     incomplete.add(parent);
     parent = parent.return;
   }
@@ -467,24 +497,6 @@ function markNotStarted(
     }
     sibling = sibling.sibling;
   }
-}
-
-function copyFields(fiber: Fiber): {[string]: any} {
-  const fields: {[string]: any} = {};
-  for (const key in fiber) {
-    if (key !== 'alternate') {
-      fields[key] = (fiber as any)[key];
-    }
-  }
-  return fields;
-}
-
-function restoreFields(fiber: Fiber, fields: {[string]: any}): void {
-  for (const key in fields) {
-    (fiber as any)[key] = fields[key];
-  }
-  // From the point where something inside of it had suspended.
-  fiber.flags &= ~(DidCapture | ShouldCapture | ScheduleRetry | Incomplete);
 }
 
 function isDehydrated(boundary: Fiber | null): boolean {
@@ -526,9 +538,10 @@ export function markCaptured(boundary: Fiber): void {
     canContinueInside(boundary)
   ) {
     boundaries.set(boundary, {
-      boundary: copyFields(boundary),
       primaryChild,
-      primaryChildFields: copyFields(primaryChild),
+      flags: boundary.flags,
+      childLanes: boundary.childLanes,
+      actualDuration: boundary.actualDuration,
     });
   } else {
     boundariesToRestart.add(boundary);
@@ -559,22 +572,32 @@ export function pauseRender(
       parent = parent.return;
     }
   }
+  const visited: Set<Fiber | null> = new Set();
   // Go back to before the fallbacks were shown.
-  boundaries.forEach(({boundary, primaryChild, primaryChildFields}, fiber) => {
-    // A SuspenseList adds its rows to the others only after they rendered.
-    const sibling = fiber.sibling;
-    restoreFields(fiber, boundary);
-    fiber.sibling = sibling;
+  boundaries.forEach((checkpoint, fiber) => {
+    const {primaryChild} = checkpoint;
+    // From the point where something inside of them had suspended.
+    const flagsOfSuspended =
+      DidCapture | ShouldCapture | ScheduleRetry | Incomplete;
+    fiber.child = primaryChild;
+    fiber.memoizedState = null;
+    fiber.flags = checkpoint.flags & ~flagsOfSuspended;
+    fiber.subtreeFlags = NoFlags;
+    fiber.childLanes = checkpoint.childLanes;
+    if (enableProfilerTimer) {
+      fiber.actualDuration = checkpoint.actualDuration;
+    }
     // These were set so that it would begin again and show the fallback.
     fiber.lanes = NoLanes;
     fiber.updateQueue = null;
-    restoreFields(primaryChild, primaryChildFields);
+    fiber.deletions = null;
+    primaryChild.flags &= ~flagsOfSuspended;
     if (primaryChild.alternate !== null) {
       // It got another fiber when the fallback was rendered.
       primaryChild.alternate.alternate = primaryChild;
     }
     incomplete.add(fiber);
-    markParentsIncomplete(incomplete, fiber);
+    markParentsIncomplete(incomplete, fiber, visited);
   });
   boundaries.clear();
   // If the data arrives before this could commit its fallbacks.
@@ -584,7 +607,7 @@ export function pauseRender(
   );
   boundariesToRestart.forEach(boundary => {
     notStarted.add(boundary);
-    markParentsIncomplete(incomplete, boundary);
+    markParentsIncomplete(incomplete, boundary, visited);
   });
   boundariesToRestart.clear();
   deletions.forEach((deletionsOfFiber, fiber) => {
@@ -609,11 +632,12 @@ export function discardPausedRenders(root: FiberRoot): void {
 // Called when a paused render continues with other lanes. What it finished is the
 // same with those, unless a node has an update that's only in one of them.
 function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
+  const change = ++lastChange;
   const nodes = [root.current];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
     if (includesSomeLane(node.lanes, lanes)) {
-      markChanged(root, node);
+      markChanged(root, node, change);
     }
     if (includesSomeLane(node.childLanes, lanes)) {
       let child = node.child;
@@ -640,6 +664,7 @@ export function startRender(
   entangledLanes: Lanes,
 ): PausedRender | null {
   currentRenderId = ++lastRenderId;
+  changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;
   hasViewTransitions =
     enableViewTransition &&
@@ -648,6 +673,8 @@ export function startRender(
     hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
 
   currentRoot = root;
+  uncommittedRenderIdBefore = lastUncommittedRenderId;
+  lastUncommittedRenderId = currentRenderId;
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);
   forgetAttempt();
 
@@ -696,6 +723,7 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
     if (attempt !== null && !attempt.mustStartOver) {
       keepBehindFallbacks(attempt, isCurrentRenderDeferred);
     }
+    lastUncommittedRenderId = uncommittedRenderIdBefore;
     currentRoot = null;
     forgetAttempt();
   }
@@ -742,15 +770,16 @@ function markOutdatedReadsInTree(
   changedContexts: Set<ReactContext<any>>,
   includeShared: boolean,
 ): void {
+  const change = ++lastChange;
   const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
     if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
-      markChanged(root, node);
+      markChanged(root, node, change);
     }
     forEachDirectUpdate(node, (fiber, nextProps, work) => {
       if (work !== null && readsChangedContext(work, changedContexts)) {
-        markChanged(root, fiber);
+        markChanged(root, fiber, change);
       }
     });
     if (includeShared) {
@@ -877,18 +906,14 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   if (child.ref !== nextRef) {
     return false;
   }
-  const prevProps: any = child.memoizedProps;
-  if (prevProps === nextProps) {
-    return true;
-  }
-  if (child.tag === SimpleMemoComponent) {
-    return shallowEqual(prevProps, nextProps);
-  }
-  if (child.tag === MemoComponent) {
-    const compare = child.type.compare;
-    return (compare !== null ? compare : shallowEqual)(prevProps, nextProps);
-  }
-  return false;
+  const finishedProps: any = child.memoizedProps;
+  return (
+    finishedProps === nextProps ||
+    // A memo component's own comparison may ignore a prop that has changed since, and it
+    // only knows about props that are on the page.
+    ((child.tag === SimpleMemoComponent || child.tag === MemoComponent) &&
+      shallowEqual(finishedProps, nextProps))
+  );
 }
 
 export function isPausedRenderId(id: number): boolean {
@@ -901,10 +926,6 @@ export function isPausedRenderId(id: number): boolean {
     }
   }
   return false;
-}
-
-export function isKeptFiber(workInProgress: Fiber): boolean {
-  return keptFibers.size !== 0 && keptFibers.has(workInProgress);
 }
 
 export function hasChildToReuse(current: Fiber): boolean {
@@ -1089,6 +1110,8 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
   const {incomplete, notStarted} = current;
   const mounts: Map<string | number, Fiber> = new Map();
   const nodes: Array<Fiber> = [];
+  // Up to the boundary.
+  const visited: Set<Fiber | null> = new Set([kept.firstChild.return]);
   let child: Fiber | null = kept.firstChild;
   while (child !== null) {
     if (!kept.notStarted.has(child)) {
@@ -1129,7 +1152,7 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       usesLegacyContext(node)
     ) {
       notStarted.add(node);
-      markParentsIncomplete(incomplete, node, kept.firstChild.return);
+      markParentsIncomplete(incomplete, node, visited);
     }
     let next = node.child;
     while (next !== null) {
@@ -1375,7 +1398,7 @@ export function continueWithRows(suspenseList: Fiber): void {
 }
 
 // Boundaries inside of other ones don't depend on the list.
-function markBoundariesToHide(fiber: Fiber): void {
+function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
   if (fiber.tag === SuspenseComponent || fiber.tag === SuspenseListComponent) {
     const current = fiber.alternate;
     if (fiber.tag === SuspenseComponent) {
@@ -1387,12 +1410,12 @@ function markBoundariesToHide(fiber: Fiber): void {
     }
     const {incomplete, notStarted} = getAttempt();
     notStarted.add(fiber);
-    markParentsIncomplete(incomplete, fiber);
+    markParentsIncomplete(incomplete, fiber, visited);
     return;
   }
   let child = fiber.child;
   while (child !== null && child.renderId === fiber.renderId) {
-    markBoundariesToHide(child);
+    markBoundariesToHide(child, visited);
     child = child.sibling;
   }
 }
@@ -1446,7 +1469,7 @@ export function getResumedWorkStatus(
     hasSuspenseListContext(suspenseStackCursor.current, ForceSuspenseFallback)
   ) {
     // Another row suspends, so this one can't show anything that's new.
-    markBoundariesToHide(workInProgress);
+    markBoundariesToHide(workInProgress, new Set());
   }
   const isIncomplete = incomplete.delete(workInProgress);
   const isNotStarted = notStarted.delete(workInProgress);
@@ -1496,6 +1519,11 @@ export function getResumedWorkStatus(
     // The lanes that this marked in the current tree may be gone.
     (DidPropagateContext | Incomplete | ShouldCapture)
   );
+  // It may have completed before. What its children did then doesn't count if they begin
+  // again, only what's in the list. The rest is found out when it completes.
+  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
+    ? StaticMask | Snapshot
+    : NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

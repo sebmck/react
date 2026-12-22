@@ -253,4 +253,103 @@ describe('isomorphic act()', () => {
     });
     expect(root).toMatchRenderedOutput('Async');
   });
+
+  // Regression tests for https://github.com/react/react/issues/38031
+  describe('if the callback throws', () => {
+    let root;
+    let setCount;
+    beforeEach(async () => {
+      function Counter() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return count;
+      }
+      root = ReactNoop.createRoot();
+      if (__DEV__) {
+        await act(() => root.render(<Counter />));
+      }
+    });
+
+    async function expectToReject(callback) {
+      let error = null;
+      try {
+        await act(callback);
+      } catch (x) {
+        error = x;
+      }
+      expect(error).toEqual(new Error('Oops'));
+    }
+
+    async function updateOutsideOfAct(count) {
+      global.IS_REACT_ACT_ENVIRONMENT = false;
+      ReactNoop.unstable_runWithPriority(DiscreteEventPriority, () => {
+        setCount(count);
+      });
+      await waitForMicrotasks();
+      expect(root).toMatchRenderedOutput(String(count));
+      global.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+
+    // @gate __DEV__
+    it('renders later updates outside of act (sync callback)', async () => {
+      expect(() =>
+        act(() => {
+          throw new Error('Oops');
+        }),
+      ).toThrow('Oops');
+      await updateOutsideOfAct(1);
+    });
+
+    // @gate __DEV__
+    it('renders later updates outside of act (async callback)', async () => {
+      await expectToReject(async () => {
+        throw new Error('Oops');
+      });
+      await updateOutsideOfAct(1);
+    });
+
+    // @gate __DEV__
+    it('renders later updates outside of act (nested)', async () => {
+      await expectToReject(async () => {
+        await act(async () => {
+          throw new Error('Oops');
+        });
+      });
+      await updateOutsideOfAct(1);
+    });
+
+    // @gate __DEV__
+    it('flushes updates from before the error', async () => {
+      expect(() =>
+        act(() => {
+          setCount(1);
+          throw new Error('Oops');
+        }),
+      ).toThrow('Oops');
+      expect(root).toMatchRenderedOutput('1');
+      await updateOutsideOfAct(2);
+
+      await expectToReject(async () => {
+        setCount(3);
+        throw new Error('Oops');
+      });
+      expect(root).toMatchRenderedOutput('3');
+      await updateOutsideOfAct(4);
+      await act(() => setCount(5));
+      expect(root).toMatchRenderedOutput('5');
+    });
+
+    // @gate __DEV__
+    it('finishes something that suspended before the error', async () => {
+      const data = Promise.resolve('Data');
+      function App() {
+        return use(data);
+      }
+      await expectToReject(async () => {
+        startTransition(() => root.render(<App />));
+        throw new Error('Oops');
+      });
+      expect(root).toMatchRenderedOutput('Data');
+    });
+  });
 });

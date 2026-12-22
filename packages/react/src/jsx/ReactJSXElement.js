@@ -118,23 +118,43 @@ function hasValidKey(config) {
   return config.key !== undefined;
 }
 
+// Elements with the same name share the getter. If each had its own, every props object
+// would have its own shape too, and reading any of its props would be slow.
+const keyWarningGettersByName = __DEV__ ? new Map() : null;
+// The name of anything that isn't a function or a string is its type.
+const keyWarningGettersByType = __DEV__ ? new WeakMap() : null;
+
+function getKeyWarningGetter(displayName) {
+  if (__DEV__) {
+    const getters =
+      typeof displayName === 'object' && displayName !== null
+        ? keyWarningGettersByType
+        : keyWarningGettersByName;
+    let warnAboutAccessingKey = getters.get(displayName);
+    if (warnAboutAccessingKey === undefined) {
+      warnAboutAccessingKey = function () {
+        if (!specialPropKeyWarningShown) {
+          specialPropKeyWarningShown = true;
+          console.error(
+            '%s: `key` is not a prop. Trying to access it will result ' +
+              'in `undefined` being returned. If you need to access the same ' +
+              'value within the child component, you should pass it as a different ' +
+              'prop. (https://react.dev/link/special-props)',
+            displayName,
+          );
+        }
+      };
+      warnAboutAccessingKey.isReactWarning = true;
+      getters.set(displayName, warnAboutAccessingKey);
+    }
+    return warnAboutAccessingKey;
+  }
+}
+
 function defineKeyPropWarningGetter(props, displayName) {
   if (__DEV__) {
-    const warnAboutAccessingKey = function () {
-      if (!specialPropKeyWarningShown) {
-        specialPropKeyWarningShown = true;
-        console.error(
-          '%s: `key` is not a prop. Trying to access it will result ' +
-            'in `undefined` being returned. If you need to access the same ' +
-            'value within the child component, you should pass it as a different ' +
-            'prop. (https://react.dev/link/special-props)',
-          displayName,
-        );
-      }
-    };
-    warnAboutAccessingKey.isReactWarning = true;
     Object.defineProperty(props, 'key', {
-      get: warnAboutAccessingKey,
+      get: getKeyWarningGetter(displayName),
       configurable: true,
     });
   }

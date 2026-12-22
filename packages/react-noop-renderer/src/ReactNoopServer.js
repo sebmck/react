@@ -164,6 +164,18 @@ const ReactNoopServer = ReactFizzServer({
     textEmbedded: boolean,
   ): void {},
 
+  // Each chunk is one instance here, so they have to stay separate.
+  pushEncodedChunks(
+    target: Array<Uint8Array>,
+    pushed: Array<Uint8Array>,
+    start: number,
+    end: number,
+  ): void {
+    for (let i = start; i < end; i++) {
+      target.push(pushed[i]);
+    }
+  },
+
   writeCompletedRoot(
     destination: Destination,
     resumableState: ResumableState,

@@ -1,0 +1,31 @@
+packages:
+  - packages/*
+
+# React's packages use each other from this repository, not from npm.
+linkWorkspacePackages: deep
+preferWorkspacePackages: true
+# yarn puts all packages in one folder, and a few files rely on that.
+shamefullyHoist: true
+# The same as "resolutions" in package.json, which pnpm doesn't read.
+overrides:
+  isomorphic-fetch>node-fetch: ^2.6.7
+  react-is: npm:react-is
+  sockjs>uuid: ^11.1.1
+# yarn only warns about these.
+autoInstallPeers: false
+strictPeerDependencies: false
+# package.json names yarn, but any other package manager works too.
+packageManagerStrict: false
+# The same for pnpm 11 and later.
+pmOnFail: ignore
+# aube shares installed packages between checkouts. It doesn't if there's a package
+# like react-native, but nothing here uses its bundler.
+disableGlobalVirtualStoreForPackages: []
+# Only these need their install scripts. The other ones print an ad, or build
+# something that's already there.
+allowBuilds:
+  core-js: false
+  electron: true
+  esbuild: true
+  fsevents: false
+  unrs-resolver: false

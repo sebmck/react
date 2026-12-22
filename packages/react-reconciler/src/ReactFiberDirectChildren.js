@@ -8,8 +8,7 @@
  */
 
 import type {Fiber} from './ReactInternalTypes';
-import type {Container, HostContext, Instance} from './ReactFiberConfig';
-import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
+import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
 import type {Flags} from './ReactFiberFlags';
 
@@ -25,6 +24,7 @@ import {
   Added,
   MAX_COMPARED_DEPTH,
   canAddElement,
+  needsFiberToAdd,
   forEachDirectUpdate,
   getComparedDepth,
   isText,
@@ -32,16 +32,11 @@ import {
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
-  commitMutationEffectsOfMount,
-  commitHostRemoveChild,
-  insertDirectly,
-} from './ReactFiberCommitHostEffects';
-import {
   commitDirectDeletion,
+  commitDirectPlacement,
   detachFiberAfterEffects,
 } from './ReactFiberCommitWork';
 import {
-  appendInitialChild,
   createInstance,
   createTextInstance,
   finalizeInitialChildren,
@@ -54,11 +49,13 @@ import {
 import {
   Callback,
   NoFlags,
+  Passive,
   Ref,
   RefStatic,
   StaticMask,
   Update,
 } from './ReactFiberFlags';
+import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
@@ -69,9 +66,15 @@ import {
   takeMount,
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
+import {
+  NoPlainNodes,
+  hasPlainChildren,
+  mountPlainChildren,
+  plainNodeCount,
+} from './ReactFiberPlainElements';
+import {getProfilerTime} from './ReactProfilerTimer';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
-  ActivityComponent,
   ClassComponent,
   ContextConsumer,
   ContextProvider,
@@ -82,9 +85,7 @@ import {
   HostText,
   MemoComponent,
   Mode,
-  OffscreenComponent,
   SimpleMemoComponent,
-  SuspenseComponent,
 } from './ReactWorkTags';
 
 // Things like `{isOpen ? <b>open</b> : null}` add or remove an element in an update.
@@ -93,103 +94,44 @@ import {
 // need fibers for the elements around it. The new ones are created while comparing,
 // and added to the permanent tree and the page when that commits.
 
-// The element that has the DOM nodes of these children. It has to be inside of the one
-// with the list. Everything in there is in the permanent tree, so that's where to find
-// what comes after them. Further up, this commit may have changed it.
-export function getHostParentInList(
-  parent: Fiber,
-  parentWithFiber: Fiber | null,
-): Fiber | null {
-  let node: Fiber | null = parent;
-  while (node !== null && node !== parentWithFiber) {
-    switch (node.tag) {
-      case HostComponent:
-        return node;
-      case FunctionComponent:
-      case SimpleMemoComponent:
-      case MemoComponent:
-      case ForwardRef:
-      case ClassComponent:
-      case Fragment:
-      case ContextProvider:
-      case ContextConsumer:
-      case Mode:
-      case SuspenseComponent:
-      case ActivityComponent:
-      case OffscreenComponent:
-        node = node.return;
-        break;
-      default:
-        return null;
-    }
-  }
-  return null;
-}
-
-function hasEffects(fiber: Fiber): boolean {
-  const updateQueue: FunctionComponentUpdateQueue | null =
-    fiber.updateQueue as any;
-  return updateQueue !== null && updateQueue.lastEffect !== null;
-}
-
-export type RemovalKind = 0 | 1 | 2;
-export const CannotRemove = 0;
-export const CanRemove = 1;
-export const CanRemoveWithEffects = 2;
-
-// Whether something can be removed without a fiber around it, and whether something has
-// to be told about it.
-export function getRemovalKind(fiber: Fiber): RemovalKind {
+// Whether something can be removed without a fiber around it.
+export function canRemoveTree(fiber: Fiber): boolean {
   if ((fiber.lanes | fiber.childLanes) !== NoLanes) {
     // Its parents have to forget these updates.
-    return CannotRemove;
+    return false;
   }
-  let kind: RemovalKind =
-    fiber.ref !== null || (fiber.flags & StaticMask) !== NoFlags
-      ? CanRemoveWithEffects
-      : CanRemove;
   switch (fiber.tag) {
     case HostText:
     case MemoComponent:
     case ContextProvider:
     case ContextConsumer:
     case Mode:
+    case FunctionComponent:
+    case SimpleMemoComponent:
+    case ForwardRef:
+    case ClassComponent:
       break;
     case Fragment:
       if (fiber.ref !== null) {
-        return CannotRemove;
+        return false;
       }
       break;
     case HostComponent:
       if (fiber.memoizedState !== null) {
-        return CannotRemove;
+        return false;
       }
-      break;
-    case FunctionComponent:
-    case SimpleMemoComponent:
-    case ForwardRef:
-      if (hasEffects(fiber)) {
-        kind = CanRemoveWithEffects;
-      }
-      break;
-    case ClassComponent:
-      kind = CanRemoveWithEffects;
       break;
     default:
-      return CannotRemove;
+      return false;
   }
   let child = fiber.child;
   while (child !== null) {
-    const childKind = getRemovalKind(child);
-    if (childKind === CannotRemove) {
-      return CannotRemove;
-    }
-    if (childKind === CanRemoveWithEffects) {
-      kind = CanRemoveWithEffects;
+    if (!canRemoveTree(child)) {
+      return false;
     }
     child = child.sibling;
   }
-  return kind;
+  return true;
 }
 
 export function getFlagsOfTree(fiber: Fiber): Flags {
@@ -217,18 +159,6 @@ function getHostContextInside(
   return context;
 }
 
-function appendToInstance(instance: Instance, node: Fiber | null): void {
-  let child = node;
-  while (child !== null) {
-    if (child.tag === Fragment || isEarlyRenderedType(child)) {
-      appendToInstance(instance, child.child);
-    } else {
-      appendInitialChild(instance, child.stateNode);
-    }
-    child = child.sibling;
-  }
-}
-
 // Creates the children of a new fiber. Returns false if it's made of anything else than
 // elements, text and components. Its instances are created later, once it's sure that
 // nothing next to it needs a fiber, or they would all be created again.
@@ -243,17 +173,14 @@ function mount(
     return false;
   }
   setComparedDepth(depth + 1);
+  if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
+    // If it's a component, it sets this again when it renders.
+    fiber.actualStartTime = getProfilerTime();
+  }
   if (!mountNode(fiber, hostContext, container, renderLanes)) {
     return false;
   }
   setComparedDepth(depth);
-  let node = fiber.child;
-  let subtreeFlags: Flags = NoFlags;
-  while (node !== null) {
-    subtreeFlags |= getFlagsOfTree(node);
-    node = node.sibling;
-  }
-  fiber.subtreeFlags = subtreeFlags;
   if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
     const ownDuration = isEarlyRenderedType(fiber)
       ? (fiber.selfBaseDuration as any)
@@ -326,6 +253,7 @@ function mountNode(
         (supportsResources && isHostHoistableType(type, props, hostContext)) ||
         maySuspendCommit(type, props) ||
         (!shouldSetTextContent(type, props) &&
+          !mountPlain(fiber) &&
           !mountChildren(
             fiber,
             props.children,
@@ -341,6 +269,18 @@ function mountNode(
     default:
       return false;
   }
+}
+
+// Everything in it is created at once, so that has to fit in what this render can add.
+function mountPlain(fiber: Fiber): boolean {
+  if (
+    hasPlainChildren(fiber.type, fiber.pendingProps) &&
+    canAddElement(plainNodeCount)
+  ) {
+    fiber.updateQueue = NoPlainNodes;
+    return true;
+  }
+  return false;
 }
 
 function createInstances(
@@ -359,11 +299,11 @@ function createInstances(
   }
   const isElement = fiber.tag === HostComponent;
   let child = fiber.child;
+  let subtreeFlags: Flags = NoFlags;
   if (child !== null) {
     const childContext = isElement
       ? getChildHostContext(hostContext, fiber.type)
       : hostContext;
-    let subtreeFlags: Flags = NoFlags;
     while (child !== null) {
       if (__DEV__) {
         runWithFiberInDEV(
@@ -379,12 +319,20 @@ function createInstances(
       subtreeFlags |= getFlagsOfTree(child);
       child = child.sibling;
     }
-    fiber.subtreeFlags = subtreeFlags;
   }
+  fiber.subtreeFlags = subtreeFlags;
   if (isElement) {
     const {type, pendingProps: props} = fiber;
     const instance = createInstance(type, props, container, hostContext, fiber);
-    appendToInstance(instance, fiber.child);
+    appendAllChildren(instance, fiber, false, false);
+    if (fiber.updateQueue !== null) {
+      fiber.updateQueue = mountPlainChildren(
+        fiber,
+        instance,
+        getChildHostContext(hostContext, type),
+        null,
+      );
+    }
     fiber.stateNode = instance;
     if (finalizeInitialChildren(instance, type, props, hostContext)) {
       // There's more to do once it's on the page, like to focus it.
@@ -393,16 +341,16 @@ function createInstances(
   }
 }
 
-// Called when everything in a list is known. Returns the parent of what couldn't be
-// created, or null.
-export function createAddedInstances(workInProgress: Fiber): Fiber | null {
+// Called when everything in a list is known. Returns false if some of it couldn't be
+// created. The parents of that need a fiber then, see needsFiberToAdd.
+export function createAddedInstances(workInProgress: Fiber): boolean {
   const parentWithFiber: Fiber = workInProgress.alternate as any;
   const container = getRootHostContainer();
   let previousParent: Fiber | null = null;
   let hostContext: HostContext = null as any;
-  let failedParent: Fiber | null = null;
+  let didCreateAll = true;
   forEachDirectUpdate(workInProgress, (added, parent, work, change) => {
-    if (change !== Added || failedParent !== null) {
+    if (change !== Added) {
       return;
     }
     if (parent !== previousParent) {
@@ -423,13 +371,18 @@ export function createAddedInstances(workInProgress: Fiber): Fiber | null {
       }
     } catch {
       // It throws again when it renders with a fiber.
-      failedParent = parent;
+      needsFiberToAdd.add(parent);
+      didCreateAll = false;
     }
-    if ((getFlagsOfTree(added) & Update) !== NoFlags) {
+    // It runs its effects between those of its siblings.
+    const flags = getFlagsOfTree(added);
+    if ((flags & (Update | Ref)) !== NoFlags) {
       workInProgress.flags |= Callback;
     }
+    workInProgress.flags |= flags & Passive;
+    workInProgress.subtreeFlags |= flags & StaticMask;
   });
-  return failedParent;
+  return didCreateAll;
 }
 
 function mountChildren(
@@ -528,18 +481,6 @@ function finishMount(fiber: Fiber): void {
   }
 }
 
-function removeHostNodes(parent: Fiber, fiber: Fiber, hostParent: Fiber): void {
-  if (fiber.tag === HostComponent || fiber.tag === HostText) {
-    commitHostRemoveChild(fiber, parent, hostParent.stateNode, fiber.stateNode);
-    return;
-  }
-  let child = fiber.child;
-  while (child !== null) {
-    removeHostNodes(parent, child, hostParent);
-    child = child.sibling;
-  }
-}
-
 function detachTree(fiber: Fiber): void {
   let child = fiber.child;
   while (child !== null) {
@@ -555,7 +496,7 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  previousSibling = null;
+  previousSiblings.clear();
   forgetMounts();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
@@ -574,17 +515,14 @@ function addToTreeDuration(
   }
 }
 
-// A child that's before the last one that was added or removed. They're in order, so a
-// long list isn't searched from the start each time.
-let previousSibling: Fiber | null = null;
+// By parent, the child that's before the last one that was added or removed. They're in
+// order, so a long list isn't searched from the start each time. What's inside of its
+// children is added and removed in between.
+const previousSiblings: Map<Fiber, Fiber | null> = new Map();
 
 function getChildBefore(parent: Fiber, index: number): Fiber | null {
-  let before =
-    previousSibling !== null &&
-    previousSibling.return === parent &&
-    previousSibling.index < index
-      ? previousSibling
-      : null;
+  const previous = previousSiblings.get(parent);
+  let before = previous != null && previous.index < index ? previous : null;
   let child = before !== null ? before.sibling : parent.child;
   while (child !== null && child.index < index) {
     before = child;
@@ -604,7 +542,7 @@ export function commitRemoved(
   } else {
     before.sibling = removed.sibling;
   }
-  previousSibling = before;
+  previousSiblings.set(parent, before);
   if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
     addToTreeDuration(
       parent,
@@ -612,16 +550,7 @@ export function commitRemoved(
       -(removed.treeBaseDuration as any),
     );
   }
-  if (getRemovalKind(removed) === CanRemove) {
-    const hostParent: Fiber = getHostParentInList(
-      parent,
-      parentWithFiber,
-    ) as any;
-    removeHostNodes(parent, removed, hostParent);
-  } else {
-    // It has effects, or got an update since it rendered.
-    commitDirectDeletion(removed, parent);
-  }
+  commitDirectDeletion(removed, parent);
   removedTrees.push(removed);
 }
 
@@ -631,11 +560,7 @@ export function commitAdded(
   parentWithFiber: Fiber | null,
 ): void {
   finishMount(added);
-  const flags = getFlagsOfTree(added);
-  if ((flags & Update) !== NoFlags) {
-    commitMutationEffectsOfMount(added);
-  }
-  const staticFlags = flags & StaticMask;
+  const staticFlags = getFlagsOfTree(added) & StaticMask;
   if (staticFlags !== NoFlags) {
     let node: Fiber | null = parent;
     while (node !== null && node !== parentWithFiber) {
@@ -654,7 +579,6 @@ export function commitAdded(
     added.sibling = before.sibling;
     before.sibling = added;
   }
-  previousSibling = added;
-  const hostParent: Fiber = getHostParentInList(parent, parentWithFiber) as any;
-  insertDirectly(added, parent, hostParent);
+  previousSiblings.set(parent, added);
+  commitDirectPlacement(added);
 }

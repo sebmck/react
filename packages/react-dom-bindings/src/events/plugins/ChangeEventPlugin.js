@@ -11,7 +11,6 @@ import type {DOMEventName} from '../DOMEventNames';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactSyntheticEvent} from '../ReactSyntheticEventType';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
 import {SyntheticEvent} from '../SyntheticEvent';
@@ -23,7 +22,7 @@ import {
 } from '../../client/inputValueTracking';
 import {enqueueStateRestore} from '../ReactDOMControlledComponent';
 
-import {accumulateTwoPhaseListeners} from '../DOMPluginEventSystem';
+import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
 function registerEvents() {
@@ -129,17 +128,15 @@ function extractEvents(
   (nativeEvent as any)._reactHandled = true;
   // Flag this event loop as needing state restore.
   enqueueStateRestore(nativeEventTarget as any as Node);
-  const listeners = accumulateTwoPhaseListeners(targetInst, 'onChange');
-  if (listeners.length > 0) {
-    const event: ReactSyntheticEvent = new SyntheticEvent(
-      'onChange',
-      'change',
-      null,
-      nativeEvent,
-      nativeEventTarget,
-    );
-    dispatchQueue.push({event, listeners});
-  }
+  queueTwoPhaseEvent(
+    dispatchQueue,
+    targetInst,
+    SyntheticEvent,
+    'onChange',
+    'change',
+    nativeEvent,
+    nativeEventTarget,
+  );
 }
 
 export {registerEvents, extractEvents};

@@ -24,7 +24,7 @@ import {detachRemovedTrees} from './ReactFiberDirectChildren';
 import {currentRootRenderLanes} from './ReactFiberPausedRender';
 import {
   hasPartialChildren,
-  forgetChildWithWork,
+  forgetChildrenWithWork,
   markTreeSettled,
   unsettledRootFiber,
 } from './ReactFiberPermanentFiber';
@@ -51,7 +51,7 @@ import {
   ViewTransitionComponent,
 } from './ReactWorkTags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
-import {UnchangedMode, HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
+import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 import {
   hasContextChanged as hasLegacyContextChanged,
   isContextProvider as isLegacyContextProvider,
@@ -158,10 +158,10 @@ function moveContent(work: Fiber, permanent: Fiber): void {
     permanent._debugInfo = work._debugInfo;
     permanent._debugOwner = work._debugOwner;
   }
-  permanent.childLanes = work.childLanes;
-  if (work.childLanes !== NoLanes) {
-    forgetChildWithWork(permanent);
+  if (permanent.childLanes !== NoLanes) {
+    forgetChildrenWithWork(permanent);
   }
+  permanent.childLanes = work.childLanes;
   permanent.subtreeFlags = work.subtreeFlags;
   permanent.ref = work.ref;
   // Elements have some if a context is their child.
@@ -230,16 +230,7 @@ function settleChildren(
     let kept: Fiber = child;
     if (childPermanent !== null) {
       kept = childPermanent;
-      if ((child.mode & UnchangedMode) !== NoMode) {
-        // Only its place in the list can be different.
-        childPermanent.index = child.index;
-        childPermanent.alternate = null;
-        if (enableOptimisticKey) {
-          childPermanent.key = child.key;
-        }
-      } else {
-        settle(child, childPermanent, depth);
-      }
+      settle(child, childPermanent, depth);
     }
     kept.return = permanent;
     if (previous === null) {

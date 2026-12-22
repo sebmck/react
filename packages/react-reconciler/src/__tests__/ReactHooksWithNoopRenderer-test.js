@@ -72,7 +72,7 @@ describe('ReactHooksWithNoopRenderer', () => {
     ContinuousEventPriority =
       require('react-reconciler/constants').ContinuousEventPriority;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
 
     const InternalTestUtils = require('internal-test-utils');
@@ -2737,6 +2737,39 @@ describe('ReactHooksWithNoopRenderer', () => {
         root3.render(null);
         await waitForThrow('is not a function');
       });
+    });
+
+    // Regression test for https://github.com/react/react/issues/34556
+    it('runs an effect if its dependencies changed in a render without a change', async () => {
+      let externalValue = 0;
+      let setSignal;
+      let setOther;
+      function App() {
+        const value = externalValue;
+        setSignal = useState(value)[1];
+        setOther = useState(0)[1];
+        const text = useMemo(() => 'Memo ' + value, [value]);
+        useEffect(() => {
+          Scheduler.log('Effect ' + value);
+          return () => Scheduler.log('Cleanup ' + value);
+        }, [value]);
+        useLayoutEffect(() => {
+          Scheduler.log('Layout ' + value);
+        }, [value]);
+        return text;
+      }
+
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      assertLog(['Layout 0', 'Effect 0']);
+
+      await act(() => {
+        externalValue = 1;
+        React.startTransition(() => setSignal(1));
+        setOther(0);
+      });
+      assertLog(['Layout 1', 'Cleanup 0', 'Effect 1']);
+      expect(root).toMatchRenderedOutput('Memo 1');
     });
   });
 

@@ -25,7 +25,6 @@ import type {
   LegacyHiddenProps,
   OffscreenProps,
 } from './ReactFiberOffscreenComponent';
-import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 
 import {
@@ -340,6 +339,24 @@ export function isFunctionClassComponent(
   return shouldConstruct(type);
 }
 
+// What a fiber starts with each time that it begins.
+function copyCurrent(workInProgress: Fiber, current: Fiber): void {
+  workInProgress.type = current.type;
+  workInProgress.stateNode = current.stateNode;
+  workInProgress.childLanes = current.childLanes;
+  workInProgress.lanes = current.lanes;
+  workInProgress.child = current.child;
+  workInProgress.memoizedProps = current.memoizedProps;
+  workInProgress.memoizedState = current.memoizedState;
+  workInProgress.updateQueue = current.updateQueue;
+  workInProgress.dependencies = cloneDependencies(current.dependencies);
+  if (enableProfilerTimer) {
+    // The actual times aren't reset. They add up over several passes.
+    workInProgress.selfBaseDuration = current.selfBaseDuration;
+    workInProgress.treeBaseDuration = current.treeBaseDuration;
+  }
+}
+
 // Creates a temporary fiber for a render to work on. Its result moves into the permanent
 // one when it commits.
 export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
@@ -350,8 +367,6 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
     current.mode,
   );
   workInProgress.elementType = current.elementType;
-  workInProgress.type = current.type;
-  workInProgress.stateNode = current.stateNode;
 
   if (__DEV__) {
     // DEV-only fields
@@ -373,25 +388,12 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
   // Reset all effects except static ones.
   // Static effects are not specific to a render.
   workInProgress.flags = current.flags & StaticMask;
-  workInProgress.childLanes = current.childLanes;
-  workInProgress.lanes = current.lanes;
-
-  workInProgress.child = current.child;
-  workInProgress.memoizedProps = current.memoizedProps;
-  workInProgress.memoizedState = current.memoizedState;
-  workInProgress.updateQueue = current.updateQueue;
-
-  workInProgress.dependencies = cloneDependencies(current.dependencies);
+  copyCurrent(workInProgress, current);
 
   // These will be overridden during the parent's reconciliation
   workInProgress.sibling = current.sibling;
   workInProgress.index = current.index;
   workInProgress.ref = current.ref;
-
-  if (enableProfilerTimer) {
-    workInProgress.selfBaseDuration = current.selfBaseDuration;
-    workInProgress.treeBaseDuration = current.treeBaseDuration;
-  }
 
   if (__DEV__) {
     workInProgress._debugInfo = current._debugInfo;
@@ -431,6 +433,8 @@ export function resetWorkInProgress(
   workInProgress.mode &= ~PartialChildrenMode;
 
   // The effects are no longer valid.
+  workInProgress.subtreeFlags = NoFlags;
+  workInProgress.deletions = null;
 
   const current = workInProgress.alternate;
   if (current === null) {
@@ -439,14 +443,22 @@ export function resetWorkInProgress(
     workInProgress.lanes = renderLanes;
 
     workInProgress.child = null;
-    workInProgress.subtreeFlags = NoFlags;
     workInProgress.memoizedProps = null;
     workInProgress.memoizedState = null;
     workInProgress.updateQueue = null;
 
     workInProgress.dependencies = null;
 
-    workInProgress.stateNode = null;
+    // These get their instance when the fiber is created. For all others, it's
+    // created while they render.
+    const {tag} = workInProgress;
+    if (
+      tag !== HostPortal &&
+      tag !== Profiler &&
+      tag !== TracingMarkerComponent
+    ) {
+      workInProgress.stateNode = null;
+    }
 
     if (enableProfilerTimer) {
       // Note: We don't reset the actualTime counts. It's useful to accumulate
@@ -456,33 +468,12 @@ export function resetWorkInProgress(
     }
   } else {
     // Reset to the cloned values that createWorkInProgress would've.
-    workInProgress.stateNode = current.stateNode;
-    workInProgress.childLanes = current.childLanes;
-    workInProgress.lanes = current.lanes;
-
-    workInProgress.child = current.child;
-    workInProgress.subtreeFlags = NoFlags;
-    workInProgress.deletions = null;
-    workInProgress.memoizedProps = current.memoizedProps;
-    workInProgress.memoizedState = current.memoizedState;
-    workInProgress.updateQueue = current.updateQueue;
-    // Needed because Blocks store data on type.
-    // TODO: Blocks don't exist anymore. Do we still need this?
-    workInProgress.type = current.type;
+    copyCurrent(workInProgress, current);
 
     if (enableOptimisticKey) {
       // For optimistic keys, the Fibers can have different keys if one is optimistic
       // and the other one is filled in.
       workInProgress.key = current.key;
-    }
-
-    workInProgress.dependencies = cloneDependencies(current.dependencies);
-
-    if (enableProfilerTimer) {
-      // Note: We don't reset the actualTime counts. It's useful to accumulate
-      // actual time across multiple render passes.
-      workInProgress.selfBaseDuration = current.selfBaseDuration;
-      workInProgress.treeBaseDuration = current.treeBaseDuration;
     }
   }
 
@@ -712,6 +703,22 @@ export function createFiberFromElement(
   return fiber;
 }
 
+// For an element that's known to be a HostComponent. Whether others are hoisted depends on
+// where they are, and this can be called from anywhere.
+export function createFiberFromPlainElement(
+  element: ReactElement,
+  mode: TypeOfMode,
+): Fiber {
+  const fiber = createFiber(HostComponent, element.props, element.key, mode);
+  fiber.elementType = fiber.type = element.type;
+  if (__DEV__) {
+    fiber._debugOwner = element._owner;
+    fiber._debugStack = element._debugStack;
+    fiber._debugTask = element._debugTask;
+  }
+  return fiber;
+}
+
 export function createFiberFromFragment(
   elements: ReactFragment,
   mode: TypeOfMode,
@@ -826,13 +833,6 @@ export function createFiberFromViewTransition(
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
   fiber.lanes = lanes;
-  const instance: ViewTransitionState = {
-    autoName: null,
-    paired: null,
-    clones: null,
-    ref: null,
-  };
-  fiber.stateNode = instance;
   return fiber;
 }
 
@@ -891,8 +891,7 @@ export function createFiberFromPortal(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const pendingProps = portal.children !== null ? portal.children : [];
-  const fiber = createFiber(HostPortal, pendingProps, portal.key, mode);
+  const fiber = createFiber(HostPortal, portal.children, portal.key, mode);
   fiber.lanes = lanes;
   fiber.stateNode = {
     containerInfo: portal.containerInfo,

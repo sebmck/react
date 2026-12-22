@@ -10,11 +10,9 @@
 import type {DOMEventName} from './DOMEventNames';
 import type {EventSystemFlags} from './EventSystemFlags';
 import type {AnyNativeEvent} from './PluginModuleType';
-import type {
-  KnownReactSyntheticEvent,
-  ReactSyntheticEvent,
-} from './ReactSyntheticEventType';
+import type {ReactSyntheticEvent} from './ReactSyntheticEventType';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {ReactScopeInstance} from 'shared/ReactTypes';
 
 import {allNativeEvents} from './EventRegistry';
 import {
@@ -36,7 +34,6 @@ import {
   HostText,
   ScopeComponent,
 } from 'react-reconciler/src/ReactWorkTags';
-import {getLowestCommonAncestor} from 'react-reconciler/src/ReactFiberTreeReflection';
 
 import getEventTarget from './getEventTarget';
 import {
@@ -57,13 +54,7 @@ import {
   enableScrollEndPolyfill,
 } from 'shared/ReactFeatureFlags';
 import {createEventListenerWrapperWithPriority} from './ReactDOMEventListener';
-import {
-  removeEventListener,
-  addEventCaptureListener,
-  addEventBubbleListener,
-  addEventBubbleListenerWithPassiveFlag,
-  addEventCaptureListenerWithPassiveFlag,
-} from './EventListener';
+import {addEventListener, removeEventListener} from './EventListener';
 import * as BeforeInputEventPlugin from './plugins/BeforeInputEventPlugin';
 import * as ChangeEventPlugin from './plugins/ChangeEventPlugin';
 import * as EnterLeaveEventPlugin from './plugins/EnterLeaveEventPlugin';
@@ -249,6 +240,38 @@ export const nonDelegatedEvents: Set<DOMEventName> = new Set([
   ...mediaEventTypes,
 ]);
 
+const nonDelegatedEventsByTag: {[tag: string]: Array<DOMEventName>} = {
+  __proto__: null as any,
+  audio: mediaEventTypes,
+  details: ['toggle'],
+  dialog: ['beforetoggle', 'toggle', 'cancel', 'close'],
+  embed: ['error', 'load'],
+  iframe: ['load'],
+  image: ['error', 'load'],
+  img: ['error', 'load'],
+  input: ['invalid'],
+  link: ['error', 'load'],
+  object: ['load'],
+  select: ['invalid'],
+  source: ['error', 'load'],
+  textarea: ['invalid'],
+  video: mediaEventTypes,
+};
+
+// Makes sure that emulated bubble listeners still fire for the events that only
+// some kinds of elements have.
+export function listenToNonDelegatedEventsOfTag(
+  tag: string,
+  targetElement: Element,
+): void {
+  const events = nonDelegatedEventsByTag[tag];
+  if (events !== undefined) {
+    for (let i = 0; i < events.length; i++) {
+      listenToNonDelegatedEvent(events[i], targetElement);
+    }
+  }
+}
+
 function executeDispatch(
   event: ReactSyntheticEvent,
   listener: Function,
@@ -266,58 +289,32 @@ function executeDispatch(
 function processDispatchQueueItemsInOrder(
   event: ReactSyntheticEvent,
   dispatchListeners: Array<DispatchListener>,
-  inCapturePhase: boolean,
 ): void {
   let previousInstance;
-  if (inCapturePhase) {
-    for (let i = dispatchListeners.length - 1; i >= 0; i--) {
-      const {instance, currentTarget, listener} = dispatchListeners[i];
-      if (instance !== previousInstance && event.isPropagationStopped()) {
-        return;
-      }
-      if (__DEV__ && instance !== null) {
-        runWithFiberInDEV(
-          instance,
-          executeDispatch,
-          event,
-          listener,
-          currentTarget,
-        );
-      } else {
-        executeDispatch(event, listener, currentTarget);
-      }
-      previousInstance = instance;
+  for (let i = 0; i < dispatchListeners.length; i++) {
+    const {instance, currentTarget, listener} = dispatchListeners[i];
+    if (instance !== previousInstance && event.isPropagationStopped()) {
+      return;
     }
-  } else {
-    for (let i = 0; i < dispatchListeners.length; i++) {
-      const {instance, currentTarget, listener} = dispatchListeners[i];
-      if (instance !== previousInstance && event.isPropagationStopped()) {
-        return;
-      }
-      if (__DEV__ && instance !== null) {
-        runWithFiberInDEV(
-          instance,
-          executeDispatch,
-          event,
-          listener,
-          currentTarget,
-        );
-      } else {
-        executeDispatch(event, listener, currentTarget);
-      }
-      previousInstance = instance;
+    if (__DEV__ && instance !== null) {
+      runWithFiberInDEV(
+        instance,
+        executeDispatch,
+        event,
+        listener,
+        currentTarget,
+      );
+    } else {
+      executeDispatch(event, listener, currentTarget);
     }
+    previousInstance = instance;
   }
 }
 
-export function processDispatchQueue(
-  dispatchQueue: DispatchQueue,
-  eventSystemFlags: EventSystemFlags,
-): void {
-  const inCapturePhase = (eventSystemFlags & IS_CAPTURE_PHASE) !== 0;
+export function processDispatchQueue(dispatchQueue: DispatchQueue): void {
   for (let i = 0; i < dispatchQueue.length; i++) {
     const {event, listeners} = dispatchQueue[i];
-    processDispatchQueueItemsInOrder(event, listeners, inCapturePhase);
+    processDispatchQueueItemsInOrder(event, listeners);
     //  event system doesn't use pooling.
   }
 }
@@ -340,8 +337,10 @@ function dispatchEventsForPlugins(
     eventSystemFlags,
     targetContainer,
   );
-  processDispatchQueue(dispatchQueue, eventSystemFlags);
+  processDispatchQueue(dispatchQueue);
 }
+
+const nonDelegatedListeners: Map<DOMEventName, Function> = new Map();
 
 export function listenToNonDelegatedEvent(
   domEventName: DOMEventName,
@@ -356,21 +355,19 @@ export function listenToNonDelegatedEvent(
       );
     }
   }
-  const isCapturePhaseListener = false;
-  const listenerSet = getEventListenerSet(targetElement);
-  const listenerSetKey = getListenerSetKey(
-    domEventName,
-    isCapturePhaseListener,
-  );
-  if (!listenerSet.has(listenerSetKey)) {
-    addTrappedEventListener(
-      targetElement,
+  // Every element has the same listener for an event, so the browser ignores it if
+  // the element has it already.
+  let listener = nonDelegatedListeners.get(domEventName);
+  if (listener === undefined) {
+    listener = createEventListenerWrapperWithPriority(
+      // Only delegated events need to know where they were caught.
+      null,
       domEventName,
       IS_NON_DELEGATED,
-      isCapturePhaseListener,
     );
-    listenerSet.add(listenerSetKey);
+    nonDelegatedListeners.set(domEventName, listener);
   }
+  addEventListener(targetElement, domEventName, listener, false);
 }
 
 export function listenToNativeEvent(
@@ -498,7 +495,6 @@ function addTrappedEventListener(
         : (targetContainer as any).ownerDocument
       : targetContainer;
 
-  let unsubscribeListener;
   // When legacyFBSupport is enabled, it's for when we
   // want to add a one time event listener to a container.
   // This should only be used with enableLegacyFBSupport
@@ -523,38 +519,13 @@ function addTrappedEventListener(
       return originalListener.apply(this, p);
     };
   }
-  // TODO: There are too many combinations here. Consolidate them.
-  if (isCapturePhaseListener) {
-    if (isPassiveListener !== undefined) {
-      unsubscribeListener = addEventCaptureListenerWithPassiveFlag(
-        targetContainer,
-        domEventName,
-        listener,
-        isPassiveListener,
-      );
-    } else {
-      unsubscribeListener = addEventCaptureListener(
-        targetContainer,
-        domEventName,
-        listener,
-      );
-    }
-  } else {
-    if (isPassiveListener !== undefined) {
-      unsubscribeListener = addEventBubbleListenerWithPassiveFlag(
-        targetContainer,
-        domEventName,
-        listener,
-        isPassiveListener,
-      );
-    } else {
-      unsubscribeListener = addEventBubbleListener(
-        targetContainer,
-        domEventName,
-        listener,
-      );
-    }
-  }
+  const unsubscribeListener = addEventListener(
+    targetContainer,
+    domEventName,
+    listener,
+    isCapturePhaseListener,
+    isPassiveListener,
+  );
 }
 
 function deferClickToDocumentForLegacyFBSupport(
@@ -702,109 +673,137 @@ export function dispatchEventForPluginEventSystem(
   );
 }
 
-function createDispatchListener(
+// Creates the event only if something listens to it.
+export function queueEvent(
+  dispatchQueue: DispatchQueue,
+  listeners: Array<DispatchListener>,
+  EventCtor: $FlowFixMe,
+  reactName: string | null,
+  reactEventType: string,
+  nativeEvent: AnyNativeEvent,
+  nativeEventTarget: null | EventTarget,
+  targetInst?: null | Fiber,
+): null | $FlowFixMe {
+  if (listeners.length === 0) {
+    return null;
+  }
+  const event: ReactSyntheticEvent = new EventCtor(
+    reactName,
+    reactEventType,
+    targetInst || null,
+    nativeEvent,
+    nativeEventTarget,
+  );
+  dispatchQueue.push({event, listeners});
+  return event;
+}
+
+function addDispatchListener(
+  listeners: Array<DispatchListener>,
   instance: null | Fiber,
   listener: Function,
   currentTarget: EventTarget,
-): DispatchListener {
-  return {
-    instance,
-    listener,
-    currentTarget,
-  };
+  inCapturePhase: boolean,
+): void {
+  const dispatchListener = {instance, listener, currentTarget};
+  if (inCapturePhase) {
+    listeners.unshift(dispatchListener);
+  } else {
+    listeners.push(dispatchListener);
+  }
 }
 
-export function accumulateSinglePhaseListeners(
-  targetFiber: Fiber | null,
-  reactName: string | null,
-  nativeEventType: string,
+function addEventHandleListeners(
+  listeners: Array<DispatchListener>,
+  instance: null | Fiber,
+  target: EventTarget | ReactScopeInstance,
+  currentTarget: EventTarget,
+  eventType: string,
   inCapturePhase: boolean,
-  accumulateTargetOnly: boolean,
-  nativeEvent: AnyNativeEvent,
-): Array<DispatchListener> {
-  const captureName = reactName !== null ? reactName + 'Capture' : null;
-  const reactEventName = inCapturePhase ? captureName : reactName;
-  let listeners: Array<DispatchListener> = [];
+): void {
+  const eventHandlerListeners = getEventHandlerListeners(target);
+  if (eventHandlerListeners !== null) {
+    eventHandlerListeners.forEach(entry => {
+      if (entry.type === eventType && entry.capture === inCapturePhase) {
+        addDispatchListener(
+          listeners,
+          instance,
+          entry.callback,
+          currentTarget,
+          inCapturePhase,
+        );
+      }
+    });
+  }
+}
 
+// Finds the listeners between a target and its root, or the common ancestor of
+// two targets, in the order in which they're called. A plugin that emulates both
+// phases passes the names for both.
+export function accumulateListeners(
+  targetFiber: Fiber | null,
+  captureName: string | null,
+  bubbleName: string | null,
+  common: Fiber | null,
+  accumulateTargetOnly: boolean,
+  nativeEvent: AnyNativeEvent | null,
+): Array<DispatchListener> {
+  let listeners: Array<DispatchListener> = [];
   let instance = targetFiber;
   let lastHostComponent = null;
 
-  // Accumulate all instances and listeners via the target -> root path.
   while (instance !== null) {
-    const {stateNode, tag} = instance;
-    // Handle listeners that are on HostComponents (i.e. <div>)
+    const {alternate, stateNode, tag} = instance;
     if (
-      (tag === HostComponent ||
-        tag === HostHoistable ||
-        tag === HostSingleton) &&
-      stateNode !== null
+      common !== null &&
+      (instance === common || (alternate !== null && alternate === common))
     ) {
+      return listeners;
+    }
+    // Handle listeners that are on HostComponents (i.e. <div>)
+    const isHost =
+      tag === HostComponent || tag === HostHoistable || tag === HostSingleton;
+    if (isHost && stateNode !== null) {
       lastHostComponent = stateNode;
-
-      // createEventHandle listeners
-      if (enableCreateEventHandleAPI) {
-        const eventHandlerListeners =
-          getEventHandlerListeners(lastHostComponent);
-        if (eventHandlerListeners !== null) {
-          eventHandlerListeners.forEach(entry => {
-            if (
-              entry.type === nativeEventType &&
-              entry.capture === inCapturePhase
-            ) {
-              listeners.push(
-                createDispatchListener(
-                  instance,
-                  entry.callback,
-                  lastHostComponent as any,
-                ),
-              );
-            }
-          });
-        }
-      }
-
-      // Standard React on* listeners, i.e. onClick or onClickCapture
-      if (reactEventName !== null) {
-        const listener = getListener(instance, reactEventName);
-        if (listener != null) {
-          listeners.push(
-            createDispatchListener(instance, listener, lastHostComponent),
-          );
-        }
-      }
-    } else if (
+    }
+    if (
       enableCreateEventHandleAPI &&
-      enableScopeAPI &&
-      tag === ScopeComponent &&
+      nativeEvent !== null &&
+      stateNode !== null &&
       lastHostComponent !== null &&
-      stateNode !== null
+      (isHost || (enableScopeAPI && tag === ScopeComponent))
     ) {
-      // Scopes
-      const reactScopeInstance = stateNode;
-      const eventHandlerListeners =
-        getEventHandlerListeners(reactScopeInstance);
-      if (eventHandlerListeners !== null) {
-        eventHandlerListeners.forEach(entry => {
-          if (
-            entry.type === nativeEventType &&
-            entry.capture === inCapturePhase
-          ) {
-            listeners.push(
-              createDispatchListener(
-                instance,
-                entry.callback,
-                lastHostComponent as any,
-              ),
-            );
-          }
-        });
+      // createEventHandle listeners, also those of scopes
+      addEventHandleListeners(
+        listeners,
+        instance,
+        stateNode,
+        lastHostComponent as any,
+        nativeEvent.type,
+        bubbleName === null && captureName !== null,
+      );
+    }
+
+    // Standard React on* listeners, i.e. onClick or onClickCapture
+    if (isHost && stateNode !== null) {
+      if (captureName !== null) {
+        const listener = getListener(instance, captureName);
+        if (listener != null) {
+          addDispatchListener(listeners, instance, listener, stateNode, true);
+        }
+      }
+      if (bubbleName !== null) {
+        const listener = getListener(instance, bubbleName);
+        if (listener != null) {
+          addDispatchListener(listeners, instance, listener, stateNode, false);
+        }
       }
     }
     // If we are only accumulating events for the target, then we don't
     // continue to propagate through the React fiber tree to find other
     // listeners.
-    if (accumulateTargetOnly) {
-      break;
+    if (accumulateTargetOnly || tag === HostRoot) {
+      return listeners;
     }
     // If we are processing the onBeforeBlur event, then we need to take
     // into consideration that part of the React tree might have been hidden
@@ -812,7 +811,11 @@ export function accumulateSinglePhaseListeners(
     // this out by checking if intercept fiber set on the event matches the
     // current instance fiber. In which case, we should clear all existing
     // listeners.
-    if (enableCreateEventHandleAPI && nativeEvent.type === 'beforeblur') {
+    if (
+      enableCreateEventHandleAPI &&
+      nativeEvent !== null &&
+      nativeEvent.type === 'beforeblur'
+    ) {
       // $FlowFixMe[prop-missing] internal field
       const detachedInterceptFiber = nativeEvent._detachedInterceptFiber;
       if (
@@ -825,7 +828,9 @@ export function accumulateSinglePhaseListeners(
     }
     instance = instance.return;
   }
-  return listeners;
+  // If we didn't reach the root it means we're unmounted and shouldn't
+  // dispatch any events on the target.
+  return [];
 }
 
 // We should only use this function for:
@@ -836,49 +841,34 @@ export function accumulateSinglePhaseListeners(
 // This is because we only process these plugins
 // in the bubble phase, so we need to accumulate two
 // phase event listeners (via emulation).
-export function accumulateTwoPhaseListeners(
-  targetFiber: Fiber | null,
+export function queueTwoPhaseEvent(
+  dispatchQueue: DispatchQueue,
+  targetInst: Fiber | null,
+  EventCtor: $FlowFixMe,
   reactName: string,
-): Array<DispatchListener> {
-  const captureName = reactName + 'Capture';
-  const listeners: Array<DispatchListener> = [];
-  let instance = targetFiber;
-
-  // Accumulate all instances and listeners via the target -> root path.
-  while (instance !== null) {
-    const {stateNode, tag} = instance;
-    // Handle listeners that are on HostComponents (i.e. <div>)
-    if (
-      (tag === HostComponent ||
-        tag === HostHoistable ||
-        tag === HostSingleton) &&
-      stateNode !== null
-    ) {
-      const currentTarget = stateNode;
-      const captureListener = getListener(instance, captureName);
-      if (captureListener != null) {
-        listeners.unshift(
-          createDispatchListener(instance, captureListener, currentTarget),
-        );
-      }
-      const bubbleListener = getListener(instance, reactName);
-      if (bubbleListener != null) {
-        listeners.push(
-          createDispatchListener(instance, bubbleListener, currentTarget),
-        );
-      }
-    }
-    if (instance.tag === HostRoot) {
-      return listeners;
-    }
-    instance = instance.return;
-  }
-  // If we didn't reach the root it means we're unmounted and shouldn't
-  // dispatch any events on the target.
-  return [];
+  reactEventType: string,
+  nativeEvent: AnyNativeEvent,
+  nativeEventTarget: null | EventTarget,
+): null | $FlowFixMe {
+  return queueEvent(
+    dispatchQueue,
+    accumulateListeners(
+      targetInst,
+      reactName + 'Capture',
+      reactName,
+      null,
+      false,
+      null,
+    ),
+    EventCtor,
+    reactName,
+    reactEventType,
+    nativeEvent,
+    nativeEventTarget,
+  );
 }
 
-function getParent(inst: Fiber | null): Fiber | null {
+export function getParent(inst: Fiber | null): Fiber | null {
   if (inst === null) {
     return null;
   }
@@ -897,91 +887,6 @@ function getParent(inst: Fiber | null): Fiber | null {
   return null;
 }
 
-function accumulateEnterLeaveListenersForEvent(
-  dispatchQueue: DispatchQueue,
-  event: KnownReactSyntheticEvent,
-  target: Fiber,
-  common: Fiber | null,
-  inCapturePhase: boolean,
-): void {
-  const registrationName = event._reactName;
-  const listeners: Array<DispatchListener> = [];
-
-  let instance: null | Fiber = target;
-  while (instance !== null) {
-    if (instance === common) {
-      break;
-    }
-    const {alternate, stateNode, tag} = instance;
-    if (alternate !== null && alternate === common) {
-      break;
-    }
-    if (
-      (tag === HostComponent ||
-        tag === HostHoistable ||
-        tag === HostSingleton) &&
-      stateNode !== null
-    ) {
-      const currentTarget = stateNode;
-      if (inCapturePhase) {
-        const captureListener = getListener(instance, registrationName);
-        if (captureListener != null) {
-          listeners.unshift(
-            createDispatchListener(instance, captureListener, currentTarget),
-          );
-        }
-        // $FlowFixMe[constant-condition]
-      } else if (!inCapturePhase) {
-        const bubbleListener = getListener(instance, registrationName);
-        if (bubbleListener != null) {
-          listeners.push(
-            createDispatchListener(instance, bubbleListener, currentTarget),
-          );
-        }
-      }
-    }
-    instance = instance.return;
-  }
-  if (listeners.length !== 0) {
-    dispatchQueue.push({event, listeners});
-  }
-}
-
-// We should only use this function for:
-// - EnterLeaveEventPlugin
-// This is because we only process this plugin
-// in the bubble phase, so we need to accumulate two
-// phase event listeners.
-export function accumulateEnterLeaveTwoPhaseListeners(
-  dispatchQueue: DispatchQueue,
-  leaveEvent: KnownReactSyntheticEvent,
-  enterEvent: null | KnownReactSyntheticEvent,
-  from: Fiber | null,
-  to: Fiber | null,
-): void {
-  const common =
-    from && to ? getLowestCommonAncestor(from, to, getParent) : null;
-
-  if (from !== null) {
-    accumulateEnterLeaveListenersForEvent(
-      dispatchQueue,
-      leaveEvent,
-      from,
-      common,
-      false,
-    );
-  }
-  if (to !== null && enterEvent !== null) {
-    accumulateEnterLeaveListenersForEvent(
-      dispatchQueue,
-      enterEvent,
-      to,
-      common,
-      true,
-    );
-  }
-}
-
 export function accumulateEventHandleNonManagedNodeListeners(
   reactEventType: DOMEventName,
   currentTarget: EventTarget,
@@ -989,16 +894,14 @@ export function accumulateEventHandleNonManagedNodeListeners(
 ): Array<DispatchListener> {
   const listeners: Array<DispatchListener> = [];
 
-  const eventListeners = getEventHandlerListeners(currentTarget);
-  if (eventListeners !== null) {
-    eventListeners.forEach(entry => {
-      if (entry.type === reactEventType && entry.capture === inCapturePhase) {
-        listeners.push(
-          createDispatchListener(null, entry.callback, currentTarget),
-        );
-      }
-    });
-  }
+  addEventHandleListeners(
+    listeners,
+    null,
+    currentTarget,
+    currentTarget,
+    reactEventType,
+    inCapturePhase,
+  );
   return listeners;
 }
 

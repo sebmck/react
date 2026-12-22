@@ -49,7 +49,7 @@ export function beginWriting(destination: Destination) {}
 
 export function writeChunk(
   destination: Destination,
-  chunk: PrecomputedChunk | Chunk | BinaryChunk,
+  chunk: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): void {
   if (chunk.length === 0) {
     return;
@@ -61,7 +61,7 @@ export function writeChunk(
 
 export function writeChunkAndReturn(
   destination: Destination,
-  chunk: PrecomputedChunk | Chunk | BinaryChunk,
+  chunk: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): boolean {
   // $FlowFixMe[incompatible-type]: write() is compatible with both types in Bun
   return !!destination.write(chunk);

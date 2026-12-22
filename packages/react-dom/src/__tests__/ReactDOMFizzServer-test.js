@@ -99,7 +99,7 @@ describe('ReactDOMFizzServer', () => {
     Suspense = React.Suspense;
     use = React.use;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
     PropTypes = require('prop-types');
     if (__VARIANT__) {
@@ -10969,5 +10969,52 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
     );
 
     root.unmount();
+  });
+
+  it('can show the content before a part of its fallback arrives', async () => {
+    await act(() => {
+      const {pipe} = renderToPipeableStream(
+        <main>
+          <Suspense fallback="Loading">
+            <div>
+              <Suspense
+                fallback={
+                  <p>
+                    <AsyncText text="Fallback" />
+                  </p>
+                }>
+                <AsyncText text="Content" />
+              </Suspense>
+            </div>
+            <AsyncText text="Sibling" />
+          </Suspense>
+        </main>,
+      );
+      pipe(writable);
+    });
+
+    // Both finish at once. The content is written before the rest of the
+    // fallback, and the connection is slow between the two.
+    resolveText('Fallback');
+    resolveText('Content');
+    await null;
+    await new Promise(resolve => setImmediate(resolve));
+    const parts = buffer.split(/(?=<div hidden)/);
+    expect(parts.length).toBe(2);
+    const errors = [];
+    window.addEventListener('error', event => errors.push(event.message));
+    for (let i = 0; i < parts.length; i++) {
+      buffer = parts[i];
+      await act(() => {});
+    }
+    expect(errors).toEqual([]);
+
+    await act(() => resolveText('Sibling'));
+    expect(getVisibleChildren(container)).toEqual(
+      <main>
+        <div>Content</div>
+        Sibling
+      </main>,
+    );
   });
 });

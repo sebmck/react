@@ -129,7 +129,6 @@ import {
   stopViewTransition,
   addViewTransitionFinishedListener,
   createViewTransitionInstance,
-  flushHydrationEvents,
 } from './ReactFiberConfig';
 
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
@@ -137,9 +136,9 @@ import {isRootDehydrated} from './ReactFiberShellHydration';
 import {
   getIsHydrating,
   popHydrationStateOnInterruptedWork,
+  hydration,
 } from './ReactFiberHydrationContext';
 import {
-  UnchangedMode,
   NoMode,
   ProfileMode,
   StrictLegacyMode,
@@ -159,10 +158,6 @@ import {
   HostComponent,
   HostHoistable,
   HostSingleton,
-  HostPortal,
-  Profiler,
-  ViewTransitionComponent,
-  TracingMarkerComponent,
 } from './ReactWorkTags';
 import {
   NoFlags,
@@ -210,6 +205,7 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
+  getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
   addFiberToLanesMap,
@@ -426,7 +422,6 @@ import {
   scheduleGestureCommit,
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
-import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
@@ -453,7 +448,6 @@ import {
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
-  isKeptFiber,
 } from './ReactFiberPausedRender';
 import {discardDirectUpdates} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
@@ -1323,6 +1317,17 @@ export function performWorkOnRoot(
             lanesThatJustErrored,
             errorRetryLanes,
           );
+          if (
+            exitStatus === RootSuspendedWithDelay &&
+            errorRetryLanes !== lanesThatJustErrored
+          ) {
+            // Another update may have suspended, so it can't fix the error. If
+            // that's a transition, it has to wait, and not show fallbacks only
+            // because it rendered together with something urgent. So leave out
+            // everything that didn't error.
+            lanes = lanesThatJustErrored;
+            exitStatus = recoverFromConcurrentError(root, lanes, lanes);
+          }
           renderWasConcurrent = false;
           // Need to check the exit status again.
           if (exitStatus !== RootErrored) {
@@ -1633,7 +1638,9 @@ function finishConcurrentRender(
 
         if (mixed) {
           // Retry just the boundaries due in the first batch. Use the same
-          // cancellation and ping path as a throttled commit.
+          // cancellation and ping path as a throttled commit. The others have
+          // to go back to their fallback, so it can't continue this render.
+          root.finishedRender = null;
           const first = workInProgressRootFirstReveal;
           const retry = () => {
             root.timeoutHandle = noTimeout;
@@ -2126,8 +2133,9 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     workInProgressRootConcurrentErrors !== null ||
     workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
+    // Some boundaries wait for the next retry, and that has to look at all of them.
     (enableSuspenseThrottleConfig &&
-      workInProgressRootFirstReveal !== Infinity) ||
+      workInProgressRootRevealThrottleCutoff !== -1) ||
     getIsHydrating()
   ) {
     return null;
@@ -2138,6 +2146,14 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
   render.entangledLanes = entangledLanes;
   render.skippedLanes = workInProgressRootSkippedLanes;
   render.deferredLane = workInProgressDeferredLane;
+  if (enableSuspenseThrottleConfig) {
+    render.revealTimes = {
+      prewarm: workInProgressRootPrewarmTime,
+      first: workInProgressRootFirstReveal,
+      last: workInProgressRootLastReveal,
+      hasSuspenseListRetry: workInProgressRootHasSuspenseListRetry,
+    };
+  }
   return render;
 }
 
@@ -2459,10 +2475,14 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   workInProgressThrownValue = null;
   workInProgressRootDidSkipSuspendedSiblings = false;
   if (enableSuspenseThrottleConfig) {
-    workInProgressRootPrewarmTime = 0;
-    workInProgressRootHasSuspenseListRetry = false;
-    workInProgressRootFirstReveal = Infinity;
-    workInProgressRootLastReveal = -1;
+    const revealTimes = resumed !== null ? resumed.revealTimes : null;
+    workInProgressRootPrewarmTime =
+      revealTimes !== null ? revealTimes.prewarm : 0;
+    workInProgressRootHasSuspenseListRetry =
+      revealTimes !== null && revealTimes.hasSuspenseListRetry;
+    workInProgressRootFirstReveal =
+      revealTimes !== null ? revealTimes.first : Infinity;
+    workInProgressRootLastReveal = revealTimes !== null ? revealTimes.last : -1;
     workInProgressRootRevealThrottleCutoff = includesOnlyRetries(lanes)
       ? root.pendingRevealThrottleCutoff
       : -1;
@@ -3339,9 +3359,6 @@ function performUnitOfWork(unitOfWork: Fiber): void {
     }
   }
 
-  // If it was, it's visited now.
-  unitOfWork.mode &= ~UnchangedMode;
-
   // The current, flushed, state of this fiber is the alternate. Ideally
   // nothing should rely on this, but relying on it here means that we don't
   // need an additional field on the work in progress.
@@ -3391,27 +3408,8 @@ function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
     // If this doesn't spawn new work, complete the current work.
     completeUnitOfWork(unitOfWork);
   } else {
-    const first = stepOverUnchanged(next);
-    if (first !== null) {
-      workInProgress = first;
-    } else {
-      completeUnitOfWork(unitOfWork);
-    }
+    workInProgress = next;
   }
-}
-
-// Returns the first one that has to be visited. If it was kept from before a pause,
-// it may have changed since.
-function stepOverUnchanged(fiber: Fiber | null): Fiber | null {
-  let node = fiber;
-  while (
-    node !== null &&
-    (node.mode & UnchangedMode) !== NoMode &&
-    !isKeptFiber(node)
-  ) {
-    node = node.sibling;
-  }
-  return node;
 }
 
 function replaySuspendedUnitOfWork(unitOfWork: Fiber): void {
@@ -3556,6 +3554,20 @@ function throwAndUnwindWorkLoop(
     // throws an error. A weird edge case. There's a regression test for this.
     // To prevent an infinite loop, bubble the error up to the next parent.
     if (returnFiber !== null) {
+      unwindInterruptedWork(
+        unitOfWork.alternate,
+        unitOfWork,
+        workInProgressRootRenderLanes,
+      );
+      if (returnFiber.tag === HostRoot) {
+        // The root can't handle any error, so this one is fatal. That doesn't
+        // unwind the root, because usually it completed before.
+        unwindInterruptedWork(
+          returnFiber.alternate,
+          returnFiber,
+          workInProgressRootRenderLanes,
+        );
+      }
       workInProgress = returnFiber;
       throw error;
     } else {
@@ -3652,7 +3664,6 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
   // has no siblings nor a parent, we set it to null. Usually this is
   // handled by `completeUnitOfWork` or `unwindWork`, but since we're
   // intentionally not calling those, we need set it here.
-  // TODO: Consider calling `unwindWork` to pop the contexts.
   workInProgress = null;
 }
 
@@ -3668,7 +3679,7 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags, key, stateNode: instance} = unitOfWork;
+  const {flags, key} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
@@ -3676,18 +3687,6 @@ function beginAgain(unitOfWork: Fiber): void {
   unitOfWork.flags |= flags & PlacementDEV;
   if (enableOptimisticKey) {
     unitOfWork.key = key;
-  }
-  if (unitOfWork.alternate === null) {
-    switch (unitOfWork.tag) {
-      case HostPortal:
-      case Profiler:
-      case ViewTransitionComponent:
-      case TracingMarkerComponent:
-        // These are created with the fiber.
-        unitOfWork.stateNode = instance;
-        break;
-    }
-    unitOfWork.deletions = null;
   }
 }
 
@@ -3763,7 +3762,7 @@ function completeUnitOfWork(unitOfWork: Fiber): void {
       return;
     }
 
-    const siblingFiber = stepOverUnchanged(completedWork.sibling);
+    const siblingFiber = completedWork.sibling;
     if (siblingFiber !== null) {
       // If there is more work to do in this returnFiber, do that next.
       workInProgress = siblingFiber;
@@ -4132,6 +4131,12 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  // Read the Transition Types for this commit before the root releases its
+  // finished lanes below.
+  const transitionTypes = enableViewTransition
+    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
+    : null;
+
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
   holdLanes(lanes);
@@ -4158,8 +4163,7 @@ function commitRoot(
   if (enableViewTransition) {
     pendingViewTransitionEvents = null;
     if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-      // Claim any pending Transition Types for this commit.
-      pendingTransitionTypes = claimQueuedTransitionTypes(root);
+      pendingTransitionTypes = transitionTypes;
       passiveSubtreeMask = PassiveTransitionMask;
     } else {
       pendingTransitionTypes = null;
@@ -4797,8 +4801,8 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (supportsHydration) {
-    flushHydrationEvents();
+  if (hydration !== null) {
+    hydration.flushHydrationEvents();
   }
 
   // If layout work was scheduled, flush it now.
@@ -5580,7 +5584,12 @@ export function retryDehydratedSuspenseBoundary(boundaryFiber: Fiber) {
   retryTimedOutBoundary(boundaryFiber, retryLane);
 }
 
-export function resolveRetryWakeable(boundaryFiber: Fiber, wakeable: Wakeable) {
+export function resolveRetryWakeable(
+  boundaryFiber: Fiber,
+  // Whether the boundary wasn't hydrated when it began to wait for this.
+  wasDehydrated: boolean,
+  wakeable: Wakeable,
+) {
   let retryLane: Lane = NoLane; // Default
   let retryCache: WeakSet<Wakeable> | Set<Wakeable> | null;
   switch (boundaryFiber.tag) {
@@ -5589,7 +5598,7 @@ export function resolveRetryWakeable(boundaryFiber: Fiber, wakeable: Wakeable) {
       retryCache = boundaryFiber.stateNode;
       const suspenseState: null | SuspenseState | ActivityState =
         boundaryFiber.memoizedState;
-      if (suspenseState !== null) {
+      if (suspenseState !== null && wasDehydrated) {
         retryLane = suspenseState.retryLane;
       }
       break;

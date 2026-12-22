@@ -21,6 +21,19 @@ import {
   getCrossOriginStringAs,
 } from 'react-dom-bindings/src/shared/crossOriginStrings';
 
+// We can't enforce that these are called with the stated types, so anything that
+// isn't a string is left out.
+function getStringOptions(options: any, names: Array<string>): any {
+  const result: any = {
+    crossOrigin: getCrossOriginStringAs(options.as, options.crossOrigin),
+  };
+  names.forEach(name => {
+    const value = options[name];
+    result[name] = typeof value === 'string' ? value : undefined;
+  });
+  return result;
+}
+
 export function prefetchDNS(href: string) {
   if (__DEV__) {
     if (typeof href !== 'string' || !href) {
@@ -118,33 +131,21 @@ export function preload(href: string, options: PreloadOptions) {
     options !== null &&
     typeof options.as === 'string'
   ) {
-    const as = options.as;
-    const crossOrigin = getCrossOriginStringAs(as, options.crossOrigin);
     ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-      .L(/* preload */ href, as, {
-        crossOrigin,
-        integrity:
-          typeof options.integrity === 'string' ? options.integrity : undefined,
-        nonce: typeof options.nonce === 'string' ? options.nonce : undefined,
-        type: typeof options.type === 'string' ? options.type : undefined,
-        fetchPriority:
-          typeof options.fetchPriority === 'string'
-            ? options.fetchPriority
-            : undefined,
-        referrerPolicy:
-          typeof options.referrerPolicy === 'string'
-            ? options.referrerPolicy
-            : undefined,
-        imageSrcSet:
-          typeof options.imageSrcSet === 'string'
-            ? options.imageSrcSet
-            : undefined,
-        imageSizes:
-          typeof options.imageSizes === 'string'
-            ? options.imageSizes
-            : undefined,
-        media: typeof options.media === 'string' ? options.media : undefined,
-      });
+      .L(
+        /* preload */ href,
+        options.as,
+        getStringOptions(options, [
+          'integrity',
+          'nonce',
+          'type',
+          'fetchPriority',
+          'referrerPolicy',
+          'imageSrcSet',
+          'imageSizes',
+          'media',
+        ]),
+      );
   }
   // We don't error because preload needs to be resilient to being called in a variety of scopes
   // and the runtime may not be capable of responding. The function is optimistic and not critical
@@ -177,26 +178,13 @@ export function preloadModule(href: string, options?: ?PreloadModuleOptions) {
   }
   if (typeof href === 'string') {
     if (options) {
-      const crossOrigin = getCrossOriginStringAs(
-        options.as,
-        options.crossOrigin,
-      );
       ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
         .m(/* preloadModule */ href, {
           as:
             typeof options.as === 'string' && options.as !== 'script'
               ? options.as
               : undefined,
-          crossOrigin,
-          integrity:
-            typeof options.integrity === 'string'
-              ? options.integrity
-              : undefined,
-          nonce: typeof options.nonce === 'string' ? options.nonce : undefined,
-          fetchPriority:
-            typeof options.fetchPriority === 'string'
-              ? options.fetchPriority
-              : undefined,
+          ...getStringOptions(options, ['integrity', 'nonce', 'fetchPriority']),
         });
     } else {
       ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
@@ -228,15 +216,7 @@ export function preinit(href: string, options: PreinitOptions) {
     }
   }
   if (typeof href === 'string' && options && typeof options.as === 'string') {
-    const as = options.as;
-    const crossOrigin = getCrossOriginStringAs(as, options.crossOrigin);
-    const integrity =
-      typeof options.integrity === 'string' ? options.integrity : undefined;
-    const fetchPriority =
-      typeof options.fetchPriority === 'string'
-        ? options.fetchPriority
-        : undefined;
-    if (as === 'style') {
+    if (options.as === 'style') {
       ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
         .S(
           /* preinitStyle */
@@ -244,20 +224,14 @@ export function preinit(href: string, options: PreinitOptions) {
           typeof options.precedence === 'string'
             ? options.precedence
             : undefined,
-          {
-            crossOrigin,
-            integrity,
-            fetchPriority,
-          },
+          getStringOptions(options, ['integrity', 'fetchPriority']),
         );
-    } else if (as === 'script') {
+    } else if (options.as === 'script') {
       ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-        .X(/* preinitScript */ href, {
-          crossOrigin,
-          integrity,
-          fetchPriority,
-          nonce: typeof options.nonce === 'string' ? options.nonce : undefined,
-        });
+        .X(
+          /* preinitScript */ href,
+          getStringOptions(options, ['integrity', 'fetchPriority', 'nonce']),
+        );
     }
   }
   // We don't error because preinit needs to be resilient to being called in a variety of scopes
@@ -313,24 +287,11 @@ export function preinitModule(href: string, options?: ?PreinitModuleOptions) {
   if (typeof href === 'string') {
     if (typeof options === 'object' && options !== null) {
       if (options.as == null || options.as === 'script') {
-        const crossOrigin = getCrossOriginStringAs(
-          options.as,
-          options.crossOrigin,
-        );
         ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-          .M(/* preinitModuleScript */ href, {
-            crossOrigin,
-            integrity:
-              typeof options.integrity === 'string'
-                ? options.integrity
-                : undefined,
-            nonce:
-              typeof options.nonce === 'string' ? options.nonce : undefined,
-            fetchPriority:
-              typeof options.fetchPriority === 'string'
-                ? options.fetchPriority
-                : undefined,
-          });
+          .M(
+            /* preinitModuleScript */ href,
+            getStringOptions(options, ['integrity', 'nonce', 'fetchPriority']),
+          );
       }
     } else if (options == null) {
       ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */

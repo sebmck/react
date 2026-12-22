@@ -11,7 +11,6 @@ import type {DOMEventName} from '../DOMEventNames';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactSyntheticEvent} from '../ReactSyntheticEventType';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
 import {SyntheticUIEvent} from '../SyntheticEvent';
@@ -24,8 +23,9 @@ import {IS_CAPTURE_PHASE} from '../EventSystemFlags';
 import {batchedUpdates} from '../ReactDOMUpdateBatching';
 import {
   processDispatchQueue,
-  accumulateSinglePhaseListeners,
-  accumulateTwoPhaseListeners,
+  accumulateListeners,
+  queueEvent,
+  queueTwoPhaseEvent,
 } from '../DOMPluginEventSystem';
 
 import {
@@ -60,22 +60,16 @@ function manualDispatchScrollEndEvent(
   target: EventTarget,
 ) {
   const dispatchQueue: DispatchQueue = [];
-  const listeners = accumulateTwoPhaseListeners(inst, 'onScrollEnd');
-  if (listeners.length > 0) {
-    const event: ReactSyntheticEvent = new SyntheticUIEvent(
-      'onScrollEnd',
-      'scrollend',
-      null,
-      nativeEvent, // This will be the "scroll" event.
-      target,
-    );
-    dispatchQueue.push({event, listeners});
-  }
-  batchedUpdates(runEventInBatch, dispatchQueue);
-}
-
-function runEventInBatch(dispatchQueue: DispatchQueue) {
-  processDispatchQueue(dispatchQueue, 0);
+  queueTwoPhaseEvent(
+    dispatchQueue,
+    inst,
+    SyntheticUIEvent,
+    'onScrollEnd',
+    'scrollend',
+    nativeEvent, // This will be the "scroll" event.
+    target,
+  );
+  batchedUpdates(processDispatchQueue, dispatchQueue);
 }
 
 function fireScrollEnd(
@@ -184,29 +178,23 @@ function extractEvents(
     }
   }
 
-  // In React onScrollEnd doesn't bubble.
-  const accumulateTargetOnly = !inCapturePhase;
-
-  const listeners = accumulateSinglePhaseListeners(
-    targetInst,
+  queueEvent(
+    dispatchQueue,
+    accumulateListeners(
+      targetInst,
+      inCapturePhase ? 'onScrollEndCapture' : null,
+      inCapturePhase ? null : 'onScrollEnd',
+      null,
+      // In React onScrollEnd doesn't bubble.
+      !inCapturePhase,
+      nativeEvent,
+    ),
+    SyntheticUIEvent,
     'onScrollEnd',
     'scrollend',
-    inCapturePhase,
-    accumulateTargetOnly,
     nativeEvent,
+    nativeEventTarget,
   );
-
-  if (listeners.length > 0) {
-    // Intentionally create event lazily.
-    const event: ReactSyntheticEvent = new SyntheticUIEvent(
-      'onScrollEnd',
-      'scrollend',
-      null,
-      nativeEvent,
-      nativeEventTarget,
-    );
-    dispatchQueue.push({event, listeners});
-  }
 }
 
 export {registerEvents, extractEvents};

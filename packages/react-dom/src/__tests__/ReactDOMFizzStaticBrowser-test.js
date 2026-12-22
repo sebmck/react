@@ -51,7 +51,7 @@ describe('ReactDOMFizzStaticBrowser', () => {
     ReactDOMFizzServer = require('react-dom/server.browser');
     ReactDOMFizzStatic = require('react-dom/static.browser');
     Suspense = React.Suspense;
-    SuspenseList = React.unstable_SuspenseList;
+    SuspenseList = React.SuspenseList;
     container = document.createElement('div');
     document.body.appendChild(container);
   });

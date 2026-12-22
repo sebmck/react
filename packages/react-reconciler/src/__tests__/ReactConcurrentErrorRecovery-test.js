@@ -7,6 +7,7 @@ let readText;
 let resolveText;
 let rejectText;
 let startTransition;
+let use;
 let assertLog;
 
 describe('ReactConcurrentErrorRecovery', () => {
@@ -19,6 +20,7 @@ describe('ReactConcurrentErrorRecovery', () => {
     act = require('internal-test-utils').act;
     Suspense = React.Suspense;
     startTransition = React.startTransition;
+    use = React.use;
 
     const InternalTestUtils = require('internal-test-utils');
     assertLog = InternalTestUtils.assertLog;
@@ -310,4 +312,142 @@ describe('ReactConcurrentErrorRecovery', () => {
       expect(root).toMatchRenderedOutput('AsyncCaught an error: Oops!');
     },
   );
+
+  describe('with a suspended transition', () => {
+    let root;
+    let setContent;
+    let setOther;
+    let setShell;
+
+    let ErrorBoundary;
+
+    function Throws() {
+      throw new Error('Oops!');
+    }
+
+    function Async({text}) {
+      return use(promises[text]);
+    }
+
+    let promises;
+    let resolves;
+
+    beforeEach(async () => {
+      ErrorBoundary = class extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error !== null
+            ? this.state.error.message
+            : this.props.children;
+        }
+      };
+      promises = {};
+      resolves = {};
+      ['B', 'C'].forEach(text => {
+        promises[text] = new Promise(resolve => {
+          resolves[text] = () => resolve(text);
+        });
+      });
+      function Content() {
+        const [content, _setContent] = React.useState('A');
+        setContent = _setContent;
+        return content;
+      }
+      function Other() {
+        const [other, _setOther] = React.useState(null);
+        setOther = _setOther;
+        return other;
+      }
+      function Shell() {
+        const [shell, _setShell] = React.useState(null);
+        setShell = _setShell;
+        return shell;
+      }
+      root = ReactNoop.createRoot();
+      await act(() => {
+        root.render(
+          <>
+            <Suspense fallback="[Loading content]">
+              <Content />
+            </Suspense>
+            <Other />
+            <Shell />
+          </>,
+        );
+      });
+      // Nothing replaces the content while the new one loads.
+      await act(() => {
+        startTransition(() => setContent(<Async text="B" />));
+      });
+      expect(root).toMatchRenderedOutput('A');
+    });
+
+    it('keeps the content if an urgent update errors', async () => {
+      await act(() => {
+        setOther(
+          <ErrorBoundary>
+            <Throws />
+          </ErrorBoundary>,
+        );
+      });
+      expect(root).toMatchRenderedOutput('AOops!');
+      await act(() => resolves.B());
+      expect(root).toMatchRenderedOutput('BOops!');
+    });
+
+    it('shows the error of an urgent update if a transition suspends in the shell', async () => {
+      await act(() => {
+        startTransition(() => setShell(<Async text="C" />));
+      });
+      await act(() => {
+        setOther(
+          <ErrorBoundary>
+            <Throws />
+          </ErrorBoundary>,
+        );
+      });
+      expect(root).toMatchRenderedOutput('AOops!');
+      await act(() => {
+        resolves.B();
+        resolves.C();
+      });
+      expect(root).toMatchRenderedOutput('BOops!C');
+    });
+
+    it('keeps the content if prerendering behind a fallback errors', async () => {
+      await act(() => {
+        setOther(
+          <Suspense fallback="[Loading other]">
+            <Async text="C" />
+            <ErrorBoundary>
+              <Throws />
+            </ErrorBoundary>
+          </Suspense>,
+        );
+      });
+      expect(root).toMatchRenderedOutput('A[Loading other]');
+      await act(() => resolves.B());
+      expect(root).toMatchRenderedOutput('B[Loading other]');
+      await act(() => resolves.C());
+      expect(root).toMatchRenderedOutput('BCOops!');
+    });
+
+    it('shows the error of another transition', async () => {
+      await act(() => {
+        startTransition(() =>
+          setOther(
+            <ErrorBoundary>
+              <Throws />
+            </ErrorBoundary>,
+          ),
+        );
+      });
+      expect(root).toMatchRenderedOutput('AOops!');
+      await act(() => resolves.B());
+      expect(root).toMatchRenderedOutput('BOops!');
+    });
+  });
 });

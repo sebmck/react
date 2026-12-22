@@ -128,7 +128,10 @@ import getPrototypeOf from 'shared/getPrototypeOf';
 
 import {injectInternals} from './ReactFlightClientDevToolsHook';
 
-import {OMITTED_PROP_ERROR} from 'shared/ReactFlightPropertyAccess';
+import {
+  OMITTED_PROP_ERROR,
+  markDebugValueGetter,
+} from 'shared/ReactFlightPropertyAccess';
 
 import ReactVersion from 'shared/ReactVersion';
 
@@ -2934,26 +2937,28 @@ function defineLazyGetter<T>(
   // We don't immediately initialize it even if it's resolved.
   // Instead, we wait for the getter to get accessed.
   if (key !== __PROTO__) {
+    const getValue = function () {
+      if (chunk.status === RESOLVED_MODEL) {
+        // If it was now resolved, then we initialize it. This may then discover
+        // a new set of lazy references that are then asked for eagerly in case
+        // we get that deep.
+        initializeModelChunk(chunk);
+      }
+      switch (chunk.status) {
+        case INITIALIZED: {
+          return chunk.value;
+        }
+        case ERRORED:
+          throw chunk.reason;
+      }
+      // Otherwise, we didn't have enough time to load the object before it was
+      // accessed or the connection closed. So we just log that it was omitted.
+      // TODO: We should ideally throw here to indicate a difference.
+      return OMITTED_PROP_ERROR;
+    };
+    markDebugValueGetter(getValue);
     Object.defineProperty(parentObject, key, {
-      get: function () {
-        if (chunk.status === RESOLVED_MODEL) {
-          // If it was now resolved, then we initialize it. This may then discover
-          // a new set of lazy references that are then asked for eagerly in case
-          // we get that deep.
-          initializeModelChunk(chunk);
-        }
-        switch (chunk.status) {
-          case INITIALIZED: {
-            return chunk.value;
-          }
-          case ERRORED:
-            throw chunk.reason;
-        }
-        // Otherwise, we didn't have enough time to load the object before it was
-        // accessed or the connection closed. So we just log that it was omitted.
-        // TODO: We should ideally throw here to indicate a difference.
-        return OMITTED_PROP_ERROR;
-      },
+      get: getValue,
       // no-op: the walk function may try to reassign this property after
       // parseModelString returns. With the JSON.parse reviver, the engine's
       // internal CreateDataProperty silently failed. We use a no-op setter

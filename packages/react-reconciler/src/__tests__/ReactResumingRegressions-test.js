@@ -657,7 +657,7 @@ describe('ReactResumingRegressions', () => {
 
   // @gate enableSuspenseList
   it('reveals all rows of a list after its finished retry was paused', async () => {
-    const SuspenseList = React.unstable_SuspenseList || React.SuspenseList;
+    const SuspenseList = React.SuspenseList;
     const data = {};
     ['A', 'B'].forEach(name => {
       data[name] = {};

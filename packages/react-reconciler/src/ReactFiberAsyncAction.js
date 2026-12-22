@@ -12,14 +12,23 @@ import type {
   FulfilledThenable,
   RejectedThenable,
 } from 'shared/ReactTypes';
-import type {Lane} from './ReactFiberLane';
+import type {FiberRoot} from './ReactInternalTypes';
+import type {Lane, Lanes} from './ReactFiberLane';
 import type {Transition} from 'react/src/ReactStartTransition';
 
+import {requestTransitionLane} from './ReactFiberRootScheduler';
 import {
-  requestTransitionLane,
-  ensureScheduleIsScheduled,
-} from './ReactFiberRootScheduler';
-import {NoLane, holdLanes, releaseLanes} from './ReactFiberLane';
+  NoLanes,
+  addLaneToQueue,
+  combineLanes,
+  finishActionInLane,
+  includesSomeLane,
+  isTransitionLane,
+  lanesOfRunningActions,
+  markRootEntangled,
+  pickArbitraryLane,
+  startActionInLane,
+} from './ReactFiberLane';
 import {
   hasScheduledTransitionWork,
   clearAsyncTransitionTimer,
@@ -29,29 +38,27 @@ import {
   enableProfilerTimer,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
-import {clearEntangledAsyncTransitionTypes} from './ReactFiberTransitionTypes';
 
 import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
 
-// If there are multiple, concurrent async actions, they are entangled. All
-// transition updates that occur while the async action is still in progress
-// are treated as part of the action.
+// Updates that are part of an async action are held until the action has
+// finished, so that they are all shown at once. The lane of the updates counts
+// the actions that are running in it. See LaneGroup.
 //
-// The ideal behavior would be to treat each async function as an independent
-// action. However, without a mechanism like AsyncContext, we can't tell which
-// action an update corresponds to. So instead, we entangle them all into one.
-
-// The listeners to notify once the entangled scope completes.
-let currentEntangledListeners: Array<() => mixed> | null = null;
-// The number of pending async actions in the entangled scope.
-let currentEntangledPendingCount: number = 0;
-// The transition lane shared by all updates in the entangled scope.
-let currentEntangledLane: Lane = NoLane;
-// A thenable that resolves when the entangled scope completes. It does not
-// resolve to a particular value because it's only used for suspending the UI
-// until the async action scope has completed.
-let currentEntangledActionThenable: Thenable<void> | null = null;
+// Two actions are independent if they started in different events: an update in
+// an event handler can't be part of an action that was already running. But
+// when an update is scheduled outside of an event, like after an `await`, we
+// can't tell which of the running actions it is part of without a mechanism
+// like AsyncContext. So we combine the lanes of all the actions that are
+// running at that point, and they finish when the last of them does. See
+// requestTransitionLane. The exception is an update that uses the function
+// returned by useTransition, while an action that was started with the same
+// function is running. Then we know that it's a part of that one.
+//
+// Updates in the same queue have to be applied in order. So if a transition
+// updates a queue that is waiting for an action, it waits for it, too. See
+// entangleTransitionsOfQueue.
 
 // Track the default indicator for every root. undefined means we haven't
 // had any roots registered yet. null means there's more than one callback.
@@ -66,45 +73,33 @@ let pendingIsomorphicIndicator: null | (() => void) = null;
 // The number of roots that have pending Transitions that depend on the
 // started isomorphic indicator.
 let pendingEntangledRoots: number = 0;
-let needsIsomorphicIndicator: boolean = false;
 
+// The lanes of running actions that nothing on the screen shows, so that we have
+// to show the default indicator (enableDefaultTransitionIndicator only).
+let lanesThatNeedIndicator: Lanes = NoLanes;
+
+// Holds the updates in the current transition lane until the action finishes.
 export function entangleAsyncAction<S>(
   transition: Transition,
   thenable: Thenable<S>,
-): Thenable<S> {
-  // `thenable` is the return value of the async action scope function. Create
-  // a combined thenable that resolves once every entangled scope function
-  // has finished.
-  if (currentEntangledListeners === null) {
-    // There's no outer async action scope. Create a new one.
-    const entangledListeners = (currentEntangledListeners = []);
-    currentEntangledPendingCount = 0;
-    currentEntangledLane = requestTransitionLane(transition);
-    holdLanes(currentEntangledLane);
-    const entangledThenable: Thenable<void> = {
-      status: 'pending',
-      value: undefined,
-      then(resolve: void => mixed) {
-        entangledListeners.push(resolve);
-      },
-    };
-    currentEntangledActionThenable = entangledThenable;
-    if (enableDefaultTransitionIndicator) {
-      needsIsomorphicIndicator = true;
-      // We'll check if we need a default indicator in a microtask. Ensure
-      // we have this scheduled even if no root is scheduled.
-      ensureScheduleIsScheduled();
-    }
+): void {
+  const lane = requestTransitionLane(transition);
+  if (
+    enableDefaultTransitionIndicator &&
+    !includesSomeLane(lanesOfRunningActions, lane)
+  ) {
+    lanesThatNeedIndicator |= lane;
   }
-  currentEntangledPendingCount++;
-  thenable.then(pingEngtangledActionScope, pingEngtangledActionScope);
-  return thenable;
-}
-
-function pingEngtangledActionScope() {
-  if (--currentEntangledPendingCount === 0) {
-    if (enableProfilerTimer && enableComponentPerformanceTrack) {
-      if (!hasScheduledTransitionWork()) {
+  const instance = startActionInLane(lane);
+  const onActionFinish = () => {
+    const finishedLanes = finishActionInLane(instance);
+    if (finishedLanes !== NoLanes) {
+      if (
+        enableProfilerTimer &&
+        enableComponentPerformanceTrack &&
+        lanesOfRunningActions === NoLanes &&
+        !hasScheduledTransitionWork()
+      ) {
         // If we have received no updates since we started the entangled Actions
         // that means it didn't lead to a Transition being rendered. We need to
         // clear the timer so that if we start another entangled sequence we use
@@ -113,30 +108,46 @@ function pingEngtangledActionScope() {
         // render a Transition.
         clearAsyncTransitionTimer();
       }
+      lanesThatNeedIndicator &= ~finishedLanes;
+      stopIsomorphicDefaultIndicatorIfNotNeeded();
     }
-    clearEntangledAsyncTransitionTypes();
-    if (pendingEntangledRoots === 0) {
-      stopIsomorphicDefaultIndicator();
-    }
-    if (currentEntangledListeners !== null) {
-      // All the actions have finished. Close the entangled async action scope
-      // and notify all the listeners.
-      if (currentEntangledActionThenable !== null) {
-        const fulfilledThenable: FulfilledThenable<void> =
-          currentEntangledActionThenable as any;
-        fulfilledThenable.status = 'fulfilled';
-      }
-      const listeners = currentEntangledListeners;
-      currentEntangledListeners = null;
-      const lane = currentEntangledLane;
-      currentEntangledLane = NoLane;
-      releaseLanes(lane);
-      currentEntangledActionThenable = null;
-      needsIsomorphicIndicator = false;
-      for (let i = 0; i < listeners.length; i++) {
-        const listener = listeners[i];
-        listener();
-      }
+  };
+  thenable.then(onActionFinish, onActionFinish);
+}
+
+// Returns a lane for an update that may be part of any action that is running,
+// or NoLane if there are none. Since we can't tell which one, none of them can
+// be shown before the others from now on.
+export function joinRunningActions(): Lane {
+  if (lanesOfRunningActions !== NoLanes) {
+    combineLanes(lanesOfRunningActions);
+  }
+  return pickArbitraryLane(lanesOfRunningActions);
+}
+
+// Updates in the same queue have to be applied in order, so a transition can't
+// be shown before earlier ones that updated the same queue. The caller has
+// already scheduled the update on the root.
+export function entangleTransitionsOfQueue(
+  root: FiberRoot,
+  queue: interface {},
+  lane: Lane,
+): void {
+  if (!isTransitionLane(lane)) {
+    return;
+  }
+  // The lane of an action may not be pending on the root if the queue is in a
+  // hidden tree.
+  const lanesOfQueue = addLaneToQueue(
+    queue,
+    lane,
+    root.pendingLanes | lanesOfRunningActions,
+  );
+  if (lanesOfQueue !== lane) {
+    if (includesSomeLane(lanesOfQueue, lanesOfRunningActions)) {
+      combineLanes(lanesOfQueue);
+    } else {
+      markRootEntangled(root, lanesOfQueue);
     }
   }
 }
@@ -151,13 +162,19 @@ export function chainThenableValue<T>(
   //
   // We don't technically require promise support on the client yet, hence this
   // extra code.
-  const listeners = [];
   const thenableWithOverride: Thenable<T> = {
     status: 'pending',
     value: null,
     reason: null,
     then(resolve: T => mixed) {
-      listeners.push(resolve);
+      // This also works if it settled already. It comes after the listeners
+      // below, so the status is set by then.
+      //
+      // This is a perf hack where we call the `onFulfill` ping function instead
+      // of `onReject`, because we know that React is the only consumer of these
+      // promises, and it passes the same listener to both. We also know that it
+      // will read the result directly off the fields.
+      thenable.then(resolve as any, resolve as any);
     },
   };
   thenable.then(
@@ -166,35 +183,14 @@ export function chainThenableValue<T>(
         thenableWithOverride as any;
       fulfilledThenable.status = 'fulfilled';
       fulfilledThenable.value = result;
-      for (let i = 0; i < listeners.length; i++) {
-        const listener = listeners[i];
-        listener(result);
-      }
     },
     error => {
       const rejectedThenable: RejectedThenable<T> = thenableWithOverride as any;
       rejectedThenable.status = 'rejected';
       rejectedThenable.reason = error;
-      for (let i = 0; i < listeners.length; i++) {
-        const listener = listeners[i];
-        // This is a perf hack where we call the `onFulfill` ping function
-        // instead of `onReject`, because we know that React is the only
-        // consumer of these promises, and it passes the same listener to both.
-        // We also know that it will read the error directly off the
-        // `.reason` field.
-        listener(undefined as any);
-      }
     },
   );
   return thenableWithOverride;
-}
-
-export function peekEntangledActionLane(): Lane {
-  return currentEntangledLane;
-}
-
-export function peekEntangledActionThenable(): Thenable<void> | null {
-  return currentEntangledActionThenable;
 }
 
 export function registerDefaultIndicator(
@@ -218,7 +214,7 @@ export function startIsomorphicDefaultIndicatorIfNeeded() {
   if (!enableDefaultTransitionIndicator) {
     return;
   }
-  if (!needsIsomorphicIndicator) {
+  if (lanesThatNeedIndicator === NoLanes) {
     return;
   }
   if (
@@ -247,7 +243,12 @@ function stopIsomorphicDefaultIndicator() {
 }
 
 function releaseIsomorphicIndicator() {
-  if (--pendingEntangledRoots === 0) {
+  pendingEntangledRoots--;
+  stopIsomorphicDefaultIndicatorIfNotNeeded();
+}
+
+function stopIsomorphicDefaultIndicatorIfNotNeeded() {
+  if (pendingEntangledRoots === 0 && lanesThatNeedIndicator === NoLanes) {
     stopIsomorphicDefaultIndicator();
   }
 }
@@ -261,6 +262,6 @@ export function retainIsomorphicIndicator(): () => void {
   return releaseIsomorphicIndicator;
 }
 
-export function markIsomorphicIndicatorHandled(): void {
-  needsIsomorphicIndicator = false;
+export function markIsomorphicIndicatorHandled(lanes: Lanes): void {
+  lanesThatNeedIndicator &= ~lanes;
 }

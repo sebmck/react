@@ -16,6 +16,8 @@ let Scheduler;
 let act;
 let assertLog;
 let container;
+let portal;
+let Context;
 
 // With two fibers per node, the one that isn't current still had what was
 // rendered before, until the node updated again (#16087).
@@ -28,6 +30,8 @@ describe('ReactDOMReleasesMemory', () => {
     Scheduler = require('scheduler');
     ({act, assertLog} = require('internal-test-utils'));
     container = document.createElement('div');
+    portal = document.createElement('div');
+    Context = React.createContext(0);
   });
 
   // Whether something can still be found through the fibers of the container.
@@ -346,6 +350,66 @@ describe('ReactDOMReleasesMemory', () => {
     ]);
   });
 
+  // An update goes through all of these without a fiber.
+  [
+    ['a portal', children => ReactDOM.createPortal(children, portal)],
+    ['StrictMode', children => <React.StrictMode>{children}</React.StrictMode>],
+    [
+      'a provider',
+      children => <Context.Provider value={0}>{children}</Context.Provider>,
+    ],
+    [
+      'a Suspense boundary',
+      children => <React.Suspense>{children}</React.Suspense>,
+    ],
+    [
+      'an Activity boundary',
+      children => <React.Activity>{children}</React.Activity>,
+    ],
+  ].forEach(([name, wrap]) => {
+    it('releases what an abandoned render has inside of ' + name, async () => {
+      const {waitFor} = require('internal-test-utils');
+      let setApp;
+      const Child = ({data}) => {
+        Scheduler.log(data.name);
+        return <b title={data.name}>{data.name}</b>;
+      };
+      const Parent = React.memo(({data}) => (
+        <article>{wrap(<Child data={data} />)}</article>
+      ));
+      const Slow = () => {
+        Scheduler.log('Slow');
+        return null;
+      };
+      const first = {name: 'first'};
+      const abandoned = {name: 'abandoned'};
+      function App() {
+        const [app, _setApp] = React.useState({data: first, count: 0});
+        setApp = _setApp;
+        return (
+          <div title={app.count}>
+            <Parent data={app.data} />
+            <Slow />
+            <Slow />
+          </div>
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => setApp({data: abandoned, count: 1}));
+        await waitFor(['abandoned', 'Slow']);
+        ReactDOM.flushSync(() => setApp({data: first, count: 1}));
+      });
+      Scheduler.unstable_clearLog();
+      await act(() => setApp({data: first, count: 2}));
+      Scheduler.unstable_clearLog();
+      expect(container.querySelector('div').title).toBe('2');
+      expect(isReachable(abandoned)).toBe(false);
+    });
+  });
+
   // What the reconciler keeps in its own variables can't be found from the container.
   it('releases what an interrupted transition rendered before a newer one', async () => {
     const {waitFor} = require('internal-test-utils');
@@ -443,6 +507,104 @@ describe('ReactDOMReleasesMemory', () => {
     expect(kept.map(node => node.outerHTML)).toEqual([]);
   });
 
+  // With that flag, they're in a map that a test can't look into.
+  // @gate !enableInternalInstanceMap
+  it('releases the previous elements of what an update only changed inside', async () => {
+    const getProps = node =>
+      node[Object.keys(node).find(name => name.startsWith('__reactProps'))];
+    let memoRenders = 0;
+    const Memo = React.memo(function Memo() {
+      memoRenders++;
+      return (
+        <em>
+          <i>same</i>
+        </em>
+      );
+    });
+    let setInside;
+    const Inside = () => {
+      const [value, setValue] = React.useState('old');
+      setInside = setValue;
+      return <i>{value}</i>;
+    };
+    const App = ({value, element}) => (
+      <ul>
+        <li>
+          <b>
+            <i>{value}</i>
+          </b>
+        </li>
+        <Memo />
+        {/* This has an update, so what's around it gets a fiber. */}
+        <li>
+          <p>
+            <i>{value}</i>
+            <Inside />
+          </p>
+        </li>
+        <li>{element}</li>
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    const element = <s>given</s>;
+    await act(() => root.render(<App value="old" element={element} />));
+    const memoProps = getProps(container.querySelector('em'));
+    const sameProps = getProps(container.querySelector('s'));
+    await act(() => {
+      root.render(<App value="new" element={element} />);
+      setInside('new');
+    });
+    expect(container.textContent).toBe('newsamenewnewgiven');
+    // Nothing points to an element from before the update.
+    const outdated = Array.from(container.querySelectorAll('*')).filter(node =>
+      JSON.stringify(getProps(node), (name, value) =>
+        name.startsWith('_') ? undefined : value,
+      ).includes('old'),
+    );
+    expect(outdated.map(node => node.outerHTML)).toEqual([]);
+    // What didn't render keeps its props.
+    expect(memoRenders).toBe(1);
+    expect(getProps(container.querySelector('em'))).toBe(memoProps);
+    expect(getProps(container.querySelector('s'))).toBe(sameProps);
+  });
+
+  it('releases what mounted next to something that suspended once the boundary is gone', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    // Something like a cache keeps it, and it never resolves.
+    const promise = new Promise(() => {});
+    const states = [];
+    const Sibling = () => {
+      React.useState(() => {
+        const state = {};
+        states.push(new WeakRef(state));
+        return state;
+      });
+      return <b>sibling</b>;
+    };
+    const Waits = () => React.use(promise);
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <React.Suspense fallback="loading">
+          <Sibling />
+          <Waits />
+        </React.Suspense>,
+      ),
+    );
+    expect(container.textContent).toBe('loading');
+    expect(states.length).toBeGreaterThan(0);
+    await act(() => root.render(null));
+    await act(() => root.render(<i />));
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(states.map(ref => ref.deref()).filter(Boolean)).toEqual([]);
+    expect(promise).toBeInstanceOf(Promise);
+  });
+
   it('releases what a class rendered with before', async () => {
     const {waitFor} = require('internal-test-utils');
     let setData;
@@ -501,5 +663,41 @@ describe('ReactDOMReleasesMemory', () => {
       false,
       true,
     ]);
+  });
+
+  it('releases the last elements that were created without a fiber', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    const created = [];
+    const createElement = document.createElement;
+    document.createElement = function (...args) {
+      const node = createElement.apply(this, args);
+      created.push(new WeakRef(node));
+      return node;
+    };
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <p>
+            <b>first</b>
+            <i>second</i>
+          </p>,
+        ),
+      );
+      expect(container.innerHTML).toBe('<p><b>first</b><i>second</i></p>');
+      await act(() => root.unmount());
+    } finally {
+      delete document.createElement;
+    }
+    // Weak references are kept until the current task is done.
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(created.length).toBe(3);
+    const kept = created.map(ref => ref.deref()).filter(Boolean);
+    expect(kept.map(node => node.outerHTML)).toEqual([]);
   });
 });

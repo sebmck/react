@@ -8,26 +8,44 @@
 // committed. It works in a temporary copy, so the `build` folder and the files
 // of this checkout stay as they are.
 //
-//   DEV=1   Make a development build.
+//   DEV=1            Make a development build.
+//   SERVER=1         Also build react-dom/server for Node, for compare-hydration.js.
+//   CHANNEL=stable   Build what npm has, instead of the experimental channel.
 
-const {execFileSync} = require('child_process');
+const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const REPOSITORY = path.resolve(__dirname, '../..');
-const ENTRY_POINTS = 'react/index,react-dom/index,react-dom/client,scheduler';
+const CHANNEL = process.env.CHANNEL ?? 'experimental';
+const ENTRY_POINTS =
+  'react/index,react/jsx,react/compiler-runtime,' +
+  'react-dom/index,react-dom/client,scheduler' +
+  (process.env.SERVER === '1'
+    ? ',react-dom-server.node,react-dom-server-legacy.node'
+    : '');
 
-function copy(from, to) {
-  fs.cpSync(from, to, {
-    recursive: true,
-    // node_modules links to the packages next to it. If these links pointed to
-    // this checkout, the build would have the wrong source.
-    verbatimSymlinks: true,
-    // Takes no space where the file system supports it.
-    mode: fs.constants.COPYFILE_FICLONE,
-  });
+// Copying node_modules takes minutes. This only makes a link for each package. The
+// ones of this repository are links already, to the folders next to node_modules, so
+// they lead to the source in the copy.
+function linkPackages(from, to) {
+  fs.mkdirSync(to, {recursive: true});
+  for (const entry of fs.readdirSync(from, {withFileTypes: true})) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (entry.isSymbolicLink()) {
+      fs.symlinkSync(fs.readlinkSync(source), target);
+    } else if (entry.name.startsWith('@')) {
+      linkPackages(source, target);
+    } else {
+      fs.symlinkSync(source, target);
+    }
+  }
 }
+
+// React's packages don't need these, and they're two thirds of all files.
+const NEEDED_FILES = ['.', ':(exclude)compiler', ':(exclude)fixtures'];
 
 // Lists the files of a commit, or those that are in the checkout now.
 function copySource(folder, commit) {
@@ -38,19 +56,66 @@ function copySource(folder, commit) {
       ...options,
     });
   if (commit !== undefined) {
-    const archive = git(['archive', commit]);
+    const archive = git(['archive', commit, '--', ...NEEDED_FILES]);
     execFileSync('tar', ['-x', '-C', folder], {input: archive});
     return;
   }
   const files = git(
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    [
+      ...['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'],
+      ...NEEDED_FILES,
+    ],
     {encoding: 'utf8'}
   );
   for (const file of new Set(files.split('\0'))) {
     // A file that was deleted can still be in the index.
     if (file !== '' && fs.existsSync(path.join(REPOSITORY, file))) {
-      copy(path.join(REPOSITORY, file), path.join(folder, file));
+      const target = path.join(folder, file);
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.cpSync(path.join(REPOSITORY, file), target, {verbatimSymlinks: true});
     }
+  }
+}
+
+// On a Mac without Java, there's a `java` command that only says so.
+function hasJava() {
+  return spawnSync('java', ['-version']).status === 0;
+}
+
+// Runs React's build in a temporary copy, and calls `callback` with the result.
+function buildInCopy(commit, options, env, callback) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
+  try {
+    copySource(folder, commit);
+    linkPackages(
+      path.join(REPOSITORY, 'node_modules'),
+      path.join(folder, 'node_modules')
+    );
+    execFileSync(
+      process.execPath,
+      ['./scripts/rollup/build-all-release-channels.js', ...options],
+      {
+        cwd: folder,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          ...env,
+          NODE_OPTIONS: [
+            process.env.NODE_OPTIONS,
+            hasJava()
+              ? null
+              : `--require ${JSON.stringify(
+                  path.join(__dirname, 'closure-without-java.js')
+                )}`,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        },
+      }
+    );
+    return callback(path.join(folder, 'build'));
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true});
   }
 }
 
@@ -65,32 +130,23 @@ function main() {
     console.error(`${resultFolder} exists already.`);
     process.exit(2);
   }
-
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
-  try {
-    copySource(folder, commit);
-    copy(
-      path.join(REPOSITORY, 'node_modules'),
-      path.join(folder, 'node_modules')
-    );
-    execFileSync(
-      process.execPath,
-      [
-        './scripts/rollup/build-all-release-channels.js',
-        ENTRY_POINTS,
-        `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
-        '--release-channel=experimental',
-      ],
-      {
-        cwd: folder,
-        stdio: 'inherit',
-        env: {...process.env, RELEASE_CHANNEL: 'experimental'},
-      }
-    );
-    copy(path.join(folder, 'build/oss-experimental'), resultFolder);
-  } finally {
-    fs.rmSync(folder, {recursive: true, force: true});
-  }
+  buildInCopy(
+    commit,
+    [
+      ENTRY_POINTS,
+      `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
+      `--release-channel=${CHANNEL}`,
+    ],
+    {RELEASE_CHANNEL: CHANNEL},
+    build =>
+      fs.cpSync(path.join(build, `oss-${CHANNEL}`), resultFolder, {
+        recursive: true,
+      })
+  );
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {REPOSITORY, buildInCopy};

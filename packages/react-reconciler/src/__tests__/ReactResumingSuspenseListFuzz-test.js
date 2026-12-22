@@ -39,7 +39,7 @@ describe('ReactResumingSuspenseListFuzz', () => {
 
   async function run(seed) {
     const random = createRandom(seed);
-    const SuspenseList = React.unstable_SuspenseList;
+    const SuspenseList = React.SuspenseList;
     const resolvers = [];
     const promises = new Map();
     const read = name => {

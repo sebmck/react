@@ -618,4 +618,109 @@ describe('ReactPerformanceTracks', () => {
       ],
     ]);
   });
+
+  // @gate __DEV__ && enableComponentPerformanceTrack
+  it('measures a component that is before an unchanged one if their order changes', async () => {
+    const Row = React.memo(function Row({name, value}) {
+      Scheduler.unstable_advanceTime(10);
+      return name + value;
+    });
+    function List({order, value}) {
+      return order.map(name => (
+        <Row key={name} name={name} value={name === 'A' ? value : 0} />
+      ));
+    }
+    Scheduler.unstable_advanceTime(1);
+    await act(() =>
+      ReactNoop.render(<List order={['A', 'B', 'C']} value={1} />),
+    );
+    performanceMeasureCalls.length = 0;
+    // Only A renders. B is after it, and doesn't have to.
+    await act(() =>
+      ReactNoop.render(<List order={['C', 'A', 'B']} value={2} />),
+    );
+    expect(ReactNoop).toMatchRenderedOutput('C0A2B0');
+    const rows = performanceMeasureCalls.filter(([name]) =>
+      name.endsWith('Row'),
+    );
+    // A browser throws if a time is negative, and React can't continue after that.
+    expect(rows.map(([, {start, end}]) => [start, end])).toEqual([[31, 41]]);
+  });
+
+  // Regression test for https://github.com/react/react/issues/35126
+  // @gate __DEV__ && enableComponentPerformanceTrack
+  it('does not call getters in props', async () => {
+    const calls = [];
+    function defineGetter(object, name) {
+      Object.defineProperty(object, name, {
+        enumerable: true,
+        get() {
+          calls.push(name);
+          throw new Error('Should not be called');
+        },
+      });
+      return object;
+    }
+    function createData(value) {
+      const prototype = defineGetter({}, 'inherited');
+      const data = defineGetter(Object.create(prototype), 'own');
+      data.value = value;
+      data.proxy = new Proxy(
+        {inProxy: value},
+        {
+          get(target, name) {
+            if (name === Symbol.toStringTag) {
+              return undefined;
+            }
+            calls.push(name);
+            throw new Error('Should not be called');
+          },
+        },
+      );
+      return data;
+    }
+    const App = function App() {
+      Scheduler.unstable_advanceTime(10);
+    };
+    async function getChangedProps(element) {
+      performanceMeasureCalls.length = 0;
+      Scheduler.unstable_advanceTime(10);
+      await act(() => ReactNoop.render(element));
+      return performanceMeasureCalls[0][1].detail.devtools.properties;
+    }
+
+    Scheduler.unstable_advanceTime(1);
+    await act(() => {
+      ReactNoop.render(<App data={createData(1)} other={null} />);
+    });
+    expect(
+      await getChangedProps(<App data={createData(2)} other={null} />),
+    ).toEqual([
+      ['Changed Props', ''],
+      ['\u2007\xa0data', ''],
+      ['-\xa0\xa0\xa0value', '1'],
+      ['+\xa0\xa0\xa0value', '2'],
+      ['\u2007\xa0\xa0\xa0proxy', ''],
+      ['-\xa0\xa0\xa0\xa0\xa0inProxy', '1'],
+      ['+\xa0\xa0\xa0\xa0\xa0inProxy', '2'],
+    ]);
+    expect(
+      await getChangedProps(<App data={null} other={createData(3)} />),
+    ).toEqual([
+      ['Changed Props', ''],
+      ['-\xa0data', ''],
+      ['-\xa0\xa0\xa0own', '\u2026'],
+      ['-\xa0\xa0\xa0value', '2'],
+      ['-\xa0\xa0\xa0proxy', ''],
+      ['-\xa0\xa0\xa0\xa0\xa0inProxy', '2'],
+      ['+\xa0data', 'null'],
+      ['-\xa0other', 'null'],
+      ['+\xa0other', ''],
+      ['+\xa0\xa0\xa0own', '\u2026'],
+      ['+\xa0\xa0\xa0value', '3'],
+      ['+\xa0\xa0\xa0proxy', ''],
+      ['+\xa0\xa0\xa0\xa0\xa0inProxy', '3'],
+    ]);
+    expect(calls).toEqual([]);
+  });
 });

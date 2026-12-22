@@ -43,6 +43,33 @@ describe('ReactDOMDirectUpdates', () => {
 
   const render = element => act(() => root.render(element));
 
+  // How often an update looks at where the rows are. Times would depend on the machine.
+  async function countReadsOfRows(App, count) {
+    const list = document.createElement('div');
+    const listRoot = ReactDOMClient.createRoot(list);
+    await act(() => listRoot.render(<App count={count} value={0} />));
+    let reads = 0;
+    list.querySelectorAll('.row').forEach(node => {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      const fiber = node[key];
+      let index = fiber.index;
+      Object.defineProperty(fiber, 'index', {
+        get() {
+          reads++;
+          return index;
+        },
+        set(value) {
+          index = value;
+        },
+      });
+    });
+    await act(() => listRoot.render(<App count={count} value={1} />));
+    expect(reads).toBeGreaterThan(0);
+    return {reads, text: list.textContent};
+  }
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
@@ -213,6 +240,25 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('does not scan earlier siblings for every key it adds', async () => {
+    const App = ({rows}) => <ul>{rows}</ul>;
+    await render(<App rows={[]} />);
+
+    const rows = Array.from({length: 500}, (_, i) => <li key={i}>{i}</li>);
+    const first = rows[0];
+    let reads = 0;
+    Object.defineProperty(rows, 0, {
+      get() {
+        reads++;
+        return first;
+      },
+    });
+    await render(<App rows={rows} />);
+    expect(container.firstChild.childNodes.length).toBe(rows.length);
+    expect(container.firstChild.firstChild.textContent).toBe('0');
+    expect(reads).toBeLessThan(10);
+  });
+
   it('warns about the keys of elements that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({children}) => (
@@ -221,15 +267,20 @@ describe('ReactDOMDirectUpdates', () => {
       </div>
     );
     const create = keys => keys.map(key => <b key={key} />);
+    const duplicateKey =
+      'Encountered two children with the same key, `a`. ' +
+      'Keys should be unique so that components maintain their identity across updates. ' +
+      'Non-unique keys may cause children to be duplicated and/or omitted — ' +
+      'the behavior is unsupported and could change in a future version.\n' +
+      '    in b (at **)';
     await render(<App>{create(['a'])}</App>);
     await render(<App>{create(['a', 'a'])}</App>);
-    assertConsoleErrorDev([
-      'Encountered two children with the same key, `a`. ' +
-        'Keys should be unique so that components maintain their identity across updates. ' +
-        'Non-unique keys may cause children to be duplicated and/or omitted — ' +
-        'the behavior is unsupported and could change in a future version.\n' +
-        '    in b (at **)',
-    ]);
+    assertConsoleErrorDev([duplicateKey]);
+
+    // The last addition repeats a key retained between two additions.
+    await render(<App key="mixed">{create(['b', 'a'])}</App>);
+    await render(<App key="mixed">{create(['b', 'x', 'a', 'y', 'a'])}</App>);
+    assertConsoleErrorDev([duplicateKey]);
     const List = ({count}) => (
       <div>
         <p>
@@ -576,6 +627,111 @@ describe('ReactDOMDirectUpdates', () => {
     ]);
   });
 
+  it('only looks at each update once to call getSnapshotBeforeUpdate', async () => {
+    class Snapshot extends React.Component {
+      getSnapshotBeforeUpdate() {
+        return null;
+      }
+      componentDidUpdate() {}
+      render() {
+        return this.props.value;
+      }
+    }
+    const App = ({count, value}) => {
+      const items = Array.from({length: count}, (_, i) => i);
+      return (
+        <div>
+          {[
+            ...items.map(i => (
+              <p key={i} className="row">
+                <Snapshot value={value} />
+              </p>
+            )),
+            ...items.map(i => (
+              <React.Profiler key={-i - 1} id="fiber" onRender={() => {}}>
+                <Snapshot value={value} />
+              </React.Profiler>
+            )),
+          ]}
+        </div>
+      );
+    };
+
+    const {reads} = await countReadsOfRows(App, 20);
+    const twice = await countReadsOfRows(App, 40);
+    expect(twice.text).toBe('1'.repeat(80));
+    expect(twice.reads).toBeLessThan(reads * 2.5);
+  });
+
+  it('only goes through a list once if what is in it adds something too', async () => {
+    const App = ({count, value}) => {
+      const rows = Array.from({length: count}, (_, i) =>
+        i % 2 === 0 ? (
+          <li className="row">{value === 1 ? <b>a</b> : null}</li>
+        ) : value === 1 ? (
+          <li>b</li>
+        ) : null,
+      );
+      // Without keys, or adding several goes another way.
+      return <div>{React.createElement('ul', null, ...rows)}</div>;
+    };
+    const {reads} = await countReadsOfRows(App, 40);
+    const twice = await countReadsOfRows(App, 80);
+    expect(twice.text).toBe('ab'.repeat(40));
+    expect(twice.reads).toBeLessThan(reads * 2.5);
+  });
+
+  it('fails once in each parent if several elements cannot be created', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null
+          ? this.props.name + ' failed'
+          : this.props.children;
+      }
+    }
+    const Invalid = 'not a name';
+    const App = ({count, value}) => (
+      <Boundary name="outer">
+        <section>
+          <Boundary name="inner">
+            <div>
+              {Array.from({length: count}, (_, i) => (
+                <p key={i}>
+                  <i>
+                    <u>{value === 1 ? <Invalid /> : null}</u>
+                  </i>
+                </p>
+              ))}
+            </div>
+          </Boundary>
+          <b>{value}</b>
+        </section>
+      </Boundary>
+    );
+    const counts = [1, 2, 3, 10];
+    for (let i = 0; i < counts.length; i++) {
+      const count = counts[i];
+      await render(<App key={count} count={count} value={0} />);
+      const createElement = jest.spyOn(document, 'createElement');
+      let calls;
+      try {
+        await render(<App key={count} count={count} value={1} />);
+        calls = createElement.mock.calls.filter(([type]) => type === Invalid);
+      } finally {
+        createElement.mockRestore();
+      }
+      expect(container.innerHTML).toBe(
+        '<section>inner failed<b>1</b></section>',
+      );
+      // Once in each parent, and then where it's handled, and again without pausing.
+      expect(calls.length).toBeLessThanOrEqual(count + 2);
+    }
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
@@ -639,6 +795,137 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.textContent).toBe('222');
   });
 
+  it('moves keyed children past empty siblings in order', async () => {
+    const Empty = () => null;
+    const App = ({order}) => (
+      <div>
+        {order.map(id => (id < 0 ? <Empty key={id} /> : <b key={id}>{id}</b>))}
+      </div>
+    );
+    await render(<App order={[1, 2, 3, -1, -2, -3, 4]} />);
+    const list = container.firstChild;
+    const [one, two, three, tail] = list.children;
+    // Each empty sibling stays in place, so all three moves target the tail.
+    const insert = jest.spyOn(list, 'insertBefore');
+    try {
+      await render(<App order={[-1, 3, -2, 1, -3, 2, 4]} />);
+      expect(insert).toHaveBeenCalledTimes(3);
+      [three, one, two].forEach((node, i) => {
+        expect(insert.mock.calls[i][0]).toBe(node);
+        expect(insert.mock.calls[i][1]).toBe(tail);
+        expect(list.children[i]).toBe(node);
+      });
+      expect(list.lastChild).toBe(tail);
+    } finally {
+      insert.mockRestore();
+    }
+  });
+
+  function countSiblingReads(fiber) {
+    let sibling = fiber.sibling;
+    let reads = 0;
+    Object.defineProperty(fiber, 'sibling', {
+      get() {
+        reads++;
+        return sibling;
+      },
+      set(next) {
+        sibling = next;
+      },
+      configurable: true,
+    });
+    return () => reads;
+  }
+
+  it('looks past a run of empty siblings only once when revealing them', async () => {
+    const setters = [];
+    function Cell({index, show}) {
+      const [visible, setVisible] = React.useState(false);
+      setters[index] = setVisible;
+      return show || visible ? <b>{index < 100 ? 'a' : 'b'}</b> : null;
+    }
+    function App({show}) {
+      const cells = [];
+      for (let i = 0; i < 200; i++) {
+        if (i === 100) {
+          cells.push(<i key="middle">|</i>);
+        }
+        cells.push(<Cell key={i} index={i} show={show} />);
+      }
+      return (
+        <section>
+          <div>{cells}</div>
+          <u>outside</u>
+        </section>
+      );
+    }
+    await render(<App show={false} />);
+    const [list, outside] = container.firstChild.children;
+    const separator = list.firstChild;
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    // Without a shared insertion point every earlier cell visits this one.
+    let cell = list[key].child;
+    for (let i = 1; i < 100; i++) {
+      cell = cell.sibling;
+    }
+    const reads = countSiblingReads(cell);
+    function checkList(show) {
+      expect(container.firstChild.firstChild).toBe(list);
+      expect(list.nextSibling).toBe(outside);
+      expect(list.textContent).toBe(
+        show ? 'a'.repeat(100) + '|' + 'b'.repeat(100) : '|',
+      );
+      expect(list.children[show ? 100 : 0]).toBe(separator);
+    }
+    await render(<App show={true} />);
+    checkList(true);
+    await render(<App show={false} />);
+    checkList(false);
+    // This time the new children have Placement instead of a direct update.
+    await act(() => {
+      for (let i = 0; i < setters.length; i++) {
+        setters[i](true);
+      }
+    });
+    checkList(true);
+    expect(reads()).toBeLessThan(50);
+  });
+
+  it('shares the insertion point when each sibling reveals several nodes', async () => {
+    const setters = [];
+    function Row({index}) {
+      const [open, setOpen] = React.useState(false);
+      setters[index] = setOpen;
+      return open ? (
+        <>
+          <dt>{index}</dt>
+          <dd>details</dd>
+        </>
+      ) : null;
+    }
+    const rows = Array.from({length: 200}, (_, i) => <Row key={i} index={i} />);
+    rows.splice(100, 0, <dt key="middle">middle</dt>);
+    await render(<dl>{rows}</dl>);
+    const list = container.firstChild;
+    const middle = list.firstChild;
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    let row = list[key].child;
+    for (let i = 1; i < 99; i++) {
+      row = row.sibling;
+    }
+    // Each search used to walk through all the remaining pairs.
+    const reads = countSiblingReads(row);
+    await act(() => {
+      setters.forEach(setOpen => setOpen(true));
+    });
+    expect(list.children[200]).toBe(middle);
+    const expected = Array.from({length: 200}, (_, i) => i + 'details');
+    expected.splice(100, 0, 'middle');
+    expect(list.textContent).toBe(expected.join(''));
+    expect(reads()).toBeGreaterThan(0);
+    expect(reads()).toBeLessThan(20);
+  });
+
   it('finds the place of many removed children without starting over', async () => {
     const App = ({count, value}) => (
       <div>
@@ -653,22 +940,10 @@ describe('ReactDOMDirectUpdates', () => {
     const list = container.querySelector('ul');
     const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
     // Counts how often it looks at the first child to get to the others.
-    const first = list[key].child;
-    let sibling = first.sibling;
-    let reads = 0;
-    Object.defineProperty(first, 'sibling', {
-      get() {
-        reads++;
-        return sibling;
-      },
-      set(next) {
-        sibling = next;
-      },
-      configurable: true,
-    });
+    const reads = countSiblingReads(list[key].child);
     await render(<App count={500} value={1} />);
     expect(container.querySelectorAll('li').length).toBe(500);
-    expect(reads).toBeLessThan(50);
+    expect(reads()).toBeLessThan(50);
   });
 
   it('ignores functions and symbols that an update adds', async () => {
@@ -1318,5 +1593,241 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>2</p></div>');
     await act(() => root.render(<App count={null} />));
     expect(container.innerHTML).toBe('<div><p></p></div>');
+  });
+
+  it('keeps an element that becomes the only child, wherever it was', async () => {
+    const input = <input />;
+    const cases = [
+      // The next one is the same as the first one without a key.
+      [[null, input], input, true],
+      [[false, null, input], input, true],
+      [[null, input, null], input, true],
+      [[null, input, <b />], input, true],
+      [[<b key="b" />, input], input, true],
+      [<>{[null]}</>, input, false],
+      [[<b />, input], input, false],
+      [[null, <b />, input], input, false],
+      // In a list, the place matters.
+      [[null, input], [input], false],
+      [input, [null, input], false],
+      [input, [input, null], true],
+    ];
+    const parents = [
+      'div',
+      ({children}) => <p>{children}</p>,
+      ({children}) => <p>{React.createElement('i', null, children)}</p>,
+    ];
+    for (let i = 0; i < cases.length * parents.length; i++) {
+      const Parent = parents[i % parents.length];
+      const [first, second, isKept] = cases[Math.floor(i / parents.length)];
+      const toChildren = value => (Array.isArray(value) ? value : [value]);
+      // Children in JSX are arguments, so that they don't need keys.
+      const createParent = value =>
+        React.createElement(
+          Parent,
+          null,
+          ...(value === first || Array.isArray(value)
+            ? toChildren(value)
+            : [value]),
+        );
+      const App = ({isSecond}) =>
+        isSecond && Array.isArray(second) && second.length === 1 ? (
+          <Parent children={second} />
+        ) : (
+          createParent(isSecond ? second : first)
+        );
+      await act(() => root.render(<App isSecond={false} />));
+      const before = container.querySelector('input');
+      await act(() => root.render(<App isSecond={true} />));
+      const after = container.querySelector('input');
+      expect(after).not.toBe(null);
+      expect(before === after).toBe(isKept);
+      await act(() => root.render(null));
+    }
+  });
+
+  // Comparing gives up after 100 nodes, and continues from a fiber. Every level has two.
+  it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
+    const Context = React.createContext(0);
+    for (let seed = 1; seed <= 20; seed++) {
+      let random = seed * 7919;
+      const next = count => {
+        random = (random * 1103515245 + 12345) & 0x7fffffff;
+        return (random >> 8) % count;
+      };
+      const setters = [];
+      let rendered = [];
+      const Level = ({index, levels, value}) => {
+        const [count, setCount] = React.useState(0);
+        const context = React.useContext(Context);
+        setters[index] = setCount;
+        rendered.push(index);
+        return (
+          <div title={[value, count, context].join(':')}>
+            {index + 1 < levels ? (
+              <Child index={index + 1} levels={levels} value={value} />
+            ) : (
+              <b>{value}</b>
+            )}
+          </div>
+        );
+      };
+      const isMemo = seed % 2 === 0;
+      const Child = isMemo ? React.memo(Level) : Level;
+      const App = ({levels, value, context}) => (
+        <Context value={context}>
+          <Child index={0} levels={levels} value={value} />
+        </Context>
+      );
+      let state = {levels: 45 + next(11), value: 0, context: 0};
+      const counts = Array(state.levels).fill(0);
+      const chain = document.createElement('div');
+      const chainRoot = ReactDOMClient.createRoot(chain);
+      const show = () => chainRoot.render(<App {...state} />);
+      await act(show);
+      for (let step = 0; step < 30; step++) {
+        const level = next(state.levels);
+        const setCount = setters[level];
+        rendered = [];
+        switch (next(5)) {
+          case 0:
+            state = {...state, levels: 45 + next(11)};
+            await act(show);
+            while (counts.length < state.levels) {
+              counts.push(0);
+            }
+            counts.length = state.levels;
+            break;
+          case 1:
+            state = {...state, value: state.value + 1};
+            await act(show);
+            break;
+          case 2:
+            state = {...state, context: state.context + 1};
+            await act(show);
+            break;
+          case 3:
+            counts[level]++;
+            await act(() => setCount(count => count + 1));
+            // What's inside of it has the same props, but only memo compares those.
+            expect(new Set(rendered)).toEqual(
+              new Set(
+                isMemo ? [level] : counts.map((_, index) => index).slice(level),
+              ),
+            );
+            break;
+          case 4:
+            // An update from the top is interrupted by one deep in the tree.
+            state = {...state, value: state.value + 1};
+            counts[level]++;
+            await act(() => {
+              React.startTransition(show);
+              ReactDOM.flushSync(() => setCount(count => count + 1));
+            });
+            break;
+        }
+        const titles = Array.from(chain.querySelectorAll('div')).map(
+          node => node.title,
+        );
+        expect(titles).toEqual(
+          counts.map(count => [state.value, count, state.context].join(':')),
+        );
+        expect(chain.textContent).toBe(String(state.value));
+      }
+      await act(() => chainRoot.unmount());
+    }
+  });
+
+  it('does not add the children of an element that only has text', async () => {
+    const App = ({value}) => (
+      <section>
+        <noscript>
+          <b title={value} />
+        </noscript>
+        <i title={value} />
+      </section>
+    );
+    await render(<App value="a" />);
+    expect(container.innerHTML).toBe(
+      '<section><noscript></noscript><i title="a"></i></section>',
+    );
+    await render(<App value="b" />);
+    expect(container.innerHTML).toBe(
+      '<section><noscript></noscript><i title="b"></i></section>',
+    );
+  });
+
+  it('can replace an element in a textarea after it changed', async () => {
+    const {assertConsoleErrorDev} = require('internal-test-utils');
+    const App = ({children}) => (
+      <section>
+        <textarea>{children}</textarea>
+      </section>
+    );
+    await render(
+      <App>
+        <b title="a" />
+      </App>,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)\n' +
+        '    in App (at **)',
+    ]);
+    const textarea = container.querySelector('textarea');
+    await render(
+      <App>
+        <b title="b" />
+      </App>,
+    );
+    expect(textarea.childNodes.length).toBe(0);
+    await render(<App>{1}</App>);
+    expect(container.querySelector('textarea')).toBe(textarea);
+  });
+
+  it('cleans up what nested parents remove from the outside in', async () => {
+    let log = [];
+    const Removed = ({name}) => {
+      React.useLayoutEffect(() => () => log.push(name), [name]);
+      return <i>{name}</i>;
+    };
+    const App = ({value}) => {
+      const removed = name => (value === 0 ? <Removed name={name} /> : null);
+      return (
+        <div>
+          {removed('first in div')}
+          <section>
+            {removed('first in section')}
+            <p>
+              {removed('only in p')}
+              <b>{value}</b>
+            </p>
+            {removed('last in section')}
+          </section>
+          <section>{removed('only in the second section')}</section>
+          <section>
+            <b>{value}</b>
+            {removed('last in the third section')}
+          </section>
+          {removed('last in div')}
+        </div>
+      );
+    };
+    await act(() => root.render(<App value={0} />));
+    log = [];
+    await act(() => root.render(<App value={1} />));
+    expect(log).toEqual([
+      'first in div',
+      'last in div',
+      'first in section',
+      'last in section',
+      'only in p',
+      'only in the second section',
+      'last in the third section',
+    ]);
+    expect(container.innerHTML).toBe(
+      '<div><section><p><b>1</b></p></section><section></section>' +
+        '<section><b>1</b></section></div>',
+    );
   });
 });

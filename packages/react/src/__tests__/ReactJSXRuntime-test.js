@@ -219,6 +219,22 @@ describe('ReactJSXRuntime', () => {
     ]);
   });
 
+  // @gate __DEV__
+  it('gives the props of elements with a key the same shape', () => {
+    function Child() {}
+    const Memo = React.memo(Child);
+    const getKeyGetter = element =>
+      Object.getOwnPropertyDescriptor(element.props, 'key').get;
+    [Child, Memo, 'div'].forEach(type => {
+      expect(getKeyGetter(JSXRuntime.jsx(type, {}, 'a'))).toBe(
+        getKeyGetter(JSXRuntime.jsx(type, {}, 'b')),
+      );
+    });
+    expect(getKeyGetter(JSXRuntime.jsx(Child, {}, 'a'))).not.toBe(
+      getKeyGetter(JSXRuntime.jsx('div', {}, 'a')),
+    );
+  });
+
   it('warns when a jsxs is passed something that is not an array', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);

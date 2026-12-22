@@ -17,6 +17,7 @@ let Suspense;
 let SuspenseList;
 let ViewTransition;
 let act;
+let assertConsoleErrorDev;
 let assertLog;
 let Scheduler;
 let textCache;
@@ -32,13 +33,13 @@ describe('ReactDOMViewTransition', () => {
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
-    assertLog = require('internal-test-utils').assertLog;
+    ({assertConsoleErrorDev, assertLog} = require('internal-test-utils'));
     Activity = React.Activity;
     Suspense = React.Suspense;
     ViewTransition = React.ViewTransition;
     startTransition = React.startTransition;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -249,6 +250,30 @@ describe('ReactDOMViewTransition', () => {
         document.startViewTransition = originalStartViewTransition;
       } else {
         delete document.startViewTransition;
+      }
+    });
+
+    // Regression test for https://github.com/react/react/issues/37765
+    // @gate enableViewTransition
+    it('can animate in a root whose container is a ShadowRoot', async () => {
+      const shadowRoot = container.attachShadow({mode: 'open'});
+      const root = ReactDOMClient.createRoot(shadowRoot);
+      function App({step}) {
+        return step === 1 ? (
+          <ViewTransition>
+            <p>Shown</p>
+          </ViewTransition>
+        ) : null;
+      }
+      const htmlStyle = document.documentElement.style;
+      // JSDOM doesn't know this property.
+      htmlStyle.viewTransitionName = '';
+      for (let step = 0; step < 4; step++) {
+        await act(() => {
+          startTransition(() => root.render(<App step={step % 2} />));
+        });
+        expect(shadowRoot.textContent).toBe(step % 2 === 1 ? 'Shown' : '');
+        expect(htmlStyle.viewTransitionName).toBe('');
       }
     });
 
@@ -490,6 +515,38 @@ describe('ReactDOMViewTransition', () => {
       expect(onUpdate).toHaveBeenCalledTimes(1);
       // onEnter should NOT fire on an update
       expect(onEnter).not.toHaveBeenCalled();
+    });
+
+    // @gate enableViewTransition
+    it('restores the names of what stays if something next to it is removed', async () => {
+      const onUpdate = jest.fn();
+      const App = ({items}) => (
+        <ViewTransition onUpdate={onUpdate}>
+          {items.map(item => (
+            <p key={item} style={{viewTransitionName: item}}>
+              {item}
+            </p>
+          ))}
+        </ViewTransition>
+      );
+      const root = ReactDOMClient.createRoot(container);
+      const show = items =>
+        act(() => startTransition(() => root.render(<App items={items} />)));
+      await show(['a', 'b', 'c', 'd']);
+      const stays = container.childNodes[1];
+      const steps = [
+        ['b', 'c'],
+        ['b', 'e', 'c'],
+        ['c', 'b'],
+      ];
+      for (let i = 0; i < steps.length; i++) {
+        const items = steps[i];
+        onUpdate.mockClear();
+        await show(items);
+        expect(onUpdate).toHaveBeenCalledTimes(1);
+        expect(container.textContent).toBe(items.join(''));
+        expect(stays.style.viewTransitionName).toBe('b');
+      }
     });
 
     // @gate enableViewTransition
@@ -2036,6 +2093,90 @@ describe('ReactDOMViewTransition', () => {
       restoreStyles();
     });
 
+    // @gate enableViewTransition
+    it('does not animate an element that already rendered in an urgent update', async () => {
+      const elements = [<i key="i">{null}</i>, <i key="i">{null}</i>];
+      let setCount;
+      function Empty() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return elements[Math.min(count, 1)];
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <ViewTransition>
+            <Empty />
+          </ViewTransition>,
+        ),
+      );
+      await act(() => setCount(1));
+      const start = jest.fn(document.startViewTransition);
+      document.startViewTransition = start;
+      await act(() => startTransition(() => setCount(2)));
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    // @gate enableViewTransition
+    it('does not animate what a paused transition changed and then changed back', async () => {
+      const {waitFor} = require('internal-test-utils');
+      const startViewTransition = jest.fn(document.startViewTransition);
+      document.startViewTransition = startViewTransition;
+      const elements = [<b title="0">text</b>, <b title="1">text</b>];
+      let setCount;
+      const setSlow = [];
+      let setInput;
+      function Counter() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        Scheduler.log('Counter ' + count);
+        return elements[count % 2];
+      }
+      function Slow({index}) {
+        const [slow, _setSlow] = React.useState(0);
+        setSlow[index] = _setSlow;
+        Scheduler.log('Slow ' + slow);
+        return null;
+      }
+      function Input() {
+        const [input, _setInput] = React.useState('');
+        setInput = _setInput;
+        return input;
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <>
+            <Input />
+            <ViewTransition>
+              <div>
+                <p>
+                  <Counter />
+                </p>
+              </div>
+            </ViewTransition>
+            <Slow index={0} />
+            <Slow index={1} />
+          </>,
+        ),
+      );
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => {
+          setCount(1);
+          setSlow.forEach(setState => setState(1));
+        });
+        await waitFor(['Counter 1', 'Slow 1']);
+        ReactDOM.flushSync(() => setInput('typed'));
+        React.startTransition(() => setCount(2));
+      });
+      Scheduler.unstable_clearLog();
+      expect(container.innerHTML).toBe(
+        'typed<div><p><b title="0">text</b></p></div>',
+      );
+      expect(startViewTransition).not.toHaveBeenCalled();
+    });
+
     it('does not start a view transition if only the state of a component changed', async () => {
       if (!gate(flags => flags.enableViewTransition)) {
         return;
@@ -2515,5 +2656,102 @@ describe('ReactDOMViewTransition', () => {
         pendingUpdate();
       });
     });
+
+    // The boundary has no effects, so the transition is the first commit in which
+    // anything visits it after the mutation phase.
+    // @gate enableViewTransition
+    it('removes the names it added inside of a boundary that had no effects', async () => {
+      function App({step}) {
+        const boundaries = [
+          <ViewTransition key="update">
+            <p>{'updated ' + step}</p>
+          </ViewTransition>,
+          step > 0 ? (
+            <ViewTransition key="enter">
+              <p>entered</p>
+            </ViewTransition>
+          ) : null,
+          <section key="nested">
+            {'long'.repeat(step)}
+            <div>
+              <ViewTransition>
+                <p>nested</p>
+              </ViewTransition>
+            </div>
+          </section>,
+        ];
+        return (
+          <>
+            <Suspense fallback="Loading">{boundaries}</Suspense>
+            <Activity>{boundaries}</Activity>
+          </>
+        );
+      }
+
+      const names = [];
+      document.startViewTransition = function ({update}) {
+        update();
+        container.querySelectorAll('p').forEach(p => {
+          names.push(p.style.viewTransitionName);
+        });
+        return {
+          ready: Promise.resolve(),
+          finished: Promise.resolve(),
+          skipTransition() {},
+        };
+      };
+
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App step={0} />));
+      await act(() => {
+        startTransition(() => root.render(<App step={1} />));
+      });
+
+      // They had names during the transition, and don't anymore.
+      expect(names.filter(name => !!name).length).toBeGreaterThan(3);
+      const elements = Array.from(container.querySelectorAll('p'));
+      expect(elements.length).toBe(6);
+      expect(elements.filter(p => !!p.style.viewTransitionName)).toEqual([]);
+    });
+  });
+
+  // Regression test for https://github.com/react/react/issues/37866
+  // @gate enableViewTransition
+  it('does not warn about a name that another ViewTransition had before', async () => {
+    function App({first, second}) {
+      return (
+        <>
+          <ViewTransition name={first}>
+            <i />
+          </ViewTransition>
+          {second && (
+            <ViewTransition name={second}>
+              <b />
+            </ViewTransition>
+          )}
+        </>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App first="cover" />));
+    await act(() => root.render(<App />));
+    await act(() => root.render(<App second="cover" />));
+    // They can also swap their names.
+    await act(() => root.render(<App first="other" second="cover" />));
+    await act(() => root.render(<App first="cover" second="other" />));
+
+    // It still warns if both are there at the same time.
+    await act(() => root.render(<App first="other" second="other" />));
+    assertConsoleErrorDev([
+      'There are two <ViewTransition name="other"> components with the same name mounted ' +
+        'at the same time. This is not supported and will cause View Transitions ' +
+        'to error. Try to use a more unique name e.g. by using a namespace prefix ' +
+        'and adding the id of an item to the name.\n' +
+        '    in ViewTransition (at **)\n' +
+        '    in App (at **)',
+      'The existing <ViewTransition name="other"> duplicate has this stack trace.\n' +
+        '    in ViewTransition (at **)\n' +
+        '    in App (at **)',
+    ]);
   });
 });

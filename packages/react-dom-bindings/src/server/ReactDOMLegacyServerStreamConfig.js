@@ -34,14 +34,14 @@ export function beginWriting(destination: Destination) {}
 
 export function writeChunk(
   destination: Destination,
-  chunk: Chunk | PrecomputedChunk | BinaryChunk,
+  chunk: Chunk | PrecomputedChunk | BinaryChunk | string,
 ): void {
   writeChunkAndReturn(destination, chunk);
 }
 
 export function writeChunkAndReturn(
   destination: Destination,
-  chunk: Chunk | PrecomputedChunk | BinaryChunk,
+  chunk: Chunk | PrecomputedChunk | BinaryChunk | string,
 ): boolean {
   return destination.push(chunk);
 }

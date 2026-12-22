@@ -506,6 +506,9 @@ describe('ReactCache', () => {
     expect(renderedCacheSignal.reason.message).toContain(
       'This render completed successfully.',
     );
+    // Its stack would keep everything that was rendered in memory for as long
+    // as something has the signal.
+    expect(renderedCacheSignal.reason.stack).not.toContain('\n    at ');
   });
 
   it('cacheSignal() aborts when the render is aborted', async () => {

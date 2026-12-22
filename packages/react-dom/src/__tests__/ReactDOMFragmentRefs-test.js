@@ -3945,4 +3945,56 @@ describe('FragmentRefs', () => {
       expect(logs).toEqual([]);
     });
   });
+
+  // Regression test for https://github.com/react/react/issues/38253
+  it.each(['Suspense', 'Activity'])(
+    'includes children of a %s boundary that hydrates later',
+    async kind => {
+      const {TextEncoder} = require('util');
+      global.TextEncoder ??= TextEncoder;
+      const ReactDOMServer = require('react-dom/server.browser');
+      const Boundary = kind === 'Suspense' ? React.Suspense : Activity;
+      const logs = [];
+      const observed = [];
+      function attach(fragment) {
+        fragment.addEventListener('ping', event => {
+          logs.push(event.target.id || event.target.nodeValue);
+        });
+        fragment.observeUsing({
+          observe: target => observed.push(target.id),
+          unobserve() {},
+          disconnect() {},
+        });
+      }
+      const app = (
+        <main>
+          <Fragment ref={attach}>
+            <Boundary>
+              <p id="outer">
+                <input id="inner" />
+              </p>
+              text
+              <Boundary>
+                <p id="nested" />
+              </Boundary>
+            </Boundary>
+          </Fragment>
+        </main>
+      );
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      await act(() => {
+        ReactDOMClient.hydrateRoot(container, app);
+      });
+      const text = Array.from(container.firstChild.childNodes).find(
+        node => node.nodeType === Node.TEXT_NODE,
+      );
+      const inner = document.getElementById('inner');
+      const nested = document.getElementById('nested');
+      [inner, text, nested].forEach(target => {
+        target.dispatchEvent(new Event('ping', {bubbles: true}));
+      });
+      expect(logs).toEqual(['inner', 'text', 'nested']);
+      expect(observed).toEqual(['outer', 'nested']);
+    },
+  );
 });

@@ -14,37 +14,31 @@ import type {
   SuspenseInstance,
 } from '../client/ReactFiberConfigDOM';
 import type {DOMEventName} from '../events/DOMEventNames';
-import type {EventSystemFlags} from './EventSystemFlags';
-import type {FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
 
 import {
   unstable_scheduleCallback as scheduleCallback,
   unstable_NormalPriority as NormalPriority,
 } from 'scheduler';
-import {
-  getNearestMountedFiber,
-  getContainerFromFiber,
-  getActivityInstanceFromFiber,
-  getSuspenseInstanceFromFiber,
-} from 'react-reconciler/src/ReactFiberTreeReflection';
+import {getNearestMountedFiber} from 'react-reconciler/src/ReactFiberTreeReflection';
 import {
   findInstanceBlockingEvent,
   findInstanceBlockingTarget,
+  return_targetInst,
+  setEventReplaying,
+  getDehydratedInstance,
 } from './ReactDOMEventListener';
+import {isDiscreteEventThatRequiresHydration} from './DOMEventProperties';
+import {dispatchEventForPluginEventSystem} from './DOMPluginEventSystem';
+import {type EventSystemFlags, IS_CAPTURE_PHASE} from './EventSystemFlags';
 import {setReplayingEvent, resetReplayingEvent} from './CurrentReplayingEvent';
 import {
   getInstanceFromNode,
   getClosestInstanceFromNode,
   getFiberCurrentPropsFromNode,
 } from '../client/ReactDOMComponentTree';
-import {
-  HostRoot,
-  ActivityComponent,
-  SuspenseComponent,
-} from 'react-reconciler/src/ReactWorkTags';
+import {HostRoot} from 'react-reconciler/src/ReactWorkTags';
 import {isHigherEventPriority} from 'react-reconciler/src/ReactEventPriorities';
-import {isRootDehydrated} from 'react-reconciler/src/ReactFiberShellHydration';
 import {dispatchReplayedFormAction} from './plugins/FormActionEventPlugin';
 import {
   resolveUpdatePriority,
@@ -54,6 +48,7 @@ import {
 import {
   attemptContinuousHydration,
   attemptHydrationAtCurrentPriority,
+  attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
@@ -76,14 +71,21 @@ type QueuedReplayableEvent = {
 
 let hasScheduledReplayAttempt = false;
 
-// The last of each continuous event type. We only need to replay the last one
-// if the last target was dehydrated.
-let queuedFocus: null | QueuedReplayableEvent = null;
-let queuedDrag: null | QueuedReplayableEvent = null;
-let queuedMouse: null | QueuedReplayableEvent = null;
-// For pointer events there can be one latest event per pointerId.
-const queuedPointers: Map<number, QueuedReplayableEvent> = new Map();
-const queuedPointerCaptures: Map<number, QueuedReplayableEvent> = new Map();
+// The kinds of continuous events that can be replayed, in the order in which this
+// happens. The second event of each means that there's nothing to replay anymore.
+const continuousEventKinds: Array<[DOMEventName, DOMEventName]> = [
+  ['focusin', 'focusout'],
+  ['dragenter', 'dragleave'],
+  ['mouseover', 'mouseout'],
+  ['pointerover', 'pointerout'],
+  ['gotpointercapture', 'lostpointercapture'],
+];
+// The last event of each kind. We only need to replay the last one if the last
+// target was dehydrated. For pointer events there can be one latest event per
+// pointerId. All others don't have one.
+const queuedContinuousEvents: Array<Map<number | void, QueuedReplayableEvent>> =
+  // Not a loop, so that a bundler can leave this out if nothing hydrates.
+  [new Map(), new Map(), new Map(), new Map(), new Map()];
 // We could consider replaying selectionchange and touchmoves too.
 
 const queuedChangeEventTargets: Array<EventTarget> = [];
@@ -95,111 +97,47 @@ type QueuedHydrationTarget = {
 };
 const queuedExplicitHydrationTargets: Array<QueuedHydrationTarget> = [];
 
-const discreteReplayableEvents: Array<DOMEventName> = [
-  'mousedown',
-  'mouseup',
-  'touchcancel',
-  'touchend',
-  'touchstart',
-  'auxclick',
-  'dblclick',
-  'pointercancel',
-  'pointerdown',
-  'pointerup',
-  'dragend',
-  'dragstart',
-  'drop',
-  'compositionend',
-  'compositionstart',
-  'keydown',
-  'keypress',
-  'keyup',
-  'input',
-  'textInput', // Intentionally camelCase
-  'copy',
-  'cut',
-  'paste',
-  'click',
-  'change',
-  'contextmenu',
-  'reset',
-  // 'submit', // stopPropagation blocks the replay mechanism
-];
-
-export function isDiscreteEventThatRequiresHydration(
-  eventType: DOMEventName,
-): boolean {
-  return discreteReplayableEvents.indexOf(eventType) > -1;
-}
-
-function createQueuedReplayableEvent(
-  blockedOn: null | Container | ActivityInstance | SuspenseInstance,
-  domEventName: DOMEventName,
-  eventSystemFlags: EventSystemFlags,
-  targetContainer: EventTarget,
-  nativeEvent: AnyNativeEvent,
-): QueuedReplayableEvent {
-  return {
-    blockedOn,
-    domEventName,
-    eventSystemFlags,
-    nativeEvent,
-    targetContainers: [targetContainer],
-  };
-}
-
 // Resets the replaying for this type of continuous event to no event.
 export function clearIfContinuousEvent(
   domEventName: DOMEventName,
   nativeEvent: AnyNativeEvent,
 ): void {
-  switch (domEventName) {
-    case 'focusin':
-    case 'focusout':
-      queuedFocus = null;
-      break;
-    case 'dragenter':
-    case 'dragleave':
-      queuedDrag = null;
-      break;
-    case 'mouseover':
-    case 'mouseout':
-      queuedMouse = null;
-      break;
-    case 'pointerover':
-    case 'pointerout': {
-      const pointerId = (nativeEvent as any as PointerEventType).pointerId;
-      queuedPointers.delete(pointerId);
-      break;
-    }
-    case 'gotpointercapture':
-    case 'lostpointercapture': {
-      const pointerId = (nativeEvent as any as PointerEventType).pointerId;
-      queuedPointerCaptures.delete(pointerId);
-      break;
+  for (let i = 0; i < continuousEventKinds.length; i++) {
+    if (continuousEventKinds[i].includes(domEventName)) {
+      queuedContinuousEvents[i].delete(
+        (nativeEvent as any as PointerEventType).pointerId,
+      );
     }
   }
 }
 
-function accumulateOrCreateContinuousQueuedReplayableEvent(
-  existingQueuedEvent: null | QueuedReplayableEvent,
+export function queueIfContinuousEvent(
   blockedOn: null | Container | ActivityInstance | SuspenseInstance,
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
   targetContainer: EventTarget,
   nativeEvent: AnyNativeEvent,
-): QueuedReplayableEvent {
+): boolean {
+  const kind = continuousEventKinds.findIndex(
+    ([replayedEvent]) => replayedEvent === domEventName,
+  );
+  if (kind === -1) {
+    return false;
+  }
+  const queuedEvents = queuedContinuousEvents[kind];
+  const pointerId = (nativeEvent as any as PointerEventType).pointerId;
+  const existingQueuedEvent = queuedEvents.get(pointerId);
   if (
-    existingQueuedEvent === null ||
+    existingQueuedEvent === undefined ||
     existingQueuedEvent.nativeEvent !== nativeEvent
   ) {
-    const queuedEvent = createQueuedReplayableEvent(
+    queuedEvents.set(pointerId, {
       blockedOn,
       domEventName,
       eventSystemFlags,
-      targetContainer,
       nativeEvent,
-    );
+      targetContainers: [targetContainer],
+    });
     if (blockedOn !== null) {
       const fiber = getInstanceFromNode(blockedOn);
       if (fiber !== null) {
@@ -207,7 +145,7 @@ function accumulateOrCreateContinuousQueuedReplayableEvent(
         attemptContinuousHydration(fiber);
       }
     }
-    return queuedEvent;
+    return true;
   }
   // If we have already queued this exact event, then it's because
   // the different event systems have different DOM event listeners.
@@ -222,140 +160,31 @@ function accumulateOrCreateContinuousQueuedReplayableEvent(
   ) {
     targetContainers.push(targetContainer);
   }
-  return existingQueuedEvent;
-}
-
-export function queueIfContinuousEvent(
-  blockedOn: null | Container | ActivityInstance | SuspenseInstance,
-  domEventName: DOMEventName,
-  eventSystemFlags: EventSystemFlags,
-  targetContainer: EventTarget,
-  nativeEvent: AnyNativeEvent,
-): boolean {
-  // These set relatedTarget to null because the replayed event will be treated as if we
-  // moved from outside the window (no target) onto the target once it hydrates.
-  // Instead of mutating we could clone the event.
-  switch (domEventName) {
-    case 'focusin': {
-      const focusEvent = nativeEvent as any as FocusEvent;
-      queuedFocus = accumulateOrCreateContinuousQueuedReplayableEvent(
-        queuedFocus,
-        blockedOn,
-        domEventName,
-        eventSystemFlags,
-        targetContainer,
-        focusEvent,
-      );
-      return true;
-    }
-    case 'dragenter': {
-      const dragEvent = nativeEvent as any as DragEvent;
-      queuedDrag = accumulateOrCreateContinuousQueuedReplayableEvent(
-        queuedDrag,
-        blockedOn,
-        domEventName,
-        eventSystemFlags,
-        targetContainer,
-        dragEvent,
-      );
-      return true;
-    }
-    case 'mouseover': {
-      const mouseEvent = nativeEvent as any as MouseEvent;
-      queuedMouse = accumulateOrCreateContinuousQueuedReplayableEvent(
-        queuedMouse,
-        blockedOn,
-        domEventName,
-        eventSystemFlags,
-        targetContainer,
-        mouseEvent,
-      );
-      return true;
-    }
-    case 'pointerover': {
-      const pointerEvent = nativeEvent as any as PointerEventType;
-      const pointerId = pointerEvent.pointerId;
-      queuedPointers.set(
-        pointerId,
-        accumulateOrCreateContinuousQueuedReplayableEvent(
-          queuedPointers.get(pointerId) || null,
-          blockedOn,
-          domEventName,
-          eventSystemFlags,
-          targetContainer,
-          pointerEvent,
-        ),
-      );
-      return true;
-    }
-    case 'gotpointercapture': {
-      const pointerEvent = nativeEvent as any as PointerEventType;
-      const pointerId = pointerEvent.pointerId;
-      queuedPointerCaptures.set(
-        pointerId,
-        accumulateOrCreateContinuousQueuedReplayableEvent(
-          queuedPointerCaptures.get(pointerId) || null,
-          blockedOn,
-          domEventName,
-          eventSystemFlags,
-          targetContainer,
-          pointerEvent,
-        ),
-      );
-      return true;
-    }
-  }
-  return false;
+  return true;
 }
 
 // Check if this target is unblocked. Returns true if it's unblocked.
 function attemptExplicitHydrationTarget(
   queuedTarget: QueuedHydrationTarget,
 ): void {
-  // TODO: This function shares a lot of logic with findInstanceBlockingEvent.
-  // Try to unify them. It's a bit tricky since it would require two return
-  // values.
   const targetInst = getClosestInstanceFromNode(queuedTarget.target);
-  if (targetInst !== null) {
-    const nearestMounted = getNearestMountedFiber(targetInst);
-    if (nearestMounted !== null) {
-      const tag = nearestMounted.tag;
-      if (tag === SuspenseComponent) {
-        const instance = getSuspenseInstanceFromFiber(nearestMounted);
-        if (instance !== null) {
-          // We're blocked on hydrating this boundary.
-          // Increase its priority.
-          queuedTarget.blockedOn = instance;
-          attemptHydrationAtPriority(queuedTarget.priority, () => {
-            attemptHydrationAtCurrentPriority(nearestMounted);
-          });
-
-          return;
-        }
-      } else if (tag === ActivityComponent) {
-        const instance = getActivityInstanceFromFiber(nearestMounted);
-        if (instance !== null) {
-          // We're blocked on hydrating this boundary.
-          // Increase its priority.
-          queuedTarget.blockedOn = instance;
-          attemptHydrationAtPriority(queuedTarget.priority, () => {
-            attemptHydrationAtCurrentPriority(nearestMounted);
-          });
-
-          return;
-        }
-      } else if (tag === HostRoot) {
-        const root: FiberRoot = nearestMounted.stateNode;
-        if (isRootDehydrated(root)) {
-          queuedTarget.blockedOn = getContainerFromFiber(nearestMounted);
-          // We don't currently have a way to increase the priority of
-          // a root other than sync.
-          return;
-        }
-      }
-    }
+  const nearestMounted =
+    targetInst === null ? null : getNearestMountedFiber(targetInst);
+  queuedTarget.blockedOn =
+    nearestMounted === null ? null : getDehydratedInstance(nearestMounted);
+  // We don't currently have a way to increase the priority of
+  // a root other than sync.
+  if (
+    nearestMounted !== null &&
+    queuedTarget.blockedOn !== null &&
+    nearestMounted.tag !== HostRoot
+  ) {
+    // We're blocked on hydrating this boundary.
+    // Increase its priority.
+    attemptHydrationAtPriority(queuedTarget.priority, () => {
+      attemptHydrationAtCurrentPriority(nearestMounted);
+    });
   }
-  queuedTarget.blockedOn = null;
 }
 
 export function queueExplicitHydrationTarget(target: Node): void {
@@ -416,16 +245,6 @@ function attemptReplayContinuousQueuedEvent(
   return true;
 }
 
-function attemptReplayContinuousQueuedEventInMap(
-  queuedEvent: QueuedReplayableEvent,
-  key: number,
-  map: Map<number, QueuedReplayableEvent>,
-): void {
-  if (attemptReplayContinuousQueuedEvent(queuedEvent)) {
-    map.delete(key);
-  }
-}
-
 function replayChangeEvent(target: EventTarget): void {
   // Dispatch a fake "change" event for the input.
   const element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =
@@ -454,17 +273,13 @@ function replayChangeEvent(target: EventTarget): void {
 function replayUnblockedEvents() {
   hasScheduledReplayAttempt = false;
   // Replay any continuous events.
-  if (queuedFocus !== null && attemptReplayContinuousQueuedEvent(queuedFocus)) {
-    queuedFocus = null;
-  }
-  if (queuedDrag !== null && attemptReplayContinuousQueuedEvent(queuedDrag)) {
-    queuedDrag = null;
-  }
-  if (queuedMouse !== null && attemptReplayContinuousQueuedEvent(queuedMouse)) {
-    queuedMouse = null;
-  }
-  queuedPointers.forEach(attemptReplayContinuousQueuedEventInMap);
-  queuedPointerCaptures.forEach(attemptReplayContinuousQueuedEventInMap);
+  queuedContinuousEvents.forEach(queuedEvents => {
+    queuedEvents.forEach((queuedEvent, pointerId) => {
+      if (attemptReplayContinuousQueuedEvent(queuedEvent)) {
+        queuedEvents.delete(pointerId);
+      }
+    });
+  });
   if (enableHydrationChangeEvent) {
     for (let i = 0; i < queuedChangeEventTargets.length; i++) {
       replayChangeEvent(queuedChangeEventTargets[i]);
@@ -572,19 +387,11 @@ function scheduleReplayQueueIfNeeded(formReplayingQueue: FormReplayingQueue) {
 export function retryIfBlockedOn(
   unblocked: Container | SuspenseInstance | ActivityInstance,
 ): void {
-  if (queuedFocus !== null) {
-    scheduleCallbackIfUnblocked(queuedFocus, unblocked);
-  }
-  if (queuedDrag !== null) {
-    scheduleCallbackIfUnblocked(queuedDrag, unblocked);
-  }
-  if (queuedMouse !== null) {
-    scheduleCallbackIfUnblocked(queuedMouse, unblocked);
-  }
-  const unblock = (queuedEvent: QueuedReplayableEvent) =>
-    scheduleCallbackIfUnblocked(queuedEvent, unblocked);
-  queuedPointers.forEach(unblock);
-  queuedPointerCaptures.forEach(unblock);
+  queuedContinuousEvents.forEach(queuedEvents => {
+    queuedEvents.forEach(queuedEvent => {
+      scheduleCallbackIfUnblocked(queuedEvent, unblocked);
+    });
+  });
 
   for (let i = 0; i < queuedExplicitHydrationTargets.length; i++) {
     const queuedTarget = queuedExplicitHydrationTargets[i];
@@ -673,4 +480,77 @@ export function retryIfBlockedOn(
       // We must continue for any further queued actions.
     }
   }
+}
+
+// Called for an event on something that isn't hydrated yet.
+function dispatchBlockedEvent(
+  initialBlockedOn: Container | SuspenseInstance | ActivityInstance,
+  domEventName: DOMEventName,
+  eventSystemFlags: EventSystemFlags,
+  targetContainer: EventTarget,
+  nativeEvent: AnyNativeEvent,
+): void {
+  let blockedOn: null | Container | SuspenseInstance | ActivityInstance =
+    initialBlockedOn;
+  if (
+    queueIfContinuousEvent(
+      blockedOn,
+      domEventName,
+      eventSystemFlags,
+      targetContainer,
+      nativeEvent,
+    )
+  ) {
+    nativeEvent.stopPropagation();
+    return;
+  }
+  // We need to clear only if we didn't queue because
+  // queueing is accumulative.
+  clearIfContinuousEvent(domEventName, nativeEvent);
+
+  if (
+    eventSystemFlags & IS_CAPTURE_PHASE &&
+    isDiscreteEventThatRequiresHydration(domEventName)
+  ) {
+    while (blockedOn !== null) {
+      const fiber = getInstanceFromNode(blockedOn);
+      if (fiber !== null) {
+        attemptSynchronousHydration(fiber);
+      }
+      const nextBlockedOn = findInstanceBlockingEvent(nativeEvent);
+      if (nextBlockedOn === null) {
+        dispatchEventForPluginEventSystem(
+          domEventName,
+          eventSystemFlags,
+          nativeEvent,
+          return_targetInst,
+          targetContainer,
+        );
+      }
+      if (nextBlockedOn === blockedOn) {
+        break;
+      }
+      blockedOn = nextBlockedOn;
+    }
+    if (blockedOn !== null) {
+      nativeEvent.stopPropagation();
+    }
+    return;
+  }
+
+  // This is not replayable so we'll invoke it but without a target,
+  // in case the event system needs to trace it.
+  dispatchEventForPluginEventSystem(
+    domEventName,
+    eventSystemFlags,
+    nativeEvent,
+    null,
+    targetContainer,
+  );
+}
+
+// Called before the first root that hydrates is created, like enableHydration in
+// the reconciler.
+export function enableEventReplaying(): void {
+  setEventReplaying({clearIfContinuousEvent, dispatchBlockedEvent});
 }

@@ -7,11 +7,7 @@
  * @flow
  */
 
-import type {
-  Destination,
-  Chunk,
-  PrecomputedChunk,
-} from './ReactServerStreamConfig';
+import type {Destination, Chunk} from './ReactServerStreamConfig';
 import type {
   ReactNodeList,
   ReactContext,
@@ -79,6 +75,7 @@ import {
   pushStartInstance,
   pushEndInstance,
   pushSegmentFinale,
+  pushEncodedChunks,
   getChildFormatContext,
   getSuspenseFallbackFormatContext,
   getSuspenseContentFormatContext,
@@ -129,6 +126,7 @@ import {
   finishHooks,
   checkDidRenderIdHook,
   resetHooksState,
+  saveHooksState,
   HooksDispatcher,
   currentResumableState,
   setCurrentResumableState,
@@ -365,8 +363,8 @@ type Segment = {
   status: 0 | 1 | 2 | 3 | 4 | 5,
   parentFlushed: boolean, // typically a segment will be flushed by its parent, except if its parent was already flushed
   id: number, // starts as 0 and is lazily assigned if the parent flushes early
-  +index: number, // the index within the parent's chunks or 0 at the root
-  +chunks: Array<Chunk | PrecomputedChunk>,
+  index: number, // the index within the parent's chunks or 0 at the root
+  chunks: Array<any>, // what the config pushed, and once it's finished, one Chunk for everything between two children
   +children: Array<Segment>,
   +preambleChildren: Array<Segment>,
   // The context that this segment was created in.
@@ -1207,6 +1205,10 @@ function rerenderStalledTask(request: Request, task: Task): void {
 
   const prevContext = getActiveContext();
   const prevDispatcher = ReactSharedInternals.H;
+  // If a component renders something else to a string, it continues with its own
+  // hooks after that.
+  const restoreHooksState =
+    prevDispatcher === HooksDispatcher ? saveHooksState() : null;
   ReactSharedInternals.H = HooksDispatcher;
   const prevAsyncDispatcher = ReactSharedInternals.A;
   ReactSharedInternals.A = DefaultAsyncDispatcher;
@@ -1235,7 +1237,7 @@ function rerenderStalledTask(request: Request, task: Task): void {
     ReactSharedInternals.A = prevAsyncDispatcher;
 
     ReactSharedInternals.getCurrentStack = prevGetCurrentStackImpl;
-    if (prevDispatcher === HooksDispatcher) {
+    if (restoreHooksState !== null) {
       // This means that we were in a reentrant work loop. This could happen
       // in a renderer that supports synchronous work like renderToString,
       // when it's called from within another renderer.
@@ -1244,6 +1246,7 @@ function rerenderStalledTask(request: Request, task: Task): void {
       // context again. However, when we're inside a synchronous loop like this
       // we'll to restore the context to what it was before returning.
       switchContext(prevContext);
+      restoreHooksState();
     }
     currentRequest = prevRequest;
     request.status = prevStatus;
@@ -5393,10 +5396,28 @@ function finishedSegment(
   boundary: Root | SuspenseBoundary,
   segment: Segment,
 ) {
+  // Nothing gets added to this segment anymore, so we can encode everything
+  // between two children at once, instead of each tag and text on its own.
+  const pushed = segment.chunks;
+  const children = segment.children;
+  const chunks: Array<Chunk> = [];
+  let start = 0;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.index > start) {
+      pushEncodedChunks(chunks, pushed, start, child.index);
+      start = child.index;
+    }
+    child.index = chunks.length;
+  }
+  if (pushed.length > start) {
+    pushEncodedChunks(chunks, pushed, start, pushed.length);
+  }
+  segment.chunks = chunks;
+
   // $FlowFixMe[invalid-compare]
   if (byteLengthOfChunk !== null) {
     // Count the bytes of all the chunks of this segment.
-    const chunks = segment.chunks;
     let segmentByteSize = 0;
     for (let i = 0; i < chunks.length; i++) {
       segmentByteSize += byteLengthOfChunk(chunks[i]);
@@ -5836,6 +5857,10 @@ export function performWork(request: Request): void {
   }
   const prevContext = getActiveContext();
   const prevDispatcher = ReactSharedInternals.H;
+  // If a component renders something else to a string, it continues with its own
+  // hooks after that.
+  const restoreHooksState =
+    prevDispatcher === HooksDispatcher ? saveHooksState() : null;
   ReactSharedInternals.H = HooksDispatcher;
   const prevAsyncDispatcher = ReactSharedInternals.A;
   ReactSharedInternals.A = DefaultAsyncDispatcher;
@@ -5874,7 +5899,7 @@ export function performWork(request: Request): void {
     if (__DEV__) {
       ReactSharedInternals.getCurrentStack = prevGetCurrentStackImpl;
     }
-    if (prevDispatcher === HooksDispatcher) {
+    if (restoreHooksState !== null) {
       // This means that we were in a reentrant work loop. This could happen
       // in a renderer that supports synchronous work like renderToString,
       // when it's called from within another renderer.
@@ -5883,6 +5908,7 @@ export function performWork(request: Request): void {
       // context again. However, when we're inside a synchronous loop like this
       // we'll to restore the context to what it was before returning.
       switchContext(prevContext);
+      restoreHooksState();
     }
     currentRequest = prevRequest;
   }
@@ -6330,6 +6356,11 @@ function flushPartialBoundary(
   destination: Destination,
   boundary: SuspenseBoundary,
 ): boolean {
+  if (boundary.status === CLIENT_RENDERED) {
+    // It errored while it waited in the queue, so its content isn't used, and
+    // parts of it can be missing.
+    return true;
+  }
   flushedByteSize = boundary.byteSize; // Start counting bytes
   const completedSegments = boundary.completedSegments;
   let i = 0;

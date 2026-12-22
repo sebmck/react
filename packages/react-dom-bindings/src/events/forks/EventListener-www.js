@@ -12,48 +12,31 @@ const EventListenerWWW = require('EventListener');
 import typeof * as EventListenerType from '../EventListener';
 import typeof * as EventListenerShimType from './EventListener-www';
 
-export function addEventBubbleListener(
+export function addEventListener(
   target: EventTarget,
   eventType: string,
   listener: Function,
+  capture: boolean,
+  passive?: boolean,
 ): mixed {
-  return EventListenerWWW.listen(target, eventType, listener);
-}
-
-export function addEventCaptureListener(
-  target: EventTarget,
-  eventType: string,
-  listener: Function,
-): mixed {
-  return EventListenerWWW.capture(target, eventType, listener);
-}
-
-export function addEventCaptureListenerWithPassiveFlag(
-  target: EventTarget,
-  eventType: string,
-  listener: Function,
-  passive: boolean,
-): mixed {
-  return EventListenerWWW.captureWithPassiveFlag(
-    target,
-    eventType,
-    listener,
-    passive,
-  );
-}
-
-export function addEventBubbleListenerWithPassiveFlag(
-  target: EventTarget,
-  eventType: string,
-  listener: Function,
-  passive: boolean,
-): mixed {
-  return EventListenerWWW.bubbleWithPassiveFlag(
-    target,
-    eventType,
-    listener,
-    passive,
-  );
+  if (passive === undefined) {
+    return capture
+      ? EventListenerWWW.capture(target, eventType, listener)
+      : EventListenerWWW.listen(target, eventType, listener);
+  }
+  return capture
+    ? EventListenerWWW.captureWithPassiveFlag(
+        target,
+        eventType,
+        listener,
+        passive,
+      )
+    : EventListenerWWW.bubbleWithPassiveFlag(
+        target,
+        eventType,
+        listener,
+        passive,
+      );
 }
 
 export function removeEventListener(

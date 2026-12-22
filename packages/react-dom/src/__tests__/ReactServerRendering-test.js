@@ -485,6 +485,31 @@ describe('ReactDOMServer', () => {
       expect(results).toEqual([2, 1, 3, 1]);
     });
 
+    it('can use hooks after rendering something else to a string', () => {
+      function Inner() {
+        const [text] = React.useState('inner');
+        return text;
+      }
+      function Outer() {
+        const [before] = React.useState('before');
+        const inner = React.useMemo(
+          () => ReactDOMServer.renderToStaticMarkup(<Inner />),
+          [],
+        );
+        const id = React.useId();
+        const again = ReactDOMServer.renderToStaticMarkup(<Inner />);
+        const [after, setAfter] = React.useState('after');
+        if (after === 'after') {
+          setAfter('updated');
+        }
+        const lastId = React.useId();
+        return [before, inner, again, after, id !== lastId].join(' ');
+      }
+      expect(ReactDOMServer.renderToStaticMarkup(<Outer />)).toBe(
+        'before inner inner updated true',
+      );
+    });
+
     it('renders context API, reentrancy', () => {
       const Context = React.createContext(0);
 
@@ -1088,5 +1113,27 @@ describe('ReactDOMServer', () => {
       );
       expect(output).toBe(`<my-custom-element></my-custom-element>`);
     });
+  });
+
+  // Regression test for https://github.com/react/react/issues/19848
+  it('warns about variable number of dependencies that are not strings', () => {
+    function App() {
+      const [dependencies, setDependencies] = React.useState([Symbol('a')]);
+      React.useMemo(() => {}, dependencies);
+      if (dependencies.length === 1) {
+        setDependencies([Symbol('a'), Object.create(null)]);
+      }
+      return 'done';
+    }
+    expect(ReactDOMServer.renderToString(<App />)).toBe('done');
+    assertConsoleErrorDev([
+      'The final argument passed to useMemo changed size ' +
+        'between renders. The order and size of this array must remain ' +
+        'constant.\n' +
+        '\n' +
+        'Previous: [Symbol(a)]\n' +
+        'Incoming: [Symbol(a), {…}]\n' +
+        '    in App (at **)',
+    ]);
   });
 });

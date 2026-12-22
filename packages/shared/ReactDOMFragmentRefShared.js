@@ -13,6 +13,14 @@ import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
 import {getFragmentInstanceOrTextInstanceSiblings} from 'react-reconciler/src/ReactFiberTreeReflection';
 
+// The same as on Node, but short in a production build.
+export const DOCUMENT_POSITION_DISCONNECTED = 1;
+export const DOCUMENT_POSITION_PRECEDING = 2;
+export const DOCUMENT_POSITION_FOLLOWING = 4;
+export const DOCUMENT_POSITION_CONTAINS = 8;
+export const DOCUMENT_POSITION_CONTAINED_BY = 16;
+export const DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 32;
+
 export function compareDocumentPositionForEmptyFragment<TPublicInstance>(
   fragmentFiber: Fiber,
   parentHostInstance: TPublicInstance,
@@ -27,16 +35,16 @@ export function compareDocumentPositionForEmptyFragment<TPublicInstance>(
   const parentResult = parentHostInstance.compareDocumentPosition(otherNode);
   result = parentResult;
   if (parentHostInstance === otherNode) {
-    result = Node.DOCUMENT_POSITION_CONTAINS;
+    result = DOCUMENT_POSITION_CONTAINS;
   } else {
-    if (parentResult & Node.DOCUMENT_POSITION_CONTAINED_BY) {
+    if (parentResult & DOCUMENT_POSITION_CONTAINED_BY) {
       // otherNode is one of the fragment's siblings. Use the next
       // host sibling (via the parent tree, not fiber.sibling) to
       // determine if its preceding or following.
       const [, nextSiblingFiber] =
         getFragmentInstanceOrTextInstanceSiblings(fragmentFiber);
       if (nextSiblingFiber === null) {
-        result = Node.DOCUMENT_POSITION_PRECEDING;
+        result = DOCUMENT_POSITION_PRECEDING;
       } else {
         const nextSiblingInstance = getPublicInstance(nextSiblingFiber);
         const nextSiblingResult =
@@ -45,16 +53,16 @@ export function compareDocumentPositionForEmptyFragment<TPublicInstance>(
           nextSiblingInstance.compareDocumentPosition(otherNode);
         if (
           nextSiblingResult === 0 ||
-          nextSiblingResult & Node.DOCUMENT_POSITION_FOLLOWING
+          nextSiblingResult & DOCUMENT_POSITION_FOLLOWING
         ) {
-          result = Node.DOCUMENT_POSITION_FOLLOWING;
+          result = DOCUMENT_POSITION_FOLLOWING;
         } else {
-          result = Node.DOCUMENT_POSITION_PRECEDING;
+          result = DOCUMENT_POSITION_PRECEDING;
         }
       }
     }
   }
 
-  result |= Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+  result |= DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
   return result;
 }

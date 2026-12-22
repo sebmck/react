@@ -56,6 +56,149 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => root.render(<App />));
   }
 
+  it('keeps the state of an element that is added many times, in order', async () => {
+    let mounted = 0;
+    const Icon = () => React.useState(() => mounted++)[0] + ' ';
+    const icon = <Icon />;
+    const addRows = async count => {
+      mounted = 0;
+      await mount(
+        isOpen => (
+          <div>
+            <ul>
+              {isOpen
+                ? Array.from({length: count}, (_, i) => (
+                    <li key={i}>
+                      {/* The last one needs a fiber, so all of them begin again. */}
+                      {i === count - 1 ? <React.Suspense /> : icon}
+                    </li>
+                  ))
+                : null}
+            </ul>
+          </div>
+        ),
+        false,
+      );
+      // How many fibers these have to look at or move.
+      let entries = 0;
+      const methods = ['includes', 'indexOf', 'shift'];
+      const originals = methods.map(name => Array.prototype[name]);
+      methods.forEach((name, i) => {
+        // eslint-disable-next-line no-extend-native
+        Array.prototype[name] = function (...args) {
+          const first = this[0];
+          if (
+            typeof first === 'object' &&
+            first !== null &&
+            first.memoizedProps
+          ) {
+            entries += this.length;
+          }
+          return originals[i].apply(this, args);
+        };
+      });
+      try {
+        await act(() => ReactDOM.flushSync(() => setApp(true)));
+      } finally {
+        methods.forEach((name, i) => {
+          // eslint-disable-next-line no-extend-native
+          Array.prototype[name] = originals[i];
+        });
+      }
+      const expected = Array.from({length: count - 1}, (_, i) => i + ' ');
+      expect(container.textContent).toBe(expected.join(''));
+      expect(mounted).toBe(count - 1);
+      await act(() => root.render(null));
+      return entries;
+    };
+    const entries = await addRows(50);
+    expect(await addRows(100)).toBeLessThan(entries * 2.5 + 1);
+  });
+
+  it('renders a memo component once if something in it needs a fiber', async () => {
+    // Every other update is ignored.
+    const compare = (prev, next) => next.value % 2 === 1;
+    const Parent = React.memo(({value, children}) => {
+      Scheduler.log('Parent ' + value);
+      return children;
+    }, compare);
+    const Child = React.memo(({value}) => value, compare);
+    await mount(
+      value => (
+        <div>
+          <Parent value={value}>
+            <React.Suspense>
+              <i>{value}</i>
+            </React.Suspense>
+            <Child value={value} />
+          </Parent>
+        </div>
+      ),
+      0,
+    );
+    assertLog(['Parent 0']);
+    await act(() => setApp(1));
+    assertLog([]);
+    await act(() => setApp(2));
+    assertLog(['Parent 2']);
+    expect(container.innerHTML).toBe('<div><i>2</i>2</div>');
+  });
+
+  it('calls the comparison of a memo component once', async () => {
+    const Row = React.memo(
+      ({value}) => value,
+      (prev, next) => {
+        Scheduler.log(`compare ${prev.value} with ${next.value}`);
+        return prev.value === next.value;
+      },
+    );
+    await mount(
+      ({value, isLast}) => (
+        <div>
+          <Row value={value} />
+          <p>text</p>
+          {/* A list that changes is compared in another way. */}
+          {isLast ? <React.Suspense key="last" /> : <u key="other" />}
+        </div>
+      ),
+      {value: 0, isLast: false},
+    );
+    await act(() => setApp({value: 0, isLast: true}));
+    assertLog(['compare 0 with 0']);
+    await act(() => setApp({value: 1, isLast: false}));
+    assertLog(['compare 0 with 1']);
+    expect(container.innerHTML).toBe('<div>1<p>text</p><u></u></div>');
+  });
+
+  it('warns about the same key in every update', async () => {
+    await mount(
+      value => (
+        <ul>
+          {['a', 'b', 'a'].map(key => (
+            <li key={key}>{value}</li>
+          ))}
+        </ul>
+      ),
+      0,
+    );
+    const warning =
+      'Encountered two children with the same key, `a`. ' +
+      'Keys should be unique so that components maintain their identity across updates. ' +
+      'Non-unique keys may cause children to be duplicated and/or omitted — ' +
+      'the behavior is unsupported and could change in a future version.\n' +
+      '    in li (at **)\n' +
+      '    in **/ReactDOMEarlyRender-test.js:**:** (at **)\n' +
+      '    in Array.map (at **)\n' +
+      '    in **/ReactDOMEarlyRender-test.js:**:** (at **)\n' +
+      '    in App (at **)';
+    assertConsoleErrorDev([warning]);
+    await act(() => setApp(1));
+    assertConsoleErrorDev([warning]);
+    await act(() => setApp(2));
+    assertConsoleErrorDev([warning]);
+    expect(container.textContent).toBe('222');
+  });
+
   it('updates elements inside of nested components', async () => {
     const Inner = ({value}) => (
       <b title={value}>
@@ -480,6 +623,27 @@ describe('ReactDOMEarlyRender', () => {
         .concat('cleanup layout')
         .sort(),
     );
+  });
+
+  it('runs the insertion effect of an added component once it is on the page', async () => {
+    document.body.appendChild(container);
+    const Added = () => {
+      React.useInsertionEffect(() => {
+        Scheduler.log(document.querySelector('#added') !== null);
+      }, []);
+      return <b id="added" />;
+    };
+    await mount(
+      isShown => (
+        <div>
+          <p>{isShown && <Added />}</p>
+        </div>
+      ),
+      false,
+    );
+    await act(() => setApp(true));
+    assertLog([true]);
+    document.body.removeChild(container);
   });
 
   it('keeps the state and lifecycle of classes', async () => {

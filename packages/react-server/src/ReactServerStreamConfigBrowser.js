@@ -65,8 +65,13 @@ export function beginWriting(destination: Destination) {
 
 export function writeChunk(
   destination: Destination,
-  chunk: PrecomputedChunk | Chunk | BinaryChunk,
+  content: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): void {
+  if (content === '') {
+    // Nothing to write. This isn't a buffer that somebody detached.
+    return;
+  }
+  const chunk = typeof content === 'string' ? stringToChunk(content) : content;
   if (chunk.byteLength === 0) {
     if (supportsArrayBufferDetached) {
       // $FlowFixMe[prop-missing] -- supportsArrayBufferDetached implies it does exist.
@@ -139,7 +144,7 @@ export function writeChunk(
 
 export function writeChunkAndReturn(
   destination: Destination,
-  chunk: PrecomputedChunk | Chunk | BinaryChunk,
+  chunk: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): boolean {
   writeChunk(destination, chunk);
   // in web streams there is no backpressure so we can alwas write more

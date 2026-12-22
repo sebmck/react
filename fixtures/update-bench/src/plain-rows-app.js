@@ -1,0 +1,75 @@
+import {useState} from 'react';
+import {flushSync} from 'react-dom';
+import {createRoot} from 'react-dom/client';
+
+// Rows where most of what's in them are plain elements.
+const ROW_COUNT = 10000;
+
+function Row({number, value, isOpen, onClick}) {
+  return (
+    <li className="row">
+      <span className="name">{'Row ' + number}</span>
+      <i>
+        <u />
+      </i>
+      <b className="count">{value}</b>
+      <button onClick={onClick}>Add</button>
+      {isOpen ? <em>open</em> : null}
+    </li>
+  );
+}
+
+let setState;
+
+function List() {
+  const [{value, isOpen}, _setState] = useState({value: 0, isOpen: false});
+  setState = _setState;
+  return (
+    <ul>
+      {Array.from({length: ROW_COUNT}, (_, i) => (
+        <Row
+          key={i}
+          number={i}
+          value={value}
+          isOpen={isOpen}
+          onClick={() => setState({value: value + i, isOpen})}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function measure(callback) {
+  const start = performance.now();
+  flushSync(callback);
+  return performance.now() - start;
+}
+
+// Returns how long each step took, in ms.
+window.measurePlainRows = () => {
+  const container = document.createElement('div');
+  // Layout and painting would be the same for each build.
+  container.style.display = 'none';
+  document.body.append(container);
+  const root = createRoot(container);
+  const update = (value, isOpen) => measure(() => setState({value, isOpen}));
+  const durations = {
+    mount: measure(() => root.render(<List />)),
+    'update the text of each, first time': update(1, false),
+    'update the text of each, second time': update(2, false),
+    'only new handlers': update(2, false),
+    'add an element to each, first time': update(2, true),
+    'remove it': update(2, false),
+    'update the text of each after that': update(3, false),
+  };
+  const output = container.innerHTML;
+  container.querySelector('li:last-child button').click();
+  flushSync(() => {});
+  const count = container.querySelector('li:last-child .count').textContent;
+  if (count !== String(3 + ROW_COUNT - 1)) {
+    throw new Error(`The last row shows ${count} after a click.`);
+  }
+  durations.unmount = measure(() => root.unmount());
+  container.remove();
+  return {durations, output};
+};

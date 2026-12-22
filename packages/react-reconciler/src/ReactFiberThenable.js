@@ -27,6 +27,7 @@ import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {enableConditionalUseWarning} from 'shared/ReactFeatureFlags';
 
 import noop from 'shared/noop';
+import {REACT_LAZY_TYPE} from 'shared/ReactSymbols';
 
 import {HostRoot} from './ReactWorkTags';
 
@@ -364,6 +365,14 @@ export function suspendCommit(): void {
   // $FlowFixMe[incompatible-type]
   suspendedThenable = noopSuspenseyCommitThenable;
   throw SuspenseyCommitException;
+}
+
+export function isLazyType(type: any): boolean {
+  return (
+    typeof type === 'object' &&
+    type !== null &&
+    type.$$typeof === REACT_LAZY_TYPE
+  );
 }
 
 export function resolveLazy<T>(lazyType: LazyComponentType<T, any>): T {

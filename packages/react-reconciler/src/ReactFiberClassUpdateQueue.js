@@ -84,6 +84,7 @@
 // regardless of priority. Intermediate state may vary according to system
 // resources, but the final state is always the same.
 
+import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 
@@ -94,9 +95,7 @@ import {
   isSubsetOfLanes,
   mergeLanes,
   removeLanes,
-  isTransitionLane,
-  intersectLanes,
-  markRootEntangled,
+  peekRunningActionThenable,
 } from './ReactFiberLane';
 import {
   enterDisallowedContextReadInDEV,
@@ -123,10 +122,7 @@ import {
 import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
 
 import assign from 'shared/assign';
-import {
-  peekEntangledActionLane,
-  peekEntangledActionThenable,
-} from './ReactFiberAsyncAction';
+import {entangleTransitionsOfQueue} from './ReactFiberAsyncAction';
 
 export type Update<State> = {
   lane: Lane,
@@ -140,7 +136,6 @@ export type Update<State> = {
 
 export type SharedQueue<State> = {
   pending: Update<State> | null,
-  lanes: Lanes,
   hiddenCallbacks: Array<() => mixed> | null,
 };
 
@@ -180,7 +175,6 @@ export function initializeUpdateQueue<State>(fiber: Fiber): void {
     lastBaseUpdate: null,
     shared: {
       pending: null,
-      lanes: NoLanes,
       hiddenCallbacks: null,
     },
     callbacks: null,
@@ -281,24 +275,7 @@ export function entangleTransitions(root: FiberRoot, fiber: Fiber, lane: Lane) {
   }
 
   const sharedQueue: SharedQueue<mixed> = (updateQueue as any).shared;
-  if (isTransitionLane(lane)) {
-    let queueLanes = sharedQueue.lanes;
-
-    // If any entangled lanes are no longer pending on the root, then they must
-    // have finished. We can remove them from the shared queue, which represents
-    // a superset of the actually pending lanes. In some cases we may entangle
-    // more than we need to, but that's OK. In fact it's worse if we *don't*
-    // entangle when we should.
-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
-
-    // Entangle the new transition lane with the other transition lanes.
-    const newQueueLanes = mergeLanes(queueLanes, lane);
-    sharedQueue.lanes = newQueueLanes;
-    // Even if queue.lanes already include lane, we don't know for certain if
-    // the lane finished since the last time we entangled it. So we need to
-    // entangle it again, just to be sure.
-    markRootEntangled(root, newQueueLanes);
-  }
+  entangleTransitionsOfQueue(root, sharedQueue, lane);
 }
 
 export function enqueueCapturedUpdate<State>(
@@ -460,7 +437,8 @@ function getStateFromUpdate<State>(
   return prevState;
 }
 
-let didReadFromEntangledAsyncAction: boolean = false;
+// The async action that is still running, if we read one of its updates.
+let pendingActionThenable: Thenable<void> | null = null;
 
 // Each call to processUpdateQueue should be accompanied by a call to this. It's
 // only in a separate function because in updateHostRoot, it must happen after
@@ -473,14 +451,11 @@ export function suspendIfUpdateReadFromEntangledAsyncAction() {
   // TODO: Once we support hooks inside useMemo (or an equivalent
   // memoization boundary like Forget), hoist this logic so that it only
   // suspends if the memo boundary produces a new value.
-  if (didReadFromEntangledAsyncAction) {
-    const entangledActionThenable = peekEntangledActionThenable();
-    if (entangledActionThenable !== null) {
-      // TODO: Instead of the throwing the thenable directly, throw a
-      // special object like `use` does so we can detect if it's captured
-      // by userspace.
-      throw entangledActionThenable;
-    }
+  if (pendingActionThenable !== null) {
+    // TODO: Instead of the throwing the thenable directly, throw a
+    // special object like `use` does so we can detect if it's captured
+    // by userspace.
+    throw pendingActionThenable;
   }
 }
 
@@ -490,7 +465,7 @@ export function processUpdateQueue<State>(
   instance: any,
   renderLanes: Lanes,
 ): void {
-  didReadFromEntangledAsyncAction = false;
+  pendingActionThenable = null;
 
   // This is always non-null on a ClassComponent or HostRoot
   const queue: UpdateQueue<State> = workInProgress.updateQueue as any;
@@ -599,8 +574,9 @@ export function processUpdateQueue<State>(
         // Check if this update is part of a pending async action. If so,
         // we'll need to suspend until the action has finished, so that it's
         // batched together with future updates in the same action.
-        if (updateLane !== NoLane && updateLane === peekEntangledActionLane()) {
-          didReadFromEntangledAsyncAction = true;
+        const actionThenable = peekRunningActionThenable(updateLane);
+        if (actionThenable !== null) {
+          pendingActionThenable = actionThenable;
         }
 
         if (newLastBaseUpdate !== null) {
@@ -674,13 +650,6 @@ export function processUpdateQueue<State>(
     queue.baseState = newBaseState as any as State;
     queue.firstBaseUpdate = newFirstBaseUpdate;
     queue.lastBaseUpdate = newLastBaseUpdate;
-
-    // $FlowFixMe[invalid-compare]
-    if (firstBaseUpdate === null) {
-      // `queue.lanes` is used for entangling transitions. We can set it back to
-      // zero once the queue is empty.
-      queue.shared.lanes = NoLanes;
-    }
 
     // Set the remaining expiration time to be whatever is remaining in the queue.
     // This should be fine because the only two other things that contribute to

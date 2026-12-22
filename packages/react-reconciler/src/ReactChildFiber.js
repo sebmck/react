@@ -23,11 +23,9 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ThenableState} from './ReactFiberThenable';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
-import {createAddedInstances} from './ReactFiberDirectChildren';
 
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {
-  StaticMask,
   Placement,
   ChildDeletion,
   Forked,
@@ -74,14 +72,9 @@ import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   hasPartialChildren,
-  getOnlyChildWithWork,
+  getChildrenWithWork,
 } from './ReactFiberPermanentFiber';
-import {
-  NeedsFiberMode,
-  NoMode,
-  PartialChildrenMode,
-  UnchangedMode,
-} from './ReactTypeOfMode';
+import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 import {
   canHaveDirectUpdates,
   discardDirectUpdates,
@@ -91,8 +84,10 @@ import {
   OtherNode,
   getNextProps,
   refOfNextProps,
-  hasAddedElements,
-  resetAddedElements,
+  startDirectUpdates,
+  abandonDirectUpdates,
+  finishDirectUpdates,
+  hasDuplicateKeys,
   unwrapTopLevelFragment,
   updateDirectly,
 } from './ReactFiberDirectUpdates';
@@ -112,6 +107,8 @@ import {
   hasChildToReuse,
   reuseChild,
   reuseMountedChildren,
+  currentRenderId,
+  hasViewTransitions,
 } from './ReactFiberPausedRender';
 import {pushTreeFork} from './ReactFiberTreeContext';
 import {
@@ -120,6 +117,7 @@ import {
   createThenableState,
   trackUsedThenable,
   resolveLazy,
+  isLazyType,
 } from './ReactFiberThenable';
 import {readContextDuringReconciliation} from './ReactFiberNewContext';
 
@@ -471,7 +469,7 @@ function createOrTakeFiber(
   );
 }
 
-function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
   return (
     getEarlyRenderedWork(current, pendingProps) ||
     reuseChild(current, pendingProps) ||
@@ -483,6 +481,30 @@ function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
 // to be able to optimize each path individually by branching early. This needs
 // a compiler or we can do it manually. Helpers that don't need this branching
 // live outside of this function.
+// A lazy type is the same as what it resolves to.
+function resolveType(type: any): any {
+  return isLazyType(type) ? resolveLazy(type) : type;
+}
+
+function isSameType(fiber: Fiber, element: ReactElement): boolean {
+  const {elementType} = fiber;
+  const {type} = element;
+  return (
+    elementType === type ||
+    (__DEV__ ? isCompatibleFamilyForHotReloading(fiber, element) : false) ||
+    // This has to come after the Hot Reloading check above, because hot reloading
+    // has different semantics than prod because it doesn't resuspend. So we can't
+    // let the call below suspend.
+    //
+    // It compares the types of both elements, and not the type of the fiber,
+    // because that can be the function in a memo.
+    ((isLazyType(type) || isLazyType(elementType)) &&
+      // It has no type until it's loaded, and then it can't be the same.
+      fiber.type !== null &&
+      resolveType(type) === resolveType(elementType))
+  );
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -561,30 +583,6 @@ function createChildReconciler(
     clone.index = 0;
     clone.sibling = null;
     return clone;
-  }
-
-  // If a child doesn't have to be worked on, its fiber is only a part of the list.
-  function useUnchangedFiber(
-    current: Fiber,
-    element: ReactElement,
-    lanes: Lanes,
-  ): Fiber | null {
-    const ref = element.props.ref;
-    if (
-      !canStepOverUnchanged ||
-      current.ref !== (ref !== undefined ? ref : null) ||
-      includesSomeLane(current.lanes | current.childLanes, lanes) ||
-      (__DEV__ && current._debugNeedsRemount) ||
-      compareWithProps(current, element.props) !== Unchanged
-    ) {
-      return null;
-    }
-    const work = createWorkInProgress(current, current.memoizedProps);
-    work.subtreeFlags = current.subtreeFlags & StaticMask;
-    work.mode |= UnchangedMode;
-    work.index = 0;
-    work.sibling = null;
-    return work;
   }
 
   function placeChild(
@@ -676,25 +674,9 @@ function createChildReconciler(
       return updated;
     }
     if (current !== null) {
-      if (
-        current.elementType === elementType ||
-        // Keep this check inline so it only runs on the false path:
-        (__DEV__
-          ? isCompatibleFamilyForHotReloading(current, element)
-          : false) ||
-        // Lazy types should reconcile their resolved type.
-        // We need to do this after the Hot Reloading check above,
-        // because hot reloading has different semantics than prod because
-        // it doesn't resuspend. So we can't let the call below suspend.
-        (typeof elementType === 'object' &&
-          elementType !== null &&
-          elementType.$$typeof === REACT_LAZY_TYPE &&
-          resolveLazy(elementType) === current.type)
-      ) {
+      if (isSameType(current, element)) {
         // Move based on index
-        const existing =
-          useUnchangedFiber(current, element, lanes) ||
-          useFiber(current, element.props);
+        const existing = useFiber(current, element.props);
         if (enableOptimisticKey) {
           // If the old key was optimistic we need to now save the real one.
           existing.key = element.key;
@@ -739,7 +721,7 @@ function createChildReconciler(
       return created;
     } else {
       // Update
-      const existing = useFiber(current, portal.children || []);
+      const existing = useFiber(current, portal.children);
       if (enableOptimisticKey) {
         // If the old key was optimistic we need to now save the real one.
         existing.key = portal.key;
@@ -1813,21 +1795,7 @@ function createChildReconciler(
             return existing;
           }
         } else {
-          if (
-            child.elementType === elementType ||
-            // Keep this check inline so it only runs on the false path:
-            (__DEV__
-              ? isCompatibleFamilyForHotReloading(child, element)
-              : false) ||
-            // Lazy types should reconcile their resolved type.
-            // We need to do this after the Hot Reloading check above,
-            // because hot reloading has different semantics than prod because
-            // it doesn't resuspend. So we can't let the call below suspend.
-            (typeof elementType === 'object' &&
-              elementType !== null &&
-              elementType.$$typeof === REACT_LAZY_TYPE &&
-              resolveLazy(elementType) === child.type)
-          ) {
+          if (isSameType(child, element)) {
             deleteRemainingChildren(returnFiber, child.sibling);
             const existing = useFiber(child, element.props);
             if (enableOptimisticKey) {
@@ -1901,7 +1869,7 @@ function createChildReconciler(
           child.stateNode.implementation === portal.implementation
         ) {
           deleteRemainingChildren(returnFiber, child.sibling);
-          const existing = useFiber(child, portal.children || []);
+          const existing = useFiber(child, portal.children);
           if (enableOptimisticKey) {
             // If the old key was optimistic we need to now save the real one.
             existing.key = key;
@@ -2172,20 +2140,11 @@ function createChildReconciler(
   return reconcileChildFibers;
 }
 
-// Whether unchanged children don't have to be visited while their parent has a new list
-// of children.
-let canStepOverUnchanged = false;
-
-export function setCanStepOverUnchanged(canStepOver: boolean): void {
-  canStepOverUnchanged = canStepOver;
-}
-
 export const reconcileChildFibers: ChildReconciler =
   createChildReconciler(true);
 export const mountChildFibers: ChildReconciler = createChildReconciler(false);
 
 export function resetChildReconcilerOnUnwind(): void {
-  canStepOverUnchanged = false;
   // On unwind, clear any pending thenables that were used.
   thenableState = null;
   thenableIndexCounter = 0;
@@ -2229,24 +2188,12 @@ function cloneChildrenWithWork(
   outdatedChildren: OutdatedChildren | null,
 ): boolean {
   const isShared = workInProgress.child === current.child;
-  const only =
-    isShared && outdatedChildren === null
-      ? getOnlyChildWithWork(current)
-      : null;
-  if (
-    only !== null &&
-    includesSomeLane(only.lanes | only.childLanes, renderLanes)
-  ) {
-    const work = reuseOrCreateWork(only, only.pendingProps);
-    work.return = workInProgress;
-    work.sibling = null;
-    workInProgress.child = work;
-    workInProgress.mode |= PartialChildrenMode;
-    return true;
-  }
+  const rows =
+    isShared && outdatedChildren === null ? getChildrenWithWork(current) : null;
+  let index = 0;
   // If this was paused, it may already have some of them, in the same order.
   let nextKept = isShared ? null : workInProgress.child;
-  let child = current.child;
+  let child = rows === null ? current.child : rows[0];
   let previous: Fiber | null = null;
   while (child !== null) {
     let work: Fiber | null = null;
@@ -2273,7 +2220,7 @@ function cloneChildrenWithWork(
       }
       previous = work;
     }
-    child = child.sibling;
+    child = rows === null ? child.sibling : rows[++index] || null;
   }
   if (previous === null) {
     return false;
@@ -2310,10 +2257,6 @@ export function cloneChildFibers(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): void {
-  if (current !== null && workInProgress.child !== current.child) {
-    throw new Error('Resuming work not yet implemented.');
-  }
-
   if (workInProgress.child === null) {
     return;
   }
@@ -2473,6 +2416,37 @@ function hasSameProps(prevProps: any, nextProps: any): boolean {
   );
 }
 
+// The last time that a memo component's own comparison was called, by the next props. The
+// children can be compared again if one of them needs something else, and when they begin.
+const comparisons: WeakMap<
+  any,
+  {renderId: number, compare: mixed, prevProps: any, areEqual: boolean},
+> = new WeakMap();
+
+export function compareMemo(
+  compare: (any, any) => boolean,
+  prevProps: any,
+  nextProps: any,
+): boolean {
+  const last = comparisons.get(nextProps);
+  if (
+    last !== undefined &&
+    last.renderId === currentRenderId &&
+    last.compare === compare &&
+    last.prevProps === prevProps
+  ) {
+    return last.areEqual;
+  }
+  const areEqual = compare(prevProps, nextProps);
+  comparisons.set(nextProps, {
+    renderId: currentRenderId,
+    compare,
+    prevProps,
+    areEqual,
+  });
+  return areEqual;
+}
+
 const Unchanged = 0;
 const NeedsWork = 1;
 // It's a memo component, and its props were already compared.
@@ -2494,16 +2468,24 @@ function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
       }
       // Those have default props.
       prevProps = child.child.memoizedProps;
-      const compare = child.type.compare || hasSameProps;
+      const compare = child.type.compare;
       try {
-        return compare(prevProps, nextProps) ? Unchanged : HasDifferentProps;
+        return (
+          compare !== null
+            ? compareMemo(compare, prevProps, nextProps)
+            : hasSameProps(prevProps, nextProps)
+        )
+          ? Unchanged
+          : HasDifferentProps;
       } catch {
         // It throws again when it renders, so that it's the one that failed.
         return NeedsWork;
       }
     }
     case HostComponent:
-      return canSkipUpdate(child.type) && hasSameProps(prevProps, nextProps)
+      return !hasViewTransitions && // It may have moved, see updateChangedElement.
+        canSkipUpdate(child.type) &&
+        hasSameProps(prevProps, nextProps)
         ? Unchanged
         : NeedsWork;
     default:
@@ -2547,6 +2529,10 @@ export function reconcileChildrenInPlace(
   }
   const isList = isArray(nextChildren);
   const count = isList ? nextChildren.length : 1;
+  if (__DEV__ && hasDuplicateKeys(nextChildren)) {
+    // The normal way warns about it, each time.
+    return false;
+  }
   if (
     count > LONG_LIST &&
     !hasChildrenInSamePlaces(current.child, nextChildren as any)
@@ -2557,11 +2543,11 @@ export function reconcileChildrenInPlace(
   // Something in the children may read a context that changed.
   const mayHaveContextChange = hasChangedProvider();
   const mayHaveDirectUpdates = canHaveDirectUpdates(workInProgress);
+  startDirectUpdates(current, lanes, mayHaveContextChange);
   const firstChild = current.child;
   let previous: Fiber | null = null;
   let child = firstChild;
   let i = 0;
-  resetAddedElements();
   for (; i < count; i++) {
     const nextChild = (isList ? nextChildren[i] : nextChildren) as any;
     if (rendersNothing(nextChild)) {
@@ -2598,13 +2584,10 @@ export function reconcileChildrenInPlace(
       // A component somewhere below may have work, even if its element is the same.
       !includesSomeLane(child.lanes | child.childLanes, lanes) &&
       updateDirectly(
-        workInProgress,
         child,
         nextProps,
         nextRef,
-        lanes,
         previous === null,
-        mayHaveContextChange,
         didCompareProps,
       )
     ) {
@@ -2636,7 +2619,7 @@ export function reconcileChildrenInPlace(
   if (i < count || child !== null) {
     // Something was added, removed or moved.
     workInProgress.child = firstChild;
-    discardDirectUpdates(workInProgress);
+    abandonDirectUpdates();
     markStructureChanged(current);
     return false;
   }
@@ -2644,16 +2627,12 @@ export function reconcileChildrenInPlace(
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (hasAddedElements()) {
-    const failedParent = createAddedInstances(workInProgress);
-    if (failedParent !== null) {
-      // What's around it gets fibers now, so that the right boundary handles the error.
-      workInProgress.child = firstChild;
-      workInProgress.mode &= ~PartialChildrenMode;
-      discardDirectUpdates(workInProgress);
-      markStructureChanged(failedParent);
-      return reconcileChildrenInPlace(current, workInProgress, children, lanes);
-    }
+  if (!finishDirectUpdates(workInProgress)) {
+    // What's around those that failed gets fibers now. They can't fail in here again.
+    workInProgress.child = firstChild;
+    workInProgress.mode &= ~PartialChildrenMode;
+    discardDirectUpdates(workInProgress);
+    return reconcileChildrenInPlace(current, workInProgress, children, lanes);
   }
   return true;
 }

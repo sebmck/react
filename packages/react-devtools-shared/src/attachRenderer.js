@@ -52,7 +52,9 @@ export default function attachRenderer(
       // v16-19
       typeof renderer.findFiberByHostInstance === 'function' ||
       // v16.8+
-      renderer.currentDispatcherRef != null
+      renderer.currentDispatcherRef != null ||
+      // With one permanent fiber per node
+      renderer.dispatcherRef != null
     ) {
       // react-reconciler v16+
       rendererInterface = attachFiber(

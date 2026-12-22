@@ -30,6 +30,9 @@
  *     viewtransition  ViewTransition, with a stand-in for what the browser does.
  *     kinds           What's rarer: StrictMode, Context.Consumer, keys that
  *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
+ *     lateeffect      Suspense and Activity without passive effects at first.
+ *     memorows        Lists of memoized rows, where only some change.
+ *     single          Elements that have one child, or the same one next to others.
  *
  *   More features also change what the app of each seed is.
  *
@@ -77,6 +80,7 @@ const esbuild = require('esbuild');
 const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {findBuilds} = require('./builds');
+const {createClock} = require('./src/compare-runs');
 
 const EXTRA_FEATURES = [
   'portal',
@@ -89,6 +93,9 @@ const EXTRA_FEATURES = [
   'suspenselist',
   'viewtransition',
   'kinds',
+  'lateeffect',
+  'single',
+  'memorows',
 ];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
@@ -131,7 +138,12 @@ function getComponentKinds(features) {
           'memocontext'
         );
       }
-      if (feature === 'toggle') {
+      if (
+        feature === 'toggle' ||
+        feature === 'lateeffect' ||
+        feature === 'single' ||
+        feature === 'memorows'
+      ) {
         kinds.push(feature, feature);
       }
       if (feature === 'suspense' || feature === 'viewtransition') {
@@ -236,6 +248,10 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   function trackRender(id) {
     app.renderCount++;
     Scheduler.log(id);
+    if (IS_DEV) {
+      // React only measures components that take some time.
+      Scheduler.unstable_advanceTime(0.1);
+    }
   }
 
   function renderChildren(node, id, value) {
@@ -637,6 +653,99 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
+  const MemoRow = React.memo(function MemoRow({id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    React.useEffect(() => {
+      log(`row effect ${id} ${value}`);
+    }, [value]);
+    return createElement('li', {title: value}, state);
+  });
+
+  // The rows change their order, and a few of them get another value.
+  function MemoRows({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const order = [0, 1, 2, 3, 4].filter(row => (state + row) % 4 !== 3);
+    for (let i = 0; i < state % 3; i++) {
+      order.push(order.shift());
+    }
+    return createElement(
+      'ol',
+      null,
+      order.map(row =>
+        createElement(MemoRow, {
+          key: row,
+          id: id + '#' + row,
+          value: row % 3 === node.variant ? state : 0,
+        })
+      )
+    );
+  }
+
+  // Its first child is the same component, but it's not always the only one.
+  function OneOrMoreChildren({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const child = createElement(FunctionComponent, {
+      node: {...node, children: node.children.slice(0, 1)},
+      id: id + '/one',
+      value,
+    });
+    const next = [
+      [null, child],
+      [child],
+      [false, null, child, 'text'],
+      [child, createElement('i', null, state)],
+      [createElement('i', null, state), child],
+    ][(state + node.variant) % 5];
+    return createElement(
+      node.passesValue ? 'div' : React.Fragment,
+      null,
+      createElement('article', null, ...next)
+    );
+  }
+
+  // These only have a passive effect while their state is odd, and nothing else that
+  // the passive phase has to visit.
+  function PassiveEffect({id, state}) {
+    React.useEffect(() => {
+      log(`late effect ${id} ${state}`);
+      return () => log(`late cleanup ${id} ${state}`);
+    }, [id, state]);
+    return null;
+  }
+
+  function LateEffect({id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'span',
+      null,
+      state % 2 === 1 ? createElement(PassiveEffect, {id, state}) : null
+    );
+  }
+
+  // A boundary without any passive effects when it mounts. The first one can come from
+  // an update around the boundary, which doesn't have to visit it, or from one inside.
+  function BoundaryWithLateEffects({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      node.variant === 0 ? React.Suspense : React.Activity,
+      node.variant === 0
+        ? {fallback: null}
+        : {mode: state % 3 === 2 ? 'hidden' : 'visible'},
+      createElement('p', null, state),
+      createElement(
+        'div',
+        null,
+        state % 3 > 0 ? createElement(PassiveEffect, {id, state: 0}) : null
+      ),
+      createElement(LateEffect, {id: id + '/inside'})
+    );
+  }
+
   // Its children have no keys, and come and go with its state, or with the value of the
   // parent. So they can be added and removed without a fiber around them.
   function Toggle({node, id, value}) {
@@ -944,6 +1053,12 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(DeferredValue, {node, id});
       case 'toggle':
         return createElement(Toggle, {node, id, value});
+      case 'memorows':
+        return createElement(MemoRows, {node, id});
+      case 'single':
+        return createElement(OneOrMoreChildren, {node, id, value});
+      case 'lateeffect':
+        return createElement(BoundaryWithLateEffects, {node, id});
       case 'strict':
         return createElement(Strict, {node, id, value});
       case 'contextconsumer':
@@ -1009,9 +1124,11 @@ async function loadVersion(name, folder) {
 
 // React expects a browser, so this puts the globals it uses in place. Returns a
 // function that puts the previous ones back.
-function installGlobals(window, reportError) {
+function installGlobals(window, clock, reportError) {
   window.reportError = reportError;
   const globals = {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
     window,
     self: window,
     document: window.document,
@@ -1047,14 +1164,14 @@ async function waitForMicrotasks(count = 3) {
 
 // Does all the work that's left, including what's started by promises and what
 // waits for a while, like retries of Suspense boundaries.
-async function finishAllWork({Scheduler}) {
+async function finishAllWork({Scheduler, clock}) {
   for (let i = 0; i < 8; i++) {
     Scheduler.unstable_flushAllWithoutAsserting();
     Scheduler.unstable_clearLog();
     await waitForMicrotasks(6);
     await new Promise(resolve => setImmediate(resolve));
     Scheduler.unstable_advanceTime(600);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    clock.runDueTimers();
   }
 }
 
@@ -1064,8 +1181,11 @@ function saveStep(session, description) {
   const inputs = [...window.document.querySelectorAll('input')];
   session.steps.push({
     description,
-    // A view transition leaves an empty style where it only measured something.
-    html: window.document.body.innerHTML.replaceAll(' style=""', ''),
+    html: window.document.body.innerHTML
+      // A view transition leaves an empty style where it only measured something.
+      .replaceAll(' style=""', '')
+      // It's always important. jsdom only writes that once the style changes again.
+      .replaceAll('display: none !important', 'display: none'),
     inputs: inputs.map(
       input => `${input.value} ${input.checked} ${input.disabled}`
     ),
@@ -1375,7 +1495,8 @@ async function runApp(version, seed, options) {
     {pretendToBeVisual: true}
   );
   const reportedErrors = [];
-  const restoreGlobals = installGlobals(window, error => {
+  const clock = createClock(() => session.Scheduler.unstable_now());
+  const restoreGlobals = installGlobals(window, clock, error => {
     reportedErrors.push(String((error && error.message) || error));
   });
   const random = createRandom(seed);
@@ -1383,6 +1504,7 @@ async function runApp(version, seed, options) {
   const session = {
     ...version.createReact(),
     window,
+    clock,
     // The steps continue with the random numbers that come after the app's.
     random,
     options,
@@ -1584,8 +1706,20 @@ function parseArguments() {
   };
 }
 
+// A browser throws if a time is negative. Node doesn't, or not for everything.
+function checkMeasuredTimes() {
+  const check = (...times) => {
+    if (times.some(time => time < 0)) {
+      throw new TypeError('A measured time cannot be negative.');
+    }
+  };
+  console.timeStamp = (name, start, end) => check(start, end);
+  performance.measure = (name, {start, end}) => check(start, end);
+}
+
 async function main() {
   const options = parseArguments();
+  checkMeasuredTimes();
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
   printWhatIsCompared([versionA, versionB], options);

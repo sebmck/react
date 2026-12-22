@@ -952,7 +952,7 @@ describe('ReactLazy', () => {
 
   // @gate enableSuspenseList
   it('throws with a useful error when wrapping SuspenseList with lazy()', async () => {
-    const BadLazy = lazy(() => fakeImport(React.unstable_SuspenseList));
+    const BadLazy = lazy(() => fakeImport(React.SuspenseList));
 
     const root = ReactTestRenderer.create(
       <Suspense fallback={<Text text="Loading..." />}>
@@ -965,7 +965,7 @@ describe('ReactLazy', () => {
 
     await waitForAll(['Loading...']);
 
-    await resolveFakeImport(React.unstable_SuspenseList);
+    await resolveFakeImport(React.SuspenseList);
     root.update(
       <Suspense fallback={<Text text="Loading..." />}>
         <BadLazy />
@@ -1709,5 +1709,77 @@ describe('ReactLazy', () => {
       'Did update: a',
     ]);
     expect(root).toMatchRenderedOutput('ba');
+  });
+
+  // Regression tests for https://github.com/react/react/issues/37899 and
+  // https://github.com/react/react/issues/38441
+  it.each([
+    ['a function', Component => Component],
+    ['a memo', Component => React.memo(Component)],
+    ['a memo that compares', Component => React.memo(Component, () => false)],
+  ])('keeps the state if a lazy type of %s changes', async (_, wrap) => {
+    let setCount;
+    const Counter = wrap(function Counter() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return count;
+    });
+    const Other = wrap(() => 'Other');
+    const load = Component => lazy(() => Promise.resolve({default: Component}));
+
+    const layouts = [
+      Type => <Type />,
+      Type => [<b key="b" />, <Type key="counter" />],
+      // The parent of these doesn't change, so they can update without a fiber.
+      Type => (
+        <div>
+          <Type />
+        </div>
+      ),
+      Type => (
+        <div>
+          <b />
+          <Type />
+        </div>
+      ),
+    ];
+    for (let i = 0; i < layouts.length; i++) {
+      const getChildren = layouts[i];
+      const root = ReactTestRenderer.create(null, {
+        unstable_isConcurrent: true,
+      });
+      const render = Type =>
+        act(() =>
+          React.startTransition(() =>
+            root.update(<Suspense>{getChildren(Type)}</Suspense>),
+          ),
+        );
+      const getText = () => {
+        let json = root.toJSON();
+        while (json !== null && typeof json === 'object') {
+          json = Array.isArray(json)
+            ? json[json.length - 1]
+            : json.children[json.children.length - 1];
+        }
+        return json;
+      };
+      await render(load(Counter));
+      await act(() => setCount(1));
+      expect(getText()).toBe('1');
+      // Lazy to plain, plain to lazy, and to another lazy.
+      await render(Counter);
+      expect(getText()).toBe('1');
+      await render(load(Counter));
+      expect(getText()).toBe('1');
+      await render(load(Counter));
+      expect(getText()).toBe('1');
+      // It's another component.
+      await render(Other);
+      expect(getText()).toBe('Other');
+      await render(load(Counter));
+      expect(getText()).toBe('0');
+      await render(load(Other));
+      expect(getText()).toBe('Other');
+    }
   });
 });

@@ -146,13 +146,7 @@ function observeOptions(node: HTMLSelectElement) {
       selects.forEach(select => {
         const props = select && getFiberCurrentPropsFromNode(select);
         if (props) {
-          updateSelect(
-            select,
-            props.value,
-            null,
-            props.multiple,
-            props.multiple,
-          );
+          updateSelect(select, props, props.multiple);
         }
       });
     });
@@ -203,10 +197,8 @@ export function validateSelectProps(element: Element, props: Object) {
 
 export function initSelect(
   element: Element,
-  value: ?string,
-  defaultValue: ?string,
-  multiple: ?boolean,
-) {
+  {value, defaultValue, multiple}: Object,
+): void {
   const node: HTMLSelectElement = element as any;
   node.multiple = !!multiple;
   if (value != null) {
@@ -245,11 +237,9 @@ export function hydrateSelect(
 
 export function updateSelect(
   element: Element,
-  value: ?string,
-  defaultValue: ?string,
-  multiple: ?boolean,
+  {value, defaultValue, multiple}: Object,
   wasMultiple: ?boolean,
-) {
+): void {
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
@@ -265,14 +255,5 @@ export function updateSelect(
       // Revert the select back to its default unselected state.
       updateOptions(node, !!multiple, multiple ? [] : '', false);
     }
-  }
-}
-
-export function restoreControlledSelectState(element: Element, props: Object) {
-  const node: HTMLSelectElement = element as any;
-  const value = props.value;
-
-  if (value != null) {
-    updateOptions(node, !!props.multiple, value, false);
   }
 }

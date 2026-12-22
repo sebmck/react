@@ -119,7 +119,7 @@ describe('ReactDOMServerPartialHydration', () => {
     useSyncExternalStore = React.useSyncExternalStore;
     use = React.use;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
 
     const InternalTestUtils = require('internal-test-utils');
@@ -4706,4 +4706,75 @@ describe('ReactDOMServerPartialHydration', () => {
     );
     expect(document.body.firstChild).toBe(serverRenderedDiv);
   });
+
+  it('hydrates with the previous context if a direct parent changes it', async () => {
+    const Theme = React.createContext('light');
+    let setTheme;
+    function Themed() {
+      const theme = React.useContext(Theme);
+      Scheduler.log(theme);
+      return <span>{theme}</span>;
+    }
+    function ThemeProvider({children}) {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return <Theme.Provider value={theme}>{children}</Theme.Provider>;
+    }
+    const app = (
+      <ThemeProvider>
+        <Suspense fallback="Loading">
+          <Themed />
+        </Suspense>
+      </ThemeProvider>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    assertLog(['light']);
+    const span = container.querySelector('span');
+
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + error.message);
+      },
+    });
+    // Only what's around the boundary.
+    await waitForPaint([]);
+
+    await act(() => setTheme('dark'));
+    assertLog(['light', 'dark']);
+    expect(container.querySelector('span')).toBe(span);
+    expect(span.textContent).toBe('dark');
+  });
+
+  // Regression test for https://github.com/react/react/issues/38478
+  it.each(['Suspense', 'Activity'])(
+    'does not block events on foreign nodes next to a hydrated %s boundary',
+    async kind => {
+      const Boundary = kind === 'Suspense' ? Suspense : Activity;
+      let clicks = 0;
+      const app = (
+        <button onClick={() => clicks++}>
+          <Boundary>Submit</Boundary>
+        </button>
+      );
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      await act(() => {
+        ReactDOMClient.hydrateRoot(container, app);
+      });
+
+      // This is what browsers do when they translate a page.
+      const button = container.firstChild;
+      const text = Array.from(button.childNodes).find(
+        node => node.nodeType === Node.TEXT_NODE,
+      );
+      const font = document.createElement('font');
+      font.textContent = 'Soumettre';
+      button.replaceChild(font, text);
+      font.click();
+      expect(clicks).toBe(1);
+      document.body.removeChild(container);
+    },
+  );
 });

@@ -838,13 +838,14 @@ function runShellCommand(command) {
   childProcess.execSync(command, {stdio: 'inherit', shell: true});
 }
 
+// Most of the time, a build waits for Closure, which is another process. CI splits the
+// bundles by how long each one takes, so there they have to run one at a time.
+const CONCURRENT_BUNDLES = process.env.CI ? 1 : 4;
+
 async function buildEverything() {
   if (!argv['unsafe-partial']) {
     await asyncRimRaf('build');
   }
-
-  // Run them serially for better console output
-  // and to avoid any potential race conditions.
 
   let bundles = [];
   // eslint-disable-next-line no-for-of-loops/no-for-of-loops
@@ -894,18 +895,24 @@ async function buildEverything() {
   }
 
   const shardTimings = [];
-  // eslint-disable-next-line no-for-of-loops/no-for-of-loops
-  for (const [bundle, bundleType] of bundles) {
-    if (bundle.prebuild) {
-      runShellCommand(bundle.prebuild);
+  const remainingBundles = [...bundles];
+  const buildRemainingBundles = async () => {
+    while (remainingBundles.length > 0) {
+      const [bundle, bundleType] = remainingBundles.shift();
+      if (bundle.prebuild) {
+        runShellCommand(bundle.prebuild);
+      }
+      const start = performance.now();
+      await createBundle(bundle, bundleType);
+      shardTimings.push({
+        key: shardKeyOf([bundle, bundleType]),
+        seconds: (performance.now() - start) / 1000,
+      });
     }
-    const start = performance.now();
-    await createBundle(bundle, bundleType);
-    shardTimings.push({
-      key: shardKeyOf([bundle, bundleType]),
-      seconds: (performance.now() - start) / 1000,
-    });
-  }
+  };
+  await Promise.all(
+    Array.from({length: CONCURRENT_BUNDLES}, buildRemainingBundles)
+  );
   writeShardTimings(shardTimings);
 
   await Packaging.copyAllShims();

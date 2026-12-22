@@ -11,6 +11,7 @@
 import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCurrentFiber';
 
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
+import {isAttributeValue} from './DOMPropertyOperations';
 import {getToStringValue, toString} from './ToStringValue';
 import {
   getTrackedValue,
@@ -102,12 +103,7 @@ function setOrRemoveAttribute(
   name: 'type' | 'name',
   value: any,
 ): void {
-  if (
-    value == null ||
-    typeof value === 'function' ||
-    typeof value === 'symbol' ||
-    typeof value === 'boolean'
-  ) {
+  if (!isAttributeValue(value)) {
     node.removeAttribute(name);
     return;
   }
@@ -122,13 +118,8 @@ function setOrRemoveAttribute(
 
 export function updateInput(
   element: Element,
-  value: ?string,
-  defaultValue: ?string,
-  lastDefaultValue: ?string,
-  checked: ?boolean,
-  defaultChecked: ?boolean,
-  type: ?string,
-  name: ?string,
+  {value, defaultValue, checked, defaultChecked, type, name}: Object,
+  lastDefaultValue: mixed,
 ) {
   const node: HTMLInputElement = element as any;
   const canWrite = !isChanging(node);
@@ -244,12 +235,7 @@ export function updateInput(
 
 export function initInput(
   element: Element,
-  value: ?string,
-  defaultValue: ?string,
-  checked: ?boolean,
-  defaultChecked: ?boolean,
-  type: ?string,
-  name: ?string,
+  {value, defaultValue, checked, defaultChecked, type, name}: Object,
   isHydrating: boolean,
 ) {
   const node: HTMLInputElement = element as any;
@@ -395,16 +381,7 @@ export function hydrateInput(
 
 export function restoreControlledInputState(element: Element, props: Object) {
   const rootNode: HTMLInputElement = element as any;
-  updateInput(
-    rootNode,
-    props.value,
-    props.defaultValue,
-    props.defaultValue,
-    props.checked,
-    props.defaultChecked,
-    props.type,
-    props.name,
-  );
+  updateInput(rootNode, props, props.defaultValue);
   const name = props.name;
   if (rootNode.type === 'radio' && name != null) {
     // The other radio buttons can be outside of a form, or in it only because of
@@ -439,16 +416,7 @@ export function restoreControlledInputState(element: Element, props: Object) {
       // If this is a controlled radio button group, forcing the input that
       // was previously checked to update will cause it to be come re-checked
       // as appropriate.
-      updateInput(
-        otherNode,
-        otherProps.value,
-        otherProps.defaultValue,
-        otherProps.defaultValue,
-        otherProps.checked,
-        otherProps.defaultChecked,
-        otherProps.type,
-        otherProps.name,
-      );
+      updateInput(otherNode, otherProps, otherProps.defaultValue);
     }
 
     // If any updateInput() call set .checked to true, an input in this group

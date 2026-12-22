@@ -27,7 +27,7 @@ describe('ReactDOMServerSuspense', () => {
     ReactDOMServer = require('react-dom/server');
     act = require('internal-test-utils').act;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
   });
 

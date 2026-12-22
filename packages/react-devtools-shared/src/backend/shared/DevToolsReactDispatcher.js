@@ -11,10 +11,11 @@ import type {CurrentDispatcherRef, LegacyDispatcherRef} from '../types';
 
 export function getDispatcherRef(renderer: {
   +currentDispatcherRef?: LegacyDispatcherRef | CurrentDispatcherRef,
+  +dispatcherRef?: CurrentDispatcherRef,
   ...
 }): void | CurrentDispatcherRef {
   if (renderer.currentDispatcherRef === undefined) {
-    return undefined;
+    return renderer.dispatcherRef;
   }
   const injectedRef = renderer.currentDispatcherRef;
   if (

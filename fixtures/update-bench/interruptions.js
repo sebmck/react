@@ -1,14 +1,15 @@
 'use strict';
 
-// Measures how long a page takes to open in a transition, when nothing else
-// happens and while someone keeps typing. The page has 240 components that take
-// 4 ms each. See the README for how to run it.
+// Measures how long a page takes to open in a transition: when nothing else happens,
+// while someone keeps typing, and when another page is still opening. The first two
+// have 240 components that take 4 ms each. See the README for how to run it.
 
 const {
   findBuilds,
   bundleWithBuild,
   withNewPage,
   getMedian,
+  saveRuns,
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
@@ -70,6 +71,21 @@ function printResults(build, results) {
   }
 }
 
+// Runs a scenario with each build, and collects the results for each of them.
+async function runRounds(builds, measure) {
+  const rounds = builds.map(() => []);
+  for (let round = 0; round < ROUNDS; round++) {
+    const order = builds.map((_, i) => i);
+    if (round % 2 === 1) {
+      order.reverse();
+    }
+    for (const i of order) {
+      rounds[i].push(await measure(i));
+    }
+  }
+  return rounds;
+}
+
 async function main() {
   const builds = findBuilds(process.argv.slice(2));
   if (builds.length === 0) {
@@ -83,27 +99,49 @@ async function main() {
     );
   }
 
-  const outputs = new Set();
-  for (const isTyping of [false, true]) {
-    // For each build, the results of its rounds.
-    const rounds = builds.map(() => []);
-    for (let round = 0; round < ROUNDS; round++) {
-      const order = builds.map((_, i) => i);
-      if (round % 2 === 1) {
-        order.reverse();
-      }
-      for (const i of order) {
-        const result = await measureRound(scripts[i], isTyping);
-        rounds[i].push(result);
-        if (result !== null) {
-          outputs.add(result.output);
-        }
-      }
+  let isSameOutput = true;
+  const report = (title, label, rounds, print) => {
+    console.log(title);
+    builds.forEach((build, i) => print(build, rounds[i]));
+    saveRuns(
+      label,
+      builds,
+      // null if it took too long
+      rounds.map(results => results.map(result => result?.duration ?? null))
+    );
+    const outputs = rounds.flat().map(result => result?.output);
+    if (new Set(outputs.filter(output => output !== undefined)).size > 1) {
+      isSameOutput = false;
     }
-    console.log(isTyping ? 'Open a page while typing' : 'Open a page');
-    builds.forEach((build, i) => printResults(build, rounds[i]));
+  };
+  for (const isTyping of [false, true]) {
+    report(
+      isTyping ? 'Open a page while typing' : 'Open a page',
+      isTyping ? 'typing' : 'no typing',
+      await runRounds(builds, i => measureRound(scripts[i], isTyping)),
+      printResults
+    );
   }
-  if (outputs.size > 1) {
+  report(
+    'Switch pages while the first still opens',
+    'switch pages',
+    await runRounds(builds, i =>
+      withNewPage(scripts[i], page => page.evaluate(() => window.switchPages()))
+    ),
+    (build, results) => {
+      const durations = results.map(({duration}) => duration);
+      const range = [Math.min(...durations), Math.max(...durations)];
+      console.log(
+        `  ${build.name.padEnd(12)}` +
+          `${getMedian(durations).toFixed(1)} ms`.padStart(24) +
+          range
+            .map(ms => `${ms.toFixed(1)} ms`)
+            .join(' to ')
+            .padStart(24)
+      );
+    }
+  );
+  if (!isSameOutput) {
     console.log('The builds rendered different output.');
     process.exitCode = 1;
   }

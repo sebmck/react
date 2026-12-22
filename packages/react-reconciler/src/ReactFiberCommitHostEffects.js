@@ -37,10 +37,7 @@ import {
   PerformedWork,
   ContentReset,
   NoFlags,
-  Passive,
-  PassiveStatic,
   Placement,
-  Ref,
   Snapshot,
   Update,
 } from './ReactFiberFlags';
@@ -49,6 +46,7 @@ import {
   supportsResources,
   supportsSingletons,
   commitMount,
+  setInstanceProps,
   commitUpdate,
   resetTextContent,
   commitTextUpdate,
@@ -76,37 +74,26 @@ import {
 import {
   Added,
   Reindexed,
-  Removed,
   DirectUpdateLength,
   getAddedStaticFlags,
   getChildOfUpdate,
   getDirectUpdates,
+  getEndOfUpdatesBefore,
   hasDirectUpdates,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
+import {commitAdded, commitRemoved} from './ReactFiberDirectChildren';
 import {
-  commitAdded,
-  commitRemoved,
-  getFlagsOfTree,
-} from './ReactFiberDirectChildren';
-import {commitPassiveEffectsOfDirectDeletion} from './ReactFiberCommitWork';
-import {
-  commitClassLayoutLifecycles,
   commitClassSnapshot,
   commitHookEffectListMount,
   commitHookEffectListUnmount,
-  commitHookLayoutEffects,
   commitHookLayoutUnmountEffects,
-  commitHookPassiveMountEffects,
-  commitHookPassiveUnmountEffects,
-  safelyAttachRef,
   safelyDetachRef,
 } from './ReactFiberCommitEffects';
 import {
   HasEffect as HookHasEffect,
   Insertion as HookInsertion,
   Layout as HookLayout,
-  Passive as HookPassive,
 } from './ReactHookEffectTags';
 import {logComponentEffect} from './ReactFiberPerformanceTrack';
 import {
@@ -139,6 +126,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {trackHostMutation} from './ReactFiberMutationTracking';
+import {commitPlainChildren} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
@@ -195,25 +183,24 @@ export function commitHostUpdate(
   newProps: any,
   oldProps: any,
 ): void {
+  const {type, stateNode: instance} = finishedWork;
   try {
-    if (__DEV__) {
+    commitPlainChildren(finishedWork, oldProps.children, newProps.children);
+    if (!needsHostUpdate(type, oldProps, newProps)) {
+      // Only something inside of it changed.
+      setInstanceProps(instance, newProps);
+    } else if (__DEV__) {
       runWithFiberInDEV(
         finishedWork,
         commitUpdate,
-        finishedWork.stateNode,
-        finishedWork.type,
+        instance,
+        type,
         oldProps,
         newProps,
         finishedWork,
       );
     } else {
-      commitUpdate(
-        finishedWork.stateNode,
-        finishedWork.type,
-        oldProps,
-        newProps,
-        finishedWork,
-      );
+      commitUpdate(instance, type, oldProps, newProps, finishedWork);
     }
     // Mutations are tracked manually from within commitUpdate.
   } catch (error) {
@@ -247,9 +234,7 @@ function commitDirectUpdate(
     if (nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
     }
-    if (needsHostUpdate(leaf.type, leaf.memoizedProps, nextProps)) {
-      commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
-    }
+    commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
   } else if (work !== null) {
     if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
@@ -277,7 +262,7 @@ function commitDirectUpdate(
 }
 
 // The flags are those of the fiber that it rendered with.
-function hasEffectsInPhase(work: Fiber, flag: Flags): boolean {
+export function hasEffectsInPhase(work: Fiber, flag: Flags): boolean {
   return (work.flags & flag) !== NoFlags;
 }
 
@@ -331,31 +316,11 @@ export function commitHookMutationEffects(finishedWork: Fiber): void {
   );
 }
 
-function commitLayoutEffects(leaf: Fiber, previous: Fiber | null): void {
-  if (leaf.tag === ClassComponent) {
-    commitClassLayoutLifecycles(leaf, previous);
-  } else {
-    commitHookLayoutEffects(leaf, HookLayout | HookHasEffect);
-  }
-}
-
-function commitPassiveUnmountEffects(leaf: Fiber): void {
-  commitHookPassiveUnmountEffects(
-    leaf,
-    leaf.return,
-    HookPassive | HookHasEffect,
-  );
-}
-
-function commitPassiveMountEffects(leaf: Fiber): void {
-  commitHookPassiveMountEffects(leaf, HookPassive | HookHasEffect);
-}
-
-function commitEffects(
+export function commitEffects(
   leaf: Fiber,
-  // It has the previous props and state once this commits. It's null for a mount.
-  previous: Fiber | null,
-  commit: (leaf: Fiber, previous: Fiber | null) => void,
+  // It has the previous props and state once this commits.
+  previous: Fiber,
+  commit: (leaf: Fiber, previous: Fiber) => void,
 ): void {
   if (
     !enableProfilerTimer ||
@@ -404,13 +369,9 @@ export function commitDirectUpdates(
   }
   const updates = getDirectUpdates(finishedWork);
   const permanentParent = finishedWork.alternate;
-  let i = start;
-  while (i < updates.length) {
-    if (beforeIndex !== Infinity) {
-      if (getChildOfUpdate(permanentParent, updates, i).index >= beforeIndex) {
-        break;
-      }
-    }
+  // Something that's removed can't be found by its parent once that's committed.
+  const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
+  for (let i = start; i < end; i += DirectUpdateLength) {
     if (updates[i + 3] !== null) {
       if (updates[i + 3] === Added) {
         commitAdded(updates[i], updates[i + 1], permanentParent);
@@ -419,7 +380,6 @@ export function commitDirectUpdates(
       } else {
         commitRemoved(updates[i], updates[i + 1], permanentParent);
       }
-      i += DirectUpdateLength;
       continue;
     }
     const previousProps = updates[i].memoizedProps;
@@ -433,9 +393,8 @@ export function commitDirectUpdates(
     );
     // Its next props are in the fiber now. DevTools compares them with these.
     updates[i + 1] = previousProps;
-    i += DirectUpdateLength;
   }
-  return i;
+  return end;
 }
 
 export function commitHostTextUpdate(
@@ -564,10 +523,17 @@ function isHostParent(fiber: Fiber): boolean {
   );
 }
 
+// When several empty components gain their first child, each insertion looks
+// past the remaining empty siblings. Mutations run from left to right, so
+// those searches share the same next host node until this commit finishes.
+let emptySiblingTargets: Map<Fiber, Instance | null> | null = null;
+
 function getHostSibling(fiber: Fiber): ?Instance {
   // We're going to search forward into the tree until we find a sibling host
   // node. If multiple insertions are done in a row, we have to search past them.
   // getInsertionPoint makes sure that this only happens once for all of them.
+  let empty: Array<Fiber> | null = null;
+  let before = null;
   let node: Fiber = fiber;
   let parent: Fiber | null = fiber.return;
   // The parents between a node and the one that has the sibling.
@@ -576,15 +542,27 @@ function getHostSibling(fiber: Fiber): ?Instance {
     let sibling = null;
     while (sibling === null) {
       if (parent === null) {
-        return null;
+        break siblings;
       }
       sibling = getSiblingInFinishedTree(node, parent);
       if (sibling === null) {
         if (isHostParent(parent)) {
-          return null;
+          break siblings;
         }
         node = parent;
-        parent = parents.length > 0 ? (parents.pop() as any) : node.return;
+        if (parents.length > 0) {
+          // We entered this sibling from the outside and found no stable
+          // host node anywhere in it. It may contain several placements.
+          if (empty === null) {
+            empty = [];
+          }
+          empty.push(node);
+          parent = parents.pop() as any;
+        } else {
+          // We started inside this ancestor. Its earlier children weren't
+          // searched, so we don't know whether it's empty.
+          parent = node.return;
+        }
       }
     }
     node = sibling;
@@ -602,8 +580,19 @@ function getHostSibling(fiber: Fiber): ?Instance {
       ) {
         continue siblings;
       }
+      if (emptySiblingTargets !== null) {
+        const target = emptySiblingTargets.get(node);
+        if (target !== undefined) {
+          before = target;
+          break siblings;
+        }
+      }
       const child = getFirstChildInFinishedTree(node);
       if (child === null) {
+        if (empty === null) {
+          empty = [];
+        }
+        empty.push(node);
         continue siblings;
       }
       parents.push(parent);
@@ -611,9 +600,19 @@ function getHostSibling(fiber: Fiber): ?Instance {
       node = child;
     }
     if (!(node.flags & Placement)) {
-      return node.stateNode;
+      before = node.stateNode;
+      break;
     }
   }
+  if (empty !== null && empty.length > 1) {
+    if (emptySiblingTargets === null) {
+      emptySiblingTargets = new Map();
+    }
+    for (let i = 0; i < empty.length; i++) {
+      emptySiblingTargets.set(empty[i], before);
+    }
+  }
+  return before;
 }
 
 // If several children in a row are inserted, all of them go before the same node.
@@ -640,6 +639,7 @@ function getInsertionPoint(finishedWork: Fiber): ?Instance {
 // Called when everything is inserted. Some may be left if an effect threw.
 export function resetInsertionPoints(): void {
   nextInsertions.length = 0;
+  emptySiblingTargets = null;
 }
 
 function insertOrAppendPlacementNodeIntoContainer(
@@ -692,172 +692,35 @@ function insertOrAppendPlacementNodeIntoContainer(
   }
 }
 
-// Calls back for everything that was added, with children before their parents.
-function forEachMounted(
-  fiber: Fiber,
-  flags: Flags,
-  callback: (fiber: Fiber) => void,
-): void {
-  if ((fiber.subtreeFlags & flags) !== NoFlags) {
-    let child = fiber.child;
-    while (child !== null) {
-      forEachMounted(child, flags, callback);
-      child = child.sibling;
-    }
-  }
-  if ((fiber.flags & flags) !== NoFlags) {
-    callback(fiber);
-  }
-}
-
-export function commitMutationEffectsOfMount(added: Fiber): void {
-  forEachMounted(added, Update, fiber => {
-    if (fiber.tag !== ClassComponent && fiber.tag !== HostComponent) {
-      commitEffects(fiber, null, commitHookMutationEffects);
-    }
-  });
-}
-
-function commitLayoutEffectsOfMount(fiber: Fiber): void {
-  if ((fiber.flags & Update) !== NoFlags) {
-    if (fiber.tag === HostComponent) {
-      commitHostMount(fiber);
-    } else {
-      commitEffects(fiber, null, commitLayoutEffects);
-    }
-  }
-  if ((fiber.flags & Ref) !== NoFlags) {
-    safelyAttachRef(fiber, fiber.return);
-  }
-}
-
-function commitPassiveEffectsOfMount(fiber: Fiber): void {
-  commitEffects(fiber, null, commitPassiveMountEffects);
-}
-
-// Calls getSnapshotBeforeUpdate for everything in the list that's in between two
-// children.
+// Calls getSnapshotBeforeUpdate for everything in the list from `start` on that comes
+// before a child, and returns where to continue.
 export function commitDirectSnapshots(
   finishedWork: Fiber,
-  afterIndex: number,
+  start: number,
   beforeIndex: number,
-): void {
+): number {
   if (
     (finishedWork.subtreeFlags & Snapshot) === NoFlags ||
     !hasDirectUpdates(finishedWork)
   ) {
-    return;
+    return start;
   }
   const updates = getDirectUpdates(finishedWork);
-  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
+  let i = start;
+  for (; i < updates.length; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
-      const {index} = getChildOfUpdate(finishedWork.alternate, updates, i);
-      if (index > afterIndex && index < beforeIndex) {
-        work.memoizedProps = updates[i + 1];
-        commitClassSnapshot(work, updates[i]);
-      }
-    }
-  }
-}
-
-// Attaches the refs and runs the layout effects of everything in the list that comes
-// before a child.
-export function commitDirectLayoutEffects(
-  finishedWork: Fiber,
-  start: number,
-  beforeIndex: number,
-): number {
-  const updates = getDirectUpdates(finishedWork);
-  const permanentParent = finishedWork.alternate;
-  let i = start;
-  for (; i < updates.length; i += DirectUpdateLength) {
-    const leaf: Fiber = updates[i];
-    if (
-      beforeIndex !== Infinity &&
-      getChildOfUpdate(permanentParent, updates, i).index >= beforeIndex
-    ) {
-      break;
-    }
-    if (updates[i + 3] !== null) {
-      if (updates[i + 3] === Added) {
-        forEachMounted(leaf, Update | Ref, commitLayoutEffectsOfMount);
-      }
-      continue;
-    }
-    const work: Fiber | null = updates[i + 2];
-    if (work !== null && hasEffectsInPhase(work, Update)) {
-      commitEffects(leaf, work, commitLayoutEffects);
-    }
-    if (
-      updates[i + 4] !== undefined &&
-      (leaf.tag === HostComponent || leaf.tag === ClassComponent)
-    ) {
-      safelyAttachRef(leaf, leaf.return);
-    }
-  }
-  return i;
-}
-
-export function commitDirectPassiveEffects(
-  finishedWork: Fiber,
-  start: number,
-  beforeIndex: number,
-  isUnmount: boolean,
-): number {
-  const updates = getDirectUpdates(finishedWork);
-  const permanentParent = finishedWork.alternate;
-  let i = start;
-  for (; i < updates.length; i += DirectUpdateLength) {
-    const leaf: Fiber = updates[i];
-    if (
-      beforeIndex !== Infinity &&
-      getChildOfUpdate(permanentParent, updates, i).index >= beforeIndex
-    ) {
-      break;
-    }
-    if (updates[i + 3] !== null) {
-      if (updates[i + 3] === Added) {
-        if (!isUnmount) {
-          forEachMounted(leaf, Passive, commitPassiveEffectsOfMount);
-        }
-      } else if (
-        isUnmount &&
-        updates[i + 3] === Removed &&
-        (getFlagsOfTree(leaf) & PassiveStatic) !== NoFlags
+      if (
+        getChildOfUpdate(finishedWork.alternate, updates, i).index >=
+        beforeIndex
       ) {
-        commitPassiveEffectsOfDirectDeletion(leaf, updates[i + 1]);
+        break;
       }
-      continue;
-    }
-    const work: Fiber | null = updates[i + 2];
-    if (work !== null && hasEffectsInPhase(work, Passive)) {
-      commitEffects(
-        leaf,
-        work,
-        isUnmount ? commitPassiveUnmountEffects : commitPassiveMountEffects,
-      );
+      work.memoizedProps = updates[i + 1];
+      commitClassSnapshot(work, updates[i]);
     }
   }
   return i;
-}
-
-// Inserts a new child of an element that has no fiber in this commit.
-export function insertDirectly(
-  fiber: Fiber,
-  parent: Fiber,
-  hostParent: Fiber,
-): void {
-  try {
-    insertOrAppendPlacementNode(
-      fiber,
-      getHostSibling(fiber),
-      hostParent.stateNode,
-      null,
-    );
-  } catch (error) {
-    captureCommitPhaseError(fiber, parent, error);
-  }
 }
 
 function insertOrAppendPlacementNode(
@@ -905,6 +768,11 @@ function insertOrAppendPlacementNode(
 }
 
 function commitPlacement(finishedWork: Fiber): void {
+  if (!supportsMutation) {
+    commitUninsertedPlacement(finishedWork);
+    return;
+  }
+
   // Recursively insert all host nodes into the parent.
   let hostParentFiber;
   let parentFiber = finishedWork.return;
@@ -918,14 +786,6 @@ function commitPlacement(finishedWork: Fiber): void {
   // Fragment ancestry is collected separately so portals remain placement
   // parents while fragment bookkeeping still walks past them to ancestors.
   const parentFragmentInstances = getParentFragmentInstances(finishedWork);
-
-  if (!supportsMutation) {
-    commitImmutablePlacementNodeToFragmentInstances(
-      finishedWork,
-      parentFragmentInstances,
-    );
-    return;
-  }
 
   if (hostParentFiber == null) {
     throw new Error(
@@ -991,39 +851,37 @@ function commitPlacement(finishedWork: Fiber): void {
   }
 }
 
-function commitImmutablePlacementNodeToFragmentInstances(
-  finishedWork: Fiber,
-  parentFragmentInstances: null | Array<FragmentInstanceType>,
+// For nodes that aren't inserted, because the renderer doesn't do that or because
+// they were hydrated.
+function commitNewTreeToFragmentInstances(
+  node: Fiber,
+  parentFragmentInstances: Array<FragmentInstanceType>,
 ): void {
-  const isHost =
-    finishedWork.tag === HostComponent ||
-    (supportsSingletons ? finishedWork.tag === HostSingleton : false);
-  if (isHost) {
-    // A singleton is the fragment child itself, so its own children are
-    // not attributed to the fragment instances above it.
-    commitNewChildToFragmentInstances(finishedWork, parentFragmentInstances);
-    return;
-  } else if (finishedWork.tag === HostPortal) {
-    // If the insertion itself is a portal, then we don't want to traverse
-    // down its children. Instead, we'll get insertions from each child in
-    // the portal directly.
-    return;
+  switch (node.tag) {
+    // A singleton is the fragment child itself, so its own children are not
+    // attributed to the fragment instances above it.
+    case HostSingleton:
+    case HostComponent:
+    case HostText:
+      commitNewChildToFragmentInstances(node, parentFragmentInstances);
+      return;
+    // If the insertion itself is a portal, then we don't want to traverse down
+    // its children. Instead, we'll get insertions from each child in the portal
+    // directly.
+    case HostPortal:
+      return;
   }
+  let child = node.child;
+  while (child !== null) {
+    commitNewTreeToFragmentInstances(child, parentFragmentInstances);
+    child = child.sibling;
+  }
+}
 
-  const child = finishedWork.child;
-  if (child !== null) {
-    commitImmutablePlacementNodeToFragmentInstances(
-      child,
-      parentFragmentInstances,
-    );
-    let sibling = child.sibling;
-    while (sibling !== null) {
-      commitImmutablePlacementNodeToFragmentInstances(
-        sibling,
-        parentFragmentInstances,
-      );
-      sibling = sibling.sibling;
-    }
+export function commitUninsertedPlacement(finishedWork: Fiber): void {
+  const parentFragmentInstances = getParentFragmentInstances(finishedWork);
+  if (parentFragmentInstances !== null) {
+    commitNewTreeToFragmentInstances(finishedWork, parentFragmentInstances);
   }
 }
 

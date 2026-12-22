@@ -40,7 +40,7 @@ describe('ReactDOMFizzSuspenseList', () => {
     Stream = require('stream');
 
     Suspense = React.Suspense;
-    SuspenseList = React.unstable_SuspenseList;
+    SuspenseList = React.SuspenseList;
 
     Scheduler = require('scheduler');
 

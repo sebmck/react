@@ -28,7 +28,7 @@ beforeEach(() => {
 
   Suspense = React.Suspense;
   if (gate(flags => flags.enableSuspenseList)) {
-    SuspenseList = React.unstable_SuspenseList;
+    SuspenseList = React.SuspenseList;
   }
 
   const {createTextCache} = require('internal-test-utils/createTextCache');

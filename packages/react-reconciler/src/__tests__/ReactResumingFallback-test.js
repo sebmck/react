@@ -27,10 +27,6 @@ describe('ReactResumingFallback', () => {
   });
 
   it('checks a store again that something behind a fallback has read', async () => {
-    // With this, a render that reveals a boundary isn't continued.
-    if (gate('enableSuspenseThrottleConfig')) {
-      return;
-    }
     let value = 0;
     const subscribe = () => () => {};
     const seen = [];

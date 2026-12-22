@@ -2735,6 +2735,96 @@ describe('ReactErrorBoundaries', () => {
     );
   });
 
+  // Regression test for https://github.com/react/react/issues/38732
+  it('resets contexts if handling an error throws', async () => {
+    const Theme = React.createContext('default');
+    function Consumer() {
+      return React.useContext(Theme);
+    }
+    function Throws() {
+      throw new Error('original error');
+    }
+    class EvilErrorBoundary extends React.Component {
+      get componentDidCatch() {
+        throw new Error('gotta catch em all');
+      }
+      render() {
+        return this.props.children;
+      }
+    }
+
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <>
+          <ErrorBoundary>
+            <EvilErrorBoundary>
+              <Theme.Provider value="outer">
+                <div>
+                  <Theme.Provider value="inner">
+                    <Throws />
+                  </Theme.Provider>
+                </div>
+              </Theme.Provider>
+            </EvilErrorBoundary>
+          </ErrorBoundary>
+          <Consumer />
+        </>,
+      );
+    });
+    expect(container.textContent).toBe(
+      'Caught an error: gotta catch em all.default',
+    );
+  });
+
+  // Regression test for https://github.com/react/react/issues/38732
+  it('resets contexts if no boundary can handle an error', async () => {
+    const Theme = React.createContext('default');
+    function Consumer() {
+      return React.useContext(Theme);
+    }
+    // React first checks if it's a promise when it was thrown, and again when it
+    // looks for a boundary. The second time fails with the same error, so that
+    // not even the root can handle it.
+    let timesRead = 0;
+    const evilError = {
+      get then() {
+        timesRead++;
+        if (timesRead % 2 === 0) {
+          throw evilError;
+        }
+        return undefined;
+      },
+    };
+    function Throws() {
+      throw evilError;
+    }
+
+    const uncaughtErrors = [];
+    const root = ReactDOMClient.createRoot(document.createElement('div'), {
+      onUncaughtError(error) {
+        uncaughtErrors.push(error);
+      },
+    });
+    await act(() => {
+      root.render(
+        <Theme.Provider value="outer">
+          <Theme.Provider value="inner">
+            <Throws />
+          </Theme.Provider>
+        </Theme.Provider>,
+      );
+    });
+    expect(uncaughtErrors.length).toBe(1);
+    expect(uncaughtErrors[0] === evilError).toBe(true);
+
+    const otherContainer = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(otherContainer);
+    await act(() => otherRoot.render(<Consumer />));
+    expect(otherContainer.textContent).toBe('default');
+  });
+
   it('should protect errors from errors in the stack generation', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);

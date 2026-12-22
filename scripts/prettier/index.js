@@ -10,9 +10,11 @@
 // https://github.com/facebook/jest/blob/a7acc5ae519613647ff2c253dd21933d6f94b47f/scripts/prettier.js
 
 const chalk = require('chalk');
+const crypto = require('crypto');
 const glob = require('glob');
 const prettier = require('prettier');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const listChangedFiles = require('../shared/listChangedFiles');
 const prettierConfigPath = require.resolve('../../.prettierrc');
@@ -68,6 +70,23 @@ if (!files.length) {
   process.exit(0);
 }
 
+// Remembers which files were formatted already. They're known by their content, so
+// all checkouts on a machine can share this. Each one is an empty file, so that
+// several can add some at once.
+const formattedFilesFolder = path.join(os.tmpdir(), 'react-formatted-files');
+fs.mkdirSync(formattedFilesFolder, {recursive: true});
+// This has the versions of Prettier and its plugin.
+const lockfile = fs.readFileSync(path.join(__dirname, '../../yarn.lock'));
+
+function getFormattedFileMarker(input, options) {
+  const hash = crypto
+    .createHash('sha256')
+    .update(lockfile)
+    .update(JSON.stringify(options) + '\0')
+    .update(input);
+  return path.join(formattedFilesFolder, hash.digest('hex'));
+}
+
 async function main() {
   let didWarn = false;
   let didError = false;
@@ -79,14 +98,22 @@ async function main() {
       });
       try {
         const input = fs.readFileSync(file, 'utf8');
+        const marker = getFormattedFileMarker(input, options);
+        if (fs.existsSync(marker)) {
+          return;
+        }
         if (shouldWrite) {
           const output = await prettier.format(input, options);
           if (output !== input) {
             fs.writeFileSync(file, output, 'utf8');
+          } else {
+            fs.writeFileSync(marker, '');
           }
         } else {
           const isFormatted = await prettier.check(input, options);
-          if (!isFormatted) {
+          if (isFormatted) {
+            fs.writeFileSync(marker, '');
+          } else {
             if (!didWarn) {
               console.log(
                 '\n' +
