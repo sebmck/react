@@ -315,6 +315,7 @@ How well it behaves:
 
 ### Known gaps
 
+- **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
 - **An interrupted transition starts over if it changes a context,** as with a router that keeps its page in one. In a realistic app, a page with 1,000 rows rendered 7,000 to 9,000 of them before it opened, about as many as in React today. It should be 1,000.
 - **A component can keep an old context value.** That happens if a transition changes a context, is paused, and an urgent update adds a component that reads it. It's rare, but it's a real bug, also in the current release. We're fixing it now.
 - **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
@@ -509,7 +510,7 @@ These have nothing to do with async rendering:
 | Can React keep working if a translator or an extension changed the page? Today, that's one of the most common crashes. | Not public yet | Running |
 | Can hooks take less memory and time? Their shape comes from when React copied them on every render. | Not public yet | Running |
 | How much of React's event system can the browser do today? | Not public yet | **Little, without apps noticing.** Sharing the listeners between roots saves 19% of the work for a new root, and 90 bytes. Everything larger changes behavior. For example, the browser's own `beforeinput` would break fields that only let some letters through, and listening only to the events that are used lost events in portals before React 17 |
-| If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | Running |
+| If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | **Yes, without an option,** because React can see that someone waited for all of it. An article of 40 KB starts to show after 1.4 KB instead of 12.4, doesn't jump, and is complete without JavaScript. The other side: what comes after a very large part shows later. Not merged yet |
 
 ## 🎲 Fuzzing
 
