@@ -777,6 +777,12 @@ describe('ReactDOMServerIntegration', () => {
       expect(element.getAttribute('inert')).toBe(null);
     });
 
+    itRenders('`""` for credentialless', async render => {
+      const element = await render(<iframe credentialless="" />, 1);
+
+      expect(element.getAttribute('credentialless')).toBe(null);
+    });
+
     itRenders('new boolean `false` attributes', async render => {
       const element = await render(<div inert={false} />, 0);
 
