@@ -465,6 +465,35 @@ describe('EnterLeaveEventPlugin', () => {
     log.length = 0;
     await move(below, document.body, both);
     expect(log).toEqual(['leave below', 'leave parent']);
+
+    // Safari only sends one, and says that the mouse comes from nowhere.
+    await act(() => root.render(<App isCovered={true} />));
+    const newCover = parent.childNodes[1];
+    await move(document.body, newCover, both);
+    await act(() => root.render(<App isCovered={false} />));
+    log.length = 0;
+    await move(null, below, ['mouseover']);
+    expect(log).toEqual(['enter below']);
+
+    // This time, it really comes from outside.
+    log.length = 0;
+    await move(below, null, ['mouseout']);
+    await move(null, below, ['mouseover']);
+    expect(log).toEqual([
+      'leave below',
+      'leave parent',
+      'enter parent',
+      'enter below',
+    ]);
+
+    // It left to what's around the root, before the element that it was over was removed.
+    await act(() => root.render(<App isCovered={true} />));
+    await move(below, parent.childNodes[1], both);
+    await move(parent.childNodes[1], document.body, ['mouseout']);
+    await act(() => root.render(<App isCovered={false} />));
+    log.length = 0;
+    await move(null, below, ['mouseover']);
+    expect(log).toEqual(['enter parent', 'enter below']);
   });
 
   it('does not leave what is around a shadow root when the mouse moves into a root inside', async () => {

@@ -78,6 +78,33 @@ function didHandleOutEvent(
   return false;
 }
 
+// What the mouse was over last, with all parents, and the over event that said so.
+const lastPaths: {[overEventName: string]: Array<any>} = {};
+const previousPaths: WeakMap<AnyNativeEvent, Array<any>> = new WeakMap();
+
+// If the element under the mouse was removed, Safari says that the mouse comes from
+// nowhere, like from outside of the window. But it's still inside of the parents.
+function getParentOfRemoved(
+  overEventName: string,
+  nativeEvent: any,
+): null | Fiber {
+  if (!previousPaths.has(nativeEvent)) {
+    previousPaths.set(nativeEvent, lastPaths[overEventName] || []);
+    // Several fingers can be at different places at once.
+    lastPaths[overEventName] =
+      nativeEvent.pointerType === undefined ||
+      nativeEvent.pointerType === 'mouse'
+        ? nativeEvent.composedPath()
+        : [];
+  }
+  const path = previousPaths.get(nativeEvent) as any;
+  if (path.length === 0 || path[0].isConnected) {
+    return null;
+  }
+  const parent = path.find(node => node.isConnected);
+  return parent ? getClosestInstanceFromNode(parent) : null;
+}
+
 /**
  * For almost every interaction we care about, there will be both a top-level
  * `mouseover` and `mouseout` event that occurs. Only use `mouseout` so that
@@ -113,7 +140,10 @@ function extractEvents(
       nativeEvent,
       nativeEventTarget,
     );
-    if (related) {
+    const parentOfRemoved = getParentOfRemoved(domEventName, nativeEvent);
+    if (!related) {
+      overFrom = parentOfRemoved;
+    } else {
       overFrom = getClosestInstanceFromNode(related);
       // If the related node isn't managed by React, we didn't get its mouseout.
       if (
@@ -150,6 +180,8 @@ function extractEvents(
   if (isOutEvent) {
     const related = nativeEvent.relatedTarget;
     nextTargets[domEventName] = related;
+    // It left the element. React may not hear about what the mouse is over next.
+    lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;
     if (to !== null) {
