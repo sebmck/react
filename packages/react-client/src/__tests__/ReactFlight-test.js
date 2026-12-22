@@ -4561,6 +4561,44 @@ describe('ReactFlight', () => {
     expect(await ReactNoopFlightClient.read(chunks)).toBe(text);
   });
 
+  it('describes a value that cannot be serialized inside of an object that contains itself', async () => {
+    const object = {fn() {}};
+    object.self = object;
+    object.other = {a: object, b: object};
+    const array = [() => {}];
+    array.push(array);
+    // Every path through these is different, so there are too many to try all.
+    const nodes = [];
+    for (let i = 0; i < 30; i++) {
+      nodes.push([]);
+    }
+    nodes.forEach(node => node.push(...nodes));
+
+    const errors = [];
+    function render(model) {
+      ReactNoopFlightServer.render(model, {
+        onError(error) {
+          errors.push(error.message);
+        },
+      });
+    }
+    render(object);
+    render(array);
+    render({fn() {}, nodes});
+
+    const message =
+      'Functions cannot be passed directly to Client Components ' +
+      'unless you explicitly expose it by marking it with "use server". ' +
+      'Or maybe you meant to call this function rather than return it.\n';
+    expect(errors).toEqual([
+      message +
+        '  {fn: function fn, self: ..., other: ...}\n' +
+        '       ^^^^^^^^^^^',
+      message + '  [function, ...]\n' + '   ^^^^^^^^',
+      message + '  {fn: function fn, nodes: ...}\n' + '       ^^^^^^^^^^^',
+    ]);
+  });
+
   it.each(['name', 'message', 'environmentName', 'function name'])(
     'can transport a debug error without stack frames and with a large %s',
     async field => {
