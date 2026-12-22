@@ -170,6 +170,7 @@ export function getSelection(input) {
  * -@input     Set selection bounds of this input or textarea
  * -@offsets   Object of same form that is returned from get*
  */
+/** @noinline */
 export function setSelection(input, offsets) {
   const start = offsets.start;
   let end = offsets.end;

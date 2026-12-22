@@ -1464,6 +1464,7 @@ function createChildReconciler(
     return resultingFirstChild;
   }
 
+  /** @noinline */
   function reconcileChildrenIteratable(
     returnFiber: Fiber,
     currentFirstChild: Fiber | null,
@@ -1709,6 +1710,7 @@ function createChildReconciler(
     }
   }
 
+  /** @noinline */
   function reconcileSinglePortal(
     returnFiber: Fiber,
     currentFirstChild: Fiber | null,
@@ -2201,6 +2203,7 @@ export function cloneChildFibers(workInProgress: Fiber): void {
 }
 
 // Reset a workInProgress child set to prepare it for a second pass.
+/** @noinline */
 export function resetChildFibers(workInProgress: Fiber, lanes: Lanes): void {
   let child = workInProgress.child;
   while (child !== null) {

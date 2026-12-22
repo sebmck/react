@@ -116,6 +116,7 @@ export type HydrationImplementation = {
 };
 
 // This is a function because these modules import each other.
+/** @noinline */
 function createHydrationImplementation(): HydrationImplementation {
   return {
     claimHydratableSingleton,

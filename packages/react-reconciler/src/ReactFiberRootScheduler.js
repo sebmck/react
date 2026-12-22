@@ -856,6 +856,7 @@ export function peekTransitionLane(): Lane {
 
 // Shows the transitions that start in the current event together with the
 // updates in the given lane of this root.
+/** @noinline */
 export function entangleCurrentEvent(root: FiberRoot, lane: Lane): void {
   const existingLane =
     peekUpdatedTransitionLane() || currentEventTransitionLane;

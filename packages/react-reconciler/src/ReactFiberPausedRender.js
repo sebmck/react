@@ -367,6 +367,7 @@ export function markClassInstanceUsed(
   }
 }
 
+/** @noinline */
 function didChange(previous: Fiber, finished: Fiber): boolean {
   return (
     (finished.flags & PerformedWork) !== NoFlags ||
@@ -381,14 +382,13 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
 }
 
 // Called when a tree is about to commit.
+/** @noinline */
+/** @noinline */
 export function trackChangesOfCommit(
   root: FiberRoot,
+  pausedRenders: Array<PausedRender>,
   finishedWork: Fiber,
 ): void {
-  const pausedRenders = root.pausedRenders;
-  if (pausedRenders === null) {
-    return;
-  }
   const change = (changeOfInstances = ++lastChange);
   const nodes = [finishedWork];
   while (nodes.length > 0) {
@@ -697,9 +697,17 @@ export function startRender(
   forgetAttempt();
 
   const pausedRenders = root.pausedRenders;
-  if (pausedRenders === null) {
-    return null;
-  }
+  return pausedRenders === null
+    ? null
+    : resumeRender(root, pausedRenders, entangledLanes);
+}
+
+/** @noinline */
+function resumeRender(
+  root: FiberRoot,
+  pausedRenders: Array<PausedRender>,
+  entangledLanes: Lanes,
+): PausedRender | null {
   const remaining = [];
   let resumed: PausedRender | null = null;
   for (let i = 0; i < pausedRenders.length; i++) {
@@ -1130,6 +1138,7 @@ function isWaiting(boundary: Fiber): boolean {
 
 // Called when a boundary renders its children again after it showed its fallback.
 // From here on, this render continues with what was kept.
+/** @noinline */
 function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
   const kept = keptBehindFallback.get(boundary);
   if (kept === undefined) {
@@ -1216,6 +1225,15 @@ export function reuseMountedChildren(
   if (mountsToReuse.size === 0) {
     return firstChild;
   }
+  return replaceWithMounts(root, parent, firstChild);
+}
+
+/** @noinline */
+function replaceWithMounts(
+  root: FiberRoot,
+  parent: Fiber,
+  firstChild: Fiber | null,
+): Fiber | null {
   const mounts = mountsToReuse.get(parent);
   if (mounts === undefined) {
     return firstChild;
@@ -1253,6 +1271,7 @@ export function reuseMountedChildren(
   return first;
 }
 
+/** @noinline */
 function isSameKindOfMount(created: Fiber, mounted: Fiber): boolean {
   return (
     created.elementType === mounted.elementType &&
@@ -1264,6 +1283,7 @@ function isSameKindOfMount(created: Fiber, mounted: Fiber): boolean {
   );
 }
 
+/** @noinline */
 function replaceCreatedChild(created: Fiber, mounted: Fiber): void {
   const flagsFromParent = Placement | PlacementDEV | Forked;
   mounted.pendingProps = mounted.memoizedProps;
@@ -1466,6 +1486,7 @@ export function getKeptMemoCache(
 
 // If a row suspends, a SuspenseList goes through its rows again, so that they don't
 // show any new content. Everything else in them stays the same.
+/** @noinline */
 export function continueWithRows(suspenseList: Fiber): void {
   resumedRender = getAttempt();
   let row = suspenseList.child;

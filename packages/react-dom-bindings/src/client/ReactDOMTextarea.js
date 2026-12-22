@@ -85,6 +85,7 @@ export function updateTextarea(
   }
 }
 
+/** @noinline */
 export function initTextarea(element: Element, props: Object): void {
   const node: HTMLTextAreaElement = element as any;
 
@@ -139,6 +140,7 @@ export function initTextarea(element: Element, props: Object): void {
   track(node as any, node.value);
 }
 
+/** @noinline */
 export function hydrateTextarea(
   element: Element,
   value: ?string,

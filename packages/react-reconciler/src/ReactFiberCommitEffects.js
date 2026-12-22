@@ -592,6 +592,7 @@ export function commitClassHiddenCallbacks(finishedWork: Fiber) {
   }
 }
 
+/** @noinline */
 export function commitRootCallbacks(finishedWork: Fiber) {
   // TODO: I think this is now always non-null by the time it reaches the
   // commit phase. Consider removing the type check.
@@ -1005,6 +1006,7 @@ export function commitProfilerUpdate(
   }
 }
 
+/** @noinline */
 function commitProfilerPostCommitImpl(
   finishedWork: Fiber,
   current: Fiber | null,
@@ -1025,6 +1027,7 @@ function commitProfilerPostCommitImpl(
   }
 }
 
+/** @noinline */
 export function commitProfilerPostCommit(
   finishedWork: Fiber,
   current: Fiber | null,

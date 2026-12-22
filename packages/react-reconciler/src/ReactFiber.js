@@ -599,6 +599,7 @@ export function createFiberFromFragment(
   return fiber;
 }
 
+/** @noinline */
 function createFiberFromProfiler(
   pendingProps: any,
   mode: TypeOfMode,
@@ -640,6 +641,7 @@ export function createFiberFromSuspense(
   return fiber;
 }
 
+/** @noinline */
 export function createFiberFromSuspenseList(
   pendingProps: any,
   mode: TypeOfMode,
@@ -662,6 +664,7 @@ export function createFiberFromOffscreen(
   fiber.lanes = lanes;
   return fiber;
 }
+/** @noinline */
 export function createFiberFromActivity(
   pendingProps: ActivityProps,
   mode: TypeOfMode,
@@ -674,6 +677,7 @@ export function createFiberFromActivity(
   return fiber;
 }
 
+/** @noinline */
 export function createFiberFromViewTransition(
   pendingProps: ViewTransitionProps,
   mode: TypeOfMode,

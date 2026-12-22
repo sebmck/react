@@ -1119,6 +1119,245 @@ export function completeDehydratedSuspenseBoundary(
   }
 }
 
+// These are rare. As parts of completeWork, they would be compiled in every app.
+/** @noinline */
+function completeSuspenseListComponent(
+  current: Fiber | null,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): Fiber | null {
+  popSuspenseHandler(workInProgress);
+
+  const renderState: null | SuspenseListRenderState =
+    workInProgress.memoizedState;
+
+  if (renderState === null) {
+    // We're running in the default, "independent" mode.
+    // We don't do anything in this mode.
+    bubbleProperties(workInProgress);
+    return null;
+  }
+
+  if (
+    current !== null &&
+    workInProgress.child !== null &&
+    workInProgress.child === current.child
+  ) {
+    // The list bailed out without rendering its rows, because none of
+    // them had work. So its rows are the current fibers, not
+    // work-in-progress copies. There is nothing to complete, and we must
+    // not start a second pass on them.
+    bubbleProperties(workInProgress);
+    return null;
+  }
+
+  let didSuspendAlready = (workInProgress.flags & DidCapture) !== NoFlags;
+
+  const renderedTail = renderState.rendering;
+  if (renderedTail === null) {
+    // We just rendered the head.
+    if (!didSuspendAlready) {
+      // This is the first pass. We need to figure out if anything is still
+      // suspended in the rendered set.
+
+      // If new content unsuspended, but there's still some content that
+      // didn't. Then we need to do a second pass that forces everything
+      // to keep showing their fallbacks.
+
+      // We might be suspended if something in this render pass suspended, or
+      // something in the previous committed pass suspended. Otherwise,
+      // there's no chance so we can skip the expensive call to
+      // findFirstSuspended.
+      const cannotBeSuspended =
+        renderHasNotSuspendedYet() &&
+        (current === null || (current.flags & DidCapture) === NoFlags);
+      if (!cannotBeSuspended) {
+        let row = workInProgress.child;
+        while (row !== null) {
+          const suspended = findFirstSuspended(row);
+          if (suspended !== null) {
+            didSuspendAlready = true;
+            workInProgress.flags |= DidCapture;
+            cutOffTailIfNeeded(renderState, false);
+
+            // If this is a newly suspended tree, it might not get committed as
+            // part of the second pass. In that case nothing will subscribe to
+            // its thenables. Instead, we'll transfer its thenables to the
+            // SuspenseList so that it can retry if they resolve.
+            // There might be multiple of these in the list but since we're
+            // going to wait for all of them anyway, it doesn't really matter
+            // which ones gets to ping. In theory we could get clever and keep
+            // track of how many dependencies remain but it gets tricky because
+            // in the meantime, we can add/remove/change items and dependencies.
+            // We might bail out of the loop before finding any but that
+            // doesn't matter since that means that the other boundaries that
+            // we did find already has their listeners attached.
+            const retryQueue: RetryQueue | null = suspended.updateQueue as any;
+            workInProgress.updateQueue = retryQueue;
+            scheduleRetryEffect(workInProgress, retryQueue);
+
+            // Rerender the whole list, but this time, we'll force fallbacks
+            // to stay in place.
+            // Reset the effect flags before doing the second pass since that's now invalid.
+            // The rows are kept, except for what has to show its fallback.
+            workInProgress.subtreeFlags = NoFlags;
+            if (getIsHydrating()) {
+              resetChildFibers(workInProgress, renderLanes);
+            } else {
+              continueWithRows(workInProgress);
+            }
+
+            // Set up the Suspense List Context to force suspense and
+            // immediately rerender the children.
+            pushSuspenseListContext(workInProgress, true);
+            if (getIsHydrating()) {
+              // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
+              pushTreeFork(workInProgress, renderState.treeForkCount);
+            }
+            // Don't bubble properties in this case.
+            return workInProgress.child;
+          }
+          row = row.sibling;
+        }
+      }
+
+      if (renderState.tail !== null && now() > getRenderTargetTime()) {
+        // We have already passed our CPU deadline but we still have rows
+        // left in the tail. We'll just give up further attempts to render
+        // the main content and only render fallbacks.
+        workInProgress.flags |= DidCapture;
+        didSuspendAlready = true;
+
+        cutOffTailIfNeeded(renderState, false);
+
+        // Since nothing actually suspended, there will nothing to ping this
+        // to get it started back up to attempt the next item. While in terms
+        // of priority this work has the same priority as this current render,
+        // it's not part of the same transition once the transition has
+        // committed. If it's sync, we still want to yield so that it can be
+        // painted. Conceptually, this is really the same as pinging.
+        // We can use any RetryLane even if it's the one currently rendering
+        // since we're leaving it behind on this node.
+        workInProgress.lanes = SomeRetryLane;
+      }
+    } else {
+      cutOffTailIfNeeded(renderState, false);
+    }
+    // Next we're going to render the tail.
+  } else {
+    // Append the rendered row to the child list.
+    if (!didSuspendAlready) {
+      const suspended = findFirstSuspended(renderedTail);
+      if (suspended !== null) {
+        workInProgress.flags |= DidCapture;
+        didSuspendAlready = true;
+
+        // Ensure we transfer the update queue to the parent so that it doesn't
+        // get lost if this row ends up dropped during a second pass.
+        const retryQueue: RetryQueue | null = suspended.updateQueue as any;
+        workInProgress.updateQueue = retryQueue;
+        scheduleRetryEffect(workInProgress, retryQueue);
+
+        cutOffTailIfNeeded(renderState, true);
+        // This might have been modified.
+        if (
+          renderState.tail === null &&
+          renderState.tailMode !== 'collapsed' &&
+          renderState.tailMode !== 'visible' &&
+          !renderedTail.alternate &&
+          !getIsHydrating() // We don't cut it if we're hydrating.
+        ) {
+          completeSuspenseList(workInProgress, renderState);
+          return null;
+        }
+      } else if (
+        // The time it took to render last row is greater than the remaining
+        // time we have to render. So rendering one more row would likely
+        // exceed it.
+        now() * 2 - renderState.renderingStartTime > getRenderTargetTime() &&
+        renderLanes !== OffscreenLane
+      ) {
+        // We have now passed our CPU deadline and we'll just give up further
+        // attempts to render the main content and only render fallbacks.
+        // The assumption is that this is usually faster.
+        workInProgress.flags |= DidCapture;
+        didSuspendAlready = true;
+
+        cutOffTailIfNeeded(renderState, false);
+
+        // Since nothing actually suspended, there will nothing to ping this
+        // to get it started back up to attempt the next item. While in terms
+        // of priority this work has the same priority as this current render,
+        // it's not part of the same transition once the transition has
+        // committed. If it's sync, we still want to yield so that it can be
+        // painted. Conceptually, this is really the same as pinging.
+        // We can use any RetryLane even if it's the one currently rendering
+        // since we're leaving it behind on this node.
+        workInProgress.lanes = SomeRetryLane;
+      }
+    }
+    if (renderState.isBackwards) {
+      // Append to the beginning of the list.
+      renderedTail.sibling = workInProgress.child;
+      workInProgress.child = renderedTail;
+    } else {
+      const previousSibling = renderState.last;
+      if (previousSibling !== null) {
+        previousSibling.sibling = renderedTail;
+      } else {
+        workInProgress.child = renderedTail;
+      }
+      renderState.last = renderedTail;
+    }
+  }
+
+  if (renderState.tail !== null) {
+    // We still have tail rows to render.
+    // Pop a row.
+    // TODO: Consider storing the first of the new mount tail in the state so
+    // that we don't have to recompute this for every row in the list.
+    const next = renderState.tail;
+    const onlyNewMounts = isOnlyNewMounts(next);
+    renderState.rendering = next;
+    renderState.tail = next.sibling;
+    renderState.renderingStartTime = now();
+    next.sibling = null;
+
+    // Restore the context.
+    // TODO: We can probably just avoid popping it instead and only
+    // setting it the first time we go from not suspended to suspended.
+    if (
+      renderState.tailMode === 'visible' ||
+      renderState.tailMode === 'collapsed' ||
+      !onlyNewMounts ||
+      // TODO: While hydrating, we still let it suspend the parent. Tail mode hidden has broken
+      // hydration anyway right now but this preserves the previous semantics out of caution.
+      // Once proper hydration is implemented, this special case should be removed as it should
+      // never be needed.
+      getIsHydrating()
+    ) {
+      pushSuspenseListContext(workInProgress, didSuspendAlready);
+    } else {
+      // If we are rendering in 'hidden' (default) tail mode, then we if we suspend in the
+      // tail itself, we can delete it rather than suspend the parent. So we act as a catch in that
+      // case. For 'collapsed' we need to render at least one in suspended state, after which we'll
+      // have cut off the rest to never attempt it so it never hits this case.
+      // If this is an updated node, we cannot delete it from the tail so it's effectively visible.
+      // As a consequence, if it resuspends it actually suspends the parent by taking the other path.
+      pushSuspenseListCatch(workInProgress, didSuspendAlready);
+    }
+    // Do a pass over the next row.
+    if (getIsHydrating()) {
+      // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
+      pushTreeFork(workInProgress, renderState.treeForkCount);
+    }
+    // Don't bubble properties in this case.
+    return next;
+  }
+  completeSuspenseList(workInProgress, renderState);
+  return null;
+}
+
 function completeWork(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1666,240 +1905,12 @@ function completeWork(
       popProvider(context, workInProgress);
       bubbleProperties(workInProgress);
       return null;
-    case SuspenseListComponent: {
-      popSuspenseHandler(workInProgress);
-
-      const renderState: null | SuspenseListRenderState =
-        workInProgress.memoizedState;
-
-      if (renderState === null) {
-        // We're running in the default, "independent" mode.
-        // We don't do anything in this mode.
-        bubbleProperties(workInProgress);
-        return null;
-      }
-
-      if (
-        current !== null &&
-        workInProgress.child !== null &&
-        workInProgress.child === current.child
-      ) {
-        // The list bailed out without rendering its rows, because none of
-        // them had work. So its rows are the current fibers, not
-        // work-in-progress copies. There is nothing to complete, and we must
-        // not start a second pass on them.
-        bubbleProperties(workInProgress);
-        return null;
-      }
-
-      let didSuspendAlready = (workInProgress.flags & DidCapture) !== NoFlags;
-
-      const renderedTail = renderState.rendering;
-      if (renderedTail === null) {
-        // We just rendered the head.
-        if (!didSuspendAlready) {
-          // This is the first pass. We need to figure out if anything is still
-          // suspended in the rendered set.
-
-          // If new content unsuspended, but there's still some content that
-          // didn't. Then we need to do a second pass that forces everything
-          // to keep showing their fallbacks.
-
-          // We might be suspended if something in this render pass suspended, or
-          // something in the previous committed pass suspended. Otherwise,
-          // there's no chance so we can skip the expensive call to
-          // findFirstSuspended.
-          const cannotBeSuspended =
-            renderHasNotSuspendedYet() &&
-            (current === null || (current.flags & DidCapture) === NoFlags);
-          if (!cannotBeSuspended) {
-            let row = workInProgress.child;
-            while (row !== null) {
-              const suspended = findFirstSuspended(row);
-              if (suspended !== null) {
-                didSuspendAlready = true;
-                workInProgress.flags |= DidCapture;
-                cutOffTailIfNeeded(renderState, false);
-
-                // If this is a newly suspended tree, it might not get committed as
-                // part of the second pass. In that case nothing will subscribe to
-                // its thenables. Instead, we'll transfer its thenables to the
-                // SuspenseList so that it can retry if they resolve.
-                // There might be multiple of these in the list but since we're
-                // going to wait for all of them anyway, it doesn't really matter
-                // which ones gets to ping. In theory we could get clever and keep
-                // track of how many dependencies remain but it gets tricky because
-                // in the meantime, we can add/remove/change items and dependencies.
-                // We might bail out of the loop before finding any but that
-                // doesn't matter since that means that the other boundaries that
-                // we did find already has their listeners attached.
-                const retryQueue: RetryQueue | null =
-                  suspended.updateQueue as any;
-                workInProgress.updateQueue = retryQueue;
-                scheduleRetryEffect(workInProgress, retryQueue);
-
-                // Rerender the whole list, but this time, we'll force fallbacks
-                // to stay in place.
-                // Reset the effect flags before doing the second pass since that's now invalid.
-                // The rows are kept, except for what has to show its fallback.
-                workInProgress.subtreeFlags = NoFlags;
-                if (getIsHydrating()) {
-                  resetChildFibers(workInProgress, renderLanes);
-                } else {
-                  continueWithRows(workInProgress);
-                }
-
-                // Set up the Suspense List Context to force suspense and
-                // immediately rerender the children.
-                pushSuspenseListContext(workInProgress, true);
-                if (getIsHydrating()) {
-                  // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
-                  pushTreeFork(workInProgress, renderState.treeForkCount);
-                }
-                // Don't bubble properties in this case.
-                return workInProgress.child;
-              }
-              row = row.sibling;
-            }
-          }
-
-          if (renderState.tail !== null && now() > getRenderTargetTime()) {
-            // We have already passed our CPU deadline but we still have rows
-            // left in the tail. We'll just give up further attempts to render
-            // the main content and only render fallbacks.
-            workInProgress.flags |= DidCapture;
-            didSuspendAlready = true;
-
-            cutOffTailIfNeeded(renderState, false);
-
-            // Since nothing actually suspended, there will nothing to ping this
-            // to get it started back up to attempt the next item. While in terms
-            // of priority this work has the same priority as this current render,
-            // it's not part of the same transition once the transition has
-            // committed. If it's sync, we still want to yield so that it can be
-            // painted. Conceptually, this is really the same as pinging.
-            // We can use any RetryLane even if it's the one currently rendering
-            // since we're leaving it behind on this node.
-            workInProgress.lanes = SomeRetryLane;
-          }
-        } else {
-          cutOffTailIfNeeded(renderState, false);
-        }
-        // Next we're going to render the tail.
-      } else {
-        // Append the rendered row to the child list.
-        if (!didSuspendAlready) {
-          const suspended = findFirstSuspended(renderedTail);
-          if (suspended !== null) {
-            workInProgress.flags |= DidCapture;
-            didSuspendAlready = true;
-
-            // Ensure we transfer the update queue to the parent so that it doesn't
-            // get lost if this row ends up dropped during a second pass.
-            const retryQueue: RetryQueue | null = suspended.updateQueue as any;
-            workInProgress.updateQueue = retryQueue;
-            scheduleRetryEffect(workInProgress, retryQueue);
-
-            cutOffTailIfNeeded(renderState, true);
-            // This might have been modified.
-            if (
-              renderState.tail === null &&
-              renderState.tailMode !== 'collapsed' &&
-              renderState.tailMode !== 'visible' &&
-              !renderedTail.alternate &&
-              !getIsHydrating() // We don't cut it if we're hydrating.
-            ) {
-              completeSuspenseList(workInProgress, renderState);
-              return null;
-            }
-          } else if (
-            // The time it took to render last row is greater than the remaining
-            // time we have to render. So rendering one more row would likely
-            // exceed it.
-            now() * 2 - renderState.renderingStartTime >
-              getRenderTargetTime() &&
-            renderLanes !== OffscreenLane
-          ) {
-            // We have now passed our CPU deadline and we'll just give up further
-            // attempts to render the main content and only render fallbacks.
-            // The assumption is that this is usually faster.
-            workInProgress.flags |= DidCapture;
-            didSuspendAlready = true;
-
-            cutOffTailIfNeeded(renderState, false);
-
-            // Since nothing actually suspended, there will nothing to ping this
-            // to get it started back up to attempt the next item. While in terms
-            // of priority this work has the same priority as this current render,
-            // it's not part of the same transition once the transition has
-            // committed. If it's sync, we still want to yield so that it can be
-            // painted. Conceptually, this is really the same as pinging.
-            // We can use any RetryLane even if it's the one currently rendering
-            // since we're leaving it behind on this node.
-            workInProgress.lanes = SomeRetryLane;
-          }
-        }
-        if (renderState.isBackwards) {
-          // Append to the beginning of the list.
-          renderedTail.sibling = workInProgress.child;
-          workInProgress.child = renderedTail;
-        } else {
-          const previousSibling = renderState.last;
-          if (previousSibling !== null) {
-            previousSibling.sibling = renderedTail;
-          } else {
-            workInProgress.child = renderedTail;
-          }
-          renderState.last = renderedTail;
-        }
-      }
-
-      if (renderState.tail !== null) {
-        // We still have tail rows to render.
-        // Pop a row.
-        // TODO: Consider storing the first of the new mount tail in the state so
-        // that we don't have to recompute this for every row in the list.
-        const next = renderState.tail;
-        const onlyNewMounts = isOnlyNewMounts(next);
-        renderState.rendering = next;
-        renderState.tail = next.sibling;
-        renderState.renderingStartTime = now();
-        next.sibling = null;
-
-        // Restore the context.
-        // TODO: We can probably just avoid popping it instead and only
-        // setting it the first time we go from not suspended to suspended.
-        if (
-          renderState.tailMode === 'visible' ||
-          renderState.tailMode === 'collapsed' ||
-          !onlyNewMounts ||
-          // TODO: While hydrating, we still let it suspend the parent. Tail mode hidden has broken
-          // hydration anyway right now but this preserves the previous semantics out of caution.
-          // Once proper hydration is implemented, this special case should be removed as it should
-          // never be needed.
-          getIsHydrating()
-        ) {
-          pushSuspenseListContext(workInProgress, didSuspendAlready);
-        } else {
-          // If we are rendering in 'hidden' (default) tail mode, then we if we suspend in the
-          // tail itself, we can delete it rather than suspend the parent. So we act as a catch in that
-          // case. For 'collapsed' we need to render at least one in suspended state, after which we'll
-          // have cut off the rest to never attempt it so it never hits this case.
-          // If this is an updated node, we cannot delete it from the tail so it's effectively visible.
-          // As a consequence, if it resuspends it actually suspends the parent by taking the other path.
-          pushSuspenseListCatch(workInProgress, didSuspendAlready);
-        }
-        // Do a pass over the next row.
-        if (getIsHydrating()) {
-          // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
-          pushTreeFork(workInProgress, renderState.treeForkCount);
-        }
-        // Don't bubble properties in this case.
-        return next;
-      }
-      completeSuspenseList(workInProgress, renderState);
-      return null;
-    }
+    case SuspenseListComponent:
+      return completeSuspenseListComponent(
+        current,
+        workInProgress,
+        renderLanes,
+      );
     case OffscreenComponent: {
       popSuspenseHandler(workInProgress);
       popHiddenContext(workInProgress);

@@ -175,6 +175,7 @@ export function markDidThrowWhileHydratingDEV() {
   }
 }
 
+/** @noinline */
 function enterHydrationState(fiber: Fiber): boolean {
   if (!supportsHydration) {
     return false;
@@ -193,6 +194,7 @@ function enterHydrationState(fiber: Fiber): boolean {
   return true;
 }
 
+/** @noinline */
 function reenterHydrationStateFromDehydratedActivityInstance(
   fiber: Fiber,
   activityInstance: ActivityInstance,
@@ -215,6 +217,7 @@ function reenterHydrationStateFromDehydratedActivityInstance(
   return true;
 }
 
+/** @noinline */
 function reenterHydrationStateFromDehydratedSuspenseInstance(
   fiber: Fiber,
   suspenseInstance: SuspenseInstance,
@@ -323,6 +326,7 @@ function tryHydrateText(fiber: Fiber, nextInstance: any) {
   return false;
 }
 
+/** @noinline */
 function tryHydrateActivity(
   fiber: Fiber,
   nextInstance: any,
@@ -361,6 +365,7 @@ function tryHydrateActivity(
   return activityInstance;
 }
 
+/** @noinline */
 function tryHydrateSuspense(
   fiber: Fiber,
   nextInstance: any,
@@ -576,6 +581,7 @@ function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {
   }
 }
 
+/** @noinline */
 function claimNextHydratableActivityInstance(fiber: Fiber): ActivityInstance {
   const nextInstance = nextHydratableInstance;
   const activityInstance = nextInstance
@@ -588,6 +594,7 @@ function claimNextHydratableActivityInstance(fiber: Fiber): ActivityInstance {
   return activityInstance;
 }
 
+/** @noinline */
 function claimNextHydratableSuspenseInstance(fiber: Fiber): SuspenseInstance {
   const nextInstance = nextHydratableInstance;
   const suspenseInstance = nextInstance
@@ -719,6 +726,7 @@ function prepareToHydrateHostTextInstance(fiber: Fiber): void {
   }
 }
 
+/** @noinline */
 function prepareToHydrateHostActivityInstance(fiber: Fiber): void {
   if (!supportsHydration) {
     throw new Error(
@@ -740,6 +748,7 @@ function prepareToHydrateHostActivityInstance(fiber: Fiber): void {
   hydrateActivityInstance(activityInstance, fiber);
 }
 
+/** @noinline */
 function prepareToHydrateHostSuspenseInstance(fiber: Fiber): void {
   if (!supportsHydration) {
     throw new Error(
@@ -762,6 +771,7 @@ function prepareToHydrateHostSuspenseInstance(fiber: Fiber): void {
   hydrateSuspenseInstance(suspenseInstance, fiber);
 }
 
+/** @noinline */
 function skipPastDehydratedBoundary(fiber: Fiber): null | HydratableInstance {
   const state: null | SuspenseState | ActivityState = fiber.memoizedState;
   const instance: null | SuspenseInstance | ActivityInstance =

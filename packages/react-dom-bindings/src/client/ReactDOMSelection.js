@@ -12,6 +12,7 @@ import {TEXT_NODE} from './HTMLNodeType';
  * @param {DOMElement} outerNode
  * @return {?object}
  */
+/** @noinline */
 export function getOffsets(outerNode) {
   const {ownerDocument} = outerNode;
   const win = (ownerDocument && ownerDocument.defaultView) || window;
@@ -57,6 +58,7 @@ export function getOffsets(outerNode) {
  *
  * Exported only for testing.
  */
+/** @noinline */
 export function getModernOffsetsFromPoints(
   outerNode,
   anchorNode,
@@ -144,6 +146,7 @@ export function getModernOffsetsFromPoints(
  * @param {DOMElement|DOMTextNode} node
  * @param {object} offsets
  */
+/** @noinline */
 export function setOffsets(node, offsets) {
   const doc = node.ownerDocument || document;
   const win = (doc && doc.defaultView) || window;

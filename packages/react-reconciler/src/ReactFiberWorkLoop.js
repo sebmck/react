@@ -3068,6 +3068,7 @@ function replaySuspendedUnitOfWork(unitOfWork: Fiber): void {
   continueWith(unitOfWork, next);
 }
 
+/** @noinline */
 function replayBeginWork(unitOfWork: Fiber): null | Fiber {
   // This is a fork of beginWork specifcally for replaying a fiber that
   // just suspended.
@@ -3738,7 +3739,10 @@ function commitRoot(
   if (__DEV__ && hasPotentialUseWarnings()) {
     clearUseWarningsOfRoot(root);
   }
-  trackChangesOfCommit(root, finishedWork);
+  const pausedRenders = root.pausedRenders;
+  if (pausedRenders !== null) {
+    trackChangesOfCommit(root, pausedRenders, finishedWork);
+  }
 
   // Check which lanes no longer have any work scheduled on them, and mark
   // those as finished.
@@ -4413,6 +4417,7 @@ function flushSpawnedWork(): void {
   }
 }
 
+/** @noinline */
 function applyGestureOnRoot(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -5056,6 +5061,7 @@ export function pingGestureRoot(root: FiberRoot): void {
   ensureRootIsScheduled(root);
 }
 
+/** @noinline */
 export function restartGestureRoot(root: FiberRoot): void {
   if (
     workInProgressRoot === root &&

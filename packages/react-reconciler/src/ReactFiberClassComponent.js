@@ -610,6 +610,7 @@ function constructClassInstance(
   return instance;
 }
 
+/** @noinline */
 function callComponentWillMount(workInProgress: Fiber, instance: any) {
   const oldState = instance.state;
 
@@ -633,6 +634,7 @@ function callComponentWillMount(workInProgress: Fiber, instance: any) {
   }
 }
 
+/** @noinline */
 function callComponentWillReceiveProps(
   workInProgress: Fiber,
   instance: any,

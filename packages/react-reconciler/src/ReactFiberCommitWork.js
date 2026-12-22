@@ -983,6 +983,7 @@ function hideOrUnhideNearestPortals(parentFiber: Fiber, isHidden: boolean) {
   }
 }
 
+/** @noinline */
 function hideOrUnhideNearestPortalsOnFiber(fiber: Fiber, isHidden: boolean) {
   if (!supportsMutation) {
     return;
@@ -2709,6 +2710,7 @@ export function disappearLayoutEffectsForDEVValidation(finishedWork: Fiber) {
   }
 }
 
+/** @noinline */
 function disappearLayoutEffects(
   finishedWork: Fiber,
   layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
@@ -4597,6 +4599,7 @@ function recursivelyTraverseDisconnectPassiveEffects(
   }
 }
 
+/** @noinline */
 export function disconnectPassiveEffect(
   finishedWork: Fiber,
   includeWorkInProgressEffects: boolean,

@@ -775,6 +775,7 @@ function finishRenderingHooks<Props, SecondArg>(
   }
 }
 
+/** @noinline */
 export function replaySuspendedComponentWithHooks<Props, SecondArg>(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1987,6 +1988,7 @@ function useActionState<S, P>(
   return useActionStateImpl(action, initialState);
 }
 
+/** @noinline */
 function useActionStateImpl<S, P>(
   action: (Awaited<S>, P) => S,
   initialStateProp: Awaited<S>,

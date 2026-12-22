@@ -455,6 +455,7 @@ export function commitHostTextUpdate(
   }
 }
 
+/** @noinline */
 export function commitHostResetTextContent(finishedWork: Fiber) {
   const instance: Instance = finishedWork.stateNode;
   try {
@@ -518,6 +519,7 @@ export function commitShowHideHostInstance(node: Fiber, isHidden: boolean) {
   }
 }
 
+/** @noinline */
 export function commitShowHideHostTextInstance(node: Fiber, isHidden: boolean) {
   try {
     const instance = node.stateNode;
@@ -915,6 +917,7 @@ function commitNewTreeToFragmentInstances(
   }
 }
 
+/** @noinline */
 export function commitUninsertedPlacement(finishedWork: Fiber): void {
   const parentFragmentInstances = getParentFragmentInstances(finishedWork);
   if (parentFragmentInstances !== null) {
@@ -934,6 +937,7 @@ export function commitHostPlacement(finishedWork: Fiber) {
   }
 }
 
+/** @noinline */
 export function commitHostRemoveChildFromContainer(
   deletedFiber: Fiber,
   nearestMountedAncestor: Fiber,
