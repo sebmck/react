@@ -40,6 +40,7 @@ import {
   forEachDirectUpdate,
   hasDirectUpdates,
   takeOutdatedUpdates,
+  Updated,
 } from './ReactFiberDirectUpdates';
 import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
@@ -164,12 +165,13 @@ export type PausedRender = {
   // What was mounting in boundaries that show their fallback instead, since the
   // last pause.
   behindFallback: Map<Fiber, Fiber>,
+  // Fibers of this render whose node has another one now, although what's around the
+  // node may not. Then nothing leads to them from there, see connectToPermanent.
+  replacedWork: Set<Fiber>,
   // Components that rendered, but don't have a fiber in the tree yet.
   earlyRenders: KeptEarlyRenders | null,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
-  // Components that another render worked on since, without a fiber for their parent.
-  replacedWork: Set<Fiber>,
   // Whether something threw an error, or something changed that isn't tracked.
   mustStartOver: boolean,
 };
@@ -418,7 +420,8 @@ export function trackChangesOfCommit(
         if (addedOrRemoved !== null) {
           return;
         }
-        getNodeChanges(root, leaf).self = change;
+        // What's around it may not be in the list.
+        markChanged(root, leaf, change);
         if (
           leaf.tag === ContextProvider &&
           !is(leaf.memoizedProps.value, nextProps.value)
@@ -1333,23 +1336,48 @@ function findOutdatedChildren(
   renderLanes: Lanes,
 ): OutdatedChildren | null {
   // If something was mounted since, it may read a context, and only know its old value.
-  // What read it before has a fiber.
+  // What read it before has a fiber, or is in the list.
   const mayHaveNewReader =
     readNodeChanges(root, getPermanentFiber(workInProgress)).below > since &&
     (hasChangedProvider() || providesChangedContext(workInProgress));
-  let outdated = takeOutdatedUpdates(workInProgress, (fiber, nextProps) => {
-    const changes = readNodeChanges(root, fiber);
-    return (
-      changes.self > since ||
-      (changes.below > since &&
-        nextProps !== null &&
-        (mayHaveNewReader ||
-          (fiber.tag === ContextProvider &&
-            // If it was removed since, it has no props anymore.
-            fiber.memoizedProps !== null &&
-            !is(fiber.memoizedProps.value, nextProps.value)))) ||
-      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
-    );
+  const unchangedParents: Set<Fiber> = new Set();
+  let outdated = takeOutdatedUpdates(workInProgress, update => {
+    const {fiber, child, change, props} = update;
+    const changes = readNodeChanges(root, child);
+    if (changes.self > since) {
+      return true;
+    }
+    if (changes.below <= since) {
+      return false;
+    }
+    if (
+      mayHaveNewReader ||
+      // Something in it may have an update that this render hasn't seen. What's in the
+      // list keeps its lanes until this commits, so it can also be only that.
+      includesSomeLane(child.lanes | child.childLanes, renderLanes) ||
+      (change === Updated &&
+        fiber.tag === ContextProvider &&
+        readNodeChanges(root, fiber).below > since &&
+        // If it was removed since, it has no props anymore.
+        fiber.memoizedProps !== null &&
+        !is(fiber.memoizedProps.value, props.value))
+    ) {
+      return true;
+    }
+    // What's around it isn't always in the list. If one of those changed or was removed,
+    // this update may be gone as well.
+    let node: Fiber | null = fiber;
+    while (node !== child) {
+      if (node === null || readNodeChanges(root, node).self > since) {
+        return true;
+      }
+      if (unchangedParents.has(node)) {
+        return false;
+      }
+      unchangedParents.add(node);
+      node = node.return;
+    }
+    return false;
   });
   const current = workInProgress.alternate;
   if (mayHaveNewReader && current !== null) {

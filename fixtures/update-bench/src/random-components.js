@@ -481,6 +481,7 @@ function createSharedComponents(React, tools) {
   }
 
   return {
+    Leaf,
     AllKindsOfChildren,
     EditableText,
     FormWithAction: SafeForm,
