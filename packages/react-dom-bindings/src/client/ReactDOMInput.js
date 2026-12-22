@@ -26,8 +26,7 @@ import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 
 import type {ToStringValue} from './ToStringValue';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
-import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
 let didWarnValueDefaultValue = false;
 let didWarnCheckedDefaultChecked = false;
@@ -125,9 +124,6 @@ export function updateInput(
     node,
     value !== lastProps.value || checked !== lastProps.checked,
   );
-  if (!canWrite) {
-    restoreAfterEvent(node);
-  }
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value
@@ -313,10 +309,7 @@ export function hydrateInput(
   if (trackHydrated(node, knownValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
-    // For radio buttons the change event only fires on the selected one.
-    if (node.type !== 'radio' || node.checked) {
-      queueChangeEvent(node);
-    }
+    queueChangeEvent(node);
   }
 }
 

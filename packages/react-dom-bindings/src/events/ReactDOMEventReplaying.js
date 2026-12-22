@@ -51,9 +51,7 @@ import {
   attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
-import {isSameField} from '../client/inputValueTracking';
-import {enqueueStateRestore} from './ReactDOMControlledComponent';
-import {batchedUpdates} from './ReactDOMUpdateBatching';
+import {replayChangeEvents} from './ReactDOMMissedChanges';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 
 // TODO: Upgrade this definition once we're on a newer version of Flow that
@@ -90,8 +88,6 @@ const queuedContinuousEvents: Array<Map<number | void, QueuedReplayableEvent>> =
   // Not a loop, so that a bundler can leave this out if nothing hydrates.
   [new Map(), new Map(), new Map(), new Map(), new Map()];
 // We could consider replaying selectionchange and touchmoves too.
-
-const queuedChangeEventTargets: Array<EventTarget> = [];
 
 type QueuedHydrationTarget = {
   blockedOn: null | Container | ActivityInstance | SuspenseInstance,
@@ -248,35 +244,6 @@ function attemptReplayContinuousQueuedEvent(
   return true;
 }
 
-function replayChangeEvent(target: EventTarget): void {
-  // Dispatch a fake "change" event for the input.
-  const element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =
-    target as any;
-  // An element only takes events of its own window.
-  const {Event, InputEvent, PointerEvent, MouseEvent}: any =
-    element.ownerDocument.defaultView || window;
-  if (
-    element.nodeName === 'INPUT' &&
-    (element.type === 'checkbox' || element.type === 'radio')
-  ) {
-    // Checkboxes always fire a click event regardless of how the change was made.
-    // The browser also changes the checkbox then, and fires the other events. So
-    // first go back to how it was, or that would undo what the user did.
-    element.checked = !element.checked;
-    element.dispatchEvent(
-      new (PointerEvent || MouseEvent)('click', {
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    return;
-  }
-  if (element.nodeName !== 'SELECT') {
-    element.dispatchEvent(new InputEvent('input', {bubbles: true}));
-  }
-  element.dispatchEvent(new Event('change', {bubbles: true}));
-}
-
 function replayUnblockedEvents() {
   hasScheduledReplayAttempt = false;
   // Replay any continuous events.
@@ -287,19 +254,6 @@ function replayUnblockedEvents() {
       }
     });
   });
-  if (enableHydrationChangeEvent) {
-    // An event can hydrate more, and then this runs again before the first is done.
-    let target = queuedChangeEventTargets.shift();
-    while (target !== undefined) {
-      replayChangeEvent(target);
-      if (fieldsToRestore.size > 0) {
-        // The event may not have got to React, for example if the field was removed or
-        // disabled by an event before it. And it only restores its own radio group.
-        batchedUpdates(restoreFields);
-      }
-      target = queuedChangeEventTargets.shift();
-    }
-  }
 }
 
 export function flushEventReplaying(): void {
@@ -308,35 +262,9 @@ export function flushEventReplaying(): void {
   if (hasScheduledReplayAttempt) {
     replayUnblockedEvents();
   }
-}
-
-export function queueChangeEvent(target: EventTarget): void {
   if (enableHydrationChangeEvent) {
-    queuedChangeEventTargets.push(target);
-    if (!hasScheduledReplayAttempt) {
-      hasScheduledReplayAttempt = true;
-    }
+    replayChangeEvents();
   }
-}
-
-// The fields that weren't written because of an event that's still in the queue.
-const fieldsToRestore: Set<Node> = new Set();
-
-function restoreFields(): void {
-  fieldsToRestore.forEach(enqueueStateRestore);
-  fieldsToRestore.clear();
-}
-
-// Whether React still has to tell the app that this field changed before hydration. If
-// so, the field can't be written now, and is restored after that.
-export function waitForQueuedChangeEvent(node: any): boolean {
-  const isQueued = queuedChangeEventTargets.some(target =>
-    isSameField(target, node),
-  );
-  if (isQueued) {
-    fieldsToRestore.add(node);
-  }
-  return isQueued;
 }
 
 function scheduleCallbackIfUnblocked(

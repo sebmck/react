@@ -750,4 +750,124 @@ describe('ReactDOMFormFields', () => {
     await act(() => find('reset').click());
     expect(readFields()).toEqual(filledFields);
   });
+
+  // Regression test for #21801
+  it('updates the state if the browser restores fields after React rendered', async () => {
+    await act(() =>
+      root.render(
+        <>
+          <Fields />
+          <input
+            id="uncontrolled"
+            onChange={e => log.push('uncontrolled ' + e.target.value)}
+          />
+        </>,
+      ),
+    );
+    const restore = (node, name, value) =>
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        name,
+      ).set.call(node, value);
+    restore(find('text'), 'value', 'hi');
+    restore(find('number'), 'value', '12');
+    restore(find('checkbox'), 'checked', true);
+    restore(find('radio-b'), 'checked', true);
+    restore(find('uncontrolled'), 'value', 'x');
+    find('select').value = 'b';
+    find('multiple').options[0].selected = false;
+    find('multiple').options[1].selected = true;
+    find('multiple').options[2].selected = true;
+
+    const show = () =>
+      act(() => {
+        window.dispatchEvent(new Event('pageshow'));
+      });
+    await show();
+    expect(log).toEqual(['checkbox true', 'uncontrolled x']);
+    expect(readFields()).toEqual(filledFields);
+    // It's in the state too, so it stays.
+    await act(() =>
+      root.render(
+        <>
+          <Fields />
+          <input id="uncontrolled" />
+        </>,
+      ),
+    );
+    expect(readFields()).toEqual(filledFields);
+    log = [];
+    await show();
+    expect(log).toEqual([]);
+  });
+
+  it('restores a field again if the app rejects what the browser restored', async () => {
+    let setDialog;
+    function App() {
+      const [dialog, _setDialog] = React.useState(null);
+      setDialog = _setDialog;
+      const reject = e => log.push(e.target.id + ' ' + e.target.value);
+      return (
+        <>
+          <input id="text" value="state" onChange={reject} />
+          <select id="select" value="a" onChange={reject}>
+            <option>a</option>
+            <option>b</option>
+          </select>
+          {['a', 'b'].map(option => (
+            <input
+              key={option}
+              id={'radio-' + option}
+              type="radio"
+              name="radio"
+              value={option}
+              checked={option === 'a'}
+              onChange={reject}
+            />
+          ))}
+          {dialog &&
+            ReactDOM.createPortal(
+              <textarea id="portal" value="state" onChange={reject} />,
+              dialog,
+            )}
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    const dialog = document.createElement('div');
+    document.body.appendChild(dialog);
+    await act(() => setDialog(dialog));
+
+    const restore = (node, name, value) =>
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        name,
+      ).set.call(node, value);
+    const portal = dialog.firstChild;
+    restore(find('text'), 'value', 'hi');
+    restore(find('radio-b'), 'checked', true);
+    restore(portal, 'value', 'hey');
+    find('select').value = 'b';
+    const show = () =>
+      act(() => {
+        window.dispatchEvent(new Event('pageshow'));
+      });
+    await show();
+    // Each once. In which order depends on jsdom.
+    expect(log.sort()).toEqual([
+      'portal hey',
+      'radio-b b',
+      'select b',
+      'text hi',
+    ]);
+    expect(find('text').value).toBe('state');
+    expect(find('select').value).toBe('a');
+    expect(find('radio-a').checked).toBe(true);
+    expect(portal.value).toBe('state');
+
+    log = [];
+    await show();
+    expect(log).toEqual([]);
+    document.body.removeChild(dialog);
+  });
 });

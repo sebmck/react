@@ -13,8 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 
 import {isChanging, track, trackHydrated} from './inputValueTracking';
-import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
 let didWarnValDefaultVal = false;
 
@@ -69,12 +68,12 @@ export function updateTextarea(
   const node: HTMLTextAreaElement = element as any;
   const stringValue = value != null ? toString(getToStringValue(value)) : null;
   // To avoid side effects (such as losing text selection), only set value if changed
-  if (stringValue !== null && stringValue !== node.value) {
-    if (isChanging(node, value !== lastProps.value)) {
-      restoreAfterEvent(node);
-    } else {
-      node.value = stringValue;
-    }
+  if (
+    stringValue !== null &&
+    stringValue !== node.value &&
+    !isChanging(node, value !== lastProps.value)
+  ) {
+    node.value = stringValue;
   }
   const newDefaultValue =
     defaultValue != null

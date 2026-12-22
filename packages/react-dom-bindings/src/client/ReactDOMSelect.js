@@ -13,11 +13,8 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
-import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
-import {
-  waitForQueuedChangeEvent,
-  queueChangeEvent,
-} from '../events/ReactDOMEventReplaying';
+import {isChanging} from './inputValueTracking';
+import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 let didWarnValueDefaultValue;
@@ -244,44 +241,34 @@ export function hydrateSelect(
   if (value != null) {
     observeOptions(node);
   }
-  const options = node.options;
-  const expected = getExpectedOptions(
-    node,
-    !!multiple,
-    value != null ? value : defaultValue,
-  );
-  for (let i = 0; i < options.length; i++) {
-    if (
-      options[i].selected !== expected.has(options[i]) &&
-      wasChangedBeforeHydration(node)
-    ) {
-      // If the current selection is different than our initial that suggests that the user
-      // changed it before hydration. Queue a replay of the change event.
-      queueChangeEvent(node);
-      return;
-    }
+  if (
+    hasOtherOptions(node, multiple, value != null ? value : defaultValue) &&
+    wasChangedBeforeHydration(node)
+  ) {
+    // If the current selection is different than our initial that suggests that the user
+    // changed it before hydration. Queue a replay of the change event.
+    queueChangeEvent(node);
   }
 }
 
-/**
- * Whether this update comes from an event of the select, but doesn't change its
- * value. Between the first event of a click and the `change` event, browsers show
- * the new option already, and React doesn't know about it yet. Writing the old
- * value again would lose it.
- */
-function isBeingUsed(
+function hasOtherOptions(
   node: HTMLSelectElement,
+  multiple: ?boolean,
   value: any,
-  lastValue: any,
 ): boolean {
-  const event: any = window.event;
+  const expected = getExpectedOptions(node, !!multiple, value);
+  return Array.from(node.options).some(
+    option => option.selected !== expected.has(option),
+  );
+}
+
+// React only knows what's selected if it's controlled.
+export function isSelectionChanged(node: any): boolean {
+  const props: any = getFiberCurrentPropsFromNode(node);
   return (
-    !!event &&
-    !event._reactHandled &&
-    !!event.target &&
-    !!event.target.nodeType &&
-    node.contains(event.target) &&
-    toString(getToStringValue(value)) === toString(getToStringValue(lastValue))
+    !!props &&
+    props.value != null &&
+    hasOtherOptions(node, props.multiple, props.value)
   );
 }
 
@@ -293,12 +280,12 @@ export function updateSelect(
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (!waitForQueuedChangeEvent(node)) {
-      if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
-        updateOptions(node, !!multiple, value, false);
-      } else if (window.event.type === 'change') {
-        restoreAfterEvent(node);
-      }
+    const hasNewValue =
+      lastProps === null ||
+      toString(getToStringValue(value)) !==
+        toString(getToStringValue(lastProps.value));
+    if (!isChanging(node, hasNewValue)) {
+      updateOptions(node, !!multiple, value, false);
     }
     observeOptions(node);
   } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {

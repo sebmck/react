@@ -9,7 +9,9 @@
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
-import {waitForQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
+import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
+import {waitForQueuedChangeEvent} from '../events/ReactDOMMissedChanges';
+import {isSelectionChanged} from './ReactDOMSelect';
 
 type ValueTracker = {
   getValue(): string,
@@ -120,14 +122,22 @@ export function isSameField(target: any, node: any): boolean {
   );
 }
 
+// Whether something else is in the field than what React knows about.
+export function wasChanged(node: any): boolean {
+  const tracker = node._valueTracker;
+  return tracker
+    ? tracker.getValue() !== getTrackedValue(node)
+    : node.options !== undefined && isSelectionChanged(node);
+}
+
 /**
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. Call restoreAfterEvent then.
+ * or the change is lost. It's restored after the event.
  *
- * An update with another value than before does know what it wants, unless the event
- * is from before hydration.
+ * An update with another value than before does know what it wants, unless the app
+ * still has to hear about a change that had no event.
  */
 export function isChanging(node: any, hasNewValue: boolean): boolean {
   if (waitForQueuedChangeEvent(node)) {
@@ -137,20 +147,21 @@ export function isChanging(node: any, hasNewValue: boolean): boolean {
   if (hasNewValue || !event || event._reactHandled) {
     return false;
   }
-  switch (event.type) {
-    case 'click':
-    case 'input':
-    case 'change':
-      const target = event.target;
-      const tracker = node._valueTracker;
-      return (
-        isSameField(target, node) &&
-        !!tracker &&
-        tracker.getValue() !== getTrackedValue(node)
-      );
-    default:
+  const {target, type} = event;
+  if (node.options !== undefined) {
+    // Between the first event of a click on a select and its `change` event, browsers
+    // show the new option already.
+    if (!target || !target.nodeType || !node.contains(target)) {
       return false;
+    }
+    if (type !== 'change') {
+      return true;
+    }
+  } else if (!target || !isSameField(target, node) || !wasChanged(node)) {
+    return false;
   }
+  restoreAfterEvent(node, event);
+  return true;
 }
 
 // Before a form is reset, because that changes the values without the setter.
