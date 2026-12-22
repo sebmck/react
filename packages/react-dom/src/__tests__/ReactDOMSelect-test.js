@@ -1813,4 +1813,26 @@ describe('ReactDOMSelect', () => {
       ]);
     });
   });
+
+  // Regression test for #24469
+  it('selects nothing in a list if no option has the value', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const render = value =>
+      act(() =>
+        root.render(
+          <select size={3} value={value} onChange={noop}>
+            <option value="a">a</option>
+            <option value="b">b</option>
+          </select>,
+        ),
+      );
+    await render('');
+    const node = container.firstChild;
+    expect(node.selectedIndex).toBe(-1);
+    await render('b');
+    expect(node.selectedIndex).toBe(1);
+    await render('other');
+    expect(node.selectedIndex).toBe(-1);
+  });
 });
