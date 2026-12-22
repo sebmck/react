@@ -8,6 +8,7 @@
  */
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
+import {getToStringValue, toString} from './ToStringValue';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 import {
   hasMissedChange,
@@ -236,8 +237,11 @@ export function isChanging(
  */
 export function updateDefaultValue(
   node: ElementWithValueTracker,
-  defaultValue: null | string,
+  // Null removes it.
+  value: any,
 ): void {
+  const defaultValue =
+    value === null ? null : toString(getToStringValue(value));
   if (node.defaultValue === defaultValue) {
     return;
   }
@@ -247,10 +251,10 @@ export function updateDefaultValue(
   } else {
     node.defaultValue = defaultValue;
   }
-  const value = getTrackedValue(node);
+  const newValue = getTrackedValue(node);
   const tracker = node._valueTracker;
-  if (tracker && value !== lastValue) {
-    tracker.setValue(value);
+  if (tracker && newValue !== lastValue) {
+    tracker.setValue(newValue);
   }
 }
 

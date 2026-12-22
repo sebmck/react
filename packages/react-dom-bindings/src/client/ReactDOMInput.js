@@ -182,12 +182,12 @@ export function updateInput(
       // "0.0" for 0). Mirror what's displayed, like the value setter does.
       // Not redundant with the assignment above: browsers sanitize invalid
       // assigned values to "", in which case we sync the React value below.
-      updateDefaultValue(node, toString(getToStringValue(node.value)));
+      updateDefaultValue(node, node.value);
     } else {
-      updateDefaultValue(node, toString(getToStringValue(value)));
+      updateDefaultValue(node, value);
     }
   } else if (defaultValue != null) {
-    updateDefaultValue(node, toString(getToStringValue(defaultValue)));
+    updateDefaultValue(node, defaultValue);
   } else if (lastProps.defaultValue != null) {
     updateDefaultValue(node, null);
   }

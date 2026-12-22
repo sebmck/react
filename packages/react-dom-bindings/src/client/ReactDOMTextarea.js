@@ -80,11 +80,10 @@ export function updateTextarea(
   ) {
     node.value = stringValue;
   }
-  const newDefaultValue =
-    defaultValue != null
-      ? toString(getToStringValue(defaultValue))
-      : stringValue || '';
-  updateDefaultValue(node as any, newDefaultValue);
+  updateDefaultValue(
+    node as any,
+    defaultValue != null ? defaultValue : stringValue || '',
+  );
 }
 
 export function initTextarea(element: Element, props: Object): void {
