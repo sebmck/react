@@ -42,7 +42,7 @@ Compared to React today:
 
 1. **No fibers for plain elements.** They have nothing to remember, so most of a page would need no fibers at all. That's less memory, and faster to mount.
 2. **Small updates.** They have to be at least as fast as today, also deep in a page.
-3. **Size.** Simplify the rest of React's source, and add ES modules next to the CommonJS files, so that an app only ships what it uses.
+3. **Size.** Simplify the rest of React's source, and add [ES modules](#-es-modules) next to the CommonJS files, so that an app only ships what it uses.
 4. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
 5. **React's own bugs.** 23 of its [open issues](ISSUES.md) are fixed here so far.
 6. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
@@ -58,6 +58,7 @@ Compared to React today:
 - [🚫 Not in scope](#-not-in-scope)
 - [🥇 Priorities](#-priorities)
 - [🧠 How it works](#-how-it-works)
+- [🌳 ES modules](#-es-modules)
 - [📊 Status](#-status)
 - [📌 Decisions](#-decisions)
 - [💡 Ideas](#-ideas)
@@ -201,7 +202,7 @@ Check every change for these:
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
 
-4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
+4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 18% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
@@ -245,6 +246,33 @@ If you change one of these on purpose, change it here too. They were checked wit
 8. If adding something fails, its parent is tried again once, with a fiber.
 9. **Not yet:** a list that's cleared leaves none of its flags behind.
 10. **Not yet:** only finished work can be reached from a permanent fiber.
+
+## 🌳 ES modules
+
+They aren't merged yet. They work in [`sebmck/wip-pay-for-use`](https://github.com/sebmck/react/tree/sebmck/wip-pay-for-use), and we're testing them.
+
+React only ships CommonJS files today. Most bundlers can't tell which parts of those an app uses, so everyone gets all of it. With ES modules they can leave out the rest. For example, an app that only calls `createRoot` doesn't need the code for hydration.
+
+This is all the JavaScript of a small app, gzipped, in the stable channel. We measured it on an earlier version of this branch:
+
+| App | Bundler | React today | This branch, CommonJS | This branch, ES modules |
+| --- | --- | --- | --- | --- |
+| Only `createRoot` | esbuild | 68.9 KB | 82.0 KB | 74.6 KB |
+| Only `createRoot` | Vite 7 | 69.1 KB | 82.1 KB | 73.5 KB |
+| Only `createRoot` | Vite 8 | 67.1 KB | 75.1 KB | 72.8 KB |
+| `createRoot`, and a library that uses `require('react')` | Vite 8 | 67.1 KB | 75.1 KB | 76.2 KB |
+| `hydrateRoot` | esbuild | 68.9 KB | 82.0 KB | 79.5 KB |
+| Most of React's features | esbuild | 69.0 KB | 82.1 KB | 82.0 KB |
+
+So it helps small apps the most, and does nearly nothing for one that uses all of React. It gets worse in one case: Vite 8 with a library that uses `require`.
+
+- **The CommonJS files stay.** Node, Jest, Vitest and development builds keep using them. Only production builds of bundlers get the ES modules.
+- **They're in the same packages.** With a second package, an app could end up with two copies of React as soon as a library uses the other one, and then hooks and context stop working. A library that uses `require` gets the same copy as everyone else.
+- **We checked that there's only one copy** with esbuild, Rollup, Rolldown, webpack, Vite and Node. Turbopack, Parcel, Metro and Bun haven't been tested.
+- **Old libraries still build.** Some import a name that React removed, like `createFactory`. That stays `undefined`, as it is today, instead of stopping the build.
+- **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions isn't noticed by code that imports that function by name.
+
+View transitions could be next. They're up to 5.5 KB, and most apps don't use them.
 
 ## 📊 Status
 
@@ -306,7 +334,7 @@ How well it behaves:
 | Bundle size, on three branches | 🧪 The first part is merged. The largest that are left are 3.2 KB in React DOM and 2.3 KB in the reconciler, and they're being tested |
 | Mounting, hydrating and moving: what's still slower than it could be | 🔨 Measuring |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
-| ES modules in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
+| [ES modules](#-es-modules) in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
 | An API for DevTools, so that they don't read or change fibers | 💤 Planned |
 | Updates after an `await` belong to their action in compiled code | 🔨 The compiler's part works. React's part is being built |
 
