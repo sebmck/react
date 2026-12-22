@@ -541,12 +541,11 @@ Also run `yarn test --persistent` after a change to the commit, because React Na
 
 ### Known failures
 
-Most of the tests that used to fail here only did so with Node 26. They pass with Node 24, the version in [mise.toml](mise.toml). These are left, none of them because of this branch, and we're fixing them:
+One test of React fails, not because of this branch, and it's about to be removed with the feature that it tests:
 
 | Test | What goes wrong |
 | --- | --- |
 | `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
-| Two tests with very deep trees, in `ReactDOMFizzShellHydration` and `ReactDOMFizzServer` | Only with Node 26. Once the stack is used up, `__DEV__` "is not defined" |
 
 Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
