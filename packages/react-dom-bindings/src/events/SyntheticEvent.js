@@ -148,6 +148,7 @@ let lastMovementX;
 let lastMovementY;
 let lastMouseEvent: ?{[propName: string]: mixed};
 
+/** @noinline */
 function updateMouseMovementPolyfillState(event: {[propName: string]: mixed}) {
   if (event !== lastMouseEvent) {
     if (lastMouseEvent && event.type === 'mousemove') {

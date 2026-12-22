@@ -364,6 +364,7 @@ export function checkHasForceUpdateAfterProcessing(): boolean {
   return hasForceUpdate;
 }
 
+/** @noinline */
 export function deferHiddenCallbacks(updateQueue: ClassUpdateQueue<any>): void {
   // When an update finishes on a hidden component, its callback should not
   // be fired until/unless the component is made visible again. Stash the

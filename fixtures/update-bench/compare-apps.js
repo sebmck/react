@@ -22,7 +22,7 @@
  *   default is seeds 1 to 70. By default, the apps have function components,
  *   memo, classes, PureComponent, lists that change their order, fragments,
  *   context, inputs and refs. `features` adds more, either `all`, or some of
- *   these with commas in between:
+ *   these with commas in between. `all` doesn't have the last three:
  *
  *     portal, suspense, store, activity, error, deferred
  *     toggle          Components that are added and removed.
@@ -52,6 +52,15 @@
  *                     the middle of a render, from effects, and with other priorities.
  *                     Those depend a lot on when a render is done, so this isn't in `all`,
  *                     and it says more about two builds that are almost the same.
+ *     time            Components take time, and time passes between steps. So
+ *                     transitions expire, lists stop, and data arrives late. This
+ *                     only compares the page, the inputs and the errors once
+ *                     everything is done, because the order depends on how much a
+ *                     build renders. The end of the output says how often it happened.
+ *     roots           A second root in the same document, with its own components. Its
+ *                     updates are in the same transitions as those of the first one.
+ *                     With `time`, view transitions take time too, so that both
+ *                     roots want to start one while another one runs.
  *
  *   More features also change what the app of each seed is.
  *
@@ -123,8 +132,16 @@ const esbuild = require('esbuild');
 const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
-const {findBuilds} = require('./builds');
+const {STRICT, findBuilds} = require('./builds');
 const {createInputComponents} = require('./src/random-inputs');
+const {
+  getRenderTime,
+  watchTime,
+  letPromisesSettle,
+  installSlowViewTransitions,
+  pickDelay,
+  SKIPPED_BY_NEXT,
+} = require('./src/random-time');
 const {createClock, loadDecisions} = require('./src/compare-runs');
 const {
   createSharedComponents,
@@ -154,7 +171,13 @@ const EXTRA_FEATURES = [
   'throws',
   'inputs',
   'deep',
+  'time',
+  'roots',
 ];
+// These aren't components.
+const APP_FEATURES = ['time', 'roots'];
+// See above. With `time`, it compares less.
+const NOT_IN_ALL = ['deep', ...APP_FEATURES];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
 
@@ -180,7 +203,7 @@ function getComponentKinds(features) {
   kinds.push('class', 'pure', 'list', 'fragment', 'provider', 'consumer');
   kinds.push('input', 'ref');
   for (const feature of EXTRA_FEATURES) {
-    if (features.includes(feature)) {
+    if (features.includes(feature) && !APP_FEATURES.includes(feature)) {
       kinds.push(feature);
       if (feature === 'kinds') {
         kinds.pop();
@@ -213,6 +236,10 @@ function getComponentKinds(features) {
       }
       if (feature === 'suspense' || feature === 'viewtransition') {
         kinds.push(feature, feature);
+      }
+      if (feature === 'suspenselist' && features.includes('time')) {
+        // Much of what depends on the time only happens in these.
+        kinds.push(feature, feature, feature);
       }
     }
   }
@@ -283,6 +310,8 @@ function createAppState() {
     resolvedStates: new Map(),
     store: {value: 0, listeners: new Set()},
     actions: createWaitingActions(),
+    // Only with the feature `time`.
+    time: null,
   };
 }
 
@@ -321,6 +350,10 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       // React only measures components that take some time.
       Scheduler.unstable_advanceTime(0.1);
     }
+    if (app.time !== null) {
+      app.time.onRender();
+      Scheduler.unstable_advanceTime(getRenderTime(id));
+    }
   }
 
   function renderChildren(node, id, value) {
@@ -352,6 +385,12 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   function useCounter(id) {
     const [state, setState] = React.useState(0);
     useSetter(id, setState);
+    if (app.time !== null) {
+      // Unlike the others, this one also runs in hidden content.
+      React.useInsertionEffect(() => {
+        app.time.onShow(id, setState, state);
+      });
+    }
     return state;
   }
 
@@ -633,6 +672,9 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
 
   function SuspenseBoundary({node, id}) {
     trackRender(id);
+    if (app.time !== null) {
+      app.time.boundaries.add(id);
+    }
     const state = useCounter(id);
     return createElement(
       React.Suspense,
@@ -1299,6 +1341,7 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     createPortal: children =>
       ReactDOM.createPortal(children, document.getElementById('portal')),
     waitForAction: () => app.actions.wait(),
+    countsChanges: app.time === null,
   };
   const shared = createSharedComponents(React, tools);
   const inputs = createInputComponents(React, tools);
@@ -1374,6 +1417,9 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   // Components that don't use `value` don't get it, so that memo can skip them.
   // Some get only two different values, for the same reason.
   function Node({node, id, value}) {
+    if (app.time !== null) {
+      app.time.kinds.set(id, node.kind);
+    }
     switch (node.kind) {
       case 'host':
         // Not a component of its own, so that `Node` returns the element.
@@ -1484,12 +1530,18 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
 async function loadVersion(name, folder) {
   const result = await esbuild.build({
     stdin: {
-      contents: `module.exports = {
-        React: require('react'),
-        ReactDOM: require('react-dom'),
-        ReactDOMClient: require('react-dom/client'),
-        Scheduler: require('scheduler'),
-      };`,
+      contents: `
+        const Scheduler = require('scheduler');
+        // React keeps its functions, so this has to be before it.
+        if (globalThis.onSchedulerLoad) {
+          globalThis.onSchedulerLoad(Scheduler);
+        }
+        module.exports = {
+          React: require('react'),
+          ReactDOM: require('react-dom'),
+          ReactDOMClient: require('react-dom/client'),
+          Scheduler,
+        };`,
       resolveDir: folder,
     },
     // React DOM requires these too, and has to get the same ones.
@@ -1504,6 +1556,7 @@ async function loadVersion(name, folder) {
     bundle: true,
     write: false,
     format: 'iife',
+    banner: STRICT,
     globalName: 'version',
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
@@ -1557,15 +1610,35 @@ async function waitForMicrotasks(count = 3) {
 
 // Does all the work that's left, including what's started by promises and what
 // waits for a while, like retries of Suspense boundaries.
-async function finishAllWork({Scheduler, clock}) {
-  for (let i = 0; i < 8; i++) {
+async function finishAllWork({Scheduler, clock, app}) {
+  let idleCount = 0;
+  // Without `time`, this is always enough.
+  const maxCount = app.time === null ? 8 : 200;
+  for (let i = 0; i < maxCount; i++) {
     Scheduler.unstable_flushAllWithoutAsserting();
     Scheduler.unstable_clearLog();
     await waitForMicrotasks(6);
     await new Promise(resolve => setImmediate(resolve));
     Scheduler.unstable_advanceTime(600);
     clock.runDueTimers();
+    if (app.time !== null) {
+      const isIdle = !Scheduler.unstable_hasPendingWork() && !clock.hasTimers();
+      idleCount = isIdle ? idleCount + 1 : 0;
+      if (idleCount === 8) {
+        return;
+      }
+    }
   }
+  if (app.time !== null) {
+    app.time.onNeverEnds();
+  }
+}
+
+// Lets some time pass while there's work left.
+async function wait({Scheduler, clock}, delay) {
+  Scheduler.unstable_advanceTime(delay);
+  clock.runDueTimers();
+  await waitForMicrotasks();
 }
 
 // What's compared after each step. This also empties the logs for the next one.
@@ -1577,10 +1650,25 @@ function saveStep(session, description) {
       ...devTools.errors.splice(0).map(error => `DevTools, ${error}`)
     );
   }
-  const inputs = [...window.document.querySelectorAll('input')];
+  if (app.time !== null) {
+    // They're in the order in which they were added.
+    const portal = window.document.getElementById('portal');
+    const html = [...portal.childNodes].map(
+      node => node.outerHTML ?? node.textContent
+    );
+    session.portals = html.sort().join('');
+  }
+  const inputs = [
+    ...window.document.querySelectorAll(
+      app.time === null ? 'input' : '#root input'
+    ),
+  ];
   session.steps.push({
     description,
-    html: window.document.body.innerHTML
+    html: (app.time === null
+      ? window.document.body.innerHTML
+      : window.document.getElementById('root').innerHTML + session.portals
+    )
       // A view transition leaves an empty style where it only measured something.
       .replaceAll(' style=""', '')
       // It's always important. jsdom only writes that once the style changes again.
@@ -1588,7 +1676,12 @@ function saveStep(session, description) {
     inputs: inputs.map(
       input => `${input.value} ${input.checked} ${input.disabled}`
     ),
-    log: app.log.splice(0),
+    log: app.log.splice(0).filter(
+      line =>
+        app.time === null ||
+        // An urgent update can skip a view transition, and that depends on the time.
+        (/^(uncaught|recoverable) /.test(line) && !/abort|skip/i.test(line))
+    ),
     errors: reportedErrors.splice(0),
   });
 }
@@ -1597,6 +1690,15 @@ function saveStep(session, description) {
 // before it. Otherwise React could already start on what's left.
 async function finishStep(session, description) {
   await finishAllWork(session);
+  if (session.app.time !== null) {
+    // Only what waits for nothing has to be the same.
+    await resolveAllRequests(session);
+    const {setters, time} = session.app;
+    const lost = time.findLostUpdates(
+      (id, setState) => setters.get(id) === setState
+    );
+    session.reportedErrors.push(...lost);
+  }
   saveStep(session, description);
 }
 
@@ -1610,7 +1712,13 @@ function doRandomStep(session) {
   const pickIds = count =>
     Array.from({length: count}, () => ids[random(ids.length)]);
   const update = idsToUpdate => {
-    idsToUpdate.forEach(id => setters.get(id)(count => count + 1));
+    idsToUpdate.forEach(id => {
+      const setState = setters.get(id);
+      setState(count => count + 1);
+      if (app.time !== null) {
+        app.time.onUpdate(setState);
+      }
+    });
   };
 
   if (usesForms(session.options.features) && random(3) === 0) {
@@ -1619,8 +1727,15 @@ function doRandomStep(session) {
       return doFormStep(session, step, pickIds, update);
     }
   }
+  if (app.time !== null && random(4) > 0) {
+    return doSeveralThings(session, pickIds, update);
+  }
   const kind = random(10);
-  if (session.options.features.includes('deep') && random(2) === 0) {
+  if (
+    app.time === null &&
+    session.options.features.includes('deep') &&
+    random(2) === 0
+  ) {
     return mixUpdates(session, pickIds, update);
   }
   if (kind < 2) {
@@ -1635,24 +1750,23 @@ function doRandomStep(session) {
   return updateStore(session);
 }
 
-// Sometimes there's an urgent update while the action starts or while it waits.
+// Sometimes there's an urgent update right after the action started, or while it waits. It
+// can't stop in the middle of a render. One with less left to do would show the result
+// before the urgent update, and the other one after it.
 async function doFormStep(session, step, pickIds, update) {
-  const {random, app, ReactDOM, Scheduler} = session;
-  const when = random(4);
-  const componentCount = 1 + random(8);
+  const {random, app, ReactDOM, options} = session;
+  // An error shows at once here, and in React without this branch only after the action.
+  const canThrow = ['throws', 'error'].some(name =>
+    options.features.includes(name)
+  );
+  const when = canThrow ? 2 : random(3);
   const ids = pickIds(1 + random(2));
   let {description} = step;
   step.run();
   if (when === 1) {
-    await waitForMicrotasks();
-    Scheduler.unstable_clearLog();
-    Scheduler.unstable_flushNumberOfYields(componentCount);
-    description += `, stop after ${componentCount} components`;
-  }
-  if (when > 1) {
     await finishAllWork(session);
   }
-  if (when < 3) {
+  if (when < 2) {
     ReactDOM.flushSync(() => update(ids));
     description += `, urgently update ${ids.join(', ')}`;
   }
@@ -1696,10 +1810,15 @@ async function interruptTransition(session, pickIds, update) {
   ) {
     session.interruptedCount++;
   }
+  const delay = app.time === null ? 0 : pickDelay(random);
+  if (app.time !== null) {
+    await wait(session, delay);
+  }
   ReactDOM.flushSync(() => update(urgentIds));
   let description =
     `start a transition that updates ${transitionIds.join(', ')}, ` +
     `stop after ${componentCount} components, ` +
+    (app.time === null ? '' : `wait ${delay} ms, `) +
     `urgently update ${urgentIds.join(', ')}`;
 
   if (interruptAgain) {
@@ -1715,6 +1834,73 @@ async function interruptTransition(session, pickIds, update) {
       `urgently update ${nextUrgentIds[0]}`;
   }
   return finishStep(session, description);
+}
+
+// The boundaries that show their fallback.
+function getWaitingBoundaries({window}) {
+  return [...window.document.querySelectorAll('s')].map(fallback =>
+    fallback.textContent.replace('waiting for ', '')
+  );
+}
+
+function resolveBoundary(app, id) {
+  const resolvedState = (app.resolvedStates.get(id) || 0) + 4;
+  app.resolvedStates.set(id, resolvedState);
+  app.requests.forEach((request, key) => {
+    const split = key.lastIndexOf(':');
+    if (
+      !request.isDone &&
+      key.slice(0, split) === id &&
+      Number(key.slice(split + 1)) <= resolvedState
+    ) {
+      request.resolve();
+    }
+  });
+}
+
+// Transitions, urgent updates and data arrive one after the other, before what they
+// started is done, and time passes in between.
+async function doSeveralThings(session, pickIds, update) {
+  const {random, app, React, ReactDOM, Scheduler} = session;
+  const parts = [];
+  const boundaries = [...app.time.boundaries].sort();
+  const updated = new Set();
+  for (let i = 2 + random(4); i > 0; i--) {
+    const kind = random(boundaries.length > 0 ? 6 : 4);
+    const ids = app.time.pickIndependent(pickIds(1 + random(4)), updated);
+    const id = boundaries[random(boundaries.length)];
+    const componentCount = 1 + random(20);
+    const delay = pickDelay(random);
+    if (kind < 3) {
+      React.startTransition(() => {
+        update(ids);
+        session.updateTail();
+      });
+      parts.push(`start a transition that updates ${ids.join(', ')}`);
+    } else if (kind === 3) {
+      ReactDOM.flushSync(() => update(ids));
+      parts.push(`urgently update ${ids.join(', ')}`);
+    } else {
+      resolveBoundary(app, id);
+      parts.push(`resolve what ${id} waits for`);
+    }
+    await waitForMicrotasks(6);
+    const renderCountBefore = app.renderCount;
+    Scheduler.unstable_clearLog();
+    Scheduler.unstable_flushNumberOfYields(componentCount);
+    if (
+      Scheduler.unstable_hasPendingWork() &&
+      app.renderCount > renderCountBefore
+    ) {
+      session.interruptedCount++;
+      if (kind > 3) {
+        app.time.onInterruptedRetry();
+      }
+    }
+    await wait(session, delay);
+    parts.push(`stop after ${componentCount} components`, `wait ${delay} ms`);
+  }
+  return finishStep(session, parts.join(', '));
 }
 
 // Several updates with different priorities. Some come in the middle of a render, for what
@@ -1789,17 +1975,24 @@ async function resolveAllRequests(session) {
   }
 }
 
-async function runSteps(session, tree) {
+async function runSteps(session, trees) {
   const {random, app, window, React, ReactDOMClient} = session;
   const Node = createComponents(session, app, window.document);
-  const root = ReactDOMClient.createRoot(
-    window.document.getElementById('root'),
-    {
+  const container = window.document.getElementById('root');
+  const createRoot = element =>
+    ReactDOMClient.createRoot(element, {
       onUncaughtError: error => app.log.push('uncaught ' + error.message),
       onCaughtError() {},
       onRecoverableError: error => app.log.push('recoverable ' + error.message),
-    }
-  );
+    });
+  const roots =
+    trees.length === 1
+      ? [createRoot(container)]
+      : trees.map(() =>
+          createRoot(
+            container.appendChild(window.document.createElement('div'))
+          )
+        );
   // A version that renders components earlier can be done after the last one, and commit
   // before the urgent update. So there are always more components left than it stops
   // after. They come last, and render in every transition.
@@ -1816,14 +2009,20 @@ async function runSteps(session, tree) {
       React.createElement(Tail, {key: i, value: state})
     );
   };
-  root.render(
-    React.createElement(
-      IS_DEV ? React.StrictMode : React.Fragment,
-      null,
-      React.createElement(Node, {node: tree, id: 'r', value: 0}),
-      React.createElement(Tails)
-    )
-  );
+  roots.forEach((root, i) => {
+    root.render(
+      React.createElement(
+        IS_DEV ? React.StrictMode : React.Fragment,
+        null,
+        React.createElement(Node, {
+          node: trees[i],
+          id: i === 0 ? 'r' : 'q',
+          value: 0,
+        }),
+        i === 0 ? React.createElement(Tails) : null
+      )
+    );
+  });
   await finishStep(session, 'mount');
 
   for (let i = 0; i < STEPS_PER_APP; i++) {
@@ -1836,23 +2035,11 @@ async function runSteps(session, tree) {
     if (random(3) === 0) {
       // Which requests there are depends on what rendered so far, and that can be
       // different. So this picks one of the fallbacks on the page.
-      const fallbacks = [...window.document.querySelectorAll('s')];
+      const fallbacks = getWaitingBoundaries(session);
       const index = random(1000);
       if (fallbacks.length > 0) {
-        const {textContent} = fallbacks[index % fallbacks.length];
-        const id = textContent.replace('waiting for ', '');
-        const resolvedState = (app.resolvedStates.get(id) || 0) + 4;
-        app.resolvedStates.set(id, resolvedState);
-        app.requests.forEach((request, key) => {
-          const split = key.lastIndexOf(':');
-          if (
-            !request.isDone &&
-            key.slice(0, split) === id &&
-            Number(key.slice(split + 1)) <= resolvedState
-          ) {
-            request.resolve();
-          }
-        });
+        const id = fallbacks[index % fallbacks.length];
+        resolveBoundary(app, id);
         await finishStep(session, `resolve what ${id} waits for`);
       }
     }
@@ -1860,7 +2047,7 @@ async function runSteps(session, tree) {
 
   await resolveAllRequests(session);
   saveStep(session, 'resolve all promises');
-  root.unmount();
+  roots.forEach(root => root.unmount());
   await finishStep(session, 'unmount');
 }
 
@@ -1982,8 +2169,23 @@ async function runApp(version, seed, options) {
   if (devTools !== null) {
     globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = devTools.hook;
   }
+  const time = options.features.includes('time') ? watchTime() : null;
+  if (time !== null) {
+    globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = time.hook;
+    globalThis.onSchedulerLoad = Scheduler =>
+      letPromisesSettle(Scheduler, time);
+    const {setTimeout} = clock;
+    globalThis.setTimeout = (callback, delay, ...args) => {
+      time.onTimeout(delay);
+      return setTimeout(callback, delay, ...args);
+    };
+  }
   const random = createRandom(seed);
-  const tree = createRandomTree(random, getComponentKinds(options.features));
+  const kinds = getComponentKinds(options.features);
+  const trees = [createRandomTree(random, kinds)];
+  if (options.features.includes('roots')) {
+    trees.push(createRandomTree(random, kinds));
+  }
   const session = {
     ...version.createReact(),
     window,
@@ -1993,19 +2195,22 @@ async function runApp(version, seed, options) {
     // The steps continue with the random numbers that come after the app's.
     random,
     options,
-    app: createAppState(),
+    app: {...createAppState(), time},
     reportedErrors,
     interruptedCount: 0,
     steps: [],
   };
   if (options.features.includes('viewtransition')) {
     installViewTransitions(window, line => session.app.log.push(line));
+    if (time !== null) {
+      installSlowViewTransitions(window.document, clock, time);
+    }
   }
   if (options.onStart) {
     options.onStart(session);
   }
   try {
-    await runSteps(session, tree);
+    await runSteps(session, trees);
   } catch (error) {
     // Compare this too, because it can be what's different.
     reportedErrors.push(String(error && error.stack));
@@ -2013,6 +2218,7 @@ async function runApp(version, seed, options) {
   } finally {
     restoreGlobals();
     delete globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    delete globalThis.onSchedulerLoad;
     window.close();
   }
   if (devTools !== null && devTools.updateCount === 0) {
@@ -2025,6 +2231,7 @@ async function runApp(version, seed, options) {
     steps: session.steps,
     renderCount: session.app.renderCount,
     interruptedCount: session.interruptedCount,
+    timeCounts: time === null ? {} : time.counts,
   };
 }
 
@@ -2168,6 +2375,9 @@ function printSummary(totals, differences) {
   );
   console.log(`steps: ${totals.steps}`);
   console.log(`interrupted renders: ${totals.interrupted}`);
+  for (const [name, count] of totals.timeCounts) {
+    console.log(`${name}: ${count[0]} in a, ${count[1]} in b`);
+  }
   console.log(`effects, refs, lifecycles and events: ${totals.logged}`);
   console.log(`components rendered by a: ${totals.rendersA}`);
   console.log(`components rendered by b: ${totals.rendersB}`);
@@ -2195,7 +2405,7 @@ function parseFeatures(text) {
     return [];
   }
   if (text === 'all') {
-    return EXTRA_FEATURES.filter(feature => feature !== 'deep');
+    return EXTRA_FEATURES.filter(name => !NOT_IN_ALL.includes(name));
   }
   const features = text.split(',');
   for (const feature of features) {
@@ -2257,6 +2467,7 @@ async function main() {
     apps: 0,
     steps: 0,
     interrupted: 0,
+    timeCounts: new Map(),
     logged: 0,
     rendersA: 0,
     rendersB: 0,
@@ -2270,6 +2481,17 @@ async function main() {
     totals.apps++;
     totals.steps += runA.steps.length;
     totals.interrupted += runA.interruptedCount;
+    for (const name in runA.timeCounts) {
+      const count = totals.timeCounts.get(name) || [0, 0];
+      count[0] += runA.timeCounts[name];
+      count[1] += runB.timeCounts[name];
+      totals.timeCounts.set(name, count);
+    }
+    if (runB.timeCounts[SKIPPED_BY_NEXT] > 0) {
+      console.log(
+        `\nSeed ${seed}: b skipped a view transition with the next one`
+      );
+    }
     totals.rendersA += runA.renderCount;
     totals.rendersB += runB.renderCount;
     totals.inspected += runB.inspectedCount;

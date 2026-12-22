@@ -672,4 +672,85 @@ describe('ReactDOMFizzStaticNode', () => {
       ),
     ).toBe(0);
   });
+
+  it.each([1, 1000])(
+    'finishes if a fallback still waits when its content is done (%d characters)',
+    async size => {
+      // https://github.com/react/react/issues/37178
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      function Content() {
+        React.use(promise);
+        return 'x'.repeat(size);
+      }
+      let result = null;
+      ReactDOMFizzStatic.prerenderToNodeStream(
+        <main>
+          <Suspense fallback={<InfiniteSuspend />}>
+            <Content />
+          </Suspense>
+        </main>,
+      ).then(value => (result = value));
+      await new Promise(r => setImmediate(r));
+      expect(result).toBe(null);
+      resolve();
+      await new Promise(r => setImmediate(r));
+      await new Promise(r => setImmediate(r));
+      expect(result).not.toBe(null);
+      expect(result.postponed).toBe(null);
+      expect(await readContent(result.prelude)).toBe(
+        `<main><!--$-->${'x'.repeat(size)}<!--/$--></main>`,
+      );
+    },
+  );
+
+  it('can be resumed if a boundary at the root failed and one in its fallback was aborted', async () => {
+    let isDone = false;
+    function Fails() {
+      throw new Error('failed');
+    }
+    function Fallback() {
+      if (!isDone) {
+        React.use(new Promise(() => {}));
+      }
+      return <i>Loading</i>;
+    }
+    const app = (
+      <Suspense
+        fallback={
+          <Suspense fallback="Waiting">
+            <Fallback />
+          </Suspense>
+        }>
+        <Fails />
+      </Suspense>
+    );
+    const errors = [];
+    const options = {
+      onError(error) {
+        errors.push(error.message);
+      },
+    };
+    const controller = new AbortController();
+    const pending = ReactDOMFizzStatic.prerenderToNodeStream(app, {
+      ...options,
+      signal: controller.signal,
+    });
+    await new Promise(r => setImmediate(r));
+    controller.abort(new Error('aborted'));
+    const {prelude, postponed} = await pending;
+    expect(errors).toEqual(['failed', 'aborted']);
+    // The boundary could contain the <html>, so it can't be written without it.
+    expect(await readContent(prelude)).toBe('');
+    expect(postponed).not.toBe(null);
+
+    isDone = true;
+    const resumed = await ReactDOMFizzStatic.resumeAndPrerenderToNodeStream(
+      app,
+      JSON.parse(JSON.stringify(postponed)),
+      options,
+    );
+    expect(resumed.postponed).toBe(null);
+    expect(await readContent(resumed.prelude)).toContain('<i>Loading</i>');
+  });
 });
