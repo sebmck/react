@@ -6330,6 +6330,8 @@ export function processBinaryChunk(
   let rowLength = streamState._rowLength;
   const buffer = streamState._buffer;
   const chunkLength = chunk.length;
+  // Whether a typed array of this chunk can use its memory without a copy.
+  let isShared = false;
   incrementChunkDebugInfo(streamState, chunkLength);
   while (i < chunkLength) {
     let lastIdx = -1;
@@ -6421,11 +6423,12 @@ export function processBinaryChunk(
           // If we're at the end of the RSC chunk, no more parsing will access
           // this buffer and we don't need to copy the chunk to allow detaching
           // the buffer, otherwise we need to copy.
-          lastIdx === chunkLength ? lastChunk : lastChunk.slice(),
+          lastIdx === chunkLength && !isShared ? lastChunk : lastChunk.slice(),
           streamState,
         );
       } else {
         // Process all other row types.
+        isShared = isShared || rowState === ROW_CHUNK_BY_LENGTH;
         processFullBinaryRow(
           response,
           streamState,
@@ -6454,13 +6457,18 @@ export function processBinaryChunk(
 
       // For byte streams, we can enqueue the partial row immediately without
       // copying since we're at the end of the RSC chunk and no more parsing
-      // will access this buffer.
+      // will access this buffer. Unless a typed array before it still does.
       if (rowTag === 98 /* "b" */) {
         // Update how many bytes we're still waiting for. We need to do this
         // before enqueueing, as enqueue will detach the buffer and byteLength
         // will become 0.
         rowLength -= remainingSlice.byteLength;
-        resolveBuffer(response, rowID, remainingSlice, streamState);
+        resolveBuffer(
+          response,
+          rowID,
+          isShared ? remainingSlice.slice() : remainingSlice,
+          streamState,
+        );
       } else {
         // For other row types, stash the rest of the current chunk until we can
         // process the full row.
