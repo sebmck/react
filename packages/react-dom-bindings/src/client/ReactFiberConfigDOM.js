@@ -431,43 +431,16 @@ export function createHoistableInstance(
 }
 
 let didWarnScriptTags = false;
-function isScriptDataBlock(props: Props): boolean {
-  const scriptType = props.type;
-  if (typeof scriptType !== 'string' || scriptType === '') {
-    return false;
-  }
-  const lower = scriptType.toLowerCase();
-  // Special non-MIME keywords recognized by the HTML spec
-  // TODO: May be fine to also not warn about having these types be parsed as "parser-inserted"
-  if (
-    lower === 'module' ||
-    lower === 'importmap' ||
-    lower === 'speculationrules'
-  ) {
-    return false;
-  }
-  // JavaScript MIME types per https://mimesniff.spec.whatwg.org/#javascript-mime-type
-  switch (lower) {
-    case 'application/ecmascript':
-    case 'application/javascript':
-    case 'application/x-ecmascript':
-    case 'application/x-javascript':
-    case 'text/ecmascript':
-    case 'text/javascript':
-    case 'text/javascript1.0':
-    case 'text/javascript1.1':
-    case 'text/javascript1.2':
-    case 'text/javascript1.3':
-    case 'text/javascript1.4':
-    case 'text/javascript1.5':
-    case 'text/jscript':
-    case 'text/livescript':
-    case 'text/x-ecmascript':
-    case 'text/x-javascript':
-      return false;
-  }
-  // Any other non-empty type value means this is a data block
-  return true;
+// JavaScript MIME types per https://mimesniff.spec.whatwg.org/#javascript-mime-type, and
+// special keywords recognized by the HTML spec.
+// TODO: May be fine to also not warn about having these types be parsed as "parser-inserted"
+const executableScriptType =
+  /^(module|importmap|speculationrules|(application|text)\/(x-)?(ecma|java)script|text\/(javascript1\.[0-5]|jscript|livescript))$/i;
+// Any other non-empty type means that it's only data. Also takes an element.
+function isScriptDataBlock({type}: any): boolean {
+  return (
+    typeof type === 'string' && type !== '' && !executableScriptType.test(type)
+  );
 }
 const warnedUnknownTags: {
   [key: string]: boolean,
@@ -965,12 +938,13 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
-  if (type === 'script' && !isScriptDataBlock(newProps)) {
-    const currentType: any = domElement.getAttribute('type');
-    if (isScriptDataBlock({type: currentType})) {
-      // Scripts that we create never run, but this one would if its type changed.
-      newProps = {...newProps, type: currentType};
-    }
+  if (
+    type === 'script' &&
+    !isScriptDataBlock(newProps) &&
+    isScriptDataBlock(domElement)
+  ) {
+    // Scripts that we create never run, but this one would if its type changed.
+    newProps = {...newProps, type: (domElement as any).type};
   }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
