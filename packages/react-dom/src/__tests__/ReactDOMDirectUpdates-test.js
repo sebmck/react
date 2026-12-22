@@ -3383,6 +3383,39 @@ describe('ReactDOMDirectUpdates', () => {
       expect(fibers).toBe(0);
     });
 
+    it('never shows two values if one read the same as before', async () => {
+      const getValue = () => value;
+      const ReaderOfSame = () => (
+        <b>{React.useSyncExternalStore(noSubscription, getValue)}</b>
+      );
+      const Slow = ({step}) => {
+        Scheduler.log('slow');
+        return <i title={step} />;
+      };
+      const Page = ({step}) => {
+        React.useLayoutEffect(() => {
+          committed.push(container.textContent);
+        });
+        return (
+          <main>
+            <p title={step}>
+              <ReaderOfSame />
+            </p>
+            <Slow step={step} />
+            <ReaderOfSame />
+          </main>
+        );
+      };
+      await render(<Page step={0} />);
+      Scheduler.unstable_clearLog();
+      committed = [];
+      React.startTransition(() => root.render(<Page step={1} />));
+      await waitFor(['slow']);
+      value = 'b';
+      await waitForAll([]);
+      expect(committed).toEqual(['bb']);
+    });
+
     it('does not compare what they had read before this update', async () => {
       // If that changed since, it would render everything again without a pause.
       const steps = [];

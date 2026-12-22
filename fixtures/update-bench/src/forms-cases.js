@@ -187,6 +187,31 @@ export const cases = {
       </form>
     );
   },
+  newDefaults() {
+    const [saved, setSaved] = useState('a');
+    return (
+      <form action={data => setSaved(data.get('text'))}>
+        <input id="text" name="text" defaultValue={saved} />
+        <select id="select" defaultValue={saved}>
+          <option>a</option>
+          <option>b</option>
+          <option>c</option>
+        </select>
+        <select id="multiple" multiple={true} defaultValue={[saved]}>
+          <option>a</option>
+          <option>b</option>
+          <option>c</option>
+        </select>
+        <button id="save">Save</button>
+        <button id="change" type="button" onClick={() => setSaved('c')}>
+          Change
+        </button>
+        <button id="back" type="reset">
+          Reset
+        </button>
+      </form>
+    );
+  },
   resetUncontrolled() {
     const onChange = event =>
       log.push(event.target.id + '=' + (event.target.checked ?? ''));

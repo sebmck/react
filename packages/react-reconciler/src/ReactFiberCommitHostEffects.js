@@ -402,13 +402,13 @@ export function commitDirectUpdates(
   const permanentParent = finishedWork.alternate;
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, parent, props} = update;
+    const {fiber, props} = update;
     switch (update.change) {
       case Added:
-        commitAdded(fiber, parent as any, permanentParent);
+        commitAdded(fiber, props, permanentParent);
         break;
       case Removed:
-        commitRemoved(fiber, parent as any, permanentParent);
+        commitRemoved(fiber, props, permanentParent);
         break;
       case Reindexed:
         for (let i = 0; i < props.length; i += 2) {
@@ -457,6 +457,7 @@ export function commitHostTextUpdate(
   }
 }
 
+/** @noinline */
 export function commitHostResetTextContent(finishedWork: Fiber) {
   const instance: Instance = finishedWork.stateNode;
   try {
@@ -520,6 +521,7 @@ export function commitShowHideHostInstance(node: Fiber, isHidden: boolean) {
   }
 }
 
+/** @noinline */
 export function commitShowHideHostTextInstance(node: Fiber, isHidden: boolean) {
   try {
     const instance = node.stateNode;
@@ -845,6 +847,7 @@ function commitNewTreeToFragmentInstances(
   }
 }
 
+/** @noinline */
 export function commitUninsertedPlacement(finishedWork: Fiber): void {
   const parentFragmentInstances = getParentFragmentInstances(finishedWork);
   if (parentFragmentInstances !== null) {

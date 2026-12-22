@@ -8,12 +8,14 @@
  */
 
 // The browser prefers this over the src.
+/** @noinline */
 export function clearSrcObject(domElement: Element): void {
   if ((domElement as any).srcObject) {
     (domElement as any).srcObject = null;
   }
 }
 
+/** @noinline */
 export function setSrcObject(domElement: Element, tag: string, value: any) {
   // We optimistically create the URL regardless of object type. This lets us
   // support cross-realms and any type that the browser supports like new types.
