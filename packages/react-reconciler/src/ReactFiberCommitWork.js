@@ -662,7 +662,7 @@ function commitLayoutEffectOnFiber(
     case Profiler: {
       // TODO: Should this fire inside an offscreen tree? Or should it wait to
       // fire when the tree becomes visible again.
-      if (flags & Update) {
+      if (enableProfilerTimer && flags & Update) {
         const prevProfilerEffectDuration = pushNestedEffectDurations();
 
         recursivelyTraverseLayoutEffects(
@@ -3073,7 +3073,11 @@ function reappearLayoutEffects(
     }
     case Profiler: {
       // TODO: Figure out how Profiler updates should work with Offscreen
-      if (includeWorkInProgressEffects && flags & Update) {
+      if (
+        enableProfilerTimer &&
+        includeWorkInProgressEffects &&
+        flags & Update
+      ) {
         const prevProfilerEffectDuration = pushNestedEffectDurations();
 
         recursivelyTraverseReappearLayoutEffects(
