@@ -320,7 +320,7 @@ function mapIntoArray(
         } catch (error) {
           try {
             // Like for...of, this lets a generator clean up.
-            iterator.return();
+            (iterator as any).return();
           } catch (x) {
             // It has none, or it failed too. The first error matters more.
           }

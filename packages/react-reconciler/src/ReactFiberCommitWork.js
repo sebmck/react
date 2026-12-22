@@ -674,7 +674,7 @@ function commitLayoutEffectOnFiber(
 
         const profilerInstance = finishedWork.stateNode;
 
-        if (enableProfilerTimer && enableProfilerCommitHooks) {
+        if (enableProfilerCommitHooks) {
           // Propagate layout effect durations to the next nearest Profiler ancestor.
           // Do not reset these values until the next render so DevTools has a chance to read them first.
           profilerInstance.effectDuration += bubbleNestedEffectDurations(
@@ -2976,7 +2976,7 @@ function reappearLayoutEffects(
 
         const profilerInstance = finishedWork.stateNode;
 
-        if (enableProfilerTimer && enableProfilerCommitHooks) {
+        if (enableProfilerCommitHooks) {
           // Propagate layout effect durations to the next nearest Profiler ancestor.
           // Do not reset these values until the next render so DevTools has a chance to read them first.
           profilerInstance.effectDuration += bubbleNestedEffectDurations(

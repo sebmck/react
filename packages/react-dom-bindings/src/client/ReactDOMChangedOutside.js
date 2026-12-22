@@ -193,9 +193,9 @@ function repairParent(key: Fiber, hasFailed: boolean): boolean {
   Array.from(nodes)
     .reverse()
     .forEach(([node, child]) => {
-      let sibling = node.nextSibling;
+      let sibling: Node | null = node.nextSibling as any;
       while (sibling !== null && !nodes.has(sibling)) {
-        sibling = sibling.nextSibling;
+        sibling = sibling.nextSibling as any;
       }
       if (node.parentNode !== parent || sibling !== next) {
         parent.insertBefore(node, next);
