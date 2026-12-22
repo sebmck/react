@@ -25,6 +25,8 @@ const PermanentFiberId = 0;
 const PartialChildrenMode = 0b1000000;
 // This is the same as in ReactFiberDirectUpdates.
 const Added = 1;
+// This is the same as in ReactWorkTags.
+const SuspenseComponent = 13;
 
 // Returns the fiber of a node that stays. That's the only one to remember, or to
 // compare with.
@@ -176,6 +178,7 @@ export function createCommittedTree(
         return;
       }
       const durationInside = durations.get(permanent);
+      const didChildrenChangeInside = durationInside !== undefined;
       const actualDuration =
         (durationInside || 0) +
         (previous !== null ? previous.actualDuration || 0 : 0);
@@ -186,11 +189,16 @@ export function createCommittedTree(
         previousFiber.memoizedProps = previousProps;
         // This isn't known, so that it's always sent.
         previousFiber.treeBaseDuration = -1;
-        previousFiber.child = null;
+        if (didChildrenChangeInside && permanent.tag !== SuspenseComponent) {
+          // Which children it had isn't known anymore, because the permanent fiber has the
+          // new ones. A boundary always has the same one, with its content in it. If it
+          // shows or hides its fallback, it has a fiber.
+          previousFiber.child = null;
+        }
       }
       directUpdates.set(permanent, {
         previousFiber,
-        didChildrenChange: durationInside !== undefined,
+        didChildrenChange: didChildrenChangeInside,
         actualDuration,
       });
       addDuration(permanent.return, actualDuration);
