@@ -32,7 +32,7 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **It's larger.** `react-dom/client` is 80.6 KB in an app that only uses `createRoot`, and 85.6 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 79.8 KB in an app that only uses `createRoot`, and 84.9 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **Small updates deep in a page are slower.** They take 1.2 to 1.4x as long as in React today. [We're working on it](#known-gaps).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
@@ -43,7 +43,7 @@ Compared to React today:
 1. **Small updates.** They have to be at least as fast as today, also deep in a page.
 2. **Size.** Simplify the rest of React's source, and let more apps [leave out what they don't use](#-es-modules), such as view transitions.
 3. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-4. **React's own bugs.** 39 of its [open issues](ISSUES.md) are fixed here so far.
+4. **React's own bugs.** 57 of its [open issues](ISSUES.md) are fixed here so far.
 5. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
@@ -180,6 +180,9 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
 
+- **Dec 22, 10:10:** 18 more of React's [open issues](ISSUES.md) are fixed, so 57 in total: 9 with rendering on the server, 5 with view transitions and React DOM, and 4 with components and hooks. For example, [content stayed behind its fallback](https://github.com/sebmck/react/commit/1aafb37d9f) in a tab that opened in the background, [an element kept the wrong styles](https://github.com/sebmck/react/commit/bdee475cca) after a view transition, and [`memo` didn't help](https://github.com/sebmck/react/commit/0f643492dc) below a `forwardRef` component with a ref.
+- **Dec 22, 10:10:** Updates after an `await` [belong to their own action](https://github.com/sebmck/react/commit/1e1c1de82b) if the code is compiled. So a fast action shows its result right away, also while a slow one is running. Browsers can't tell React that yet, but a compiler can.
+- **Dec 22, 10:10:** A small app gets 79.8 KB of React instead of 80.6, because the code for [Internet Explorer](https://github.com/sebmck/react/commit/5dc00387c9) and [other very old browsers](https://github.com/sebmck/react/commit/1739665d55) is gone. Rows that switch to another type of element [update as fast as in React today](https://github.com/sebmck/react/commit/614511e372), and no longer 16% slower.
 - **Dec 22, 09:50:** 14 of React's open issues [about forms and inputs](ISSUES.md) are fixed, so 39 in total. For example, [typing did nothing](https://github.com/sebmck/react/commit/9fca75f776) if another script on the page reacted first, [a select jumped to its first option](https://github.com/sebmck/react/commit/75f5f499fb) after an action, and [a number field was cleared](https://github.com/sebmck/react/commit/0c63648e59) while typing.
 - **Dec 22, 09:50:** The reconciler has [3,200 lines less](https://github.com/sebmck/react/commit/bba6a2352d), and a small app gets 80.6 KB of React instead of 82.0. Everything for building React for Meta is gone, and all of React's tests pass.
 - **Dec 22, 09:18:** React DevTools [don't crash anymore](https://github.com/sebmck/react/commit/63989f2297) with this branch.
@@ -261,10 +264,10 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after an update. 10,000 rows | 21.0 MB | 9.5 MB | 🟢 2.2x less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
-| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 80.6 KB | 🔴 5% larger |
-| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 85.6 KB | 🔴 11% larger |
+| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 79.8 KB | 🔴 4% larger |
+| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 84.9 KB | 🔴 10% larger |
 
-Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`bba6a23`](https://github.com/sebmck/react/commit/bba6a2352d).
+Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`6ed7baa`](https://github.com/sebmck/react/commit/6ed7baad99).
 
 <!-- /numbers -->
 
@@ -279,13 +282,11 @@ How well it behaves:
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
 | Bundle size | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
-| Remove the code for very old browsers, 1.2 KB | 🧪 Being tested |
 | Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, the features are being tested |
 | Remove the old React Compiler and `eslint-plugin-react-hooks` | 🧪 Being tested |
-| Lists: rows that switch to another type of element | 🧪 Being tested |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
-| Updates after an `await` belong to their action in compiled code | 🧪 Both parts work together, and are being tested |
+| More of React's own bugs: DOM events and elements, Suspense, hydration, Server Components | 🧪 About 50 more are fixed, and are being tested |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
 | More realistic benchmarks | 🔨 Being built |
 
@@ -367,7 +368,7 @@ Don't change these without asking. If one changes, update it here.
 
 | Decision | Why |
 | --- | --- |
-| Browsers from before about 2016 aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. React dropped Internet Explorer with version 18, but still has the code |
+| Very old browsers aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. From reading the code, it needs at least Chrome 51, Edge 16, Firefox 49 or Safari 10.1, but we haven't tried those. React dropped Internet Explorer with version 18, but still has the code |
 | Everything that's only for Meta goes | This branch isn't built for their site and apps. The builds on npm don't change, and what everyone uses for React Native stays |
 | The old React Compiler and `eslint-plugin-react-hooks` aren't part of this repository | The new compiler [has its own](https://github.com/react/compiler). The plugin needs its source, and oxlint has the same rules built in |
 | `findDOMNode` stays in React DOM's internals | It isn't a public API, but libraries may still use it |
@@ -400,7 +401,6 @@ With a compiler. These are being tried together with [a port of React Compiler](
 | Idea | What we know |
 | --- | --- |
 | A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | It was faster in all the cases we tried. Updating every row, for example, took 5.8 ms instead of 10.6. It's only a prototype so far. The compiler can do this now, also with components and lists inside. React's side is next |
-| Tell React which action an update after an `await` belongs to | Browsers can't do that yet, so such an update joins all running actions. A compiler could remember it |
 | Run only the part of a component that reads what changed | Unsure. It may break what people expect from a render |
 
 Didn't work out:
