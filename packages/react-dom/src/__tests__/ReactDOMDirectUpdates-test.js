@@ -1319,4 +1319,54 @@ describe('ReactDOMDirectUpdates', () => {
     await act(() => root.render(<App count={null} />));
     expect(container.innerHTML).toBe('<div><p></p></div>');
   });
+
+  it('keeps an element that becomes the only child, wherever it was', async () => {
+    const input = <input />;
+    const cases = [
+      // The next one is the same as the first one without a key.
+      [[null, input], input, true],
+      [[false, null, input], input, true],
+      [[null, input, null], input, true],
+      [[null, input, <b />], input, true],
+      [[<b key="b" />, input], input, true],
+      [<>{[null]}</>, input, false],
+      [[<b />, input], input, false],
+      [[null, <b />, input], input, false],
+      // In a list, the place matters.
+      [[null, input], [input], false],
+      [input, [null, input], false],
+      [input, [input, null], true],
+    ];
+    for (const [first, second, isKept] of cases) {
+      for (const Parent of [
+        'div',
+        ({children}) => <p>{children}</p>,
+        ({children}) => <p>{React.createElement('i', null, children)}</p>,
+      ]) {
+        const toChildren = value => (Array.isArray(value) ? value : [value]);
+        // Children in JSX are arguments, so that they don't need keys.
+        const render = value =>
+          React.createElement(
+            Parent,
+            null,
+            ...(value === first || Array.isArray(value)
+              ? toChildren(value)
+              : [value]),
+          );
+        const App = ({isSecond}) =>
+          isSecond && Array.isArray(second) && second.length === 1 ? (
+            <Parent children={second} />
+          ) : (
+            render(isSecond ? second : first)
+          );
+        await act(() => root.render(<App isSecond={false} />));
+        const before = container.querySelector('input');
+        await act(() => root.render(<App isSecond={true} />));
+        const after = container.querySelector('input');
+        expect(after).not.toBe(null);
+        expect(before === after).toBe(isKept);
+        await act(() => root.render(null));
+      }
+    }
+  });
 });
