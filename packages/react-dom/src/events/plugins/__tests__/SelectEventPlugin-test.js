@@ -315,4 +315,29 @@ describe('SelectEventPlugin', () => {
     node.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true}));
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  // https://github.com/react/react/issues/26165
+  it('works again after the mouse was released over an iframe', async () => {
+    const onSelect = jest.fn();
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <input type="text" defaultValue="hello" onSelect={onSelect} />,
+      );
+    });
+    const node = container.firstChild;
+    const press = key => {
+      node.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, key}));
+      node.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key}));
+    };
+    node.focus();
+    node.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+    node.setSelectionRange(0, 2);
+    // Someone can hold this while they drag.
+    press('Shift');
+    expect(onSelect).toHaveBeenCalledTimes(0);
+    // There's no mouseup event.
+    press('ArrowLeft');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
 });

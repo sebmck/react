@@ -35,6 +35,8 @@ let activeElementInst = null;
 let lastSelection = null;
 let mouseDown = false;
 
+const modifierKeys: Set<string> = new Set(['Alt', 'Control', 'Meta', 'Shift']);
+
 /**
  * Get an object which is a unique representation of the current selection.
  *
@@ -179,8 +181,14 @@ function extractEvents(
     // after each key entry. The selection changes after keydown and before
     // keyup, but we check on keydown as well in the case of holding down a
     // key, when multiple keydown events are fired but only one keyup is.
-    case 'selectionchange':
     case 'keydown':
+      // If the mouse was released over an iframe, there was no `mouseup` event. Someone
+      // can hold a modifier key while they drag, but doesn't type then.
+      if (!modifierKeys.has((nativeEvent as any).key)) {
+        mouseDown = false;
+      }
+    // Fallthrough
+    case 'selectionchange':
     case 'keyup':
       constructSelectEvent(dispatchQueue, nativeEvent, nativeEventTarget);
   }
