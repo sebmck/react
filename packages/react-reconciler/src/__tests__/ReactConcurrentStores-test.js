@@ -580,6 +580,32 @@ describe('ReactConcurrentStores', () => {
   });
 
   // @gate enableConcurrentStores
+  it('finishes a transition that no component has to render for', async () => {
+    const store = createNumberStore(0);
+    let setIsShown;
+    function Reader() {
+      return <Text text={'Store ' + useStore(store.forReact)} />;
+    }
+    function App() {
+      const [isShown, _setIsShown] = useState(false);
+      setIsShown = _setIsShown;
+      useStore(store.forReact, () => null);
+      return isShown ? <Reader /> : null;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    await act(() => {
+      startTransition(() => store.dispatch(add(1)));
+      // This commits first, and has no reason to keep the lane of the transition.
+      ReactNoop.flushSync(() => root.render(<App isUpdated={true} />));
+    });
+    await act(() => {
+      ReactNoop.flushSync(() => setIsShown(true));
+      assertLog(['Store 1']);
+    });
+  });
+
+  // @gate enableConcurrentStores
   it('waits for the end of an async action, even without a component that changes', async () => {
     const store = createNumberStore(0);
     const gate = createGate();
