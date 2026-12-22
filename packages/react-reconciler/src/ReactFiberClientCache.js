@@ -77,6 +77,7 @@ function findCacheEntryInHeld(
   return undefined;
 }
 
+/** @noinline */
 function lookupCacheEntry(
   ownLanes: Lanes,
   held: HeldLaneStorage | null,

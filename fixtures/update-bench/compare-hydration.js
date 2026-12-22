@@ -30,12 +30,13 @@
  *
  *   SERVER=<build>  Render the HTML with another build.
  *   SHOW=10         Print the first 10 differences, instead of 3.
- *   VERBOSE=1       Print every step of every app.
+ *   VERBOSE=1       Print every step of every app, and which decision explains a
+ *                   difference.
  *   DECISIONS=<folder>
  *                   Some differences are on purpose, see Decisions in BRANCH.md.
  *                   This has builds of the first version with those changes, made
- *                   by `yarn build-decisions`. If an app is the same with one of
- *                   them, that's what explains it, and it's only counted.
+ *                   by `yarn build-decisions`. If an app is the same with the
+ *                   build that has all of them, it's only counted.
  *
  *   It exits with 1 if anything was different.
  *
@@ -1194,12 +1195,22 @@ async function main() {
       totals.appsWithMovedStops++;
     }
     if (difference !== null) {
-      let decision = null;
-      for (const version of decisions) {
+      const isSameWith = async version => {
         const run = await runApp(watcher, version, features, seed, tree, page);
-        if ((await compareWith(version, run)).difference === null) {
-          decision = version.name;
-          break;
+        return (await compareWith(version, run)).difference === null;
+      };
+      let decision = null;
+      // Each of these can search for a minute, so this only tries the one with all
+      // of them. Which one it was only matters to someone who looks at this app.
+      if (decisions.length > 0 && (await isSameWith(decisions.at(-1)))) {
+        decision = 'one or more decisions';
+        if (options.verbose) {
+          for (const version of decisions) {
+            if (await isSameWith(version)) {
+              decision = version.name;
+              break;
+            }
+          }
         }
       }
       if (decision !== null) {

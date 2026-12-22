@@ -287,4 +287,33 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       </>,
     );
   });
+
+  // @gate enableCPUSuspense && enableSuspenseList
+  it.each([undefined, 'hidden', 'collapsed', 'visible'])(
+    'shows CPU-bound trees in a SuspenseList (tail="%s")',
+    async tail => {
+      const SuspenseList = React.unstable_SuspenseList || React.SuspenseList;
+      const root = ReactNoop.createRoot();
+      await act(() => {
+        root.render(
+          <SuspenseList revealOrder="forwards" tail={tail}>
+            <Suspense key="A" defer fallback="Loading A">
+              A
+            </Suspense>
+            <Suspense key="B" defer fallback="Loading B">
+              B
+            </Suspense>
+            <b key="C">C</b>
+          </SuspenseList>,
+        );
+      });
+      expect(root).toMatchRenderedOutput(
+        <>
+          {'A'}
+          {'B'}
+          <b>C</b>
+        </>,
+      );
+    },
+  );
 });

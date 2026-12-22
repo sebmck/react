@@ -160,6 +160,7 @@ export function getSelection(input) {
   return {anchorNode, anchorOffset, focusNode, focusOffset};
 }
 
+/** @noinline */
 export function setSelection(input, selection) {
   if ('selectionStart' in input) {
     input.selectionStart = selection.start;

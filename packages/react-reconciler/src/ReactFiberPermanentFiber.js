@@ -152,6 +152,7 @@ export function markTreeSettled(): void {
 // Before something suspends, some of what's next to it may have rendered. That's
 // abandoned when the fallback shows, but the permanent fibers still point to it.
 // What's in the tree has parents that didn't go back to their previous children.
+/** @noinline */
 function isInCommittedTree(work: Fiber): boolean {
   let parent = work.return;
   while (parent !== null) {

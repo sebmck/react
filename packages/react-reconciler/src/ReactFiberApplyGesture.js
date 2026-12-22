@@ -724,6 +724,7 @@ function recursivelyInsertClones(
   }
 }
 
+/** @noinline */
 function insertDestinationClonesOfFiber(
   finishedWork: Fiber,
   hostParentClone: Instance,
@@ -960,6 +961,7 @@ function insertDestinationClonesOfFiber(
 
 // Clone View Transition boundaries that have any mutations or might have had their
 // layout affected by child insertions.
+/** @noinline */
 export function insertDestinationClones(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -1044,6 +1046,7 @@ function recursivelyApplyViewTransitions(parentFiber: Fiber) {
   }
 }
 
+/** @noinline */
 function applyViewTransitionsOnFiber(finishedWork: Fiber, current: Fiber) {
   // The effect flag should be checked *after* we refine the type of fiber,
   // because the fiber tag is more specific. An exception is any flag related
@@ -1133,6 +1136,7 @@ function applyViewTransitionsOnFiber(finishedWork: Fiber, current: Fiber) {
 }
 
 // Revert insertions and apply view transition names to the "new" (current) state.
+/** @noinline */
 export function applyDepartureTransitions(
   root: FiberRoot,
   finishedWork: Fiber,

@@ -521,7 +521,10 @@ async function loadVersion(build) {
   const remember =
     level =>
     (...args) => {
-      const message = args.map(arg => arg?.message || String(arg)).join(' ');
+      const [text, ...rest] = args.map(arg => arg?.message || String(arg));
+      // Whether a name is in the text or comes after it doesn't matter.
+      const filled = text.replace(/%[so]/g, () => rest.shift() ?? '');
+      const message = [filled, ...rest].join(' ');
       // Stacks have names of files and lines in them.
       warnings.push(`${level}: ${message.replace(/\s*\(?\bat .*/g, '')}`);
     };

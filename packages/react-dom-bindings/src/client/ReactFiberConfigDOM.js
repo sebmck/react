@@ -691,6 +691,7 @@ export function finalizeInitialChildren(
   }
 }
 
+/** @noinline */
 export function finalizeHydratedChildren(
   domElement: Instance,
   type: string,
@@ -896,6 +897,7 @@ function handleErrorInNextTick(error: any) {
 
 export const supportsMutation: boolean = true;
 
+/** @noinline */
 export function commitMount(
   domElement: Instance,
   type: string,
@@ -954,6 +956,7 @@ export function commitMount(
   }
 }
 
+/** @noinline */
 export function commitHydratedInstance(
   domElement: Instance,
   type: string,
@@ -1028,8 +1031,13 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  // Unlike setting its textContent, this also works for a script.
-  setScriptText(domElement, '');
+  if (domElement.nodeName === 'HEAD') {
+    // Titles and stylesheets of other components are in here too.
+    clearHead(domElement);
+  } else {
+    // Unlike setting its textContent, this also works for a script.
+    setScriptText(domElement, '');
+  }
 }
 
 export function commitTextUpdate(
@@ -1349,7 +1357,13 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  getInlineStyle(instance).setProperty('display', 'none', 'important');
+  const style = getInlineStyle(instance);
+  if (style.setProperty) {
+    style.setProperty('display', 'none', 'important');
+  } else {
+    // React Aria has a portal into a document of its own, made of plain objects.
+    style.display = 'none';
+  }
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -1681,6 +1695,7 @@ export function restoreRootViewTransitionName(rootContainer: Container): void {
   }
 }
 
+/** @noinline */
 function getComputedTransform(style: CSSStyleDeclaration): string {
   // Gets the merged transform of all the short hands.
   const computedStyle: any = style;
@@ -1739,6 +1754,7 @@ function replaceTransforms(
   });
 }
 
+/** @noinline */
 function moveOutOfViewport(
   originalStyle: CSSStyleDeclaration,
   element: HTMLElement,
@@ -1771,6 +1787,7 @@ function moveOldFrameIntoViewport(keyframe: any): void {
   }
 }
 
+/** @noinline */
 export function cloneRootViewTransitionContainer(
   rootContainer: Container,
 ): Instance {
@@ -1871,6 +1888,7 @@ export function cloneRootViewTransitionContainer(
   return clone;
 }
 
+/** @noinline */
 export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
@@ -1959,6 +1977,7 @@ export function wasInstanceInViewport(
   return measurement.view;
 }
 
+/** @noinline */
 export function hasInstanceChanged(
   oldMeasurement: InstanceMeasurement,
   newMeasurement: InstanceMeasurement,
@@ -1980,6 +1999,7 @@ export function hasInstanceChanged(
   );
 }
 
+/** @noinline */
 export function hasInstanceAffectedParent(
   oldMeasurement: InstanceMeasurement,
   newMeasurement: InstanceMeasurement,
@@ -4427,6 +4447,7 @@ export function getFirstHydratableChildWithinSuspenseInstance(
 let previousHydratableOnEnteringScopedSingleton: null | HydratableInstance =
   null;
 
+/** @noinline */
 export function getFirstHydratableChildWithinSingleton(
   type: string,
   singletonInstance: Instance,
@@ -4658,6 +4679,7 @@ export function flushHydrationEvents(): void {
   }
 }
 
+/** @noinline */
 export function shouldDeleteUnhydratedTailInstances(
   parentType: mixed,
   tailInstance: HydratableInstance,
@@ -4918,6 +4940,7 @@ export function resolveSingletonInstance(
 
 const releasedSingletons: WeakSet<Instance> = new WeakSet();
 
+/** @noinline */
 export function acquireSingletonInstance(
   type: string,
   props: Props,
@@ -4984,9 +5007,6 @@ export function releaseSingletonInstance(
   // These properties aren't cleared by updateProperties when their next
   // value is null. Normally that is handled by replacing/removing the host
   // instance, but a singleton cannot be removed.
-  // TODO: HostSingleton updates do not currently schedule ContentReset when
-  // dangerouslySetInnerHTML becomes undefined, so an ordinary update can leave
-  // the previous HTML in place. This only handles the release path.
   if (props.dangerouslySetInnerHTML != null) {
     instance.textContent = '';
   }
@@ -5759,6 +5779,7 @@ function stylesheetPropsFromRawProps(
     precedence: null,
   };
 }
+/** @noinline */
 function preloadStylesheet(
   ownerDocument: Document,
   key: string,
@@ -5786,6 +5807,7 @@ function preloadStylesheet(
   trackLoadingState(instance, state);
 }
 
+/** @noinline */
 function preloadPropsFromStylesheet(
   props: StylesheetQualifyingProps,
 ): PreloadProps {
@@ -5957,7 +5979,13 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
 function indexStyleTag(index: StylesheetIndex, node: Element): void {
   // $FlowFixMe[prop-missing]
   const hrefs: void | string = node.dataset.href;
-  if (node.nodeName === 'STYLE' && hrefs !== undefined) {
+  if (
+    node.nodeName === 'STYLE' &&
+    hrefs !== undefined &&
+    // It belongs to a boundary that isn't shown yet. If that failed on the server,
+    // nothing ever turns it on.
+    node.getAttribute('media') !== 'not all'
+  ) {
     hrefs.split(' ').forEach(href => {
       if (!index.styles.has(href)) {
         index.styles.set(href, node);
@@ -5997,6 +6025,7 @@ type KeyedTagCache = Map<string, Array<Element>>;
 type DocumentTagCaches = Map<Document, KeyedTagCache>;
 let tagCaches: null | DocumentTagCaches = null;
 
+/** @noinline */
 export function hydrateHoistable(
   hoistableRoot: HoistableRoot,
   type: HoistableTagType,
@@ -6501,6 +6530,7 @@ export function suspendInstance(
   }
 }
 
+/** @noinline */
 export function suspendResource(
   state: SuspendedState,
   hoistableRoot: HoistableRoot,
@@ -6846,8 +6876,12 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
-  // A field can have the name "reset", and form.reset would be that field.
+  // A field can have the name "reset", and form.reset would be that field. Otherwise,
+  // libraries like React Aria put their own function there, to know who resets it.
+  const reset: any = form.reset;
   // $FlowFixMe[method-unbinding]
-  HTMLFormElement.prototype.reset.call(form);
+  (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
+    form,
+  );
   ReactBrowserEventEmitterSetEnabled(false);
 }
