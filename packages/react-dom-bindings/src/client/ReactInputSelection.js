@@ -106,7 +106,9 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
   if (
     curFocusedElem !== priorFocusedElem &&
     priorFocusedElem &&
-    priorFocusedElem.isConnected
+    priorFocusedElem.isConnected &&
+    // If its iframe was removed, it's still in a document, but that has no window.
+    priorFocusedElem.ownerDocument.defaultView != null
   ) {
     if (
       priorSelectionRange !== null &&
