@@ -17,7 +17,7 @@ import {
 } from 'shared/ReactSymbols';
 import {checkKeyStringCoercion} from 'shared/CheckStringCoercion';
 import isArray from 'shared/isArray';
-import {ownerStackLimit, enableOptimisticKey} from 'shared/ReactFeatureFlags';
+import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 
 const createTask =
   // eslint-disable-next-line react-internal/no-production-logging
@@ -65,6 +65,9 @@ function getOwner() {
 // The higher the limit, the slower Error() is when not inspecting with a debugger.
 // When inspecting with a debugger, Error.stackTraceLimit has no impact on Error() performance (in v8).
 const ownerStackTraceLimit = 10;
+
+// How many owner stacks are created before they are cut off, until the limit is reset.
+const ownerStackLimit = 1e4;
 
 /** @noinline */
 function UnknownOwner() {

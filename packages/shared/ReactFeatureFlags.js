@@ -137,14 +137,6 @@ export const alwaysThrottleRetries: boolean = true;
 export const passChildrenWhenCloningPersistedNodes: boolean = false;
 
 /**
- * Enables an expiration time for retry lanes to avoid starvation.
- */
-export const enableRetryLaneExpiration: boolean = false;
-export const retryLaneExpirationMs = 5000;
-export const syncLaneExpirationMs = 250;
-export const transitionLaneExpirationMs = 5000;
-
-/**
  * Enables a new error detection for infinite render loops from updates caused
  * by setState or similar outside of the component owning the state.
  */
@@ -246,8 +238,6 @@ export const enableProfilerNestedUpdatePhase = __PROFILE__;
 
 // Track which Fiber(s) schedule render work.
 export const enableUpdaterTracking = __PROFILE__;
-
-export const ownerStackLimit = 1e4;
 
 // -----------------------------------------------------------------------------
 // eslint-plugin-react-hooks

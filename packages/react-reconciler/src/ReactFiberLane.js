@@ -21,13 +21,9 @@ export type Lane = number;
 export type LaneMap<T> = Array<T>;
 
 import {
-  enableRetryLaneExpiration,
   enableSchedulingProfiler,
   enableTransitionTracing,
   enableUpdaterTracking,
-  syncLaneExpirationMs,
-  transitionLaneExpirationMs,
-  retryLaneExpirationMs,
   enableDefaultTransitionIndicator,
   enableGestureTransition,
 } from 'shared/ReactFeatureFlags';
@@ -454,6 +450,9 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
   return entangledLanes;
 }
 
+const syncLaneExpirationMs = 250;
+const transitionLaneExpirationMs = 5000;
+
 function computeExpirationTime(lane: Lane, currentTime: number) {
   if (
     lane &
@@ -488,9 +487,7 @@ function computeExpirationTime(lane: Lane, currentTime: number) {
   // crashes. There must be some other underlying bug; not super urgent but
   // ideally should figure out why and fix it. Unfortunately we don't have
   // a repro for the crashes, only detected via production metrics.
-  if (enableRetryLaneExpiration && lane & RetryLanes) {
-    return currentTime + retryLaneExpirationMs;
-  }
+  //
   // Anything idle priority or lower should never expire.
   return NoTimestamp;
 }
@@ -516,9 +513,7 @@ export function markStarvedLanesAsExpired(
   // We exclude retry lanes because those must always be time sliced, in order
   // to unwrap uncached promises.
   // TODO: Write a test for this
-  let lanes = enableRetryLaneExpiration
-    ? pendingLanes
-    : pendingLanes & ~RetryLanes;
+  let lanes = pendingLanes & ~RetryLanes;
   while (lanes > 0) {
     const index = pickArbitraryLaneIndex(lanes);
     const lane = 1 << index;

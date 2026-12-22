@@ -34,11 +34,6 @@ export const enableCPUSuspense: boolean = false;
 export const enableLegacyFBSupport: boolean = false;
 export const enableMoveBefore: boolean = false;
 
-export const enableRetryLaneExpiration: boolean = false;
-export const retryLaneExpirationMs = 5000;
-export const syncLaneExpirationMs = 250;
-export const transitionLaneExpirationMs = 5000;
-
 export const enableLegacyHidden: boolean = false;
 
 export const enableTransitionTracing: boolean = false;
@@ -66,7 +61,6 @@ export const enableSrcObject: boolean = false;
 export const enableHydrationChangeEvent: boolean = false;
 export const enableDefaultTransitionIndicator: boolean = false;
 export const enableSuspenseThrottleConfig: boolean = false;
-export const ownerStackLimit = 1e4;
 
 export const enableInternalInstanceMap: boolean = false;
 
