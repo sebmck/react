@@ -1469,4 +1469,55 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
+  // https://github.com/react/react/issues/7711
+  it('should not dispatch clicks to buttons that a fieldset disables', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    function App({disabled}) {
+      return (
+        <fieldset disabled={disabled} onMouseDown={() => log.push('fieldset')}>
+          <legend>
+            <button onMouseDown={() => log.push('legend button')}>
+              <span id="in-legend" />
+            </button>
+          </legend>
+          <button
+            onMouseDown={() => log.push('button')}
+            onMouseDownCapture={() => log.push('button capture')}>
+            <span id="in-button" onMouseDown={() => log.push('span')} />
+          </button>
+        </fieldset>
+      );
+    }
+    function press(id) {
+      log.length = 0;
+      document
+        .getElementById(id)
+        .dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+      return log.slice();
+    }
+    try {
+      await act(() => {
+        root.render(<App disabled={true} />);
+      });
+      expect(press('in-button')).toEqual(['span', 'fieldset']);
+      // The controls in the first legend stay enabled.
+      expect(press('in-legend')).toEqual(['legend button', 'fieldset']);
+
+      await act(() => {
+        root.render(<App disabled={false} />);
+      });
+      expect(press('in-button')).toEqual([
+        'button capture',
+        'span',
+        'button',
+        'fieldset',
+      ]);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
+
 });
