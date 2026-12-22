@@ -613,7 +613,7 @@ const checks = [
 ];
 
 async function main() {
-  const builds = findBuilds(process.argv.slice(2));
+  const builds = findBuilds(process.argv.slice(2), {allowFastBuilds: true});
   if (builds.length === 0) {
     console.error('Usage: node check-forms.js <build> [more builds]');
     process.exit(2);
@@ -621,7 +621,7 @@ async function main() {
   const only = process.env.ONLY ? process.env.ONLY.split(',') : [''];
   let server = null;
   if (process.env.SERVER) {
-    const [build] = findBuilds([process.env.SERVER]);
+    const [build] = findBuilds([process.env.SERVER], {allowFastBuilds: true});
     const {text} = await bundleWithBuild(build, 'src/forms-server.js', {
       platform: 'node',
       format: 'cjs',

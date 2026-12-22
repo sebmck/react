@@ -38,6 +38,7 @@ import {
   PerformedWork,
   ContentReset,
   NoFlags,
+  Hydrating,
   Placement,
   Snapshot,
   Update,
@@ -72,15 +73,13 @@ import {
   releaseSingletonInstance,
   isSingletonScope,
 } from './ReactFiberConfig';
+import type {ListedUpdate} from './ReactFiberDirectUpdates';
 import {
   Added,
   Reindexed,
-  DirectUpdateLength,
+  Removed,
   getAddedStaticFlags,
-  getChildOfUpdate,
-  getDirectUpdates,
-  getEndOfUpdatesBefore,
-  hasDirectUpdates,
+  getFirstUpdate,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
 import {commitAdded, commitRemoved} from './ReactFiberDirectChildren';
@@ -157,7 +156,26 @@ export function commitHostMount(finishedWork: Fiber) {
   }
 }
 
-export function commitHostHydratedInstance(finishedWork: Fiber) {
+// Finishes everything that was hydrated, children first. Refs and effects can expect that
+// an element is complete, so this happens before all of them. It includes trees that are
+// hidden or just appear, because this is the only commit that knows what was hydrated.
+export function commitHostHydratedInstances(finishedWork: Fiber) {
+  if ((finishedWork.subtreeFlags & Hydrating) !== NoFlags) {
+    let child = finishedWork.child;
+    while (child !== null) {
+      commitHostHydratedInstances(child);
+      child = child.sibling;
+    }
+  }
+  if (
+    finishedWork.tag === HostComponent &&
+    (finishedWork.flags & Hydrating) !== NoFlags
+  ) {
+    commitHostHydratedInstance(finishedWork);
+  }
+}
+
+function commitHostHydratedInstance(finishedWork: Fiber) {
   const type = finishedWork.type;
   const props = finishedWork.memoizedProps;
   const instance: Instance = finishedWork.stateNode;
@@ -301,15 +319,12 @@ export function commitEffectEvents(finishedWork: Fiber): void {
 
 // Called before the children of the finished work commit.
 export function commitDirectEffectEvents(finishedWork: Fiber): void {
-  if (
-    (finishedWork.flags & Callback) === NoFlags ||
-    !hasDirectUpdates(finishedWork)
-  ) {
-    return;
-  }
-  const updates = getDirectUpdates(finishedWork);
-  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
-    const work: Fiber | null = updates[i + 2];
+  let update =
+    (finishedWork.flags & Callback) !== NoFlags
+      ? getFirstUpdate(finishedWork)
+      : null;
+  for (; update !== null; update = update.next) {
+    const {work} = update;
     if (
       work !== null &&
       work.tag !== ClassComponent &&
@@ -375,47 +390,47 @@ export function commitEffects(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-// Commits those from `start` on that are in children before the given index, and
+// Commits those from `first` on that are in children before the given index, and
 // returns where to continue.
 export function commitDirectUpdates(
   finishedWork: Fiber,
-  start: number,
+  first: ListedUpdate | null,
   beforeIndex: number,
   // Then its refs are detached already.
   isHidden: boolean,
-): number {
-  if (!hasDirectUpdates(finishedWork)) {
-    return start;
-  }
-  const updates = getDirectUpdates(finishedWork);
+): ListedUpdate | null {
   const permanentParent = finishedWork.alternate;
-  // Something that's removed can't be found by its parent once that's committed.
-  const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
-  for (let i = start; i < end; i += DirectUpdateLength) {
-    if (updates[i + 3] !== null) {
-      if (updates[i + 3] === Added) {
-        commitAdded(updates[i], updates[i + 1], permanentParent);
-      } else if (updates[i + 3] === Reindexed) {
-        updates[i].index = updates[i + 4];
-      } else {
-        commitRemoved(updates[i], updates[i + 1], permanentParent);
-      }
-      continue;
+  let update = first;
+  while (update !== null && update.child.index < beforeIndex) {
+    const {fiber, parent, props} = update;
+    switch (update.change) {
+      case Added:
+        commitAdded(fiber, parent as any, permanentParent);
+        break;
+      case Removed:
+        commitRemoved(fiber, parent as any, permanentParent);
+        break;
+      case Reindexed:
+        for (let i = 0; i < props.length; i += 2) {
+          props[i].index = props[i + 1];
+        }
+        break;
+      default:
+        // Its next props are in the fiber then. DevTools compares them with these.
+        update.props = fiber.memoizedProps;
+        commitDirectUpdate(
+          fiber,
+          props,
+          update.work,
+          update.ref,
+          isHidden,
+          permanentParent,
+          update.plainNodes,
+        );
     }
-    const previousProps = updates[i].memoizedProps;
-    commitDirectUpdate(
-      updates[i],
-      updates[i + 1],
-      updates[i + 2],
-      updates[i + 4],
-      isHidden,
-      permanentParent,
-      updates[i + 5],
-    );
-    // Its next props are in the fiber now. DevTools compares them with these.
-    updates[i + 1] = previousProps;
+    update = update.next;
   }
-  return end;
+  return update;
 }
 
 export function commitHostTextUpdate(
@@ -636,11 +651,11 @@ function getHostSibling(fiber: Fiber): ?Instance {
     }
   }
   if (empty !== null && empty.length > 1) {
-    if (emptySiblingTargets === null) {
-      emptySiblingTargets = new Map();
-    }
+    const targets: Map<Fiber, Instance | null> =
+      emptySiblingTargets === null ? new Map() : emptySiblingTargets;
+    emptySiblingTargets = targets;
     for (let i = 0; i < empty.length; i++) {
-      emptySiblingTargets.set(empty[i], before);
+      targets.set(empty[i], before);
     }
   }
   return before;
@@ -673,35 +688,28 @@ export function resetInsertionPoints(): void {
   emptySiblingTargets = null;
 }
 
-// Calls getSnapshotBeforeUpdate for everything in the list from `start` on that comes
+// Calls getSnapshotBeforeUpdate for everything in the list from `first` on that comes
 // before a child, and returns where to continue.
 export function commitDirectSnapshots(
-  finishedWork: Fiber,
-  start: number,
+  first: ListedUpdate | null,
   beforeIndex: number,
-): number {
-  if (
-    (finishedWork.subtreeFlags & Snapshot) === NoFlags ||
-    !hasDirectUpdates(finishedWork)
-  ) {
-    return start;
-  }
-  const updates = getDirectUpdates(finishedWork);
-  let i = start;
-  for (; i < updates.length; i += DirectUpdateLength) {
-    const work: Fiber | null = updates[i + 2];
+): ListedUpdate | null {
+  let update = first;
+  while (update !== null && update.child.index < beforeIndex) {
+    const {work} = update;
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
-      if (
-        getChildOfUpdate(finishedWork.alternate, updates, i).index >=
-        beforeIndex
-      ) {
-        break;
-      }
-      work.memoizedProps = updates[i + 1];
-      commitClassSnapshot(work, updates[i]);
+      work.memoizedProps = update.props;
+      commitClassSnapshot(work, update.fiber);
     }
+    update = update.next;
   }
-  return i;
+  return update;
+}
+
+export function getFirstSnapshot(finishedWork: Fiber): ListedUpdate | null {
+  return (finishedWork.subtreeFlags & Snapshot) !== NoFlags
+    ? getFirstUpdate(finishedWork)
+    : null;
 }
 
 // Finds the closest fiber, starting with this one, whose node has the nodes of its children.

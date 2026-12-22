@@ -55,7 +55,6 @@ import {
   includesBlockingLane,
   includesOnlyNonUrgentLanes,
   mergeLanes,
-  removeLanes,
   includesSomeLane,
   GestureLane,
   UpdateLanes,
@@ -72,11 +71,8 @@ import {
   applyUpdates,
   basicStateReducer,
   createStateUpdate,
-  didSkipUpdateOrChangeState,
-  getLanesUpdatedDuringRender,
   hasUpdates,
   resetDidReadFromEntangledAsyncAction,
-  resetDidSkipUpdateOrChangeState,
   suspendIfUpdateReadFromEntangledAsyncAction,
 } from './ReactFiberStateQueue';
 import {HostComponent} from './ReactWorkTags';
@@ -140,6 +136,7 @@ import {
   getKeptMemoCache,
   currentRenderId,
   lastUncommittedRenderId,
+  takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
   getThenablesFromState,
@@ -239,6 +236,8 @@ export type FunctionComponentUpdateQueue = {
   events: Array<EventFunctionPayload<any, any, any>> | null,
   stores: Array<StoreSnapshot<any>> | null,
   memoCache: MemoCache | null,
+  // What a component that uses forwardRef got, if its ref had to be left out.
+  propsWithoutRef: {[string]: any} | null,
 };
 
 type Dispatch<A> = A => void;
@@ -317,17 +316,18 @@ function checkHookInDEV(hookName: HookType, deps: mixed): void {
     currentHookNameInDev = hookName;
 
     hookTypesUpdateIndexDev++;
-    if (hookTypesDev === null) {
+    const hookTypes = hookTypesDev;
+    if (hookTypes === null) {
       if (isRecordingHookTypesDev && isMounting()) {
         hookTypesDev = [hookName];
       }
     } else if (
       isRecordingHookTypesDev &&
       isMounting() &&
-      hookTypesUpdateIndexDev === hookTypesDev.length
+      hookTypesUpdateIndexDev === hookTypes.length
     ) {
-      hookTypesDev.push(hookName);
-    } else if (hookTypesDev[hookTypesUpdateIndexDev] !== hookName) {
+      hookTypes.push(hookName);
+    } else if (hookTypes[hookTypesUpdateIndexDev] !== hookName) {
       warnOnHookMismatchInDev(hookName);
     }
 
@@ -542,7 +542,6 @@ export function renderWithHooks<Props, SecondArg>(
 ): any {
   renderLanes = nextRenderLanes;
   currentlyRenderingFiber = workInProgress;
-  resetDidSkipUpdateOrChangeState();
   isRerender = false;
 
   if (__DEV__) {
@@ -561,8 +560,16 @@ export function renderWithHooks<Props, SecondArg>(
     }
   }
 
-  workInProgress.memoizedState = null;
-  workInProgress.updateQueue = null;
+  const hasKeptHooks =
+    current === null &&
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    workInProgress.memoizedState = null;
+    workInProgress.updateQueue = null;
+  } else if (workInProgress.updateQueue !== null) {
+    resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+  }
   workInProgress.lanes = NoLanes;
 
   // The following should have already been reset
@@ -608,6 +615,16 @@ export function renderWithHooks<Props, SecondArg>(
     ? callComponentInDEV(Component, props, secondArg)
     : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
+
+  if (hasKeptHooks) {
+    // It's still mounting, so it doesn't need to have the same number of hooks as
+    // before. If there are fewer, the others are gone.
+    if (workInProgressHook === null) {
+      workInProgress.memoizedState = null;
+    } else {
+      workInProgressHook.next = null;
+    }
+  }
 
   // Check if there was a render phase update
   if (didScheduleRenderPhaseUpdateDuringThisPass) {
@@ -945,11 +962,7 @@ export function checkDidRenderIdHook(): boolean {
   return didRenderIdHook;
 }
 
-export function bailoutHooks(
-  current: Fiber,
-  workInProgress: Fiber,
-  lanes: Lanes,
-): void {
+export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
   workInProgress.updateQueue = current.updateQueue;
   // The state didn't change, but the dependencies of effects or memos can be new.
   // These effects won't run, so if we kept their dependencies, the next render
@@ -972,35 +985,6 @@ export function bailoutHooks(
     );
   } else {
     workInProgress.flags &= ~(PassiveEffect | UpdateEffect);
-  }
-  // The component rendered and its state did not change. If every update was
-  // applied and none of them changed the state, remove the render lanes from
-  // the current fiber, so that the next update can bail out early if the queue
-  // is empty.
-  //
-  // This render may still be thrown away. Then the current fiber is what the
-  // next render starts from. That is fine for a useState update that did not
-  // change the state: it was at the front of the queue, so whenever it is
-  // applied, it is applied to the same state, and does nothing. Those updates
-  // were removed from the current hooks when they were applied (see
-  // applyUpdates), so the queues are empty.
-  //
-  // It is not fine for anything else. An update that was skipped still has
-  // to render in its lane. So does an update that changed the state, even if
-  // a later one changed it back: a later render may apply only one of them.
-  // So does a useReducer action, even if it did not change the state: a later
-  // render may apply it with a different reducer. In those cases the current
-  // fiber keeps all of its lanes.
-  if (!didSkipUpdateOrChangeState) {
-    // Keep the lanes of updates that were dispatched during this render.
-    // Those are not in a queue yet: they are added later.
-    // Until then, the lanes on the fiber are the only sign that the queue is
-    // not empty, so that the next update does not compute its state eagerly
-    // without them.
-    current.lanes = removeLanes(
-      current.lanes,
-      removeLanes(lanes, getLanesUpdatedDuringRender()),
-    );
   }
 }
 
@@ -1123,18 +1107,59 @@ function getNextHook(): Hook {
   return hook;
 }
 
-function getComponentUpdateQueue(): FunctionComponentUpdateQueue {
+function getComponentUpdateQueue(
+  workInProgress: Fiber,
+): FunctionComponentUpdateQueue {
   let updateQueue: FunctionComponentUpdateQueue | null =
-    currentlyRenderingFiber.updateQueue as any;
+    workInProgress.updateQueue as any;
   if (updateQueue === null) {
-    updateQueue = currentlyRenderingFiber.updateQueue = {
+    updateQueue = workInProgress.updateQueue = {
       lastEffect: null,
       events: null,
       stores: null,
       memoCache: null,
+      propsWithoutRef: null,
     };
   }
   return updateQueue;
+}
+
+// Like every other component, one that uses forwardRef gets the same props object if
+// only its state or a context changes. This is where the copy without the ref is kept.
+export function getPropsWithoutRef(
+  current: Fiber | null,
+  props: any,
+): {[string]: any} {
+  if (current !== null && current.memoizedProps === props) {
+    const updateQueue: FunctionComponentUpdateQueue | null =
+      current.updateQueue as any;
+    if (updateQueue !== null && updateQueue.propsWithoutRef !== null) {
+      return updateQueue.propsWithoutRef;
+    }
+  }
+  const propsWithoutRef: {[string]: any} = {};
+  for (const key in props) {
+    // Since `ref` should only appear in props via the JSX transform, we can
+    // assume that this is a plain object. So we don't need a
+    // hasOwnProperty check.
+    if (key !== 'ref') {
+      propsWithoutRef[key] = props[key];
+    }
+  }
+  return propsWithoutRef;
+}
+
+export function keepPropsWithoutRef(
+  workInProgress: Fiber,
+  propsWithoutRef: {[string]: any},
+): void {
+  // Without these, it only renders again if it gets other props.
+  if (
+    workInProgress.memoizedState !== null ||
+    workInProgress.dependencies !== null
+  ) {
+    getComponentUpdateQueue(workInProgress).propsWithoutRef = propsWithoutRef;
+  }
 }
 
 function resetFunctionComponentUpdateQueue(
@@ -1208,7 +1233,7 @@ function useMemoCache(size: number): Array<any> {
     warnIfInsideOfHookInDEV();
   }
   checkIsRendering();
-  const updateQueue = getComponentUpdateQueue();
+  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   let memoCache = updateQueue.memoCache;
   if (memoCache === null) {
     // It's what it had memoized before this render was interrupted.
@@ -1484,8 +1509,10 @@ function useSyncExternalStore<T>(
     if (
       !isHydrating &&
       // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused.
-      (isNew || !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+      // can be blocking, but this render can still be paused. And what mounts next to
+      // something that suspends is kept until later, also if it's called again before that.
+      (currentHook === null ||
+        !includesBlockingLane(getWorkInProgressRootRenderLanes()))
     ) {
       pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
     }
@@ -1505,7 +1532,7 @@ function pushStoreConsistencyCheck<T>(
     getSnapshot,
     value: renderedSnapshot,
   };
-  const updateQueue = getComponentUpdateQueue();
+  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   if (updateQueue.stores === null) {
     updateQueue.stores = [check];
   } else {
@@ -2080,6 +2107,7 @@ function useActionStateImpl<S, P>(
     // to detect when the action function changes so we can update it in
     // an effect. If this is a rerender, it may have changed since the last one.
     actionQueueHook.memoizedState = action;
+    actionQueue.action = action;
   } else if (action !== actionQueueHook.memoizedState) {
     // A new action was passed. Update it in an effect.
     fiber.flags |= PassiveEffect;
@@ -2115,7 +2143,7 @@ function pushSimpleEffect(
     // Circular
     next: null as any,
   };
-  const updateQueue = getComponentUpdateQueue();
+  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   const lastEffect = updateQueue.lastEffect;
   if (lastEffect === null) {
     effect.next = effect;
@@ -2213,7 +2241,7 @@ function useEffectEvent<Args, Return, F: (...Array<Args>) => Return>(
     // The commit phase changes it.
     currentlyRenderingFiber.flags |= UpdateEffect;
     const payload = {ref: hook.memoizedState, nextImpl: callback};
-    const updateQueue = getComponentUpdateQueue();
+    const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
     if (updateQueue.events === null) {
       updateQueue.events = [payload];
     } else {
@@ -2311,6 +2339,7 @@ function useImperativeHandle<T>(
       console.error(
         'Expected useImperativeHandle() second argument to be a function ' +
           'that creates a handle. Instead received: %s.',
+        // $FlowFixMe[invalid-compare]
         create !== null ? typeof create : 'null',
       );
     }

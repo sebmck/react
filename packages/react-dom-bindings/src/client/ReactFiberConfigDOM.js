@@ -13,7 +13,7 @@ import type {
   IntersectionObserverOptions,
   ObserveVisibleRectsCallback,
 } from 'react-reconciler/src/ReactTestSelectors';
-import type {ReactContext} from 'shared/ReactTypes';
+import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 import type {
@@ -91,7 +91,7 @@ import {
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
-  listenToCustomEvents,
+  hydrateCustomElement,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -106,6 +106,7 @@ import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
+import joinTitleChildren from '../shared/joinTitleChildren';
 import {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
@@ -420,6 +421,23 @@ export function resetAfterCommit(containerInfo: Container): void {
   selectionInformation = null;
 }
 
+// The reconciler doesn't create anything for the children of a hoistable.
+function getHoistableProps(type: string, props: any): any {
+  return type === 'title' && Array.isArray(props.children)
+    ? {...props, children: joinTitleChildren(props.children)}
+    : props;
+}
+
+// If there's no text anymore, the previous one has to go. Without a child, the
+// reconciler doesn't do that for a hoistable either.
+function getTitlePropsForUpdate(props: any): any {
+  const text = joinTitleChildren(props.children);
+  return props.dangerouslySetInnerHTML == null &&
+    (text == null || typeof text === 'boolean' || Array.isArray(text))
+    ? {...props, children: ''}
+    : getHoistableProps('title', props);
+}
+
 export function createHoistableInstance(
   type: string,
   props: Props,
@@ -433,7 +451,7 @@ export function createHoistableInstance(
   const domElement: Instance = ownerDocument.createElement(type);
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
-  setInitialProperties(domElement, type, props);
+  setInitialProperties(domElement, type, getHoistableProps(type, props));
   markNodeAsHoistable(domElement);
   return domElement;
 }
@@ -549,14 +567,15 @@ export function createInstance(
         ? ownerDocument.createElement(type, {is: props.is})
         : ownerDocument.createElement(type);
     if (type === 'select') {
+      const select: HTMLSelectElement = domElement as any;
       if (props.multiple) {
-        domElement.multiple = true;
+        select.multiple = true;
       } else if (props.size) {
         // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
         // it is possible that no option is selected.
         //
         // This is only necessary when a select in "single selection mode".
-        domElement.size = props.size;
+        select.size = props.size;
       }
     }
 
@@ -764,13 +783,14 @@ export function canSkipUpdate(type: string): boolean {
     case 'select':
     case 'option':
     case 'form':
+    case 'title': // Its children are its text.
       return false;
     default:
       return true;
   }
 }
 
-export const supportsElementsWithoutFibers = true;
+export const supportsElementsWithoutFibers: boolean = true;
 
 // Whether an element only has to be created and get its attributes. The others do more
 // once they're on the page, are found or placed in another way, or run code of the app.
@@ -927,10 +947,10 @@ export function commitHydratedInstance(
   if (!enableHydrationChangeEvent) {
     return;
   }
-  // This fires in the commit phase if a hydrated instance needs to do further
-  // work in the commit phase. Similar to commitMount. However, this should not
-  // do things that would've already happened such as set auto focus since that
-  // would steal focus. It's only scheduled if finalizeHydratedChildren returns
+  // This fires at the start of the commit phase if a hydrated instance needs to do
+  // further work, before all refs and effects. Similar to commitMount. However, this
+  // should not do things that would've already happened such as set auto focus since
+  // that would steal focus. It's only scheduled if finalizeHydratedChildren returns
   // true.
   switch (type) {
     case 'input': {
@@ -960,7 +980,7 @@ export function commitHydratedInstance(
       break;
     default:
       if (isCustomElement(type, props)) {
-        listenToCustomEvents(domElement, props);
+        hydrateCustomElement(domElement, type, props);
       }
   }
 }
@@ -978,6 +998,10 @@ export function commitUpdate(
       // Scripts that we create never run, but this one would if its type changed.
       newProps = {...newProps, type: currentType};
     }
+  }
+  if (type === 'title' && isMarkedHoistable(domElement)) {
+    oldProps = getTitlePropsForUpdate(oldProps);
+    newProps = getTitlePropsForUpdate(newProps);
   }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
@@ -1092,7 +1116,7 @@ export function appendChildToContainer(
   if (
     // $FlowFixMe[invalid-compare]
     (reactRootContainer === null || reactRootContainer === undefined) &&
-    parentNode.onclick === null
+    (parentNode as any).onclick === null
   ) {
     // TODO: This cast may not be sound for SVG, MathML or custom elements.
     trapClickOnNonInteractiveElement(parentNode as any as HTMLElement);
@@ -1519,7 +1543,7 @@ export function restoreViewTransitionName(
 ): void {
   const element: HTMLElement = instance as any;
   const style: any = element.style;
-  const styleProp = props[STYLE];
+  const styleProp: any = props[STYLE];
   pendingViewTransitionNames.delete(element);
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
@@ -1751,7 +1775,8 @@ export function cloneRootViewTransitionContainer(
     rootContainer,
   ) as any;
 
-  const containerParent = containerInstance.parentNode;
+  const containerParent: null | HTMLElement =
+    containerInstance.parentNode as any;
   if (containerParent === null) {
     throw new Error(
       'Cannot use a startGestureTransition() on a detached root.',
@@ -1821,10 +1846,7 @@ export function cloneRootViewTransitionContainer(
   // as the next sibling of an existing body. document.body will still point to the
   // first one and any id selectors will still find the first one. That's why it's
   // important that it's after the existing node.
-  containerInstance.parentNode.insertBefore(
-    clone,
-    containerInstance.nextSibling,
-  );
+  containerParent.insertBefore(clone, containerInstance.nextSibling);
 
   return clone;
 }
@@ -1833,10 +1855,11 @@ export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
 ): void {
-  const containerInstance: Instance = getParentNodeInContainer(
+  const containerInstance: HTMLElement = getParentNodeInContainer(
     rootContainer,
   ) as any;
-  const containerParent = containerInstance.parentNode;
+  const containerParent: null | HTMLElement =
+    containerInstance.parentNode as any;
   if (containerParent === null) {
     throw new Error(
       'Cannot use a startGestureTransition() on a detached root.',
@@ -1846,7 +1869,8 @@ export function removeRootViewTransitionClone(
   containerParent.removeChild(clone);
 
   // Now the root is on the containerInstance itself until we call restoreRootViewTransitionName.
-  containerInstance.style.viewTransitionName = 'root';
+  const containerStyle: any = containerInstance.style;
+  containerStyle.viewTransitionName = 'root';
 }
 
 export type InstanceMeasurement = {
@@ -4263,6 +4287,97 @@ function getNextHydratable(node: ?Node) {
   return node as any;
 }
 
+// How often to look for more HTML before it's as if the page had loaded, so 3 seconds or
+// more. The connection can be gone, or the server has nothing to send for now. This isn't
+// a time, because on a busy page the parser also takes longer.
+const CHECK_INTERVAL = 10;
+const MAX_CHECKS_WITHOUT_HTML = 300;
+// Something can also be really missing on a page that keeps growing, for example while it
+// streams an answer. Until React reports that, nobody can use the page.
+const MAX_WAIT_FOR_HTML = 10000;
+// When hydration began to wait, and when it last did.
+let waitingSince = -Infinity;
+let waitedUntil = -Infinity;
+// Where the HTML ended when it had stopped arriving, with the text of that node.
+const stoppedAt: WeakMap<Node, null | string> = new WeakMap();
+
+// The last node that has arrived, or null if nothing more is expected.
+export function getEndOfLoadingHTML(
+  instance: Container | HydratableInstance,
+): null | Node {
+  let end: Node = getOwnerDocumentFromRootContainer(instance as any);
+  if (
+    (end as any as Document).readyState !== DOCUMENT_READY_STATE_LOADING ||
+    // A document can also say that without a parser, for example after
+    // document.open(), or in a test. Then nothing more may come.
+    // $FlowFixMe[method-unbinding]
+    typeof performance.getEntriesByType !== 'function'
+  ) {
+    return null;
+  }
+  const navigation: any = performance.getEntriesByType('navigation')[0];
+  if (!navigation || navigation.domInteractive !== 0) {
+    return null;
+  }
+  while (end.lastChild) {
+    end = end.lastChild;
+  }
+  return stoppedAt.get(end) === end.nodeValue ? null : end;
+}
+
+// Something is missing at the end of this instance, in a render that began when the
+// HTML ended with the given node. Returns something that resolves when it makes sense
+// to try again, or null if it's really missing.
+export function waitForHTML(
+  instance: Container | HydratableInstance,
+  end: Node,
+): null | Wakeable {
+  if (
+    getEndOfLoadingHTML(instance) === end &&
+    // What's in a boundary is next to the comment that it starts with.
+    !(
+      (instance.nodeType === COMMENT_NODE
+        ? instance.parentNode
+        : instance) as any
+    ).contains(end)
+  ) {
+    // The parser is already past it.
+    return null;
+  }
+  const start = performance.now();
+  if (start - waitedUntil > 1000) {
+    // The last time was about something else.
+    waitingSince = start;
+  }
+  waitedUntil = start;
+  if (start - waitingSince > MAX_WAIT_FOR_HTML) {
+    return null;
+  }
+  const text = end.nodeValue;
+  // Each attempt renders everything again that has arrived. So the longer this takes, the
+  // more has to arrive before the next one.
+  const pause = (start - waitingSince) / 4;
+  let checks = 0;
+  return new Promise(resolve => {
+    const check = () => {
+      const now = (waitedUntil = performance.now());
+      const newEnd = getEndOfLoadingHTML(instance);
+      if (newEnd !== null) {
+        // The parser also adds to a text that it has already inserted.
+        const hasGrown = newEnd !== end || newEnd.nodeValue !== text;
+        if (!hasGrown && checks++ === MAX_CHECKS_WITHOUT_HTML) {
+          stoppedAt.set(end, text);
+        } else if (!hasGrown || now - start < pause) {
+          setTimeout(check, CHECK_INTERVAL);
+          return;
+        }
+      }
+      resolve();
+    };
+    check();
+  });
+}
+
 export function getNextHydratableSibling(
   instance: HydratableInstance,
 ): null | HydratableInstance {
@@ -4280,9 +4395,9 @@ export function getFirstHydratableChild(
 export function getFirstHydratableChildWithinContainer(
   parentContainer: Container,
 ): null | HydratableInstance {
-  return getNextHydratable(
-    getParentNodeInContainer(parentContainer).firstChild,
-  );
+  // The <body> may not have arrived.
+  const parentNode: null | Node = getParentNodeInContainer(parentContainer);
+  return parentNode !== null ? getNextHydratable(parentNode.firstChild) : null;
 }
 
 export function getFirstHydratableChildWithinActivityInstance(
@@ -4392,6 +4507,13 @@ export function diffHydratedPropsForDevWarnings(
   props: Props,
   hostContext: HostContext,
 ): null | $ReadOnly<Props> {
+  if (__DEV__ && props.dangerouslySetInnerHTML != null) {
+    const end = getEndOfLoadingHTML(instance);
+    if (end !== null && instance.contains(end)) {
+      // The rest of its content hasn't arrived.
+      return null;
+    }
+  }
   return diffHydratedProperties(instance, type, props, hostContext);
 }
 
@@ -5224,7 +5346,7 @@ function preinitStyle(
       return;
     }
 
-    const state = {
+    const state: StylesheetState = {
       loading: NotLoaded,
       preload: null,
     };
@@ -5845,7 +5967,7 @@ export function hydrateHoistable(
       } else {
         moveIntoHead(ownerDocument, instance);
       }
-      setInitialProperties(instance, type, props);
+      setInitialProperties(instance, type, getHoistableProps(type, props));
       precacheFiberNode(internalInstanceHandle, instance);
       markNodeAsHoistable(instance);
       return instance;
@@ -6669,6 +6791,7 @@ export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
   // A field can have the name "reset", and form.reset would be that field.
+  // $FlowFixMe[method-unbinding]
   HTMLFormElement.prototype.reset.call(form);
   ReactBrowserEventEmitterSetEnabled(false);
 }
