@@ -959,7 +959,7 @@ function listenForEventProp(domElement: Element, key: string): void {
       listenToNonDelegatedEvent('scroll', domElement);
       return;
     default:
-      listenToLateEvent(key);
+      listenToLateEvent(key, domElement);
   }
 }
 

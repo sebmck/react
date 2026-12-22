@@ -377,6 +377,7 @@ const randomKey = Math.random().toString(36).slice(2);
 const listeningMarker = '_reactListening' + randomKey;
 // A document can also be a root, and then it needs both kinds of listeners.
 const selectionListeningMarker = '_reactListeningToSelection' + randomKey;
+const mouseListeningMarker = '_reactListeningToMouse' + randomKey;
 
 // All containers of roots and portals, to add listeners to them later. These don't keep a
 // container in memory that was removed.
@@ -402,7 +403,10 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
 
 // Some events are only listened to once an element has a prop for them. Then all roots
 // need the listeners, because the event can also be in a portal inside of the element.
-export function listenToLateEvent(registrationName: string): void {
+export function listenToLateEvent(
+  registrationName: string,
+  domElement: Element,
+): void {
   const domEventName = registrationNames[registrationName];
   if (typeof domEventName === 'string' && !allNativeEvents.has(domEventName)) {
     allNativeEvents.add(domEventName);
@@ -412,6 +416,10 @@ export function listenToLateEvent(registrationName: string): void {
         listenAtRoot(domEventName, container);
       }
     });
+  }
+  if (domEventName === 'mouseoutside') {
+    // Its container can have moved to another document, such as a popup.
+    listenAtRoot(domEventName, domElement);
   }
 }
 
@@ -425,8 +433,11 @@ function listenAtRoot(domEventName: DOMEventName, container: EventTarget) {
     if (ownerDocument === null) {
       return;
     }
-    // If the document has a listener already, the browser ignores it.
     if (domEventName === 'mouseoutside') {
+      if ((ownerDocument as any)[mouseListeningMarker]) {
+        return;
+      }
+      (ownerDocument as any)[mouseListeningMarker] = true;
       // If an element under the mouse was removed, the mouse can go out of all roots
       // without an event in one of them. Elements that can be entered or left need to
       // know.

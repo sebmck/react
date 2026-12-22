@@ -287,4 +287,47 @@ describe('ReactDOMLateEvents', () => {
       document.body.removeEventListener('transitionend', own);
     }
   });
+
+  it('leaves an element in a portal that moved to a popup', async () => {
+    // Like a popup, it has a document of its own.
+    const popup = append('iframe').contentDocument;
+    const portal = append();
+    const App = ({children}) => ReactDOM.createPortal(children, portal);
+    const root = await render(
+      <App>
+        <i onMouseLeave={listen('leave')} />
+      </App>,
+    );
+    popup.body.appendChild(portal);
+    await act(() =>
+      root.render(
+        <App>
+          <b onMouseLeave={listen('leave b')}>
+            <i />
+          </b>
+        </App>,
+      ),
+    );
+    const over = (target, relatedTarget) =>
+      act(() => {
+        target.dispatchEvent(
+          new popup.defaultView.MouseEvent('mouseover', {
+            bubbles: true,
+            relatedTarget,
+          }),
+        );
+      });
+    await over(portal.querySelector('i'), null);
+    await act(() =>
+      root.render(
+        <App>
+          <b onMouseLeave={listen('leave b')} />
+        </App>,
+      ),
+    );
+    log = [];
+    // The browser doesn't say that the mouse left what was removed.
+    await over(popup.body, null);
+    expect(log).toEqual(['leave b']);
+  });
 });
