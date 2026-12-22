@@ -31,7 +31,7 @@ describe('ReactDOMReleasesMemory', () => {
   });
 
   // Whether something can still be found through the fibers of the container.
-  function isReachable(target) {
+  function isReachable(target, ignored = []) {
     const key = Object.keys(container).find(name =>
       name.startsWith('__reactContainer'),
     );
@@ -46,7 +46,11 @@ describe('ReactDOMReleasesMemory', () => {
       const properties = Object.getOwnPropertyDescriptors(object);
       Object.keys(properties).forEach(name => {
         // What's only there in development, and what's outside of the tree.
-        if (!name.startsWith('_debug') && name !== 'ownerDocument') {
+        if (
+          !name.startsWith('_debug') &&
+          name !== 'ownerDocument' &&
+          !ignored.includes(name)
+        ) {
           values.push(properties[name].value);
         }
       });
@@ -111,7 +115,7 @@ describe('ReactDOMReleasesMemory', () => {
     await act(() => root.render(<App />));
     await act(() => setRows([rows[0]]));
     expect(container.textContent).toBe('1');
-    expect(rows.map(isReachable)).toEqual([true, false, false]);
+    expect(rows.map(value => isReachable(value))).toEqual([true, false, false]);
   });
 
   it('releases what an unmounted component had created (#30727)', async () => {
@@ -169,7 +173,12 @@ describe('ReactDOMReleasesMemory', () => {
       await act(() => setItems(items));
     }
     expect(container.textContent).toBe('3');
-    expect(all.map(isReachable)).toEqual([false, false, false, true]);
+    expect(all.map(value => isReachable(value))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
   });
 
   it('does not render again if the state is the same (#18098)', async () => {
@@ -330,10 +339,68 @@ describe('ReactDOMReleasesMemory', () => {
     await act(() => setApp({data: first, count: 10}));
     Scheduler.unstable_clearLog();
     expect(container.textContent).toBe('firstfirst');
-    expect(abandoned.map(isReachable)).toEqual([false, false, false]);
+    expect(abandoned.map(value => isReachable(value))).toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 
   // What the reconciler keeps in its own variables can't be found from the container.
+  it('releases what an interrupted transition rendered before a newer one', async () => {
+    const {waitFor} = require('internal-test-utils');
+    let setData;
+    let setText;
+    function Row({data}) {
+      const [clicks] = React.useState(0);
+      Scheduler.log(data.name);
+      return <li>{data.name + clicks}</li>;
+    }
+    function List() {
+      const [data, _setData] = React.useState({name: 'first'});
+      setData = _setData;
+      return (
+        <ul>
+          <Row data={data} />
+          <Row data={data} />
+          <Row data={data} />
+        </ul>
+      );
+    }
+    function Input() {
+      const [text, _setText] = React.useState('');
+      setText = _setText;
+      return <input value={text} readOnly={true} />;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <>
+          <Input />
+          <List />
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      const replaced = [];
+      for (let i = 0; i < 4; i++) {
+        const data = {name: 'next' + i};
+        replaced.push(data);
+        React.startTransition(() => setData(data));
+        await waitFor([data.name, data.name]);
+        ReactDOM.flushSync(() => setText('typed' + i));
+      }
+      // The updates themselves are still in the queue. What they rendered isn't.
+      const rendered = replaced.map(data =>
+        isReachable(data, ['queue', 'baseQueue']),
+      );
+      expect(rendered).toEqual([false, false, false, true]);
+    });
+    Scheduler.unstable_clearLog();
+    expect(container.textContent).toBe('next30next30next30');
+  });
+
   it('releases elements that were created before a sibling needed a fiber', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
@@ -412,7 +479,7 @@ describe('ReactDOMReleasesMemory', () => {
     await update(() => setData(objects[1]));
     await update(() => setData(objects[2]));
     expect(container.textContent).toBe('data2');
-    expect(objects.map(isReachable)).toEqual([
+    expect(objects.map(value => isReachable(value))).toEqual([
       false,
       false,
       true,
@@ -427,7 +494,7 @@ describe('ReactDOMReleasesMemory', () => {
       ReactDOM.flushSync(() => setData(objects[2]));
     });
     await update(() => setData(objects[4]));
-    expect(objects.map(isReachable)).toEqual([
+    expect(objects.map(value => isReachable(value))).toEqual([
       false,
       false,
       false,

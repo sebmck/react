@@ -134,12 +134,14 @@ export type PausedRender = {
   deferredLane: Lane,
   // The number of the last change when the tree was first paused.
   startedAt: number,
-  // Nodes that rendered again after that, and the last change at that time.
-  renderedAt: Map<Fiber, number>,
+  // Nodes that rendered again after that, and the last change at that time. A render
+  // can continue any number of times, and that replaces fibers. So nothing in here can
+  // keep one that isn't used anymore.
+  renderedAt: WeakMap<Fiber, number>,
   // Nodes that began but didn't complete, and nodes that have to begin, either
   // because they didn't, or because they suspended.
-  incomplete: Set<Fiber>,
-  notStarted: Set<Fiber>,
+  incomplete: WeakSet<Fiber>,
+  notStarted: WeakSet<Fiber>,
   // What unwinding removed from nodes that didn't complete.
   deletions: Map<Fiber, Array<Fiber>>,
   // Suspense boundaries that switched to their fallback, as they were before.
@@ -156,7 +158,7 @@ export type PausedRender = {
   // last pause.
   behindFallback: Map<Fiber, Fiber>,
   // What the React Compiler had memoized in components that have to begin again.
-  memoCaches: Map<Fiber, Array<Array<any>>>,
+  memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether something threw an error, or something changed that isn't tracked.
   mustStartOver: boolean,
 };
@@ -244,16 +246,16 @@ export function getAttempt(): PausedRender {
       skippedLanes: NoLanes,
       deferredLane: NoLane,
       startedAt: lastChange,
-      renderedAt: new Map(),
-      incomplete: new Set(),
-      notStarted: new Set(),
+      renderedAt: new WeakMap(),
+      incomplete: new WeakSet(),
+      notStarted: new WeakSet(),
       deletions: new Map(),
       boundaries: new Map(),
       boundariesToRestart: new Set(),
       changedContexts: new Set(),
       didReadStore: false,
       behindFallback: new Map(),
-      memoCaches: new Map(),
+      memoCaches: new WeakMap(),
       mustStartOver: false,
     };
   }
@@ -442,7 +444,7 @@ export function markUnwound(
 
 // To get to a node that has to begin again, its parents are gone through.
 function markParentsIncomplete(
-  incomplete: Set<Fiber>,
+  incomplete: WeakSet<Fiber>,
   node: Fiber,
   end: Fiber | null = null,
 ): void {
@@ -454,7 +456,7 @@ function markParentsIncomplete(
 }
 
 function markNotStarted(
-  notStarted: Set<Fiber>,
+  notStarted: WeakSet<Fiber>,
   firstSibling: Fiber | null,
 ): void {
   let sibling = firstSibling;
@@ -986,8 +988,8 @@ function reuseOnlyChildren(
 type KeptBehindFallback = {
   isDeferred: boolean,
   firstChild: Fiber,
-  incomplete: Set<Fiber>,
-  notStarted: Set<Fiber>,
+  incomplete: WeakSet<Fiber>,
+  notStarted: WeakSet<Fiber>,
 };
 
 // By the permanent fiber of the boundary.
