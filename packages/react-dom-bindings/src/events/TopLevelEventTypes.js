@@ -93,7 +93,5 @@ export type TopLevelType =
   | 'volumechange'
   | 'waiting'
   | 'wheel'
-  | 'afterblur'
-  | 'beforeblur'
   | 'focusin'
   | 'focusout';

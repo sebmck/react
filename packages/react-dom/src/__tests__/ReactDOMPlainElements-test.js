@@ -32,12 +32,9 @@ describe('ReactDOMPlainElements', () => {
     document.body.removeChild(container);
   });
 
-  // With events for when the focused element is removed, that one needs a fiber.
   function expectNoNewFibers() {
-    if (!gate(flags => flags.enableCreateEventHandleAPI)) {
-      // The root, the component and the outer element.
-      expect(countFibers(container)).toBe(3);
-    }
+    // The root, the component and the outer element.
+    expect(countFibers(container)).toBe(3);
   }
 
   function countFibers(node) {

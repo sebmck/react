@@ -545,7 +545,7 @@ function isHook(node: Node): boolean {
 
 // Catch all identifiers that begin with "use"
 // followed by an uppercase Latin character to exclude identifiers like "user".
-// Copied from packages/eslint-plugin-react-hooks/src/RulesOfHooks
+// Copied from eslint-plugin-react-hooks
 function isHookName(name: string): boolean {
   return /^use[A-Z0-9].*$/.test(name);
 }

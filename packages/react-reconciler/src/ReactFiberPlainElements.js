@@ -12,10 +12,7 @@ import type {HostContext, Instance} from './ReactFiberConfig';
 
 import isArray from 'shared/isArray';
 import {REACT_ELEMENT_TYPE, REACT_OPTIMISTIC_KEY} from 'shared/ReactSymbols';
-import {
-  enableCreateEventHandleAPI,
-  enableOptimisticKey,
-} from 'shared/ReactFeatureFlags';
+import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 
 import {mountChildFibers} from './ReactChildFiber';
 import {runWithFiberInDEV} from './ReactCurrentFiber';
@@ -319,9 +316,6 @@ let nextPosition: number = 0;
 // How many nodes there would be with those that are added, or -1 if this can't add any.
 let addedNodes: number = -1;
 
-// There are events for when the element with the focus is removed. Those need its fiber.
-const canRemoveWithoutFiber: boolean = !enableCreateEventHandleAPI;
-
 function countNodes(child: any): number {
   let count = 0;
   if (!hasNoNode(child)) {
@@ -399,7 +393,6 @@ function updateChildren(
         const isAtEnd = i >= prevCount || i >= nextCount;
         if (
           (!isAtEnd && (hasKey(prevChild) || hasKey(nextChild))) ||
-          (hadNode && !canRemoveWithoutFiber) ||
           (hasNode &&
             (addedNodes === -1 ||
               isArray(nextChild) ||

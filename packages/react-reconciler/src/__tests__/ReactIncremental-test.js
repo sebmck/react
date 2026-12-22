@@ -13,7 +13,6 @@
 let React;
 let ReactNoop;
 let Scheduler;
-let PropTypes;
 
 let assertConsoleErrorDev;
 let waitForAll;
@@ -27,7 +26,6 @@ describe('ReactIncremental', () => {
     React = require('react');
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
-    PropTypes = require('prop-types');
 
     ({
       assertConsoleErrorDev,
@@ -38,15 +36,10 @@ describe('ReactIncremental', () => {
     } = require('internal-test-utils'));
   });
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -243,7 +236,6 @@ describe('ReactIncremental', () => {
     expect(inst.state).toEqual({text: 'bar', text2: 'baz'});
   });
 
-  // @gate enableLegacyHidden
   it('can deprioritize unfinished work and resume it later', async () => {
     function Bar(props) {
       Scheduler.log('Bar');
@@ -260,13 +252,13 @@ describe('ReactIncremental', () => {
       return (
         <div>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>{props.text}</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>Footer</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         </div>
       );
     }
@@ -283,7 +275,6 @@ describe('ReactIncremental', () => {
     await waitForAll(['Middle', 'Middle']);
   });
 
-  // @gate enableLegacyHidden
   it('can deprioritize a tree from without dropping work', async () => {
     function Bar(props) {
       Scheduler.log('Bar');
@@ -300,13 +291,13 @@ describe('ReactIncremental', () => {
       return (
         <div>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>{props.text}</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>Footer</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         </div>
       );
     }
@@ -1701,484 +1692,7 @@ describe('ReactIncremental', () => {
     expect(instance.state.n).toEqual(3);
   });
 
-  // @gate !disableLegacyContext && !disableLegacyContextForFunctionComponents
-  it('merges and masks context', async () => {
-    class Intl extends React.Component {
-      static childContextTypes = {
-        locale: PropTypes.string,
-      };
-      getChildContext() {
-        return {
-          locale: this.props.locale,
-        };
-      }
-      render() {
-        Scheduler.log('Intl ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    class Router extends React.Component {
-      static childContextTypes = {
-        route: PropTypes.string,
-      };
-      getChildContext() {
-        return {
-          route: this.props.route,
-        };
-      }
-      render() {
-        Scheduler.log('Router ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    class ShowLocale extends React.Component {
-      static contextTypes = {
-        locale: PropTypes.string,
-      };
-      render() {
-        Scheduler.log('ShowLocale ' + JSON.stringify(this.context));
-        return this.context.locale;
-      }
-    }
-
-    class ShowRoute extends React.Component {
-      static contextTypes = {
-        route: PropTypes.string,
-      };
-      render() {
-        Scheduler.log('ShowRoute ' + JSON.stringify(this.context));
-        return this.context.route;
-      }
-    }
-
-    function ShowBoth(props, context) {
-      Scheduler.log('ShowBoth ' + JSON.stringify(context));
-      return `${context.route} in ${context.locale}`;
-    }
-    ShowBoth.contextTypes = {
-      locale: PropTypes.string,
-      route: PropTypes.string,
-    };
-
-    class ShowNeither extends React.Component {
-      render() {
-        Scheduler.log('ShowNeither ' + JSON.stringify(this.context));
-        return null;
-      }
-    }
-
-    class Indirection extends React.Component {
-      render() {
-        Scheduler.log('Indirection ' + JSON.stringify(this.context));
-        return [
-          <ShowLocale key="a" />,
-          <ShowRoute key="b" />,
-          <ShowNeither key="c" />,
-          <Intl key="d" locale="ru">
-            <ShowBoth />
-          </Intl>,
-          <ShowBoth key="e" />,
-        ];
-      }
-    }
-
-    ReactNoop.render(
-      <Intl locale="fr">
-        <ShowLocale />
-        <div>
-          <ShowBoth />
-        </div>
-      </Intl>,
-    );
-    await waitForAll([
-      'Intl {}',
-      'ShowLocale {"locale":"fr"}',
-      'ShowBoth {"locale":"fr"}',
-    ]);
-    assertConsoleErrorDev([
-      'Intl uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Intl (at **)',
-      'ShowLocale uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowLocale (at **)',
-      'ShowBoth uses the legacy contextTypes API which will be removed soon. ' +
-        'Use React.createContext() with React.useContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowBoth (at **)',
-    ]);
-
-    ReactNoop.render(
-      <Intl locale="de">
-        <ShowLocale />
-        <div>
-          <ShowBoth />
-        </div>
-      </Intl>,
-    );
-    await waitForAll([
-      'Intl {}',
-      'ShowLocale {"locale":"de"}',
-      'ShowBoth {"locale":"de"}',
-    ]);
-    React.startTransition(() => {
-      ReactNoop.render(
-        <Intl locale="sv">
-          <ShowLocale />
-          <div>
-            <ShowBoth />
-          </div>
-        </Intl>,
-      );
-    });
-    await waitFor(['Intl {}']);
-
-    ReactNoop.render(
-      <Intl locale="en">
-        <ShowLocale />
-        <Router route="/about">
-          <Indirection />
-        </Router>
-        <ShowBoth />
-      </Intl>,
-    );
-    await waitForAll([
-      'ShowLocale {"locale":"sv"}',
-      'ShowBoth {"locale":"sv"}',
-      'Intl {}',
-      'ShowLocale {"locale":"en"}',
-      'Router {}',
-      'Indirection {}',
-      'ShowLocale {"locale":"en"}',
-      'ShowRoute {"route":"/about"}',
-      'ShowNeither {}',
-      'Intl {}',
-      'ShowBoth {"locale":"ru","route":"/about"}',
-      'ShowBoth {"locale":"en","route":"/about"}',
-      'ShowBoth {"locale":"en"}',
-    ]);
-    assertConsoleErrorDev([
-      'Router uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Router (at **)',
-      'ShowRoute uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Indirection (at **)',
-    ]);
-  });
-
-  // @gate !disableLegacyContext
-  it('does not leak own context into context provider', async () => {
-    if (gate(flags => flags.disableLegacyContext)) {
-      throw new Error('This test infinite loops when context is disabled.');
-    }
-    class Recurse extends React.Component {
-      static contextTypes = {
-        n: PropTypes.number,
-      };
-      static childContextTypes = {
-        n: PropTypes.number,
-      };
-      getChildContext() {
-        return {n: (this.context.n || 3) - 1};
-      }
-      render() {
-        Scheduler.log('Recurse ' + JSON.stringify(this.context));
-        if (this.context.n === 0) {
-          return null;
-        }
-        return <Recurse />;
-      }
-    }
-
-    ReactNoop.render(<Recurse />);
-    await waitForAll([
-      'Recurse {}',
-      'Recurse {"n":2}',
-      'Recurse {"n":1}',
-      'Recurse {"n":0}',
-    ]);
-    assertConsoleErrorDev([
-      'Recurse uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Recurse (at **)',
-      'Recurse uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Recurse (at **)',
-    ]);
-  });
-
-  // @gate enableLegacyHidden && !disableLegacyContext
-  it('provides context when reusing work', async () => {
-    class Intl extends React.Component {
-      static childContextTypes = {
-        locale: PropTypes.string,
-      };
-      getChildContext() {
-        return {
-          locale: this.props.locale,
-        };
-      }
-      render() {
-        Scheduler.log('Intl ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    class ShowLocale extends React.Component {
-      static contextTypes = {
-        locale: PropTypes.string,
-      };
-      render() {
-        Scheduler.log('ShowLocale ' + JSON.stringify(this.context));
-        return this.context.locale;
-      }
-    }
-
-    React.startTransition(() => {
-      ReactNoop.render(
-        <Intl locale="fr">
-          <ShowLocale />
-          <LegacyHiddenDiv mode="hidden">
-            <ShowLocale />
-            <Intl locale="ru">
-              <ShowLocale />
-            </Intl>
-          </LegacyHiddenDiv>
-          <ShowLocale />
-        </Intl>,
-      );
-    });
-
-    await waitFor([
-      'Intl {}',
-      'ShowLocale {"locale":"fr"}',
-      'ShowLocale {"locale":"fr"}',
-    ]);
-    assertConsoleErrorDev([
-      'Intl uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Intl (at **)',
-      'ShowLocale uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowLocale (at **)',
-    ]);
-
-    await waitForAll([
-      'ShowLocale {"locale":"fr"}',
-      'Intl {}',
-      'ShowLocale {"locale":"ru"}',
-    ]);
-  });
-
-  // @gate !disableLegacyContext && !disableLegacyContextForFunctionComponents
-  it('reads context when setState is below the provider', async () => {
-    let statefulInst;
-
-    class Intl extends React.Component {
-      static childContextTypes = {
-        locale: PropTypes.string,
-      };
-      getChildContext() {
-        const childContext = {
-          locale: this.props.locale,
-        };
-        Scheduler.log('Intl:provide ' + JSON.stringify(childContext));
-        return childContext;
-      }
-      render() {
-        Scheduler.log('Intl:read ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    class ShowLocaleClass extends React.Component {
-      static contextTypes = {
-        locale: PropTypes.string,
-      };
-      render() {
-        Scheduler.log('ShowLocaleClass:read ' + JSON.stringify(this.context));
-        return this.context.locale;
-      }
-    }
-
-    function ShowLocaleFn(props, context) {
-      Scheduler.log('ShowLocaleFn:read ' + JSON.stringify(context));
-      return context.locale;
-    }
-    ShowLocaleFn.contextTypes = {
-      locale: PropTypes.string,
-    };
-
-    class Stateful extends React.Component {
-      state = {x: 0};
-      render() {
-        statefulInst = this;
-        return this.props.children;
-      }
-    }
-
-    function IndirectionFn(props, context) {
-      Scheduler.log('IndirectionFn ' + JSON.stringify(context));
-      return props.children;
-    }
-
-    class IndirectionClass extends React.Component {
-      render() {
-        Scheduler.log('IndirectionClass ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    ReactNoop.render(
-      <Intl locale="fr">
-        <IndirectionFn>
-          <IndirectionClass>
-            <Stateful>
-              <ShowLocaleClass />
-              <ShowLocaleFn />
-            </Stateful>
-          </IndirectionClass>
-        </IndirectionFn>
-      </Intl>,
-    );
-    await waitForAll([
-      'Intl:read {}',
-      'Intl:provide {"locale":"fr"}',
-      'IndirectionFn {}',
-      'IndirectionClass {}',
-      'ShowLocaleClass:read {"locale":"fr"}',
-      'ShowLocaleFn:read {"locale":"fr"}',
-    ]);
-    assertConsoleErrorDev([
-      'Intl uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Intl (at **)',
-      'ShowLocaleClass uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowLocaleClass (at **)',
-      'ShowLocaleFn uses the legacy contextTypes API which will be removed soon. ' +
-        'Use React.createContext() with React.useContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowLocaleFn (at **)',
-    ]);
-
-    statefulInst.setState({x: 1});
-    await waitForAll([]);
-    // All work has been memoized because setState()
-    // happened below the context and could not have affected it.
-    assertLog([]);
-  });
-
-  // @gate !disableLegacyContext && !disableLegacyContextForFunctionComponents
-  it('reads context when setState is above the provider', async () => {
-    let statefulInst;
-
-    class Intl extends React.Component {
-      static childContextTypes = {
-        locale: PropTypes.string,
-      };
-      getChildContext() {
-        const childContext = {
-          locale: this.props.locale,
-        };
-        Scheduler.log('Intl:provide ' + JSON.stringify(childContext));
-        return childContext;
-      }
-      render() {
-        Scheduler.log('Intl:read ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    class ShowLocaleClass extends React.Component {
-      static contextTypes = {
-        locale: PropTypes.string,
-      };
-      render() {
-        Scheduler.log('ShowLocaleClass:read ' + JSON.stringify(this.context));
-        return this.context.locale;
-      }
-    }
-
-    function ShowLocaleFn(props, context) {
-      Scheduler.log('ShowLocaleFn:read ' + JSON.stringify(context));
-      return context.locale;
-    }
-    ShowLocaleFn.contextTypes = {
-      locale: PropTypes.string,
-    };
-
-    function IndirectionFn(props, context) {
-      Scheduler.log('IndirectionFn ' + JSON.stringify(context));
-      return props.children;
-    }
-
-    class IndirectionClass extends React.Component {
-      render() {
-        Scheduler.log('IndirectionClass ' + JSON.stringify(this.context));
-        return this.props.children;
-      }
-    }
-
-    class Stateful extends React.Component {
-      state = {locale: 'fr'};
-      render() {
-        statefulInst = this;
-        return <Intl locale={this.state.locale}>{this.props.children}</Intl>;
-      }
-    }
-
-    ReactNoop.render(
-      <Stateful>
-        <IndirectionFn>
-          <IndirectionClass>
-            <ShowLocaleClass />
-            <ShowLocaleFn />
-          </IndirectionClass>
-        </IndirectionFn>
-      </Stateful>,
-    );
-    await waitForAll([
-      'Intl:read {}',
-      'Intl:provide {"locale":"fr"}',
-      'IndirectionFn {}',
-      'IndirectionClass {}',
-      'ShowLocaleClass:read {"locale":"fr"}',
-      'ShowLocaleFn:read {"locale":"fr"}',
-    ]);
-
-    assertConsoleErrorDev([
-      'Intl uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Stateful (at **)',
-      'ShowLocaleClass uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowLocaleClass (at **)',
-
-      'ShowLocaleFn uses the legacy contextTypes API which will be removed soon. ' +
-        'Use React.createContext() with React.useContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ShowLocaleFn (at **)',
-    ]);
-
-    statefulInst.setState({locale: 'gr'});
-    await waitForAll([
-      // Intl is below setState() so it might have been
-      // affected by it. Therefore we re-render and recompute
-      // its child context.
-      'Intl:read {}',
-      'Intl:provide {"locale":"gr"}',
-      // TODO: it's unfortunate that we can't reuse work on
-      // these components even though they don't depend on context.
-      'IndirectionFn {}',
-      'IndirectionClass {}',
-      // These components depend on context:
-      'ShowLocaleClass:read {"locale":"gr"}',
-      'ShowLocaleFn:read {"locale":"gr"}',
-    ]);
-  });
-
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('maintains the correct context when providers bail out due to low priority', async () => {
     class Root extends React.Component {
       render() {
@@ -2229,7 +1743,7 @@ describe('ReactIncremental', () => {
     await waitForAll([]);
   });
 
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('maintains the correct context when unwinding due to an error in render', async () => {
     class Root extends React.Component {
       componentDidCatch(error) {
@@ -2289,7 +1803,7 @@ describe('ReactIncremental', () => {
     ]);
   });
 
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('should not recreate masked context unless inputs have changed', async () => {
     let scuCounter = 0;
 
@@ -2422,295 +1936,6 @@ describe('ReactIncremental', () => {
     expect(cduNextProps).toEqual([{children: 'B'}]);
   });
 
-  // @gate !disableLegacyContext
-  it('updates descendants with new context values', async () => {
-    let instance;
-
-    class TopContextProvider extends React.Component {
-      static childContextTypes = {
-        count: PropTypes.number,
-      };
-      constructor() {
-        super();
-        this.state = {count: 0};
-        instance = this;
-      }
-      getChildContext = () => ({
-        count: this.state.count,
-      });
-      render = () => this.props.children;
-      updateCount = () =>
-        this.setState(state => ({
-          count: state.count + 1,
-        }));
-    }
-
-    class Middle extends React.Component {
-      render = () => this.props.children;
-    }
-
-    class Child extends React.Component {
-      static contextTypes = {
-        count: PropTypes.number,
-      };
-      render = () => {
-        Scheduler.log(`count:${this.context.count}`);
-        return null;
-      };
-    }
-
-    ReactNoop.render(
-      <TopContextProvider>
-        <Middle>
-          <Child />
-        </Middle>
-      </TopContextProvider>,
-    );
-
-    await waitForAll(['count:0']);
-    assertConsoleErrorDev([
-      'TopContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in TopContextProvider (at **)',
-      'Child uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Child (at **)',
-    ]);
-    instance.updateCount();
-    await waitForAll(['count:1']);
-  });
-
-  // @gate !disableLegacyContext
-  it('updates descendants with multiple context-providing ancestors with new context values', async () => {
-    let instance;
-
-    class TopContextProvider extends React.Component {
-      static childContextTypes = {
-        count: PropTypes.number,
-      };
-      constructor() {
-        super();
-        this.state = {count: 0};
-        instance = this;
-      }
-      getChildContext = () => ({
-        count: this.state.count,
-      });
-      render = () => this.props.children;
-      updateCount = () =>
-        this.setState(state => ({
-          count: state.count + 1,
-        }));
-    }
-
-    class MiddleContextProvider extends React.Component {
-      static childContextTypes = {
-        name: PropTypes.string,
-      };
-      getChildContext = () => ({
-        name: 'brian',
-      });
-      render = () => this.props.children;
-    }
-
-    class Child extends React.Component {
-      static contextTypes = {
-        count: PropTypes.number,
-      };
-      render = () => {
-        Scheduler.log(`count:${this.context.count}`);
-        return null;
-      };
-    }
-
-    ReactNoop.render(
-      <TopContextProvider>
-        <MiddleContextProvider>
-          <Child />
-        </MiddleContextProvider>
-      </TopContextProvider>,
-    );
-
-    await waitForAll(['count:0']);
-    assertConsoleErrorDev([
-      'TopContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in TopContextProvider (at **)',
-      'MiddleContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in MiddleContextProvider (at **)',
-      'Child uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Child (at **)',
-    ]);
-    instance.updateCount();
-    await waitForAll(['count:1']);
-  });
-
-  // @gate !disableLegacyContext
-  it('should not update descendants with new context values if shouldComponentUpdate returns false', async () => {
-    let instance;
-
-    class TopContextProvider extends React.Component {
-      static childContextTypes = {
-        count: PropTypes.number,
-      };
-      constructor() {
-        super();
-        this.state = {count: 0};
-        instance = this;
-      }
-      getChildContext = () => ({
-        count: this.state.count,
-      });
-      render = () => this.props.children;
-      updateCount = () =>
-        this.setState(state => ({
-          count: state.count + 1,
-        }));
-    }
-
-    class MiddleScu extends React.Component {
-      shouldComponentUpdate() {
-        return false;
-      }
-      render = () => this.props.children;
-    }
-
-    class MiddleContextProvider extends React.Component {
-      static childContextTypes = {
-        name: PropTypes.string,
-      };
-      getChildContext = () => ({
-        name: 'brian',
-      });
-      render = () => this.props.children;
-    }
-
-    class Child extends React.Component {
-      static contextTypes = {
-        count: PropTypes.number,
-      };
-      render = () => {
-        Scheduler.log(`count:${this.context.count}`);
-        return null;
-      };
-    }
-
-    ReactNoop.render(
-      <TopContextProvider>
-        <MiddleScu>
-          <MiddleContextProvider>
-            <Child />
-          </MiddleContextProvider>
-        </MiddleScu>
-      </TopContextProvider>,
-    );
-
-    await waitForAll(['count:0']);
-    assertConsoleErrorDev([
-      'TopContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in TopContextProvider (at **)',
-      'MiddleContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in MiddleContextProvider (at **)',
-      'Child uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Child (at **)',
-    ]);
-    instance.updateCount();
-    await waitForAll([]);
-  });
-
-  // @gate !disableLegacyContext
-  it('should update descendants with new context values if setState() is called in the middle of the tree', async () => {
-    let middleInstance;
-    let topInstance;
-
-    class TopContextProvider extends React.Component {
-      static childContextTypes = {
-        count: PropTypes.number,
-      };
-      constructor() {
-        super();
-        this.state = {count: 0};
-        topInstance = this;
-      }
-      getChildContext = () => ({
-        count: this.state.count,
-      });
-      render = () => this.props.children;
-      updateCount = () =>
-        this.setState(state => ({
-          count: state.count + 1,
-        }));
-    }
-
-    class MiddleScu extends React.Component {
-      shouldComponentUpdate() {
-        return false;
-      }
-      render = () => this.props.children;
-    }
-
-    class MiddleContextProvider extends React.Component {
-      static childContextTypes = {
-        name: PropTypes.string,
-      };
-      constructor() {
-        super();
-        this.state = {name: 'brian'};
-        middleInstance = this;
-      }
-      getChildContext = () => ({
-        name: this.state.name,
-      });
-      updateName = name => {
-        this.setState({name});
-      };
-      render = () => this.props.children;
-    }
-
-    class Child extends React.Component {
-      static contextTypes = {
-        count: PropTypes.number,
-        name: PropTypes.string,
-      };
-      render = () => {
-        Scheduler.log(`count:${this.context.count}, name:${this.context.name}`);
-        return null;
-      };
-    }
-
-    ReactNoop.render(
-      <TopContextProvider>
-        <MiddleScu>
-          <MiddleContextProvider>
-            <Child />
-          </MiddleContextProvider>
-        </MiddleScu>
-      </TopContextProvider>,
-    );
-
-    await waitForAll(['count:0, name:brian']);
-    assertConsoleErrorDev([
-      'TopContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in TopContextProvider (at **)',
-      'MiddleContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in MiddleContextProvider (at **)',
-      'Child uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Child (at **)',
-    ]);
-    topInstance.updateCount();
-    await waitForAll([]);
-    middleInstance.updateName('not brian');
-    await waitForAll(['count:1, name:not brian']);
-  });
-
   it('does not interrupt for update at same priority', async () => {
     function Parent(props) {
       Scheduler.log('Parent: ' + props.step);
@@ -2780,7 +2005,7 @@ describe('ReactIncremental', () => {
   });
 
   // We sometimes use Maps with Fibers as keys.
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('does not break with a bad Map polyfill', async () => {
     const realMapSet = Map.prototype.set;
 

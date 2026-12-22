@@ -25,7 +25,7 @@ import type {
 } from './ReactFiberSuspenseComponent';
 import type {ActivityState} from './ReactFiberActivityComponent';
 
-import {disableClientCache, enableLegacyHidden} from 'shared/ReactFeatureFlags';
+import {disableClientCache} from 'shared/ReactFeatureFlags';
 import {
   NoLanes,
   RetryLanes,
@@ -37,11 +37,7 @@ import {
   pickArbitraryLaneIndex,
 } from './ReactFiberLane';
 import {createCursor, push, pop} from './ReactFiberStack';
-import {
-  ActivityComponent,
-  LegacyHiddenComponent,
-  OffscreenComponent,
-} from './ReactWorkTags';
+import {ActivityComponent, OffscreenComponent} from './ReactWorkTags';
 import {ensureScheduleIsScheduled} from './ReactFiberRootScheduler';
 import {
   getWorkInProgressRootRenderLanes,
@@ -188,10 +184,7 @@ export function getLaneStorageOfPosition(): HeldLaneStorage | null {
 export function getHiddenLaneStorage(
   offscreenFiber: Fiber,
 ): HeldLaneStorage | null {
-  if (
-    disableClientCache ||
-    (enableLegacyHidden && offscreenFiber.tag === LegacyHiddenComponent)
-  ) {
+  if (disableClientCache) {
     return null;
   }
   const state: OffscreenState | null = offscreenFiber.memoizedState;

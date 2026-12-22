@@ -3026,8 +3026,6 @@ export function attach(
     if ((fiber.mode & SuspenseyImagesMode) === 0) {
       // In any released version, Suspensey Images are only enabled inside a ViewTransition
       // subtree, which is enabled by the SuspenseyImagesMode.
-      // TODO: If we ever enable the enableSuspenseyImages flag then it would be enabled for
-      // all images and we'd need some other check for if the version of React has that enabled.
       return;
     }
 

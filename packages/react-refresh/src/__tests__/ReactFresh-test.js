@@ -17,6 +17,7 @@ let Scheduler;
 let act;
 let createReactClass;
 let waitFor;
+let waitForAll;
 let assertLog;
 
 describe('ReactFresh', () => {
@@ -36,6 +37,7 @@ describe('ReactFresh', () => {
 
       const InternalTestUtils = require('internal-test-utils');
       waitFor = InternalTestUtils.waitFor;
+      waitForAll = InternalTestUtils.waitForAll;
       assertLog = InternalTestUtils.assertLog;
 
       createReactClass = require('create-react-class/factory')(
@@ -92,15 +94,10 @@ describe('ReactFresh', () => {
     return type;
   }
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -3363,13 +3360,11 @@ describe('ReactFresh', () => {
     }
   });
 
-  // @gate enableLegacyHidden && __DEV__
+  // @gate __DEV__
   it('can hot reload offscreen components', async () => {
     const AppV1 = prepare(() => {
       function Hello() {
-        React.useLayoutEffect(() => {
-          Scheduler.log('Hello#layout');
-        });
+        Scheduler.log('Hello');
         const [val, setVal] = React.useState(0);
         return (
           <p style={{color: 'blue'}} onClick={() => setVal(val + 1)}>
@@ -3384,9 +3379,9 @@ describe('ReactFresh', () => {
           Scheduler.log('App#layout');
         });
         return (
-          <LegacyHiddenDiv mode={offscreen ? 'hidden' : 'visible'}>
+          <HiddenDiv mode={offscreen ? 'hidden' : 'visible'}>
             <Hello />
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         );
       };
     });
@@ -3400,9 +3395,7 @@ describe('ReactFresh', () => {
     // Perform a hot update.
     patchSync(() => {
       function Hello() {
-        React.useLayoutEffect(() => {
-          Scheduler.log('Hello#layout');
-        });
+        Scheduler.log('Hello');
         const [val, setVal] = React.useState(0);
         return (
           <p style={{color: 'red'}} onClick={() => setVal(val + 1)}>
@@ -3419,7 +3412,7 @@ describe('ReactFresh', () => {
     expect(el.firstChild).toBe(null);
 
     // Process the offscreen updates.
-    await waitFor(['Hello#layout']);
+    await waitForAll(['Hello']);
     expect(container.firstChild).toBe(el);
     expect(el.firstChild.textContent).toBe('0');
     expect(el.firstChild.style.color).toBe('red');
@@ -3432,16 +3425,14 @@ describe('ReactFresh', () => {
       );
     });
 
-    assertLog(['Hello#layout']);
+    assertLog(['Hello']);
     expect(el.firstChild.textContent).toBe('1');
     expect(el.firstChild.style.color).toBe('red');
 
     // Hot reload while we're offscreen.
     patchSync(() => {
       function Hello() {
-        React.useLayoutEffect(() => {
-          Scheduler.log('Hello#layout');
-        });
+        Scheduler.log('Hello');
         const [val, setVal] = React.useState(0);
         return (
           <p style={{color: 'orange'}} onClick={() => setVal(val + 1)}>
@@ -3458,7 +3449,7 @@ describe('ReactFresh', () => {
     expect(el.firstChild.style.color).toBe('red');
 
     // Process the offscreen updates.
-    await waitFor(['Hello#layout']);
+    await waitForAll(['Hello']);
     expect(container.firstChild).toBe(el);
     expect(el.firstChild.textContent).toBe('1');
     expect(el.firstChild.style.color).toBe('orange');

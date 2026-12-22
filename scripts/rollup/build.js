@@ -4,16 +4,13 @@ const rollup = require('rollup');
 const babel = require('@rollup/plugin-babel').babel;
 const closure = require('./plugins/closure-plugin');
 const flowRemoveTypes = require('flow-remove-types');
-const {dts} = require('rollup-plugin-dts');
 const prettier = require('rollup-plugin-prettier');
 const replace = require('@rollup/plugin-replace');
-const typescript = require('@rollup/plugin-typescript');
 const stripBanner = require('rollup-plugin-strip-banner');
 const chalk = require('chalk');
 const resolve = require('@rollup/plugin-node-resolve').nodeResolve;
 const fs = require('fs');
 const {performance} = require('perf_hooks');
-const childProcess = require('child_process');
 const argv = require('minimist')(process.argv.slice(2));
 const Modules = require('./modules');
 const Bundles = require('./bundles');
@@ -33,7 +30,6 @@ const {
   addExports,
   writeESModuleEntries,
 } = require('./es-modules');
-const commonjs = require('@rollup/plugin-commonjs');
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
 
@@ -71,8 +67,6 @@ const {
   RN_OSS_PROD,
   RN_OSS_PROFILING,
   BROWSER_SCRIPT,
-  CJS_DTS,
-  ESM_DTS,
 } = Bundles.bundleTypes;
 
 const {getFilename} = Bundles;
@@ -235,11 +229,9 @@ function getFormat(bundleType) {
     case RN_OSS_DEV:
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
-    case CJS_DTS:
       return `cjs`;
     case ESM_DEV:
     case ESM_PROD:
-    case ESM_DTS:
       return `es`;
     case BROWSER_SCRIPT:
       return `iife`;
@@ -262,8 +254,6 @@ function isProductionBundleType(bundleType) {
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
     case BROWSER_SCRIPT:
-    case CJS_DTS:
-    case ESM_DTS:
       return true;
     default:
       throw new Error(`Unknown type: ${bundleType}`);
@@ -282,8 +272,6 @@ function isProfilingBundleType(bundleType) {
     case ESM_DEV:
     case ESM_PROD:
     case BROWSER_SCRIPT:
-    case CJS_DTS:
-    case ESM_DTS:
       return false;
     case NODE_PROFILING:
     case RN_OSS_PROFILING:
@@ -331,10 +319,6 @@ function getPlugins(
   pureExternalModules,
   bundle
 ) {
-  // Short-circuit if we're only building a .d.ts bundle
-  if (bundleType === CJS_DTS || bundleType === ESM_DTS) {
-    return [dts({tsconfig: bundle.tsconfig})];
-  }
   try {
     const forks = Modules.getForks(bundleType, entry, moduleType, bundle);
     const isProduction = isProductionBundleType(bundleType);
@@ -342,20 +326,14 @@ function getPlugins(
 
     const needsMinifiedByClosure =
       (bundleType !== ESM_PROD || usesRolldown(bundle, bundleType)) &&
-      bundleType !== ESM_DEV &&
-      // TODO(@poteto) figure out ICE in closure compiler for eslint-plugin-react-hooks (ts)
-      bundle.tsconfig == null;
+      bundleType !== ESM_DEV;
 
     return [
       // Keep dynamic imports as externals
       dynamicImports(),
-      bundle.tsconfig != null ? typescript({tsconfig: bundle.tsconfig}) : false,
       {
         name: 'rollup-plugin-flow-remove-types',
-        transform(code, id) {
-          if (bundle.tsconfig != null && !id.endsWith('.js')) {
-            return null;
-          }
+        transform(code) {
           const transformed = flowRemoveTypes(code);
           return {
             code: transformed.toString(),
@@ -363,8 +341,6 @@ function getPlugins(
           };
         },
       },
-      // See https://github.com/rollup/plugins/issues/1425
-      bundle.tsconfig != null ? commonjs({strictRequires: true}) : false,
       // Shim any modules that need forking in this environment.
       useForks(forks),
       {
@@ -397,17 +373,13 @@ function getPlugins(
           bundle
         )
       ),
-      // Remove 'use strict' from individual source files. We skip eslint-plugin-react-hooks because
-      // it bundles compiler-type code that may examine "use strict" used outside of a directive
-      // context, e.g. as a StringLiteral.
-      bundle.name !== 'eslint-plugin-react-hooks'
-        ? {
-            name: "remove 'use strict'",
-            transform(source) {
-              return source.replace(/['"]use strict["']/g, '');
-            },
-          }
-        : false,
+      // Remove 'use strict' from individual source files.
+      {
+        name: "remove 'use strict'",
+        transform(source) {
+          return source.replace(/['"]use strict["']/g, '');
+        },
+      },
       // Turn __DEV__ and process.env checks into constants.
       replace({
         preventAssignment: true,
@@ -809,11 +781,6 @@ function handleRollupError(error) {
   }
 }
 
-function runShellCommand(command) {
-  console.log(chalk.dim('Running: ') + chalk.cyan(command));
-  childProcess.execSync(command, {stdio: 'inherit', shell: true});
-}
-
 // Most of the time, a build waits for Closure, which is another process. CI splits the
 // bundles by how long each one takes, so there they have to run one at a time.
 const CONCURRENT_BUNDLES = process.env.CI ? 1 : 4;
@@ -838,9 +805,7 @@ async function buildEverything() {
       [bundle, RN_OSS_DEV],
       [bundle, RN_OSS_PROD],
       [bundle, RN_OSS_PROFILING],
-      [bundle, BROWSER_SCRIPT],
-      [bundle, CJS_DTS],
-      [bundle, ESM_DTS]
+      [bundle, BROWSER_SCRIPT]
     );
   }
 
@@ -869,9 +834,6 @@ async function buildEverything() {
   const buildRemainingBundles = async () => {
     while (remainingBundles.length > 0) {
       const [bundle, bundleType] = remainingBundles.shift();
-      if (bundle.prebuild) {
-        runShellCommand(bundle.prebuild);
-      }
       const start = performance.now();
       await createBundle(bundle, bundleType);
       shardTimings.push({

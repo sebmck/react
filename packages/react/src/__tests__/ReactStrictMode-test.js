@@ -766,7 +766,7 @@ describe('context legacy', () => {
     jest.restoreAllMocks();
   });
 
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('should warn if the legacy context API have been used in strict mode', async () => {
     class LegacyContextProvider extends React.Component {
       getChildContext() {

@@ -254,7 +254,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     // Regression test for https://github.com/react/react/issues/37765
-    // @gate enableViewTransition
     it('can animate in a root whose container is a ShadowRoot', async () => {
       const shadowRoot = container.attachShadow({mode: 'open'});
       const root = ReactDOMClient.createRoot(shadowRoot);
@@ -277,7 +276,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('fires onEnter when a ViewTransition mounts', async () => {
       const onEnter = jest.fn();
       const startViewTransitionSpy = jest.fn(document.startViewTransition);
@@ -314,7 +312,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onEnter).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition
     it('fires onExit when a ViewTransition unmounts', async () => {
       const onExit = jest.fn();
 
@@ -349,7 +346,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onExit).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition
     it('does not fire onExit for a hidden ViewTransition when it unmounts', async () => {
       const onExit = jest.fn();
       const onExitHidden = jest.fn();
@@ -395,7 +391,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onExitHidden).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('does not fire onExit for a hidden ViewTransition that is replaced when its parent is revealed', async () => {
       const onExit = jest.fn();
       const onEnter = jest.fn();
@@ -434,7 +429,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onEnter).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition
     it('does not fire onEnter for a hidden ViewTransition when its parent is revealed', async () => {
       const onEnter = jest.fn();
       const onEnterHidden = jest.fn();
@@ -479,7 +473,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onEnterHidden).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('fires onUpdate when content inside a ViewTransition changes', async () => {
       const onUpdate = jest.fn();
       const onEnter = jest.fn();
@@ -517,7 +510,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onEnter).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('restores the names of what stays if something next to it is removed', async () => {
       const onUpdate = jest.fn();
       const App = ({items}) => (
@@ -549,7 +541,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('fires onUpdate when an Activity inside a ViewTransition is revealed or hidden', async () => {
       const onUpdate = jest.fn();
 
@@ -609,7 +600,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('does not fire onUpdate when an Activity with a nested ViewTransition is revealed or hidden', async () => {
       const onUpdate = jest.fn();
       const onEnter = jest.fn();
@@ -669,7 +659,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('does not fire onUpdate when an Activity with only a portal is revealed or hidden', async () => {
       const onUpdate = jest.fn();
 
@@ -744,7 +733,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('animates the root when an Activity with a portal in a nested ViewTransition is revealed or hidden', async () => {
       // See the test above.
       const originalGetComputedStyle = window.getComputedStyle;
@@ -828,7 +816,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('does not animate the root when an Activity with a portal in a nested ViewTransition with update none is revealed or hidden', async () => {
       // See the test above.
       const originalGetComputedStyle = window.getComputedStyle;
@@ -905,7 +892,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('does not animate the root when the nested ViewTransition with update none is inside a host element', async () => {
       // See the test above.
       const originalGetComputedStyle = window.getComputedStyle;
@@ -984,7 +970,6 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
-    // @gate enableViewTransition
     it('fires onShare for paired named transitions instead of onEnter/onExit', async () => {
       const onShareA = jest.fn();
       const onExitA = jest.fn();
@@ -1044,7 +1029,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onEnterB).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('fires onEnter when Suspense content resolves', async () => {
       const onEnter = jest.fn();
 
@@ -1088,7 +1072,6 @@ describe('ReactDOMViewTransition', () => {
       ).toBeGreaterThanOrEqual(1);
     });
 
-    // @gate enableViewTransition
     it('does not fire onExit/onEnter on nested ViewTransition when the subtree is removed as one unit', async () => {
       const onParentExit = jest.fn();
       const onParentEnter = jest.fn();
@@ -1151,7 +1134,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onNestedExit).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('fires onParentExit when ancestor ViewTransition exits', async () => {
       const onParentExit = jest.fn();
       const onNestedExit = jest.fn();
@@ -1199,7 +1182,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentExitNested).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('fires onParentEnter when ancestor ViewTransition enters', async () => {
       const onParentEnter = jest.fn();
       const onNestedEnter = jest.fn();
@@ -1247,7 +1230,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentEnterNested).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('breaks parentExit chain when intermediate ViewTransition lacks parentExit', async () => {
       const onParentExit1 = jest.fn();
       const onParentExit2 = jest.fn();
@@ -1303,7 +1286,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentExit2).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('stops the parentExit relay when an intermediate class is "none"', async () => {
       const onParentExitDeep = jest.fn();
       const onParentExitSibling = jest.fn();
@@ -1357,7 +1340,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentExitSibling).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('stops the parentEnter relay when an intermediate class is "none"', async () => {
       const onParentEnterDeep = jest.fn();
       const onParentEnterSibling = jest.fn();
@@ -1449,7 +1432,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentEnter).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('does not fire onParentExit when ancestor shares instead of exiting', async () => {
       const onShare = jest.fn();
       const onParentExit = jest.fn();
@@ -1498,7 +1480,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentExit).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('does not fire onParentEnter when ancestor shares instead of entering', async () => {
       const onShare = jest.fn();
       const onParentEnter = jest.fn();
@@ -1621,7 +1602,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentEnter).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('relays parentExit chain through unstyled parentExit', async () => {
       const onParentExit = jest.fn();
 
@@ -1663,7 +1644,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentExit).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('fires onParentExit when ancestor ViewTransition exits with handler only', async () => {
       const onParentExit = jest.fn();
       const onRelayParentExit = jest.fn();
@@ -1709,7 +1690,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentExitDeep).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('fires onParentEnter when ancestor ViewTransition enters with handler only', async () => {
       const onParentEnter = jest.fn();
       const onRelayParentEnter = jest.fn();
@@ -1790,7 +1771,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentEnter).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('relays parentEnter chain to handler-only child through intermediate divs', async () => {
       const onParentEnter = jest.fn();
       const onParentEnterNested = jest.fn();
@@ -1833,7 +1814,6 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentEnterNested).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition
     it('enters without props and does not fire handlers', async () => {
       const startViewTransitionSpy = jest.fn(document.startViewTransition);
       document.startViewTransition = startViewTransitionSpy;
@@ -1865,7 +1845,6 @@ describe('ReactDOMViewTransition', () => {
       expect(startViewTransitionSpy).toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('exits without props and does not fire handlers', async () => {
       const startViewTransitionSpy = jest.fn(document.startViewTransition);
       document.startViewTransition = startViewTransitionSpy;
@@ -1899,7 +1878,7 @@ describe('ReactDOMViewTransition', () => {
       expect(startViewTransitionSpy).toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('fires onParentEnter when ancestor ViewTransition has no props', async () => {
       const onParentEnterNested = jest.fn();
 
@@ -1937,7 +1916,7 @@ describe('ReactDOMViewTransition', () => {
       expect(onParentEnterNested).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enableViewTransition && enableViewTransitionParentEnterExit
+    // @gate enableViewTransitionParentEnterExit
     it('fires onParentExit when ancestor ViewTransition has no props', async () => {
       const onParentExitNested = jest.fn();
 
@@ -2028,12 +2007,10 @@ describe('ReactDOMViewTransition', () => {
       ]);
     }
 
-    // @gate enableViewTransition
     it('animates siblings that did not change, because they may move, in a transition', async () => {
       await expectSiblingsToAnimate('a transition');
     });
 
-    // @gate enableViewTransition
     it('animates siblings that did not change, because they may move, in a deferred value', async () => {
       await expectSiblingsToAnimate('a deferred value');
     });
@@ -2052,7 +2029,6 @@ describe('ReactDOMViewTransition', () => {
       return () => spy.mockRestore();
     }
 
-    // @gate enableViewTransition
     it('animates what renders the same if it moves', async () => {
       const restoreStyles = mockStyles();
       // Everything is below the text that comes before it.
@@ -2093,7 +2069,6 @@ describe('ReactDOMViewTransition', () => {
       restoreStyles();
     });
 
-    // @gate enableViewTransition
     it('does not animate an element that already rendered in an urgent update', async () => {
       const elements = [<i key="i">{null}</i>, <i key="i">{null}</i>];
       let setCount;
@@ -2117,7 +2092,6 @@ describe('ReactDOMViewTransition', () => {
       expect(start).not.toHaveBeenCalled();
     });
 
-    // @gate enableViewTransition
     it('does not animate what a paused transition changed and then changed back', async () => {
       const {waitFor} = require('internal-test-utils');
       const startViewTransition = jest.fn(document.startViewTransition);
@@ -2178,9 +2152,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     it('does not start a view transition if only the state of a component changed', async () => {
-      if (!gate(flags => flags.enableViewTransition)) {
-        return;
-      }
       const start = jest.fn(document.startViewTransition);
       document.startViewTransition = start;
       const Context = React.createContext(0);
@@ -2210,9 +2181,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     it('does not animate a boundary if only a ref in it changed', async () => {
-      if (!gate(flags => flags.enableViewTransition)) {
-        return;
-      }
       const restoreStyles = mockStyles();
       const onUpdate = jest.fn();
       let setState;
@@ -2247,9 +2215,6 @@ describe('ReactDOMViewTransition', () => {
     }
 
     it('does not start a view transition if a boundary retries and is the same', async () => {
-      if (!gate(flags => flags.enableViewTransition)) {
-        return;
-      }
       let setState;
       let resolve;
       const promise = new Promise(r => (resolve = r));
@@ -2291,9 +2256,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     it('does not start a view transition for an update to what was removed', async () => {
-      if (!gate(flags => flags.enableViewTransition)) {
-        return;
-      }
       let setShown;
       let setRemoved;
       const Removed = () => {
@@ -2349,9 +2311,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     async function expectNameForEachElement(where) {
-      if (!gate(flags => flags.enableViewTransition)) {
-        return;
-      }
       const names = [];
       const collect = () =>
         names.push(
@@ -2436,9 +2395,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     it('does not warn about a name that is only used once', async () => {
-      if (!gate(flags => flags.enableViewTransition)) {
-        return;
-      }
       function Child() {
         React.useLayoutEffect(() => {});
         return <p />;
@@ -2560,7 +2516,6 @@ describe('ReactDOMViewTransition', () => {
         return onRecoverableError.mock.calls.map(args => args[0]);
       }
 
-      // @gate enableViewTransition
       it('ignores transitions skipped because the document is hidden', async () => {
         const errors = await renderWithSkippedTransition(
           'Transition was aborted because of invalid state. Document hidden',
@@ -2568,7 +2523,6 @@ describe('ReactDOMViewTransition', () => {
         expect(errors).toEqual([]);
       });
 
-      // @gate enableViewTransition
       it('reports transitions skipped for other reasons', async () => {
         const message =
           'Transition was aborted because of invalid state. Unsupported layout or style';
@@ -2577,7 +2531,6 @@ describe('ReactDOMViewTransition', () => {
         expect(errors[0].message).toBe(message);
       });
 
-      // @gate enableViewTransition
       it('adds a hint in DEV when capturing a snapshot fails', async () => {
         const message =
           'Transition was aborted because of invalid state. Snapshot capture failed';
@@ -2595,7 +2548,6 @@ describe('ReactDOMViewTransition', () => {
       });
     });
 
-    // @gate enableViewTransition
     it('does not drop input events while a View Transition is starting', async () => {
       let pendingUpdate = null;
       document.startViewTransition = function ({update}) {
@@ -2658,7 +2610,6 @@ describe('ReactDOMViewTransition', () => {
     });
 
     // Regression test for https://github.com/react/react/issues/38452
-    // @gate enableViewTransition
     it('restores the styles of an inline element that it showed as a block', async () => {
       // JSDOM has no layout. A block inside of an inline element splits it into
       // three rects, and the ones around the block are empty.
@@ -2896,7 +2847,6 @@ describe('ReactDOMViewTransition', () => {
       }
 
       // Regression test for https://github.com/react/react/issues/38476
-      // @gate enableViewTransition
       it('stops its timers once the images are there', async () => {
         const timers = jest.getTimerCount();
         const root = ReactDOMClient.createRoot(container);
@@ -2916,7 +2866,6 @@ describe('ReactDOMViewTransition', () => {
       });
 
       // Regression test for https://github.com/react/react/issues/38522
-      // @gate enableViewTransition
       it('does not throw if the connection goes away', async () => {
         let reads = 0;
         Object.defineProperty(navigator, 'connection', {
@@ -2934,7 +2883,6 @@ describe('ReactDOMViewTransition', () => {
 
     // The boundary has no effects, so the transition is the first commit in which
     // anything visits it after the mutation phase.
-    // @gate enableViewTransition
     it('removes the names it added inside of a boundary that had no effects', async () => {
       function App({step}) {
         const boundaries = [
@@ -2991,7 +2939,6 @@ describe('ReactDOMViewTransition', () => {
   });
 
   // Regression test for https://github.com/react/react/issues/37866
-  // @gate enableViewTransition
   it('does not warn about a name that another ViewTransition had before', async () => {
     function App({first, second}) {
       return (

@@ -8,10 +8,7 @@
  */
 
 import type {ReactNodeList, ReactFormState} from 'shared/ReactTypes';
-import type {
-  FiberRoot,
-  TransitionTracingCallbacks,
-} from 'react-reconciler/src/ReactInternalTypes';
+import type {FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 
 import {isValidContainer} from 'react-dom-bindings/src/client/ReactDOMContainer';
 import {
@@ -20,7 +17,6 @@ import {
 } from 'react-dom-bindings/src/events/ReactDOMEventReplaying';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {
-  disableCommentsAsDOMContainers,
   enableDefaultTransitionIndicator,
   enableSuspenseThrottleConfig,
 } from 'shared/ReactFeatureFlags';
@@ -33,7 +29,6 @@ export type RootType = {
 
 export type CreateRootOptions = {
   unstable_strictMode?: boolean,
-  unstable_transitionCallbacks?: TransitionTracingCallbacks,
   identifierPrefix?: string,
   onUncaughtError?: (
     error: mixed,
@@ -55,12 +50,7 @@ export type CreateRootOptions = {
 };
 
 export type HydrateRootOptions = {
-  // Hydration options
-  onHydrated?: (hydrationBoundary: Comment) => void,
-  onDeleted?: (hydrationBoundary: Comment) => void,
-  // Options for all roots
   unstable_strictMode?: boolean,
-  unstable_transitionCallbacks?: TransitionTracingCallbacks,
   identifierPrefix?: string,
   onUncaughtError?: (
     error: mixed,
@@ -88,8 +78,6 @@ import {
   unmarkContainerAsRoot,
 } from 'react-dom-bindings/src/client/ReactDOMComponentTree';
 import {listenToAllSupportedEvents} from 'react-dom-bindings/src/events/DOMPluginEventSystem';
-import {COMMENT_NODE} from 'react-dom-bindings/src/client/HTMLNodeType';
-
 import {
   createContainer,
   createHydrationContainer,
@@ -183,7 +171,6 @@ function readRootOptions(options: any) {
     onCaughtError = defaultOnCaughtError,
     onRecoverableError = defaultOnRecoverableError,
     onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator,
-    unstable_transitionCallbacks: transitionCallbacks = null,
     formState = null,
   } = options || {};
   return {
@@ -195,7 +182,6 @@ function readRootOptions(options: any) {
     onDefaultTransitionIndicator: enableDefaultTransitionIndicator
       ? onDefaultTransitionIndicator
       : defaultOnDefaultTransitionIndicator,
-    transitionCallbacks,
     formState,
   };
 }
@@ -243,7 +229,6 @@ export function createRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
   } = readRootOptions(options);
   const root = createContainer(
     container,
@@ -256,18 +241,14 @@ export function createRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
+    null, // transitionCallbacks
   );
   if (enableSuspenseThrottleConfig && options != null) {
     setRootSuspenseThrottle(root, options.unstable_suspenseThrottle);
   }
   markContainerAsRoot(root.current, container);
 
-  const rootContainerElement: Document | Element | DocumentFragment =
-    !disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE
-      ? (container.parentNode as any)
-      : container;
-  listenToAllSupportedEvents(rootContainerElement);
+  listenToAllSupportedEvents(container);
 
   // $FlowFixMe[invalid-constructor] Flow no longer supports calling new on functions
   return new ReactDOMRoot(root);
@@ -305,10 +286,6 @@ export function hydrateRoot(
     }
   }
 
-  // For now we reuse the whole bag of options since they contain
-  // the hydration callbacks.
-  const hydrationCallbacks = options != null ? options : null;
-
   const {
     isStrictMode,
     identifierPrefix,
@@ -316,7 +293,6 @@ export function hydrateRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
     formState,
   } = readRootOptions(options);
 
@@ -326,7 +302,7 @@ export function hydrateRoot(
     null,
     container,
     ConcurrentRoot,
-    hydrationCallbacks,
+    null, // hydrationCallbacks
     isStrictMode,
     false, // concurrentUpdatesByDefaultOverride
     identifierPrefix,
@@ -334,7 +310,7 @@ export function hydrateRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
+    null, // transitionCallbacks
     formState,
   );
   if (enableSuspenseThrottleConfig && options != null) {

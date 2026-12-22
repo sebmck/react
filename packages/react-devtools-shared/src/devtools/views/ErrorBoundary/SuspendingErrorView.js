@@ -12,7 +12,6 @@ import type {GitHubIssueMap} from './cache';
 import {findGitHubIssue} from './cache';
 import UpdateExistingIssue from './UpdateExistingIssue';
 import ReportNewIssue from './ReportNewIssue';
-import WorkplaceGroup from './WorkplaceGroup';
 
 type Props = {
   issueCache: GitHubIssueMap,
@@ -43,10 +42,5 @@ export default function SuspendingErrorView({
     );
   }
 
-  return (
-    <>
-      {GitHubUI}
-      <WorkplaceGroup />
-    </>
-  );
+  return <>{GitHubUI}</>;
 }

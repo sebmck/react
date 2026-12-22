@@ -12,7 +12,6 @@
 
 const ReactDOMServerIntegrationUtils = require('./utils/ReactDOMServerIntegrationTestUtils');
 // Set by `yarn test-fire`.
-const {disableInputAttributeSyncing} = require('shared/ReactFeatureFlags');
 
 let React;
 let ReactDOMClient;
@@ -35,7 +34,7 @@ function initModules() {
 const {resetModules, itRenders} = ReactDOMServerIntegrationUtils(initModules);
 
 // TODO: Run this in React Fire mode after we figure out the SSR behavior.
-const desc = disableInputAttributeSyncing ? xdescribe : describe;
+const desc = describe;
 desc('ReactDOMServerIntegrationCheckbox', () => {
   beforeEach(() => {
     resetModules();

@@ -30,12 +30,8 @@ import type {
   Instance,
   TimeoutHandle,
   NoTimeout,
-  ActivityInstance,
-  SuspenseInstance,
   TransitionStatus,
 } from './ReactFiberConfig';
-import type {Transition} from 'react/src/ReactStartTransition';
-import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {StateUpdate} from './ReactFiberStateQueue';
 import type {ComponentStackNode} from 'react-server/src/ReactFizzComponentStack';
 import type {ThenableState} from './ReactFiberThenable';
@@ -234,11 +230,6 @@ type BaseFiberRootProperties = {
   // The lanes of the finished tree that timeoutHandle or cancelPendingCommit
   // is holding back. Only meaningful while one of them is set.
   suspendedCommitLanes: Lanes,
-  // Top context object, used by renderSubtreeIntoContainer
-  // These only exist without disableLegacyContext.
-  context: Object | null,
-  pendingContext: Object | null,
-
   // Used to create a linked list that represent all the roots that have
   // pending work scheduled on them.
   next: FiberRoot | null,
@@ -316,79 +307,6 @@ type UpdaterTrackingOnlyFiberRootProperties = {
   pendingUpdatersLaneMap: LaneMap<Set<Fiber>>,
 };
 
-export type SuspenseHydrationCallbacks = {
-  +onHydrated?: (
-    hydrationBoundary: SuspenseInstance | ActivityInstance,
-  ) => void,
-  +onDeleted?: (hydrationBoundary: SuspenseInstance | ActivityInstance) => void,
-  ...
-};
-
-// The follow fields are only used by enableSuspenseCallback for hydration.
-type SuspenseCallbackOnlyFiberRootProperties = {
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
-};
-
-export type TransitionTracingCallbacks = {
-  onTransitionStart?: (transitionName: string, startTime: number) => void,
-  onTransitionProgress?: (
-    transitionName: string,
-    startTime: number,
-    currentTime: number,
-    pending: Array<{name: null | string}>,
-  ) => void,
-  onTransitionIncomplete?: (
-    transitionName: string,
-    startTime: number,
-    deletions: Array<{
-      type: string,
-      name?: string | null,
-      endTime: number,
-    }>,
-  ) => void,
-  onTransitionComplete?: (
-    transitionName: string,
-    startTime: number,
-    endTime: number,
-  ) => void,
-  onMarkerProgress?: (
-    transitionName: string,
-    marker: string,
-    startTime: number,
-    currentTime: number,
-    pending: Array<{name: null | string}>,
-  ) => void,
-  onMarkerIncomplete?: (
-    transitionName: string,
-    marker: string,
-    startTime: number,
-    deletions: Array<{
-      type: string,
-      name?: string | null,
-      endTime: number,
-    }>,
-  ) => void,
-  onMarkerComplete?: (
-    transitionName: string,
-    marker: string,
-    startTime: number,
-    endTime: number,
-  ) => void,
-};
-
-// The following fields are only used in transition tracing in Profile builds
-type TransitionTracingOnlyFiberRootProperties = {
-  transitionCallbacks: null | TransitionTracingCallbacks,
-  transitionLanes: LaneMap<Set<Transition> | null>,
-  // Transitions on the root can be represented as a bunch of tracing markers.
-  // Each entangled group of transitions can be treated as a tracing marker.
-  // It will have a set of pending suspense boundaries. These transitions
-  // are considered complete when the pending suspense boundaries set is
-  // empty. We can represent this as a Map of transitions to suspense
-  // boundary sets
-  incompleteTransitions: Map<Transition, TracingMarkerInstance>,
-};
-
 type ProfilerCommitHooksOnlyFiberRootProperties = {
   effectDuration: number,
   passiveEffectDuration: number,
@@ -399,9 +317,7 @@ type ProfilerCommitHooksOnlyFiberRootProperties = {
 // The types are defined separately within this file to ensure they stay in sync.
 export type FiberRoot = {
   ...BaseFiberRootProperties,
-  ...SuspenseCallbackOnlyFiberRootProperties,
   ...UpdaterTrackingOnlyFiberRootProperties,
-  ...TransitionTracingOnlyFiberRootProperties,
   ...ProfilerCommitHooksOnlyFiberRootProperties,
 };
 
