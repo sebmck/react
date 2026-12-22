@@ -67,7 +67,7 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**Turn off the React DevTools extension you have installed.** It doesn't work with this branch: it shows the wrong components, and it can even break the page. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
+**DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
 Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
@@ -195,14 +195,16 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | An extra view transition if an urgent update hides what another one was changing | Open |
 | Random apps for hydration | Written, being tested |
 | ES modules in the same packages, so that apps only ship what they use | They work, and are being tested |
-| DevTools that work with this branch, and released ones that don't attach to it | Being tested |
+| An API for DevTools, so that they don't read or change fibers | Planned |
 | Faster tests and builds | Being looked into |
 
 ### Known gaps
 
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
-- **React DevTools** that are already released don't work with this branch. They read fibers directly and don't know about updates without one, so components go missing from the tree, and the Profiler shows wrong times. They also change fibers, for example when they highlight a component, and that can break the page. Only the version on this branch knows how this React works.
+- **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
+- **DevTools on this branch can still crash** when a `Suspense` boundary that was visible suspends again, and in the Profiler. Seven of their own tests fail because of that.
+- **Some small updates are slower than in React today.** In milliseconds: setting state in 100 places of a page takes 0.32 instead of 0.22, a context that 1 of 2,000 rows reads 0.14 instead of 0.08, a store that 4,000 components read 2.3 instead of 1.9, and state in a component 300 levels deep 0.06 instead of 0.04.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
 

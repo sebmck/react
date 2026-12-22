@@ -883,7 +883,10 @@ export function injectIntoDevTools(): boolean {
     bundleType: __DEV__ ? 1 : 0, // Might add PROFILE later.
     version: rendererVersion,
     rendererPackageName: rendererPackageName,
-    currentDispatcherRef: ReactSharedInternals,
+    // React DevTools that were released before this looked for `currentDispatcherRef`,
+    // and don't attach without it. They can't read these fibers, and what they write to
+    // them breaks the page. The ones in this repository know both names.
+    dispatcherRef: ReactSharedInternals,
     // Enables DevTools to detect reconciler version rather than renderer version
     // which may not match for third party renderers.
     reconcilerVersion: ReactVersion,

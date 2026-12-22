@@ -165,9 +165,11 @@ export type ReactRenderer = {
   scheduleRetry?: ?(fiber: Object) => void,
   setSuspenseHandler?: ?(shouldSuspend: (fiber: Object) => boolean) => void,
   // Only injected by React v16.8+ in order to support hooks inspection.
-  // Only with one permanent tree.
-  forEachDirectUpdate?: ForEachDirectUpdate,
   currentDispatcherRef?: LegacyDispatcherRef | CurrentDispatcherRef,
+  // Its name if each node has one permanent fiber.
+  dispatcherRef?: CurrentDispatcherRef,
+  // Only injected if each node has one permanent fiber.
+  forEachDirectUpdate?: ForEachDirectUpdate,
   // Only injected by React v16.9+ in DEV mode.
   // Enables DevTools to append owners-only component stack to error messages.
   getCurrentFiber?: (() => Fiber | null) | null,

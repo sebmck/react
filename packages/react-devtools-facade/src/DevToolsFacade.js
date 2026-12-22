@@ -83,7 +83,8 @@ function initializeRendererInternals(
     getDisplayNameForFiber,
     ReactTypeOfWork,
     ReactPriorityLevels,
-    currentDispatcherRef: renderer.currentDispatcherRef,
+    currentDispatcherRef:
+      renderer.dispatcherRef || renderer.currentDispatcherRef,
     forEachDirectUpdate: renderer.forEachDirectUpdate,
   });
 }
