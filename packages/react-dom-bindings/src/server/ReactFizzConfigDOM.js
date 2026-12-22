@@ -48,7 +48,6 @@ import {
 import type {
   Destination,
   Chunk,
-  PrecomputedChunk,
 } from 'react-server/src/ReactServerStreamConfig';
 
 import type {FormStatus} from '../shared/ReactDOMFormActions';
@@ -57,7 +56,6 @@ import {
   writeChunk,
   writeChunkAndReturn,
   stringToChunk,
-  stringToPrecomputedChunk,
   readAsDataURL,
 } from 'react-server/src/ReactServerStreamConfig';
 import {
@@ -156,14 +154,14 @@ type NonceOption =
 // temporary working state or are never used in the prerender pass.
 export type RenderState = {
   // These can be recreated from resumable state.
-  placeholderPrefix: PrecomputedChunk,
-  segmentPrefix: PrecomputedChunk,
-  boundaryPrefix: PrecomputedChunk,
+  placeholderPrefix: string,
+  segmentPrefix: string,
+  boundaryPrefix: string,
 
   // inline script streaming format, unused if using external runtime / data
-  startInlineScript: PrecomputedChunk,
+  startInlineScript: string,
 
-  startInlineStyle: PrecomputedChunk,
+  startInlineStyle: string,
 
   // the preamble must always flush before resuming, so all these chunks must
   // be null or empty when resuming.
@@ -173,13 +171,13 @@ export type RenderState = {
 
   // external runtime script chunks
   externalRuntimeScript: null | ExternalRuntimeScript,
-  bootstrapChunks: Array<Chunk | PrecomputedChunk>,
-  importMapChunks: Array<Chunk | PrecomputedChunk>,
+  bootstrapChunks: Array<string>,
+  importMapChunks: Array<string>,
 
   // Hoistable chunks
-  charsetChunks: Array<Chunk | PrecomputedChunk>,
-  viewportChunks: Array<Chunk | PrecomputedChunk>,
-  hoistableChunks: Array<Chunk | PrecomputedChunk>,
+  charsetChunks: Array<string>,
+  viewportChunks: Array<string>,
+  hoistableChunks: Array<string>,
 
   // Headers queues for Resources that can flush early
   onHeaders: void | ((headers: HeadersDescriptor) => void),
@@ -325,19 +323,19 @@ export type ResumableState = {
 
 let currentlyFlushingRenderState: RenderState | null = null;
 
-const dataElementQuotedEnd = stringToPrecomputedChunk('"></template>');
+const dataElementQuotedEnd = '"></template>';
 
-const startInlineScript = stringToPrecomputedChunk('<script');
-const endInlineScript = stringToPrecomputedChunk('</script>');
+const startInlineScript = '<script';
+const endInlineScript = '</script>';
 
-const startScriptSrc = stringToPrecomputedChunk('<script src="');
-const startModuleSrc = stringToPrecomputedChunk('<script type="module" src="');
-const scriptNonce = stringToPrecomputedChunk(' nonce="');
-const scriptIntegirty = stringToPrecomputedChunk(' integrity="');
-const scriptCrossOrigin = stringToPrecomputedChunk(' crossorigin="');
-const endAsyncScript = stringToPrecomputedChunk(' async=""></script>');
+const startScriptSrc = '<script src="';
+const startModuleSrc = '<script type="module" src="';
+const scriptNonce = ' nonce="';
+const scriptIntegirty = ' integrity="';
+const scriptCrossOrigin = ' crossorigin="';
+const endAsyncScript = ' async=""></script>';
 
-const startInlineStyle = stringToPrecomputedChunk('<style');
+const startInlineStyle = '<style';
 
 /**
  * This escaping function is designed to work with with inline scripts where the entire
@@ -370,13 +368,11 @@ export type BootstrapScriptDescriptor = {
 };
 export type ExternalRuntimeScript = {
   src: string,
-  chunks: Array<Chunk | PrecomputedChunk>,
+  chunks: Array<string>,
 };
 
-const importMapScriptStart = stringToPrecomputedChunk(
-  '<script type="importmap">',
-);
-const importMapScriptEnd = stringToPrecomputedChunk('</script>');
+const importMapScriptStart = '<script type="importmap">';
+const importMapScriptEnd = '</script>';
 
 // Since we store headers as strings we deal with their length in utf16 code units
 // rather than visual characters or the utf8 encoding that is used for most binary
@@ -413,20 +409,16 @@ export function createRenderState(
   const inlineScriptWithNonce =
     nonceScript === undefined
       ? startInlineScript
-      : stringToPrecomputedChunk(
-          '<script nonce="' + escapeTextForBrowser(nonceScript) + '"',
-        );
+      : '<script nonce="' + escapeTextForBrowser(nonceScript) + '"';
   const nonceStyle =
     typeof nonce === 'string' ? undefined : nonce && nonce.style;
   const inlineStyleWithNonce =
     nonceStyle === undefined
       ? startInlineStyle
-      : stringToPrecomputedChunk(
-          '<style nonce="' + escapeTextForBrowser(nonceStyle) + '"',
-        );
+      : '<style nonce="' + escapeTextForBrowser(nonceStyle) + '"';
   const idPrefix = resumableState.idPrefix;
 
-  const bootstrapChunks: Array<Chunk | PrecomputedChunk> = [];
+  const bootstrapChunks: Array<string> = [];
   let externalRuntimeScript: null | ExternalRuntimeScript = null;
   const {bootstrapScriptContent, bootstrapScripts, bootstrapModules} =
     resumableState;
@@ -434,9 +426,9 @@ export function createRenderState(
     bootstrapChunks.push(inlineScriptWithNonce);
     pushCompletedShellIdAttribute(bootstrapChunks, resumableState);
     bootstrapChunks.push(
-      endOfStartTag,
-      stringToChunk(escapeEntireInlineScriptContent(bootstrapScriptContent)),
-      endInlineScript,
+      endOfStartTag +
+        escapeEntireInlineScriptContent(bootstrapScriptContent) +
+        endInlineScript,
     );
   }
   if (enableFizzExternalRuntime) {
@@ -469,21 +461,17 @@ export function createRenderState(
     }
   }
 
-  const importMapChunks: Array<Chunk | PrecomputedChunk> = [];
+  const importMapChunks: Array<string> = [];
   if (importMap !== undefined) {
     const map = importMap;
     importMapChunks.push(
       nonceScript === undefined
         ? importMapScriptStart
-        : stringToPrecomputedChunk(
-            '<script type="importmap" nonce="' +
-              escapeTextForBrowser(nonceScript) +
-              '">',
-          ),
+        : '<script type="importmap" nonce="' +
+            escapeTextForBrowser(nonceScript) +
+            '">',
     );
-    importMapChunks.push(
-      stringToChunk(escapeEntireInlineScriptContent(JSON.stringify(map))),
-    );
+    importMapChunks.push(escapeEntireInlineScriptContent(JSON.stringify(map)));
     importMapChunks.push(importMapScriptEnd);
   }
   if (__DEV__) {
@@ -512,9 +500,9 @@ export function createRenderState(
       }
     : null;
   const renderState: RenderState = {
-    placeholderPrefix: stringToPrecomputedChunk(idPrefix + 'P:'),
-    segmentPrefix: stringToPrecomputedChunk(idPrefix + 'S:'),
-    boundaryPrefix: stringToPrecomputedChunk(idPrefix + 'B:'),
+    placeholderPrefix: idPrefix + 'P:',
+    segmentPrefix: idPrefix + 'S:',
+    boundaryPrefix: idPrefix + 'B:',
     startInlineScript: inlineScriptWithNonce,
     startInlineStyle: inlineStyleWithNonce,
     preamble: createPreambleState(),
@@ -595,30 +583,20 @@ export function createRenderState(
 
       preloadBootstrapScriptOrModule(resumableState, renderState, src, props);
 
-      bootstrapChunks.push(
-        startScriptSrc,
-        stringToChunk(escapeTextForBrowser(src)),
-        attributeEnd,
-      );
+      bootstrapChunks.push(startScriptSrc + escapeTextForBrowser(src) + '"');
       if (nonceScript) {
         bootstrapChunks.push(
-          scriptNonce,
-          stringToChunk(escapeTextForBrowser(nonceScript)),
-          attributeEnd,
+          scriptNonce + escapeTextForBrowser(nonceScript) + '"',
         );
       }
       if (typeof integrity === 'string') {
         bootstrapChunks.push(
-          scriptIntegirty,
-          stringToChunk(escapeTextForBrowser(integrity)),
-          attributeEnd,
+          scriptIntegirty + escapeTextForBrowser(integrity) + '"',
         );
       }
       if (typeof crossOrigin === 'string') {
         bootstrapChunks.push(
-          scriptCrossOrigin,
-          stringToChunk(escapeTextForBrowser(crossOrigin)),
-          attributeEnd,
+          scriptCrossOrigin + escapeTextForBrowser(crossOrigin) + '"',
         );
       }
       pushCompletedShellIdAttribute(bootstrapChunks, resumableState);
@@ -652,30 +630,20 @@ export function createRenderState(
 
       preloadBootstrapScriptOrModule(resumableState, renderState, src, props);
 
-      bootstrapChunks.push(
-        startModuleSrc,
-        stringToChunk(escapeTextForBrowser(src)),
-        attributeEnd,
-      );
+      bootstrapChunks.push(startModuleSrc + escapeTextForBrowser(src) + '"');
       if (nonceScript) {
         bootstrapChunks.push(
-          scriptNonce,
-          stringToChunk(escapeTextForBrowser(nonceScript)),
-          attributeEnd,
+          scriptNonce + escapeTextForBrowser(nonceScript) + '"',
         );
       }
       if (typeof integrity === 'string') {
         bootstrapChunks.push(
-          scriptIntegirty,
-          stringToChunk(escapeTextForBrowser(integrity)),
-          attributeEnd,
+          scriptIntegirty + escapeTextForBrowser(integrity) + '"',
         );
       }
       if (typeof crossOrigin === 'string') {
         bootstrapChunks.push(
-          scriptCrossOrigin,
-          stringToChunk(escapeTextForBrowser(crossOrigin)),
-          attributeEnd,
+          scriptCrossOrigin + escapeTextForBrowser(crossOrigin) + '"',
         );
       }
       pushCompletedShellIdAttribute(bootstrapChunks, resumableState);
@@ -796,9 +764,9 @@ export function completeResumableState(resumableState: ResumableState): void {
 }
 
 export type PreambleState = {
-  htmlChunks: null | Array<Chunk | PrecomputedChunk>,
-  headChunks: null | Array<Chunk | PrecomputedChunk>,
-  bodyChunks: null | Array<Chunk | PrecomputedChunk>,
+  htmlChunks: null | Array<string>,
+  headChunks: null | Array<string>,
+  bodyChunks: null | Array<string>,
 };
 export function createPreambleState(): PreambleState {
   return {
@@ -1212,10 +1180,10 @@ function encodeHTMLTextNode(text: string): string {
   return escapeTextForBrowser(text);
 }
 
-const textSeparator = stringToPrecomputedChunk('<!-- -->');
+const textSeparator = '<!-- -->';
 
 export function pushTextInstance(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   text: string,
   renderState: RenderState,
   textEmbedded: boolean,
@@ -1227,14 +1195,14 @@ export function pushTextInstance(
   if (textEmbedded) {
     target.push(textSeparator);
   }
-  target.push(stringToChunk(encodeHTMLTextNode(text)));
+  target.push(encodeHTMLTextNode(text));
   return true;
 }
 
 // Called when Fizz is done with a Segment. Currently the only purpose is to conditionally
 // emit a text separator when we don't know for sure it is safe to omit
 export function pushSegmentFinale(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
   lastPushedText: boolean,
   textEmbedded: boolean,
@@ -1244,8 +1212,20 @@ export function pushSegmentFinale(
   }
 }
 
+// Rendering only creates strings. Once Fizz is done with a Segment, everything
+// between two of its children gets encoded in one go, because that takes much
+// less time than encoding each tag and text.
+export function pushEncodedChunks(
+  target: Array<Chunk>,
+  html: Array<string>,
+  start: number,
+  end: number,
+): void {
+  target.push(stringToChunk(html.slice(start, end).join('')));
+}
+
 function pushViewTransitionAttributes(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   formatContext: FormatContext,
 ): void {
   if (!enableViewTransition) {
@@ -1293,27 +1273,20 @@ function pushViewTransitionAttributes(
   }
 }
 
-const styleNameCache: Map<string, PrecomputedChunk> = new Map();
-function processStyleName(styleName: string): PrecomputedChunk {
+const styleNameCache: Map<string, string> = new Map();
+function processStyleName(styleName: string): string {
   const chunk = styleNameCache.get(styleName);
   if (chunk !== undefined) {
     return chunk;
   }
-  const result = stringToPrecomputedChunk(
-    escapeTextForBrowser(hyphenateStyleName(styleName)),
-  );
+  const result = escapeTextForBrowser(hyphenateStyleName(styleName));
   styleNameCache.set(styleName, result);
   return result;
 }
 
-const styleAttributeStart = stringToPrecomputedChunk(' style="');
-const styleAssign = stringToPrecomputedChunk(':');
-const styleSeparator = stringToPrecomputedChunk(';');
+const styleAttributeStart = ' style="';
 
-function pushStyleAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
-  style: Object,
-): void {
+function pushStyleAttribute(target: Array<string>, style: Object): void {
   if (typeof style !== 'object') {
     throw new Error(
       'The `style` prop expects a mapping from style properties to values, ' +
@@ -1348,13 +1321,11 @@ function pushStyleAttribute(
     let valueChunk;
     const isCustomProperty = styleName.indexOf('--') === 0;
     if (isCustomProperty) {
-      nameChunk = stringToChunk(escapeTextForBrowser(styleName));
+      nameChunk = escapeTextForBrowser(styleName);
       if (__DEV__) {
         checkCSSPropertyStringCoercion(styleValue, styleName);
       }
-      valueChunk = stringToChunk(
-        escapeTextForBrowser(('' + styleValue).trim()),
-      );
+      valueChunk = escapeTextForBrowser(('' + styleValue).trim());
     } else {
       if (__DEV__) {
         warnValidStyle(styleName, styleValue);
@@ -1363,49 +1334,42 @@ function pushStyleAttribute(
       nameChunk = processStyleName(styleName);
       if (typeof styleValue === 'number') {
         if (styleValue !== 0 && !isUnitlessNumber(styleName)) {
-          valueChunk = stringToChunk(styleValue + 'px'); // Presumes implicit 'px' suffix for unitless numbers
+          valueChunk = styleValue + 'px'; // Presumes implicit 'px' suffix for unitless numbers
         } else {
-          valueChunk = stringToChunk('' + styleValue);
+          valueChunk = '' + styleValue;
         }
       } else {
         if (__DEV__) {
           checkCSSPropertyStringCoercion(styleValue, styleName);
         }
-        valueChunk = stringToChunk(
-          escapeTextForBrowser(('' + styleValue).trim()),
-        );
+        valueChunk = escapeTextForBrowser(('' + styleValue).trim());
       }
     }
     if (isFirst) {
       isFirst = false;
       // If it's first, we don't need any separators prefixed.
-      target.push(styleAttributeStart, nameChunk, styleAssign, valueChunk);
+      target.push(styleAttributeStart + nameChunk + ':' + valueChunk);
     } else {
-      target.push(styleSeparator, nameChunk, styleAssign, valueChunk);
+      target.push(';' + nameChunk + ':' + valueChunk);
     }
   }
   if (!isFirst) {
-    target.push(attributeEnd);
+    target.push('"');
   }
 }
 
-const attributeSeparator = stringToPrecomputedChunk(' ');
-const attributeAssign = stringToPrecomputedChunk('="');
-const attributeEnd = stringToPrecomputedChunk('"');
-const attributeEmptyString = stringToPrecomputedChunk('=""');
-
 function pushBooleanAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   name: string,
   value: string | boolean | number | Function | Object, // not null or undefined
 ): void {
   if (value && typeof value !== 'function' && typeof value !== 'symbol') {
-    target.push(attributeSeparator, stringToChunk(name), attributeEmptyString);
+    target.push(' ' + name + '=""');
   }
 }
 
 function pushStringAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   name: string,
   value: string | boolean | number | Function | Object, // not null or undefined
 ): void {
@@ -1414,13 +1378,7 @@ function pushStringAttribute(
     typeof value !== 'symbol' &&
     typeof value !== 'boolean'
   ) {
-    target.push(
-      attributeSeparator,
-      stringToChunk(name),
-      attributeAssign,
-      stringToChunk(escapeTextForBrowser(value)),
-      attributeEnd,
-    );
+    target.push(' ' + name + '="' + escapeTextForBrowser(value) + '"');
   }
 }
 
@@ -1432,21 +1390,19 @@ function makeFormFieldPrefix(resumableState: ResumableState): string {
 
 // Since this will likely be repeated a lot in the HTML, we use a more concise message
 // than on the client and hopefully it's googleable.
-const actionJavaScriptURL = stringToPrecomputedChunk(
-  escapeTextForBrowser(
-    // eslint-disable-next-line no-script-url
-    "javascript:throw new Error('React form unexpectedly submitted.')",
-  ),
+const actionJavaScriptURL = escapeTextForBrowser(
+  // eslint-disable-next-line no-script-url
+  "javascript:throw new Error('React form unexpectedly submitted.')",
 );
 
-const startHiddenInputChunk = stringToPrecomputedChunk('<input type="hidden"');
+const startHiddenInputChunk = '<input type="hidden"';
 
 function pushAdditionalFormField(
-  this: Array<Chunk | PrecomputedChunk>,
+  this: Array<string>,
   value: string | File,
   key: string,
 ): void {
-  const target: Array<Chunk | PrecomputedChunk> = this;
+  const target: Array<string> = this;
   target.push(startHiddenInputChunk);
   validateAdditionalFormField(value, key);
   pushStringAttribute(target, 'name', key);
@@ -1455,7 +1411,7 @@ function pushAdditionalFormField(
 }
 
 function pushAdditionalFormFields(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   formData: void | null | FormData,
 ) {
   if (formData != null) {
@@ -1515,7 +1471,7 @@ function getCustomFormFields(
 }
 
 function pushFormActionAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   resumableState: ResumableState,
   renderState: RenderState,
   formAction: any,
@@ -1569,13 +1525,7 @@ function pushFormActionAttribute(
       // manually submitted or if someone calls stopPropagation before React gets the event.
       // If CSP is used to block javascript: URLs that's fine too. It just won't show this
       // error message but the URL will be logged.
-      target.push(
-        attributeSeparator,
-        stringToChunk('formAction'),
-        attributeAssign,
-        actionJavaScriptURL,
-        attributeEnd,
-      );
+      target.push(' formAction="' + actionJavaScriptURL + '"');
       name = null;
       formAction = null;
       formEncType = null;
@@ -1604,10 +1554,7 @@ function pushFormActionAttribute(
 
 let blobCache: null | WeakMap<Blob, Thenable<string>> = null;
 
-function pushSrcObjectAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
-  blob: Blob,
-): void {
+function pushSrcObjectAttribute(target: Array<string>, blob: Blob): void {
   // Throwing a Promise style suspense read of the Blob content.
   if (blobCache === null) {
     blobCache = new WeakMap();
@@ -1634,17 +1581,11 @@ function pushSrcObjectAttribute(
     throw thenable;
   }
   const url = thenable.value;
-  target.push(
-    attributeSeparator,
-    stringToChunk('src'),
-    attributeAssign,
-    stringToChunk(escapeTextForBrowser(url)),
-    attributeEnd,
-  );
+  target.push(' src="' + escapeTextForBrowser(url) + '"');
 }
 
 function pushAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   name: string,
   value: string | boolean | number | Function | Object, // not null or undefined
 ): void {
@@ -1724,11 +1665,7 @@ function pushAttribute(
       }
       const sanitizedValue = sanitizeURL('' + value);
       target.push(
-        attributeSeparator,
-        stringToChunk(name),
-        attributeAssign,
-        stringToChunk(escapeTextForBrowser(sanitizedValue)),
-        attributeEnd,
+        ' ' + name + '="' + escapeTextForBrowser(sanitizedValue) + '"',
       );
       return;
     }
@@ -1758,13 +1695,7 @@ function pushAttribute(
         checkAttributeStringCoercion(value, name);
       }
       const sanitizedValue = sanitizeURL('' + value);
-      target.push(
-        attributeSeparator,
-        stringToChunk('xlink:href'),
-        attributeAssign,
-        stringToChunk(escapeTextForBrowser(sanitizedValue)),
-        attributeEnd,
-      );
+      target.push(' xlink:href="' + escapeTextForBrowser(sanitizedValue) + '"');
       return;
     }
     case 'contentEditable':
@@ -1780,13 +1711,7 @@ function pushAttribute(
       // In React, we let users pass `true` and `false` even though technically
       // these aren't boolean attributes (they are coerced to strings).
       if (typeof value !== 'function' && typeof value !== 'symbol') {
-        target.push(
-          attributeSeparator,
-          stringToChunk(name),
-          attributeAssign,
-          stringToChunk(escapeTextForBrowser(value)),
-          attributeEnd,
-        );
+        target.push(' ' + name + '="' + escapeTextForBrowser(value) + '"');
       }
       return;
     }
@@ -1830,11 +1755,7 @@ function pushAttribute(
     case 'itemScope': {
       // Boolean
       if (value && typeof value !== 'function' && typeof value !== 'symbol') {
-        target.push(
-          attributeSeparator,
-          stringToChunk(name),
-          attributeEmptyString,
-        );
+        target.push(' ' + name + '=""');
       }
       return;
     }
@@ -1842,21 +1763,11 @@ function pushAttribute(
     case 'download': {
       // Overloaded Boolean
       if (value === true) {
-        target.push(
-          attributeSeparator,
-          stringToChunk(name),
-          attributeEmptyString,
-        );
+        target.push(' ' + name + '=""');
       } else if (value === false) {
         // Ignored
       } else if (typeof value !== 'function' && typeof value !== 'symbol') {
-        target.push(
-          attributeSeparator,
-          stringToChunk(name),
-          attributeAssign,
-          stringToChunk(escapeTextForBrowser(value)),
-          attributeEnd,
-        );
+        target.push(' ' + name + '="' + escapeTextForBrowser(value) + '"');
       }
       return;
     }
@@ -1871,13 +1782,7 @@ function pushAttribute(
         !isNaN(value) &&
         (value as any) >= 1
       ) {
-        target.push(
-          attributeSeparator,
-          stringToChunk(name),
-          attributeAssign,
-          stringToChunk(escapeTextForBrowser(value)),
-          attributeEnd,
-        );
+        target.push(' ' + name + '="' + escapeTextForBrowser(value) + '"');
       }
       return;
     }
@@ -1889,13 +1794,7 @@ function pushAttribute(
         typeof value !== 'symbol' &&
         !isNaN(value)
       ) {
-        target.push(
-          attributeSeparator,
-          stringToChunk(name),
-          attributeAssign,
-          stringToChunk(escapeTextForBrowser(value)),
-          attributeEnd,
-        );
+        target.push(' ' + name + '="' + escapeTextForBrowser(value) + '"');
       }
       return;
     }
@@ -1952,24 +1851,16 @@ function pushAttribute(
           }
         }
         target.push(
-          attributeSeparator,
-          stringToChunk(attributeName),
-          attributeAssign,
-          stringToChunk(escapeTextForBrowser(value)),
-          attributeEnd,
+          ' ' + attributeName + '="' + escapeTextForBrowser(value) + '"',
         );
       }
   }
 }
 
-const endOfStartTag = stringToPrecomputedChunk('>');
-const endOfStartTagSelfClosing = stringToPrecomputedChunk('/>');
+const endOfStartTag = '>';
+const endOfStartTagSelfClosing = '/>';
 
-function pushInnerHTML(
-  target: Array<Chunk | PrecomputedChunk>,
-  innerHTML: any,
-  children: any,
-) {
+function pushInnerHTML(target: Array<string>, innerHTML: any, children: any) {
   if (innerHTML != null) {
     if (children != null) {
       throw new Error(
@@ -1990,7 +1881,7 @@ function pushInnerHTML(
       if (__DEV__) {
         checkHtmlStringCoercion(html);
       }
-      target.push(stringToChunk('' + html));
+      target.push('' + html);
     }
   }
 }
@@ -2032,7 +1923,7 @@ function checkSelectProp(props: any, propName: string) {
 }
 
 function pushStartAnchor(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   formatContext: FormatContext,
 ): ReactNodeList {
@@ -2076,14 +1967,14 @@ function pushStartAnchor(
   if (typeof children === 'string') {
     // Special case children as a string to avoid the unnecessary comment.
     // TODO: Remove this special case after the general optimization is in place.
-    target.push(stringToChunk(encodeHTMLTextNode(children)));
+    target.push(encodeHTMLTextNode(children));
     return null;
   }
   return children;
 }
 
 function pushStartObject(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   formatContext: FormatContext,
 ): ReactNodeList {
@@ -2121,13 +2012,7 @@ function pushStartObject(
             }
             break;
           }
-          target.push(
-            attributeSeparator,
-            stringToChunk('data'),
-            attributeAssign,
-            stringToChunk(escapeTextForBrowser(sanitizedValue)),
-            attributeEnd,
-          );
+          target.push(' data="' + escapeTextForBrowser(sanitizedValue) + '"');
           break;
         }
         default:
@@ -2144,14 +2029,14 @@ function pushStartObject(
   if (typeof children === 'string') {
     // Special case children as a string to avoid the unnecessary comment.
     // TODO: Remove this special case after the general optimization is in place.
-    target.push(stringToChunk(encodeHTMLTextNode(children)));
+    target.push(encodeHTMLTextNode(children));
     return null;
   }
   return children;
 }
 
 function pushStartSelect(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   formatContext: FormatContext,
 ): ReactNodeList {
@@ -2241,10 +2126,10 @@ function flattenOptionChildren(children: mixed): string {
   return content;
 }
 
-const selectedMarkerAttribute = stringToPrecomputedChunk(' selected=""');
+const selectedMarkerAttribute = ' selected=""';
 
 function pushStartOption(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   formatContext: FormatContext,
 ): ReactNodeList {
@@ -2344,8 +2229,7 @@ function pushStartOption(
   return children;
 }
 
-const formReplayingRuntimeScript =
-  stringToPrecomputedChunk(formReplayingRuntime);
+const formReplayingRuntimeScript = formReplayingRuntime;
 
 function injectFormReplayingRuntime(
   resumableState: ResumableState,
@@ -2371,9 +2255,7 @@ function injectFormReplayingRuntime(
       bootstrapChunks.push(renderState.startInlineScript);
       pushCompletedShellIdAttribute(bootstrapChunks, resumableState);
       bootstrapChunks.push(
-        endOfStartTag,
-        formReplayingRuntimeScript,
-        endInlineScript,
+        endOfStartTag + formReplayingRuntimeScript + endInlineScript,
       );
     } else {
       // Otherwise we added to the beginning of the scripts. This will mean that it
@@ -2388,23 +2270,19 @@ function injectFormReplayingRuntime(
   }
 }
 
-const formStateMarkerIsMatching = stringToPrecomputedChunk('<!--F!-->');
-const formStateMarkerIsNotMatching = stringToPrecomputedChunk('<!--F-->');
+const formStateMarkerIsMatching = '<!--F!-->';
+const formStateMarkerIsNotMatching = '<!--F-->';
 
-export function pushFormStateMarkerIsMatching(
-  target: Array<Chunk | PrecomputedChunk>,
-) {
+export function pushFormStateMarkerIsMatching(target: Array<string>) {
   target.push(formStateMarkerIsMatching);
 }
 
-export function pushFormStateMarkerIsNotMatching(
-  target: Array<Chunk | PrecomputedChunk>,
-) {
+export function pushFormStateMarkerIsNotMatching(target: Array<string>) {
   target.push(formStateMarkerIsNotMatching);
 }
 
 function pushStartForm(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -2491,13 +2369,7 @@ function pushStartForm(
       // manually submitted or if someone calls stopPropagation before React gets the event.
       // If CSP is used to block javascript: URLs that's fine too. It just won't show this
       // error message but the URL will be logged.
-      target.push(
-        attributeSeparator,
-        stringToChunk('action'),
-        attributeAssign,
-        actionJavaScriptURL,
-        attributeEnd,
-      );
+      target.push(' action="' + actionJavaScriptURL + '"');
       formAction = null;
       formEncType = null;
       formMethod = null;
@@ -2533,14 +2405,14 @@ function pushStartForm(
   if (typeof children === 'string') {
     // Special case children as a string to avoid the unnecessary comment.
     // TODO: Remove this special case after the general optimization is in place.
-    target.push(stringToChunk(encodeHTMLTextNode(children)));
+    target.push(encodeHTMLTextNode(children));
     return null;
   }
   return children;
 }
 
 function pushInput(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -2685,7 +2557,7 @@ function pushInput(
 }
 
 function pushStartButton(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -2772,7 +2644,7 @@ function pushStartButton(
   if (typeof children === 'string') {
     // Special case children as a string to avoid the unnecessary comment.
     // TODO: Remove this special case after the general optimization is in place.
-    target.push(stringToChunk(encodeHTMLTextNode(children)));
+    target.push(encodeHTMLTextNode(children));
     return null;
   }
 
@@ -2780,7 +2652,7 @@ function pushStartButton(
 }
 
 function pushStartTextArea(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   formatContext: FormatContext,
 ): ReactNodeList {
@@ -2895,14 +2767,14 @@ function pushStartTextArea(
     if (__DEV__) {
       checkAttributeStringCoercion(value, 'value');
     }
-    target.push(stringToChunk(encodeHTMLTextNode('' + value)));
+    target.push(encodeHTMLTextNode('' + value));
   }
 
   return null;
 }
 
 function pushMeta(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   renderState: RenderState,
   textEmbedded: boolean,
@@ -2963,7 +2835,7 @@ function pushMeta(
 }
 
 function pushLink(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -3047,9 +2919,9 @@ function pushLink(
         // to create a StyleQueue
         if (!styleQueue) {
           styleQueue = {
-            precedence: stringToChunk(escapeTextForBrowser(precedence)),
-            rules: [] as Array<Chunk | PrecomputedChunk>,
-            hrefs: [] as Array<Chunk | PrecomputedChunk>,
+            precedence: escapeTextForBrowser(precedence),
+            rules: [] as Array<string>,
+            hrefs: [] as Array<string>,
             sheets: new Map() as Map<string, StylesheetResource>,
           };
           renderState.styles.set(precedence, styleQueue);
@@ -3138,10 +3010,7 @@ function pushLink(
   }
 }
 
-function pushLinkImpl(
-  target: Array<Chunk | PrecomputedChunk>,
-  props: Object,
-): null {
+function pushLinkImpl(target: Array<string>, props: Object): null {
   target.push(startChunkForTag('link'));
 
   for (const propKey in props) {
@@ -3171,7 +3040,7 @@ function pushLinkImpl(
 }
 
 function pushStyle(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -3255,9 +3124,9 @@ function pushStyle(
       // This is the first time we've encountered this precedence we need
       // to create a StyleQueue.
       styleQueue = {
-        precedence: stringToChunk(escapeTextForBrowser(precedence)),
-        rules: [] as Array<Chunk | PrecomputedChunk>,
-        hrefs: [] as Array<Chunk | PrecomputedChunk>,
+        precedence: escapeTextForBrowser(precedence),
+        rules: [] as Array<string>,
+        hrefs: [] as Array<string>,
         sheets: new Map() as Map<string, StylesheetResource>,
       };
       renderState.styles.set(precedence, styleQueue);
@@ -3274,7 +3143,7 @@ function pushStyle(
           );
         }
       }
-      styleQueue.hrefs.push(stringToChunk(escapeTextForBrowser(href)));
+      styleQueue.hrefs.push(escapeTextForBrowser(href));
       pushStyleContents(styleQueue.rules, props);
     } else if (__DEV__) {
       console.error(
@@ -3323,10 +3192,7 @@ const styleReplacer = (
   suffix: string,
 ) => `${prefix}${s === 's' ? '\\73 ' : '\\53 '}${suffix}`;
 
-function pushStyleImpl(
-  target: Array<Chunk | PrecomputedChunk>,
-  props: Object,
-): ReactNodeList {
+function pushStyleImpl(target: Array<string>, props: Object): ReactNodeList {
   target.push(startChunkForTag('style'));
 
   let children = null;
@@ -3365,17 +3231,14 @@ function pushStyleImpl(
     child !== null &&
     child !== undefined
   ) {
-    target.push(stringToChunk(escapeStyleTextContent(child)));
+    target.push(escapeStyleTextContent(child));
   }
   pushInnerHTML(target, innerHTML, children);
   target.push(endChunkForTag('style'));
   return null;
 }
 
-function pushStyleContents(
-  target: Array<Chunk | PrecomputedChunk>,
-  props: Object,
-): void {
+function pushStyleContents(target: Array<string>, props: Object): void {
   let children = null;
   let innerHTML = null;
   for (const propKey in props) {
@@ -3406,14 +3269,14 @@ function pushStyleContents(
     child !== null &&
     child !== undefined
   ) {
-    target.push(stringToChunk(escapeStyleTextContent(child)));
+    target.push(escapeStyleTextContent(child));
   }
   pushInnerHTML(target, innerHTML, children);
   return;
 }
 
 function pushImg(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -3573,7 +3436,7 @@ function pushImg(
 }
 
 function pushSelfClosing(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   tag: string,
   formatContext: FormatContext,
@@ -3607,7 +3470,7 @@ function pushSelfClosing(
 }
 
 function pushStartMenuItem(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   formatContext: FormatContext,
 ): ReactNodeList {
@@ -3639,7 +3502,7 @@ function pushStartMenuItem(
 }
 
 function pushTitle(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   renderState: RenderState,
   formatContext: FormatContext,
@@ -3715,10 +3578,7 @@ function pushTitle(
   }
 }
 
-function pushTitleImpl(
-  target: Array<Chunk | PrecomputedChunk>,
-  props: Object,
-): null {
+function pushTitleImpl(target: Array<string>, props: Object): null {
   target.push(startChunkForTag('title'));
 
   let children = null;
@@ -3757,7 +3617,7 @@ function pushTitleImpl(
     child !== undefined
   ) {
     // eslint-disable-next-line react-internal/safe-string-coercion
-    target.push(stringToChunk(escapeTextForBrowser('' + child)));
+    target.push(escapeTextForBrowser('' + child));
   }
   pushInnerHTML(target, innerHTML, children);
   target.push(endChunkForTag('title'));
@@ -3766,12 +3626,12 @@ function pushTitleImpl(
 
 // These are used by the client if we clear a boundary and we find these, then we
 // also clear the singleton as well.
-const headPreambleContributionChunk = stringToPrecomputedChunk('<!--head-->');
-const bodyPreambleContributionChunk = stringToPrecomputedChunk('<!--body-->');
-const htmlPreambleContributionChunk = stringToPrecomputedChunk('<!--html-->');
+const headPreambleContributionChunk = '<!--head-->';
+const bodyPreambleContributionChunk = '<!--body-->';
+const htmlPreambleContributionChunk = '<!--html-->';
 
 function pushStartHead(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   renderState: RenderState,
   preambleState: null | PreambleState,
@@ -3805,7 +3665,7 @@ function pushStartHead(
 }
 
 function pushStartBody(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   renderState: RenderState,
   preambleState: null | PreambleState,
@@ -3839,7 +3699,7 @@ function pushStartBody(
 }
 
 function pushStartHtml(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   renderState: RenderState,
   preambleState: null | PreambleState,
@@ -3873,7 +3733,7 @@ function pushStartHtml(
 }
 
 function pushScript(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   resumableState: ResumableState,
   renderState: RenderState,
@@ -3952,10 +3812,7 @@ function pushScript(
   return null;
 }
 
-function pushScriptImpl(
-  target: Array<Chunk | PrecomputedChunk>,
-  props: Object,
-): null {
+function pushScriptImpl(target: Array<string>, props: Object): null {
   target.push(startChunkForTag('script'));
 
   let children = null;
@@ -4000,7 +3857,7 @@ function pushScriptImpl(
 
   pushInnerHTML(target, innerHTML, children);
   if (typeof children === 'string') {
-    target.push(stringToChunk(escapeEntireInlineScriptContent(children)));
+    target.push(escapeEntireInlineScriptContent(children));
   }
   target.push(endChunkForTag('script'));
   return null;
@@ -4010,7 +3867,7 @@ function pushScriptImpl(
 // the children as strign optimization on that path when rendering singletons.
 // When we eliminate that special path we can delete this fork and unify it again
 function pushStartSingletonElement(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   tag: string,
   formatContext: FormatContext,
@@ -4047,7 +3904,7 @@ function pushStartSingletonElement(
 }
 
 function pushStartGenericElement(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   tag: string,
   formatContext: FormatContext,
@@ -4083,14 +3940,14 @@ function pushStartGenericElement(
   if (typeof children === 'string') {
     // Special case children as a string to avoid the unnecessary comment.
     // TODO: Remove this special case after the general optimization is in place.
-    target.push(stringToChunk(encodeHTMLTextNode(children)));
+    target.push(encodeHTMLTextNode(children));
     return null;
   }
   return children;
 }
 
 function pushStartCustomElement(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   tag: string,
   formatContext: FormatContext,
@@ -4142,11 +3999,11 @@ function pushStartCustomElement(
               continue;
             }
             target.push(
-              attributeSeparator,
-              stringToChunk(attributeName),
-              attributeAssign,
-              stringToChunk(escapeTextForBrowser(propValue)),
-              attributeEnd,
+              ' ' +
+                attributeName +
+                '="' +
+                escapeTextForBrowser(propValue) +
+                '"',
             );
           }
           break;
@@ -4162,10 +4019,10 @@ function pushStartCustomElement(
   return children;
 }
 
-const leadingNewline = stringToPrecomputedChunk('\n');
+const leadingNewline = '\n';
 
 function pushStartPreformattedElement(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   props: Object,
   tag: string,
   formatContext: FormatContext,
@@ -4228,12 +4085,12 @@ function pushStartPreformattedElement(
     const html = innerHTML.__html;
     if (html !== null && html !== undefined) {
       if (typeof html === 'string' && html.length > 0 && html[0] === '\n') {
-        target.push(leadingNewline, stringToChunk(html));
+        target.push(leadingNewline + html);
       } else {
         if (__DEV__) {
           checkHtmlStringCoercion(html);
         }
-        target.push(stringToChunk('' + html));
+        target.push('' + html);
       }
     }
   }
@@ -4247,27 +4104,26 @@ function pushStartPreformattedElement(
 // HTML, we want to make sure that it's a safe tag.
 // http://www.w3.org/TR/REC-xml/#NT-Name
 const VALID_TAG_REGEX = /^[a-zA-Z][a-zA-Z:_\.\-\d]*$/; // Simplified subset
-const validatedTagCache = new Map<string, PrecomputedChunk>();
-function startChunkForTag(tag: string): PrecomputedChunk {
+const validatedTagCache = new Map<string, string>();
+function startChunkForTag(tag: string): string {
   let tagStartChunk = validatedTagCache.get(tag);
   if (tagStartChunk === undefined) {
     if (!VALID_TAG_REGEX.test(tag)) {
       throw new Error(`Invalid tag: ${tag}`);
     }
 
-    tagStartChunk = stringToPrecomputedChunk('<' + tag);
+    tagStartChunk = '<' + tag;
     validatedTagCache.set(tag, tagStartChunk);
   }
   return tagStartChunk;
 }
 
-export const doctypeChunk: PrecomputedChunk =
-  stringToPrecomputedChunk('<!DOCTYPE html>');
+export const doctypeChunk: string = '<!DOCTYPE html>';
 
 import {doctypeChunk as DOCTYPE} from 'react-server/src/ReactFizzConfig';
 
 export function pushStartInstance(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   type: string,
   props: Object,
   resumableState: ResumableState,
@@ -4470,18 +4326,18 @@ export function pushStartInstance(
   return pushStartGenericElement(target, props, type, formatContext);
 }
 
-const endTagCache = new Map<string, PrecomputedChunk>();
-function endChunkForTag(tag: string): PrecomputedChunk {
+const endTagCache = new Map<string, string>();
+function endChunkForTag(tag: string): string {
   let chunk = endTagCache.get(tag);
   if (chunk === undefined) {
-    chunk = stringToPrecomputedChunk('</' + tag + '>');
+    chunk = '</' + tag + '>';
     endTagCache.set(tag, chunk);
   }
   return chunk;
 }
 
 export function pushEndInstance(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   type: string,
   props: Object,
   resumableState: ResumableState,
@@ -4583,19 +4439,15 @@ function writeBootstrap(
   renderState: RenderState,
 ): boolean {
   const bootstrapChunks = renderState.bootstrapChunks;
-  let i = 0;
-  for (; i < bootstrapChunks.length - 1; i++) {
-    writeChunk(destination, bootstrapChunks[i]);
-  }
-  if (i < bootstrapChunks.length) {
-    const lastChunk = bootstrapChunks[i];
+  if (bootstrapChunks.length > 0) {
+    const scripts = bootstrapChunks.join('');
     bootstrapChunks.length = 0;
-    return writeChunkAndReturn(destination, lastChunk);
+    return writeChunkAndReturn(destination, scripts);
   }
   return true;
 }
 
-const shellTimeRuntimeScript = stringToPrecomputedChunk(markShellTime);
+const shellTimeRuntimeScript = markShellTime;
 
 function writeShellTimeInstruction(
   destination: Destination,
@@ -4616,9 +4468,10 @@ function writeShellTimeInstruction(
   resumableState.instructions |= SentMarkShellTime;
   writeChunk(destination, renderState.startInlineScript);
   writeCompletedShellIdAttribute(destination, resumableState);
-  writeChunk(destination, endOfStartTag);
-  writeChunk(destination, shellTimeRuntimeScript);
-  return writeChunkAndReturn(destination, endInlineScript);
+  return writeChunkAndReturn(
+    destination,
+    endOfStartTag + shellTimeRuntimeScript + endInlineScript,
+  );
 }
 
 export function writeCompletedRoot(
@@ -4644,8 +4497,7 @@ export function writeCompletedRoot(
       ) {
         writeChunk(destination, startChunkForTag('template'));
         writeCompletedShellIdAttribute(destination, resumableState);
-        writeChunk(destination, endOfStartTag);
-        writeChunk(destination, endChunkForTag('template'));
+        writeChunk(destination, endOfStartTag + endChunkForTag('template'));
       }
     }
   }
@@ -4657,62 +4509,54 @@ export function writeCompletedRoot(
 // A placeholder is a node inside a hidden partial tree that can be filled in later, but before
 // display. It's never visible to users. We use the template tag because it can be used in every
 // type of parent. <script> tags also work in every other tag except <colgroup>.
-const placeholder1 = stringToPrecomputedChunk('<template id="');
-const placeholder2 = stringToPrecomputedChunk('"></template>');
+const placeholder1 = '<template id="';
+const placeholder2 = '"></template>';
 export function writePlaceholder(
   destination: Destination,
   renderState: RenderState,
   id: number,
 ): boolean {
-  writeChunk(destination, placeholder1);
-  writeChunk(destination, renderState.placeholderPrefix);
-  const formattedID = stringToChunk(id.toString(16));
-  writeChunk(destination, formattedID);
-  return writeChunkAndReturn(destination, placeholder2);
+  return writeChunkAndReturn(
+    destination,
+    placeholder1 +
+      renderState.placeholderPrefix +
+      id.toString(16) +
+      placeholder2,
+  );
 }
 
 // Activity boundaries are encoded as comments.
-const startActivityBoundary = stringToPrecomputedChunk('<!--&-->');
-const endActivityBoundary = stringToPrecomputedChunk('<!--/&-->');
+const startActivityBoundary = '<!--&-->';
+const endActivityBoundary = '<!--/&-->';
 
 export function pushStartActivityBoundary(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
 ): void {
   target.push(startActivityBoundary);
 }
 
 export function pushEndActivityBoundary(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
 ): void {
   target.push(endActivityBoundary);
 }
 
 // Suspense boundaries are encoded as comments.
-const startCompletedSuspenseBoundary = stringToPrecomputedChunk('<!--$-->');
-const startPendingSuspenseBoundary1 = stringToPrecomputedChunk(
-  '<!--$?--><template id="',
-);
-const startPendingSuspenseBoundary2 = stringToPrecomputedChunk('"></template>');
-const startClientRenderedSuspenseBoundary =
-  stringToPrecomputedChunk('<!--$!-->');
-const endSuspenseBoundary = stringToPrecomputedChunk('<!--/$-->');
+const startCompletedSuspenseBoundary = '<!--$-->';
+const startPendingSuspenseBoundary1 = '<!--$?--><template id="';
+const startPendingSuspenseBoundary2 = '"></template>';
+const startClientRenderedSuspenseBoundary = '<!--$!-->';
+const endSuspenseBoundary = '<!--/$-->';
 
-const clientRenderedSuspenseBoundaryError1 =
-  stringToPrecomputedChunk('<template');
-const clientRenderedSuspenseBoundaryErrorAttrInterstitial =
-  stringToPrecomputedChunk('"');
-const clientRenderedSuspenseBoundaryError1A =
-  stringToPrecomputedChunk(' data-dgst="');
-const clientRenderedSuspenseBoundaryError1B =
-  stringToPrecomputedChunk(' data-msg="');
-const clientRenderedSuspenseBoundaryError1C =
-  stringToPrecomputedChunk(' data-stck="');
-const clientRenderedSuspenseBoundaryError1D =
-  stringToPrecomputedChunk(' data-cstck="');
-const clientRenderedSuspenseBoundaryError2 =
-  stringToPrecomputedChunk('></template>');
+const clientRenderedSuspenseBoundaryError1 = '<template';
+const clientRenderedSuspenseBoundaryErrorAttrInterstitial = '"';
+const clientRenderedSuspenseBoundaryError1A = ' data-dgst="';
+const clientRenderedSuspenseBoundaryError1B = ' data-msg="';
+const clientRenderedSuspenseBoundaryError1C = ' data-stck="';
+const clientRenderedSuspenseBoundaryError1D = ' data-cstck="';
+const clientRenderedSuspenseBoundaryError2 = '></template>';
 
 export function writeStartCompletedSuspenseBoundary(
   destination: Destination,
@@ -4734,9 +4578,12 @@ export function writeStartPendingSuspenseBoundary(
     );
   }
 
-  writeChunk(destination, renderState.boundaryPrefix);
-  writeChunk(destination, stringToChunk(id.toString(16)));
-  return writeChunkAndReturn(destination, startPendingSuspenseBoundary2);
+  return writeChunkAndReturn(
+    destination,
+    renderState.boundaryPrefix +
+      id.toString(16) +
+      startPendingSuspenseBoundary2,
+  );
 }
 export function writeStartClientRenderedSuspenseBoundary(
   destination: Destination,
@@ -4753,42 +4600,36 @@ export function writeStartClientRenderedSuspenseBoundary(
   );
   writeChunk(destination, clientRenderedSuspenseBoundaryError1);
   if (errorDigest != null) {
-    writeChunk(destination, clientRenderedSuspenseBoundaryError1A);
-    writeChunk(destination, stringToChunk(escapeTextForBrowser(errorDigest)));
     writeChunk(
       destination,
-      clientRenderedSuspenseBoundaryErrorAttrInterstitial,
+      clientRenderedSuspenseBoundaryError1A +
+        escapeTextForBrowser(errorDigest) +
+        clientRenderedSuspenseBoundaryErrorAttrInterstitial,
     );
   }
   if (__DEV__) {
     if (errorMessage) {
-      writeChunk(destination, clientRenderedSuspenseBoundaryError1B);
       writeChunk(
         destination,
-        stringToChunk(escapeTextForBrowser(errorMessage)),
-      );
-      writeChunk(
-        destination,
-        clientRenderedSuspenseBoundaryErrorAttrInterstitial,
+        clientRenderedSuspenseBoundaryError1B +
+          escapeTextForBrowser(errorMessage) +
+          clientRenderedSuspenseBoundaryErrorAttrInterstitial,
       );
     }
     if (errorStack) {
-      writeChunk(destination, clientRenderedSuspenseBoundaryError1C);
-      writeChunk(destination, stringToChunk(escapeTextForBrowser(errorStack)));
       writeChunk(
         destination,
-        clientRenderedSuspenseBoundaryErrorAttrInterstitial,
+        clientRenderedSuspenseBoundaryError1C +
+          escapeTextForBrowser(errorStack) +
+          clientRenderedSuspenseBoundaryErrorAttrInterstitial,
       );
     }
     if (errorComponentStack) {
-      writeChunk(destination, clientRenderedSuspenseBoundaryError1D);
       writeChunk(
         destination,
-        stringToChunk(escapeTextForBrowser(errorComponentStack)),
-      );
-      writeChunk(
-        destination,
-        clientRenderedSuspenseBoundaryErrorAttrInterstitial,
+        clientRenderedSuspenseBoundaryError1D +
+          escapeTextForBrowser(errorComponentStack) +
+          clientRenderedSuspenseBoundaryErrorAttrInterstitial,
       );
     }
   }
@@ -4817,41 +4658,33 @@ export function writeEndClientRenderedSuspenseBoundary(
   return writeChunkAndReturn(destination, endSuspenseBoundary);
 }
 
-const startSegmentHTML = stringToPrecomputedChunk('<div hidden id="');
-const startSegmentHTML2 = stringToPrecomputedChunk('">');
-const endSegmentHTML = stringToPrecomputedChunk('</div>');
+const startSegmentHTML = '<div hidden id="';
+const startSegmentHTML2 = '">';
+const endSegmentHTML = '</div>';
 
-const startSegmentSVG = stringToPrecomputedChunk(
-  '<svg aria-hidden="true" style="display:none" id="',
-);
-const startSegmentSVG2 = stringToPrecomputedChunk('">');
-const endSegmentSVG = stringToPrecomputedChunk('</svg>');
+const startSegmentSVG = '<svg aria-hidden="true" style="display:none" id="';
+const startSegmentSVG2 = '">';
+const endSegmentSVG = '</svg>';
 
-const startSegmentMathML = stringToPrecomputedChunk(
-  '<math aria-hidden="true" style="display:none" id="',
-);
-const startSegmentMathML2 = stringToPrecomputedChunk('">');
-const endSegmentMathML = stringToPrecomputedChunk('</math>');
+const startSegmentMathML = '<math aria-hidden="true" style="display:none" id="';
+const startSegmentMathML2 = '">';
+const endSegmentMathML = '</math>';
 
-const startSegmentTable = stringToPrecomputedChunk('<table hidden id="');
-const startSegmentTable2 = stringToPrecomputedChunk('">');
-const endSegmentTable = stringToPrecomputedChunk('</table>');
+const startSegmentTable = '<table hidden id="';
+const startSegmentTable2 = '">';
+const endSegmentTable = '</table>';
 
-const startSegmentTableBody = stringToPrecomputedChunk(
-  '<table hidden><tbody id="',
-);
-const startSegmentTableBody2 = stringToPrecomputedChunk('">');
-const endSegmentTableBody = stringToPrecomputedChunk('</tbody></table>');
+const startSegmentTableBody = '<table hidden><tbody id="';
+const startSegmentTableBody2 = '">';
+const endSegmentTableBody = '</tbody></table>';
 
-const startSegmentTableRow = stringToPrecomputedChunk('<table hidden><tr id="');
-const startSegmentTableRow2 = stringToPrecomputedChunk('">');
-const endSegmentTableRow = stringToPrecomputedChunk('</tr></table>');
+const startSegmentTableRow = '<table hidden><tr id="';
+const startSegmentTableRow2 = '">';
+const endSegmentTableRow = '</tr></table>';
 
-const startSegmentColGroup = stringToPrecomputedChunk(
-  '<table hidden><colgroup id="',
-);
-const startSegmentColGroup2 = stringToPrecomputedChunk('">');
-const endSegmentColGroup = stringToPrecomputedChunk('</colgroup></table>');
+const startSegmentColGroup = '<table hidden><colgroup id="';
+const startSegmentColGroup2 = '">';
+const endSegmentColGroup = '</colgroup></table>';
 
 export function writeStartSegment(
   destination: Destination,
@@ -4864,50 +4697,71 @@ export function writeStartSegment(
     case HTML_HTML_MODE:
     case HTML_HEAD_MODE:
     case HTML_MODE: {
-      writeChunk(destination, startSegmentHTML);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentHTML2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentHTML +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentHTML2,
+      );
     }
     case SVG_MODE: {
-      writeChunk(destination, startSegmentSVG);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentSVG2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentSVG +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentSVG2,
+      );
     }
     case MATHML_MODE: {
-      writeChunk(destination, startSegmentMathML);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentMathML2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentMathML +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentMathML2,
+      );
     }
     case HTML_TABLE_MODE: {
-      writeChunk(destination, startSegmentTable);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentTable2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentTable +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentTable2,
+      );
     }
     // TODO: For the rest of these, there will be extra wrapper nodes that never
     // get deleted from the document. We need to delete the table too as part
     // of the injected scripts. They are invisible though so it's not too terrible
     // and it's kind of an edge case to suspend in a table. Totally supported though.
     case HTML_TABLE_BODY_MODE: {
-      writeChunk(destination, startSegmentTableBody);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentTableBody2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentTableBody +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentTableBody2,
+      );
     }
     case HTML_TABLE_ROW_MODE: {
-      writeChunk(destination, startSegmentTableRow);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentTableRow2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentTableRow +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentTableRow2,
+      );
     }
     case HTML_COLGROUP_MODE: {
-      writeChunk(destination, startSegmentColGroup);
-      writeChunk(destination, renderState.segmentPrefix);
-      writeChunk(destination, stringToChunk(id.toString(16)));
-      return writeChunkAndReturn(destination, startSegmentColGroup2);
+      return writeChunkAndReturn(
+        destination,
+        startSegmentColGroup +
+          renderState.segmentPrefix +
+          id.toString(16) +
+          startSegmentColGroup2,
+      );
     }
     default: {
       throw new Error('Unknown insertion mode. This is a bug in React.');
@@ -4949,17 +4803,13 @@ export function writeEndSegment(
   }
 }
 
-const completeSegmentScript1Full = stringToPrecomputedChunk(
-  completeSegmentFunction + '$RS("',
-);
-const completeSegmentScript1Partial = stringToPrecomputedChunk('$RS("');
-const completeSegmentScript2 = stringToPrecomputedChunk('","');
-const completeSegmentScriptEnd = stringToPrecomputedChunk('")</script>');
+const completeSegmentScript1Full = completeSegmentFunction + '$RS("';
+const completeSegmentScript1Partial = '$RS("';
+const completeSegmentScript2 = '","';
+const completeSegmentScriptEnd = '")</script>';
 
-const completeSegmentData1 = stringToPrecomputedChunk(
-  '<template data-rsi="" data-sid="',
-);
-const completeSegmentData2 = stringToPrecomputedChunk('" data-pid="');
+const completeSegmentData1 = '<template data-rsi="" data-sid="';
+const completeSegmentData2 = '" data-pid="';
 const completeSegmentDataEnd = dataElementQuotedEnd;
 
 export function writeCompletedSegmentInstruction(
@@ -4972,8 +4822,7 @@ export function writeCompletedSegmentInstruction(
     !enableFizzExternalRuntime ||
     resumableState.streamingFormat === ScriptStreamingFormat;
   if (scriptFormat) {
-    writeChunk(destination, renderState.startInlineScript);
-    writeChunk(destination, endOfStartTag);
+    writeChunk(destination, renderState.startInlineScript + endOfStartTag);
     if (
       (resumableState.instructions & SentCompleteSegmentFunction) ===
       NothingSent
@@ -4991,15 +4840,14 @@ export function writeCompletedSegmentInstruction(
 
   // Write function arguments, which are string literals
   writeChunk(destination, renderState.segmentPrefix);
-  const formattedID = stringToChunk(contentSegmentID.toString(16));
+  const formattedID = contentSegmentID.toString(16);
   writeChunk(destination, formattedID);
   if (scriptFormat) {
     writeChunk(destination, completeSegmentScript2);
   } else {
     writeChunk(destination, completeSegmentData2);
   }
-  writeChunk(destination, renderState.placeholderPrefix);
-  writeChunk(destination, formattedID);
+  writeChunk(destination, renderState.placeholderPrefix + formattedID);
 
   if (scriptFormat) {
     return writeChunkAndReturn(destination, completeSegmentScriptEnd);
@@ -5008,37 +4856,28 @@ export function writeCompletedSegmentInstruction(
   }
 }
 
-const completeBoundaryScriptFunctionOnly = stringToPrecomputedChunk(
-  enableSuspenseThrottleConfig
-    ? throttledBoundaryFunction
-    : completeBoundaryFunction,
-);
-const completeBoundaryUpgradeToViewTransitionsInstruction = stringToChunk(
-  upgradeToViewTransitionsInstruction,
-);
-const completeBoundaryScript1Partial = stringToPrecomputedChunk('$RC("');
+const completeBoundaryScriptFunctionOnly = enableSuspenseThrottleConfig
+  ? throttledBoundaryFunction
+  : completeBoundaryFunction;
+const completeBoundaryUpgradeToViewTransitionsInstruction =
+  upgradeToViewTransitionsInstruction;
+const completeBoundaryScript1Partial = '$RC("';
 
-const completeBoundaryWithStylesScript1FullPartial = stringToPrecomputedChunk(
+const completeBoundaryWithStylesScript1FullPartial =
   (enableSuspenseThrottleConfig
     ? throttledStyleInsertionFunction
-    : styleInsertionFunction) + '$RR("',
-);
+    : styleInsertionFunction) + '$RR("';
 
-const completeBoundaryWithStylesScript1Partial =
-  stringToPrecomputedChunk('$RR("');
-const completeBoundaryScript2 = stringToPrecomputedChunk('","');
-const completeBoundaryScript3a = stringToPrecomputedChunk('",');
-const completeBoundaryScript3b = stringToPrecomputedChunk('"');
-const completeBoundaryScriptEnd = stringToPrecomputedChunk(')</script>');
+const completeBoundaryWithStylesScript1Partial = '$RR("';
+const completeBoundaryScript2 = '","';
+const completeBoundaryScript3a = '",';
+const completeBoundaryScript3b = '"';
+const completeBoundaryScriptEnd = ')</script>';
 
-const completeBoundaryData1 = stringToPrecomputedChunk(
-  '<template data-rci="" data-bid="',
-);
-const completeBoundaryWithStylesData1 = stringToPrecomputedChunk(
-  '<template data-rri="" data-bid="',
-);
-const completeBoundaryData2 = stringToPrecomputedChunk('" data-sid="');
-const completeBoundaryData3a = stringToPrecomputedChunk('" data-sty="');
+const completeBoundaryData1 = '<template data-rci="" data-bid="';
+const completeBoundaryWithStylesData1 = '<template data-rri="" data-bid="';
+const completeBoundaryData2 = '" data-sid="';
+const completeBoundaryData3a = '" data-sty="';
 const completeBoundaryDataEnd = dataElementQuotedEnd;
 
 export function writeCompletedBoundaryInstruction(
@@ -5063,18 +4902,14 @@ export function writeCompletedBoundaryInstruction(
     !enableFizzExternalRuntime ||
     resumableState.streamingFormat === ScriptStreamingFormat;
   if (scriptFormat) {
-    writeChunk(destination, renderState.startInlineScript);
-    writeChunk(destination, endOfStartTag);
+    writeChunk(destination, renderState.startInlineScript + endOfStartTag);
     if (
       enableSuspenseThrottleConfig &&
       resumableState.suspenseThrottle !== undefined &&
       (resumableState.instructions & SentCompleteBoundaryFunction) ===
         NothingSent
     ) {
-      writeChunk(
-        destination,
-        stringToChunk('$RG=' + resumableState.suspenseThrottle + ';'),
-      );
+      writeChunk(destination, '$RG=' + resumableState.suspenseThrottle + ';');
     }
     if (requiresStyleInsertion) {
       if (
@@ -5142,10 +4977,9 @@ export function writeCompletedBoundaryInstruction(
     }
   }
 
-  const idChunk = stringToChunk(id.toString(16));
+  const idChunk = id.toString(16);
 
-  writeChunk(destination, renderState.boundaryPrefix);
-  writeChunk(destination, idChunk);
+  writeChunk(destination, renderState.boundaryPrefix + idChunk);
 
   // Write function arguments, which are string and array literals
   if (scriptFormat) {
@@ -5153,8 +4987,7 @@ export function writeCompletedBoundaryInstruction(
   } else {
     writeChunk(destination, completeBoundaryData2);
   }
-  writeChunk(destination, renderState.segmentPrefix);
-  writeChunk(destination, idChunk);
+  writeChunk(destination, renderState.segmentPrefix + idChunk);
   if (requiresStyleInsertion) {
     // Script and data writers must format this differently:
     //  - script writer emits an array literal, whose string elements are
@@ -5179,10 +5012,7 @@ export function writeCompletedBoundaryInstruction(
       ? boundaryThrottle
       : (boundaryThrottle ?? resumableState.suspenseThrottle);
     if (throttle != null) {
-      writeChunk(
-        destination,
-        stringToChunk((scriptFormat ? ',' : '" data-thr="') + throttle),
-      );
+      writeChunk(destination, (scriptFormat ? ',' : '" data-thr="') + throttle);
     }
   }
   let writeMore;
@@ -5194,25 +5024,20 @@ export function writeCompletedBoundaryInstruction(
   return writeBootstrap(destination, renderState) && writeMore;
 }
 
-const clientRenderScriptFunctionOnly =
-  stringToPrecomputedChunk(clientRenderFunction);
+const clientRenderScriptFunctionOnly = clientRenderFunction;
 
-const clientRenderScript1Full = stringToPrecomputedChunk(
-  clientRenderFunction + ';$RX("',
-);
-const clientRenderScript1Partial = stringToPrecomputedChunk('$RX("');
-const clientRenderScript1A = stringToPrecomputedChunk('"');
-const clientRenderErrorScriptArgInterstitial = stringToPrecomputedChunk(',');
-const clientRenderErrorScriptNull = stringToPrecomputedChunk('null');
-const clientRenderScriptEnd = stringToPrecomputedChunk(')</script>');
+const clientRenderScript1Full = clientRenderFunction + ';$RX("';
+const clientRenderScript1Partial = '$RX("';
+const clientRenderScript1A = '"';
+const clientRenderErrorScriptArgInterstitial = ',';
+const clientRenderErrorScriptNull = 'null';
+const clientRenderScriptEnd = ')</script>';
 
-const clientRenderData1 = stringToPrecomputedChunk(
-  '<template data-rxi="" data-bid="',
-);
-const clientRenderData2 = stringToPrecomputedChunk('" data-dgst="');
-const clientRenderData3 = stringToPrecomputedChunk('" data-msg="');
-const clientRenderData4 = stringToPrecomputedChunk('" data-stck="');
-const clientRenderData5 = stringToPrecomputedChunk('" data-cstck="');
+const clientRenderData1 = '<template data-rxi="" data-bid="';
+const clientRenderData2 = '" data-dgst="';
+const clientRenderData3 = '" data-msg="';
+const clientRenderData4 = '" data-stck="';
+const clientRenderData5 = '" data-cstck="';
 const clientRenderDataEnd = dataElementQuotedEnd;
 
 export function writeClientRenderBoundaryInstruction(
@@ -5229,8 +5054,7 @@ export function writeClientRenderBoundaryInstruction(
     !enableFizzExternalRuntime ||
     resumableState.streamingFormat === ScriptStreamingFormat;
   if (scriptFormat) {
-    writeChunk(destination, renderState.startInlineScript);
-    writeChunk(destination, endOfStartTag);
+    writeChunk(destination, renderState.startInlineScript + endOfStartTag);
     if (
       (resumableState.instructions & SentClientRenderFunction) ===
       NothingSent
@@ -5247,8 +5071,7 @@ export function writeClientRenderBoundaryInstruction(
     writeChunk(destination, clientRenderData1);
   }
 
-  writeChunk(destination, renderState.boundaryPrefix);
-  writeChunk(destination, stringToChunk(id.toString(16)));
+  writeChunk(destination, renderState.boundaryPrefix + id.toString(16));
   if (scriptFormat) {
     // " needs to be inserted for scripts, since ArgInterstitual does not contain
     // leading or trailing quotes
@@ -5269,65 +5092,62 @@ export function writeClientRenderBoundaryInstruction(
       } else {
         writeChunk(
           destination,
-          stringToChunk(escapeJSStringsForInstructionScripts(errorDigest)),
+          escapeJSStringsForInstructionScripts(errorDigest),
         );
       }
     } else if (errorDigest != null) {
       // " data-dgst="HTMLString
-      writeChunk(destination, clientRenderData2);
-      writeChunk(destination, stringToChunk(escapeTextForBrowser(errorDigest)));
+      writeChunk(
+        destination,
+        clientRenderData2 + escapeTextForBrowser(errorDigest),
+      );
     }
   }
   if (errorMessage || errorStack || errorComponentStack) {
     if (scriptFormat) {
       // ,"JSONString"
-      writeChunk(destination, clientRenderErrorScriptArgInterstitial);
       writeChunk(
         destination,
-        stringToChunk(escapeJSStringsForInstructionScripts(errorMessage || '')),
+        clientRenderErrorScriptArgInterstitial +
+          escapeJSStringsForInstructionScripts(errorMessage || ''),
       );
     } else {
       // " data-msg="HTMLString
-      writeChunk(destination, clientRenderData3);
       writeChunk(
         destination,
-        stringToChunk(escapeTextForBrowser(errorMessage || '')),
+        clientRenderData3 + escapeTextForBrowser(errorMessage || ''),
       );
     }
   }
   if (errorStack || errorComponentStack) {
     // ,"JSONString"
     if (scriptFormat) {
-      writeChunk(destination, clientRenderErrorScriptArgInterstitial);
       writeChunk(
         destination,
-        stringToChunk(escapeJSStringsForInstructionScripts(errorStack || '')),
+        clientRenderErrorScriptArgInterstitial +
+          escapeJSStringsForInstructionScripts(errorStack || ''),
       );
     } else {
       // " data-stck="HTMLString
-      writeChunk(destination, clientRenderData4);
       writeChunk(
         destination,
-        stringToChunk(escapeTextForBrowser(errorStack || '')),
+        clientRenderData4 + escapeTextForBrowser(errorStack || ''),
       );
     }
   }
   if (errorComponentStack) {
     // ,"JSONString"
     if (scriptFormat) {
-      writeChunk(destination, clientRenderErrorScriptArgInterstitial);
       writeChunk(
         destination,
-        stringToChunk(
+        clientRenderErrorScriptArgInterstitial +
           escapeJSStringsForInstructionScripts(errorComponentStack),
-        ),
       );
     } else {
       // " data-cstck="HTMLString
-      writeChunk(destination, clientRenderData5);
       writeChunk(
         destination,
-        stringToChunk(escapeTextForBrowser(errorComponentStack)),
+        clientRenderData5 + escapeTextForBrowser(errorComponentStack),
       );
     }
   }
@@ -5389,12 +5209,10 @@ function escapeJSObjectForInstructionScripts(input: Object): string {
   });
 }
 
-const lateStyleTagResourceOpen1 = stringToPrecomputedChunk(
-  ' media="not all" data-precedence="',
-);
-const lateStyleTagResourceOpen2 = stringToPrecomputedChunk('" data-href="');
-const lateStyleTagResourceOpen3 = stringToPrecomputedChunk('">');
-const lateStyleTagTemplateClose = stringToPrecomputedChunk('</style>');
+const lateStyleTagResourceOpen1 = ' media="not all" data-precedence="';
+const lateStyleTagResourceOpen2 = '" data-href="';
+const lateStyleTagResourceOpen3 = '">';
+const lateStyleTagTemplateClose = '</style>';
 
 // Tracks whether the boundary currently flushing is flushign style tags or has any
 // stylesheet dependencies not flushed in the Preamble.
@@ -5416,27 +5234,17 @@ function flushStyleTagsLateForBoundary(
       );
     }
   }
-  let i = 0;
   if (hrefs.length) {
-    writeChunk(
-      this,
-      (currentlyFlushingRenderState as any as RenderState).startInlineStyle,
-    );
-    writeChunk(this, lateStyleTagResourceOpen1);
-    writeChunk(this, styleQueue.precedence);
-    writeChunk(this, lateStyleTagResourceOpen2);
-    for (; i < hrefs.length - 1; i++) {
-      writeChunk(this, hrefs[i]);
-      writeChunk(this, spaceSeparator);
-    }
-    writeChunk(this, hrefs[i]);
-    writeChunk(this, lateStyleTagResourceOpen3);
-    for (i = 0; i < rules.length; i++) {
-      writeChunk(this, rules[i]);
-    }
     destinationHasCapacity = writeChunkAndReturn(
       this,
-      lateStyleTagTemplateClose,
+      (currentlyFlushingRenderState as any as RenderState).startInlineStyle +
+        lateStyleTagResourceOpen1 +
+        styleQueue.precedence +
+        lateStyleTagResourceOpen2 +
+        hrefs.join(' ') +
+        lateStyleTagResourceOpen3 +
+        rules.join('') +
+        lateStyleTagTemplateClose,
     );
 
     // We wrote style tags for this boundary and we may need to emit a script
@@ -5490,13 +5298,11 @@ export function writeHoistablesForBoundary(
 }
 
 function flushResource(this: Destination, resource: Resource) {
-  for (let i = 0; i < resource.length; i++) {
-    writeChunk(this, resource[i]);
-  }
+  writeChunk(this, resource.join(''));
   resource.length = 0;
 }
 
-const stylesheetFlushingQueue: Array<Chunk | PrecomputedChunk> = [];
+const stylesheetFlushingQueue: Array<string> = [];
 
 function flushStyleInPreamble(
   this: Destination,
@@ -5504,24 +5310,19 @@ function flushStyleInPreamble(
   key: string,
   map: Map<string, StylesheetResource>,
 ) {
-  // We still need to encode stylesheet chunks
-  // because unlike most Hoistables and Resources we do not eagerly encode
-  // them during render. This is because if we flush late we have to send a
-  // different encoding and we don't want to encode multiple times
+  // Unlike most Hoistables and Resources, we do not eagerly create the HTML of
+  // stylesheets during render, because if we flush late we send something else.
   pushLinkImpl(stylesheetFlushingQueue, stylesheet.props);
-  for (let i = 0; i < stylesheetFlushingQueue.length; i++) {
-    writeChunk(this, stylesheetFlushingQueue[i]);
-  }
+  writeChunk(this, stylesheetFlushingQueue.join(''));
   stylesheetFlushingQueue.length = 0;
   stylesheet.state = PREAMBLE;
 }
 
-const styleTagResourceOpen1 = stringToPrecomputedChunk(' data-precedence="');
-const styleTagResourceOpen2 = stringToPrecomputedChunk('" data-href="');
-const spaceSeparator = stringToPrecomputedChunk(' ');
-const styleTagResourceOpen3 = stringToPrecomputedChunk('">');
+const styleTagResourceOpen1 = ' data-precedence="';
+const styleTagResourceOpen2 = '" data-href="';
+const styleTagResourceOpen3 = '">';
 
-const styleTagResourceClose = stringToPrecomputedChunk('</style>');
+const styleTagResourceClose = '</style>';
 
 function flushStylesInPreamble(
   this: Destination,
@@ -5540,24 +5341,14 @@ function flushStylesInPreamble(
   if (!hasStylesheets || hrefs.length) {
     writeChunk(
       this,
-      (currentlyFlushingRenderState as any as RenderState).startInlineStyle,
+      (currentlyFlushingRenderState as any as RenderState).startInlineStyle +
+        styleTagResourceOpen1 +
+        styleQueue.precedence +
+        (hrefs.length ? styleTagResourceOpen2 + hrefs.join(' ') : '') +
+        styleTagResourceOpen3 +
+        rules.join('') +
+        styleTagResourceClose,
     );
-    writeChunk(this, styleTagResourceOpen1);
-    writeChunk(this, styleQueue.precedence);
-    let i = 0;
-    if (hrefs.length) {
-      writeChunk(this, styleTagResourceOpen2);
-      for (; i < hrefs.length - 1; i++) {
-        writeChunk(this, hrefs[i]);
-        writeChunk(this, spaceSeparator);
-      }
-      writeChunk(this, hrefs[i]);
-    }
-    writeChunk(this, styleTagResourceOpen3);
-    for (i = 0; i < rules.length; i++) {
-      writeChunk(this, rules[i]);
-    }
-    writeChunk(this, styleTagResourceClose);
 
     // style resources can flush continuously since more rules may be written into
     // them with new hrefs. Instead of marking it flushed, we simply reset the chunks
@@ -5575,9 +5366,7 @@ function preloadLateStyle(this: Destination, stylesheet: StylesheetResource) {
       stylesheet.props,
     );
     pushLinkImpl(stylesheetFlushingQueue, preloadProps);
-    for (let i = 0; i < stylesheetFlushingQueue.length; i++) {
-      writeChunk(this, stylesheetFlushingQueue[i]);
-    }
+    writeChunk(this, stylesheetFlushingQueue.join(''));
     stylesheetFlushingQueue.length = 0;
   }
 }
@@ -5587,12 +5376,8 @@ function preloadLateStyles(this: Destination, styleQueue: StyleQueue) {
   styleQueue.sheets.clear();
 }
 
-const blockingRenderChunkStart = stringToPrecomputedChunk(
-  '<link rel="expect" href="#',
-);
-const blockingRenderChunkEnd = stringToPrecomputedChunk(
-  '" blocking="render"/>',
-);
+const blockingRenderChunkStart = '<link rel="expect" href="#';
+const blockingRenderChunkEnd = '" blocking="render"/>';
 
 function writeBlockingRenderInstruction(
   destination: Destination,
@@ -5602,13 +5387,16 @@ function writeBlockingRenderInstruction(
   if (enableFizzBlockingRender) {
     const idPrefix = resumableState.idPrefix;
     const shellId = '_' + idPrefix + 'R_';
-    writeChunk(destination, blockingRenderChunkStart);
-    writeChunk(destination, stringToChunk(escapeTextForBrowser(shellId)));
-    writeChunk(destination, blockingRenderChunkEnd);
+    writeChunk(
+      destination,
+      blockingRenderChunkStart +
+        escapeTextForBrowser(shellId) +
+        blockingRenderChunkEnd,
+    );
   }
 }
 
-const completedShellIdAttributeStart = stringToPrecomputedChunk(' id="');
+const completedShellIdAttributeStart = ' id="';
 
 function writeCompletedShellIdAttribute(
   destination: Destination,
@@ -5620,13 +5408,14 @@ function writeCompletedShellIdAttribute(
   resumableState.instructions |= SentCompletedShellId;
   const idPrefix = resumableState.idPrefix;
   const shellId = '_' + idPrefix + 'R_';
-  writeChunk(destination, completedShellIdAttributeStart);
-  writeChunk(destination, stringToChunk(escapeTextForBrowser(shellId)));
-  writeChunk(destination, attributeEnd);
+  writeChunk(
+    destination,
+    completedShellIdAttributeStart + escapeTextForBrowser(shellId) + '"',
+  );
 }
 
 function pushCompletedShellIdAttribute(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   resumableState: ResumableState,
 ): void {
   if ((resumableState.instructions & SentCompletedShellId) !== NothingSent) {
@@ -5636,9 +5425,7 @@ function pushCompletedShellIdAttribute(
   const idPrefix = resumableState.idPrefix;
   const shellId = '_' + idPrefix + 'R_';
   target.push(
-    completedShellIdAttributeStart,
-    stringToChunk(escapeTextForBrowser(shellId)),
-    attributeEnd,
+    completedShellIdAttributeStart + escapeTextForBrowser(shellId) + '"',
   );
 }
 
@@ -5668,35 +5455,24 @@ export function writePreambleStart(
   const htmlChunks = preamble.htmlChunks;
   const headChunks = preamble.headChunks;
 
-  let i = 0;
-
   // Emit open tags before Hoistables and Resources
   if (htmlChunks) {
     // We have an <html> to emit as part of the preamble
-    for (i = 0; i < htmlChunks.length; i++) {
-      writeChunk(destination, htmlChunks[i]);
-    }
+    writeChunk(destination, htmlChunks.join(''));
     if (headChunks) {
-      for (i = 0; i < headChunks.length; i++) {
-        writeChunk(destination, headChunks[i]);
-      }
+      writeChunk(destination, headChunks.join(''));
     } else {
       // We did not render a head but we emitted an <html> so we emit one now
-      writeChunk(destination, startChunkForTag('head'));
-      writeChunk(destination, endOfStartTag);
+      writeChunk(destination, startChunkForTag('head') + endOfStartTag);
     }
   } else if (headChunks) {
     // We do not have an <html> but we do have a <head>
-    for (i = 0; i < headChunks.length; i++) {
-      writeChunk(destination, headChunks[i]);
-    }
+    writeChunk(destination, headChunks.join(''));
   }
 
   // Emit high priority Hoistables
   const charsetChunks = renderState.charsetChunks;
-  for (i = 0; i < charsetChunks.length; i++) {
-    writeChunk(destination, charsetChunks[i]);
-  }
+  writeChunk(destination, charsetChunks.join(''));
   charsetChunks.length = 0;
 
   // emit preconnect resources
@@ -5704,9 +5480,7 @@ export function writePreambleStart(
   renderState.preconnects.clear();
 
   const viewportChunks = renderState.viewportChunks;
-  for (i = 0; i < viewportChunks.length; i++) {
-    writeChunk(destination, viewportChunks[i]);
-  }
+  writeChunk(destination, viewportChunks.join(''));
   viewportChunks.length = 0;
 
   renderState.fontPreloads.forEach(flushResource, destination);
@@ -5721,9 +5495,7 @@ export function writePreambleStart(
   currentlyFlushingRenderState = null;
 
   const importMapChunks = renderState.importMapChunks;
-  for (i = 0; i < importMapChunks.length; i++) {
-    writeChunk(destination, importMapChunks[i]);
-  }
+  writeChunk(destination, importMapChunks.join(''));
   importMapChunks.length = 0;
 
   renderState.bootstrapScripts.forEach(flushResource, destination);
@@ -5750,9 +5522,7 @@ export function writePreambleStart(
 
   // Write embedding hoistableChunks
   const hoistableChunks = renderState.hoistableChunks;
-  for (i = 0; i < hoistableChunks.length; i++) {
-    writeChunk(destination, hoistableChunks[i]);
-  }
+  writeChunk(destination, hoistableChunks.join(''));
   hoistableChunks.length = 0;
 }
 
@@ -5775,9 +5545,7 @@ export function writePreambleEnd(
 
   const bodyChunks = preamble.bodyChunks;
   if (bodyChunks) {
-    for (let i = 0; i < bodyChunks.length; i++) {
-      writeChunk(destination, bodyChunks[i]);
-    }
+    writeChunk(destination, bodyChunks.join(''));
   }
 }
 
@@ -5790,17 +5558,13 @@ export function writeHoistables(
   resumableState: ResumableState,
   renderState: RenderState,
 ): void {
-  let i = 0;
-
   // Emit high priority Hoistables
 
   // We omit charsetChunks because we have already sent the shell and if it wasn't
   // already sent it is too late now.
 
   const viewportChunks = renderState.viewportChunks;
-  for (i = 0; i < viewportChunks.length; i++) {
-    writeChunk(destination, viewportChunks[i]);
-  }
+  writeChunk(destination, viewportChunks.join(''));
   viewportChunks.length = 0;
 
   renderState.preconnects.forEach(flushResource, destination);
@@ -5832,9 +5596,7 @@ export function writeHoistables(
 
   // Write embedding hoistableChunks
   const hoistableChunks = renderState.hoistableChunks;
-  for (i = 0; i < hoistableChunks.length; i++) {
-    writeChunk(destination, hoistableChunks[i]);
-  }
+  writeChunk(destination, hoistableChunks.join(''));
   hoistableChunks.length = 0;
 }
 
@@ -5850,10 +5612,10 @@ export function writePostamble(
   }
 }
 
-const arrayFirstOpenBracket = stringToPrecomputedChunk('[');
-const arraySubsequentOpenBracket = stringToPrecomputedChunk(',[');
-const arrayInterstitial = stringToPrecomputedChunk(',');
-const arrayCloseBracket = stringToPrecomputedChunk(']');
+const arrayFirstOpenBracket = '[';
+const arraySubsequentOpenBracket = ',[';
+const arrayInterstitial = ',';
+const arrayCloseBracket = ']';
 
 // This function writes a 2D array of strings to be embedded in javascript.
 // E.g.
@@ -5909,10 +5671,7 @@ function writeStyleResourceDependencyHrefOnlyInJS(
     checkAttributeStringCoercion(href, 'href');
   }
   const coercedHref = '' + (href as any);
-  writeChunk(
-    destination,
-    stringToChunk(escapeJSObjectForInstructionScripts(coercedHref)),
-  );
+  writeChunk(destination, escapeJSObjectForInstructionScripts(coercedHref));
 }
 
 function writeStyleResourceDependencyInJS(
@@ -5923,19 +5682,15 @@ function writeStyleResourceDependencyInJS(
 ) {
   // eslint-disable-next-line react-internal/safe-string-coercion
   const coercedHref = sanitizeURL('' + (href as any));
-  writeChunk(
-    destination,
-    stringToChunk(escapeJSObjectForInstructionScripts(coercedHref)),
-  );
+  writeChunk(destination, escapeJSObjectForInstructionScripts(coercedHref));
 
   if (__DEV__) {
     checkAttributeStringCoercion(precedence, 'precedence');
   }
   const coercedPrecedence = '' + (precedence as any);
-  writeChunk(destination, arrayInterstitial);
   writeChunk(
     destination,
-    stringToChunk(escapeJSObjectForInstructionScripts(coercedPrecedence)),
+    arrayInterstitial + escapeJSObjectForInstructionScripts(coercedPrecedence),
   );
 
   for (const propKey in props) {
@@ -6036,15 +5791,12 @@ function writeStyleResourceAttributeInJS(
       attributeValue = '' + (value as any);
     }
   }
-  writeChunk(destination, arrayInterstitial);
   writeChunk(
     destination,
-    stringToChunk(escapeJSObjectForInstructionScripts(attributeName)),
-  );
-  writeChunk(destination, arrayInterstitial);
-  writeChunk(
-    destination,
-    stringToChunk(escapeJSObjectForInstructionScripts(attributeValue)),
+    arrayInterstitial +
+      escapeJSObjectForInstructionScripts(attributeName) +
+      arrayInterstitial +
+      escapeJSObjectForInstructionScripts(attributeValue),
   );
 }
 
@@ -6103,10 +5855,7 @@ function writeStyleResourceDependencyHrefOnlyInAttr(
     checkAttributeStringCoercion(href, 'href');
   }
   const coercedHref = '' + (href as any);
-  writeChunk(
-    destination,
-    stringToChunk(escapeTextForBrowser(JSON.stringify(coercedHref))),
-  );
+  writeChunk(destination, escapeTextForBrowser(JSON.stringify(coercedHref)));
 }
 
 function writeStyleResourceDependencyInAttr(
@@ -6117,19 +5866,15 @@ function writeStyleResourceDependencyInAttr(
 ) {
   // eslint-disable-next-line react-internal/safe-string-coercion
   const coercedHref = sanitizeURL('' + (href as any));
-  writeChunk(
-    destination,
-    stringToChunk(escapeTextForBrowser(JSON.stringify(coercedHref))),
-  );
+  writeChunk(destination, escapeTextForBrowser(JSON.stringify(coercedHref)));
 
   if (__DEV__) {
     checkAttributeStringCoercion(precedence, 'precedence');
   }
   const coercedPrecedence = '' + (precedence as any);
-  writeChunk(destination, arrayInterstitial);
   writeChunk(
     destination,
-    stringToChunk(escapeTextForBrowser(JSON.stringify(coercedPrecedence))),
+    arrayInterstitial + escapeTextForBrowser(JSON.stringify(coercedPrecedence)),
   );
 
   for (const propKey in props) {
@@ -6232,15 +5977,12 @@ function writeStyleResourceAttributeInAttr(
       attributeValue = '' + (value as any);
     }
   }
-  writeChunk(destination, arrayInterstitial);
   writeChunk(
     destination,
-    stringToChunk(escapeTextForBrowser(JSON.stringify(attributeName))),
-  );
-  writeChunk(destination, arrayInterstitial);
-  writeChunk(
-    destination,
-    stringToChunk(escapeTextForBrowser(JSON.stringify(attributeValue))),
+    arrayInterstitial +
+      escapeTextForBrowser(JSON.stringify(attributeName)) +
+      arrayInterstitial +
+      escapeTextForBrowser(JSON.stringify(attributeValue)),
   );
 }
 
@@ -6287,7 +6029,7 @@ type ModuleScriptProps = {
   [string]: mixed,
 };
 
-export type Resource = Array<Chunk | PrecomputedChunk>;
+export type Resource = Array<string>;
 
 type StylesheetProps = {
   rel: 'stylesheet',
@@ -6314,9 +6056,9 @@ export type HoistableState = {
 };
 
 export type StyleQueue = {
-  precedence: Chunk | PrecomputedChunk,
-  rules: Array<Chunk | PrecomputedChunk>,
-  hrefs: Array<Chunk | PrecomputedChunk>,
+  precedence: string,
+  rules: Array<string>,
+  hrefs: Array<string>,
   sheets: Map<string, StylesheetResource>,
 };
 
@@ -6767,9 +6509,9 @@ function preinitStyle(
       // to create a StyleQueue
       if (!styleQueue) {
         styleQueue = {
-          precedence: stringToChunk(escapeTextForBrowser(precedence)),
-          rules: [] as Array<Chunk | PrecomputedChunk>,
-          hrefs: [] as Array<Chunk | PrecomputedChunk>,
+          precedence: escapeTextForBrowser(precedence),
+          rules: [] as Array<string>,
+          hrefs: [] as Array<string>,
           sheets: new Map() as Map<string, StylesheetResource>,
         };
         renderState.styles.set(precedence, styleQueue);
@@ -6989,7 +6731,7 @@ function internalPreinitScript(
   resumableState: ResumableState,
   renderState: RenderState,
   src: string,
-  chunks: Array<Chunk | PrecomputedChunk>,
+  chunks: Array<string>,
 ): void {
   const key = getResourceKey(src);
   if (!resumableState.scriptResources.hasOwnProperty(key)) {

@@ -31,11 +31,7 @@ import {
   writePreambleStart as writePreambleStartImpl,
 } from './ReactFizzConfigDOM';
 
-import type {
-  Destination,
-  Chunk,
-  PrecomputedChunk,
-} from 'react-server/src/ReactServerStreamConfig';
+import type {Destination} from 'react-server/src/ReactServerStreamConfig';
 
 import type {FormStatus} from '../shared/ReactDOMFormActions';
 
@@ -45,15 +41,15 @@ export const isPrimaryRenderer = false;
 
 export type RenderState = {
   // Keep this in sync with ReactFizzConfigDOM
-  placeholderPrefix: PrecomputedChunk,
-  segmentPrefix: PrecomputedChunk,
-  boundaryPrefix: PrecomputedChunk,
-  startInlineScript: PrecomputedChunk,
-  startInlineStyle: PrecomputedChunk,
+  placeholderPrefix: string,
+  segmentPrefix: string,
+  boundaryPrefix: string,
+  startInlineScript: string,
+  startInlineStyle: string,
   preamble: PreambleState,
   externalRuntimeScript: null | any,
-  bootstrapChunks: Array<Chunk | PrecomputedChunk>,
-  importMapChunks: Array<Chunk | PrecomputedChunk>,
+  bootstrapChunks: Array<string>,
+  importMapChunks: Array<string>,
   onHeaders: void | ((headers: HeadersDescriptor) => void),
   headers: null | {
     preconnects: string,
@@ -62,9 +58,9 @@ export type RenderState = {
     remainingCapacity: number,
   },
   resets: BaseRenderState['resets'],
-  charsetChunks: Array<Chunk | PrecomputedChunk>,
-  viewportChunks: Array<Chunk | PrecomputedChunk>,
-  hoistableChunks: Array<Chunk | PrecomputedChunk>,
+  charsetChunks: Array<string>,
+  viewportChunks: Array<string>,
+  hoistableChunks: Array<string>,
   preconnects: Set<Resource>,
   fontPreloads: Set<Resource>,
   highImagePreloads: Set<Resource>,
@@ -134,13 +130,8 @@ export function createRenderState(
   };
 }
 
-import {
-  stringToChunk,
-  stringToPrecomputedChunk,
-} from 'react-server/src/ReactServerStreamConfig';
-
 // this chunk is empty on purpose because we do not want to emit the DOCTYPE in legacy mode
-export const doctypeChunk: PrecomputedChunk = stringToPrecomputedChunk('');
+export const doctypeChunk: string = '';
 
 export type {
   ResumableState,
@@ -158,6 +149,7 @@ export {
   pushEndInstance,
   pushFormStateMarkerIsMatching,
   pushFormStateMarkerIsNotMatching,
+  pushEncodedChunks,
   writeStartSegment,
   writeEndSegment,
   writeCompletedSegmentInstruction,
@@ -210,13 +202,13 @@ export function canHavePreamble(formatContext: FormatContext): boolean {
 }
 
 export function pushTextInstance(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   text: string,
   renderState: RenderState,
   textEmbedded: boolean,
 ): boolean {
   if (renderState.generateStaticMarkup) {
-    target.push(stringToChunk(escapeTextForBrowser(text)));
+    target.push(escapeTextForBrowser(text));
     return false;
   } else {
     return pushTextInstanceImpl(target, text, renderState, textEmbedded);
@@ -224,7 +216,7 @@ export function pushTextInstance(
 }
 
 export function pushSegmentFinale(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
   lastPushedText: boolean,
   textEmbedded: boolean,
@@ -242,7 +234,7 @@ export function pushSegmentFinale(
 }
 
 export function pushStartActivityBoundary(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
 ): void {
   if (renderState.generateStaticMarkup) {
@@ -254,7 +246,7 @@ export function pushStartActivityBoundary(
 }
 
 export function pushEndActivityBoundary(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
 ): void {
   if (renderState.generateStaticMarkup) {

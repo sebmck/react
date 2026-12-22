@@ -183,7 +183,7 @@ function writeViewChunk(
 
 export function writeChunk(
   destination: Destination,
-  chunk: PrecomputedChunk | Chunk | BinaryChunk,
+  chunk: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): void {
   if (typeof chunk === 'string') {
     writeStringChunk(destination, chunk);
@@ -202,7 +202,7 @@ function writeToDestination(
 
 export function writeChunkAndReturn(
   destination: Destination,
-  chunk: PrecomputedChunk | Chunk,
+  chunk: PrecomputedChunk | Chunk | string,
 ): boolean {
   writeChunk(destination, chunk);
   return destinationHasCapacity;
