@@ -207,10 +207,11 @@ const ArrayPrototype = Array.prototype;
 type RESPONSE_SYMBOL_TYPE = 'RESPONSE_SYMBOL'; // Fake symbol type.
 const RESPONSE_SYMBOL: RESPONSE_SYMBOL_TYPE = Symbol() as any;
 
-// This is a SomeChunk<ReactDebugInfoEntry>, and has to be annotated as one where it's
-// read. If the types below referred to that, chunks would contain chunks of another
-// type, and Flow would need more than two minutes to compare them in this file.
-type DebugChunk = any;
+type DebugChunk =
+  // This is a SomeChunk<ReactDebugInfoEntry>, and has to be annotated as one where it's
+  // read. If the types below referred to that, chunks would contain chunks of another
+  // type, and Flow would need more than two minutes to compare them in this file.
+  any;
 
 type PendingChunk<T> = {
   status: 'pending',
