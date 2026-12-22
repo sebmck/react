@@ -42,6 +42,9 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
 | `yarn size /tmp/before /tmp/after` | The size of React in four small apps, minified and gzipped, with esbuild and with Rolldown, which Vite 8 uses: only `createRoot`, only `hydrateRoot`, a library that uses `require('react')`, and most of React's features. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
+| `yarn compare-apps-in-browser /tmp/before /tmp/after` | The same random apps in a real browser instead of jsdom. |
+| `yarn check-browsers /tmp/before /tmp/after` | Uses pages like a person would, and compares what happens: the focus and the selection while a list changes, the mouse, touch, events, media, view transitions, and a page that streams in. `SERVER=/tmp/before` includes the last one, with a build that has `react-dom/server`. |
+| `yarn check-forms /tmp/before /tmp/after` | Types, clicks, composes text and resets forms, and checks if the fields and the state are right. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
 | `yarn compare-props /tmp/before /tmp/after` | Updates random elements with random props, sends them events, and compares the page, the state of form controls, the listeners and errors. `DEV=1` also compares the warnings of development builds. The top of [compare-props.js](compare-props.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
@@ -53,6 +56,8 @@ Each takes the folders of the builds. The first is what the others are compared 
 `PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#-profiling).
 
 `yarn check-es-modules /tmp/after` checks that an app gets one copy of React, no matter how it and its libraries import it. It needs a build with the development and the production files. It skips bundlers that aren't installed, and says which. To include Vite, add a folder that has it in `node_modules`.
+
+`BROWSER=firefox` or `BROWSER=webkit` in front of a benchmark, `compare-apps-in-browser`, `check-browsers` or `check-forms` uses that browser, after `yarn playwright install firefox webkit`. Those that need Chromium's protocol, like `memory` and `development`, only run there.
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 

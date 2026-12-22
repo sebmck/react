@@ -38,10 +38,10 @@ import {
 } from 'react-reconciler/src/ReactFiberTreeReflection';
 
 function registerEvents() {
-  registerDirectEvent('onMouseEnter', ['mouseout', 'mouseover']);
-  registerDirectEvent('onMouseLeave', ['mouseout', 'mouseover']);
-  registerDirectEvent('onPointerEnter', ['pointerout', 'pointerover']);
-  registerDirectEvent('onPointerLeave', ['pointerout', 'pointerover']);
+  registerDirectEvent('onMouseEnter');
+  registerDirectEvent('onMouseLeave');
+  registerDirectEvent('onPointerEnter');
+  registerDirectEvent('onPointerLeave');
 }
 
 // Where the last out event said that the mouse or pointer goes next.
@@ -66,7 +66,43 @@ function didHandleOutEvent(
     announcedTargets.set(nativeEvent, nextTargets[outEventName]);
     nextTargets[outEventName] = null;
   }
-  return announcedTargets.get(nativeEvent) === nativeEventTarget;
+  const announcedTarget = announcedTargets.get(nativeEvent);
+  let target: any = nativeEventTarget;
+  while (target) {
+    if (target === announcedTarget) {
+      return true;
+    }
+    // Outside of a shadow root, the mouse went to the element that has it.
+    target = target.getRootNode ? target.getRootNode().host : null;
+  }
+  return false;
+}
+
+// What the mouse was over last, with all parents, and the over event that said so.
+const lastPaths: {[overEventName: string]: Array<any>} = {};
+const previousPaths: WeakMap<AnyNativeEvent, Array<any>> = new WeakMap();
+
+// If the element under the mouse was removed, Safari says that the mouse comes from
+// nowhere, like from outside of the window. But it's still inside of the parents.
+function getParentOfRemoved(
+  overEventName: string,
+  nativeEvent: any,
+): null | Fiber {
+  if (!previousPaths.has(nativeEvent)) {
+    previousPaths.set(nativeEvent, lastPaths[overEventName] || []);
+    // Several fingers can be at different places at once.
+    lastPaths[overEventName] =
+      nativeEvent.pointerType === undefined ||
+      nativeEvent.pointerType === 'mouse'
+        ? nativeEvent.composedPath()
+        : [];
+  }
+  const path = previousPaths.get(nativeEvent) as any;
+  if (path.length === 0 || path[0].isConnected) {
+    return null;
+  }
+  const parent = path.find(node => node.isConnected);
+  return parent ? getClosestInstanceFromNode(parent) : null;
 }
 
 /**
@@ -104,7 +140,10 @@ function extractEvents(
       nativeEvent,
       nativeEventTarget,
     );
-    if (related) {
+    const parentOfRemoved = getParentOfRemoved(domEventName, nativeEvent);
+    if (!related) {
+      overFrom = parentOfRemoved;
+    } else {
       overFrom = getClosestInstanceFromNode(related);
       // If the related node isn't managed by React, we didn't get its mouseout.
       if (
@@ -141,6 +180,8 @@ function extractEvents(
   if (isOutEvent) {
     const related = nativeEvent.relatedTarget;
     nextTargets[domEventName] = related;
+    // It left the element. React may not hear about what the mouse is over next.
+    lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;
     if (to !== null) {
