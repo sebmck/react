@@ -2286,9 +2286,11 @@ describe('ReactDOMDirectUpdates', () => {
         <b title="b" />
       </App>,
     );
-    expect(textarea.childNodes.length).toBe(0);
+    // It only has text, like when it mounted.
+    expect(textarea.children.length).toBe(0);
     await render(<App>{1}</App>);
     expect(container.querySelector('textarea')).toBe(textarea);
+    expect(textarea.defaultValue).toBe('1');
   });
 
   it('cleans up what nested parents remove from the outside in', async () => {
