@@ -3461,4 +3461,72 @@ describe('ReactFlightDOMNode', () => {
       expect(html).toContain('>' + (count - 1));
     },
   );
+
+  it('rejects if the stream is destroyed without an error', async () => {
+    // https://github.com/react/react/issues/37596
+    const stream = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(stream, {
+      moduleMap: null,
+      moduleLoading: null,
+      serverModuleMap: null,
+    });
+    stream.write('0:{"later":"$@1"}\n');
+    const {later} = await response;
+    let error = null;
+    later.then(
+      () => {},
+      e => (error = e),
+    );
+    await serverAct(() => {
+      stream.destroy();
+    });
+    expect(error).not.toBe(null);
+    expect(error.message).toBe('Connection closed.');
+  });
+
+  it('keeps the error of a stream that is destroyed with one', async () => {
+    const stream = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(stream, {
+      moduleMap: null,
+      moduleLoading: null,
+      serverModuleMap: null,
+    });
+    // Only reading this row asks for the one that's missing.
+    stream.write('0:{"later":"$@1"}\n1:{"missing":"$@2"}\n');
+    const {later} = await response;
+    await serverAct(() => {
+      stream.on('error', () => {});
+      stream.destroy(new Error('Lost connection'));
+    });
+    const {missing} = await later;
+    await expect(missing).rejects.toThrow('Lost connection');
+  });
+
+  it('can load a Client Component without moduleLoading', async () => {
+    // https://github.com/react/react/issues/28658
+    const ClientComponent = clientExports(
+      () => 'client',
+      'chunk',
+      'chunk.js',
+      Promise.resolve(),
+    );
+    const stream = await serverAct(() =>
+      ReactServerDOMServer.renderToPipeableStream(
+        ReactServer.createElement(ClientComponent),
+        webpackMap,
+      ),
+    );
+    const readable = new Stream.PassThrough(streamOptions);
+    stream.pipe(readable);
+    const element = await ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+    });
+    const {prelude} = await serverAct(() =>
+      ReactDOMFizzStatic.prerenderToNodeStream(element),
+    );
+    let html = '';
+    prelude.on('data', chunk => (html += chunk));
+    await new Promise(resolve => prelude.on('end', resolve));
+    expect(html).toBe('client');
+  });
 });

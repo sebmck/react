@@ -834,4 +834,24 @@ describe('ReactFlightDOMReply', () => {
     expect(0 in result.b).toBe(true);
     expect(Object.keys(result.b[1])).toEqual(['c']);
   });
+
+  it('limits how large nested arrays can get', async () => {
+    const shared = new Array(20).fill(0);
+    const body = await ReactServerDOMClient.encodeReply([
+      shared,
+      shared,
+      [shared, shared],
+    ]);
+    const result = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+      {arraySizeLimit: 1000},
+    );
+    expect(result[2][1]).toEqual(shared);
+    await expect(async () =>
+      ReactServerDOMServer.decodeReply(body, webpackServerMap, {
+        arraySizeLimit: 50,
+      }),
+    ).rejects.toThrow('Maximum array nesting exceeded.');
+  });
 });

@@ -1480,9 +1480,15 @@ function parseReadableStream<T>(
   });
   let previousBlockedChunk: SomeChunk<T> | null = null;
   function enqueue(value: T): void {
-    if (type === 'bytes' && !ArrayBuffer.isView(value)) {
-      flightController.error(new Error('Invalid data for bytes stream.'));
-      return;
+    if (type === 'bytes') {
+      if (!ArrayBuffer.isView(value)) {
+        flightController.error(new Error('Invalid data for bytes stream.'));
+        return;
+      }
+      if ((value as any).byteLength === 0) {
+        // An empty stream has this, and a byte stream throws for an empty chunk.
+        return;
+      }
     }
     controller.enqueue(value);
   }
