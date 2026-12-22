@@ -474,7 +474,11 @@ function setProp(
         if (__DEV__ && typeof value !== 'function') {
           warnForInvalidEventListener(key, value);
         }
-        listenForEventProp(domElement, key);
+        // It listens already if there was a handler before. Most handlers are new
+        // in every render.
+        if (prevValue == null) {
+          listenForEventProp(domElement, key);
+        }
       }
       return;
     }
