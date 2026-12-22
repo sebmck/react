@@ -29,8 +29,22 @@ const MEASURED = 10;
 const METRICS = {
   renders: 'components rendered',
   kilobytes: 'KB allocated',
-  instructions: 'million instructions',
+  unoptimized: 'million instructions, before V8 has optimized anything',
+  instructions: 'million instructions, after many runs',
 };
+
+// V8 compiles each function again once it ran often enough, and that can take more than
+// an update. It happens after another number of runs in each build, so a count of a few
+// runs mostly says when. In tldraw, the same update took 31% more or 1% less because of
+// it. So these are counted in two ways:
+//
+// - Without V8's optimizing compilers. It's like the first times that someone does
+//   something, and each run takes nearly the same.
+// - In batches, after a longer warm-up. Only the later ones count, and of those a low
+//   one, because compiling and collecting garbage can only add to it.
+const UNOPTIMIZED = '--no-turbofan --no-maglev';
+const BATCHES = 12;
+const WARM_UP_BEFORE_BATCHES = 40;
 
 // Production builds don't say how often components render, so this puts a counter in
 // front of the calls. Only for that metric, because it's also more work.
@@ -75,8 +89,10 @@ function getCSS(name) {
     : '';
 }
 
-async function withApp(script, css, callback) {
-  const browser = await chromium.launch({args: [`--js-flags=${JS_FLAGS}`]});
+async function withApp(script, css, callback, flags = '') {
+  const browser = await chromium.launch({
+    args: [`--js-flags=${JS_FLAGS} ${flags}`],
+  });
   try {
     const page = await browser.newPage({viewport: {width: 1400, height: 900}});
     const errors = [];
@@ -140,24 +156,52 @@ const measure = {
         return getAllocated(profile.head) / 1e3;
       });
     }),
+  unoptimized: (scripts, css, counters) =>
+    withApp(
+      scripts.normal,
+      css,
+      async (page, browser) => {
+        const count = await createCounter(browser, counters);
+        return forEachAction(page, count);
+      },
+      UNOPTIMIZED
+    ),
   instructions: (scripts, css, counters) =>
     withApp(scripts.normal, css, async (page, browser) => {
-      const processId = await findRendererProcess(browser);
-      return forEachAction(page, async run => {
-        const before = await counters.read(processId);
-        await run();
-        return ((await counters.read(processId)) - before) / 1e6;
-      });
+      const count = await createCounter(browser, counters);
+      return forEachAction(
+        page,
+        async run => {
+          const batches = [];
+          for (let i = 0; i < BATCHES; i++) {
+            batches.push(await count(run));
+          }
+          const later = batches.slice(BATCHES / 2).sort((a, b) => a - b);
+          return later[later.length >> 2];
+        },
+        WARM_UP_BEFORE_BATCHES
+      );
     }),
 };
 
-async function forEachAction(page, measureRun) {
+async function createCounter(browser, counters) {
+  const processId = await findRendererProcess(browser);
+  return async run => {
+    const before = await counters.read(processId);
+    await run();
+    return ((await counters.read(processId)) - before) / 1e6;
+  };
+}
+
+async function forEachAction(page, measureRun, warmUp = WARM_UP) {
   const results = {};
   for (const name of await page.evaluate(() => window.actionNames)) {
-    await runAction(page, name, 0, WARM_UP);
-    const total = await measureRun(() =>
-      runAction(page, name, WARM_UP, MEASURED)
-    );
+    let next = warmUp;
+    await runAction(page, name, 0, warmUp);
+    const total = await measureRun(async () => {
+      await runAction(page, name, next, MEASURED);
+      next += MEASURED;
+    });
     results[name] = {
       value: total / MEASURED,
       page: await page.evaluate(() => window.getPage()),
@@ -220,7 +264,9 @@ async function main() {
   const metrics = process.env.METRIC
     ? [process.env.METRIC]
     : Object.keys(METRICS);
-  const counters = metrics.includes('instructions') ? startCounters() : null;
+  const counters = metrics.some(name => /instructions|unoptimized/.test(name))
+    ? startCounters()
+    : null;
   try {
     for (const metric of metrics) {
       const names = builds.map(({name}) => name.padStart(20)).join('');
