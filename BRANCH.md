@@ -193,6 +193,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 17:06:** [React's full CI passes](https://github.com/sebmck/react/actions/runs/51192098190), all 168 jobs that ran. They check types for every renderer, and test the built packages in every channel.
 - **Dec 22, 16:57:** The tests of 28 libraries [run with one script now](https://github.com/sebmck/react/commit/edd0730903), about 70,000 of them, and nothing fails that passes with React today. Random pages also found that [a `<textarea>` with children becomes empty](https://github.com/sebmck/react/commit/34d16bf4a8), which happens in React today too.
 - **Dec 22, 16:36:** 9 more issues with forms and events are fixed that React had closed. For example, [`onMouseLeave` runs if the element was removed](https://github.com/sebmck/react/commit/939a2b5929), [`useFormStatus` knows the method of the button](https://github.com/sebmck/react/commit/b111eb6faa) that sent the form, and [`onSelect` works if selecting ends over an iframe](https://github.com/sebmck/react/commit/6a88dd62f4).
 - **Dec 22, 16:28:** [What failed in React's full CI is fixed](https://github.com/sebmck/react/commit/def7cf49e2). It ran on this branch for the first time today, and 161 of 169 jobs passed. The failures were two types and one test.
