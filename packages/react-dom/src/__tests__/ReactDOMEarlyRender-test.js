@@ -56,6 +56,36 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => root.render(<App />));
   }
 
+  it('applies an update that a class made while it rendered', async () => {
+    class Child extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = {count: 0};
+      }
+      render() {
+        if (this.props.value === 1 && !this.didUpdate) {
+          this.didUpdate = true;
+          this.setState({count: 5});
+        }
+        return <b>{this.state.count}</b>;
+      }
+    }
+    const renderChild = value => (
+      <div>
+        <Child value={value} />
+      </div>
+    );
+    await mount(renderChild, 0);
+    await act(() => setApp(1));
+    assertConsoleErrorDev([
+      'Cannot update during an existing state transition (such as within `render`). ' +
+        'Render methods should be a pure function of props and state.\n' +
+        '    in renderChild (at **)\n' +
+        '    in App (at **)',
+    ]);
+    expect(container.innerHTML).toBe('<div><b>5</b></div>');
+  });
+
   it('keeps the state of an element that is added many times, in order', async () => {
     let mounted = 0;
     const Icon = () => React.useState(() => mounted++)[0] + ' ';

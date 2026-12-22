@@ -13,6 +13,7 @@ import type {Lanes} from './ReactFiberLane';
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Hook} from './ReactFiberHooks';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import {NoLanes, removeLanes} from './ReactFiberLane';
 
 import {
@@ -519,8 +520,12 @@ export function needsFiberAfterRender(work: Fiber): boolean {
 }
 
 // Another update can have arrived since, with the same lanes.
-function hasPendingUpdate(firstHook: Hook | null): boolean {
-  let hook = firstHook;
+function hasPendingUpdate(fiber: Fiber): boolean {
+  if (fiber.tag === ClassComponent) {
+    const updateQueue: ClassUpdateQueue<any> = fiber.updateQueue as any;
+    return updateQueue.queue.pending !== null;
+  }
+  let hook: Hook | null = fiber.memoizedState;
   while (hook !== null) {
     if (hook.queue != null && hook.queue.pending != null) {
       return true;
@@ -552,7 +557,7 @@ export function commitEarlyRender(
   }
   if (permanent.lanes !== NoLanes) {
     const ownLanes = (getEarlyRender(work) as any).ownLanes;
-    if (ownLanes !== NoLanes && !hasPendingUpdate(permanent.memoizedState)) {
+    if (ownLanes !== NoLanes && !hasPendingUpdate(permanent)) {
       permanent.lanes &= ~ownLanes;
     }
   }
