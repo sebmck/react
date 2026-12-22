@@ -905,181 +905,101 @@ function bubbleDurationsOfPartialChildren(
 
 let renderLanesOfCompletedWork: Lanes = NoLanes;
 
-function bubbleProperties(completedWork: Fiber) {
-  if (completedWork.alternate !== null) {
-    const current: Fiber = completedWork.alternate;
-    const isPartial = hasPartialChildren(completedWork);
-    if (
-      isPartial ||
-      (current.child === completedWork.child &&
-        canHavePartialChildren(completedWork))
-    ) {
-      // Start from what's known about all the children, and add the ones that
-      // were worked on.
-      let lanes = current.childLanes;
-      let flags = current.subtreeFlags & StaticMask;
-      if (
-        isPartial
-          ? // Usually there's nothing else.
-            removeLanes(lanes, renderLanesOfCompletedWork) !== NoLanes
-          : // An update to something that never mounted. None of the children has it.
-            includesSomeLane(lanes, renderLanesOfCompletedWork)
-      ) {
-        // Find out what's left from the children that weren't worked on.
-        lanes = NoLanes;
-        let child = current.child;
-        while (child !== null) {
-          const childWork = child.alternate;
-          if (
-            childWork === null ||
-            childWork.return !== completedWork ||
-            childWork.renderId !== completedWork.renderId
-          ) {
-            lanes = mergeLanes(
-              lanes,
-              mergeLanes(child.lanes, child.childLanes),
-            );
-          }
-          child = child.sibling;
-        }
-      } else if (isPartial) {
-        lanes = NoLanes;
-      }
-      if (isPartial) {
-        let work = completedWork.child;
-        while (work !== null) {
-          lanes = mergeLanes(lanes, mergeLanes(work.lanes, work.childLanes));
-          flags |= work.subtreeFlags | work.flags;
-          work = work.sibling;
-        }
-      }
-      if (
-        enableProfilerTimer &&
-        (completedWork.mode & ProfileMode) !== NoMode
-      ) {
-        bubbleDurationsOfPartialChildren(current, completedWork, isPartial);
-      }
-      completedWork.subtreeFlags |= flags;
-      completedWork.childLanes = lanes;
-      return !isPartial;
-    }
-  }
-
-  const didBailout =
-    completedWork.alternate !== null &&
-    completedWork.alternate.child === completedWork.child;
-
-  let newChildLanes: Lanes = NoLanes;
-  let subtreeFlags: Flags = NoFlags;
-
+function bubbleDurations(completedWork: Fiber, didBailout: boolean): void {
+  let actualDuration: number = completedWork.actualDuration as any;
   if (!didBailout) {
-    // Bubble up the earliest expiration time.
-    if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
-      // In profiling mode, resetChildExpirationTime is also used to reset
-      // profiler durations.
-      rememberOwnDuration(completedWork);
-      let actualDuration = completedWork.actualDuration;
-      let treeBaseDuration = completedWork.selfBaseDuration as any as number;
-
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        subtreeFlags |= child.subtreeFlags;
-        subtreeFlags |= child.flags;
-
-        // When a fiber is cloned, its actualDuration is reset to 0. This value will
-        // only be updated if work is done on the fiber (i.e. it doesn't bailout).
-        // When work is done, it should bubble to the parent's actualDuration. If
-        // the fiber has not been cloned though, (meaning no work was done), then
-        // this value will reflect the amount of time spent working on a previous
-        // render. In that case it should not bubble. We determine whether it was
-        // cloned by comparing the child pointer.
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        actualDuration += child.actualDuration;
-
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        treeBaseDuration += child.treeBaseDuration;
-        child = child.sibling;
-      }
-
-      completedWork.actualDuration = actualDuration;
-      completedWork.treeBaseDuration = treeBaseDuration;
-    } else {
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        subtreeFlags |= child.subtreeFlags;
-        subtreeFlags |= child.flags;
-
-        // Update the return pointer so the tree is consistent. This is a code
-        // smell because it assumes the commit phase is never concurrent with
-        // the render phase. Will address during refactor to alternate model.
-        child.return = completedWork;
-
-        child = child.sibling;
-      }
-    }
-
-    completedWork.subtreeFlags |= subtreeFlags;
-  } else {
-    // Bubble up the earliest expiration time.
-    if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
-      // In profiling mode, resetChildExpirationTime is also used to reset
-      // profiler durations.
-      let treeBaseDuration = completedWork.selfBaseDuration as any as number;
-
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        // "Static" flags share the lifetime of the fiber/hook they belong to,
-        // so we should bubble those up even during a bailout. All the other
-        // flags have a lifetime only of a single render + commit, so we should
-        // ignore them.
-        subtreeFlags |= child.subtreeFlags & StaticMask;
-        subtreeFlags |= child.flags & StaticMask;
-
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        treeBaseDuration += child.treeBaseDuration;
-        child = child.sibling;
-      }
-
-      completedWork.treeBaseDuration = treeBaseDuration;
-    } else {
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        // "Static" flags share the lifetime of the fiber/hook they belong to,
-        // so we should bubble those up even during a bailout. All the other
-        // flags have a lifetime only of a single render + commit, so we should
-        // ignore them.
-        subtreeFlags |= child.subtreeFlags & StaticMask;
-        subtreeFlags |= child.flags & StaticMask;
-
-        child = child.sibling;
-      }
-    }
-
-    completedWork.subtreeFlags |= subtreeFlags;
+    rememberOwnDuration(completedWork);
   }
+  let treeBaseDuration: number = completedWork.selfBaseDuration as any;
+  let child = completedWork.child;
+  while (child !== null) {
+    if (!didBailout) {
+      // When a fiber is cloned, its actualDuration is reset to 0. This value will
+      // only be updated if work is done on the fiber (i.e. it doesn't bailout).
+      // When work is done, it should bubble to the parent's actualDuration. If
+      // the fiber has not been cloned though, (meaning no work was done), then
+      // this value will reflect the amount of time spent working on a previous
+      // render. In that case it should not bubble. We determine whether it was
+      // cloned by comparing the child pointer.
+      actualDuration += child.actualDuration as any;
+    }
+    treeBaseDuration += child.treeBaseDuration as any;
+    child = child.sibling;
+  }
+  completedWork.actualDuration = actualDuration;
+  completedWork.treeBaseDuration = treeBaseDuration;
+}
 
-  completedWork.childLanes = newChildLanes;
+// The lanes of the children that this render didn't work on.
+function getLanesOfOtherChildren(current: Fiber, completedWork: Fiber): Lanes {
+  let lanes = NoLanes;
+  let child = current.child;
+  while (child !== null) {
+    const work = child.alternate;
+    if (
+      work === null ||
+      work.return !== completedWork ||
+      work.renderId !== completedWork.renderId
+    ) {
+      lanes = mergeLanes(lanes, mergeLanes(child.lanes, child.childLanes));
+    }
+    child = child.sibling;
+  }
+  return lanes;
+}
 
+function bubbleProperties(completedWork: Fiber) {
+  const current = completedWork.alternate;
+  const didBailout = current !== null && current.child === completedWork.child;
+  const isPartial = hasPartialChildren(completedWork);
+  // If it shares its children, there's no need to go through them.
+  const isShared = didBailout && canHavePartialChildren(completedWork);
+  let lanes: Lanes = NoLanes;
+  let flags: Flags = NoFlags;
+
+  if (current !== null && (isPartial || isShared)) {
+    // Start from what's known about all the children, and add the ones that
+    // were worked on.
+    flags = current.subtreeFlags & StaticMask;
+    if (
+      isPartial
+        ? // Usually there's nothing else.
+          removeLanes(current.childLanes, renderLanesOfCompletedWork) !==
+          NoLanes
+        : // An update to something that never mounted. None of the children has it.
+          includesSomeLane(current.childLanes, renderLanesOfCompletedWork)
+    ) {
+      lanes = getLanesOfOtherChildren(current, completedWork);
+    } else if (isShared) {
+      lanes = current.childLanes;
+    }
+  }
+  if (!isShared) {
+    // "Static" flags share the lifetime of the fiber/hook they belong to,
+    // so we should bubble those up even during a bailout. All the other
+    // flags have a lifetime only of a single render + commit, so we should
+    // ignore them.
+    const mask = didBailout ? StaticMask : ~NoFlags;
+    let child = completedWork.child;
+    while (child !== null) {
+      lanes = mergeLanes(lanes, mergeLanes(child.lanes, child.childLanes));
+      flags |= (child.subtreeFlags | child.flags) & mask;
+      if (!didBailout) {
+        // Update the return pointer so the tree is consistent.
+        child.return = completedWork;
+      }
+      child = child.sibling;
+    }
+  }
+  if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
+    if (current !== null && (isPartial || isShared)) {
+      bubbleDurationsOfPartialChildren(current, completedWork, isPartial);
+    } else {
+      bubbleDurations(completedWork, didBailout);
+    }
+  }
+  completedWork.subtreeFlags |= flags;
+  completedWork.childLanes = lanes;
   return didBailout;
 }
 

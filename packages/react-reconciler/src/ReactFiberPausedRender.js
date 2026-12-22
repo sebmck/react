@@ -26,7 +26,6 @@ import is from 'shared/objectIs';
 import shallowEqual from 'shared/shallowEqual';
 
 import {
-  isPrimaryRenderer,
   canMoveInitialChildren,
   HostTransitionContext,
 } from './ReactFiberConfig';
@@ -50,7 +49,10 @@ import {
 import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
-import {hasChangedProvider} from './ReactFiberNewContext';
+import {
+  checkIfContextChanged,
+  hasChangedProvider,
+} from './ReactFiberNewContext';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -279,6 +281,15 @@ export function getAttempt(): PausedRender {
     };
   }
   return attempt;
+}
+
+const NoChanges: NodeChanges = {self: 0, below: 0};
+
+function readNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
+  return (
+    (root.changedNodes !== null && root.changedNodes.get(permanent)) ||
+    NoChanges
+  );
 }
 
 function getNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
@@ -810,15 +821,11 @@ function getKeyOrIndex(child: Fiber): string | number {
 
 function wasHiddenSince(root: FiberRoot, fiber: Fiber, since: number): boolean {
   const current = fiber.alternate;
-  if (
-    current === null ||
-    current.memoizedState === null ||
-    root.changedNodes === null
-  ) {
-    return false;
-  }
-  const changes = root.changedNodes.get(getPermanentFiber(fiber));
-  return changes !== undefined && changes.self > since;
+  return (
+    current !== null &&
+    current.memoizedState !== null &&
+    readNodeChanges(root, getPermanentFiber(fiber)).self > since
+  );
 }
 
 // Called before a kept node begins again. If it's going to be another fiber,
@@ -934,10 +941,8 @@ export function isRenderOutdated(
   if (root === null || since === lastChange) {
     return false;
   }
-  const changes =
-    root.changedNodes !== null ? root.changedNodes.get(current) : undefined;
   return (
-    (changes !== undefined && changes.self > since) ||
+    readNodeChanges(root, current).self > since ||
     hasDifferentContext(work) ||
     readsChangedStore(work)
   );
@@ -1032,22 +1037,9 @@ function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
 }
 
 function hasDifferentContext(fiber: Fiber): boolean {
-  let dependency =
-    fiber.dependencies !== null ? fiber.dependencies.firstContext : null;
-  while (dependency !== null) {
-    const context: ReactContext<any> = dependency.context as any;
-    if (
-      !is(
-        dependency.memoizedValue,
-        // $FlowFixMe[constant-condition]
-        isPrimaryRenderer ? context._currentValue : context._currentValue2,
-      )
-    ) {
-      return true;
-    }
-    dependency = dependency.next;
-  }
-  return false;
+  return (
+    fiber.dependencies !== null && checkIfContextChanged(fiber.dependencies)
+  );
 }
 
 // Nothing remembers which value it had.
@@ -1297,14 +1289,12 @@ function findOutdatedChildren(
   since: number,
   renderLanes: Lanes,
 ): OutdatedChildren | null {
-  return takeOutdatedUpdates(workInProgress, fiber => {
-    const changes =
-      root.changedNodes !== null ? root.changedNodes.get(fiber) : undefined;
-    return (
-      (changes !== undefined && changes.self > since) ||
-      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
-    );
-  });
+  return takeOutdatedUpdates(
+    workInProgress,
+    fiber =>
+      readNodeChanges(root, fiber).self > since ||
+      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes),
+  );
 }
 
 export const RenderNormally = 0;
@@ -1320,14 +1310,11 @@ function markRenderedNow(
   workInProgress: Fiber,
 ): void {
   const permanent = workInProgress.alternate;
-  if (permanent !== null && root.changedNodes !== null) {
-    const changes = root.changedNodes.get(permanent);
-    if (
-      changes !== undefined &&
-      (changes.self > resumed.startedAt || changes.below > resumed.startedAt)
-    ) {
-      const {renderedAt} = resumed;
-      const lastRendered = renderedAt.get(workInProgress) || resumed.startedAt;
+  if (permanent !== null) {
+    const {renderedAt, startedAt} = resumed;
+    const changes = readNodeChanges(root, permanent);
+    if (changes.self > startedAt || changes.below > startedAt) {
+      const lastRendered = renderedAt.get(workInProgress) || startedAt;
       // It may begin again because something in it suspended. The number isn't true for
       // the children that it didn't get to.
       let child = workInProgress.child;
@@ -1447,11 +1434,7 @@ export function getResumedWorkStatus(
   if (childrenToReuse.size !== 0 && workInProgress.alternate !== null) {
     childrenToReuse.delete(workInProgress.alternate);
   }
-  const changedNodes = root.changedNodes;
-  const changes =
-    changedNodes !== null
-      ? changedNodes.get(getPermanentFiber(workInProgress))
-      : undefined;
+  const changes = readNodeChanges(root, getPermanentFiber(workInProgress));
   const parent = workInProgress.return;
   if (
     parent !== null &&
@@ -1467,7 +1450,7 @@ export function getResumedWorkStatus(
   const lastRendered = renderedAt.get(workInProgress);
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 
-  if (isNotStarted || (changes !== undefined && changes.self > since)) {
+  if (isNotStarted || changes.self > since) {
     if (!isNotStarted) {
       collectChildrenToReuse(workInProgress);
     }
@@ -1478,7 +1461,7 @@ export function getResumedWorkStatus(
     // It bails out, and drops what it had.
     return RenderFromCurrent;
   }
-  if (!isIncomplete && (changes === undefined || changes.below <= since)) {
+  if (!isIncomplete && changes.below <= since) {
     return AlreadyComplete;
   }
   let child = workInProgress.child;
