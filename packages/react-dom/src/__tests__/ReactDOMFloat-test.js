@@ -10620,6 +10620,64 @@ background-color: green;
     expect(containers[0].textContent).toBe('Store: 1 styled');
   });
 
+  // https://github.com/react/react/issues/31352
+  it('hoists image preloads that only have imageSrcSet', async () => {
+    const links = ['a', 'b'].map(name => (
+      <link
+        key={name}
+        id={name}
+        rel="preload"
+        as="image"
+        imageSrcSet={name + ' 1x'}
+      />
+    ));
+    function App({children}) {
+      return (
+        <html>
+          <head />
+          <body>
+            <div>{children}</div>
+          </body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App>{links}</App>).pipe(writable);
+    });
+    const [a, b] = document.head.querySelectorAll('link[as=image]');
+    expect([a.id, b.id]).toEqual(['a', 'b']);
+
+    // They find their own elements in any order.
+    const errors = [];
+    const root = ReactDOMClient.hydrateRoot(
+      document,
+      <App>{[links[1], links[0]]}</App>,
+      {onRecoverableError: error => errors.push(error.message)},
+    );
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+    expect(Array.from(document.querySelectorAll('link[as=image]'))).toEqual([
+      a,
+      b,
+    ]);
+
+    root.render(<App>{links[1]}</App>);
+    await waitForAll([]);
+    expect(Array.from(document.querySelectorAll('link[as=image]'))).toEqual([
+      b,
+    ]);
+
+    // Without an image, it stays where it is.
+    root.render(
+      <App>
+        <link rel="preload" as="style" />
+      </App>,
+    );
+    await waitForAll([]);
+    expect(document.querySelectorAll('link[as=image]').length).toBe(0);
+    expect(document.querySelectorAll('div > link').length).toBe(1);
+  });
+
   it('moves tags that stream in after the shell into the head', async () => {
     function App() {
       return (

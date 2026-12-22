@@ -17,8 +17,24 @@ import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 // before they hydrated, or the browser restored them. The app hears about each of
 // them once.
 const missedChanges: Set<any> = new Set();
-// The fields that weren't written because of those.
-const fieldsToRestore: Set<any> = new Set();
+// The fields that weren't written, because a person or the browser changed them and React
+// doesn't know about it yet. See isChanging.
+const unwrittenFields: Set<any> = new Set();
+
+export function restoreLater(field: any): true {
+  unwrittenFields.add(field);
+  return true;
+}
+
+// Those that still can't be written are added again.
+export function restoreUnwrittenFields(): void {
+  if (unwrittenFields.size > 0) {
+    batchedUpdates(() => {
+      unwrittenFields.forEach(enqueueStateRestore);
+      unwrittenFields.clear();
+    });
+  }
+}
 
 export function queueChangeEvent(field: any): void {
   // For radio buttons, the change event only fires on the selected one.
@@ -27,19 +43,12 @@ export function queueChangeEvent(field: any): void {
   }
 }
 
-// Whether the app still has to hear about a change of this field. If so, the field
-// can't be written now, and is restored after that.
-export function waitForQueuedChangeEvent(node: any): boolean {
-  if (missedChanges.size === 0) {
-    return false;
-  }
-  const isQueued = Array.from(missedChanges).some(field =>
-    isSameField(field, node),
+// Whether the app still has to hear about a change of this field.
+export function hasMissedChange(node: any): boolean {
+  return (
+    missedChanges.size > 0 &&
+    Array.from(missedChanges).some(field => isSameField(field, node))
   );
-  if (isQueued) {
-    fieldsToRestore.add(node);
-  }
-  return isQueued;
 }
 
 function dispatchChangeEvent(field: any): void {
@@ -79,10 +88,7 @@ export function replayChangeEvents(): void {
       dispatchChangeEvent(field);
       // The event may not have got to React, for example if the field was removed or
       // disabled by an event before it. And it only restores its own radio group.
-      batchedUpdates(() => {
-        fieldsToRestore.forEach(enqueueStateRestore);
-        fieldsToRestore.clear();
-      });
+      restoreUnwrittenFields();
     });
   } finally {
     isReplaying = false;
