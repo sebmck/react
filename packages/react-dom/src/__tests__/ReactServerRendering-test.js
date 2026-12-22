@@ -1086,4 +1086,25 @@ describe('ReactDOMServer', () => {
         '    in App (at **)',
     ]);
   });
+
+  it('copies the props of a class with defaultProps only once', () => {
+    const {jsx} = require('react/jsx-runtime');
+    class Component extends React.Component {
+      static defaultProps = {b: 'default'};
+      render() {
+        return this.props.a + this.props.b;
+      }
+    }
+    let reads = 0;
+    const element = jsx(Component, {
+      get a() {
+        reads++;
+        return 'a ';
+      },
+    });
+    // Creating an element can copy them too.
+    reads = 0;
+    expect(ReactDOMServer.renderToStaticMarkup(element)).toBe('a default');
+    expect(reads).toBe(1);
+  });
 });

@@ -9,7 +9,7 @@
 
 import {preinitScriptForSSR} from 'react-client/src/ReactFlightClientConfig';
 
-export type ModuleLoading = null | {
+export type ModuleLoading = void | null | {
   prefix: string,
   crossOrigin?: 'use-credentials' | '',
 };
@@ -20,7 +20,7 @@ export function prepareDestinationWithChunks(
   chunks: Array<string>,
   nonce: ?string,
 ) {
-  if (moduleLoading !== null) {
+  if (moduleLoading != null) {
     for (let i = 1; i < chunks.length; i += 2) {
       preinitScriptForSSR(
         moduleLoading.prefix + chunks[i],
