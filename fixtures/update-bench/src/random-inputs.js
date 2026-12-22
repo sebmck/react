@@ -492,7 +492,8 @@ function createInputComponents(React, tools) {
     const use = next(allUses);
     const output = next(allOutputs);
     const Component = getComponent(source, use, output, next([true, false]));
-    const input = next([true, false]) ? state : value + state;
+    // Not every parent passes a value, and some updates never end with NaN.
+    const input = next([true, false]) ? state : (value || 0) + state;
     const element = sources[source].render(Component, {node, id}, input);
     return createElement(
       'section',
