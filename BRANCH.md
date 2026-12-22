@@ -397,6 +397,7 @@ How well it behaves:
 - **A single `startTransition` takes about 35% more instructions than with React today,** 39,000 instead of 29,000 with the render of one small component. With five pending ones it's fewer. We're looking for the cause.
 - **Moving the mouse over a page costs more than with React today,** unless its lists are long. In a test with 20 rows, React called ten times as many functions for each move. We haven't measured the time yet, and the fix is being written.
 - **The first transitions over a long list take up to about 30% more instructions than with React today,** and about the same after 100. If comparing the rows pauses, all rows after that get a fiber. The smaller core that we're building removes most of that.
+- **If a page hydrates with another value for a field than its HTML has, the field keeps the one from the HTML,** and the form sends that. React today shows the new one. The tests of other libraries found this, and the fix is being merged.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. Updates are [slower in Firefox](#known-gaps). Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
@@ -478,13 +479,16 @@ Everything that an app could notice when it changes from React today to this bra
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
 | While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
-| `autoFocus` works on every element that can have the focus, like in HTML. The page can scroll to it | Only on buttons and fields | Remove `autoFocus` where you don't want it |
+| `autoFocus` works on every element that can have the focus, like in HTML. The page can scroll to it | Only on buttons and fields | Remove `autoFocus` where you don't want it. A library that passes it on and handles it itself can get confused: React Aria's Picker doesn't give the focus back to its button |
+| If someone types the same text again after a form was reset, `onChange` runs | It's lost | Nothing |
+| If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
+| `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
 
 **Rendering**
 
 | Here | React today | What to do |
 | --- | --- | --- |
-| Actions that start in different events don't wait for each other. One slow action held back all others and every navigation | They finish together | If one needs the result of another, await it |
+| Actions that start in different events don't wait for each other. One slow action held back all others and every navigation. If they start outside of an event, for example after an `await`, they still do | They finish together | If one needs the result of another, await it |
 | Updates from scrolling and resizing render before the browser paints, so that a list doesn't show an empty frame | They can render later | If that takes long, use `startTransition` or `useDeferredValue` |
 | If an urgent update fails while a transition waits, the content stays, unless the transition fixes the error | Fallbacks replace what was on the page | Nothing |
 | If something suspends, what finished next to it doesn't render again. That's the point of keeping unfinished work | It renders again | Tests that count renders may need other numbers |
@@ -498,6 +502,7 @@ Everything that an app could notice when it changes from React today to this bra
 | --- | --- | --- |
 | If a server waits for the whole page, with `onAllReady` or `allReady`, its HTML is complete and in order. Prerendered pages stay as they are, because they can be continued | Large parts are hidden until a script moves them | Nothing |
 | Custom elements get their properties when a page hydrates, and when they're defined after React rendered them | They only get them once something changes | Nothing |
+| A `<link>` that belongs into the head moves there when the page hydrates | It stays where it is | Nothing |
 | A `<title>` with several parts shows them joined | It warns, and the title is empty on the server | Nothing |
 
 **Builds**
@@ -783,6 +788,8 @@ yarn test -r=stable
 Also run `yarn test --persistent` after a change to the commit, because React Native uses that mode.
 
 All of them pass. If one fails, something is wrong.
+
+**Libraries.** We run the tests of 19 libraries with React today and with this branch, among them react-router, React Query, MUI, Base UI, Radix, React Aria, react-hook-form and motion. That's about 43,000 tests, most of them in development. They found four bugs of ours: a page with React Aria crashed when it hid a list, a field kept the value of the HTML when the page hydrated with another one, errors of a form action didn't show in React Aria, and a slider of Base UI could throw. One is fixed here, and the other fixes are being merged. 25 tests still fail only here. 15 of them expect that actions wait for each other. The others check how often something renders, when exactly something happens, or something that [we changed on purpose](#-differences-from-react-today). Tools that read fibers from DOM nodes can get the one of an element around it.
 
 ## 🔧 Tooling
 
