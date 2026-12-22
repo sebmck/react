@@ -661,12 +661,12 @@ describe('ReactDOMResuming', () => {
       const List = React.unstable_SuspenseList;
       const set = {};
       const never = new Promise(() => {});
-      function Counter({name}) {
+      const Counter = ({name}) => {
         const [count, setCount] = React.useState(0);
         set[name] = setCount;
         Scheduler.log(name + count);
         return name + count + ' ';
-      }
+      };
       const Inner = React.memo(() => (
         <List revealOrder="together">
           <Counter name="Inner" />
@@ -674,7 +674,7 @@ describe('ReactDOMResuming', () => {
         </List>
       ));
       const Data = () => React.use(never);
-      function Row() {
+      const Row = () => {
         const [isWaiting, setIsWaiting] = React.useState(false);
         set.isWaiting = setIsWaiting;
         return (
@@ -682,7 +682,7 @@ describe('ReactDOMResuming', () => {
             {isWaiting ? <Data /> : <Counter name="Row" />}
           </React.Suspense>
         );
-      }
+      };
       const root = ReactDOMClient.createRoot(container);
       await act(() =>
         root.render(
