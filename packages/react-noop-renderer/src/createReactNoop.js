@@ -624,14 +624,6 @@ function createReactNoop(
 
     connectInstance(fiber: Object, instance: Object): void {},
 
-    getInstanceProps(instance: Object): any {
-      return null;
-    },
-
-    getParentOfInstance(instance: Object): mixed {
-      return null;
-    },
-
     setInstanceProps(instance: Object, props: Object): void {},
 
     getInstanceFromNode() {

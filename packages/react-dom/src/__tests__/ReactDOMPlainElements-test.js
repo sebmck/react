@@ -234,6 +234,88 @@ describe('ReactDOMPlainElements', () => {
     expect(log).toEqual(['enter']);
   });
 
+  it('does not leave an element that rendered again around the same children', async () => {
+    const log = [];
+    const first = <b key="first" />;
+    const second = <i key="second" />;
+    const App = ({count}) => (
+      <main>
+        <section
+          onMouseEnter={() => log.push('enter ' + count)}
+          onMouseLeave={() => log.push('leave ' + count)}>
+          {first}
+          {second}
+        </section>
+        <u />
+      </main>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App count={1} />));
+    const [from, to, outside] = ['b', 'i', 'u'].map(name =>
+      container.querySelector(name),
+    );
+    const move = (a, b) => {
+      a.dispatchEvent(
+        new MouseEvent('mouseout', {bubbles: true, relatedTarget: b}),
+      );
+      b.dispatchEvent(
+        new MouseEvent('mouseover', {bubbles: true, relatedTarget: a}),
+      );
+    };
+    move(outside, from);
+    expect(log).toEqual(['enter 1']);
+    await act(() => root.render(<App count={2} />));
+    move(from, to);
+    expect(log).toEqual(['enter 1']);
+    move(to, outside);
+    expect(log).toEqual(['enter 1', 'leave 2']);
+  });
+
+  it('calls the handlers of the parent in React if a node was moved', async () => {
+    const log = [];
+    const icon = <b />;
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <main>
+          <p onClick={() => log.push('first')}>{icon}</p>
+          <p onClick={() => log.push('second')}>{icon}</p>
+        </main>,
+      ),
+    );
+    const [firstParent, secondParent] = container.querySelectorAll('p');
+    const [firstIcon, secondIcon] = container.querySelectorAll('b');
+    // For example by a library that sorts by dragging.
+    secondParent.appendChild(firstIcon);
+    firstParent.appendChild(secondIcon);
+    const click = node =>
+      node.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    click(firstIcon);
+    click(secondIcon);
+    expect(log).toEqual(['first', 'second']);
+  });
+
+  it('handles events if the array of the children changed later', async () => {
+    const log = [];
+    const children = ['b', 'i', 'u'].map(type =>
+      React.createElement(type, {key: type}),
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        React.createElement(
+          'main',
+          {onClick: () => log.push('click')},
+          children,
+        ),
+      ),
+    );
+    const last = container.querySelector('u');
+    children.length = 1;
+    last.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    expect(log).toEqual(['click']);
+  });
+
   it('does not go through all elements again for each event', async () => {
     let reads = 0;
     const counts = [];

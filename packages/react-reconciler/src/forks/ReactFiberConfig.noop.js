@@ -71,8 +71,6 @@ export const supportsElementsWithoutFibers =
   $$$config.supportsElementsWithoutFibers;
 export const canCreateWithoutFiber = $$$config.canCreateWithoutFiber;
 export const connectInstance = $$$config.connectInstance;
-export const getInstanceProps = $$$config.getInstanceProps;
-export const getParentOfInstance = $$$config.getParentOfInstance;
 export const setInstanceProps = $$$config.setInstanceProps;
 export const supportsMutation = $$$config.supportsMutation;
 export const supportsPersistence = $$$config.supportsPersistence;
