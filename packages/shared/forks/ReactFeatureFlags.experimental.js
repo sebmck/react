@@ -46,7 +46,6 @@ export const enableConditionalUseWarning: boolean = true;
 export const disableLegacyContext: boolean = true;
 export const disableLegacyContextForFunctionComponents: boolean = true;
 export const enableMoveBefore: boolean = false;
-export const enableReactTestRendererWarning: boolean = true;
 export const disableCommentsAsDOMContainers: boolean = true;
 export const enableProfilerTimer = __PROFILE__;
 export const enableComponentPerformanceTrack: boolean = true;

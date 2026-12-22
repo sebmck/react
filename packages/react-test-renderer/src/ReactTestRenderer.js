@@ -61,7 +61,6 @@ import {checkPropStringCoercion} from 'shared/CheckStringCoercion';
 
 import {getPublicInstance} from './ReactFiberConfigTestHost';
 import {ConcurrentRoot, LegacyRoot} from 'react-reconciler/src/ReactRootTags';
-import {enableReactTestRendererWarning} from 'shared/ReactFeatureFlags';
 
 import noop from 'shared/noop';
 import type {WorkTag} from 'react-reconciler/src/ReactWorkTags';
@@ -478,10 +477,7 @@ function create(
   unstable_flushSync: typeof flushSyncFromReconciler,
 } {
   if (__DEV__) {
-    if (
-      enableReactTestRendererWarning === true &&
-      global.IS_REACT_NATIVE_TEST_ENVIRONMENT !== true
-    ) {
+    if (global.IS_REACT_NATIVE_TEST_ENVIRONMENT !== true) {
       console.error(
         'react-test-renderer is deprecated. See https://react.dev/warnings/react-test-renderer',
       );

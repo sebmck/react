@@ -32,7 +32,6 @@ export const enableFizzExternalRuntime: boolean = true;
 export const enableConditionalUseWarning: boolean = false;
 export const enableLegacyFBSupport: boolean = false;
 export const enableLegacyHidden: boolean = false;
-export const enableReactTestRendererWarning: boolean = false;
 export const enableComponentPerformanceTrack: boolean = true;
 export const enablePerformanceIssueReporting: boolean = false;
 export const enableSchedulingProfiler: boolean =

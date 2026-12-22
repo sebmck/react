@@ -64,8 +64,6 @@ export const enableSuspenseThrottleConfig: boolean = false;
 // const __NEXT_MAJOR__ = __EXPERIMENTAL__;
 export const disableLegacyContext: boolean = true;
 export const disableLegacyContextForFunctionComponents: boolean = true;
-export const enableReactTestRendererWarning: boolean = true;
-
 export const enableOptimisticKey: boolean = true;
 
 export const eprh_enableUseKeyedStateCompilerLint: boolean = false;
