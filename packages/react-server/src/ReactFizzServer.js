@@ -5456,25 +5456,8 @@ function completeAllIfReady(request: Request): void {
     !request.isAllReady &&
     request.allPendingTasks === request.blockedByRows
   ) {
-    request.isAllReady = true;
     completeAll(request);
-    if (request.status === CLOSED) {
-      // onShellReady has written everything already.
-      releaseCallbacks(request);
-    }
   }
-}
-
-// Async work that was started during the render, like a timer, can keep the request
-// in memory long after it's done. So we let go of the callbacks, because they often
-// hold on to the whole HTTP request and response.
-function releaseCallbacks(request: Request): void {
-  request.onError = defaultErrorHandler;
-  request.onBrowserBailout = noop;
-  request.onAllReady = noop;
-  request.onShellReady = noop;
-  request.onShellError = noop;
-  request.onFatalError = noop;
 }
 
 // I extracted this function out because we want to ensure we consistently emit preloads before
