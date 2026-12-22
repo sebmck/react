@@ -31,7 +31,6 @@ import {
   renderFunctionComponent,
 } from './ReactFiberBeginWork';
 import {canPassThrough} from './ReactFiberDirectUpdates';
-import {checkIfContextChanged} from './ReactFiberNewContext';
 import {
   NeedsPropagation,
   NoFlags,
@@ -344,9 +343,9 @@ function needsMountWarning(type: any): boolean {
 
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once. Then they're in the order of the page, and each place
-// takes the first one that read the same contexts as it would. What created the element
-// can render again before that, so nothing in here keeps these in memory.
+// but it can be used more than once. Then they're taken in the order in which they
+// rendered, which is the one of the page. What created the element can render again before
+// that, so nothing in here keeps these in memory.
 type EarlyMounts = WeakMap<any, Array<EarlyRender>>;
 let mountedEarly: EarlyMounts | null = null;
 // The same for components that were there already. Their permanent fibers point to these,
@@ -472,21 +471,14 @@ export function takeMount(
     return null;
   }
   const mounts = mountedEarly.get(element.props);
-  if (mounts === undefined) {
+  if (mounts === undefined || mounts.length === 0) {
     return null;
   }
-  const index = mounts.findIndex(
-    render =>
-      getEarlyRender(render.work) === render &&
-      (render.work.dependencies === null ||
-        !checkIfContextChanged(render.work.dependencies)),
-  );
-  if (index === -1) {
-    return null;
-  }
-  const render = mounts[index];
+  const render: EarlyRender = mounts.shift() as any;
   const fiber = render.work;
-  mounts.splice(index, 1);
+  if (getEarlyRender(fiber) !== render) {
+    return null;
+  }
   render.isKept = false;
   if (
     fiber.elementType !== element.type ||

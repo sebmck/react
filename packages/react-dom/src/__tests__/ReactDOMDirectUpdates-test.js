@@ -828,6 +828,62 @@ describe('ReactDOMDirectUpdates', () => {
         ),
       ).toEqual(['b1', 'b2', 'b3', 'b4']);
     });
+
+    it('each shows its own context if there are others after a pause', async () => {
+      const Context = React.createContext(0);
+      let add;
+      let setFirst;
+      function Reader() {
+        const value = React.useContext(Context);
+        Scheduler.log(value);
+        return <i>{value}</i>;
+      }
+      const reader = <Reader />;
+      function List() {
+        const [isShown, setIsShown] = React.useState(false);
+        const [first, set] = React.useState(1);
+        add = () => setIsShown(true);
+        setFirst = set;
+        return (
+          <main>
+            {isShown
+              ? [first, first + 1, first + 2].map(value => (
+                  <Context.Provider key={value} value={value}>
+                    {reader}
+                    {value === first + 2 ? <React.Suspense /> : null}
+                  </Context.Provider>
+                ))
+              : null}
+          </main>
+        );
+      }
+      await act(() =>
+        root.render(
+          <div>
+            <List />
+          </div>,
+        ),
+      );
+      for (let pauseAfter = 1; pauseAfter <= 3; pauseAfter++) {
+        await act(() => root.render(null));
+        await act(() =>
+          root.render(
+            <div>
+              <List />
+            </div>,
+          ),
+        );
+        await act(async () => {
+          React.startTransition(() => add());
+          await waitFor([1, 2, 3].slice(0, pauseAfter));
+          ReactDOM.flushSync(() => setFirst(2));
+        });
+        Scheduler.unstable_clearLog();
+        expect(container.querySelector('main').innerHTML).toBe(
+          '<i>2</i><i>3</i><i>4</i>',
+        );
+      }
+    });
   });
 
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
