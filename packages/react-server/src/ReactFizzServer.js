@@ -386,6 +386,7 @@ export opaque type Request = {
   fatalError: mixed,
   aborted: boolean,
   nextSegmentId: number,
+  totalByteSize: number, // of the root and all boundaries, with their fallbacks.
   isAllReady: boolean, // whether onAllReady was called.
   isWholePage: boolean, // whether nothing was sent before everything was ready, so that it can be HTML in order.
   allPendingTasks: number, // when it reaches zero, we can close the connection.
@@ -575,6 +576,7 @@ function RequestInstance(
   this.completedRootSegment = null;
   this.completedPreambleSegments = null;
   this.byteSize = 0;
+  this.totalByteSize = 0;
   this.isAllReady = false;
   this.isWholePage = false;
   this.abortableTasks = abortSet;
@@ -5486,6 +5488,7 @@ function finishedSegment(
     for (let i = 0; i < chunks.length; i++) {
       segmentByteSize += byteLengthOfChunk(chunks[i]);
     }
+    request.totalByteSize += segmentByteSize;
     // Accumulate on the parent boundary to power heuristics.
     if (boundary === null) {
       request.byteSize += segmentByteSize;
@@ -6559,6 +6562,14 @@ function flushCompletedQueues(
           const errorInfo: ThrownInfo = {};
           logRecoverableError(request, error, errorInfo, null);
         }
+      }
+      if (
+        request.isWholePage &&
+        request.totalByteSize > request.progressiveChunkSize
+      ) {
+        // The boundaries are part of the shell now. If the browser waited for all of
+        // them, it would show nothing at all until the end.
+        skipBlockingShell = true;
       }
       flushPreamble(
         request,

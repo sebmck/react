@@ -92,6 +92,9 @@ async function send(browser, html, clientScript, name) {
   for (let sent = 0; sent < html.length; sent += STEP) {
     sentBytes = Math.min(sent + STEP, html.length);
     response.write(html.subarray(sent, sent + STEP));
+    if (sent === 0) {
+      await page.waitForURL(/localhost/, {waitUntil: 'commit'});
+    }
     await page.waitForTimeout(SETTLE_MS);
     const bytes = Math.min(sent + STEP, html.length);
     states.push({
