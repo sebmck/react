@@ -904,24 +904,12 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
 }
 
 // The normal way to add a child warns if it has no key, or the same as another one.
-function needsKeyWarning(nextChildren: Array<any>, index: number): boolean {
+function needsKeyWarning(child: any, knownKeys: Set<mixed>): boolean {
   if (__DEV__) {
-    const child = nextChildren[index];
-    if (typeof child !== 'object' || child === null) {
-      return false;
-    }
-    if (child.key === null) {
-      return child._store != null && !child._store.validated;
-    }
-    for (let i = 0; i < index; i++) {
-      const other = nextChildren[i];
-      if (
-        typeof other === 'object' &&
-        other !== null &&
-        other.key === child.key
-      ) {
-        return true;
-      }
+    if (typeof child === 'object' && child !== null) {
+      return child.key === null
+        ? child._store != null && !child._store.validated
+        : knownKeys.has(child.key);
     }
   }
   return false;
@@ -991,6 +979,9 @@ function updateChildren(
   const start = endOfUpdates;
   let removed = NONE;
   let reindexed = NONE;
+  // The keys of the children before the last one that was added.
+  let knownKeys: Set<mixed> | null = null;
+  let knownKeysEnd = 0;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
     if (rendersNothing(nextChild) || nextChild === '') {
@@ -1049,10 +1040,21 @@ function updateChildren(
     if (existing === null) {
       if (
         !canChangeChildrenDirectly(parent) ||
-        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY) ||
-        (__DEV__ && isList && needsKeyWarning(nextChildren, i))
+        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY)
       ) {
         return NeedsFiber;
+      }
+      if (__DEV__ && isList) {
+        knownKeys = knownKeys || new Set();
+        for (; knownKeysEnd < i; knownKeysEnd++) {
+          const other = nextChildren[knownKeysEnd];
+          if (typeof other === 'object' && other !== null) {
+            knownKeys.add(other.key);
+          }
+        }
+        if (needsKeyWarning(nextChild, knownKeys)) {
+          return NeedsFiber;
+        }
       }
       const added = create(parent, nextChild, i);
       if (added === null) {

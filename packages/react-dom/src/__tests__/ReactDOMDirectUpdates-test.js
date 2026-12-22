@@ -43,6 +43,37 @@ describe('ReactDOMDirectUpdates', () => {
 
   const render = element => act(() => root.render(element));
 
+  it('checks the keys of added children in proportion to their number', async () => {
+    let reads = 0;
+    const createItem = key =>
+      new Proxy(<li key={key}>{key}</li>, {
+        get(element, name) {
+          if (name === 'key') {
+            reads++;
+          }
+          return element[name];
+        },
+      });
+    let setItems;
+    function List() {
+      const [items, set] = React.useState([]);
+      setItems = set;
+      return <ul>{items}</ul>;
+    }
+    const fill = async count => {
+      await render(<List key={count} />);
+      const items = Array.from({length: count}, (_, i) => createItem(i));
+      reads = 0;
+      // A render that can pause would use fibers for this many.
+      ReactDOM.flushSync(() => setItems(items));
+      expect(container.querySelectorAll('li').length).toBe(count);
+      return reads;
+    };
+    const readsForFew = await fill(100);
+    const readsForMany = await fill(400);
+    expect(readsForMany).toBeLessThan(readsForFew * 5);
+  });
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
