@@ -16,7 +16,6 @@ import {
   queueExplicitHydrationTarget,
 } from 'react-dom-bindings/src/events/ReactDOMEventReplaying';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
-import noop from 'shared/noop';
 import {
   enableDefaultTransitionIndicator,
   enableSuspenseThrottleConfig,
@@ -171,9 +170,6 @@ function readRootOptions(options: any) {
     onUncaughtError = defaultOnUncaughtError,
     onCaughtError = defaultOnCaughtError,
     onRecoverableError = defaultOnRecoverableError,
-    onDefaultTransitionIndicator = enableDefaultTransitionIndicator
-      ? defaultOnDefaultTransitionIndicator
-      : noop,
     formState = null,
   } = options || {};
   return {
@@ -182,11 +178,17 @@ function readRootOptions(options: any) {
     onUncaughtError,
     onCaughtError,
     onRecoverableError,
-    onDefaultTransitionIndicator: enableDefaultTransitionIndicator
-      ? onDefaultTransitionIndicator
-      : noop,
     formState,
   };
+}
+
+function readTransitionIndicator(options: any): () => void | (() => void) {
+  if (!enableDefaultTransitionIndicator) {
+    return null as any;
+  }
+  const {onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator} =
+    options || {};
+  return onDefaultTransitionIndicator;
 }
 
 export function createRoot(
@@ -231,7 +233,6 @@ export function createRoot(
     onUncaughtError,
     onCaughtError,
     onRecoverableError,
-    onDefaultTransitionIndicator,
   } = readRootOptions(options);
   const root = createContainer(
     container,
@@ -243,7 +244,7 @@ export function createRoot(
     onUncaughtError,
     onCaughtError,
     onRecoverableError,
-    onDefaultTransitionIndicator,
+    readTransitionIndicator(options),
     null, // transitionCallbacks
   );
   if (enableSuspenseThrottleConfig && options != null) {
@@ -295,7 +296,6 @@ export function hydrateRoot(
     onUncaughtError,
     onCaughtError,
     onRecoverableError,
-    onDefaultTransitionIndicator,
     formState,
   } = readRootOptions(options);
 
@@ -312,7 +312,7 @@ export function hydrateRoot(
     onUncaughtError,
     onCaughtError,
     onRecoverableError,
-    onDefaultTransitionIndicator,
+    readTransitionIndicator(options),
     null, // transitionCallbacks
     formState,
   );
