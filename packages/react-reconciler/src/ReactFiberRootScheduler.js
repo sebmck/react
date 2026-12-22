@@ -31,6 +31,7 @@ import {
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
+  getRunningActionLaneOfQueue,
   lanesOfRunningActions,
   pickArbitraryLane,
   markRootEntangled,
@@ -121,8 +122,8 @@ let currentEventTransitionLane: Lane = NoLane;
 // and those of actions that started in earlier events.
 let currentEventUpdatedTransitionLanes: Lanes = NoLanes;
 
-// The lane of the queued action that is being called, if any.
-let currentQueuedActionLane: Lane = NoLane;
+// The lane of the action that the code that is running belongs to, if we know.
+let currentActionLane: Lane = NoLane;
 
 export function ensureRootIsScheduled(root: FiberRoot): void {
   // This function is called whenever a root receives an update. It does two
@@ -707,20 +708,37 @@ export function runQueuedAction<A, B>(
   a: A,
   b: B,
 ): void {
-  const prevQueuedActionLane = currentQueuedActionLane;
-  currentQueuedActionLane = lane;
+  const prevActionLane = currentActionLane;
+  currentActionLane = lane;
   try {
     runEventHandlers(fn, a, b);
   } finally {
-    currentQueuedActionLane = prevQueuedActionLane;
+    currentActionLane = prevActionLane;
   }
+}
+
+// Until this is undone, transitions join the action that has updated this queue
+// and is still running, if there is one. This is for the functions returned by
+// useTransition: if one is called outside of an event while its own action is
+// running, then that's what it continues. Returns what to pass to
+// exitActionOfQueue.
+export function enterActionOfQueue(queue: interface {}): Lane {
+  const prevActionLane = currentActionLane;
+  if (prevActionLane === NoLane && !ReactSharedInternals.E) {
+    currentActionLane = getRunningActionLaneOfQueue(queue);
+  }
+  return prevActionLane;
+}
+
+export function exitActionOfQueue(prevActionLane: Lane): void {
+  currentActionLane = prevActionLane;
 }
 
 // The lane that a transition update would receive if something was already
 // updated in it, or NoLane if this would be the first update.
 export function peekUpdatedTransitionLane(): Lane {
-  if (currentQueuedActionLane !== NoLane) {
-    return currentQueuedActionLane;
+  if (currentActionLane !== NoLane) {
+    return currentActionLane;
   }
   if (!ReactSharedInternals.E && lanesOfRunningActions !== NoLanes) {
     return pickArbitraryLane(lanesOfRunningActions);
@@ -766,11 +784,12 @@ export function requestTransitionLane(
   // TODO: Make this non-nullable. Requires a tweak to useOptimistic.
   transition: Transition | null,
 ): Lane {
-  let lane = currentQueuedActionLane;
+  let lane = currentActionLane;
   if (lane === NoLane && !ReactSharedInternals.E) {
     // This is not an event handler. We may be after an `await` in an async
     // action, so the update has to be shown together with that action. There is
-    // no way to tell whether that's the case, or which action it is.
+    // no way to tell whether that's the case, or which action it is, unless it
+    // uses the function returned by useTransition. See enterActionOfQueue.
     lane = joinRunningActions();
   }
   if (lane === NoLane) {

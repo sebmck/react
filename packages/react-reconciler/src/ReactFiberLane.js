@@ -1143,6 +1143,20 @@ function getLanesInSameGroups(lanes: Lanes): Lanes {
   return allLanes;
 }
 
+// All of the updates in a queue that wait for an action are in the same group, so
+// it doesn't matter which lane this returns.
+export function getRunningActionLaneOfQueue(queue: interface {}): Lane {
+  let lanes = lanesOfRunningActions;
+  while (lanes !== NoLanes) {
+    const {lane, queues} = getInstanceOfLane(lanes);
+    if (queues !== null && queues.has(queue)) {
+      return lane;
+    }
+    lanes &= ~lane;
+  }
+  return NoLane;
+}
+
 // Records that the queue received an update in this lane. Returns the lane and
 // the ones among the given lanes that also have an update in the queue. We can't
 // store the lanes on the queue because we wouldn't know when they are reused.

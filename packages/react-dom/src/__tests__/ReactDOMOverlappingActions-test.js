@@ -142,8 +142,8 @@ describe('ReactDOMOverlappingActions', () => {
 
     await respond('fast1', 'saved');
     expect(text('slow')).toBe('slow1? (pending)');
-    // It waits for the slow one.
-    expect(text('fast')).toBe('fast1? (pending)');
+    // It doesn't wait for the slow one.
+    expect(text('fast')).toBe('saved');
 
     await respond('slow1', 'saved');
     expect(text('slow')).toBe('saved');
@@ -415,11 +415,11 @@ describe('ReactDOMOverlappingActions', () => {
     await click('c');
     expect(text('list')).toBe('a? b? c?');
     await respond('b', 'b');
-    // It waits for the other two.
-    expect(text('list')).toBe('a? b? c?');
-    expect(text('b')).toBe('pending');
+    // Each item is replaced when its own Action finishes.
+    expect(text('list')).toBe('b a? c?');
+    expect(text('b')).toBe('idle');
     await fail('a');
-    expect(text('list')).toBe('a? b? c?');
+    expect(text('list')).toBe('b c?');
     await respond('c', 'c');
     expect(text('list')).toBe('b c');
   });
@@ -533,6 +533,92 @@ describe('ReactDOMOverlappingActions', () => {
     expect(text('fast')).toBe('saved');
   });
 
+  it('updates after an await with the function from another useTransition', async () => {
+    let navigate;
+    function Router() {
+      const [page, setPage] = useState('Home');
+      const [isPending, start] = useTransition();
+      navigate = (nextPage, load) =>
+        start(async () => {
+          await load;
+          start(() => setPage(nextPage));
+        });
+      return <b id="page">{page + (isPending ? ' (pending)' : '')}</b>;
+    }
+    function SaveAndClose() {
+      const [value, setValue] = useState('old');
+      const [isPending, start] = useTransition();
+      return (
+        <button
+          id="save"
+          onClick={() =>
+            start(async () => {
+              const saved = await request('save');
+              start(() => setValue(saved));
+              navigate('List', null);
+            })
+          }>
+          {value + (isPending ? ' (pending)' : '')}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <SaveItem id="slow" />
+        <Router />
+        <SaveAndClose />
+      </>,
+    );
+    await click('slow');
+    await click('save');
+    await respond('save', 'saved');
+    // Nothing is running in the router, so we can't tell which Action this
+    // navigation is part of. They all finish together. In particular, the saved
+    // value isn't shown without the page that belongs to it.
+    expect(text('save')).toBe('old (pending)');
+    expect(text('page')).toBe('Home (pending)');
+    await respond('slow1', 'saved');
+    expect(text('save')).toBe('saved');
+    expect(text('page')).toBe('List');
+  });
+
+  it('an Action that uses both functions after an await shows its updates at once', async () => {
+    function App() {
+      const [a, setA] = useState('old');
+      const [b, setB] = useState('old');
+      const [isPending, start] = useTransition();
+      return (
+        <button
+          id="both"
+          onClick={() =>
+            start(async () => {
+              await request('1');
+              start(() => setA('new'));
+              await request('2');
+              startTransition(() => setB('new'));
+            })
+          }>
+          {a + ' ' + b + (isPending ? ' (pending)' : '')}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <SaveItem id="slow" />
+        <App />
+      </>,
+    );
+    await click('slow');
+    await click('both');
+    await respond('1');
+    expect(text('both')).toBe('old old (pending)');
+    // The second update could be part of the slow Action.
+    await respond('2');
+    expect(text('both')).toBe('old old (pending)');
+    await respond('slow1', 'saved');
+    expect(text('both')).toBe('new new');
+  });
+
   it('shows an error of an urgent update while an Action is running', async () => {
     let crash;
     function Crash() {
@@ -574,9 +660,8 @@ describe('ReactDOMOverlappingActions', () => {
     await respond('other1', 'saved');
     await click('about');
     expect(text('stuck')).toBe('stuck1? (pending)');
-    // TODO: Its update after the await is held by the stuck Action.
-    expect(text('other')).toBe('other1? (pending)');
     // Everything else still works.
+    expect(text('other')).toBe('saved');
     expect(text('tab')).toBe('About');
   });
 });
