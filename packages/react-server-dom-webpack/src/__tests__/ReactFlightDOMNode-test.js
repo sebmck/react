@@ -3529,4 +3529,97 @@ describe('ReactFlightDOMNode', () => {
     await new Promise(resolve => prelude.on('end', resolve));
     expect(html).toBe('client');
   });
+
+  it('ends if an async iterable has something that cannot be sent', async () => {
+    const value = (async function* () {
+      yield 'first';
+      yield {
+        get broken() {
+          throw new Error('Broken getter');
+        },
+      };
+    })();
+    const errors = [];
+    const stream = await serverAct(() =>
+      ReactServerDOMServer.renderToPipeableStream({value}, webpackMap, {
+        onError(error) {
+          errors.push(error.message);
+          return 'digest';
+        },
+      }),
+    );
+    const readable = new Stream.PassThrough();
+    let hasEnded = false;
+    readable.on('end', () => (hasEnded = true));
+    const response = ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+      moduleLoading: null,
+    });
+    await serverAct(() => stream.pipe(readable));
+    expect(errors).toEqual(['Broken getter']);
+    expect(hasEnded).toBe(true);
+    const iterator = (await response).value[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toBe('first');
+    await expect(iterator.next()).rejects.toMatchObject({digest: 'digest'});
+  });
+
+  it('can send a FormData twice if a file in it arrives later', async () => {
+    const formData = new FormData();
+    formData.append('file', new Blob(['text']));
+    const readable = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+      moduleLoading: null,
+    });
+    await serverAct(() => {
+      ReactServerDOMServer.renderToPipeableStream(
+        {first: {formData}, formData},
+        webpackMap,
+      ).pipe(readable);
+    });
+    const result = await response;
+    expect(await result.first.formData.get('file').text()).toBe('text');
+    expect(result.formData).toBe(result.first.formData);
+  });
+
+  it('keeps a typed array that arrives together with a byte stream', async () => {
+    const value = {
+      bytes: new Uint8Array([1, 2, 3]),
+      stream: new ReadableStream({
+        type: 'bytes',
+        start(controller) {
+          controller.enqueue(new Uint8Array([4, 5]));
+          controller.close();
+        },
+      }),
+    };
+    const chunks = [];
+    const writable = new Stream.PassThrough();
+    writable.on('data', chunk => chunks.push(chunk));
+    await serverAct(() => {
+      ReactServerDOMServer.renderToPipeableStream(value, webpackMap).pipe(
+        writable,
+      );
+    });
+    // Cuts it at every place in turn, always with everything else in one piece.
+    const all = Buffer.concat(chunks);
+    for (let i = 1; i < all.length; i++) {
+      const readable = new Stream.PassThrough();
+      const response = ReactServerDOMClient.createFromNodeStream(readable, {
+        moduleMap: null,
+        moduleLoading: null,
+      });
+      readable.write(Uint8Array.from(all.subarray(0, i)));
+      readable.end(Uint8Array.from(all.subarray(i)));
+      const result = await response;
+      const reader = result.stream.getReader();
+      const received = [];
+      let entry;
+      while (!(entry = await reader.read()).done) {
+        received.push(...entry.value);
+      }
+      expect(received).toEqual([4, 5]);
+      expect(Array.from(result.bytes)).toEqual([1, 2, 3]);
+    }
+  });
 });

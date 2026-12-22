@@ -1264,6 +1264,9 @@ function completeSuspenseListComponent(
           renderState.tail === null &&
           renderState.tailMode !== 'collapsed' &&
           renderState.tailMode !== 'visible' &&
+          // Nothing suspended in a deferred boundary, so nothing would tell us
+          // to try again. It does that on its own, but only if it's kept.
+          retryQueue !== null &&
           !renderedTail.alternate &&
           !getIsHydrating() // We don't cut it if we're hydrating.
         ) {
