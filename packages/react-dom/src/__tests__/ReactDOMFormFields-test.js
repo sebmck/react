@@ -801,4 +801,206 @@ describe('ReactDOMFormFields', () => {
     expect(await click('controlled')).toBe(false);
     expect(log).toEqual(['uncontrolled']);
   });
+
+  // Regression tests for #20065. Each browser ends a composition in another order.
+  it.each(['like Chromium', 'like Firefox', 'without the end reaching React'])(
+    'does not write to a field while text is composed, %s',
+    async kind => {
+      let setLater;
+      function App() {
+        const [value, setValue] = React.useState('');
+        setLater = setValue;
+        return (
+          <div id="parent">
+            <input
+              id="text"
+              value={value}
+              onChange={e => {
+                log.push(e.target.value);
+                setValue(e.target.value.toUpperCase());
+              }}
+            />
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      const {get, set} = Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      );
+      const writes = [];
+      const {set: trackedSet} = Object.getOwnPropertyDescriptor(node, 'value');
+      Object.defineProperty(node, 'value', {
+        configurable: true,
+        get,
+        set(value) {
+          writes.push(value);
+          trackedSet.call(this, value);
+        },
+      });
+      const dispatch = event => act(() => void node.dispatchEvent(event));
+      const input = (value, isComposing) => {
+        set.call(node, value);
+        return dispatch(new InputEvent('input', {bubbles: true, isComposing}));
+      };
+      const composition = type =>
+        dispatch(new CompositionEvent('composition' + type, {bubbles: true}));
+      if (kind === 'without the end reaching React') {
+        find('parent').addEventListener('compositionend', e =>
+          e.stopPropagation(),
+        );
+      }
+
+      node.focus();
+      await composition('start');
+      await input('n', true);
+      await input('ni', true);
+      // Not in an event of the field.
+      await act(() => setLater('OTHER'));
+      expect(node.value).toBe('ni');
+      if (kind === 'like Firefox') {
+        set.call(node, 'nihon');
+        // There's nothing between these two.
+        await act(() => {
+          node.dispatchEvent(
+            new CompositionEvent('compositionend', {bubbles: true}),
+          );
+          expect(node.value).toBe('nihon');
+          node.dispatchEvent(new InputEvent('input', {bubbles: true}));
+        });
+      } else {
+        await input('nihon', true);
+        expect(writes).toEqual([]);
+        await composition('end');
+      }
+      expect(log).toEqual(['n', 'ni', 'nihon']);
+      expect(writes).toEqual(['NIHON']);
+      expect(node.value).toBe('NIHON');
+
+      // After that, everything is written right away again.
+      await input('NIHONa', false);
+      expect(node.value).toBe('NIHONA');
+    },
+  );
+
+  it('writes to a field again if it was removed while text was composed', async () => {
+    const render = value =>
+      act(() =>
+        root.render(
+          <div id="parent">
+            <input id="text" value={value} readOnly={true} />
+          </div>,
+        ),
+      );
+    await render('a');
+    const node = find('text');
+    node.focus();
+    node.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true}),
+    );
+    await render('b');
+    expect(node.value).toBe('a');
+    // Firefox and Safari don't fire blur for this.
+    node.addEventListener('blur', e => e.stopImmediatePropagation(), true);
+    const parent = find('parent');
+    parent.removeChild(node);
+    parent.appendChild(node);
+    await render('c');
+    expect(node.value).toBe('c');
+  });
+
+  it('writes to a field again if a composition ends without an event', async () => {
+    const render = value =>
+      act(() =>
+        root.render(<textarea id="text" value={value} readOnly={true} />),
+      );
+    await render('a');
+    const node = find('text');
+    node.focus();
+    node.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true}),
+    );
+    await render('b');
+    expect(node.value).toBe('a');
+    node.dispatchEvent(new Event('blur'));
+    expect(node.value).toBe('b');
+  });
+
+  it.each(['input', 'textarea'])(
+    'clears the %s after its text was sent while it was composed',
+    async Tag => {
+      function App() {
+        const [value, setValue] = React.useState('');
+        return (
+          <>
+            <Tag
+              id="text"
+              value={value}
+              onChange={e => setValue(e.target.value)}
+            />
+            <button id="send" onClick={() => setValue('')} />
+          </>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      node.focus();
+      node.dispatchEvent(
+        new CompositionEvent('compositionstart', {bubbles: true}),
+      );
+      const {set} = Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      );
+      set.call(node, 'hey');
+      await act(
+        () =>
+          void node.dispatchEvent(
+            new InputEvent('input', {bubbles: true, isComposing: true}),
+          ),
+      );
+      // The button doesn't take the focus.
+      await act(() => find('send').click());
+      expect(node.value).toBe('');
+    },
+  );
+
+  it.each(['a script', 'a reset'])(
+    'writes to a field again after %s ended the composition',
+    async how => {
+      let setValue;
+      function App() {
+        const [value, _setValue] = React.useState('');
+        setValue = _setValue;
+        return (
+          <form id="form">
+            <input id="text" value={value} onChange={() => {}} />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      node.focus();
+      node.dispatchEvent(
+        new CompositionEvent('compositionstart', {bubbles: true}),
+      );
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      ).set.call(node, 'hey');
+      await act(() => setValue('other'));
+      expect(node.value).toBe('hey');
+      // Chromium has no event for this.
+      await act(() => {
+        if (how === 'a script') {
+          node.value = '';
+        } else {
+          find('form').reset();
+        }
+      });
+      await act(() => setValue('new'));
+      expect(node.value).toBe('new');
+    },
+  );
 });
