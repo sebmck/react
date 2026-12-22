@@ -84,21 +84,21 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-e9f3e9fd74/react-e9f3e9fd74.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-e9f3e9fd74/react-dom-e9f3e9fd74.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/react-bfb5e6022f.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/react-dom-bfb5e6022f.tgz"
   }
 }
 ```
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**When we make a release**, from the next one on: React's tests have to pass in every channel. Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+**When we make a release:** React's tests have to pass in every channel. Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
-**DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
+**DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With the current release, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
 ### Features that are stable here
 
-React has these too, but some of them only in its experimental channel. They'll all be in the next release:
+React has these too, but some of them only in its experimental channel. They're all in the current release:
 
 - **Input from before hydration isn't lost.** Someone types into a field of a page that was rendered on the server, before React has started. In React today, `onChange` never runs for that, and the next render can throw the text away. Here, `onChange` runs once React has started. It also works for checkboxes, radio buttons, selects and textareas, and there's nothing to turn on. `onChange` can also run while the page loads if the browser filled in a form. The React team [built this](https://github.com/react/react/pull/33129).
 - **`SuspenseList`** decides in which order the `Suspense` boundaries in it appear, so that content doesn't jump around while it loads.
@@ -111,12 +111,12 @@ The old names `unstable_SuspenseList`, `unstable_Activity` and `unstable_ViewTra
 
 ### TypeScript
 
-The next release has our own `@types/react`. It's the published one, plus what's stable here. Put its link in the place of the version you have, and keep `@types/react-dom`, 19.3 or later:
+The release has our own `@types/react`. It's the published one, plus what's stable here. Put its link in the place of the version you have, and keep `@types/react-dom`, 19.3 or later:
 
 ```json
 {
   "devDependencies": {
-    "@types/react": "<link to types-react-….tgz>",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/types-react-bfb5e6022f.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -180,6 +180,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 10:19:** The [second release](https://github.com/sebmck/react/releases/tag/one-update-path-bfb5e6022f) is out, with everything below. An app that only uses `createRoot` gets 79.8 KB of `react-dom/client` instead of the first one's 90.5.
 - **Dec 22, 10:10:** 18 more of React's [open issues](ISSUES.md) are fixed, so 57 in total: 9 with rendering on the server, 5 with view transitions and React DOM, and 4 with components and hooks. For example, [content stayed behind its fallback](https://github.com/sebmck/react/commit/1aafb37d9f) in a tab that opened in the background, [an element kept the wrong styles](https://github.com/sebmck/react/commit/bdee475cca) after a view transition, and [`memo` didn't help](https://github.com/sebmck/react/commit/0f643492dc) below a `forwardRef` component with a ref.
 - **Dec 22, 10:10:** Updates after an `await` [belong to their own action](https://github.com/sebmck/react/commit/1e1c1de82b) if the code is compiled. So a fast action shows its result right away, also while a slow one is running. Browsers can't tell React that yet, but a compiler can.
 - **Dec 22, 10:10:** A small app gets 79.8 KB of React instead of 80.6, because the code for [Internet Explorer](https://github.com/sebmck/react/commit/5dc00387c9) and [other very old browsers](https://github.com/sebmck/react/commit/1739665d55) is gone. Rows that switch to another type of element [update as fast as in React today](https://github.com/sebmck/react/commit/614511e372), and no longer 16% slower.
@@ -273,7 +274,7 @@ Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [
 
 How well it behaves:
 
-- **Randomly generated apps:** we run each one with React today and with this branch, and compare the page, effects and errors after every step. The last 200 that start with HTML from a server were all the same, and so were 92 of 93 others. In the last one, React today animates one more boundary. We're looking into it.
+- **Randomly generated apps:** we run each one with React today and with this branch, and compare the page, effects and errors after every step. For the current release, all of the last 92 were the same, and so were 200 that start with HTML from a server.
 - **React's own tests:** all of them pass, in the experimental and stable channels, in production and in persistent mode.
 
 ### In progress
@@ -282,9 +283,9 @@ How well it behaves:
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
 | Bundle size | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
-| Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, the features are being tested |
+| Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, and the features go with the next merge |
 | Remove the old React Compiler and `eslint-plugin-react-hooks` | 🧪 Being tested |
-| An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
+| An extra view transition if an urgent update hides what another one was changing. It only shows in the animation | 🔨 Being fixed |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
 | More of React's own bugs: DOM events and elements, Suspense, hydration, Server Components | 🧪 About 50 more are fixed, and are being tested |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
