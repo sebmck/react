@@ -83,19 +83,39 @@ async function main() {
     console.error('Usage: yarn size <build> [more builds]');
     process.exit(2);
   }
-  for (const app of APPS) {
-    for (const bundler of BUNDLERS) {
+  // Bundle all (app, bundler, build) combinations concurrently!
+  const allResults = await Promise.all(
+    APPS.map(app =>
+      Promise.all(
+        BUNDLERS.map(bundler =>
+          Promise.all(
+            builds.map(async build => {
+              const code = await bundler.bundle(build, app.file);
+              return {
+                minified: code.length,
+                gzipped: zlib.gzipSync(code, {level: 9}).length,
+              };
+            })
+          )
+        )
+      )
+    )
+  );
+
+  for (let a = 0; a < APPS.length; a++) {
+    const app = APPS[a];
+    for (let b = 0; b < BUNDLERS.length; b++) {
+      const bundler = BUNDLERS[b];
+      const results = allResults[a][b];
       console.log(`${app.name}, ${bundler.name}`);
-      let firstSize = null;
+      const firstSize = results[0].gzipped;
       const sizes = [];
-      for (const build of builds) {
-        const code = await bundler.bundle(build, app.file);
-        const gzipped = zlib.gzipSync(code, {level: 9}).length;
-        firstSize ??= gzipped;
+      for (let i = 0; i < builds.length; i++) {
+        const {minified, gzipped} = results[i];
         sizes.push([gzipped]);
         const change = ((gzipped / firstSize - 1) * 100).toFixed(1);
         console.log(
-          `  ${build.name.padEnd(24)}${(code.length / 1000).toFixed(1)} KB minified, ` +
+          `  ${builds[i].name.padEnd(24)}${(minified / 1000).toFixed(1)} KB minified, ` +
             `${(gzipped / 1000).toFixed(2)} KB gzipped (${change}%)`
         );
       }

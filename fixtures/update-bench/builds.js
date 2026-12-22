@@ -1,11 +1,13 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const esbuild = require('esbuild');
 const playwright = require('playwright');
 
 const PACKAGES = ['react', 'react-dom', 'scheduler'];
+const manifestCache = new Map();
 
 // Each argument is a folder that has react, react-dom and scheduler in it.
 function findBuilds(folders) {
@@ -29,9 +31,12 @@ function findBuilds(folders) {
 function resolveInBuild(build, request, conditions) {
   const [name, ...rest] = request.split('/');
   const folder = path.join(build.root, name);
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(folder, 'package.json'), 'utf8')
-  );
+  const manifestPath = path.join(folder, 'package.json');
+  let manifest = manifestCache.get(manifestPath);
+  if (manifest === undefined) {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifestCache.set(manifestPath, manifest);
+  }
   let target = manifest.exports?.[['.', ...rest].join('/')];
   while (typeof target === 'object') {
     target =
@@ -87,16 +92,61 @@ async function bundleWithBuild(build, file, options) {
   return result.outputFiles[0];
 }
 
+// Bundles the same fixture file for all builds concurrently.
+function bundleAll(builds, file, options) {
+  return Promise.all(
+    builds.map(build => bundleWithBuild(build, file, options))
+  );
+}
+
+// In-page helper injected once per page:
+// - collectRecentGarbage: minor sync GC (only Chromium has this; does not discard JIT code)
+// - hashString: fast dual-32-bit FNV-1a hash so benchmarks verify identical DOM
+//   without serializing/shipping hundreds of MB of innerHTML over CDP
+// - nextMacrotask: zero-delay MessageChannel yield (avoids HTML5 4ms setTimeout clamping)
+const PAGE_HELPERS_SCRIPT = `
+window.collectRecentGarbage = () => window.gc?.({type: 'minor', execution: 'sync'});
+window.hashString = str => {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return str.length + ':' + (h1 >>> 0).toString(16) + ':' + (h2 >>> 0).toString(16);
+};
+(() => {
+  const ch = new MessageChannel();
+  const queue = [];
+  ch.port1.onmessage = () => {
+    const r = queue.shift();
+    if (r) r();
+  };
+  window.nextMacrotask = () =>
+    new Promise(resolve => {
+      queue.push(resolve);
+      ch.port2.postMessage(null);
+    });
+})();
+`;
+
 // Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this
 // version of Playwright would download another one, and returns null without any.
-async function launchBrowser(name = process.env.BROWSER || 'chromium') {
+async function launchBrowser(
+  name = process.env.BROWSER || 'chromium',
+  extraOptions
+) {
   const type = playwright[name];
-  const options = {
+  const baseOptions = {
     // Lets a page collect garbage before it measures something.
     chromium: {args: ['--js-flags=--expose-gc']},
     // It rounds times to a millisecond otherwise.
     firefox: {firefoxUserPrefs: {'privacy.reduceTimerPrecision': false}},
   }[name];
+  const options = extraOptions
+    ? {...baseOptions, ...extraOptions}
+    : baseOptions;
   const expected = type.executablePath();
   if (fs.existsSync(expected) || name === 'chromium') {
     return type.launch(options);
@@ -115,23 +165,99 @@ async function launchBrowser(name = process.env.BROWSER || 'chromium') {
   });
 }
 
-// Runs a callback with a page in a new browser, so that nothing is left over
-// from what was measured before.
+async function initPage(context, script) {
+  const page = await context.newPage();
+  await page.setContent('<body></body>');
+  await page.addScriptTag({content: PAGE_HELPERS_SCRIPT + '\n' + script});
+  return page;
+}
+
+// Runs a callback with a pool of browsers, closing all cleanly on exit.
+async function withBrowserPool(workerCount, callback, launchOptions) {
+  const count = Math.max(1, workerCount);
+  const settled = await Promise.allSettled(
+    Array.from({length: count}, async () => {
+      const browser = await launchBrowser(undefined, launchOptions);
+      if (browser === null) {
+        throw new Error(
+          `Browser "${process.env.BROWSER || 'chromium'}" is not installed.`
+        );
+      }
+      return browser;
+    })
+  );
+  const browsers = [];
+  let firstError = null;
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      browsers.push(res.value);
+    } else if (firstError === null) {
+      firstError = res.reason;
+    }
+  }
+  if (firstError !== null) {
+    await Promise.allSettled(browsers.map(b => b.close()));
+    throw firstError;
+  }
+  try {
+    return await callback(browsers);
+  } finally {
+    await Promise.allSettled(browsers.map(b => b.close()));
+  }
+}
+
+// Runs `fn(worker, item, index)` concurrently across `workers` pulling from `items`.
+async function runPool(workers, items, fn) {
+  let next = 0;
+  await Promise.all(
+    workers.map(async worker => {
+      while (next < items.length) {
+        const index = next++;
+        await fn(worker, items[index], index);
+      }
+    })
+  );
+}
+
+// Recommended concurrency for parallel benchmark workers.
+// Deterministic benchmarks (instructions, memory) scale across CPU cores.
+// Timing benchmarks default to 1 worker to avoid CPU/memory-bandwidth contention
+// (override with WORKERS=N for fast sweeps).
+function getWorkerCount(maxNeeded, {deterministic = false, max = 8} = {}) {
+  if (process.env.WORKERS !== undefined) {
+    const parsed = Number(process.env.WORKERS);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      return Math.max(1, Math.min(maxNeeded, Math.floor(parsed)));
+    }
+  }
+  if (!deterministic) {
+    return 1;
+  }
+  const cpus = os.cpus().length;
+  return Math.max(1, Math.min(maxNeeded, cpus, max));
+}
+
+// Runs a callback with an isolated BrowserContext + Page inside an existing browser.
+async function withContextPage(browser, script, callback) {
+  const context = await browser.newContext();
+  try {
+    const page = await initPage(context, script);
+    return await callback(page);
+  } finally {
+    await context.close();
+  }
+}
+
+// Runs a callback with a page in a new browser (or isolated context in a pooled browser).
 async function withNewPage(script, callback) {
   const browser = await launchBrowser();
+  if (browser === null) {
+    throw new Error(
+      `Browser "${process.env.BROWSER || 'chromium'}" is not installed.`
+    );
+  }
   try {
-    const page = await browser.newPage();
-    await page.setContent('<body></body>');
-    // Only what was created recently. If the browser has to collect everything it can, with
-    // HeapProfiler.collectGarbage, it also throws away what it knows about the code. That
-    // can make the faster of two builds look slower.
-    await page.evaluate(() => {
-      window.collectRecentGarbage = () =>
-        // Only Chromium has this.
-        window.gc?.({type: 'minor', execution: 'sync'});
-    });
-    await page.addScriptTag({content: script});
-    return await callback(page);
+    return await withContextPage(browser, script, callback);
   } finally {
     await browser.close();
   }
@@ -203,11 +329,17 @@ function saveRuns(label, builds, runs) {
 module.exports = {
   UNCLEAR,
   addCopy,
+  bundleAll,
   describeSpeedup,
   resolveInBuild,
   findBuilds,
   bundleWithBuild,
   launchBrowser,
+  getWorkerCount,
+  initPage,
+  runPool,
+  withBrowserPool,
+  withContextPage,
   withNewPage,
   getMedian,
   getTypicalDuration,
