@@ -17,6 +17,7 @@ import type {
   ReactRecoverable,
   ReactCustomFormAction,
   Awaited,
+  ReactExternalStore,
 } from 'shared/ReactTypes';
 
 import type {ResumableState} from './ReactFizzConfig';
@@ -619,6 +620,22 @@ export function useEffectEvent<Args, Return, F: (...Array<Args>) => Return>(
   return throwOnUseEffectEventCall;
 }
 
+function useStore<S, T>(
+  store: ReactExternalStore<S, any>,
+  selector: void | ((state: S, previous: T | void) => T),
+): T {
+  resolveCurrentlyRenderingComponent();
+  const getInitialState = store.getInitialState;
+  if (getInitialState === undefined) {
+    throw new Error(
+      'Missing getInitialState, which is required for ' +
+        'server-rendered content. Will revert to client rendering.',
+    );
+  }
+  const state = getInitialState();
+  return selector === undefined ? (state as any) : selector(state, undefined);
+}
+
 function useSyncExternalStore<T>(
   subscribe: (() => void) => () => void,
   getSnapshot: () => T,
@@ -896,6 +913,7 @@ export const HooksDispatcher: Dispatcher = supportsClientAPIs
       useId,
       // Subscriptions are not setup in a server environment.
       useSyncExternalStore,
+      useStore,
       useOptimistic,
       useActionState,
       useFormState: useActionState,
@@ -920,6 +938,7 @@ export const HooksDispatcher: Dispatcher = supportsClientAPIs
       useDeferredValue: clientHookNotSupported,
       useTransition: clientHookNotSupported,
       useSyncExternalStore: clientHookNotSupported,
+      useStore: clientHookNotSupported,
       useId,
       useHostTransitionStatus,
       useFormState: useActionState,

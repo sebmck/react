@@ -14,6 +14,7 @@ import type {
   Usable,
   Thenable,
   ReactDebugInfo,
+  ReactExternalStore,
 } from 'shared/ReactTypes';
 import type {
   ContextDependency,
@@ -92,6 +93,12 @@ function getPrimitiveStackCache(): Map<string, Array<any>> {
         () => null,
         () => null,
       );
+      if (typeof Dispatcher.useStore === 'function') {
+        Dispatcher.useStore(
+          {getState: () => null, subscribe: () => () => {}},
+          undefined,
+        );
+      }
       Dispatcher.useDeferredValue(null);
       Dispatcher.useMemo(() => null);
       Dispatcher.useOptimistic(null, (s: mixed, a: mixed) => s);
@@ -469,6 +476,29 @@ function useMemo<T>(
   return value;
 }
 
+function useStore<S, T>(
+  store: ReactExternalStore<S, any>,
+  selector: void | ((state: S, previous: T | void) => T),
+): T {
+  const hook = nextHook(); // Store
+  nextHook(); // Effect
+  const value =
+    hook !== null
+      ? hook.memoizedState.value
+      : selector === undefined
+        ? (store.getState() as any)
+        : selector(store.getState(), undefined);
+  hookLog.push({
+    displayName: null,
+    primitive: 'Store',
+    stackError: new Error(),
+    value,
+    debugInfo: null,
+    dispatcherHookName: 'Store',
+  });
+  return value;
+}
+
 function useSyncExternalStore<T>(
   subscribe: (() => void) => () => void,
   getSnapshot: () => T,
@@ -807,6 +837,7 @@ const Dispatcher: DispatcherType = {
   useDeferredValue,
   useTransition,
   useSyncExternalStore,
+  useStore,
   useId,
   useHostTransitionStatus,
   useFormState,

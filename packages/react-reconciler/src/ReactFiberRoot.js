@@ -113,6 +113,8 @@ function FiberRootNode(
 
   this.pausedRenders = null;
   this.finishedRender = null;
+  this.stores = null;
+  this.storeRenderLanes = NoLanes;
   this.changedNodes = null;
 
   if (enableSuspenseThrottleConfig) {

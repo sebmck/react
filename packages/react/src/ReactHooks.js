@@ -13,6 +13,7 @@ import type {
   StartTransitionOptions,
   Usable,
   Awaited,
+  ReactExternalStore,
 } from 'shared/ReactTypes';
 import {REACT_CONSUMER_TYPE} from 'shared/ReactSymbols';
 
@@ -197,6 +198,14 @@ export function useDeferredValue<T>(value: T, initialValue?: T): T {
 export function useId(): string {
   const dispatcher = resolveDispatcher();
   return dispatcher.useId();
+}
+
+export function useStore<S, T = S>(
+  store: ReactExternalStore<S, any>,
+  selector?: (state: S, previous: T | void) => T,
+): T {
+  const dispatcher = resolveDispatcher();
+  return dispatcher.useStore(store, selector);
 }
 
 export function useSyncExternalStore<T>(

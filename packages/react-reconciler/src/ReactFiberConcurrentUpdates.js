@@ -193,6 +193,16 @@ export function enqueueConcurrentRenderForLane(
   return enqueueUpdateAndGetRoot(fiber, null, null, lane);
 }
 
+// The same if the root is known already, and was scheduled.
+export function enqueueConcurrentStoreUpdate(
+  root: FiberRoot,
+  fiber: Fiber,
+  lane: Lane,
+): void {
+  enqueueUpdate(fiber, null, null, lane);
+  concurrentQueues[concurrentQueuesIndex - 1] = root;
+}
+
 // Calling this function outside this module should only be done for backwards
 // compatibility and should always be accompanied by a warning.
 export function unsafe_markUpdateLaneFromFiberToRoot(

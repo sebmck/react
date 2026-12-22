@@ -57,6 +57,7 @@ export const enableThrottledScheduling = false;
 export const enableViewTransition = true;
 export const enableViewTransitionParentEnterExit = false;
 export const enableGestureTransition = false;
+export const enableConcurrentStores: boolean = false;
 export const enableScrollEndPolyfill = true;
 export const enableSuspenseyImages = false;
 export const enableFizzBlockingRender = true;

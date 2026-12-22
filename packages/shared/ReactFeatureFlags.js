@@ -104,6 +104,9 @@ export const enableViewTransitionParentEnterExit = __EXPERIMENTAL__;
 
 export const enableGestureTransition = __EXPERIMENTAL__;
 
+// unstable_useStore: external stores that can update in a transition.
+export const enableConcurrentStores = __EXPERIMENTAL__;
+
 export const enableScrollEndPolyfill = __EXPERIMENTAL__;
 
 export const enableSuspenseyImages: boolean = false;

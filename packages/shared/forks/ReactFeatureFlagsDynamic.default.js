@@ -18,6 +18,7 @@ export const enableFlightLedgers: boolean = true;
 export const enableTaint: boolean = true;
 export const enableViewTransitionParentEnterExit: boolean = true;
 export const enableGestureTransition: boolean = true;
+export const enableConcurrentStores: boolean = true;
 export const enableScrollEndPolyfill: boolean = true;
 export const enableFizzBlockingRender: boolean = true;
 export const enableSrcObject: boolean = true;

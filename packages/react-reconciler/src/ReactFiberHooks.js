@@ -14,6 +14,7 @@ import type {
   Thenable,
   RejectedThenable,
   Awaited,
+  ReactExternalStore,
 } from 'shared/ReactTypes';
 import type {
   Fiber,
@@ -136,6 +137,14 @@ import {
   isSameNode,
 } from './ReactFiberPermanentFiber';
 import {markDidReadStore, getKeptMemoCache} from './ReactFiberPausedRender';
+import type {StoreRead, StoreReader} from './ReactFiberStore';
+import {
+  commitStoreRead,
+  hasStoreUpdates,
+  readStore,
+  readStoreAgain,
+  subscribeReader,
+} from './ReactFiberStore';
 import {now} from './Scheduler';
 import {
   getThenablesFromState,
@@ -2047,6 +2056,112 @@ function forceStoreRerender(fiber: Fiber) {
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, SyncLane);
   }
+}
+
+function mountStore<S, T>(
+  source: ReactExternalStore<S, any>,
+  selector: void | ((state: S, previous: T | void) => T),
+): T {
+  const fiber = currentlyRenderingFiber;
+  const hook = mountWorkInProgressHook();
+  const root: FiberRoot = getWorkInProgressRoot() as any;
+  const read = readStoreInRender(root, source, selector, null);
+  const reader: StoreReader<S, T> = {fiber: getPermanentFiber(fiber), read};
+  hook.memoizedState = read;
+  hook.queue = reader;
+  // Unlike other effects, these stay while the component is hidden.
+  mountEffectImpl(
+    UpdateEffect,
+    HookInsertion,
+    subscribeReader.bind(null, root, source, reader),
+    [source],
+  );
+  pushStoreRead(root, reader, read, getIsHydrating());
+  return read.value;
+}
+
+function updateStore<S, T>(
+  source: ReactExternalStore<S, any>,
+  selector: void | ((state: S, previous: T | void) => T),
+): T {
+  const hook = updateWorkInProgressHook();
+  const root: FiberRoot = getWorkInProgressRoot() as any;
+  const previous: StoreRead<S, T> = (currentHook || hook).memoizedState;
+  const read = readStoreInRender(root, source, selector, previous);
+  if (!is(read.value, previous.value)) {
+    markWorkInProgressReceivedUpdate();
+  }
+  const reader: StoreReader<S, T> = hook.queue;
+  hook.memoizedState = read;
+  updateEffectImpl(
+    UpdateEffect,
+    HookInsertion,
+    subscribeReader.bind(null, root, source, reader),
+    [source],
+  );
+  const committedRead = reader.read;
+  if (
+    currentHook === null ||
+    committedRead.source !== source ||
+    committedRead.selector !== selector ||
+    !is(committedRead.value, read.value)
+  ) {
+    pushStoreRead(root, reader, read, getIsHydrating());
+  }
+  return read.value;
+}
+
+function readStoreInRender<S, T>(
+  root: FiberRoot,
+  source: ReactExternalStore<S, any>,
+  selector: void | ((state: S, previous: T | void) => T),
+  previous: StoreRead<S, T> | null,
+): StoreRead<S, T> {
+  if (getIsHydrating()) {
+    const getInitialState = source.getInitialState;
+    if (getInitialState === undefined) {
+      throw new Error(
+        'Missing getInitialState, which is required for ' +
+          'server-rendered content. Will revert to client rendering.',
+      );
+    }
+    const state = getInitialState();
+    const value: T =
+      selector === undefined ? (state as any) : selector(state, undefined);
+    return {source, selector, state, value, skippedLanes: NoLanes};
+  }
+  const read = readStore(
+    root,
+    currentlyRenderingFiber,
+    source,
+    selector,
+    previous,
+  );
+  if (hasStoreUpdates(root, source)) {
+    didSkipUpdateOrChangeState = true;
+  }
+  // If this render is paused, or suspends, it may continue with another state.
+  pushStoreConsistencyCheck(
+    currentlyRenderingFiber,
+    readStoreAgain.bind(null, root, read) as any,
+    read.value,
+  );
+  return read;
+}
+
+function pushStoreRead<S, T>(
+  root: FiberRoot,
+  reader: StoreReader<S, T>,
+  read: StoreRead<S, T>,
+  isHydrating: boolean,
+): void {
+  currentlyRenderingFiber.flags |= UpdateEffect;
+  pushSimpleEffect(
+    HookHasEffect | HookInsertion,
+    createEffectInstance(),
+    commitStoreRead.bind(null, root, reader, read, isHydrating),
+    null,
+  );
 }
 
 function mountStateImpl<S>(initialState: (() => S) | S): Hook {
@@ -4066,6 +4181,7 @@ export const ContextOnlyDispatcher: Dispatcher = {
   useDeferredValue: throwInvalidHookError,
   useTransition: throwInvalidHookError,
   useSyncExternalStore: throwInvalidHookError,
+  useStore: throwInvalidHookError,
   useId: throwInvalidHookError,
   useHostTransitionStatus: throwInvalidHookError,
   useFormState: throwInvalidHookError,
@@ -4093,6 +4209,7 @@ const HooksDispatcherOnMount: Dispatcher = {
   useDeferredValue: mountDeferredValue,
   useTransition: mountTransition,
   useSyncExternalStore: mountSyncExternalStore,
+  useStore: mountStore,
   useId: mountId,
   useHostTransitionStatus: useHostTransitionStatus,
   useFormState: mountActionState,
@@ -4120,6 +4237,7 @@ const HooksDispatcherOnUpdate: Dispatcher = {
   useDeferredValue: updateDeferredValue,
   useTransition: updateTransition,
   useSyncExternalStore: updateSyncExternalStore,
+  useStore: updateStore,
   useId: updateId,
   useHostTransitionStatus: useHostTransitionStatus,
   useFormState: updateActionState,
@@ -4147,6 +4265,7 @@ const HooksDispatcherOnRerender: Dispatcher = {
   useDeferredValue: rerenderDeferredValue,
   useTransition: rerenderTransition,
   useSyncExternalStore: updateSyncExternalStore,
+  useStore: updateStore,
   useId: updateId,
   useHostTransitionStatus: useHostTransitionStatus,
   useFormState: rerenderActionState,
@@ -4304,6 +4423,14 @@ if (__DEV__) {
       currentHookNameInDev = 'useSyncExternalStore';
       mountHookTypesDev();
       return mountSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+    },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      mountHookTypesDev();
+      return mountStore(store, selector);
     },
     useId(): string {
       currentHookNameInDev = 'useId';
@@ -4464,6 +4591,14 @@ if (__DEV__) {
       updateHookTypesDev();
       return mountSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
     },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      updateHookTypesDev();
+      return mountStore(store, selector);
+    },
     useId(): string {
       currentHookNameInDev = 'useId';
       updateHookTypesDev();
@@ -4623,6 +4758,14 @@ if (__DEV__) {
       updateHookTypesDev();
       return updateSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
     },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      updateHookTypesDev();
+      return updateStore(store, selector);
+    },
     useId(): string {
       currentHookNameInDev = 'useId';
       updateHookTypesDev();
@@ -4781,6 +4924,14 @@ if (__DEV__) {
       currentHookNameInDev = 'useSyncExternalStore';
       updateHookTypesDev();
       return updateSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+    },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      updateHookTypesDev();
+      return updateStore(store, selector);
     },
     useId(): string {
       currentHookNameInDev = 'useId';
@@ -4958,6 +5109,15 @@ if (__DEV__) {
       warnInvalidHookAccess();
       mountHookTypesDev();
       return mountSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+    },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      warnInvalidHookAccess();
+      mountHookTypesDev();
+      return mountStore(store, selector);
     },
     useId(): string {
       currentHookNameInDev = 'useId';
@@ -5143,6 +5303,15 @@ if (__DEV__) {
       updateHookTypesDev();
       return updateSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
     },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      warnInvalidHookAccess();
+      updateHookTypesDev();
+      return updateStore(store, selector);
+    },
     useId(): string {
       currentHookNameInDev = 'useId';
       warnInvalidHookAccess();
@@ -5326,6 +5495,15 @@ if (__DEV__) {
       warnInvalidHookAccess();
       updateHookTypesDev();
       return updateSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+    },
+    useStore<S, T>(
+      store: ReactExternalStore<S, any>,
+      selector: void | ((state: S, previous: T | void) => T),
+    ): T {
+      currentHookNameInDev = 'useStore';
+      warnInvalidHookAccess();
+      updateHookTypesDev();
+      return updateStore(store, selector);
     },
     useId(): string {
       currentHookNameInDev = 'useId';

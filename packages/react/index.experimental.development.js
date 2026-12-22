@@ -50,6 +50,7 @@ export {
   useReducer,
   useRef,
   useState,
+  unstable_useStore,
   useSyncExternalStore,
   useTransition,
   useActionState,

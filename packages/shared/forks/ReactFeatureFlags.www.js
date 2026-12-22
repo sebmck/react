@@ -96,6 +96,7 @@ export const disableClientCache: boolean = true;
 export const enableReactTestRendererWarning: boolean = false;
 
 export const enableGestureTransition: boolean = false;
+export const enableConcurrentStores: boolean = false;
 
 export const enableFizzBlockingRender: boolean = true;
 export const enableSrcObject: boolean = false;

@@ -64,6 +64,7 @@ import {
   enableOptimisticKey,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
+  enableConcurrentStores,
 } from 'shared/ReactFeatureFlags';
 import {resetOwnerStackLimit} from 'shared/ReactOwnerStackReset';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
@@ -428,6 +429,11 @@ import {
 } from './ReactFiberGestureScheduler';
 import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
 import type {PausedRender} from './ReactFiberPausedRender';
+import {
+  commitStores,
+  getRemainingStoreLanes,
+  prepareStoresForRender,
+} from './ReactFiberStore';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
@@ -834,6 +840,18 @@ export function getWorkInProgressRoot(): FiberRoot | null {
 
 export function getCommittingRoot(): FiberRoot | null {
   return pendingEffectsRoot;
+}
+
+// Whether nothing is rendering, paused or about to commit.
+export function isRootIdle(root: FiberRoot): boolean {
+  return (
+    workInProgressRoot !== root &&
+    root.finishedRender === null &&
+    root.pausedRenders === null &&
+    root.cancelPendingCommit === null &&
+    root.timeoutHandle === noTimeout &&
+    !hasPendingCommitEffects()
+  );
 }
 
 export function getWorkInProgressRootRenderLanes(): Lanes {
@@ -2449,6 +2467,9 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   }
   pauseUncommittedRenders(root);
   resetWorkInProgressStack();
+  if (enableConcurrentStores) {
+    prepareStoresForRender(root, getEntangledLanes(root, lanes));
+  }
   const resumed = startRender(root, lanes, getEntangledLanes(root, lanes));
   workInProgressRoot = root;
   const rootWorkInProgress: Fiber =
@@ -4119,6 +4140,12 @@ function commitRoot(
   // during the render phase; don't mark them as finished.
   const concurrentlyUpdatedLanes = getConcurrentlyUpdatedLanesForRoot(root);
   remainingLanes = mergeLanes(remainingLanes, concurrentlyUpdatedLanes);
+  if (enableConcurrentStores && root.stores !== null) {
+    remainingLanes = mergeLanes(
+      remainingLanes,
+      getRemainingStoreLanes(root, root.stores),
+    );
+  }
 
   if (enableGestureTransition && root.pendingGestures === null) {
     // Gestures don't clear their lanes while the gesture is still active but it
@@ -4448,6 +4475,10 @@ function flushMutationEffects(): void {
     warnIfPermanentFibersPointElsewhereInDEV(finishedWork);
   }
   pendingEffectsStatus = PENDING_LAYOUT_PHASE;
+
+  if (enableConcurrentStores && root.stores !== null) {
+    commitStores(root, root.stores);
+  }
 
   // It's safe to process the queue of concurrent updates now. These are the
   // updates that were dispatched while this tree was rendering. When an update

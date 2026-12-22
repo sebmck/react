@@ -21,6 +21,7 @@ export {
   enableTaint,
   enableViewTransitionParentEnterExit,
   enableGestureTransition,
+  enableConcurrentStores,
   enableScrollEndPolyfill,
   enableFizzBlockingRender,
   enableSrcObject,

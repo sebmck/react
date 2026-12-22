@@ -65,6 +65,7 @@ export {
   useLayoutEffect,
   useMemo,
   useOptimistic,
+  unstable_useStore,
   useSyncExternalStore,
   useReducer,
   useRef,

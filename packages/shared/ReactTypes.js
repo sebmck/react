@@ -165,6 +165,20 @@ export type StartTransitionOptions = {
   name?: string,
 };
 
+// A store that isn't managed by React. Redux and Zustand stores already have the first
+// two methods.
+export type ReactExternalStore<S, A> = {
+  // The latest state, with every update that was made. Has to be immutable.
+  getState(): S,
+  // Calls the listener after each update, in order. If it's called with an action and
+  // there's a reducer, React can apply that update to another state.
+  subscribe(listener: (action?: A) => void): () => void,
+  +reducer?: (state: S, action: A) => S,
+  // The state that the server rendered. Required for server rendering.
+  +getInitialState?: () => S,
+  ...
+};
+
 export type Usable<T> = Thenable<T> | ReactContext<T> | ReactRecoverable;
 
 export type ReactCustomFormAction = {

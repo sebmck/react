@@ -111,6 +111,7 @@ import {
   enableLegacyHidden,
   enableCPUSuspense,
   enableViewTransition,
+  enableConcurrentStores,
 } from 'shared/ReactFeatureFlags';
 import {validateSuspenseThrottle} from 'shared/ReactSuspenseThrottle';
 import shallowEqual from 'shared/shallowEqual';
@@ -180,6 +181,7 @@ import {
 import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
 import {shouldError, shouldSuspend} from './ReactFiberReconciler';
 import {markDehydratedBoundary} from './ReactFiberPausedRender';
+import {suspendIfStoreActionIsPending} from './ReactFiberStore';
 import {
   canRenderPartialChildren,
   markViewTransitionInParents,
@@ -2035,6 +2037,9 @@ function updateHostRoot(
   }
 
   suspendIfUpdateReadFromEntangledAsyncAction();
+  if (enableConcurrentStores) {
+    suspendIfStoreActionIsPending(root, renderLanes);
+  }
 
   // Caution: React DevTools currently depends on this property
   // being called "element".
@@ -4081,6 +4086,9 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         pushRootMarkerInstance(workInProgress);
       }
 
+      if (enableConcurrentStores) {
+        suspendIfStoreActionIsPending(root, renderLanes);
+      }
       resetHydrationState();
       break;
     }

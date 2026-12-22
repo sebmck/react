@@ -18,6 +18,7 @@ import type {
   ReactComponentInfo,
   ReactDebugInfo,
   ReactKey,
+  ReactExternalStore,
 } from 'shared/ReactTypes';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Ledger} from 'react-server/src/ReactFlightLedgers';
@@ -42,6 +43,7 @@ import type {ComponentStackNode} from 'react-server/src/ReactFizzComponentStack'
 import type {ThenableState} from './ReactFiberThenable';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 import type {NodeChanges, PausedRender} from './ReactFiberPausedRender';
+import type {RootStores} from './ReactFiberStore';
 
 // Unwind Circular: moved from ReactFiberHooks.old
 export type HookType =
@@ -60,6 +62,7 @@ export type HookType =
   | 'useDeferredValue'
   | 'useTransition'
   | 'useSyncExternalStore'
+  | 'useStore'
   | 'useId'
   | 'useOptimistic'
   | 'useFormState'
@@ -308,6 +311,9 @@ type BaseFiberRootProperties = {
   pausedRenders: null | Array<PausedRender>,
   // Got to the end, but didn't commit yet.
   finishedRender: null | PausedRender,
+  // External stores that components read, and the lanes that their state is for.
+  stores: null | RootStores,
+  storeRenderLanes: Lanes,
   // What changed since, by permanent fiber.
   changedNodes: null | WeakMap<Fiber, NodeChanges>,
 };
@@ -453,6 +459,10 @@ export type Dispatcher = {
     getSnapshot: () => T,
     getServerSnapshot?: () => T,
   ): T,
+  useStore: <S, T>(
+    store: ReactExternalStore<S, any>,
+    selector: void | ((state: S, previous: T | void) => T),
+  ) => T,
   useId(): string,
   useMemoCache: (size: number) => Array<any>,
   useHostTransitionStatus: () => TransitionStatus,
