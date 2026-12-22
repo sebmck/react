@@ -3663,7 +3663,6 @@ function beginAgain(unitOfWork: Fiber): void {
         unitOfWork.stateNode = instance;
         break;
     }
-    unitOfWork.deletions = null;
   }
 }
 

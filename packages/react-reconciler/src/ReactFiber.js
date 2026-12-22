@@ -340,6 +340,24 @@ export function isFunctionClassComponent(
   return shouldConstruct(type);
 }
 
+// What a fiber starts with each time that it begins.
+function copyCurrent(workInProgress: Fiber, current: Fiber): void {
+  workInProgress.type = current.type;
+  workInProgress.stateNode = current.stateNode;
+  workInProgress.childLanes = current.childLanes;
+  workInProgress.lanes = current.lanes;
+  workInProgress.child = current.child;
+  workInProgress.memoizedProps = current.memoizedProps;
+  workInProgress.memoizedState = current.memoizedState;
+  workInProgress.updateQueue = current.updateQueue;
+  workInProgress.dependencies = cloneDependencies(current.dependencies);
+  if (enableProfilerTimer) {
+    // The actual times aren't reset. They add up over several passes.
+    workInProgress.selfBaseDuration = current.selfBaseDuration;
+    workInProgress.treeBaseDuration = current.treeBaseDuration;
+  }
+}
+
 // Creates a temporary fiber for a render to work on. Its result moves into the permanent
 // one when it commits.
 export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
@@ -350,8 +368,6 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
     current.mode,
   );
   workInProgress.elementType = current.elementType;
-  workInProgress.type = current.type;
-  workInProgress.stateNode = current.stateNode;
 
   if (__DEV__) {
     // DEV-only fields
@@ -373,25 +389,12 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
   // Reset all effects except static ones.
   // Static effects are not specific to a render.
   workInProgress.flags = current.flags & StaticMask;
-  workInProgress.childLanes = current.childLanes;
-  workInProgress.lanes = current.lanes;
-
-  workInProgress.child = current.child;
-  workInProgress.memoizedProps = current.memoizedProps;
-  workInProgress.memoizedState = current.memoizedState;
-  workInProgress.updateQueue = current.updateQueue;
-
-  workInProgress.dependencies = cloneDependencies(current.dependencies);
+  copyCurrent(workInProgress, current);
 
   // These will be overridden during the parent's reconciliation
   workInProgress.sibling = current.sibling;
   workInProgress.index = current.index;
   workInProgress.ref = current.ref;
-
-  if (enableProfilerTimer) {
-    workInProgress.selfBaseDuration = current.selfBaseDuration;
-    workInProgress.treeBaseDuration = current.treeBaseDuration;
-  }
 
   if (__DEV__) {
     workInProgress._debugInfo = current._debugInfo;
@@ -431,6 +434,8 @@ export function resetWorkInProgress(
   workInProgress.mode &= ~PartialChildrenMode;
 
   // The effects are no longer valid.
+  workInProgress.subtreeFlags = NoFlags;
+  workInProgress.deletions = null;
 
   const current = workInProgress.alternate;
   if (current === null) {
@@ -439,7 +444,6 @@ export function resetWorkInProgress(
     workInProgress.lanes = renderLanes;
 
     workInProgress.child = null;
-    workInProgress.subtreeFlags = NoFlags;
     workInProgress.memoizedProps = null;
     workInProgress.memoizedState = null;
     workInProgress.updateQueue = null;
@@ -456,33 +460,12 @@ export function resetWorkInProgress(
     }
   } else {
     // Reset to the cloned values that createWorkInProgress would've.
-    workInProgress.stateNode = current.stateNode;
-    workInProgress.childLanes = current.childLanes;
-    workInProgress.lanes = current.lanes;
-
-    workInProgress.child = current.child;
-    workInProgress.subtreeFlags = NoFlags;
-    workInProgress.deletions = null;
-    workInProgress.memoizedProps = current.memoizedProps;
-    workInProgress.memoizedState = current.memoizedState;
-    workInProgress.updateQueue = current.updateQueue;
-    // Needed because Blocks store data on type.
-    // TODO: Blocks don't exist anymore. Do we still need this?
-    workInProgress.type = current.type;
+    copyCurrent(workInProgress, current);
 
     if (enableOptimisticKey) {
       // For optimistic keys, the Fibers can have different keys if one is optimistic
       // and the other one is filled in.
       workInProgress.key = current.key;
-    }
-
-    workInProgress.dependencies = cloneDependencies(current.dependencies);
-
-    if (enableProfilerTimer) {
-      // Note: We don't reset the actualTime counts. It's useful to accumulate
-      // actual time across multiple render passes.
-      workInProgress.selfBaseDuration = current.selfBaseDuration;
-      workInProgress.treeBaseDuration = current.treeBaseDuration;
     }
   }
 

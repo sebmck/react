@@ -5033,34 +5033,6 @@ function accumulateSuspenseyCommitOnFiber(
   }
 }
 
-function detachAlternateSiblings(parentFiber: Fiber) {
-  // A fiber was deleted from this parent fiber, but it's still part of the
-  // previous (alternate) parent fiber's list of children. Because children
-  // are a linked list, an earlier sibling that's still alive will be
-  // connected to the deleted fiber via its `alternate`:
-  //
-  //   live fiber --alternate--> previous live fiber --sibling--> deleted
-  //   fiber
-  //
-  // We can't disconnect `alternate` on nodes that haven't been deleted yet,
-  // but we can disconnect the `sibling` and `child` pointers.
-
-  const previousFiber = parentFiber.alternate;
-  if (previousFiber !== null) {
-    let detachedChild = previousFiber.child;
-    if (detachedChild !== null) {
-      previousFiber.child = null;
-      do {
-        // $FlowFixMe[incompatible-use] found when upgrading Flow
-        const detachedSibling = detachedChild.sibling;
-        // $FlowFixMe[incompatible-use] found when upgrading Flow
-        detachedChild.sibling = null;
-        detachedChild = detachedSibling;
-      } while (detachedChild !== null);
-    }
-  }
-}
-
 function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
   // Deletions effects can be scheduled on any fiber type. They need to happen
   // before the children effects have fired.
@@ -5095,7 +5067,6 @@ function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
         popComponentEffectStart(prevEffectStart);
       }
     }
-    detachAlternateSiblings(parentFiber);
   }
 
   const hasDirectEffects = hasDirectPassiveEffects(parentFiber);
@@ -5292,7 +5263,6 @@ function recursivelyTraverseDisconnectPassiveEffects(
         popComponentEffectStart(prevEffectStart);
       }
     }
-    detachAlternateSiblings(parentFiber);
   }
 
   // TODO: Check PassiveStatic flag

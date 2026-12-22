@@ -2269,10 +2269,6 @@ export function cloneChildFibers(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): void {
-  if (current !== null && workInProgress.child !== current.child) {
-    throw new Error('Resuming work not yet implemented.');
-  }
-
   if (workInProgress.child === null) {
     return;
   }
