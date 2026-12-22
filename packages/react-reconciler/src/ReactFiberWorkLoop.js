@@ -143,6 +143,7 @@ import {
   HostSingleton,
 } from './ReactWorkTags';
 import {
+  ViewTransitionStatic,
   NoFlags,
   DirectUpdate,
   Incomplete,
@@ -3137,10 +3138,15 @@ export function mountDirectly(fiber: Fiber): boolean {
         }
         if (next === null) {
           if (unit === fiber) {
-            if ((unit.lanes | unit.childLanes) === NoLanes) {
+            if (
+              (unit.lanes | unit.childLanes) === NoLanes &&
+              ((unit.flags | unit.subtreeFlags) & ViewTransitionStatic) ===
+                NoFlags
+            ) {
               return true;
             }
-            // Its parents have to know that there's more to do later. Everything in here
+            // Its parents have to know that there's more to do later, or a view transition
+            // that the next element around it hides from the others. Everything in here
             // completed, so nothing is left on the stack.
             keepMounts(rendered);
             return false;
