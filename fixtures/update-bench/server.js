@@ -23,6 +23,11 @@ const {createPages} = require('./src/server-pages');
 
 const TIME_PER_CASE = Number(process.env.TIME || 400);
 
+// React suggests boundaries for a large page, but the page is complete.
+function isAboutSize(error) {
+  return error.message.startsWith('This rendered a large document');
+}
+
 function getReactCases(root) {
   // In the repository, react-dom would find another copy of React.
   const Module = require('module');
@@ -58,7 +63,11 @@ function getReactCases(root) {
           },
         });
         const {pipe} = node.renderToPipeableStream(page(), {
-          onError: failed,
+          onError(error) {
+            if (!isAboutSize(error)) {
+              failed(error);
+            }
+          },
           onShellReady() {
             pipe(destination);
           },
@@ -67,7 +76,10 @@ function getReactCases(root) {
     web: async page => {
       const stream = await edge.renderToReadableStream(page(), {
         onError(error) {
-          throw error;
+          if (!isAboutSize(error)) {
+            console.error(error);
+            process.exit(1);
+          }
         },
       });
       const chunks = [];
