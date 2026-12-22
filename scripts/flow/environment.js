@@ -11,7 +11,6 @@
 
 declare const __PROFILE__: boolean;
 declare const __EXPERIMENTAL__: boolean;
-declare const __VARIANT__: boolean;
 
 declare const __REACT_DEVTOOLS_GLOBAL_HOOK__: any; /*?{
   inject: ?((stuff: Object) => void)
@@ -102,38 +101,6 @@ declare const trustedTypes: {
   // TrustedURLs are deprecated and will be removed soon: https://github.com/WICG/trusted-types/pull/204
   isURL?: (value: any) => boolean,
 };
-
-// ReactFiberErrorDialog www fork
-declare module 'ReactFiberErrorDialog' {
-  declare module.exports: {showErrorDialog: (error: mixed) => boolean, ...};
-}
-
-// EventListener www fork
-declare module 'EventListener' {
-  declare module.exports: {
-    listen: (
-      target: EventTarget,
-      type: string,
-      callback: Function,
-      priority?: number,
-      options?: {passive: boolean, ...},
-    ) => mixed,
-    capture: (target: EventTarget, type: string, callback: Function) => mixed,
-    captureWithPassiveFlag: (
-      target: EventTarget,
-      type: string,
-      callback: Function,
-      passive: boolean,
-    ) => mixed,
-    bubbleWithPassiveFlag: (
-      target: EventTarget,
-      type: string,
-      callback: Function,
-      passive: boolean,
-    ) => mixed,
-    ...
-  };
-}
 
 declare function __webpack_chunk_load__(id: string): Promise<mixed>;
 declare function __webpack_get_script_filename__(id: string): string;

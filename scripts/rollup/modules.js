@@ -20,7 +20,6 @@ const importSideEffects = Object.freeze({
   'react-dom': HAS_NO_SIDE_EFFECTS_ON_IMPORT,
   'react-native/react-private-interface': HAS_NO_SIDE_EFFECTS_ON_IMPORT,
   url: HAS_NO_SIDE_EFFECTS_ON_IMPORT,
-  ReactNativeInternalFeatureFlags: HAS_NO_SIDE_EFFECTS_ON_IMPORT,
   'webpack-sources/lib/helpers/createMappingsSerializer.js':
     HAS_NO_SIDE_EFFECTS_ON_IMPORT,
   'webpack-sources/lib/helpers/readMappings.js': HAS_NO_SIDE_EFFECTS_ON_IMPORT,
@@ -33,7 +32,6 @@ const knownGlobals = Object.freeze({
   'react-dom/server': 'ReactDOMServer',
   scheduler: 'Scheduler',
   'scheduler/unstable_mock': 'SchedulerMock',
-  ReactNativeInternalFeatureFlags: 'ReactNativeInternalFeatureFlags',
 });
 
 // Given ['react'] in bundle externals, returns { 'react': 'React' }.

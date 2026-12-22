@@ -20,7 +20,6 @@ describe('ReactStableNames', () => {
     },
   );
 
-  // @gate !fb
   it('exports optimisticKey, also for Server Components', () => {
     expect(React.optimisticKey).toEqual(expect.any(Symbol));
     jest.resetModules();
