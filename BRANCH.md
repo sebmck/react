@@ -190,8 +190,8 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
-- **Dec 22, 13:21:** [Small updates deep in a page](https://github.com/sebmck/react/commit/71c01e1e25) are faster than in React today, and were up to 1.4x slower before. If nothing changes between a component and the nearest fiber above it, React goes straight to it. In first measurements, updating 100 places takes 0.083 ms instead of 0.155, and changing a context for 1 reader in 2,000 rows 0.030 instead of 0.112.
-- **Dec 22, 13:11:** Real apps are part of [our measurements](https://github.com/sebmck/react/commit/34b1843d61): react-admin, antd and tldraw. They showed that [`forwardRef` components](https://github.com/sebmck/react/commit/4b22bf8692) had become slower. With the fix, changing the theme of react-admin takes 2% more work than with React today instead of 12%.
+- **Dec 22, 13:21:** [Small updates deep in a page](https://github.com/sebmck/react/commit/71c01e1e25) are faster than in React today, and were up to 1.4x slower before. If nothing changes between a component and the nearest fiber above it, React goes straight to it. Updating 100 places takes 0.078 ms instead of 0.145, and changing a context for 1 reader in 2,000 rows 0.020 instead of 0.105.
+- **Dec 22, 13:11:** Real apps are part of [our measurements](https://github.com/sebmck/react/commit/34b1843d61): react-admin, antd and tldraw. They showed that [`forwardRef` components](https://github.com/sebmck/react/commit/4b22bf8692) had become slower, which is fixed.
 - **Dec 22, 13:11:** [CI runs for this branch](https://github.com/sebmck/react/commit/bca3fff7a2). It never had on this fork, and Flow found [mistakes of our own](https://github.com/sebmck/react/commit/00599c0987) in the types.
 - **Dec 22, 12:52:** The [sixth release](https://github.com/sebmck/react/releases/tag/one-update-path-76d197368d) has everything that's here by now. Pages with a router keep opening while someone types.
 - **Dec 22, 12:49:** The ES modules [compress better](https://github.com/sebmck/react/commit/27c659599f), which saves about 1.1 KB. Functions that look alike stand together now, and variables are declared once in each function. Fixes since the last release added nearly as much, so an app only gets 0.2 KB smaller.
@@ -343,7 +343,7 @@ How well it behaves:
 - Hydrating a `SuspenseList` still renders its rows twice.
 - Two loops compare children in nearly the same way, and the list has its own code for the commit. We're [trying to have one](#in-progress).
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 5 to 15% longer, and 100 chains of 300 components that all render again 10 to 20%. In tldraw, selecting everything takes 11% more work, and we're looking for the reason.
+- **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. Updates are [slower in Firefox](#known-gaps). Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
@@ -634,10 +634,10 @@ Our own benchmarks only have the kinds of components that we thought of. So we a
 | [tldraw](fixtures/update-bench/src/library-apps/tldraw.js) 3.15.6 | A drawing with 60 shapes | Choose a tool, select everything, move a shape, change the theme |
 | [Our own](fixtures/update-bench/src/realistic-app.js) | An online shop's tasks, orders and news. Its ordinary page has 790 components and about 1,800 elements, more than 9 out of 10 websites | Type, check boxes, change the theme, go to another page. It also has a list of 1,000 products, a table of 1,000 orders, a feed, and 100 parts that load their own data |
 
-For each action, `node library-apps.js` counts how many components render, how much memory is allocated, and how many instructions it takes. Each one runs 10 times to warm up and 10 times to measure, in three new browsers. It also checks that the page is the same with both builds.
+For each action, `node library-apps.js` counts how many components render, how much memory is allocated, and how many instructions it takes. Each one runs 10 times to warm up and 10 times to measure, in three new browsers. That's too few for some of them: in tldraw, V8 still compiles during the first 160 actions, so we repeat those until the numbers stay the same. It also checks that the page is the same with both builds.
 
 - **They're counts, not times.** Other work on the machine changes them less, but an instruction isn't always equally fast. So we use them to find what got slower, and measure the time after that.
-- **Measure an action alone too.** Moving a shape in tldraw seemed to take 31% more once, but only because of what ran before it.
+- **Measure an action alone, and long enough.** Moving a shape in tldraw seemed to take 31% more once. That was V8, which was still compiling.
 - **They only compare with the same versions** of the libraries, on the same kind of processor. The top of [library-apps.js](fixtures/update-bench/library-apps.js) says what to install.
 
 ## 🔍 Profiling
