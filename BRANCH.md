@@ -70,7 +70,7 @@ Compared to React today:
 - [🔀 Working in parallel](#-working-in-parallel)
 - [🙌 How to help](#-how-to-help)
 - [👥 People](#-people)
-- [🐛 Bugs fixed on this branch](#-bugs-fixed-on-this-branch)
+- [🐛 Bugs in React today that are fixed here](#-bugs-in-react-today-that-are-fixed-here)
 - [🩹 React issues that this fixes](#-react-issues-that-this-fixes)
 - [📬 React's open issues](#-reacts-open-issues)
 - [🎓 Lessons and dead ends](#-lessons-and-dead-ends)
@@ -653,64 +653,16 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [Suvesh Moza](https://github.com/suveshmoza) sent the first pull request. It makes showing many empty components at once fast, and has tests and benchmarks for three more problems.
 - [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it. He also made two things fast in long lists: rows that each show more than one element, and updates of a few rows at once.
 
-## 🐛 Bugs fixed on this branch
+## 🐛 Bugs in React today that are fixed here
 
-Almost all have a regression test. The ones marked with \* were found by comparing random apps.
+These are in React today, and we found them while working on this. The next section has the ones that people reported. We're still checking which others belong here.
 
-Wrong or lost updates:
-
-- An update of another transition was missed when a paused render continued, and the first transition was lost. \*
-- Updates inside of components that rendered early, or of a boundary that suspended again, were committed later than the rest of their transition. \*
-- A memoized component that got `ref={null}` kept its previous output.
-- An element that became the only child was created again, so an input lost its text. Also found by the authors of T3 Code.
-- A `memo` component with its own comparison could keep a prop from before an urgent update.
-- If an update added a function or symbol as a child, the page showed its source, or the whole root unmounted.
-- If something else updated while a transition waited for an action, [the transition could wait forever](https://github.com/sebmck/react/commit/1f21e281d1). \*
-- An urgent update that failed [could show an error](https://github.com/sebmck/react/commit/3b5faa01f2) although a waiting transition would have fixed it. \*
-- If a store changed while a transition was paused, content that appeared again [showed the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. \*
-- A component could wait for the wrong promise, or get its value, after something before it couldn't be added directly.
-
-Crashes and endless work:
-
-- A paused render updated something that was removed in the meantime, and threw. \*
-- A portal, Profiler or view transition that began again after a pause threw an error. \*
-- An update to something that never mounted made React render forever.
-- If elements inside of a `<textarea>` or `<noscript>` changed, [React added them to the page](https://github.com/sebmck/react/commit/3085976f90). After that, the `<textarea>` could throw. \*
-- Updating a tree with 1,800 nested components overflowed the stack.
-
-Effects and refs:
-
-- A ref wasn't detached or attached if its element needed a fiber after a pause. \*
-- A cleanup didn't run if its component got an update while it was removed.
-- An error in an action only showed once all other actions were done, or never if the action had called `start` after an `await`. React does that today too.
-- The function that compares the props of a `memo` component could be called more than once per render.
-- In development, a warning about two children with the same key only showed once.
-- In development, reordering a list could freeze the app, because React measured a negative time. Found by the authors of [T3 Code](https://github.com/pingdotgg/t3code).
-- The first effect inside of a Suspense or Activity boundary could mount twice, or never get cleaned up. \*
-- StrictMode attached the refs of added elements only once. \*
-
-View transitions:
-
-- Some boundaries were animated without a reason, and others jumped instead of being animated. \*
-- Elements kept the names they had during a transition. React does that today too. \*
-- A boundary was animated if only a ref changed. React does that today, so this is different on purpose.
-
-Speed and memory:
-
-- Adding invalid elements to two parents at once blocked for seconds.
-- `setState` got slower with the number of hooks, and `getSnapshotBeforeUpdate` with the number of children. Also found by the authors of T3 Code.
-- Filling a nested list and removing many children were quadratic.
-- In development, adding many rows was quadratic, because of the check for duplicate keys. 16,000 rows took 573 ms, and now 152.
-- If many empty rows each showed two elements, [every row looked through all of the ones after it](https://github.com/sebmck/react/commit/c1c16532a3). 4,000 rows took 73.5 ms, and now 3.5.
-- If two rows of a long list updated at once, for example to move a selection, [React looked at every row](https://github.com/sebmck/react/commit/184b4ade28). With one row it already didn't. Moving it 200 times in 16,000 rows took 9.1 ms, and now 0.6.
-- Added elements were created twice if something next to them needed a fiber.
-- A transition that added many elements didn't pause.
-- Each update that replaced an interrupted one took more memory, until one of them committed.
-- `SuspenseList` rendered its rows twice in every update where one suspended.
-- Elements kept the previous version of everything in them in memory after an update.
-- If a boundary was removed while it showed its fallback, [what's behind the fallback stayed in memory](https://github.com/sebmck/react/commit/4a30dd22a2). So did [an earlier attempt of a render](https://github.com/sebmck/react/commit/56b0ee695b) that was interrupted.
-- Streaming HTML from the server encoded and copied each small piece by itself.
-- A `Profiler` counted attempts that weren't used.
+- An error in an action only shows once all other actions are done, or never if the action calls `start` after an `await`.
+- Elements keep the names they had during a view transition.
+- A boundary is animated in a view transition if only a `ref` changed.
+- If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. That's very rare in React today.
+- Filling a long nested list gets slow much faster than the list gets longer: 16,000 rows take 210 ms, and here 4.3.
+- Elements keep the previous version of everything in them in memory after an update.
 
 ## 🩹 React issues that this fixes
 
