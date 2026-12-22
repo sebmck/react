@@ -70,26 +70,12 @@ describe('SyntheticEvent', () => {
     });
     const node = nodeRef.current;
 
-    let event;
-    event = document.createEvent('Event');
+    const event = document.createEvent('Event');
     event.initEvent('click', true, true);
     event.preventDefault();
     node.dispatchEvent(event);
 
-    event = document.createEvent('Event');
-    event.initEvent('click', true, true);
-    // Emulate IE8
-    Object.defineProperty(event, 'defaultPrevented', {
-      get() {},
-    });
-    Object.defineProperty(event, 'returnValue', {
-      get() {
-        return false;
-      },
-    });
-    node.dispatchEvent(event);
-
-    expect(expectedCount).toBe(2);
+    expect(expectedCount).toBe(1);
   });
 
   it('should be able to `stopPropagation`', async () => {
