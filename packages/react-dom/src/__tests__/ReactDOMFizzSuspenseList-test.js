@@ -1514,6 +1514,29 @@ describe('ReactDOMFizzSuspenseList', () => {
       });
 
       // @gate enableSuspenseList
+      it(`can be at the root with a large row in an element (${revealOrder})`, async () => {
+        // The second row could contain the <html>, so nothing is sent without it.
+        const app = list([<div key="A">{row('A')}</div>, row('B'), row('C')]);
+        await serverAct(async () => {
+          const {pipe} = ReactDOMFizzServer.renderToPipeableStream(app, {
+            onShellReady() {
+              pipe(writable);
+            },
+            onAllReady() {
+              allReady++;
+            },
+          });
+          await waitForEnd();
+        });
+        expect(allReady).toBe(1);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+
+        container.innerHTML = '';
+        expect(await prerender(app, null)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+      });
+
+      // @gate enableSuspenseList
       it(`can prerender nothing in a boundary at the root (${revealOrder})`, async () => {
         const app = (
           <Suspense fallback={<i title="Loading" />}>

@@ -400,7 +400,7 @@ export opaque type Request = {
   nextSegmentId: number,
   segmentCount: number, // how many ids can still be needed at most.
   totalByteSize: number, // of the root and all boundaries, with their fallbacks.
-  hasStartedFlowing: boolean, // whether something can have been written.
+  hasWrittenShell: boolean, // also true if a prerender has written it.
   isWholePage: boolean, // whether nothing was sent before everything was ready, so that it can be HTML in order.
   allPendingTasks: number, // when it reaches zero, we can close the connection.
   blockedByRows: number, // how many of allPendingTasks are boundaries that only wait for an earlier row of a SuspenseList.
@@ -600,7 +600,7 @@ function RequestInstance(
   this.completedPreambleSegments = null;
   this.byteSize = 0;
   this.totalByteSize = 0;
-  this.hasStartedFlowing = false;
+  this.hasWrittenShell = false;
   this.isWholePage = false;
   this.abortableTasks = abortSet;
   this.replaceableFallbacks = [] as Array<SuspenseBoundary>;
@@ -1037,7 +1037,7 @@ function createSuspenseBoundary(
     row.pendingTasks++;
     if (request.rowBoundaries !== null) {
       request.rowBoundaries.push(boundary);
-    } else if (!request.hasStartedFlowing) {
+    } else if (!request.hasWrittenShell) {
       request.rowBoundaries = [boundary];
     }
     const blockedBoundaries = row.boundaries;
@@ -5584,6 +5584,26 @@ function completeAllIfReady(request: Request): void {
   }
 }
 
+function sendWholePage(request: Request): void {
+  request.isWholePage = true;
+  // Nothing is large anymore, so no row has to wait until an earlier one is written.
+  const rowBoundaries = request.rowBoundaries;
+  if (rowBoundaries !== null) {
+    request.rowBoundaries = null;
+    for (let i = 0; i < rowBoundaries.length; i++) {
+      if (rowBoundaries[i].status === COMPLETED) {
+        stopBlockingRow(request, rowBoundaries[i]);
+      }
+    }
+    for (let i = 0; i < rowBoundaries.length; i++) {
+      const row = rowBoundaries[i].row;
+      if (row !== null && row.together) {
+        tryToResolveTogetherRow(request, row);
+      }
+    }
+  }
+}
+
 // I extracted this function out because we want to ensure we consistently emit preloads before
 // transitioning to the next request stage and this transition can happen in multiple places in this
 // implementation.
@@ -5606,6 +5626,25 @@ function completeAll(request: Request) {
   preparePreamble(request);
 
   request.isAllReady = true;
+
+  const completedRootSegment = request.completedRootSegment;
+  const trackedPostpones = request.trackedPostpones;
+  if (
+    request.blockedByRows > 0 &&
+    completedRootSegment !== null &&
+    request.completedPreambleSegments === null &&
+    (trackedPostpones === null ||
+      (completedRootSegment.status !== POSTPONED &&
+        trackedPostpones.rootNodes.length === 0 &&
+        trackedPostpones.rootSlots === null))
+  ) {
+    // A row that could contain the <html> waits until an earlier one is written, but
+    // without the <html> nothing is. Everything is ready, so all of it can be written
+    // in order, and then no row has to wait.
+    sendWholePage(request);
+    preparePreamble(request);
+  }
+
   const onAllReady = request.onAllReady;
   onAllReady();
   if (request.status === CLOSED) {
@@ -6787,6 +6826,8 @@ function flushCompletedQueues(
         isComplete,
       );
     }
+    request.hasWrittenShell = true;
+    request.rowBoundaries = null;
 
     writeHoistables(destination, request.resumableState, request.renderState);
     // We emit client rendering instructions for already emitted boundaries first.
@@ -7061,8 +7102,6 @@ export function startFlowing(request: Request, destination: Destination): void {
     return;
   }
   request.destination = destination;
-  request.hasStartedFlowing = true;
-  request.rowBoundaries = null;
 
   try {
     flushCompletedQueues(request, destination);
@@ -7082,23 +7121,7 @@ export function sendWholePageIfReady(request: Request): void {
     request.completedRootSegment !== null &&
     request.trackedPostpones === null
   ) {
-    request.isWholePage = true;
-    // Nothing is large anymore, so no row has to wait until an earlier one is written.
-    const rowBoundaries = request.rowBoundaries;
-    if (rowBoundaries !== null) {
-      request.rowBoundaries = null;
-      for (let i = 0; i < rowBoundaries.length; i++) {
-        if (rowBoundaries[i].status === COMPLETED) {
-          stopBlockingRow(request, rowBoundaries[i]);
-        }
-      }
-      for (let i = 0; i < rowBoundaries.length; i++) {
-        const row = rowBoundaries[i].row;
-        if (row !== null && row.together) {
-          tryToResolveTogetherRow(request, row);
-        }
-      }
-    }
+    sendWholePage(request);
   }
 }
 
