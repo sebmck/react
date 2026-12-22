@@ -33,45 +33,37 @@ import {
   supportsTestSelectors,
 } from './ReactFiberConfig';
 
-let COMPONENT_TYPE: symbol | number = 0b000;
-let HAS_PSEUDO_CLASS_TYPE: symbol | number = 0b001;
-let ROLE_TYPE: symbol | number = 0b010;
-let TEST_NAME_TYPE: symbol | number = 0b011;
-let TEXT_TYPE: symbol | number = 0b100;
-
-if (typeof Symbol === 'function' && Symbol.for) {
-  const symbolFor = Symbol.for;
-  COMPONENT_TYPE = symbolFor('selector.component');
-  HAS_PSEUDO_CLASS_TYPE = symbolFor('selector.has_pseudo_class');
-  ROLE_TYPE = symbolFor('selector.role');
-  TEST_NAME_TYPE = symbolFor('selector.test_id');
-  TEXT_TYPE = symbolFor('selector.text');
-}
-
-type Type = symbol | number;
+// These are pure, so that builds without test selectors don't have them.
+const COMPONENT_TYPE: symbol = /* @__PURE__ */ Symbol.for('selector.component');
+const HAS_PSEUDO_CLASS_TYPE: symbol = /* @__PURE__ */ Symbol.for(
+  'selector.has_pseudo_class',
+);
+const ROLE_TYPE: symbol = /* @__PURE__ */ Symbol.for('selector.role');
+const TEST_NAME_TYPE: symbol = /* @__PURE__ */ Symbol.for('selector.test_id');
+const TEXT_TYPE: symbol = /* @__PURE__ */ Symbol.for('selector.text');
 
 type ComponentSelector = {
-  $$typeof: Type,
+  $$typeof: symbol,
   value: component(),
 };
 
 type HasPseudoClassSelector = {
-  $$typeof: Type,
+  $$typeof: symbol,
   value: Array<Selector>,
 };
 
 type RoleSelector = {
-  $$typeof: Type,
+  $$typeof: symbol,
   value: string,
 };
 
 type TextSelector = {
-  $$typeof: Type,
+  $$typeof: symbol,
   value: string,
 };
 
 type TestNameSelector = {
-  $$typeof: Type,
+  $$typeof: symbol,
   value: string,
 };
 
