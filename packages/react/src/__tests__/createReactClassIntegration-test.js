@@ -295,47 +295,6 @@ describe('create-react-class-integration', () => {
     expect(instance.state.occupation).toEqual('clown');
   });
 
-  // @gate !disableLegacyContext
-  it('renders based on context getInitialState', async () => {
-    const Foo = createReactClass({
-      contextTypes: {
-        className: PropTypes.string,
-      },
-      getInitialState() {
-        return {className: this.context.className};
-      },
-      render() {
-        return <span className={this.state.className} />;
-      },
-    });
-
-    const Outer = createReactClass({
-      childContextTypes: {
-        className: PropTypes.string,
-      },
-      getChildContext() {
-        return {className: 'foo'};
-      },
-      render() {
-        return <Foo />;
-      },
-    });
-
-    const container = document.createElement('div');
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => {
-      root.render(<Outer />);
-    });
-    assertConsoleErrorDev([
-      'Component uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
-      'Component uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)' +
-        '\n    in ReactClassComponent (at **)',
-    ]);
-    expect(container.firstChild.className).toBe('foo');
-  });
-
   it('should throw with non-object getInitialState() return values', async () => {
     // eslint-disable-next-line no-for-of-loops/no-for-of-loops
     for (const state of [['an array'], 'a string', 1234]) {

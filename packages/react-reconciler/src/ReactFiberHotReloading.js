@@ -19,10 +19,8 @@ import {
   flushPendingEffects,
   discardUncommittedRenders,
 } from './ReactFiberWorkLoop';
-import {disableLegacyContext} from 'shared/ReactFeatureFlags';
 import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {updateContainerSync} from './ReactFiberReconciler';
-import {emptyContextObject} from './ReactFiberLegacyContext';
 import {SyncLane} from './ReactFiberLane';
 import {
   ClassComponent,
@@ -209,12 +207,6 @@ export const scheduleRoot: ScheduleRoot = (
   element: ReactNodeList,
 ): void => {
   if (__DEV__) {
-    if (!disableLegacyContext && root.context !== emptyContextObject) {
-      // Super edge case: root has a legacy _renderSubtree context
-      // but we don't know the parentComponent so we can't pass it.
-      // Just ignore. We'll delete this with _renderSubtree code path later.
-      return;
-    }
     updateContainerSync(element, root, null, null);
     flushSyncWork();
   }

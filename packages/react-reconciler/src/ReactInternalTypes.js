@@ -230,11 +230,6 @@ type BaseFiberRootProperties = {
   // The lanes of the finished tree that timeoutHandle or cancelPendingCommit
   // is holding back. Only meaningful while one of them is set.
   suspendedCommitLanes: Lanes,
-  // Top context object, used by renderSubtreeIntoContainer
-  // These only exist without disableLegacyContext.
-  context: Object | null,
-  pendingContext: Object | null,
-
   // Used to create a linked list that represent all the roots that have
   // pending work scheduled on them.
   next: FiberRoot | null,

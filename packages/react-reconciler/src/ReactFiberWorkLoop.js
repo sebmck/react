@@ -43,7 +43,6 @@ import {
   enableProfilerNestedUpdatePhase,
   enableSchedulingProfiler,
   enableUpdaterTracking,
-  disableLegacyContext,
   alwaysThrottleRetries,
   enableSuspenseThrottleConfig,
   enableComponentPerformanceTrack,
@@ -398,7 +397,6 @@ import {
   requestTransitionLane,
   peekTransitionLane,
 } from './ReactFiberRootScheduler';
-import {getMaskedContext, getUnmaskedContext} from './ReactFiberLegacyContext';
 import {logUncaughtError} from './ReactFiberErrorLogger';
 import {
   scheduleGestureCommit,
@@ -3022,10 +3020,6 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
       // `defaultProps` :)
       const Component = unitOfWork.type;
       let context: any;
-      if (!disableLegacyContext) {
-        const unmaskedContext = getUnmaskedContext(unitOfWork, Component, true);
-        context = getMaskedContext(unitOfWork, unmaskedContext);
-      }
       next = replayFunctionComponent(
         current,
         unitOfWork,

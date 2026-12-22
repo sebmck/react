@@ -73,62 +73,6 @@ describe('ReactFunctionComponent', () => {
     expect(container.textContent).toBe('');
   });
 
-  // @gate !disableLegacyContext
-  it('should pass context thru stateless component', async () => {
-    class Child extends React.Component {
-      static contextTypes = {
-        test: PropTypes.string.isRequired,
-      };
-
-      render() {
-        return <div>{this.context.test}</div>;
-      }
-    }
-
-    function Parent() {
-      return <Child />;
-    }
-
-    class GrandParent extends React.Component {
-      static childContextTypes = {
-        test: PropTypes.string.isRequired,
-      };
-
-      getChildContext() {
-        return {test: this.props.test};
-      }
-
-      render() {
-        return <Parent />;
-      }
-    }
-
-    const el = document.createElement('div');
-
-    const root = ReactDOMClient.createRoot(el);
-    await act(() => {
-      root.render(<GrandParent test="test" />);
-    });
-
-    assertConsoleErrorDev([
-      'GrandParent uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in GrandParent (at **)',
-      'Child uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)\n' +
-        '    in GrandParent (at **)',
-    ]);
-
-    expect(el.textContent).toBe('test');
-
-    await act(() => {
-      root.render(<GrandParent test="mest" />);
-    });
-
-    expect(el.textContent).toBe('mest');
-  });
-
   it('should warn for getDerivedStateFromProps on a function component', async () => {
     function FunctionComponentWithChildContext() {
       return null;
@@ -203,44 +147,6 @@ describe('ReactFunctionComponent', () => {
         '    in span (at **)\n' +
         '    in Child (at **)',
     ]);
-  });
-
-  // @gate !disableLegacyContext && !disableLegacyContextForFunctionComponents
-  it('should receive context', async () => {
-    class Parent extends React.Component {
-      static childContextTypes = {
-        lang: PropTypes.string,
-      };
-
-      getChildContext() {
-        return {lang: 'en'};
-      }
-
-      render() {
-        return <Child />;
-      }
-    }
-
-    function Child(props, context) {
-      return <div>{context.lang}</div>;
-    }
-    Child.contextTypes = {lang: PropTypes.string};
-
-    const el = document.createElement('div');
-
-    const root = ReactDOMClient.createRoot(el);
-    await act(() => {
-      root.render(<Parent />);
-    });
-    assertConsoleErrorDev([
-      'Parent uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)',
-      'Child uses the legacy contextTypes API which will be removed soon. ' +
-        'Use React.createContext() with React.useContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)',
-    ]);
-    expect(el.textContent).toBe('en');
   });
 
   it('should work with arrow functions', async () => {

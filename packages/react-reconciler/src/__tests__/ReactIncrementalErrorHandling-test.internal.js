@@ -10,7 +10,6 @@
 
 'use strict';
 
-let PropTypes;
 let React;
 let ReactNoop;
 let Scheduler;
@@ -25,7 +24,6 @@ let assertConsoleErrorDev;
 describe('ReactIncrementalErrorHandling', () => {
   beforeEach(() => {
     jest.resetModules();
-    PropTypes = require('prop-types');
     React = require('react');
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
@@ -1139,82 +1137,6 @@ describe('ReactIncrementalErrorHandling', () => {
     expect(ReactNoop.getChildrenAsJSX('d')).toEqual(null);
     expect(ReactNoop.getChildrenAsJSX('e')).toEqual(null);
     expect(ReactNoop.getChildrenAsJSX('f')).toEqual(null);
-  });
-
-  // NOTE: When legacy context is removed, it's probably fine to just delete
-  // this test. There's plenty of test coverage of stack unwinding in general
-  // because it's used for new context, suspense, and many other features.
-  // It has to be tested independently for each feature anyway. So although it
-  // doesn't look like it, this test is specific to legacy context.
-  // @gate !disableLegacyContext && !disableLegacyContextForFunctionComponents
-  it('unwinds the context stack correctly on error', async () => {
-    class Provider extends React.Component {
-      static childContextTypes = {message: PropTypes.string};
-      static contextTypes = {message: PropTypes.string};
-      getChildContext() {
-        return {
-          message: (this.context.message || '') + this.props.message,
-        };
-      }
-      render() {
-        return this.props.children;
-      }
-    }
-
-    function Connector(props, context) {
-      return <span prop={context.message} />;
-    }
-
-    Connector.contextTypes = {
-      message: PropTypes.string,
-    };
-
-    function BadRender() {
-      throw new Error('render error');
-    }
-
-    class Boundary extends React.Component {
-      state = {error: null};
-      componentDidCatch(error) {
-        this.setState({error});
-      }
-      render() {
-        return (
-          <Provider message="b">
-            <Provider message="c">
-              <Provider message="d">
-                <Provider message="e">
-                  {!this.state.error && <BadRender />}
-                </Provider>
-              </Provider>
-            </Provider>
-          </Provider>
-        );
-      }
-    }
-
-    ReactNoop.render(
-      <Provider message="a">
-        <Boundary />
-        <Connector />
-      </Provider>,
-    );
-
-    await waitForAll([]);
-    assertConsoleErrorDev([
-      'Provider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Provider (at **)',
-      'Provider uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Provider (at **)',
-      'Connector uses the legacy contextTypes API which will be removed soon. ' +
-        'Use React.createContext() with React.useContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Connector (at **)',
-    ]);
-
-    // If the context stack does not unwind, span will get 'abcde'
-    expect(ReactNoop).toMatchRenderedOutput(<span prop="a" />);
   });
 
   it('catches reconciler errors in a boundary during mounting', async () => {

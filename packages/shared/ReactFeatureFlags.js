@@ -119,15 +119,6 @@ export const enableConditionalUseWarning: boolean = true;
 
 // const __NEXT_MAJOR__ = __EXPERIMENTAL__;
 
-/**
- * Removes legacy style context defined using static `contextTypes` and consumed with static `childContextTypes`.
- */
-export const disableLegacyContext: boolean = true;
-/**
- * Removes legacy style context just from function components.
- */
-export const disableLegacyContextForFunctionComponents: boolean = true;
-
 // Enable the moveBefore() alternative to insertBefore(). This preserves states of moves.
 export const enableMoveBefore: boolean = false;
 

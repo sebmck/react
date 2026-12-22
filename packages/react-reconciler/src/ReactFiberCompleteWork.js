@@ -7,7 +7,7 @@
  * @flow
  */
 
-import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {Fiber} from './ReactInternalTypes';
 import type {RootState} from './ReactFiberRoot';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ReactContext} from 'shared/ReactTypes';
@@ -30,7 +30,6 @@ import type {
   OffscreenQueue,
 } from './ReactFiberOffscreenComponent';
 import {
-  disableLegacyContext,
   enableProfilerTimer,
   enableViewTransition,
   disableClientCache,
@@ -130,11 +129,6 @@ import {
 import {isCurrentTreeHidden, popHiddenContext} from './ReactFiberHiddenContext';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
-import {
-  isContextProvider as isLegacyContextProvider,
-  popContext as popLegacyContext,
-  popTopLevelContextObject as popTopLevelLegacyContextObject,
-} from './ReactFiberLegacyContext';
 import {popProvider} from './ReactFiberNewContext';
 import {
   prepareToHydrateHostActivityInstance,
@@ -1224,22 +1218,11 @@ function completeWork(
       bubbleProperties(workInProgress);
       return null;
     case ClassComponent: {
-      const Component = workInProgress.type;
-      if (isLegacyContextProvider(Component)) {
-        popLegacyContext(workInProgress);
-      }
       bubbleProperties(workInProgress);
       return null;
     }
     case HostRoot: {
-      const fiberRoot = workInProgress.stateNode as FiberRoot;
-
       popHostContainer(workInProgress);
-      popTopLevelLegacyContextObject(workInProgress);
-      if (!disableLegacyContext && fiberRoot.pendingContext) {
-        fiberRoot.context = fiberRoot.pendingContext;
-        fiberRoot.pendingContext = null;
-      }
       if (current === null || current.child === null) {
         // If we hydrated, pop so that we can delete any remaining children
         // that weren't hydrated.

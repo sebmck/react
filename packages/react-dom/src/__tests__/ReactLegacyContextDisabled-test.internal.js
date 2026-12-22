@@ -12,7 +12,6 @@
 let React;
 let ReactDOMClient;
 let ReactDOMServer;
-let ReactFeatureFlags;
 let act;
 let assertConsoleErrorDev;
 
@@ -23,8 +22,6 @@ describe('ReactLegacyContextDisabled', () => {
     React = require('react');
     ReactDOMClient = require('react-dom/client');
     ReactDOMServer = require('react-dom/server');
-    ReactFeatureFlags = require('shared/ReactFeatureFlags');
-    ReactFeatureFlags.disableLegacyContext = true;
     act = require('internal-test-utils').act;
     assertConsoleErrorDev =
       require('internal-test-utils').assertConsoleErrorDev;

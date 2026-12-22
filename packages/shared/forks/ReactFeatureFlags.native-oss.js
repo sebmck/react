@@ -17,8 +17,6 @@ import typeof * as ExportsType from './ReactFeatureFlags.native-oss';
 // -----------------------------------------------------------------------------
 export const alwaysThrottleRetries: boolean = false;
 export const disableClientCache: boolean = true;
-export const disableLegacyContext: boolean = true;
-export const disableLegacyContextForFunctionComponents: boolean = true;
 export const enableAsyncIterableChildren: boolean = false;
 export const enableFlightWeakThenables: boolean = false;
 export const enableFlightTee: boolean = false;

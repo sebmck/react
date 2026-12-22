@@ -17,7 +17,6 @@ import type {
   RetryQueue,
 } from './ReactFiberSuspenseComponent';
 import {
-  ClassComponent,
   HostRoot,
   HostComponent,
   HostHoistable,
@@ -41,10 +40,6 @@ import {
 import {getRetryQueueOfBoundary} from './ReactFiberThrow';
 import {popHiddenContext} from './ReactFiberHiddenContext';
 import {resetHydrationState} from './ReactFiberHydrationContext';
-import {
-  popContext as popLegacyContext,
-  popTopLevelContextObject as popTopLevelLegacyContextObject,
-} from './ReactFiberLegacyContext';
 import {popProvider} from './ReactFiberNewContext';
 import {transferActualDuration} from './ReactProfilerTimer';
 import {popTreeContext} from './ReactFiberTreeContext';
@@ -148,16 +143,8 @@ function unwindInterruptedWork(
   // for hydration.
   popTreeContext(interruptedWork);
   switch (interruptedWork.tag) {
-    case ClassComponent: {
-      const childContextTypes = interruptedWork.type.childContextTypes;
-      if (childContextTypes !== null && childContextTypes !== undefined) {
-        popLegacyContext(interruptedWork);
-      }
-      break;
-    }
     case HostRoot: {
       popHostContainer(interruptedWork);
-      popTopLevelLegacyContextObject(interruptedWork);
       break;
     }
     case HostHoistable:

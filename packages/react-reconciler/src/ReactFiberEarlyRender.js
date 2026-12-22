@@ -15,11 +15,7 @@ import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Hook} from './ReactFiberHooks';
 import {NoLanes} from './ReactFiberLane';
 
-import {
-  disableLegacyContext,
-  disableLegacyContextForFunctionComponents,
-  enableProfilerTimer,
-} from 'shared/ReactFeatureFlags';
+import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 
 import shallowEqual from 'shared/shallowEqual';
 
@@ -115,18 +111,10 @@ export function isEarlyRenderedType(fiber: Fiber): boolean {
   }
 }
 
-function isLegacyContextUser(type: any): boolean {
-  return (
-    !disableLegacyContext &&
-    (type.contextTypes != null || type.childContextTypes != null)
-  );
-}
-
 export function canRenderEarly(fiber: Fiber): boolean {
   if (fiber.tag === ClassComponent) {
     const instance = fiber.stateNode;
     return (
-      !isLegacyContextUser(fiber.type) &&
       // These can update the state while it renders.
       typeof instance.componentWillReceiveProps !== 'function' &&
       typeof instance.UNSAFE_componentWillReceiveProps !== 'function' &&
@@ -134,12 +122,7 @@ export function canRenderEarly(fiber: Fiber): boolean {
       typeof instance.UNSAFE_componentWillUpdate !== 'function'
     );
   }
-  return (
-    fiber.tag === ForwardRef ||
-    disableLegacyContext ||
-    disableLegacyContextForFunctionComponents ||
-    fiber.type.contextTypes == null
-  );
+  return true;
 }
 
 function setEarlyRender(work: Fiber, render: EarlyRender | null): void {
@@ -302,9 +285,6 @@ export function mountEarly(
   }
   fiber.flags = NoFlags;
   let type = fiber.type;
-  if (fiber.tag === ClassComponent && isLegacyContextUser(type)) {
-    return null;
-  }
   if (fiber.tag === MemoComponent) {
     if (type.compare !== null || !isSimpleFunctionComponent(type.type)) {
       return null;

@@ -519,20 +519,6 @@ describe('ReactTypeScriptClass', function () {
     test(React.createElement(Foo, {update: true}), 'DIV', 'updated');
   });
 
-  if (!ReactFeatureFlags.disableLegacyContext) {
-    it('renders based on context in the constructor', function () {
-      test(React.createElement(ProvideChildContextTypes), 'SPAN', 'foo');
-      assertConsoleErrorDev([
-        'ProvideChildContextTypes uses the legacy childContextTypes API which will soon be removed. ' +
-          'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-          '    in ProvideChildContextTypes (at **)',
-        'StateBasedOnContext uses the legacy contextTypes API which will soon be removed. ' +
-          'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-          '    in ProvideChildContextTypes.createElement (at **)',
-      ]);
-    });
-  }
-
   it('renders only once when setting state in componentWillMount', function () {
     renderCount = 0;
     test(React.createElement(RenderOnce, {initialValue: 'foo'}), 'SPAN', 'bar');
@@ -614,36 +600,6 @@ describe('ReactTypeScriptClass', function () {
     expect(lifeCycles).toEqual(['will-unmount']);
   });
 
-  if (!ReactFeatureFlags.disableLegacyContext) {
-    it(
-      'warns when classic properties are defined on the instance, ' +
-        'but does not invoke them.',
-      function () {
-        getInitialStateWasCalled = false;
-        getDefaultPropsWasCalled = false;
-        test(React.createElement(ClassicProperties), 'SPAN', 'foo');
-        assertConsoleErrorDev([
-          'getInitialState was defined on ClassicProperties, a plain JavaScript class. ' +
-            'This is only supported for classes created using React.createClass. ' +
-            'Did you mean to define a state property instead?\n' +
-            '    in ClassicProperties (at **)',
-          'getDefaultProps was defined on ClassicProperties, a plain JavaScript class. ' +
-            'This is only supported for classes created using React.createClass. ' +
-            'Use a static property to define defaultProps instead.\n' +
-            '    in ClassicProperties (at **)',
-          'contextType was defined as an instance property on ClassicProperties. ' +
-            'Use a static property to define contextType instead.\n' +
-            '    in ClassicProperties (at **)',
-          'contextTypes was defined as an instance property on ClassicProperties. ' +
-            'Use a static property to define contextTypes instead.\n' +
-            '    in ClassicProperties (at **)',
-        ]);
-        expect(getInitialStateWasCalled).toBe(false);
-        expect(getDefaultPropsWasCalled).toBe(false);
-      },
-    );
-  }
-
   it(
     'does not warn about getInitialState() on class components ' +
       'if state is also defined.',
@@ -706,17 +662,4 @@ describe('ReactTypeScriptClass', function () {
     ]);
   });
 
-  if (!ReactFeatureFlags.disableLegacyContext) {
-    it('supports this.context passed via getChildContext', () => {
-      test(React.createElement(ProvideContext), 'DIV', 'bar-through-context');
-      assertConsoleErrorDev([
-        'ProvideContext uses the legacy childContextTypes API which will soon be removed. ' +
-          'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-          '    in ProvideContext (at **)',
-        'ReadContext uses the legacy contextTypes API which will soon be removed. ' +
-          'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-          '    in ProvideContext.createElement (at **)',
-      ]);
-    });
-  }
 });

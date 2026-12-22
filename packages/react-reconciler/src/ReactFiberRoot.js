@@ -21,7 +21,6 @@ import {
   createLaneMap,
 } from './ReactFiberLane';
 import {
-  disableLegacyContext,
   enableProfilerCommitHooks,
   enableProfilerTimer,
   enableUpdaterTracking,
@@ -61,10 +60,6 @@ function FiberRootNode(
   this.timeoutHandle = noTimeout;
   this.cancelPendingCommit = null;
   this.suspendedCommitLanes = NoLanes;
-  if (!disableLegacyContext) {
-    this.context = null;
-    this.pendingContext = null;
-  }
   this.next = null;
   this.callbackNode = null;
   this.callbackPriority = NoLane;

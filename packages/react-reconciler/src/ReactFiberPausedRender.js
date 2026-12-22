@@ -16,7 +16,6 @@ import type {RetryQueue} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {
-  disableLegacyContext,
   enableOptimisticKey,
   enableProfilerTimer,
   enableViewTransition,
@@ -30,10 +29,6 @@ import {
   canMoveInitialChildren,
   HostTransitionContext,
 } from './ReactFiberConfig';
-import {
-  hasContextChanged as hasLegacyContextChanged,
-  isContextProvider as isLegacyContextProvider,
-} from './ReactFiberLegacyContext';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   PermanentFiberId,
@@ -378,11 +373,7 @@ export function trackChangesOfCommit(
       continue;
     }
     if (didChange(permanent, finished)) {
-      if (
-        finished.tag === HostRoot ||
-        (finished.tag === ClassComponent &&
-          isLegacyContextProvider(finished.type))
-      ) {
+      if (finished.tag === HostRoot) {
         // Everything in the paused trees may depend on this.
         discardPausedRenders(root);
         return;
@@ -1050,23 +1041,6 @@ function hasDifferentContext(fiber: Fiber): boolean {
   return false;
 }
 
-// Nothing remembers which value it had.
-function usesLegacyContext(fiber: Fiber): boolean {
-  if (disableLegacyContext) {
-    return false;
-  }
-  switch (fiber.tag) {
-    case FunctionComponent:
-    case SimpleMemoComponent:
-    case ClassComponent:
-      return (
-        fiber.type.contextTypes != null || fiber.type.childContextTypes != null
-      );
-    default:
-      return false;
-  }
-}
-
 function isShowingFallback(fiber: Fiber): boolean {
   return fiber.tag === SuspenseComponent && fiber.memoizedState !== null;
 }
@@ -1135,8 +1109,7 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       hasDifferentContext(node) ||
       readsChangedStore(node) ||
       // An update to something that never mounted has nowhere to go.
-      includesUpdate(node.lanes) ||
-      usesLegacyContext(node)
+      includesUpdate(node.lanes)
     ) {
       node.mode |= NotStartedMode;
       markParentsIncomplete(node, visited);
@@ -1424,8 +1397,7 @@ function hasNothingLeftToDo(
     workInProgress.pendingProps === current.memoizedProps &&
     workInProgress.memoizedState === current.memoizedState &&
     workInProgress.ref === current.ref &&
-    !hasChangedProvider() &&
-    !hasLegacyContextChanged()
+    !hasChangedProvider()
   );
 }
 

@@ -92,8 +92,6 @@ import {
   HostUpdate,
 } from './ReactFiberFlags';
 import {
-  disableLegacyContext,
-  disableLegacyContextForFunctionComponents,
   enableProfilerCommitHooks,
   enableProfilerTimer,
   enableSuspenseThrottleConfig,
@@ -225,15 +223,6 @@ import {
   renderTransitionAwareHostComponentWithHooks,
 } from './ReactFiberHooks';
 import {stopProfilerTimerIfRunning} from './ReactProfilerTimer';
-import {
-  getMaskedContext,
-  getUnmaskedContext,
-  hasContextChanged as hasLegacyContextChanged,
-  pushContextProvider as pushLegacyContextProvider,
-  isContextProvider as isLegacyContextProvider,
-  pushTopLevelContextObject,
-  invalidateContextProvider,
-} from './ReactFiberLegacyContext';
 import {
   getIsHydrating,
   enterHydrationState,
@@ -1476,11 +1465,6 @@ export function renderFunctionComponent(
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  let context;
-  if (!disableLegacyContext && !disableLegacyContextForFunctionComponents) {
-    const unmaskedContext = getUnmaskedContext(workInProgress, Component, true);
-    context = getMaskedContext(workInProgress, unmaskedContext);
-  }
   prepareToReadContext(workInProgress, renderLanes);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
@@ -1490,7 +1474,7 @@ export function renderFunctionComponent(
     workInProgress,
     thenables != null ? waitForThenables(Component, thenables) : Component,
     nextProps,
-    context,
+    undefined,
     renderLanes,
   );
   if (enableSchedulingProfiler) {
@@ -1538,21 +1522,12 @@ function updateFunctionComponent(
 
         if (!didWarnAboutContextTypes[componentName]) {
           didWarnAboutContextTypes[componentName] = true;
-          if (disableLegacyContext) {
-            console.error(
-              '%s uses the legacy contextTypes API which was removed in React 19. ' +
-                'Use React.createContext() with React.useContext() instead. ' +
-                '(https://react.dev/link/legacy-context)',
-              componentName,
-            );
-          } else {
-            console.error(
-              '%s uses the legacy contextTypes API which will be removed soon. ' +
-                'Use React.createContext() with React.useContext() instead. ' +
-                '(https://react.dev/link/legacy-context)',
-              componentName,
-            );
-          }
+          console.error(
+            '%s uses the legacy contextTypes API which was removed in React 19. ' +
+              'Use React.createContext() with React.useContext() instead. ' +
+              '(https://react.dev/link/legacy-context)',
+            componentName,
+          );
         }
       }
     }
@@ -1675,16 +1650,6 @@ function updateClassComponent(
     }
   }
 
-  // Push context providers early to prevent context stack mismatches.
-  // During mounting we don't know the child context yet as the instance doesn't exist.
-  // We will invalidate the child context right after rendering.
-  let hasContext;
-  if (isLegacyContextProvider(Component)) {
-    hasContext = true;
-    pushLegacyContextProvider(workInProgress);
-  } else {
-    hasContext = false;
-  }
   const nextChildren = renderOrTakeEarly(
     current,
     workInProgress,
@@ -1698,11 +1663,6 @@ function updateClassComponent(
   markRef(current, workInProgress);
 
   if (nextChildren === ClassDidBailOut) {
-    // Context providers should defer to sCU for rendering
-    if (hasContext) {
-      invalidateContextProvider(workInProgress, Component, false);
-    }
-
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1721,11 +1681,6 @@ function updateClassComponent(
     );
   } else {
     reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  }
-
-  // The context might have changed so we need to recalculate it.
-  if (hasContext) {
-    invalidateContextProvider(workInProgress, Component, true);
   }
 
   return workInProgress.child;
@@ -1830,18 +1785,6 @@ function callRender(workInProgress: Fiber, instance: any): any {
 
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
-  if (disableLegacyContext) {
-    // There's only the host context.
-  } else if (root.pendingContext) {
-    pushTopLevelContextObject(
-      workInProgress,
-      root.pendingContext,
-      root.pendingContext !== root.context,
-    );
-  } else if (root.context) {
-    // Should always be set
-    pushTopLevelContextObject(workInProgress, root.context, false);
-  }
   pushHostContainer(workInProgress, root.containerInfo);
 }
 
@@ -3813,9 +3756,6 @@ export function pushResumedWork(
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
     case ClassComponent:
-      if (isLegacyContextProvider(workInProgress.type)) {
-        pushLegacyContextProvider(workInProgress);
-      }
       break;
     case SuspenseComponent:
       pushPrimaryTreeSuspenseHandler(workInProgress);
@@ -3873,13 +3813,6 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
     case HostComponent:
       pushHostContext(workInProgress);
       break;
-    case ClassComponent: {
-      const Component = workInProgress.type;
-      if (isLegacyContextProvider(Component)) {
-        pushLegacyContextProvider(workInProgress);
-      }
-      break;
-    }
     case HostPortal:
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
@@ -4143,7 +4076,6 @@ function beginWork(
 
     if (
       oldProps !== newProps ||
-      hasLegacyContextChanged() ||
       // Fragment's pendingProps is its children, so a ref change doesn't change props.
       (workInProgress.tag === Fragment && current.ref !== workInProgress.ref) ||
       // Force a re-render if the implementation changed due to hot reload:

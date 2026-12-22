@@ -46,15 +46,6 @@ export const enableHydrationChangeEvent: boolean = false;
 export const enableDefaultTransitionIndicator: boolean = false;
 export const enableSuspenseThrottleConfig: boolean = false;
 
-// TODO: This must be in sync with the main ReactFeatureFlags file because
-// the Test Renderer's value must be the same as the one used by the
-// react package.
-//
-// We really need to get rid of this whole module. Any test renderer specific
-// flags should be handled by the Fiber config.
-// const __NEXT_MAJOR__ = __EXPERIMENTAL__;
-export const disableLegacyContext: boolean = true;
-export const disableLegacyContextForFunctionComponents: boolean = true;
 export const enableOptimisticKey: boolean = true;
 
 export const eprh_enableUseKeyedStateCompilerLint: boolean = false;
