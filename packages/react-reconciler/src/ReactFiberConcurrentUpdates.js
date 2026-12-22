@@ -38,19 +38,30 @@ type WaitingUpdate = {
   update: StateUpdate<any, any> | null,
   lane: Lane,
   root: FiberRoot | null,
+  next: WaitingUpdate | null,
 };
 
 // If a render is in progress, and we receive an update from a concurrent event,
 // we wait until the current render is over (either finished or interrupted)
-// before adding it to the fiber/hook queue. Push to this array so we can
+// before adding it to the fiber/hook queue. It goes in this list so we can
 // access the queue, fiber, update, et al later.
 //
 // The updates of a root are added to their queues when the next render of that
 // root starts, or when a render of that root commits. That is when we check
 // whether an update was made to a hidden tree, so it has to be checked against
 // the tree that the next render of its root starts from. The updates of other
-// roots stay in the array.
-let waitingUpdates: Array<WaitingUpdate> = [];
+// roots stay in the list.
+let firstWaitingUpdate: WaitingUpdate | null = null;
+let lastWaitingUpdate: WaitingUpdate | null = null;
+
+function addWaitingUpdate(waitingUpdate: WaitingUpdate): void {
+  if (lastWaitingUpdate === null) {
+    firstWaitingUpdate = waitingUpdate;
+  } else {
+    lastWaitingUpdate.next = waitingUpdate;
+  }
+  lastWaitingUpdate = waitingUpdate;
+}
 
 // A class that updates something while it renders adds that to the queue right away, so it
 // has no update in here. If the same render applied it, there's nothing left to do.
@@ -62,14 +73,16 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   if (queuedFibers.size !== 0) {
     queuedFibers.clear();
   }
-  queuedFibersIndex = 0;
-  const updates = waitingUpdates;
-  waitingUpdates = [];
-  for (let i = 0; i < updates.length; i++) {
-    const waitingUpdate = updates[i];
+  lastQueued = null;
+  let next = firstWaitingUpdate;
+  firstWaitingUpdate = lastWaitingUpdate = null;
+  while (next !== null) {
+    const waitingUpdate: WaitingUpdate = next;
     const {fiber, queue, update, lane} = waitingUpdate;
+    next = waitingUpdate.next;
     if (waitingUpdate.root !== null && waitingUpdate.root !== root) {
-      waitingUpdates.push(waitingUpdate);
+      waitingUpdate.next = null;
+      addWaitingUpdate(waitingUpdate);
       continue;
     }
     if (!isStillWaiting(waitingUpdate)) {
@@ -84,21 +97,23 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   }
 }
 
-// The fibers of the updates up to an index, so that looking for one doesn't go through all
+// The fibers of the updates up to the last one that was looked at, so that looking for one doesn't go through all
 // of them each time. Usually there are none.
 const queuedFibers: Set<Fiber> = new Set();
-let queuedFibersIndex = 0;
+let lastQueued: WaitingUpdate | null = null;
 
 // Whether an update of this node waits to be added to its queue.
 export function isUpdateQueued(fiber: Fiber): boolean {
-  if (waitingUpdates.length === 0) {
+  if (firstWaitingUpdate === null) {
     return false;
   }
-  for (; queuedFibersIndex < waitingUpdates.length; queuedFibersIndex++) {
-    const waitingUpdate = waitingUpdates[queuedFibersIndex];
-    if (isStillWaiting(waitingUpdate)) {
-      queuedFibers.add(waitingUpdate.fiber);
+  let next = lastQueued === null ? firstWaitingUpdate : lastQueued.next;
+  while (next !== null) {
+    if (isStillWaiting(next)) {
+      queuedFibers.add(next.fiber);
     }
+    lastQueued = next;
+    next = next.next;
   }
   return queuedFibers.has(fiber);
 }
@@ -107,14 +122,15 @@ export function isUpdateQueued(fiber: Fiber): boolean {
 // queues.
 export function getConcurrentlyUpdatedLanesForRoot(root: FiberRoot): Lanes {
   let lanes = NoLanes;
-  for (let i = 0; i < waitingUpdates.length; i++) {
-    const waitingUpdate = waitingUpdates[i];
+  let waitingUpdate = firstWaitingUpdate;
+  while (waitingUpdate !== null) {
     if (
       (waitingUpdate.root === null || waitingUpdate.root === root) &&
       isStillWaiting(waitingUpdate)
     ) {
       lanes = mergeLanes(lanes, waitingUpdate.lane);
     }
+    waitingUpdate = waitingUpdate.next;
   }
   return lanes;
 }
@@ -128,8 +144,15 @@ export function enqueueConcurrentUpdate(
   const fiber = getPermanentFiber(updatedFiber);
   // Don't update the `childLanes` on the return path yet. If we already in
   // the middle of rendering, wait until after it has completed.
-  const waitingUpdate: WaitingUpdate = {fiber, queue, update, lane, root: null};
-  waitingUpdates.push(waitingUpdate);
+  const waitingUpdate: WaitingUpdate = {
+    fiber,
+    queue,
+    update,
+    lane,
+    root: null,
+    next: null,
+  };
+  addWaitingUpdate(waitingUpdate);
 
   // The fiber's `lane` field is used in some places to check if any work is
   // scheduled, to perform an eager bailout, so we need to update it immediately.
@@ -164,7 +187,7 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
   markUpdateLaneFromFiberToRoot(sourceFiber, null, lane);
   // This render may still clear those lanes when it commits.
   const fiber = getPermanentFiber(sourceFiber);
-  waitingUpdates.push({fiber, queue, update: null, lane, root});
+  addWaitingUpdate({fiber, queue, update: null, lane, root, next: null});
   return root;
 }
 
