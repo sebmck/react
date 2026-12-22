@@ -270,7 +270,7 @@ Several people or agents can work on this at once:
   python3 fixtures/update-bench/run.py timing node fixtures/update-bench/rows.js /tmp/before /tmp/after
   ```
 
-  Keep each command under 5 minutes, because a timing run waits for all of them, and everyone waits for a timing run.
+  Keep each command under 5 minutes, because a timing run waits for all of them, and everyone waits for a timing run. Those are stopped after 4 minutes. Use `low` instead of `heavy` for experiments, so that bugs, size and speed go first.
 
 - **Review before merging.** Check the main claim of a report yourself, then the change against the [priorities](#priorities). The measurement can be right and the explanation wrong.
 - **Change this file with the work.** A finished task updates [Status](#status), and an idea that failed goes in [Ideas](#ideas).
