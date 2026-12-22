@@ -989,6 +989,64 @@ describe('ReactDOMDirectUpdates', () => {
     expect(twice.reads).toBeLessThan(reads * 2.5);
   });
 
+  it('reads the right context if one element is in several rows of a paused render', async () => {
+    const Context = React.createContext('default');
+    const Reader = () => {
+      const value = React.useContext(Context);
+      Scheduler.log(value);
+      return value;
+    };
+    const reader = <Reader />;
+    const setters = {};
+    const List = ({name}) => {
+      const [{rows, count}, setState] = React.useState({rows: [], count: 0});
+      setters[name] = setState;
+      Scheduler.log(name);
+      return (
+        <ul title={count}>
+          {rows.map(row => (
+            <Context key={row} value={row}>
+              <i title={row}>{reader}</i>
+              {row === 'd' ? <React.Activity mode="hidden" /> : null}
+              <p>
+                <i title={row}>{reader}</i>
+              </p>
+            </Context>
+          ))}
+        </ul>
+      );
+    };
+    const App = () => (
+      <main>
+        <List name="first" />
+        <section>
+          <List name="second" />
+        </section>
+      </main>
+    );
+    // Wherever it pauses, and the first list is empty again after that.
+    for (let i = 1; i < 12; i++) {
+      const list = document.createElement('div');
+      const listRoot = ReactDOMClient.createRoot(list);
+      await act(() => listRoot.render(<App />));
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => {
+          setters.first({rows: ['a', 'b'], count: 1});
+          setters.second({rows: ['c', 'd'], count: 1});
+        });
+        await null;
+        Scheduler.unstable_flushNumberOfYields(i);
+        Scheduler.unstable_clearLog();
+        ReactDOM.flushSync(() => setters.first({rows: [], count: 2}));
+        await null;
+        Scheduler.unstable_flushAllWithoutAsserting();
+        Scheduler.unstable_clearLog();
+      });
+      expect(list.textContent).toBe('ccdd');
+    }
+  });
+
   it('fails once in each parent if several elements cannot be created', async () => {
     class Boundary extends React.Component {
       state = {error: null};
