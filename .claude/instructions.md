@@ -1,7 +1,5 @@
 # React
 
-**Scope**: All code EXCEPT `/compiler/` (compiler has its own instructions).
-
 ## Project Structure
 
 | Directory | Purpose |
@@ -9,7 +7,6 @@
 | `/packages/` | Publishable packages (react, react-dom, scheduler, etc.) |
 | `/scripts/` | Build, test, and development scripts |
 | `/fixtures/` | Test applications for manual testing |
-| `/compiler/` | React Compiler (separate sub-project) |
 
 ## Key Packages
 

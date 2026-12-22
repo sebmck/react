@@ -708,106 +708,6 @@ describe('ReactSuspenseList', () => {
     );
   });
 
-  // @gate enableSuspenseList && enableSuspenseAvoidThisFallback
-  it('avoided boundaries can be coordinate with SuspenseList', async () => {
-    const A = createAsyncText('A');
-    const B = createAsyncText('B');
-    const C = createAsyncText('C');
-
-    function Foo({showMore}) {
-      return (
-        <Suspense fallback={<Text text="Loading" />}>
-          <SuspenseList revealOrder="together">
-            <Suspense
-              unstable_avoidThisFallback={true}
-              fallback={<Text text="Loading A" />}>
-              <A />
-            </Suspense>
-            {showMore ? (
-              <>
-                <Suspense
-                  unstable_avoidThisFallback={true}
-                  fallback={<Text text="Loading B" />}>
-                  <B />
-                </Suspense>
-                <Suspense
-                  unstable_avoidThisFallback={true}
-                  fallback={<Text text="Loading C" />}>
-                  <C />
-                </Suspense>
-              </>
-            ) : null}
-          </SuspenseList>
-        </Suspense>
-      );
-    }
-
-    ReactNoop.render(<Foo />);
-
-    await waitForAll([
-      'Suspend! [A]',
-      'Loading',
-      // pre-warming
-      'Suspend! [A]',
-    ]);
-
-    expect(ReactNoop).toMatchRenderedOutput(<span>Loading</span>);
-
-    await act(() => A.resolve());
-    assertLog(['A']);
-
-    expect(ReactNoop).toMatchRenderedOutput(<span>A</span>);
-
-    // Let's do an update that should consult the avoided boundaries.
-    ReactNoop.render(<Foo showMore={true} />);
-
-    await waitForAll([
-      'A',
-      'Suspend! [B]',
-      'Loading B',
-      'Suspend! [C]',
-      'Loading C',
-      'Loading B',
-      'Loading C',
-    ]);
-
-    // This will suspend, since the boundaries are avoided. Give them
-    // time to display their loading states.
-    jest.advanceTimersByTime(500);
-
-    // A is already showing content so it doesn't turn into a fallback.
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span>A</span>
-        <span>Loading B</span>
-        <span>Loading C</span>
-      </>,
-    );
-
-    await act(() => B.resolve());
-    assertLog(['B', 'Suspend! [C]']);
-
-    // Even though we could now show B, we're still waiting on C.
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span>A</span>
-        <span>Loading B</span>
-        <span>Loading C</span>
-      </>,
-    );
-
-    await act(() => C.resolve());
-    assertLog(['C']);
-
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span>A</span>
-        <span>B</span>
-        <span>C</span>
-      </>,
-    );
-  });
-
   // @gate enableSuspenseList
   it('boundaries without fallbacks can be coordinate with SuspenseList', async () => {
     const A = createAsyncText('A');
@@ -950,6 +850,38 @@ describe('ReactSuspenseList', () => {
         <span>A</span>
         <span>B</span>
         <span>C</span>
+      </>,
+    );
+  });
+
+  // Regression test for https://github.com/react/react/issues/18434
+  // @gate enableSuspenseList
+  it('shows the end of a "backwards" list first if it has no tail prop', async () => {
+    const A = createAsyncText('A');
+    const B = createAsyncText('B');
+    await act(() =>
+      ReactNoop.render(
+        <SuspenseList revealOrder="backwards">
+          <Suspense fallback="Loading B">
+            <B />
+          </Suspense>
+          <Suspense fallback="Loading A">
+            <A />
+          </Suspense>
+        </SuspenseList>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    await act(() => B.resolve());
+    Scheduler.unstable_clearLog();
+    // It doesn't wait for A, which is above it.
+    expect(ReactNoop).toMatchRenderedOutput(<span>B</span>);
+    await act(() => A.resolve());
+    Scheduler.unstable_clearLog();
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        <span>A</span>
+        <span>B</span>
       </>,
     );
   });

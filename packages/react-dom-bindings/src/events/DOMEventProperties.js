@@ -43,15 +43,10 @@ import {
   DefaultEventPriority,
 } from 'react-reconciler/src/ReactEventPriorities';
 
-import {
-  enableCreateEventHandleAPI,
-  enableScrollEndPolyfill,
-} from 'shared/ReactFeatureFlags';
+import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
 
 type SimpleEvent = {
-  // It's null if there's no on* prop for it, and it's only accessible via the
-  // createEventHandle API.
-  reactName: string | null,
+  reactName: string,
   type: string,
   EventCtor: $FlowFixMe,
 };
@@ -126,18 +121,6 @@ function registerSimpleEventsOfType(
 }
 
 export function registerSimpleEvents(): void {
-  if (enableCreateEventHandleAPI) {
-    // Special case: these two events don't have on* React handler
-    // and are only accessible via the createEventHandle API.
-    ['beforeblur', 'afterblur'].forEach(type => {
-      simpleEvents.set(type as any, {
-        reactName: null,
-        type,
-        EventCtor: SyntheticFocusEvent,
-      });
-    });
-  }
-
   registerSimpleEventsOfType(
     SyntheticEvent,
     DiscreteEventPriority,
@@ -316,10 +299,9 @@ export function registerSimpleEvents(): void {
     // Used by polyfills:
     'selectionchange',
     'compositionupdate',
-    // Only enableCreateEventHandleAPI:
-    'beforeblur',
-    'afterblur',
     // Not used by React but could be by user code:
+    'afterblur',
+    'beforeblur',
     'beforeinput',
     'blur',
     'focus',

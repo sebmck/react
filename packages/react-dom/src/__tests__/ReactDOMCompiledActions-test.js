@@ -1060,7 +1060,6 @@ describe('ReactDOMCompiledActions', () => {
       delete document.documentElement.animate;
     });
 
-    // @gate enableViewTransition
     it('can be added after an await', async () => {
       function App() {
         const [name, setName] = useState('old');

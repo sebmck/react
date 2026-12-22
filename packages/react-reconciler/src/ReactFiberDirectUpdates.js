@@ -845,6 +845,10 @@ function updateComponent(
     connectEarlyWork(fiber, work);
     return status;
   }
+  if (children === DidBailOut) {
+    // A context that's one of its children wasn't read this time.
+    work.dependencies = fiber.dependencies;
+  }
   disconnectEarlyWork(fiber, work);
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
@@ -1652,25 +1656,6 @@ export function discardDirectUpdates(workInProgress: Fiber): void {
     keepEarlyRenders(updates, 0, updates.length);
     clearDirectUpdates(workInProgress);
   }
-}
-
-// If a node is inside of something that this list removes, returns that.
-export function findRemovedParent(
-  finishedWork: Fiber,
-  node: Fiber,
-): Fiber | null {
-  const updates = getDirectUpdates(finishedWork);
-  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
-    const removed: Fiber = updates[i];
-    let parent: Fiber | null = updates[i + 5] === Removed ? node : null;
-    while (parent !== null) {
-      if (parent === removed) {
-        return removed;
-      }
-      parent = parent.return;
-    }
-  }
-  return null;
 }
 
 export function clearDirectUpdates(workInProgress: Fiber): void {

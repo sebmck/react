@@ -3,7 +3,9 @@
 // Counts the instructions that one update of 4,000 rows takes, for each kind of
 // row in src/row-kinds.js. With --updates, it does that for the cases of updates.js
 // instead. Other work on the machine doesn't change that, so it doesn't have to be
-// quiet, unlike for `yarn rows`. This only works on a Mac.
+// quiet, unlike for `yarn rows`. It works on a Mac, and on Linux with what
+// process-counters.py says. Never compare counts from different kinds of processors,
+// not even as a percentage: each has its own instructions.
 //
 // It isn't time: waiting for memory takes long, but no instructions. So use this to
 // find out whether something changed, and `yarn rows` for how much faster it is.

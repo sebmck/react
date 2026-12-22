@@ -8,11 +8,6 @@
  */
 
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactScopeInstance} from 'shared/ReactTypes';
-import type {
-  ReactDOMEventHandle,
-  ReactDOMEventHandleListener,
-} from './ReactDOMEventHandleTypes';
 import type {
   Container,
   TextInstance,
@@ -38,58 +33,16 @@ import {standIns} from 'react-reconciler/src/ReactFiberPermanentFiber';
 
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
-import {
-  enableCreateEventHandleAPI,
-  enableInternalInstanceMap,
-  enableScopeAPI,
-} from 'shared/ReactFeatureFlags';
-
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
 const internalPropsKey = '__reactProps$' + randomKey;
 const internalContainerInstanceKey = '__reactContainer$' + randomKey;
-const internalEventHandlersKey = '__reactEvents$' + randomKey;
-const internalEventHandlerListenersKey = '__reactListeners$' + randomKey;
-const internalEventHandlesSetKey = '__reactHandles$' + randomKey;
 const internalRootNodeResourcesKey = '__reactResources$' + randomKey;
 const internalHoistableMarker = '__reactMarker$' + randomKey;
 const internalScrollTimer = '__reactScroll$' + randomKey;
 const internalLoadPendingKey = '__reactLoad$' + randomKey;
 
-type InstanceUnion =
-  | Instance
-  | TextInstance
-  | SuspenseInstance
-  | ActivityInstance
-  | ReactScopeInstance
-  | Container;
-
-const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
-const internalInstanceMap:
-  | WeakMap<InstanceUnion, Fiber>
-  | Map<InstanceUnion, Fiber> = new PossiblyWeakMap();
-const internalPropsMap:
-  | WeakMap<InstanceUnion, Props>
-  | Map<InstanceUnion, Props> = new PossiblyWeakMap();
-
 export function detachDeletedInstance(node: Instance): void {
-  if (enableInternalInstanceMap) {
-    internalInstanceMap.delete(node);
-    internalPropsMap.delete(node);
-    if (enableCreateEventHandleAPI) {
-      delete (node as any)[internalEventHandlerListenersKey];
-      delete (node as any)[internalEventHandlesSetKey];
-    }
-    delete (node as any)[internalRootNodeResourcesKey];
-    if (__DEV__) {
-      delete (node as any)[internalInstanceKey];
-    }
-    return;
-  }
-  if (enableCreateEventHandleAPI) {
-    delete (node as any)[internalEventHandlerListenersKey];
-    delete (node as any)[internalEventHandlesSetKey];
-  }
   // The one that was added last goes first. In the other order, this takes the largest
   // part of removing a tree.
   delete (node as any)[internalPropsKey];
@@ -98,20 +51,8 @@ export function detachDeletedInstance(node: Instance): void {
 
 export function precacheFiberNode(
   hostInst: Fiber,
-  node:
-    | Instance
-    | TextInstance
-    | SuspenseInstance
-    | ActivityInstance
-    | ReactScopeInstance,
+  node: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  if (enableInternalInstanceMap) {
-    internalInstanceMap.set(node, hostInst);
-    if (__DEV__) {
-      (node as any)[internalInstanceKey] = hostInst;
-    }
-    return;
-  }
   (node as any)[internalInstanceKey] = hostInst;
 }
 
@@ -139,12 +80,7 @@ export function isContainerMarkedAsRoot(node: Container): boolean {
 // HostRoot back. To get to the HostRoot, you need to pass a child of it.
 // The same thing applies to Suspense and Activity boundaries.
 export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
-  let targetInst: void | Fiber;
-  if (enableInternalInstanceMap) {
-    targetInst = internalInstanceMap.get(targetNode as any as InstanceUnion);
-  } else {
-    targetInst = (targetNode as any)[internalInstanceKey];
-  }
+  let targetInst: void | Fiber = (targetNode as any)[internalInstanceKey];
   if (targetInst) {
     // Don't return HostRoot, SuspenseComponent or ActivityComponent here.
     return standIns.getFiberOfNode(targetInst, targetNode);
@@ -161,15 +97,9 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
     // itself because the fibers are conceptually between the container
     // node and the first child. It isn't surrounding the container node.
     // If it's not a container, we check if it's an instance.
-    if (enableInternalInstanceMap) {
-      targetInst =
-        (parentNode as any)[internalContainerInstanceKey] ||
-        internalInstanceMap.get(parentNode as any as InstanceUnion);
-    } else {
-      targetInst =
-        (parentNode as any)[internalContainerInstanceKey] ||
-        (parentNode as any)[internalInstanceKey];
-    }
+    targetInst =
+      (parentNode as any)[internalContainerInstanceKey] ||
+      (parentNode as any)[internalInstanceKey];
     if (targetInst) {
       // Since this wasn't the direct target of the event, we might have
       // stepped past dehydrated DOM nodes to get here. However they could
@@ -202,10 +132,9 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
           // have had an internalInstanceKey on it.
           // Let's get the fiber associated with the SuspenseComponent
           // as the deepest instance.
-          const targetFiber = enableInternalInstanceMap
-            ? internalInstanceMap.get(hydrationInstance)
-            : // $FlowFixMe[prop-missing]
-              hydrationInstance[internalInstanceKey];
+          const targetFiber =
+            // $FlowFixMe[prop-missing]
+            hydrationInstance[internalInstanceKey];
           if (targetFiber) {
             return targetFiber;
           }
@@ -232,16 +161,9 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
  * instance, or null if the node was not rendered by this React.
  */
 export function getInstanceFromNode(node: Node): Fiber | null {
-  let inst: void | null | Fiber;
-  if (enableInternalInstanceMap) {
-    inst =
-      internalInstanceMap.get(node as any as InstanceUnion) ||
-      (node as any)[internalContainerInstanceKey];
-  } else {
-    inst =
-      (node as any)[internalInstanceKey] ||
-      (node as any)[internalContainerInstanceKey];
-  }
+  const inst: void | null | Fiber =
+    (node as any)[internalInstanceKey] ||
+    (node as any)[internalContainerInstanceKey];
   if (inst) {
     const tag = inst.tag;
     if (
@@ -291,75 +213,11 @@ export function getFiberCurrentPropsFromNode(
     | SuspenseInstance
     | ActivityInstance,
 ): Props | null {
-  if (enableInternalInstanceMap) {
-    return internalPropsMap.get(node) || null;
-  }
   return (node as any)[internalPropsKey] || null;
 }
 
 export function updateFiberProps(node: Instance, props: Props): void {
-  if (enableInternalInstanceMap) {
-    internalPropsMap.set(node, props);
-    return;
-  }
   (node as any)[internalPropsKey] = props;
-}
-
-export function getEventListenerSet(node: EventTarget): Set<string> {
-  let elementListenerSet: Set<string> | void = (node as any)[
-    internalEventHandlersKey
-  ];
-  if (elementListenerSet === undefined) {
-    elementListenerSet = (node as any)[internalEventHandlersKey] = new Set();
-  }
-  return elementListenerSet;
-}
-
-export function getFiberFromScopeInstance(
-  scope: ReactScopeInstance,
-): null | Fiber {
-  if (enableScopeAPI) {
-    if (enableInternalInstanceMap) {
-      return internalInstanceMap.get(scope as any as InstanceUnion) || null;
-    }
-    return (scope as any)[internalInstanceKey] || null;
-  }
-  return null;
-}
-
-export function setEventHandlerListeners(
-  scope: EventTarget | ReactScopeInstance,
-  listeners: Set<ReactDOMEventHandleListener>,
-): void {
-  (scope as any)[internalEventHandlerListenersKey] = listeners;
-}
-
-export function getEventHandlerListeners(
-  scope: EventTarget | ReactScopeInstance,
-): null | Set<ReactDOMEventHandleListener> {
-  return (scope as any)[internalEventHandlerListenersKey] || null;
-}
-
-export function addEventHandleToTarget(
-  target: EventTarget | ReactScopeInstance,
-  eventHandle: ReactDOMEventHandle,
-): void {
-  let eventHandles = (target as any)[internalEventHandlesSetKey];
-  if (eventHandles === undefined) {
-    eventHandles = (target as any)[internalEventHandlesSetKey] = new Set();
-  }
-  eventHandles.add(eventHandle);
-}
-
-export function doesTargetHaveEventHandle(
-  target: EventTarget | ReactScopeInstance,
-  eventHandle: ReactDOMEventHandle,
-): boolean {
-  const eventHandles = (target as any)[internalEventHandlesSetKey];
-  if (eventHandles === undefined) {
-    return false;
-  }
-  return eventHandles.has(eventHandle);
 }
 
 export function getResourcesFromRoot(root: HoistableRoot): RootResources {
@@ -406,12 +264,6 @@ export function isNodePendingLoad(node: Node): boolean {
 }
 
 export function isOwnedInstance(node: Node): boolean {
-  if (enableInternalInstanceMap) {
-    return !!(
-      (node as any)[internalHoistableMarker] ||
-      internalInstanceMap.has(node as any)
-    );
-  }
   return !!(
     (node as any)[internalHoistableMarker] || (node as any)[internalInstanceKey]
   );

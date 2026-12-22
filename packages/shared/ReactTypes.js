@@ -83,23 +83,6 @@ export type RefObject = {
   current: any,
 };
 
-export type ReactScope = {
-  $$typeof: symbol | number,
-};
-
-export type ReactScopeQuery = (
-  type: string,
-  props: {[string]: mixed},
-  instance: mixed,
-) => boolean;
-
-export type ReactScopeInstance = {
-  DO_NOT_USE_queryAllNodes(ReactScopeQuery): null | Array<Object>,
-  DO_NOT_USE_queryFirstNode(ReactScopeQuery): null | Object,
-  containsNode(Object): boolean,
-  getChildContextValues: <T>(context: ReactContext<T>) => Array<T>,
-};
-
 // The subset of a Thenable required by things thrown by Suspense.
 // This doesn't require a value to be passed to either handler.
 export interface Wakeable {
@@ -404,10 +387,6 @@ export type SuspenseProps = {
   children?: ReactNodeList,
   fallback?: ReactNodeList,
 
-  // TODO: Add "unstable_" prefix?
-  suspenseCallback?: (Set<Wakeable> | null) => mixed,
-
-  unstable_avoidThisFallback?: boolean,
   defer?: boolean,
   name?: string,
   unstable_throttle?: number,
@@ -448,11 +427,6 @@ type NonDirectionalSuspenseListProps = {
 export type SuspenseListProps =
   | DirectionalSuspenseListProps
   | NonDirectionalSuspenseListProps;
-
-export type TracingMarkerProps = {
-  name: string,
-  children?: ReactNodeList,
-};
 
 export type ProfilerPhase = 'mount' | 'update' | 'nested-update';
 

@@ -17,17 +17,10 @@ module.exports = {
   modulePathIgnorePatterns: [
     '<rootDir>/scripts/rollup/shims/',
     '<rootDir>/scripts/bench/',
-    '<rootDir>/packages/eslint-plugin-react-hooks/',
   ],
   transform: {
-    '^.+babel-plugin-react-compiler/dist/index.js$': [
-      'babel-jest',
-      {
-        configFile: require.resolve('../../babel.config-react-compiler.js'),
-      },
-    ],
     '^.+\\.ts$': [
-      'babel-jest',
+      require.resolve('./lazyBabelJest.js'),
       {configFile: require.resolve('../../babel.config-ts.js')},
     ],
     '.(?!ts$)': require.resolve('./preprocessor.js'),

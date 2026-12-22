@@ -2,7 +2,6 @@ let React;
 let ReactNoop;
 let Scheduler;
 let act;
-let LegacyHidden;
 let Activity;
 let useState;
 let useLayoutEffect;
@@ -24,7 +23,6 @@ describe('Activity', () => {
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
-    LegacyHidden = React.unstable_LegacyHidden;
     Activity = React.Activity;
     Suspense = React.Suspense;
     useState = React.useState;
@@ -45,111 +43,6 @@ describe('Activity', () => {
     Scheduler.log(props.text);
     return <span prop={props.text}>{props.children}</span>;
   }
-
-  // @gate enableLegacyHidden
-  it('unstable-defer-without-hiding should never toggle the visibility of its children', async () => {
-    function App({mode}) {
-      return (
-        <>
-          <Text text="Normal" />
-          <LegacyHidden mode={mode}>
-            <Text text="Deferred" />
-          </LegacyHidden>
-        </>
-      );
-    }
-
-    // Test the initial mount
-    const root = ReactNoop.createRoot();
-    await act(async () => {
-      root.render(<App mode="unstable-defer-without-hiding" />);
-      await waitForPaint(['Normal']);
-      expect(root).toMatchRenderedOutput(<span prop="Normal" />);
-    });
-    assertLog(['Deferred']);
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span prop="Normal" />
-        <span prop="Deferred" />
-      </>,
-    );
-
-    // Now try after an update
-    await act(() => {
-      root.render(<App mode="visible" />);
-    });
-    assertLog(['Normal', 'Deferred']);
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span prop="Normal" />
-        <span prop="Deferred" />
-      </>,
-    );
-
-    await act(async () => {
-      root.render(<App mode="unstable-defer-without-hiding" />);
-      await waitForPaint(['Normal']);
-      expect(root).toMatchRenderedOutput(
-        <>
-          <span prop="Normal" />
-          <span prop="Deferred" />
-        </>,
-      );
-    });
-    assertLog(['Deferred']);
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span prop="Normal" />
-        <span prop="Deferred" />
-      </>,
-    );
-  });
-
-  // @gate enableLegacyHidden
-  it('does defer in concurrent mode', async () => {
-    let setState;
-    function Foo() {
-      const [state, _setState] = useState('A');
-      setState = _setState;
-      return <Text text={state} />;
-    }
-
-    const root = ReactNoop.createRoot();
-    await act(async () => {
-      root.render(
-        <>
-          <LegacyHidden mode="hidden">
-            <Foo />
-          </LegacyHidden>
-          <Text text="Outside" />
-        </>,
-      );
-      // Should defer the hidden tree.
-      await waitForPaint(['Outside']);
-    });
-
-    // The hidden tree was rendered at lower priority.
-    assertLog(['A']);
-
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span prop="A" />
-        <span prop="Outside" />
-      </>,
-    );
-
-    // Test that the children can be updated
-    await act(() => {
-      setState('B');
-    });
-    assertLog(['B']);
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span prop="B" />
-        <span prop="Outside" />
-      </>,
-    );
-  });
 
   it('mounts without layout effects when hidden', async () => {
     function Child({text}) {
@@ -418,54 +311,6 @@ describe('Activity', () => {
 
     // After the layout effect is unmounted, the child is hidden.
     expect(root).toMatchRenderedOutput(<span hidden={true} prop="Child" />);
-  });
-
-  // @gate enableLegacyHidden
-  it('does not toggle effects for LegacyHidden component', async () => {
-    // LegacyHidden is meant to be the same as offscreen except it doesn't
-    // do anything to effects. Only used by www, as a temporary migration step.
-    function Child({text}) {
-      useLayoutEffect(() => {
-        Scheduler.log('Mount layout');
-        return () => {
-          Scheduler.log('Unmount layout');
-        };
-      }, []);
-      return <Text text="Child" />;
-    }
-
-    const root = ReactNoop.createRoot();
-    await act(() => {
-      root.render(
-        <LegacyHidden mode="visible">
-          <Child />
-        </LegacyHidden>,
-      );
-    });
-    assertLog(['Child', 'Mount layout']);
-
-    await act(() => {
-      root.render(
-        <LegacyHidden mode="hidden">
-          <Child />
-        </LegacyHidden>,
-      );
-    });
-    assertLog(['Child']);
-
-    await act(() => {
-      root.render(
-        <LegacyHidden mode="visible">
-          <Child />
-        </LegacyHidden>,
-      );
-    });
-    assertLog(['Child']);
-
-    await act(() => {
-      root.render(null);
-    });
-    assertLog(['Unmount layout']);
   });
 
   it('hides new insertions into an already hidden tree', async () => {
@@ -995,62 +840,6 @@ describe('Activity', () => {
     ]);
   });
 
-  // @gate enableLegacyHidden
-  it('do not defer passive effects when prerendering a new LegacyHidden tree', async () => {
-    function Child({label}) {
-      useEffect(() => {
-        Scheduler.log('Mount ' + label);
-        return () => {
-          Scheduler.log('Unmount ' + label);
-        };
-      }, [label]);
-      return <Text text={label} />;
-    }
-
-    function App({showMore}) {
-      return (
-        <>
-          <Child label="Shell" />
-          <LegacyHidden
-            mode={showMore ? 'visible' : 'unstable-defer-without-hiding'}>
-            <Child label="More" />
-          </LegacyHidden>
-        </>
-      );
-    }
-
-    const root = ReactNoop.createRoot();
-
-    // Mount the app without showing the extra content
-    await act(() => {
-      root.render(<App showMore={false} />);
-    });
-    assertLog([
-      // First mount the outer visible shell
-      'Shell',
-      'Mount Shell',
-
-      // Then prerender the hidden extra context. Unlike Activity, the passive
-      // effects in the hidden tree *should* fire
-      'More',
-      'Mount More',
-    ]);
-
-    // The hidden content has been prerendered
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span prop="Shell" />
-        <span prop="More" />
-      </>,
-    );
-
-    // Reveal the prerendered tree
-    await act(() => {
-      root.render(<App showMore={true} />);
-    });
-    assertLog(['Shell', 'More']);
-  });
-
   it('passive effects are connected and disconnected when the visibility changes', async () => {
     function Child({step}) {
       useEffect(() => {
@@ -1532,33 +1321,20 @@ describe('Activity', () => {
       'componentWillUnmount',
       'render: 1',
       // Bugfix: snapshots for hidden trees should not need to be read.
-      ...(gate('enableViewTransition')
-        ? []
-        : ['getSnapshotBeforeUpdate: snapshot-1-to-1']),
+      ...[],
     ]);
 
     // Trigger an update while hidden by calling setState
     await act(() => {
       setState(2);
     });
-    assertLog([
-      'render: 2',
-      ...(gate('enableViewTransition')
-        ? []
-        : ['getSnapshotBeforeUpdate: snapshot-1-to-2']),
-    ]);
+    assertLog(['render: 2', ...[]]);
 
     // This is treated as a new mount so the snapshot also shouldn't be read.
     await act(() => {
       root.render(<Wrapper show={true} />);
     });
-    assertLog([
-      'render: 2',
-      ...(gate('enableViewTransition')
-        ? []
-        : ['getSnapshotBeforeUpdate: snapshot-2-to-2']),
-      'componentDidMount',
-    ]);
+    assertLog(['render: 2', ...[], 'componentDidMount']);
   });
 
   it('warns if you pass a hidden prop', async () => {

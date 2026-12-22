@@ -7,22 +7,18 @@
  * @flow
  */
 
-import type {SuspenseProps} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {StackCursor} from './ReactFiberStack';
 import type {OffscreenState} from './ReactFiberOffscreenComponent';
 import type {HeldLaneStorage} from './ReactFiberLaneStorage';
 
-import {enableSuspenseAvoidThisFallback} from 'shared/ReactFeatureFlags';
 import {createCursor, push, pop} from './ReactFiberStack';
 import {
   getHeldLaneStorage,
-  getHeldLaneStorageInRender,
   pushHeldLaneStorage,
   popHeldLaneStorage,
 } from './ReactFiberLaneStorage';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
-import {OffscreenComponent} from './ReactWorkTags';
 
 // The Suspense handler is the boundary that should capture if something
 // suspends, i.e. it's the nearest `catch` block on the stack.
@@ -86,41 +82,17 @@ export function popSuspenseHandler(fiber: Fiber): void {
 export function pushPrimaryTreeSuspenseHandler(handler: Fiber): void {
   // TODO: Pass as argument
   const current = handler.alternate;
-  const props: SuspenseProps = handler.pendingProps;
-  const isVisible = current !== null && !isCurrentTreeHidden();
-
-  // Experimental feature: Some Suspense boundaries are marked as having an
-  // undesirable fallback state. These have special behavior where we only
-  // activate the fallback if there's no other boundary on the stack that we can
-  // use instead.
-  const isAvoided =
-    enableSuspenseAvoidThisFallback &&
-    props.unstable_avoidThisFallback === true &&
-    // If an avoided boundary is already visible, it behaves identically to
-    // a regular Suspense boundary.
-    !isVisible;
 
   // TODO: If the parent Suspense handler already suspended, there's no reason
   // to push a nested Suspense handler, because it will get replaced by the
   // outer fallback, anyway. Consider this as a future optimization.
-  pushHandler(
-    handler,
-    isAvoided && shellBoundary !== null
-      ? // There's already a parent Suspense boundary that can provide a desirable
-        // fallback state. Prefer that one.
-        suspenseHandlerStackCursor.current
-      : handler,
-    false,
-    getHeldLaneStorage(handler),
-  );
+  pushHandler(handler, handler, false, getHeldLaneStorage(handler));
   if (
-    // Because an avoided boundary doesn't have a desirable fallback, the children are
-    // still considered part of the shell.
-    !isAvoided &&
     // This boundary is not visible in the current UI.
-    (!isVisible ||
-      // This boundary is showing a fallback in the current UI.
-      (current !== null && current.memoizedState !== null))
+    current === null ||
+    isCurrentTreeHidden() ||
+    // This boundary is showing a fallback in the current UI.
+    current.memoizedState !== null
   ) {
     markShellBoundary(handler);
   }
@@ -147,25 +119,16 @@ export function pushDehydratedActivitySuspenseHandler(fiber: Fiber): void {
 }
 
 export function pushOffscreenSuspenseHandler(fiber: Fiber): void {
-  if (fiber.tag === OffscreenComponent) {
-    pushHandler(
-      fiber,
-      fiber,
-      forcedFallbackStackCursor.current,
-      // Replaces enclosing held storage so hidden Activity writes stay isolated.
-      (fiber.memoizedState as OffscreenState).laneStorage,
-    );
-    // We're rendering hidden content. If it suspends, we can handle it by
-    // just not committing the offscreen boundary.
-    markShellBoundary(fiber);
-  } else {
-    // This is a LegacyHidden component.
-    pushVisibleLegacyHiddenSuspenseHandler(fiber);
-  }
-}
-
-export function pushVisibleLegacyHiddenSuspenseHandler(fiber: Fiber): void {
-  reuseSuspenseHandlerOnStack(fiber, getHeldLaneStorageInRender());
+  pushHandler(
+    fiber,
+    fiber,
+    forcedFallbackStackCursor.current,
+    // Replaces enclosing held storage so hidden Activity writes stay isolated.
+    (fiber.memoizedState as OffscreenState).laneStorage,
+  );
+  // We're rendering hidden content. If it suspends, we can handle it by
+  // just not committing the offscreen boundary.
+  markShellBoundary(fiber);
 }
 
 function reuseSuspenseHandlerOnStack(

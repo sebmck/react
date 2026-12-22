@@ -41,6 +41,44 @@ describe('ReactLazy', () => {
     fakeModuleCache = new Map();
   });
 
+  // Regression test for https://github.com/react/react/issues/15019
+  it('throws once if it resolves to undefined', async () => {
+    let attempts = 0;
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        attempts++;
+        return this.state.error === null
+          ? this.props.children
+          : 'Error: ' + this.state.error.constructor.name;
+      }
+    }
+    const LazyUndefined = lazy(() => Promise.resolve(undefined));
+    let root;
+    await act(() => {
+      root = ReactTestRenderer.create(
+        <ErrorBoundary>
+          <Suspense fallback="Loading">
+            <LazyUndefined />
+          </Suspense>
+        </ErrorBoundary>,
+        {unstable_isConcurrent: true},
+      );
+    });
+    // React tries once more before it shows the error.
+    const message =
+      'lazy: Expected the result of a dynamic import() call. ' +
+      'Instead received: undefined\n\nYour code should look like: \n  ' +
+      "const MyComponent = lazy(() => import('./MyComponent'))\n\n" +
+      'Did you accidentally put curly braces around the import?';
+    assertConsoleErrorDev([message, message]);
+    expect(root.toJSON()).toBe('Error: TypeError');
+    expect(attempts).toBeLessThan(5);
+  });
+
   function Text(props) {
     Scheduler.log(props.text);
     return props.text;
@@ -976,7 +1014,6 @@ describe('ReactLazy', () => {
     );
   });
 
-  // @gate enableViewTransition
   it('throws with a useful error when wrapping ViewTransition with lazy()', async () => {
     const BadLazy = lazy(() => fakeImport(React.ViewTransition));
 
@@ -1025,33 +1062,6 @@ describe('ReactLazy', () => {
     );
     await waitForThrow(
       'Element type is invalid. Received a promise that resolves to: Activity. ' +
-        'Lazy element type must resolve to a class or function.',
-    );
-  });
-
-  // @gate enableTransitionTracing
-  it('throws with a useful error when wrapping TracingMarker with lazy()', async () => {
-    const BadLazy = lazy(() => fakeImport(React.unstable_TracingMarker));
-
-    const root = ReactTestRenderer.create(
-      <Suspense fallback={<Text text="Loading..." />}>
-        <BadLazy />
-      </Suspense>,
-      {
-        unstable_isConcurrent: true,
-      },
-    );
-
-    await waitForAll(['Loading...']);
-
-    await resolveFakeImport(React.unstable_TracingMarker);
-    root.update(
-      <Suspense fallback={<Text text="Loading..." />}>
-        <BadLazy />
-      </Suspense>,
-    );
-    await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: TracingMarker. ' +
         'Lazy element type must resolve to a class or function.',
     );
   });

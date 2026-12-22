@@ -779,6 +779,76 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
   });
 
+  it('remembers what a component reads if it also has a context as a child', async () => {
+    const Context = React.createContext('none');
+    const Child = React.createContext('none');
+    const Other = ({count}) => <i>{count}</i>;
+    let setCount;
+    const Counter = React.memo(() => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <div>
+          <Reader count={count} />
+        </div>
+      );
+    });
+    function Reader({count}) {
+      const value = React.useContext(Context);
+      return (
+        <>
+          <Other count={count} />
+          {value}
+          {Child}
+        </>
+      );
+    }
+    const App = ({value, child}) => (
+      <Context value={value}>
+        <Child value={child}>
+          <Counter />
+        </Child>
+      </Context>
+    );
+    await render(<App value="a" child="x" />);
+    expect(container.innerHTML).toBe('<div><i>0</i>ax</div>');
+    await act(() => setCount(1));
+    expect(container.innerHTML).toBe('<div><i>1</i>ax</div>');
+    await render(<App value="b" child="x" />);
+    expect(container.innerHTML).toBe('<div><i>1</i>bx</div>');
+    await render(<App value="b" child="y" />);
+    expect(container.innerHTML).toBe('<div><i>1</i>by</div>');
+  });
+
+  it('updates what is next to a context that did not change in there', async () => {
+    const Context = React.createContext('none');
+    const Shadowed = React.createContext('none');
+    const Reader = React.memo(() => React.useContext(Context));
+    const Both = () => (
+      <>
+        {Shadowed}
+        <b>{Context}</b>
+        <Reader />
+      </>
+    );
+    const Inner = React.memo(() => (
+      <Shadowed value="same">
+        <Both />
+      </Shadowed>
+    ));
+    const App = ({value}) => (
+      <Context value={value}>
+        <Shadowed value={value}>
+          <Inner />
+        </Shadowed>
+      </Context>
+    );
+    await render(<App value="1" />);
+    expect(container.innerHTML).toBe('same<b>1</b>1');
+    await render(<App value="2" />);
+    expect(container.innerHTML).toBe('same<b>2</b>2');
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
@@ -2617,6 +2687,55 @@ describe('ReactDOMDirectUpdates', () => {
           '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)',
       ]);
       expect(container.textContent).toBe('textafter');
+    });
+
+    it('still reads a context child after it had nothing to do', async () => {
+      const Context = React.createContext(0);
+      const Reader = () => {
+        const [, setValue] = React.useState({});
+        setters.a = setValue;
+        log.push('reader');
+        return <b>{Context}</b>;
+      };
+      const ReaderWithoutElement = () => {
+        const [, setValue] = React.useState({});
+        setters.b = setValue;
+        return Context;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <Reader />
+            <ReaderWithoutElement />
+            <Counter name="c" />
+          </div>
+        </main>
+      ));
+      const App = ({value}) => (
+        <Context value={value}>
+          <Page />
+        </Context>
+      );
+      await render(<App value={1} />);
+      expect(container.textContent).toBe('11');
+      // It only finds out that nothing changed once it renders.
+      const changeAndRestore = setValue => {
+        let previous;
+        setValue(value => {
+          previous = value;
+          return {};
+        });
+        setValue(() => previous);
+      };
+      log = [];
+      await act(() => {
+        changeAndRestore(setters.a);
+        changeAndRestore(setters.b);
+        setters.c(1);
+      });
+      expect(log).toEqual(['reader', 'c']);
+      await render(<App value={2} />);
+      expect(container.textContent).toBe('22');
     });
 
     it('renders a deferred value', async () => {

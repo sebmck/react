@@ -11,7 +11,6 @@ import type {ReactElement} from 'shared/ReactElementType';
 import type {
   ReactFragment,
   ReactPortal,
-  ReactScope,
   ViewTransitionProps,
   ActivityProps,
   ReactKey,
@@ -21,27 +20,14 @@ import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
 import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
-import type {
-  LegacyHiddenProps,
-  OffscreenProps,
-} from './ReactFiberOffscreenComponent';
-import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
-
+import type {OffscreenProps} from './ReactFiberOffscreenComponent';
 import {
   supportsResources,
   supportsSingletons,
   isHostHoistableType,
   isHostSingletonType,
 } from './ReactFiberConfig';
-import {
-  enableProfilerTimer,
-  enableScopeAPI,
-  enableLegacyHidden,
-  enableTransitionTracing,
-  enableObjectFiber,
-  enableViewTransition,
-  enableSuspenseyImages,
-} from 'shared/ReactFeatureFlags';
+import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
 import {
   ClassComponent,
@@ -64,10 +50,7 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   LazyComponent,
-  ScopeComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
-  TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
@@ -100,14 +83,10 @@ import {
   REACT_SUSPENSE_LIST_TYPE,
   REACT_MEMO_TYPE,
   REACT_LAZY_TYPE,
-  REACT_SCOPE_TYPE,
-  REACT_LEGACY_HIDDEN_TYPE,
-  REACT_TRACING_MARKER_TYPE,
   REACT_ELEMENT_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
 } from 'shared/ReactSymbols';
-import {TransitionTracingMarker} from './ReactFiberTracingMarkerComponent';
 import {getHostContext} from './ReactFiberHostContext';
 import type {ReactComponentInfo} from '../../shared/ReactTypes';
 import isArray from 'shared/isArray';
@@ -219,7 +198,7 @@ function FiberNode(
 //    is faster.
 // 5) It should be easy to port this to a C struct and keep a C implementation
 //    compatible.
-function createFiberImplClass(
+function createFiber(
   tag: WorkTag,
   pendingProps: mixed,
   key: ReactKey,
@@ -228,79 +207,6 @@ function createFiberImplClass(
   // $FlowFixMe[invalid-constructor]: the shapes are exact here but Flow doesn't like constructors
   return new FiberNode(tag, pendingProps, key, mode);
 }
-
-function createFiberImplObject(
-  tag: WorkTag,
-  pendingProps: mixed,
-  key: ReactKey,
-  mode: TypeOfMode,
-): Fiber {
-  // $FlowFixMe[incompatible-type] renderId is added below if it's needed.
-  const fiber: Fiber = {
-    // Instance
-    // tag, key - defined at the bottom as dynamic properties
-    elementType: null,
-    type: null,
-    stateNode: null,
-
-    // Fiber
-    return: null,
-    child: null,
-    sibling: null,
-    index: 0,
-
-    ref: null,
-
-    // pendingProps - defined at the bottom as dynamic properties
-    memoizedProps: null,
-    updateQueue: null,
-    memoizedState: null,
-    dependencies: null,
-
-    // Effects
-    flags: NoFlags,
-    subtreeFlags: NoFlags,
-    deletions: null,
-
-    lanes: NoLanes,
-    childLanes: NoLanes,
-
-    alternate: null,
-
-    // dynamic properties at the end for more efficient hermes bytecode
-    tag,
-    key,
-    pendingProps,
-    mode: mode & ~ModesOfOneFiber,
-  };
-
-  fiber.renderId = currentRenderId;
-
-  if (enableProfilerTimer) {
-    fiber.actualDuration = -0;
-    fiber.actualStartTime = -1.1;
-    fiber.selfBaseDuration = -0;
-    fiber.treeBaseDuration = -0;
-  }
-
-  if (__DEV__) {
-    // This isn't directly used but is handy for debugging internals:
-    fiber._debugInfo = null;
-    fiber._debugOwner = null;
-    fiber._debugStack = null;
-    fiber._debugTask = null;
-    fiber._debugNeedsRemount = false;
-    fiber._debugHookTypes = null;
-    if (!hasBadMapPolyfill && typeof Object.preventExtensions === 'function') {
-      Object.preventExtensions(fiber);
-    }
-  }
-  return fiber;
-}
-
-const createFiber = enableObjectFiber
-  ? createFiberImplObject
-  : createFiberImplClass;
 
 function shouldConstruct(Component: Function) {
   const prototype = Component.prototype;
@@ -442,11 +348,7 @@ export function resetWorkInProgress(
     // These get their instance when the fiber is created. For all others, it's
     // created while they render.
     const {tag} = workInProgress;
-    if (
-      tag !== HostPortal &&
-      tag !== Profiler &&
-      tag !== TracingMarkerComponent
-    ) {
+    if (tag !== HostPortal && tag !== Profiler) {
       workInProgress.stateNode = null;
     }
 
@@ -539,26 +441,9 @@ export function createFiberFromTypeAndProps(
       // $FlowFixMe[invalid-compare]
       case REACT_SUSPENSE_LIST_TYPE:
         return createFiberFromSuspenseList(pendingProps, mode, lanes, key);
-      // $FlowFixMe[invalid-compare]
-      case REACT_LEGACY_HIDDEN_TYPE:
-        if (enableLegacyHidden) {
-          return createFiberFromLegacyHidden(pendingProps, mode, lanes, key);
-        }
       // $FlowFixMe[invalid-compare] -- falls through
       case REACT_VIEW_TRANSITION_TYPE:
-        if (enableViewTransition) {
-          return createFiberFromViewTransition(pendingProps, mode, lanes, key);
-        }
-      // $FlowFixMe[invalid-compare] -- falls through
-      case REACT_SCOPE_TYPE:
-        if (enableScopeAPI) {
-          return createFiberFromScope(type, pendingProps, mode, lanes, key);
-        }
-      // $FlowFixMe[invalid-compare] -- falls through
-      case REACT_TRACING_MARKER_TYPE:
-        if (enableTransitionTracing) {
-          return createFiberFromTracingMarker(pendingProps, mode, lanes, key);
-        }
+        return createFiberFromViewTransition(pendingProps, mode, lanes, key);
       // Fall through
       default: {
         // $FlowFixMe[invalid-compare]
@@ -714,20 +599,6 @@ export function createFiberFromFragment(
   return fiber;
 }
 
-function createFiberFromScope(
-  scope: ReactScope,
-  pendingProps: any,
-  mode: TypeOfMode,
-  lanes: Lanes,
-  key: ReactKey,
-) {
-  const fiber = createFiber(ScopeComponent, pendingProps, key, mode);
-  fiber.type = scope;
-  fiber.elementType = scope;
-  fiber.lanes = lanes;
-  return fiber;
-}
-
 function createFiberFromProfiler(
   pendingProps: any,
   mode: TypeOfMode,
@@ -809,46 +680,11 @@ export function createFiberFromViewTransition(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  if (!enableSuspenseyImages) {
-    // Render a ViewTransition component opts into SuspenseyImages mode even
-    // when the flag is off.
-    mode |= SuspenseyImagesMode;
-  }
+  // Commits wait for the images in a ViewTransition.
+  mode |= SuspenseyImagesMode;
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
   fiber.lanes = lanes;
-  return fiber;
-}
-
-export function createFiberFromLegacyHidden(
-  pendingProps: LegacyHiddenProps,
-  mode: TypeOfMode,
-  lanes: Lanes,
-  key: ReactKey,
-): Fiber {
-  const fiber = createFiber(LegacyHiddenComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_LEGACY_HIDDEN_TYPE;
-  fiber.lanes = lanes;
-  return fiber;
-}
-
-export function createFiberFromTracingMarker(
-  pendingProps: any,
-  mode: TypeOfMode,
-  lanes: Lanes,
-  key: ReactKey,
-): Fiber {
-  const fiber = createFiber(TracingMarkerComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_TRACING_MARKER_TYPE;
-  fiber.lanes = lanes;
-  const tracingMarkerInstance: TracingMarkerInstance = {
-    tag: TransitionTracingMarker,
-    transitions: null,
-    pendingBoundaries: null,
-    aborts: null,
-    name: pendingProps.name,
-  };
-  fiber.stateNode = tracingMarkerInstance;
   return fiber;
 }
 

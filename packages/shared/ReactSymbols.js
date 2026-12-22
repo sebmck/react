@@ -29,15 +29,7 @@ export const REACT_SUSPENSE_LIST_TYPE: symbol = Symbol.for(
 );
 export const REACT_MEMO_TYPE: symbol = Symbol.for('react.memo');
 export const REACT_LAZY_TYPE: symbol = Symbol.for('react.lazy');
-export const REACT_SCOPE_TYPE: symbol = Symbol.for('react.scope');
 export const REACT_ACTIVITY_TYPE: symbol = Symbol.for('react.activity');
-export const REACT_LEGACY_HIDDEN_TYPE: symbol = Symbol.for(
-  'react.legacy_hidden',
-);
-export const REACT_TRACING_MARKER_TYPE: symbol = Symbol.for(
-  'react.tracing_marker',
-);
-
 export const REACT_MEMO_CACHE_SENTINEL: symbol = Symbol.for(
   'react.memo_cache_sentinel',
 );

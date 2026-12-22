@@ -683,6 +683,7 @@ export type Request = {
   bundlerConfig: ClientManifest,
   cache: Map<Function, mixed>,
   cacheController: AbortController,
+  abortError: mixed, // what abort() reports, if that isn't the reason of the cache signal
   nextChunkId: number,
   pendingChunks: number,
   hints: Hints,
@@ -796,6 +797,11 @@ function cleanupTaintQueue(request: Request): void {
   cleanupQueue.length = 0;
 }
 
+function getAbortError(request: Request): mixed {
+  const error = request.abortError;
+  return error !== undefined ? error : request.cacheController.signal.reason;
+}
+
 // Async work that was started during the render, like a timer, can keep the
 // request in memory long after it's done. So we let go of everything that isn't
 // needed anymore. The cache stays, because that work can still read it.
@@ -885,6 +891,7 @@ function RequestInstance(
   this.bundlerConfig = bundlerConfig;
   this.cache = new Map();
   this.cacheController = new AbortController();
+  this.abortError = undefined;
   this.nextChunkId = 0;
   this.pendingChunks = 0;
   this.hints = hints;
@@ -1996,7 +2003,7 @@ function serializeReadableStream(
       finishHaltedTask(streamTask, request);
     } else {
       // TODO: Make this use abortTask() instead.
-      erroredTask(request, streamTask, reason);
+      erroredTask(request, streamTask, getAbortError(request));
       completeWork(request);
       enqueueFlush(request);
     }
@@ -2135,7 +2142,7 @@ function serializeAsyncIterable(
       finishHaltedTask(streamTask, request);
     } else {
       // TODO: Make this use abortTask() instead.
-      erroredTask(request, streamTask, signal.reason);
+      erroredTask(request, streamTask, getAbortError(request));
       completeWork(request);
       enqueueFlush(request);
     }
@@ -4576,7 +4583,7 @@ function serializeBlob(request: Request, blob: Blob): string {
       finishHaltedTask(newTask, request);
     } else {
       // TODO: Make this use abortTask() instead.
-      erroredTask(request, newTask, reason);
+      erroredTask(request, newTask, getAbortError(request));
       completeWork(request);
       enqueueFlush(request);
     }
@@ -8564,17 +8571,27 @@ export function abort(request: Request, reason: mixed): void {
     if (enableProfilerTimer) {
       request.abortTime = performance.now();
     }
-    // Everything that's aborted has to get the same error, also what listens to
-    // the cache signal, like streams.
-    const error =
-      reason === undefined
-        ? new Error('The render was aborted by the server without a reason.')
-        : typeof reason === 'object' &&
-            reason !== null &&
-            typeof reason.then === 'function'
-          ? new Error('The render was aborted by the server with a promise.')
-          : reason;
-    request.cacheController.abort(error);
+    let error = reason;
+    let signalReason = reason;
+    if (reason === undefined) {
+      // The signal keeps its default reason. A request that is given the signal
+      // fails with that, and it's common to look for its name, AbortError.
+      error = new Error(
+        'The render was aborted by the server without a reason.',
+      );
+    } else if (
+      typeof reason === 'object' &&
+      reason !== null &&
+      typeof reason.then === 'function'
+    ) {
+      error = signalReason = new Error(
+        'The render was aborted by the server with a promise.',
+      );
+    }
+    // Everything that's aborted has to report the same error, also what listens
+    // to the cache signal, like streams.
+    request.abortError = error;
+    request.cacheController.abort(signalReason);
     const abortableTasks = request.abortableTasks;
     if (abortableTasks.size > 0) {
       if (request.type === PRERENDER) {

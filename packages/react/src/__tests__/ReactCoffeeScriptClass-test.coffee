@@ -234,47 +234,6 @@ describe 'ReactCoffeeScriptClass', ->
     test React.createElement(Foo, update: false), 'DIV', 'initial'
     test React.createElement(Foo, update: true), 'DIV', 'updated'
 
-  if !featureFlags.disableLegacyContext
-    it 'renders based on context in the constructor', ->
-      class Foo extends React.Component
-        @contextTypes:
-          tag: PropTypes.string
-          className: PropTypes.string
-
-        constructor: (props, context) ->
-          super props, context
-          @state =
-            tag: context.tag
-            className: @context.className
-
-        render: ->
-          Tag = @state.tag
-          React.createElement Tag,
-            className: @state.className
-
-      class Outer extends React.Component
-        @childContextTypes:
-          tag: PropTypes.string
-          className: PropTypes.string
-
-        getChildContext: ->
-          tag: 'span'
-          className: 'foo'
-
-        render: ->
-          React.createElement Foo
-
-      test React.createElement(Outer), 'SPAN', 'foo'
-      
-      assertConsoleErrorDev([
-        'Outer uses the legacy childContextTypes API which will soon be removed.
-         Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Outer (at **)',
-        'Foo uses the legacy contextTypes API which will soon be removed.
-         Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Outer (at **)',
-      ]);
-
   it 'renders only once when setting state in componentWillMount', ->
     renderCount = 0
     class Foo extends React.Component
@@ -423,47 +382,6 @@ describe 'ReactCoffeeScriptClass', ->
       root.unmount()
     expect(lifeCycles).toEqual ['will-unmount']
 
-  if !featureFlags.disableLegacyContext
-    it 'warns when classic properties are defined on the instance,
-        but does not invoke them.', ->
-      getInitialStateWasCalled = false
-      getDefaultPropsWasCalled = false
-      class Foo extends React.Component
-        constructor: ->
-          @contextTypes = {}
-          @contextType = {}
-
-        getInitialState: ->
-          getInitialStateWasCalled = true
-          {}
-
-        getDefaultProps: ->
-          getDefaultPropsWasCalled = true
-          {}
-
-        render: ->
-          React.createElement('span',
-            className: 'foo'
-          )
-
-      test React.createElement(Foo), 'SPAN', 'foo'
-      assertConsoleErrorDev [
-        'getInitialState was defined on Foo, a plain JavaScript class.
-         This is only supported for classes created using React.createClass.
-         Did you mean to define a state property instead?\n' +
-          '     in Foo (at **)',
-        'getDefaultProps was defined on Foo, a plain JavaScript class.
-         This is only supported for classes created using React.createClass.
-         Use a static property to define defaultProps instead.\n' +
-          '    in Foo (at **)',
-        'contextType was defined as an instance property on Foo. Use a static property to define contextType instead.\n' +
-          '    in Foo (at **)',
-        'contextTypes was defined as an instance property on Foo. Use a static property to define contextTypes instead.\n' +
-          '    in Foo (at **)',
-      ]
-      expect(getInitialStateWasCalled).toBe false
-      expect(getDefaultPropsWasCalled).toBe false
-
   it 'does not warn about getInitialState() on class components
       if state is also defined.', ->
     class Foo extends React.Component
@@ -544,31 +462,5 @@ describe 'ReactCoffeeScriptClass', ->
     expect(-> ref.current.isMounted()).toThrow()
     assertConsoleWarnDev([
       'isMounted(...) is deprecated in plain JavaScript React classes. Instead, make sure to clean up subscriptions and pending requests in componentWillUnmount to prevent memory leaks.'])
-
-  if !featureFlags.disableLegacyContext
-    it 'supports this.context passed via getChildContext', ->
-      class Bar extends React.Component
-        @contextTypes:
-          bar: PropTypes.string
-        render: ->
-          React.createElement('div', className: @context.bar)
-
-      class Foo extends React.Component
-        @childContextTypes:
-          bar: PropTypes.string
-        getChildContext: ->
-          bar: 'bar-through-context'
-        render: ->
-          React.createElement Bar
-
-      test React.createElement(Foo), 'DIV', 'bar-through-context'
-      assertConsoleErrorDev [
-        'Foo uses the legacy childContextTypes API which will soon be removed. Use React.createContext() instead.
-         (https://react.dev/link/legacy-context)\n' +
-          '    in Foo (at **)',
-        'Bar uses the legacy contextTypes API which will soon be removed. Use React.createContext() with static contextType instead.
-         (https://react.dev/link/legacy-context)\n' +
-          '    in Foo (at **)'
-      ]
 
   undefined

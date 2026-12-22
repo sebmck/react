@@ -1746,76 +1746,6 @@ describe('ReactUse', () => {
     expect(root).toMatchRenderedOutput('Async!');
   });
 
-  // @gate !disableLegacyContext && !disableLegacyContextForFunctionComponents
-  it('unwrap uncached promises in component that accesses legacy context', async () => {
-    class ContextProvider extends React.Component {
-      static childContextTypes = {
-        legacyContext() {},
-      };
-      getChildContext() {
-        return {legacyContext: 'Async'};
-      }
-      render() {
-        return this.props.children;
-      }
-    }
-
-    function Async({label}, context) {
-      const text = use(Promise.resolve(context.legacyContext + ` (${label})`));
-      return <Text text={text} />;
-    }
-    Async.contextTypes = {
-      legacyContext: () => {},
-    };
-
-    const AsyncMemo = React.memo(Async, (a, b) => a.label === b.label);
-
-    function App() {
-      return (
-        <ContextProvider>
-          <Suspense fallback={<Text text="Loading..." />}>
-            <div>
-              <Async label="function component" />
-            </div>
-            <div>
-              <AsyncMemo label="memo component" />
-            </div>
-          </Suspense>
-        </ContextProvider>
-      );
-    }
-
-    const root = ReactNoop.createRoot();
-    await act(() => {
-      startTransition(() => {
-        root.render(<App />);
-      });
-    });
-    assertLog(['Async (function component)', 'Async (memo component)']);
-    assertConsoleErrorDev([
-      'ContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in App (at **)',
-      'Async uses the legacy contextTypes API which will be removed soon. ' +
-        'Use React.createContext() with React.useContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in App (at **)',
-      'A component was suspended by an uncached promise. ' +
-        'Creating promises inside a Client Component or hook is not yet supported, ' +
-        'except via a Suspense-compatible library or framework.\n' +
-        '    in App (at **)',
-      'A component was suspended by an uncached promise. ' +
-        'Creating promises inside a Client Component or hook is not yet supported, ' +
-        'except via a Suspense-compatible library or framework.\n' +
-        '    in App (at **)',
-    ]);
-    expect(root).toMatchRenderedOutput(
-      <>
-        <div>Async (function component)</div>
-        <div>Async (memo component)</div>
-      </>,
-    );
-  });
-
   it('regression test: updates while component is suspended should not be mistaken for render phase updates', async () => {
     const promiseA = getAsyncText('A');
     const promiseB = getAsyncText('B');
@@ -2438,6 +2368,48 @@ describe('ReactUse', () => {
       });
       await act(() => resolve('Done ' + i));
       expect(root).toMatchRenderedOutput('Done ' + i);
+    }
+  });
+
+  it('does not warn if someone retries a request that keeps failing', async () => {
+    let promise;
+    let reject;
+    function request() {
+      promise = new Promise((_, _reject) => (reject = _reject));
+    }
+    let retry;
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        retry = () => this.setState({error: null});
+        return this.state.error !== null
+          ? this.state.error.message
+          : this.props.children;
+      }
+    }
+    function App() {
+      return use(promise);
+    }
+    request();
+    const root = ReactNoop.createRoot({onCaughtError() {}});
+    await act(() =>
+      root.render(
+        <Suspense fallback="Loading">
+          <ErrorBoundary>
+            <App />
+          </ErrorBoundary>
+        </Suspense>,
+      ),
+    );
+    for (let i = 0; i < 5; i++) {
+      await act(() => reject(new Error('Failed ' + i)));
+      expect(root).toMatchRenderedOutput('Failed ' + i);
+      request();
+      await act(() => retry());
+      expect(root).toMatchRenderedOutput('Loading');
     }
   });
 });

@@ -522,6 +522,27 @@ function canHaveKey(child: Fiber, key: ReactKey): boolean {
   return true;
 }
 
+// An iterator, like a generator or map.values(), can only be read once. But a render
+// that continues can need the children again, because it doesn't call the component
+// that returned them a second time.
+const childrenOfIterators: WeakMap<
+  Iterable<mixed>,
+  Array<mixed>,
+> = new WeakMap();
+
+function readChildrenOfIterator(iterator: ?Iterator<mixed>): Array<mixed> {
+  if (iterator == null) {
+    throw new Error('An iterable object provided no iterator.');
+  }
+  const children: Array<mixed> = [];
+  let step = iterator.next();
+  while (!step.done) {
+    children.push(step.value);
+    step = iterator.next();
+  }
+  return children;
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -897,7 +918,7 @@ function createChildReconciler(
         const context: ReactContext<mixed> = newChild as any;
         return createChild(
           returnFiber,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1040,7 +1061,7 @@ function createChildReconciler(
         return updateSlot(
           returnFiber,
           oldFiber,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1174,7 +1195,7 @@ function createChildReconciler(
           existingChildren,
           returnFiber,
           newIdx,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1273,9 +1294,6 @@ function createChildReconciler(
 
     // In this first iteration, we'll just live with hitting the bad case
     // (adding everything to a Map) in for every insert/move.
-
-    // If you change this code, also update reconcileChildrenIterator() which
-    // uses the same algorithm.
 
     let knownKeys: Set<string> | null = null;
 
@@ -1452,15 +1470,22 @@ function createChildReconciler(
     newChildrenIterable: Iterable<mixed>,
     lanes: Lanes,
   ): Fiber | null {
-    // This is the same implementation as reconcileChildrenArray(),
-    // but using the iterator instead.
-
     const iteratorFn = getIteratorFn(newChildrenIterable);
 
     if (typeof iteratorFn !== 'function') {
       throw new Error(
         'An object is not an iterable. This error is likely caused by a bug in ' +
           'React. Please file an issue.',
+      );
+    }
+
+    const itemsOfIterator = childrenOfIterators.get(newChildrenIterable);
+    if (itemsOfIterator !== undefined) {
+      return reconcileChildrenArray(
+        returnFiber,
+        currentFirstChild,
+        itemsOfIterator,
+        lanes,
       );
     }
 
@@ -1504,12 +1529,11 @@ function createChildReconciler(
       }
     }
 
-    return reconcileChildrenIterator(
-      returnFiber,
-      currentFirstChild,
-      newChildren,
-      lanes,
-    );
+    const items = readChildrenOfIterator(newChildren);
+    if (newChildren === newChildrenIterable) {
+      childrenOfIterators.set(newChildrenIterable, items);
+    }
+    return reconcileChildrenArray(returnFiber, currentFirstChild, items, lanes);
   }
 
   function reconcileChildrenAsyncIteratable(
@@ -1560,192 +1584,12 @@ function createChildReconciler(
       },
     } as any;
 
-    return reconcileChildrenIterator(
+    return reconcileChildrenArray(
       returnFiber,
       currentFirstChild,
-      iterator,
+      readChildrenOfIterator(iterator),
       lanes,
     );
-  }
-
-  function reconcileChildrenIterator(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChildren: ?Iterator<mixed>,
-    lanes: Lanes,
-  ): Fiber | null {
-    if (newChildren == null) {
-      throw new Error('An iterable object provided no iterator.');
-    }
-
-    let resultingFirstChild: Fiber | null = null;
-    let previousNewFiber: Fiber | null = null;
-
-    let oldFiber = currentFirstChild;
-    let lastPlacedIndex = 0;
-    let newIdx = 0;
-    let nextOldFiber = null;
-
-    let knownKeys: Set<string> | null = null;
-
-    let step = newChildren.next();
-    for (
-      ;
-      oldFiber !== null && !step.done;
-      newIdx++, step = newChildren.next()
-    ) {
-      if (oldFiber.index > newIdx) {
-        nextOldFiber = oldFiber;
-        oldFiber = null;
-      } else {
-        nextOldFiber = oldFiber.sibling;
-      }
-      const newFiber = updateSlot(returnFiber, oldFiber, step.value, lanes);
-      if (newFiber === null) {
-        // TODO: This breaks on empty slots like null children. That's
-        // unfortunate because it triggers the slow path all the time. We need
-        // a better way to communicate whether this was a miss or null,
-        // boolean, undefined, etc.
-        if (oldFiber === null) {
-          oldFiber = nextOldFiber;
-        }
-        break;
-      }
-
-      if (__DEV__) {
-        knownKeys = warnOnInvalidKey(
-          returnFiber,
-          newFiber,
-          step.value,
-          knownKeys,
-        );
-      }
-
-      if (shouldTrackSideEffects) {
-        if (oldFiber && newFiber.alternate === null) {
-          // We matched the slot, but we didn't reuse the existing fiber, so we
-          // need to delete the existing child.
-          deleteChild(returnFiber, oldFiber);
-        }
-      }
-      lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
-      if (previousNewFiber === null) {
-        // TODO: Move out of the loop. This only happens for the first run.
-        resultingFirstChild = newFiber;
-      } else {
-        // TODO: Defer siblings if we're not at the right index for this slot.
-        // I.e. if we had null values before, then we want to defer this
-        // for each null value. However, we also don't want to call updateSlot
-        // with the previous one.
-        previousNewFiber.sibling = newFiber;
-      }
-      previousNewFiber = newFiber;
-      oldFiber = nextOldFiber;
-    }
-
-    if (step.done) {
-      // We've reached the end of the new children. We can delete the rest.
-      deleteRemainingChildren(returnFiber, oldFiber);
-      if (getIsHydrating()) {
-        const numberOfForks = newIdx;
-        pushTreeFork(returnFiber, numberOfForks);
-      }
-      return resultingFirstChild;
-    }
-
-    if (oldFiber === null) {
-      // If we don't have any more existing children we can choose a fast path
-      // since the rest will all be insertions.
-      for (; !step.done; newIdx++, step = newChildren.next()) {
-        const newFiber = createChild(returnFiber, step.value, lanes);
-        if (newFiber === null) {
-          continue;
-        }
-        if (__DEV__) {
-          knownKeys = warnOnInvalidKey(
-            returnFiber,
-            newFiber,
-            step.value,
-            knownKeys,
-          );
-        }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
-        if (previousNewFiber === null) {
-          // TODO: Move out of the loop. This only happens for the first run.
-          resultingFirstChild = newFiber;
-        } else {
-          previousNewFiber.sibling = newFiber;
-        }
-        previousNewFiber = newFiber;
-      }
-      if (getIsHydrating()) {
-        const numberOfForks = newIdx;
-        pushTreeFork(returnFiber, numberOfForks);
-      }
-      return resultingFirstChild;
-    }
-
-    // Add all children to a key map for quick lookups.
-    const existingChildren = mapRemainingChildren(oldFiber);
-
-    // Keep scanning and use the map to restore deleted items as moves.
-    for (; !step.done; newIdx++, step = newChildren.next()) {
-      const newFiber = updateFromMap(
-        existingChildren,
-        returnFiber,
-        newIdx,
-        step.value,
-        lanes,
-      );
-      if (newFiber !== null) {
-        if (__DEV__) {
-          knownKeys = warnOnInvalidKey(
-            returnFiber,
-            newFiber,
-            step.value,
-            knownKeys,
-          );
-        }
-        if (shouldTrackSideEffects) {
-          const currentFiber = newFiber.alternate;
-          if (currentFiber !== null) {
-            // The new fiber is a work in progress, but if there exists a
-            // current, that means that we reused the fiber. We need to delete
-            // it from the child list so that we don't add it to the deletion
-            // list.
-            if (
-              enableOptimisticKey &&
-              currentFiber.key === REACT_OPTIMISTIC_KEY
-            ) {
-              existingChildren.delete(-newIdx - 1);
-            } else {
-              existingChildren.delete(
-                currentFiber.key === null ? newIdx : currentFiber.key,
-              );
-            }
-          }
-        }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
-        if (previousNewFiber === null) {
-          resultingFirstChild = newFiber;
-        } else {
-          previousNewFiber.sibling = newFiber;
-        }
-        previousNewFiber = newFiber;
-      }
-    }
-
-    if (shouldTrackSideEffects) {
-      // Any existing children that weren't consumed above were deleted. We need
-      // to add them to the deletion list.
-      existingChildren.forEach(child => deleteChild(returnFiber, child));
-    }
-
-    if (getIsHydrating()) {
-      const numberOfForks = newIdx;
-      pushTreeFork(returnFiber, numberOfForks);
-    }
-    return resultingFirstChild;
   }
 
   function reconcileSingleTextNode(
@@ -2054,7 +1898,7 @@ function createChildReconciler(
         return reconcileChildFibersImpl(
           returnFiber,
           currentFirstChild,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }

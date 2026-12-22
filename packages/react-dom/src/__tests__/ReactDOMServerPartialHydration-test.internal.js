@@ -14,7 +14,6 @@ let Activity;
 let React = require('react');
 let ReactDOMClient;
 let ReactDOMServer;
-let ReactFeatureFlags;
 let Scheduler;
 let Suspense;
 let SuspenseList;
@@ -104,10 +103,6 @@ describe('ReactDOMServerPartialHydration', () => {
   beforeEach(() => {
     jest.resetModules();
 
-    ReactFeatureFlags = require('shared/ReactFeatureFlags');
-    ReactFeatureFlags.enableSuspenseCallback = true;
-    ReactFeatureFlags.enableCreateEventHandleAPI = true;
-
     React = require('react');
     ReactDOMClient = require('react-dom/client');
     act = require('internal-test-utils').act;
@@ -132,19 +127,6 @@ describe('ReactDOMServerPartialHydration', () => {
       require('react-dom-bindings/src/client/ReactDOMUpdatePriority').runWithPriority;
     IdleEventPriority = require('react-reconciler/constants').IdleEventPriority;
   });
-
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
-    return (
-      <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
-      </div>
-    );
-  }
 
   it('hydrates a parent even if a child Suspense boundary is blocked', async () => {
     let suspend = false;
@@ -1029,96 +1011,6 @@ describe('ReactDOMServerPartialHydration', () => {
     );
   });
 
-  it('calls the hydration callbacks after hydration or deletion', async () => {
-    let suspend = false;
-    let resolve;
-    const promise = new Promise(resolvePromise => (resolve = resolvePromise));
-    function Child() {
-      if (suspend) {
-        throw promise;
-      } else {
-        return 'Hello';
-      }
-    }
-
-    let suspend2 = false;
-    const promise2 = new Promise(() => {});
-    function Child2() {
-      if (suspend2) {
-        throw promise2;
-      } else {
-        return 'World';
-      }
-    }
-
-    function App({value}) {
-      return (
-        <div>
-          <Suspense fallback="Loading...">
-            <Child />
-          </Suspense>
-          <Suspense fallback="Loading...">
-            <Child2 value={value} />
-          </Suspense>
-        </div>
-      );
-    }
-
-    // First we render the final HTML. With the streaming renderer
-    // this may have suspense points on the server but here we want
-    // to test the completed HTML. Don't suspend on the server.
-    suspend = false;
-    suspend2 = false;
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    const hydrated = [];
-    const deleted = [];
-
-    // On the client we don't have all data yet but we want to start
-    // hydrating anyway.
-    suspend = true;
-    suspend2 = true;
-    const root = ReactDOMClient.hydrateRoot(container, <App />, {
-      onHydrated(node) {
-        hydrated.push(node);
-      },
-      onDeleted(node) {
-        deleted.push(node);
-      },
-      onRecoverableError(error) {
-        Scheduler.log('onRecoverableError: ' + normalizeError(error.message));
-        if (error.cause) {
-          Scheduler.log('Cause: ' + normalizeError(error.cause.message));
-        }
-      },
-    });
-    await waitForAll([]);
-
-    expect(hydrated.length).toBe(0);
-    expect(deleted.length).toBe(0);
-
-    await act(async () => {
-      // Resolving the promise should continue hydration
-      suspend = false;
-      resolve();
-      await promise;
-    });
-
-    expect(hydrated.length).toBe(1);
-    expect(deleted.length).toBe(0);
-
-    // Performing an update should force it to delete the boundary
-    await act(() => {
-      root.render(<App value={true} />);
-    });
-
-    expect(hydrated.length).toBe(1);
-    expect(deleted.length).toBe(1);
-  });
-
   it('hydrates an empty suspense boundary', async () => {
     function App() {
       return (
@@ -1317,59 +1209,6 @@ describe('ReactDOMServerPartialHydration', () => {
     expect(container.innerHTML).toContain('<span>A</span>');
     expect(container.innerHTML).not.toContain('<span>B</span>');
     expect(ref.current).not.toBe(span);
-  });
-
-  it('calls the onDeleted hydration callback if the parent gets deleted', async () => {
-    let suspend = false;
-    const promise = new Promise(() => {});
-    function Child() {
-      if (suspend) {
-        throw promise;
-      } else {
-        return 'Hello';
-      }
-    }
-
-    function App({deleted}) {
-      if (deleted) {
-        return null;
-      }
-      return (
-        <div>
-          <Suspense fallback="Loading...">
-            <Child />
-          </Suspense>
-        </div>
-      );
-    }
-
-    suspend = false;
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    const deleted = [];
-
-    // On the client we don't have all data yet but we want to start
-    // hydrating anyway.
-    suspend = true;
-    const root = await act(() => {
-      return ReactDOMClient.hydrateRoot(container, <App />, {
-        onDeleted(node) {
-          deleted.push(node);
-        },
-      });
-    });
-
-    expect(deleted.length).toBe(0);
-
-    await act(() => {
-      root.render(<App deleted={true} />);
-    });
-
-    // The callback should have been invoked.
-    expect(deleted.length).toBe(1);
   });
 
   it('can insert siblings before the dehydrated boundary', async () => {
@@ -3589,43 +3428,6 @@ describe('ReactDOMServerPartialHydration', () => {
     expect(container.textContent).toBe('Click meHello');
 
     document.body.removeChild(container);
-  });
-
-  // This test fails, in both forks. Without a boundary, the deferred tree won't
-  // re-enter hydration mode. It doesn't come up in practice because there's
-  // always a parent Suspense boundary. But it's still a bug. Leaving for a
-  // follow up.
-  //
-  // @gate FIXME
-  it('hydrates a hidden subtree outside of a Suspense boundary', async () => {
-    const ref = React.createRef();
-
-    function App() {
-      return (
-        <LegacyHiddenDiv mode="hidden">
-          <span ref={ref}>Hidden child</span>
-        </LegacyHiddenDiv>
-      );
-    }
-
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    const span = container.getElementsByTagName('span')[0];
-    expect(span.innerHTML).toBe('Hidden child');
-
-    await act(() =>
-      ReactDOMClient.hydrateRoot(container, <App />, {
-        onRecoverableError(error) {
-          Scheduler.log('onRecoverableError: ' + error.message);
-        },
-      }),
-    );
-
-    expect(ref.current).toBe(span);
-    expect(span.innerHTML).toBe('Hidden child');
   });
 
   it('a visible Activity component is surrounded by comment markers', async () => {

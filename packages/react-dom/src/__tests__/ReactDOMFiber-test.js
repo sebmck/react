@@ -11,7 +11,6 @@
 
 let React;
 let ReactDOM;
-let PropTypes;
 let ReactDOMClient;
 let Scheduler;
 
@@ -38,7 +37,6 @@ describe('ReactDOMFiber', () => {
 
     React = require('react');
     ReactDOM = require('react-dom');
-    PropTypes = require('prop-types');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
@@ -712,51 +710,6 @@ describe('ReactDOMFiber', () => {
     );
   });
 
-  // @gate !disableLegacyContext
-  it('should pass portal context when rendering subtree elsewhere', async () => {
-    const portalContainer = document.createElement('div');
-
-    class Component extends React.Component {
-      static contextTypes = {
-        foo: PropTypes.string.isRequired,
-      };
-
-      render() {
-        return <div>{this.context.foo}</div>;
-      }
-    }
-
-    class Parent extends React.Component {
-      static childContextTypes = {
-        foo: PropTypes.string.isRequired,
-      };
-
-      getChildContext() {
-        return {
-          foo: 'bar',
-        };
-      }
-
-      render() {
-        return ReactDOM.createPortal(<Component />, portalContainer);
-      }
-    }
-
-    await act(async () => {
-      root.render(<Parent />);
-    });
-    assertConsoleErrorDev([
-      'Parent uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)',
-      'Component uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)',
-    ]);
-    expect(container.innerHTML).toBe('');
-    expect(portalContainer.innerHTML).toBe('<div>bar</div>');
-  });
-
   it('should bubble events from the portal to the parent', async () => {
     const portalContainer = document.createElement('div');
     document.body.appendChild(portalContainer);
@@ -787,6 +740,35 @@ describe('ReactDOMFiber', () => {
       assertLog(['portal clicked', 'parent clicked']);
     } finally {
       document.body.removeChild(portalContainer);
+    }
+  });
+
+  // Regression test for https://github.com/react/react/issues/18616
+  it('should call event handlers in a portal that moved into another window', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    const portalContainer = document.createElement('div');
+    const handleClick = jest.fn();
+    function App() {
+      React.useEffect(() => {
+        iframe.contentDocument.body.appendChild(portalContainer);
+      }, []);
+      return ReactDOM.createPortal(
+        <button onClick={handleClick}>Click</button>,
+        portalContainer,
+      );
+    }
+    try {
+      await act(() => root.render(<App />));
+      const button = iframe.contentDocument.querySelector('button');
+      await act(() => {
+        button.dispatchEvent(
+          new iframe.contentWindow.MouseEvent('click', {bubbles: true}),
+        );
+      });
+      expect(handleClick).toHaveBeenCalledTimes(1);
+    } finally {
+      iframe.remove();
     }
   });
 

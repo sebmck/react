@@ -507,8 +507,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(kept.map(node => node.outerHTML)).toEqual([]);
   });
 
-  // With that flag, they're in a map that a test can't look into.
-  // @gate !enableInternalInstanceMap
   it('releases the previous elements of what an update only changed inside', async () => {
     const getProps = node =>
       node[Object.keys(node).find(name => name.startsWith('__reactProps'))];

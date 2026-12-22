@@ -12,8 +12,6 @@ import {useContext, useMemo} from 'react';
 import {SettingsContext} from './SettingsContext';
 import {StoreContext} from '../context';
 import {CHANGE_LOG_URL} from 'react-devtools-shared/src/devtools/constants';
-import {isInternalFacebookBuild} from 'react-devtools-feature-flags';
-
 import styles from './SettingsShared.css';
 
 import CodeEditorOptions from './CodeEditorOptions';
@@ -57,12 +55,6 @@ export default function GeneralSettings(_: {}): React.Node {
 
   return (
     <div className={styles.SettingList}>
-      {isInternalFacebookBuild && (
-        <div className={styles.SettingWrapper}>
-          This is an internal build of React DevTools for Meta
-        </div>
-      )}
-
       <div className={styles.SettingWrapper}>
         <div className={styles.RadioLabel}>Theme</div>
         <select

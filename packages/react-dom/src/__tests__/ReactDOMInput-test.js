@@ -10,7 +10,6 @@
 'use strict';
 
 // Set by `yarn test-fire`.
-const {disableInputAttributeSyncing} = require('shared/ReactFeatureFlags');
 
 function emptyFunction() {}
 
@@ -364,11 +363,7 @@ describe('ReactDOMInput', () => {
       dispatchEventOnNode(node, 'input');
 
       expect(node.value).toBe('2');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('2');
-      }
+      expect(node.getAttribute('value')).toBe('2');
     });
 
     it('does change the string "2" to "2.0" with no change handler', async () => {
@@ -381,11 +376,7 @@ describe('ReactDOMInput', () => {
       dispatchEventOnNode(node, 'input');
 
       expect(node.value).toBe('2');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('2');
-      }
+      expect(node.getAttribute('value')).toBe('2');
     });
 
     it('changes the number 2 to "2.0" using a change handler', async () => {
@@ -412,11 +403,7 @@ describe('ReactDOMInput', () => {
       dispatchEventOnNode(node, 'input');
 
       expect(node.value).toBe('2.0');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('2.0');
-      }
+      expect(node.getAttribute('value')).toBe('2.0');
     });
   });
 
@@ -591,25 +578,15 @@ describe('ReactDOMInput', () => {
 
     expect(node.value).toBe('0');
     expect(node.defaultValue).toBe('0');
-    if (disableInputAttributeSyncing) {
-      expect(isValueDirty(node)).toBe(false);
-    } else {
-      expect(isValueDirty(node)).toBe(true);
-    }
+    expect(isValueDirty(node)).toBe(true);
 
     await act(() => {
       root.render(<input type="text" defaultValue="1" />);
     });
 
-    if (disableInputAttributeSyncing) {
-      expect(node.value).toBe('1');
-      expect(node.defaultValue).toBe('1');
-      expect(isValueDirty(node)).toBe(false);
-    } else {
-      expect(node.value).toBe('0');
-      expect(node.defaultValue).toBe('1');
-      expect(isValueDirty(node)).toBe(true);
-    }
+    expect(node.value).toBe('0');
+    expect(node.defaultValue).toBe('1');
+    expect(isValueDirty(node)).toBe(true);
   });
 
   it('should update `defaultValue` for uncontrolled date/time input', async () => {
@@ -625,13 +602,8 @@ describe('ReactDOMInput', () => {
       root.render(<input type="date" defaultValue="2000-01-01" />);
     });
 
-    if (disableInputAttributeSyncing) {
-      expect(node.value).toBe('2000-01-01');
-      expect(node.defaultValue).toBe('2000-01-01');
-    } else {
-      expect(node.value).toBe('1980-01-01');
-      expect(node.defaultValue).toBe('2000-01-01');
-    }
+    expect(node.value).toBe('1980-01-01');
+    expect(node.defaultValue).toBe('2000-01-01');
 
     await act(() => {
       root.render(<input type="date" />);
@@ -1029,13 +1001,8 @@ describe('ReactDOMInput', () => {
       dispatchEventOnNode(node, 'input');
     });
 
-    if (disableInputAttributeSyncing) {
-      expect(node.value).toBe('0.0');
-      expect(node.hasAttribute('value')).toBe(false);
-    } else {
-      expect(node.value).toBe('0.0');
-      expect(node.getAttribute('value')).toBe('0.0');
-    }
+    expect(node.value).toBe('0.0');
+    expect(node.getAttribute('value')).toBe('0.0');
   });
 
   it('should properly transition from an empty value to 0', async () => {
@@ -1052,11 +1019,7 @@ describe('ReactDOMInput', () => {
     expect(node.value).toBe('0');
     expect(isValueDirty(node)).toBe(true);
 
-    if (disableInputAttributeSyncing) {
-      expect(node.hasAttribute('value')).toBe(false);
-    } else {
-      expect(node.defaultValue).toBe('0');
-    }
+    expect(node.defaultValue).toBe('0');
   });
 
   it('should properly transition from 0 to an empty value', async () => {
@@ -1086,11 +1049,7 @@ describe('ReactDOMInput', () => {
     const node = container.firstChild;
 
     expect(node.value).toBe('0.0');
-    if (disableInputAttributeSyncing) {
-      expect(node.hasAttribute('value')).toBe(false);
-    } else {
-      expect(node.defaultValue).toBe('0.0');
-    }
+    expect(node.defaultValue).toBe('0.0');
   });
 
   it('should properly transition a number input from "" to 0', async () => {
@@ -1104,11 +1063,7 @@ describe('ReactDOMInput', () => {
     const node = container.firstChild;
 
     expect(node.value).toBe('0');
-    if (disableInputAttributeSyncing) {
-      expect(node.hasAttribute('value')).toBe(false);
-    } else {
-      expect(node.defaultValue).toBe('0');
-    }
+    expect(node.defaultValue).toBe('0');
   });
 
   it('should properly transition a number input from "" to "0"', async () => {
@@ -1122,11 +1077,7 @@ describe('ReactDOMInput', () => {
     const node = container.firstChild;
 
     expect(node.value).toBe('0');
-    if (disableInputAttributeSyncing) {
-      expect(node.hasAttribute('value')).toBe(false);
-    } else {
-      expect(node.defaultValue).toBe('0');
-    }
+    expect(node.defaultValue).toBe('0');
   });
 
   it('should have the correct target value', async () => {
@@ -1160,11 +1111,7 @@ describe('ReactDOMInput', () => {
       );
     });
     expect(inputRef.current.value).toBe('default1');
-    if (disableInputAttributeSyncing) {
-      expect(isValueDirty(inputRef.current)).toBe(false);
-    } else {
-      expect(isValueDirty(inputRef.current)).toBe(true);
-    }
+    expect(isValueDirty(inputRef.current)).toBe(true);
 
     setUntrackedValue.call(inputRef.current, 'changed');
     dispatchEventOnNode(inputRef.current, 'input');
@@ -1447,15 +1394,9 @@ describe('ReactDOMInput', () => {
     // c is in a separate form and shouldn't be affected at all here
     expect(cNode.checked).toBe(true);
 
-    if (disableInputAttributeSyncing) {
-      expect(aNode.hasAttribute('checked')).toBe(false);
-      expect(bNode.hasAttribute('checked')).toBe(false);
-      expect(cNode.hasAttribute('checked')).toBe(true);
-    } else {
-      expect(aNode.hasAttribute('checked')).toBe(true);
-      expect(bNode.hasAttribute('checked')).toBe(false);
-      expect(cNode.hasAttribute('checked')).toBe(true);
-    }
+    expect(aNode.hasAttribute('checked')).toBe(true);
+    expect(bNode.hasAttribute('checked')).toBe(false);
+    expect(cNode.hasAttribute('checked')).toBe(true);
 
     expect(isCheckedDirty(aNode)).toBe(true);
     expect(isCheckedDirty(bNode)).toBe(true);
@@ -1467,15 +1408,9 @@ describe('ReactDOMInput', () => {
     expect(cNode.checked).toBe(true);
 
     // The original 'checked' attribute should be unchanged
-    if (disableInputAttributeSyncing) {
-      expect(aNode.hasAttribute('checked')).toBe(false);
-      expect(bNode.hasAttribute('checked')).toBe(false);
-      expect(cNode.hasAttribute('checked')).toBe(true);
-    } else {
-      expect(aNode.hasAttribute('checked')).toBe(true);
-      expect(bNode.hasAttribute('checked')).toBe(false);
-      expect(cNode.hasAttribute('checked')).toBe(true);
-    }
+    expect(aNode.hasAttribute('checked')).toBe(true);
+    expect(bNode.hasAttribute('checked')).toBe(false);
+    expect(cNode.hasAttribute('checked')).toBe(true);
 
     // Now let's run the actual ReactDOMInput change event handler
     await act(() => {
@@ -1688,6 +1623,66 @@ describe('ReactDOMInput', () => {
     expect(isCheckedDirty(b)).toBe(true);
     expect(isCheckedDirty(c)).toBe(true);
     assertInputTrackingIsCurrent(container);
+  });
+
+  // Regression test for https://github.com/react/react/issues/18502
+  it('warns if the server had checked another radio button', async () => {
+    function App({selected}) {
+      return ['a', 'b', 'c'].map(value => (
+        <input
+          key={value}
+          type="radio"
+          name="group"
+          value={value}
+          defaultChecked={value === selected}
+        />
+      ));
+    }
+    const hydratedContainer = document.createElement('div');
+    hydratedContainer.innerHTML = ReactDOMServer.renderToString(
+      <App selected="a" />,
+    );
+    await act(() => {
+      ReactDOMClient.hydrateRoot(hydratedContainer, <App selected="b" />);
+    });
+    assertConsoleErrorDev([
+      "A tree hydrated but some attributes of the server rendered HTML didn't match the client properties. This won't be patched up. " +
+        'This can happen if a SSR-ed Client Component used:\n\n' +
+        "- A server/client branch `if (typeof window !== 'undefined')`.\n" +
+        "- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.\n" +
+        "- Date formatting in a user's locale which doesn't match the server.\n" +
+        '- External changing data without sending a snapshot of it along with the HTML.\n' +
+        '- Invalid HTML tag nesting.\n\n' +
+        'It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.\n\n' +
+        'https://react.dev/link/hydration-mismatch\n\n' +
+        '  <App selected="b">\n' +
+        '    <input\n      type="radio"\n      name="group"\n      value="a"\n' +
+        '+     defaultChecked={false}\n-     defaultChecked={true}\n    >\n' +
+        '    <input\n      type="radio"\n      name="group"\n      value="b"\n' +
+        '+     defaultChecked={true}\n-     defaultChecked={false}\n    >\n' +
+        '    ...\n\n' +
+        '    in input (at **)\n' +
+        '    in **/ReactDOMInput-test.js:**:** (at **)\n' +
+        '    in Array.map (at **)\n' +
+        '    in App (at **)',
+    ]);
+  });
+
+  // Regression test for https://github.com/react/react/issues/18502
+  it('does not warn if someone checked another radio button before hydration', async () => {
+    const element = (
+      <>
+        <input type="radio" name="group" value="a" defaultChecked={true} />
+        <input type="radio" name="group" value="b" defaultChecked={false} />
+      </>
+    );
+    const hydratedContainer = document.createElement('div');
+    hydratedContainer.innerHTML = ReactDOMServer.renderToString(element);
+    hydratedContainer.lastChild.checked = true;
+    await act(() => {
+      ReactDOMClient.hydrateRoot(hydratedContainer, element);
+    });
+    expect(hydratedContainer.lastChild.checked).toBe(true);
   });
 
   it('should check the correct radio when the selected name moves', async () => {
@@ -2015,20 +2010,12 @@ describe('ReactDOMInput', () => {
     await act(() => {
       root.render(<input type="text" defaultValue={'foo'} />);
     });
-    if (disableInputAttributeSyncing) {
-      expect(isValueDirty(container.firstChild)).toBe(false);
-    } else {
-      expect(isValueDirty(container.firstChild)).toBe(true);
-    }
+    expect(isValueDirty(container.firstChild)).toBe(true);
     await act(() => {
       root.render(<input type="text" defaultValue={''} />);
     });
     expect(container.firstChild.defaultValue).toBe('');
-    if (disableInputAttributeSyncing) {
-      expect(isValueDirty(container.firstChild)).toBe(false);
-    } else {
-      expect(isValueDirty(container.firstChild)).toBe(true);
-    }
+    expect(isValueDirty(container.firstChild)).toBe(true);
   });
 
   it('should warn if value is null', async () => {
@@ -2630,23 +2617,14 @@ describe('ReactDOMInput', () => {
       root.render(<input type="date" defaultValue="1980-01-01" />);
     });
 
-    if (disableInputAttributeSyncing) {
-      expect(log).toEqual([
-        'node.type = "date"',
-        'node.defaultValue = "1980-01-01"',
-        // TODO: it's possible this reintroduces the bug because we don't assign `value` at all.
-        // Need to check this on mobile Safari and Chrome.
-      ]);
-    } else {
-      expect(log).toEqual([
-        'node.type = "date"',
-        // value must be assigned before defaultValue. This fixes an issue where the
-        // visually displayed value of date inputs disappears on mobile Safari and Chrome:
-        // https://github.com/react/react/issues/7233
-        'node.value = "1980-01-01"',
-        'node.defaultValue = "1980-01-01"',
-      ]);
-    }
+    expect(log).toEqual([
+      'node.type = "date"',
+      // value must be assigned before defaultValue. This fixes an issue where the
+      // visually displayed value of date inputs disappears on mobile Safari and Chrome:
+      // https://github.com/react/react/issues/7233
+      'node.value = "1980-01-01"',
+      'node.defaultValue = "1980-01-01"',
+    ]);
   });
 
   describe('assigning the value attribute on controlled inputs', function () {
@@ -2681,11 +2659,7 @@ describe('ReactDOMInput', () => {
       });
 
       expect(isValueDirty(node)).toBe(true);
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('2');
-      }
+      expect(node.getAttribute('value')).toBe('2');
     });
 
     it('sets the value attribute on number inputs even when focused', async () => {
@@ -2702,11 +2676,7 @@ describe('ReactDOMInput', () => {
       dispatchEventOnNode(node, 'input');
 
       expect(isValueDirty(node)).toBe(true);
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('2');
-      }
+      expect(node.getAttribute('value')).toBe('2');
     });
 
     it('sets the value attribute on number inputs on blur', async () => {
@@ -2723,13 +2693,8 @@ describe('ReactDOMInput', () => {
       node.blur();
 
       expect(isValueDirty(node)).toBe(true);
-      if (disableInputAttributeSyncing) {
-        expect(node.value).toBe('2');
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.value).toBe('2');
-        expect(node.getAttribute('value')).toBe('2');
-      }
+      expect(node.value).toBe('2');
+      expect(node.getAttribute('value')).toBe('2');
     });
 
     it('an uncontrolled number input will not update the value attribute on blur', async () => {
@@ -2737,11 +2702,7 @@ describe('ReactDOMInput', () => {
         root.render(<input type="number" defaultValue="1" />);
       });
       const node = container.firstChild;
-      if (disableInputAttributeSyncing) {
-        expect(isValueDirty(node)).toBe(false);
-      } else {
-        expect(isValueDirty(node)).toBe(true);
-      }
+      expect(isValueDirty(node)).toBe(true);
 
       node.focus();
       setUntrackedValue.call(node, 4);
@@ -2757,11 +2718,7 @@ describe('ReactDOMInput', () => {
         root.render(<input type="text" defaultValue="1" />);
       });
       const node = container.firstChild;
-      if (disableInputAttributeSyncing) {
-        expect(isValueDirty(node)).toBe(false);
-      } else {
-        expect(isValueDirty(node)).toBe(true);
-      }
+      expect(isValueDirty(node)).toBe(true);
 
       node.focus();
       setUntrackedValue.call(node, 4);
@@ -2815,11 +2772,7 @@ describe('ReactDOMInput', () => {
           '    in input (at **)\n' +
           '    in Input (at **)',
       ]);
-      if (disableInputAttributeSyncing) {
-        expect(input.getAttribute('value')).toBe(null);
-      } else {
-        expect(input.getAttribute('value')).toBe('latest');
-      }
+      expect(input.getAttribute('value')).toBe('latest');
     });
 
     it('preserves the value property', async () => {
@@ -2883,11 +2836,7 @@ describe('ReactDOMInput', () => {
           '    in input (at **)\n' +
           '    in Input (at **)',
       ]);
-      if (disableInputAttributeSyncing) {
-        expect(input.getAttribute('value')).toBe(null);
-      } else {
-        expect(input.getAttribute('value')).toBe('latest');
-      }
+      expect(input.getAttribute('value')).toBe('latest');
     });
 
     it('preserves the value property', async () => {
@@ -2923,11 +2872,7 @@ describe('ReactDOMInput', () => {
       const node = container.firstChild;
 
       expect(node.value).toBe('');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('');
-      }
+      expect(node.getAttribute('value')).toBe('');
     });
 
     it('treats updated Symbol value as an empty string', async () => {
@@ -2946,11 +2891,7 @@ describe('ReactDOMInput', () => {
       const node = container.firstChild;
 
       expect(node.value).toBe('');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('');
-      }
+      expect(node.getAttribute('value')).toBe('');
     });
 
     it('treats initial Symbol defaultValue as an empty string', async () => {
@@ -2973,11 +2914,7 @@ describe('ReactDOMInput', () => {
       });
       const node = container.firstChild;
 
-      if (disableInputAttributeSyncing) {
-        expect(node.value).toBe('');
-      } else {
-        expect(node.value).toBe('foo');
-      }
+      expect(node.value).toBe('foo');
       expect(node.getAttribute('value')).toBe('');
       // TODO: we should warn here.
     });
@@ -2997,11 +2934,7 @@ describe('ReactDOMInput', () => {
       const node = container.firstChild;
 
       expect(node.value).toBe('');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('');
-      }
+      expect(node.getAttribute('value')).toBe('');
     });
 
     it('treats updated function value as an empty string', async () => {
@@ -3020,11 +2953,7 @@ describe('ReactDOMInput', () => {
       const node = container.firstChild;
 
       expect(node.value).toBe('');
-      if (disableInputAttributeSyncing) {
-        expect(node.hasAttribute('value')).toBe(false);
-      } else {
-        expect(node.getAttribute('value')).toBe('');
-      }
+      expect(node.getAttribute('value')).toBe('');
     });
 
     it('treats initial function defaultValue as an empty string', async () => {
@@ -3047,13 +2976,8 @@ describe('ReactDOMInput', () => {
       });
       const node = container.firstChild;
 
-      if (disableInputAttributeSyncing) {
-        expect(node.value).toBe('');
-        expect(node.getAttribute('value')).toBe('');
-      } else {
-        expect(node.value).toBe('foo');
-        expect(node.getAttribute('value')).toBe('');
-      }
+      expect(node.value).toBe('foo');
+      expect(node.getAttribute('value')).toBe('');
       // TODO: we should warn here.
     });
   });

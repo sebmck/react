@@ -16,24 +16,17 @@ import type {RetryQueue} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {
-  disableLegacyContext,
   enableOptimisticKey,
   enableProfilerTimer,
-  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 
 import is from 'shared/objectIs';
 import shallowEqual from 'shared/shallowEqual';
 
 import {
-  isPrimaryRenderer,
   canMoveInitialChildren,
   HostTransitionContext,
 } from './ReactFiberConfig';
-import {
-  hasContextChanged as hasLegacyContextChanged,
-  isContextProvider as isLegacyContextProvider,
-} from './ReactFiberLegacyContext';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   PermanentFiberId,
@@ -43,6 +36,7 @@ import {
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {
+  Added,
   forEachDirectUpdate,
   hasDirectUpdates,
   takeOutdatedUpdates,
@@ -50,7 +44,11 @@ import {
 import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
-import {hasChangedProvider} from './ReactFiberNewContext';
+import {
+  checkIfContextChanged,
+  hasChangedProvider,
+  providesChangedContext,
+} from './ReactFiberNewContext';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -285,6 +283,15 @@ export function getAttempt(): PausedRender {
   return attempt;
 }
 
+const NoChanges: NodeChanges = {self: 0, below: 0};
+
+function readNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
+  return (
+    (root.changedNodes !== null && root.changedNodes.get(permanent)) ||
+    NoChanges
+  );
+}
+
 function getNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
   let changedNodes = root.changedNodes;
   if (changedNodes === null) {
@@ -382,11 +389,7 @@ export function trackChangesOfCommit(
       continue;
     }
     if (didChange(permanent, finished)) {
-      if (
-        finished.tag === HostRoot ||
-        (finished.tag === ClassComponent &&
-          isLegacyContextProvider(finished.type))
-      ) {
+      if (finished.tag === HostRoot) {
         // Everything in the paused trees may depend on this.
         discardPausedRenders(root);
         return;
@@ -662,9 +665,7 @@ export function startRender(
   currentRenderId = ++lastRenderId;
   changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;
-  hasViewTransitions =
-    enableViewTransition &&
-    (root.current.mode & HasViewTransitionMode) !== NoMode;
+  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
   mayAnimateMoves =
     hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
 
@@ -775,8 +776,13 @@ function markOutdatedReadsInTree(
     if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
       markChanged(root, node, change);
     }
-    forEachDirectUpdate(node, (fiber, nextProps, work) => {
-      if (work !== null && readsChangedContext(work, changedContexts)) {
+    forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
+      if (addedOrRemoved === Added) {
+        if (anyReadsChangedContext(fiber, changedContexts)) {
+          // It was created with the old value, so its parent has to add it again.
+          markChanged(root, nextProps, change);
+        }
+      } else if (work !== null && readsChangedContext(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -794,6 +800,24 @@ function markOutdatedReadsInTree(
       }
     }
   }
+}
+
+// The same for a new node, and everything in it.
+function anyReadsChangedContext(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  if (readsChangedContext(fiber, changedContexts)) {
+    return true;
+  }
+  let child = fiber.child;
+  while (child !== null) {
+    if (anyReadsChangedContext(child, changedContexts)) {
+      return true;
+    }
+    child = child.sibling;
+  }
+  return false;
 }
 
 function readsChangedContext(
@@ -817,15 +841,11 @@ function getKeyOrIndex(child: Fiber): string | number {
 
 function wasHiddenSince(root: FiberRoot, fiber: Fiber, since: number): boolean {
   const current = fiber.alternate;
-  if (
-    current === null ||
-    current.memoizedState === null ||
-    root.changedNodes === null
-  ) {
-    return false;
-  }
-  const changes = root.changedNodes.get(getPermanentFiber(fiber));
-  return changes !== undefined && changes.self > since;
+  return (
+    current !== null &&
+    current.memoizedState !== null &&
+    readNodeChanges(root, getPermanentFiber(fiber)).self > since
+  );
 }
 
 // Called before a kept node begins again. If it's going to be another fiber,
@@ -953,10 +973,8 @@ export function isRenderOutdated(
   if (root === null || since === lastChange) {
     return false;
   }
-  const changes =
-    root.changedNodes !== null ? root.changedNodes.get(current) : undefined;
   return (
-    (changes !== undefined && changes.self > since) ||
+    readNodeChanges(root, current).self > since ||
     hasDifferentContext(work) ||
     readsChangedStore(work)
   );
@@ -1051,39 +1069,9 @@ function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
 }
 
 function hasDifferentContext(fiber: Fiber): boolean {
-  let dependency =
-    fiber.dependencies !== null ? fiber.dependencies.firstContext : null;
-  while (dependency !== null) {
-    const context: ReactContext<any> = dependency.context as any;
-    if (
-      !is(
-        dependency.memoizedValue,
-        // $FlowFixMe[constant-condition]
-        isPrimaryRenderer ? context._currentValue : context._currentValue2,
-      )
-    ) {
-      return true;
-    }
-    dependency = dependency.next;
-  }
-  return false;
-}
-
-// Nothing remembers which value it had.
-function usesLegacyContext(fiber: Fiber): boolean {
-  if (disableLegacyContext) {
-    return false;
-  }
-  switch (fiber.tag) {
-    case FunctionComponent:
-    case SimpleMemoComponent:
-    case ClassComponent:
-      return (
-        fiber.type.contextTypes != null || fiber.type.childContextTypes != null
-      );
-    default:
-      return false;
-  }
+  return (
+    fiber.dependencies !== null && checkIfContextChanged(fiber.dependencies)
+  );
 }
 
 function isShowingFallback(fiber: Fiber): boolean {
@@ -1154,8 +1142,7 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       hasDifferentContext(node) ||
       readsChangedStore(node) ||
       // An update to something that never mounted has nowhere to go.
-      includesUpdate(node.lanes) ||
-      usesLegacyContext(node)
+      includesUpdate(node.lanes)
     ) {
       node.mode |= NotStartedMode;
       markParentsIncomplete(node, visited);
@@ -1316,10 +1303,11 @@ function findOutdatedChildren(
   since: number,
 ): OutdatedChildren | null {
   return takeOutdatedUpdates(workInProgress, child => {
-    const changes =
-      root.changedNodes !== null ? root.changedNodes.get(child) : undefined;
+    const changes = readNodeChanges(root, child);
     return (
-      changes !== undefined && (changes.self > since || changes.below > since)
+      // If something in it changed, that can also be a new reader of a context, which only
+      // knows the old value.
+      changes.self > since || changes.below > since
     );
   });
 }
@@ -1337,14 +1325,11 @@ function markRenderedNow(
   workInProgress: Fiber,
 ): void {
   const permanent = workInProgress.alternate;
-  if (permanent !== null && root.changedNodes !== null) {
-    const changes = root.changedNodes.get(permanent);
-    if (
-      changes !== undefined &&
-      (changes.self > resumed.startedAt || changes.below > resumed.startedAt)
-    ) {
-      const {renderedAt} = resumed;
-      const lastRendered = renderedAt.get(workInProgress) || resumed.startedAt;
+  if (permanent !== null) {
+    const {renderedAt, startedAt} = resumed;
+    const changes = readNodeChanges(root, permanent);
+    if (changes.self > startedAt || changes.below > startedAt) {
+      const lastRendered = renderedAt.get(workInProgress) || startedAt;
       // It may begin again because something in it suspended. The number isn't true for
       // the children that it didn't get to.
       let child = workInProgress.child;
@@ -1441,8 +1426,7 @@ function hasNothingLeftToDo(
     workInProgress.pendingProps === current.memoizedProps &&
     workInProgress.memoizedState === current.memoizedState &&
     workInProgress.ref === current.ref &&
-    !hasChangedProvider() &&
-    !hasLegacyContextChanged()
+    !hasChangedProvider()
   );
 }
 
@@ -1464,11 +1448,7 @@ export function getResumedWorkStatus(
   if (childrenToReuse.size !== 0 && workInProgress.alternate !== null) {
     childrenToReuse.delete(workInProgress.alternate);
   }
-  const changedNodes = root.changedNodes;
-  const changes =
-    changedNodes !== null
-      ? changedNodes.get(getPermanentFiber(workInProgress))
-      : undefined;
+  const changes = readNodeChanges(root, getPermanentFiber(workInProgress));
   const parent = workInProgress.return;
   if (
     parent !== null &&
@@ -1484,7 +1464,7 @@ export function getResumedWorkStatus(
   const lastRendered = renderedAt.get(workInProgress);
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 
-  if (isNotStarted || (changes !== undefined && changes.self > since)) {
+  if (isNotStarted || changes.self > since) {
     if (!isNotStarted) {
       collectChildrenToReuse(workInProgress);
     }
@@ -1495,7 +1475,7 @@ export function getResumedWorkStatus(
     // It bails out, and drops what it had.
     return RenderFromCurrent;
   }
-  if (!isIncomplete && (changes === undefined || changes.below <= since)) {
+  if (!isIncomplete && changes.below <= since) {
     return AlreadyComplete;
   }
   let child = workInProgress.child;
@@ -1507,7 +1487,9 @@ export function getResumedWorkStatus(
     ((isShared ||
       hasPartialChildren(workInProgress) ||
       hasDirectUpdates(workInProgress)) &&
-      !canAddChildrenWithWork(workInProgress, renderLanes))
+      (!canAddChildrenWithWork(workInProgress, renderLanes) ||
+        // Something in a child that it left out may read the context since.
+        (changes.below > since && providesChangedContext(workInProgress))))
   ) {
     collectChildrenToReuse(workInProgress);
     renderedAt.set(workInProgress, lastChange);

@@ -11,11 +11,6 @@ import type {ReactContext, ReactConsumerType} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 
 import {
-  enableLegacyHidden,
-  enableViewTransition,
-} from 'shared/ReactFeatureFlags';
-
-import {
   FunctionComponent,
   ClassComponent,
   HostRoot,
@@ -36,10 +31,7 @@ import {
   LazyComponent,
   DehydratedFragment,
   SuspenseListComponent,
-  ScopeComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
-  TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
@@ -122,19 +114,12 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
       return null;
     case Profiler:
       return 'Profiler';
-    case ScopeComponent:
-      return 'Scope';
     case SuspenseComponent:
       return 'Suspense';
     case SuspenseListComponent:
       return 'SuspenseList';
-    case TracingMarkerComponent:
-      return 'TracingMarker';
     case ViewTransitionComponent:
-      if (enableViewTransition) {
-        return 'ViewTransition';
-      }
-      break;
+      return 'ViewTransition';
     // The display name for these tags come from the user-provided type:
     case ClassComponent:
     case FunctionComponent:
@@ -145,11 +130,6 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
       }
       if (typeof type === 'string') {
         return type;
-      }
-      break;
-    case LegacyHiddenComponent:
-      if (enableLegacyHidden) {
-        return 'LegacyHidden';
       }
       break;
     case Throw: {

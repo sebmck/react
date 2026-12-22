@@ -45,9 +45,7 @@ function isBeingRevealed(fiber: Fiber): boolean {
   return (
     current !== null &&
     current.memoizedState !== null &&
-    fiber.pendingProps.mode !== 'hidden' &&
-    // This always has a state, and isn't hidden.
-    fiber.pendingProps.mode !== 'unstable-defer-without-hiding'
+    fiber.pendingProps.mode !== 'hidden'
   );
 }
 

@@ -16,7 +16,6 @@ let React;
 let ReactNoop;
 let Scheduler;
 let act;
-let assertConsoleErrorDev;
 let assertLog;
 let waitFor;
 let waitForAll;
@@ -37,7 +36,6 @@ describe('ReactResumingRegressions', () => {
 
     const InternalTestUtils = require('internal-test-utils');
     act = InternalTestUtils.act;
-    assertConsoleErrorDev = InternalTestUtils.assertConsoleErrorDev;
     assertLog = InternalTestUtils.assertLog;
     waitFor = InternalTestUtils.waitFor;
     waitForAll = InternalTestUtils.waitForAll;
@@ -854,66 +852,302 @@ describe('ReactResumingRegressions', () => {
     expect(refB.current).not.toBe(null);
   });
 
-  // @gate !disableLegacyContext
-  it('renders again if a legacy context changed', async () => {
-    let setTheme;
-    class Provider extends React.Component {
-      state = {theme: 'light'};
-      static childContextTypes = {theme() {}};
-      getChildContext() {
-        return {theme: this.state.theme};
-      }
-      render() {
-        setTheme = theme => this.setState({theme});
-        return this.props.children;
-      }
+  it('updates a reader that was mounted while a finished context change was paused', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
     }
-    class Themed extends React.Component {
-      static contextTypes = {theme() {}};
-      render() {
-        Scheduler.log(this.context.theme);
-        return this.context.theme;
-      }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const row = <Row />;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <Context value={value}>
+          <div>{row}</div>
+        </Context>
+      );
     }
     function Text({text}) {
       Scheduler.log(text);
-      return text;
+      return null;
     }
-    let setShow;
-    function Page() {
-      const [show, _setShow] = useState(false);
-      setShow = _setShow;
-      return show ? (
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
         <>
-          <Themed />
-          <Text text="A" />
+          <Text text={text + 1} />
+          <Text text={text + 2} />
         </>
-      ) : null;
+      );
     }
     const root = ReactNoop.createRoot();
     await act(() =>
       root.render(
-        <Provider>
-          <Page />
-        </Provider>,
+        <>
+          <App />
+          <Texts />
+        </>,
       ),
     );
-    assertConsoleErrorDev([
-      'Provider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)' +
-        '\n    in Provider (at **)',
-    ]);
-    startTransition(() => setShow(true));
-    await waitFor(['light']);
-    assertConsoleErrorDev([
-      'Themed uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)' +
-        '\n    in Page (at **)',
-    ]);
-    ReactNoop.flushSync(() => setTheme('dark'));
-    await waitForAll(['dark', 'A']);
-    expect(root).toMatchRenderedOutput('darkA');
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    // Nothing read the context when this got to the provider.
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    expect(root).toMatchRenderedOutput(<div>0</div>);
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(<div>1</div>);
   });
+
+  it('updates a new reader that a finished provider has no fiber for', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const children = [
+      <div key="row">
+        <Row />
+      </div>,
+      // This one needs a fiber when the context changes, so the provider has one too.
+      <React.Activity key="hidden" mode="hidden">
+        <b />
+      </React.Activity>,
+    ];
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return <Context value={value}>{children}</Context>;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>0</div>
+        <b hidden={true} />
+      </>,
+    );
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>1</div>
+        <b hidden={true} />
+      </>,
+    );
+  });
+
+  it('continues after a provider with a new value was removed', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setIsRemoved;
+    let setText;
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <b /> : null;
+    }
+    const row = <Row />;
+    function Provider({value}) {
+      const [isRemoved, _setIsRemoved] = useState(false);
+      setIsRemoved = _setIsRemoved;
+      return (
+        <div>{isRemoved ? null : <Context value={value}>{row}</Context>}</div>
+      );
+    }
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <p>
+          <Provider value={value} />
+        </p>
+      );
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    ReactNoop.flushSync(() => setIsRemoved(true));
+    // If this threw, it would start over.
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <p>
+        <div />
+      </p>,
+    );
+  });
+
+  it.each(['context', 'context as a child', 'store'])(
+    'updates a new reader of a %s that changed while it was paused',
+    async kind => {
+      const Context = React.createContext(0);
+      let value = 0;
+      const listeners = new Set();
+      function subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+      let setValue;
+      let setShow;
+      let setText;
+      function Reader() {
+        return kind === 'store'
+          ? React.useSyncExternalStore(subscribe, () => value)
+          : React.useContext(Context);
+      }
+      function Row({show}) {
+        return (
+          <p>
+            {show ? (
+              kind === 'context as a child' ? (
+                <b>{Context}</b>
+              ) : (
+                <b>
+                  <Reader />
+                </b>
+              )
+            ) : null}
+          </p>
+        );
+      }
+      function Rows() {
+        const [show, _setShow] = useState(false);
+        setShow = _setShow;
+        return (
+          <div>
+            <Row show={show} />
+          </div>
+        );
+      }
+      const rows = <Rows />;
+      function App() {
+        const [state, _setState] = useState(0);
+        setValue = _setState;
+        return <Context value={state}>{rows}</Context>;
+      }
+      function Text({text}) {
+        Scheduler.log(text);
+        return null;
+      }
+      function Texts() {
+        const [text, _setText] = useState('A');
+        setText = _setText;
+        return (
+          <>
+            <Text text={text + 1} />
+            <Text text={text + 2} />
+          </>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() =>
+        root.render(
+          <>
+            <App />
+            <Texts />
+          </>,
+        ),
+      );
+      assertLog(['A1', 'A2']);
+
+      startTransition(() => {
+        setShow(true);
+        setText('B');
+      });
+      await waitFor(['B1']);
+      ReactNoop.flushSync(() => {
+        value = 1;
+        listeners.forEach(listener => listener());
+        setValue(1);
+      });
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>
+            <b>1</b>
+          </p>
+        </div>,
+      );
+    },
+  );
 
   describe('with several paused renders or updates in between', () => {
     function createApp() {
@@ -1312,7 +1546,9 @@ describe('ReactResumingRegressions', () => {
         startTransition(() =>
           second.render([
             <Other key="a" />,
-            <suspensey-thing key="b" src="A" timeout={100} />,
+            <React.ViewTransition key="b">
+              <suspensey-thing src="A" timeout={100} />
+            </React.ViewTransition>,
           ]),
         ),
       );
@@ -1320,7 +1556,6 @@ describe('ReactResumingRegressions', () => {
       first = ReactNoop.createRoot();
     }
 
-    // @gate enableSuspenseyImages
     it('still cleans up what was deleted', async () => {
       await createRoots();
       function Child() {
@@ -1346,7 +1581,6 @@ describe('ReactResumingRegressions', () => {
       expect(log).toEqual(['cleanup']);
     });
 
-    // @gate enableSuspenseyImages
     it('does not create what is next to a deleted component again', async () => {
       await createRoots();
       function Child() {
@@ -1371,7 +1605,6 @@ describe('ReactResumingRegressions', () => {
       );
     });
 
-    // @gate enableSuspenseyImages
     it('calls componentDidUpdate with the previous props', async () => {
       await createRoots();
       function Notifier({count}) {

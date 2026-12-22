@@ -52,7 +52,6 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   IncompleteClassComponent,
-  ScopeComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 import isArray from 'shared/isArray';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
@@ -61,7 +60,6 @@ import {checkPropStringCoercion} from 'shared/CheckStringCoercion';
 
 import {getPublicInstance} from './ReactFiberConfigTestHost';
 import {ConcurrentRoot, LegacyRoot} from 'react-reconciler/src/ReactRootTags';
-import {enableReactTestRendererWarning} from 'shared/ReactFeatureFlags';
 
 import noop from 'shared/noop';
 import type {WorkTag} from 'react-reconciler/src/ReactWorkTags';
@@ -242,7 +240,6 @@ function toTree(node: null | Fiber): $FlowFixMe {
     case ForwardRef:
     case MemoComponent:
     case IncompleteClassComponent:
-    case ScopeComponent:
       return childrenToTree(getCurrentFirstChild(node));
     default:
       throw new Error(
@@ -478,10 +475,7 @@ function create(
   unstable_flushSync: typeof flushSyncFromReconciler,
 } {
   if (__DEV__) {
-    if (
-      enableReactTestRendererWarning === true &&
-      global.IS_REACT_NATIVE_TEST_ENVIRONMENT !== true
-    ) {
+    if (global.IS_REACT_NATIVE_TEST_ENVIRONMENT !== true) {
       console.error(
         'react-test-renderer is deprecated. See https://react.dev/warnings/react-test-renderer',
       );

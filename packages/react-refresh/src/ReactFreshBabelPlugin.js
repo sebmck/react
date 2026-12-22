@@ -323,7 +323,7 @@ export default function (babel, opts = {}) {
       // Prefer to hash when we can (e.g. outside of ASTExplorer).
       // This makes it deterministically compact, even if there's
       // e.g. a useState initializer with some code inside.
-      // We also need it for www that has transforms like cx()
+      // We also need it for transforms like cx()
       // that don't understand if something is part of a string.
       finalKey = require('crypto')
         .createHash('sha1')

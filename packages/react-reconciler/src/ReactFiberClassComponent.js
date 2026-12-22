@@ -17,10 +17,7 @@ import {
   Snapshot,
   MountLayoutDev,
 } from './ReactFiberFlags';
-import {
-  disableLegacyContext,
-  enableSchedulingProfiler,
-} from 'shared/ReactFeatureFlags';
+import {enableSchedulingProfiler} from 'shared/ReactFeatureFlags';
 import ReactStrictModeWarnings from './ReactStrictModeWarnings';
 import {get as getInstance, set as setInstance} from 'shared/ReactInstanceMap';
 import shallowEqual from 'shared/shallowEqual';
@@ -46,13 +43,7 @@ import {
 } from './ReactFiberClassUpdateQueue';
 import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {NoLanes} from './ReactFiberLane';
-import {
-  cacheContext,
-  getMaskedContext,
-  getUnmaskedContext,
-  hasContextChanged,
-  emptyContextObject,
-} from './ReactFiberLegacyContext';
+import {emptyContextObject} from './ReactFiberLegacyContext';
 import {readContext, checkIfContextChanged} from './ReactFiberNewContext';
 import {requestUpdateLane} from './ReactFiberWorkLoop';
 import {
@@ -72,7 +63,6 @@ let didWarnAboutGetSnapshotBeforeUpdateWithoutDidUpdate;
 let didWarnAboutLegacyLifecyclesAndDerivedState;
 let didWarnAboutUndefinedDerivedState;
 let didWarnAboutDirectlyAssigningPropsToState;
-let didWarnAboutContextTypeAndContextTypes;
 let didWarnAboutContextTypes;
 let didWarnAboutChildContextTypes;
 let didWarnAboutInvalidateContextType;
@@ -85,7 +75,6 @@ if (__DEV__) {
   didWarnAboutLegacyLifecyclesAndDerivedState = new Set<string>();
   didWarnAboutDirectlyAssigningPropsToState = new Set<string>();
   didWarnAboutUndefinedDerivedState = new Set<string>();
-  didWarnAboutContextTypeAndContextTypes = new Set<string>();
   didWarnAboutContextTypes = new Set<mixed>();
   didWarnAboutChildContextTypes = new Set<mixed>();
   didWarnAboutInvalidateContextType = new Set<string>();
@@ -321,62 +310,22 @@ function checkClassInstance(workInProgress: Fiber, ctor: any, newProps: any) {
       );
     }
 
-    if (disableLegacyContext) {
-      if (ctor.childContextTypes && !didWarnAboutChildContextTypes.has(ctor)) {
-        didWarnAboutChildContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy childContextTypes API which was removed in React 19. ' +
-            'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-      if (ctor.contextTypes && !didWarnAboutContextTypes.has(ctor)) {
-        didWarnAboutContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy contextTypes API which was removed in React 19. ' +
-            'Use React.createContext() with static contextType instead. ' +
-            '(https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-    } else {
-      if (instance.contextTypes) {
-        console.error(
-          'contextTypes was defined as an instance property on %s. Use a static ' +
-            'property to define contextTypes instead.',
-          name,
-        );
-      }
-
-      if (
-        ctor.contextType &&
-        ctor.contextTypes &&
-        !didWarnAboutContextTypeAndContextTypes.has(ctor)
-      ) {
-        didWarnAboutContextTypeAndContextTypes.add(ctor);
-        console.error(
-          '%s declares both contextTypes and contextType static properties. ' +
-            'The legacy contextTypes property will be ignored.',
-          name,
-        );
-      }
-      if (ctor.childContextTypes && !didWarnAboutChildContextTypes.has(ctor)) {
-        didWarnAboutChildContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy childContextTypes API which will soon be removed. ' +
-            'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-      if (ctor.contextTypes && !didWarnAboutContextTypes.has(ctor)) {
-        didWarnAboutContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy contextTypes API which will soon be removed. ' +
-            'Use React.createContext() with static contextType instead. ' +
-            '(https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
+    if (ctor.childContextTypes && !didWarnAboutChildContextTypes.has(ctor)) {
+      didWarnAboutChildContextTypes.add(ctor);
+      console.error(
+        '%s uses the legacy childContextTypes API which was removed in React 19. ' +
+          'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
+        name,
+      );
+    }
+    if (ctor.contextTypes && !didWarnAboutContextTypes.has(ctor)) {
+      didWarnAboutContextTypes.add(ctor);
+      console.error(
+        '%s uses the legacy contextTypes API which was removed in React 19. ' +
+          'Use React.createContext() with static contextType instead. ' +
+          '(https://react.dev/link/legacy-context)',
+        name,
+      );
     }
 
     if (typeof instance.componentShouldUpdate === 'function') {
@@ -505,8 +454,6 @@ function constructClassInstance(
   ctor: any,
   props: any,
 ): any {
-  let isLegacyContextConsumer = false;
-  let unmaskedContext = emptyContextObject;
   let context = emptyContextObject;
   const contextType = ctor.contextType;
 
@@ -550,14 +497,6 @@ function constructClassInstance(
 
   if (typeof contextType === 'object' && contextType !== null) {
     context = readContext(contextType as any);
-  } else if (!disableLegacyContext) {
-    unmaskedContext = getUnmaskedContext(workInProgress, ctor, true);
-    const contextTypes = ctor.contextTypes;
-    isLegacyContextConsumer =
-      contextTypes !== null && contextTypes !== undefined;
-    context = isLegacyContextConsumer
-      ? getMaskedContext(workInProgress, unmaskedContext)
-      : emptyContextObject;
   }
 
   let instance = new ctor(props, context);
@@ -668,12 +607,6 @@ function constructClassInstance(
     }
   }
 
-  // Cache unmasked context so we can avoid recreating masked context unless necessary.
-  // ReactFiberLegacyContext usually updates this cache but can't for newly-created instances.
-  if (isLegacyContextConsumer) {
-    cacheContext(workInProgress, unmaskedContext, context);
-  }
-
   return instance;
 }
 
@@ -753,11 +686,8 @@ function mountClassInstance(
   const contextType = ctor.contextType;
   if (typeof contextType === 'object' && contextType !== null) {
     instance.context = readContext(contextType);
-  } else if (disableLegacyContext) {
-    instance.context = emptyContextObject;
   } else {
-    const unmaskedContext = getUnmaskedContext(workInProgress, ctor, true);
-    instance.context = getMaskedContext(workInProgress, unmaskedContext);
+    instance.context = emptyContextObject;
   }
 
   if (__DEV__) {
@@ -870,9 +800,6 @@ function updateClassInstance(
   let nextContext = emptyContextObject;
   if (typeof contextType === 'object' && contextType !== null) {
     nextContext = readContext(contextType);
-  } else if (!disableLegacyContext) {
-    const nextUnmaskedContext = getUnmaskedContext(workInProgress, ctor, true);
-    nextContext = getMaskedContext(workInProgress, nextUnmaskedContext);
   }
 
   const getDerivedStateFromProps = ctor.getDerivedStateFromProps;
@@ -919,7 +846,6 @@ function updateClassInstance(
   if (
     unresolvedOldProps === unresolvedNewProps &&
     oldState === newState &&
-    !hasContextChanged() &&
     !checkHasForceUpdateAfterProcessing() &&
     !(
       current !== null &&

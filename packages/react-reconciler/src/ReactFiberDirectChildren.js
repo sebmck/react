@@ -12,7 +12,6 @@ import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
 import type {Flags} from './ReactFiberFlags';
 
-import isArray from 'shared/isArray';
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 
@@ -388,16 +387,6 @@ function mountChildren(
   container: Container,
   renderLanes: Lanes,
 ): boolean {
-  if (
-    typeof children === 'object' &&
-    children !== null &&
-    children.$$typeof === undefined &&
-    !isArray(children)
-  ) {
-    // A generator can only be read once. If something after it needs a fiber, it would be
-    // empty the next time.
-    return false;
-  }
   let child = mountChildFibers(fiber, null, children, NoLanes);
   fiber.child = child;
   while (child !== null) {
