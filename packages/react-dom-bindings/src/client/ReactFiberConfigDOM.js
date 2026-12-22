@@ -1031,8 +1031,13 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  // Unlike setting its textContent, this also works for a script.
-  setScriptText(domElement, '');
+  if (domElement.nodeName === 'HEAD') {
+    // Titles and stylesheets of other components are in here too.
+    clearHead(domElement);
+  } else {
+    // Unlike setting its textContent, this also works for a script.
+    setScriptText(domElement, '');
+  }
 }
 
 export function commitTextUpdate(
@@ -1352,7 +1357,13 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  getInlineStyle(instance).setProperty('display', 'none', 'important');
+  const style = getInlineStyle(instance);
+  if (style.setProperty) {
+    style.setProperty('display', 'none', 'important');
+  } else {
+    // React Aria has a portal into a document of its own, made of plain objects.
+    style.display = 'none';
+  }
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -4996,9 +5007,6 @@ export function releaseSingletonInstance(
   // These properties aren't cleared by updateProperties when their next
   // value is null. Normally that is handled by replacing/removing the host
   // instance, but a singleton cannot be removed.
-  // TODO: HostSingleton updates do not currently schedule ContentReset when
-  // dangerouslySetInnerHTML becomes undefined, so an ordinary update can leave
-  // the previous HTML in place. This only handles the release path.
   if (props.dangerouslySetInnerHTML != null) {
     instance.textContent = '';
   }
@@ -5971,7 +5979,13 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
 function indexStyleTag(index: StylesheetIndex, node: Element): void {
   // $FlowFixMe[prop-missing]
   const hrefs: void | string = node.dataset.href;
-  if (node.nodeName === 'STYLE' && hrefs !== undefined) {
+  if (
+    node.nodeName === 'STYLE' &&
+    hrefs !== undefined &&
+    // It belongs to a boundary that isn't shown yet. If that failed on the server,
+    // nothing ever turns it on.
+    node.getAttribute('media') !== 'not all'
+  ) {
     hrefs.split(' ').forEach(href => {
       if (!index.styles.has(href)) {
         index.styles.set(href, node);
@@ -6862,8 +6876,12 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
-  // A field can have the name "reset", and form.reset would be that field.
+  // A field can have the name "reset", and form.reset would be that field. Otherwise,
+  // libraries like React Aria put their own function there, to know who resets it.
+  const reset: any = form.reset;
   // $FlowFixMe[method-unbinding]
-  HTMLFormElement.prototype.reset.call(form);
+  (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
+    form,
+  );
   ReactBrowserEventEmitterSetEnabled(false);
 }

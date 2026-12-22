@@ -2093,7 +2093,21 @@ function updateHostSingleton(
     hydration.claimHydratableSingleton(workInProgress);
   }
 
-  const nextChildren = workInProgress.pendingProps.children;
+  const nextProps = workInProgress.pendingProps;
+  const nextChildren = nextProps.children;
+  if (current !== null) {
+    const prevProps = current.memoizedProps;
+    if (
+      // Text in a singleton always has its own fiber. So without children, this
+      // is content that only the host knows about.
+      prevProps.children == null &&
+      shouldSetTextContent(workInProgress.type, prevProps) &&
+      (nextChildren != null ||
+        !shouldSetTextContent(workInProgress.type, nextProps))
+    ) {
+      workInProgress.flags |= ContentReset;
+    }
+  }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   markRef(current, workInProgress);
   if (current === null) {
