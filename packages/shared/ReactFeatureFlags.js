@@ -68,9 +68,6 @@ export const enableLegacyFBSupport: boolean = false;
 // Fix gated tests that fail with this flag enabled before turning it back on.
 export const enableYieldingBeforePassive: boolean = false;
 
-// Experiment to intentionally yield less to block high framerate animations.
-export const enableThrottledScheduling: boolean = false;
-
 export const enableAsyncIterableChildren = __EXPERIMENTAL__;
 
 // Support thenables with status 'pending_weak' in Flight. A weak-pending

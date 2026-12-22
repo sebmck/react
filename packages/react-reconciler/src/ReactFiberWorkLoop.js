@@ -58,7 +58,6 @@ import {
   enableInfiniteRenderLoopDetectionForceThrow,
   enableComponentPerformanceTrack,
   enableYieldingBeforePassive,
-  enableThrottledScheduling,
   enableViewTransition,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
@@ -3070,8 +3069,6 @@ function renderRoot(
         // can't trust the result of `shouldYield`, because the host I/O is
         // likely mocked.
         workLoopSync();
-      } else if (enableThrottledScheduling) {
-        workLoopConcurrent(includesNonIdleWork(lanes));
       } else {
         workLoopConcurrentByScheduler();
       }
@@ -3145,24 +3142,6 @@ export function canPauseRender(): boolean {
 
 export function shouldPauseRender(): boolean {
   return isRenderingConcurrently && shouldYield();
-}
-
-/** @noinline */
-function workLoopConcurrent(nonIdle: boolean) {
-  isRenderingConcurrently = true;
-  // We yield every other "frame" when rendering Transition or Retries. Those are blocking
-  // revealing new content. The purpose of this yield is not to avoid the overhead of yielding,
-  // which is very low, but rather to intentionally block any frequently occurring other main
-  // thread work like animations from starving our work. In other words, the purpose of this
-  // is to reduce the framerate of animations to 30 frames per second.
-  // For Idle work we yield every 5ms to keep animations going smooth.
-  if (workInProgress !== null) {
-    const yieldAfter = now() + (nonIdle ? 25 : 5);
-    do {
-      // $FlowFixMe[incompatible-type] flow doesn't know that now() is side-effect free
-      performUnitOfWork(workInProgress);
-    } while (workInProgress !== null && now() < yieldAfter);
-  }
 }
 
 /** @noinline */
