@@ -46,6 +46,30 @@ async function checkBuild(build) {
         await measureRuns(page, 'measureFill', rows)
       );
     }
+    for (const pairs of [1000, 2000, 4000]) {
+      printMedian(
+        `Replace siblings and add nested children in ${pairs} pairs`,
+        await measureRuns(page, 'measureNestedInsertions', pairs)
+      );
+      printMedian(
+        `Update ${pairs} pairs with one snapshot`,
+        await measureRuns(page, 'measureMixedSnapshots', pairs)
+      );
+    }
+    for (const cells of [1000, 2000, 4000]) {
+      printMedian(
+        `Reveal ${cells} empty cells before a stable tail`,
+        await measureRuns(page, 'measureRevealingCells', cells, false)
+      );
+      printMedian(
+        `Reveal ${cells} empty cells through their own state`,
+        await measureRuns(page, 'measureRevealingCells', cells, true)
+      );
+      printMedian(
+        `Move ${cells} keyed elements past empty cells`,
+        await measureRuns(page, 'measureMovesPastEmptyCells', cells)
+      );
+    }
     for (const mode of ['end', 'holes', 'alternate']) {
       for (const rows of [8000, 16000]) {
         printMedian(

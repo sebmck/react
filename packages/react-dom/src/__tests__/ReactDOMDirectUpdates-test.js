@@ -771,6 +771,102 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.textContent).toBe('222');
   });
 
+  it('moves keyed children past empty siblings in order', async () => {
+    const Empty = () => null;
+    const App = ({order}) => (
+      <div>
+        {order.map(id => (id < 0 ? <Empty key={id} /> : <b key={id}>{id}</b>))}
+      </div>
+    );
+    await render(<App order={[1, 2, 3, -1, -2, -3, 4]} />);
+    const list = container.firstChild;
+    const [one, two, three, tail] = list.children;
+    // Each empty sibling stays in place, so all three moves target the tail.
+    const insert = jest.spyOn(list, 'insertBefore');
+    try {
+      await render(<App order={[-1, 3, -2, 1, -3, 2, 4]} />);
+      expect(insert).toHaveBeenCalledTimes(3);
+      [three, one, two].forEach((node, i) => {
+        expect(insert.mock.calls[i][0]).toBe(node);
+        expect(insert.mock.calls[i][1]).toBe(tail);
+        expect(list.children[i]).toBe(node);
+      });
+      expect(list.lastChild).toBe(tail);
+    } finally {
+      insert.mockRestore();
+    }
+  });
+
+  function countSiblingReads(fiber) {
+    let sibling = fiber.sibling;
+    let reads = 0;
+    Object.defineProperty(fiber, 'sibling', {
+      get() {
+        reads++;
+        return sibling;
+      },
+      set(next) {
+        sibling = next;
+      },
+      configurable: true,
+    });
+    return () => reads;
+  }
+
+  it('looks past a run of empty siblings only once when revealing them', async () => {
+    const setters = [];
+    function Cell({index, show}) {
+      const [visible, setVisible] = React.useState(false);
+      setters[index] = setVisible;
+      return show || visible ? <b>{index < 100 ? 'a' : 'b'}</b> : null;
+    }
+    function App({show}) {
+      const cells = [];
+      for (let i = 0; i < 200; i++) {
+        if (i === 100) {
+          cells.push(<i key="middle">|</i>);
+        }
+        cells.push(<Cell key={i} index={i} show={show} />);
+      }
+      return (
+        <section>
+          <div>{cells}</div>
+          <u>outside</u>
+        </section>
+      );
+    }
+    await render(<App show={false} />);
+    const [list, outside] = container.firstChild.children;
+    const separator = list.firstChild;
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    // Without a shared insertion point every earlier cell visits this one.
+    let cell = list[key].child;
+    for (let i = 1; i < 100; i++) {
+      cell = cell.sibling;
+    }
+    const reads = countSiblingReads(cell);
+    function checkList(show) {
+      expect(container.firstChild.firstChild).toBe(list);
+      expect(list.nextSibling).toBe(outside);
+      expect(list.textContent).toBe(
+        show ? 'a'.repeat(100) + '|' + 'b'.repeat(100) : '|',
+      );
+      expect(list.children[show ? 100 : 0]).toBe(separator);
+    }
+    await render(<App show={true} />);
+    checkList(true);
+    await render(<App show={false} />);
+    checkList(false);
+    // This time the new children have Placement instead of a direct update.
+    await act(() => {
+      for (let i = 0; i < setters.length; i++) {
+        setters[i](true);
+      }
+    });
+    checkList(true);
+    expect(reads()).toBeLessThan(50);
+  });
+
   it('finds the place of many removed children without starting over', async () => {
     const App = ({count, value}) => (
       <div>
@@ -785,22 +881,10 @@ describe('ReactDOMDirectUpdates', () => {
     const list = container.querySelector('ul');
     const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
     // Counts how often it looks at the first child to get to the others.
-    const first = list[key].child;
-    let sibling = first.sibling;
-    let reads = 0;
-    Object.defineProperty(first, 'sibling', {
-      get() {
-        reads++;
-        return sibling;
-      },
-      set(next) {
-        sibling = next;
-      },
-      configurable: true,
-    });
+    const reads = countSiblingReads(list[key].child);
     await render(<App count={500} value={1} />);
     expect(container.querySelectorAll('li').length).toBe(500);
-    expect(reads).toBeLessThan(50);
+    expect(reads()).toBeLessThan(50);
   });
 
   it('ignores functions and symbols that an update adds', async () => {

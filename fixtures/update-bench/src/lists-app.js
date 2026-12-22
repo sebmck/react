@@ -1,4 +1,4 @@
-import {startTransition, Suspense, useState} from 'react';
+import {Component, Profiler, startTransition, Suspense, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
@@ -98,6 +98,150 @@ window.measureRemoval = (rowCount, keptCount, mode) => {
   if (leftCount !== keptCount) {
     throw new Error(`${leftCount} rows are left instead of ${keptCount}.`);
   }
+  return duration;
+};
+
+// Changes inside the spans mustn't restart the search for the next sibling.
+window.measureNestedInsertions = count => {
+  const app = mount(({value}) => {
+    const rows = [];
+    for (let i = 0; i < count; i++) {
+      rows.push(value ? <b key={i} /> : <i key={i} />);
+      rows.push(<span key={i + count}>{value && <em />}</span>);
+    }
+    return <div>{rows}</div>;
+  }, false);
+  const duration = measureSync(() => app.setValue(true));
+  const pairs = app.container.querySelectorAll('b + span > em').length;
+  app.unmount();
+  if (pairs !== count) {
+    throw new Error(`Expected ${count} pairs, found ${pairs}.`);
+  }
+  return duration;
+};
+
+// A single snapshot among siblings with and without work fibers mustn't
+// make React revisit every changed span for each Profiler.
+window.measureMixedSnapshots = count => {
+  let snapshots = 0;
+  class Snapshot extends Component {
+    getSnapshotBeforeUpdate() {
+      snapshots++;
+      return null;
+    }
+    componentDidUpdate() {}
+    render() {
+      return <i>{this.props.value}</i>;
+    }
+  }
+  const app = mount(({value}) => {
+    const rows = [];
+    for (let i = 0; i < count; i++) {
+      rows.push(<span key={i}>{value}</span>);
+      rows.push(
+        <Profiler key={i + count} id="row" onRender={() => {}}>
+          {i === 0 ? <Snapshot value={value} /> : <b>{value}</b>}
+        </Profiler>
+      );
+    }
+    return <div>{rows}</div>;
+  }, 0);
+  const duration = measureSync(() => app.setValue(1));
+  const text = app.container.textContent;
+  app.unmount();
+  if (snapshots !== 1 || text !== '1'.repeat(2 * count)) {
+    throw new Error('Expected one snapshot and all rows updated.');
+  }
+  return duration;
+};
+
+function OptionalCell({visible, index}) {
+  return visible ? <b>{index}</b> : null;
+}
+
+function StatefulCell({index, setters}) {
+  const [visible, setVisible] = useState(false);
+  setters[index] = setVisible;
+  return visible ? <b>{index}</b> : null;
+}
+
+// The parent can reveal every cell, or each cell can update its own state.
+// In both cases, only the first row should have to search for the tail.
+window.measureRevealingCells = (count, local) => {
+  const setters = [];
+  const app = mount(({value}) => {
+    const cells = [];
+    for (let i = 0; i < count; i++) {
+      cells.push(
+        local ? (
+          <StatefulCell key={i} index={i} setters={setters} />
+        ) : (
+          <OptionalCell key={i} visible={value} index={i} />
+        )
+      );
+    }
+    cells.push(<u key="tail">tail</u>);
+    return <div>{cells}</div>;
+  }, false);
+  const parent = app.container.firstChild;
+  const tail = parent.lastChild;
+  const duration = measureSync(() => {
+    if (local) {
+      for (const setVisible of setters) {
+        setVisible(true);
+      }
+    } else {
+      app.setValue(true);
+    }
+  });
+  if (parent.lastChild !== tail || parent.childElementCount !== count + 1) {
+    throw new Error('Missing cells or replaced tail.');
+  }
+  let cell = parent.firstChild;
+  for (let i = 0; i < count; i++) {
+    if (cell.textContent !== String(i)) {
+      throw new Error(`Cell ${i} is out of order.`);
+    }
+    cell = cell.nextSibling;
+  }
+  app.unmount();
+  return duration;
+};
+
+// Empty components between moves prevent the adjacent placements from
+// sharing an insertion point unless the search remembers what it skipped.
+window.measureMovesPastEmptyCells = count => {
+  const app = mount(({value}) => {
+    const cells = [];
+    for (let i = 0; i < count; i++) {
+      if (value) {
+        cells.push(<OptionalCell key={i + count} visible={false} />);
+      }
+      const id = value ? count - 1 - i : i;
+      cells.push(<b key={id}>{id}</b>);
+    }
+    if (!value) {
+      for (let i = 0; i < count; i++) {
+        cells.push(<OptionalCell key={i + count} visible={false} />);
+      }
+    }
+    cells.push(<u key="tail">tail</u>);
+    return <div>{cells}</div>;
+  }, false);
+  const parent = app.container.firstChild;
+  const nodes = Array.from(parent.childNodes);
+  const duration = measureSync(() => app.setValue(true));
+  let cell = parent.firstChild;
+  for (let i = count - 1; i >= 0; i--) {
+    if (cell !== nodes[i]) {
+      throw new Error(`Cell ${i} was replaced or moved out of order.`);
+    }
+    cell = cell.nextSibling;
+  }
+  if (cell !== nodes[count] || cell.nextSibling !== null) {
+    throw new Error('Expected the original tail after the last moved cell.');
+  }
+  app.unmount();
   return duration;
 };
 
