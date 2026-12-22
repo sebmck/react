@@ -1111,6 +1111,15 @@ export function scheduleUpdateOnFiber(
   } else {
     // This is a normal update, scheduled from outside the render phase. For
     // example, during an input event.
+    if ((executionContext & (RenderContext | CommitContext)) === NoContext) {
+      // Nothing that React did led to this update, so it isn't nested in the
+      // ones before it, even if some of those haven't rendered yet.
+      nestedUpdateCount = 0;
+      if (__DEV__) {
+        nestedPassiveUpdateCount = 0;
+      }
+    }
+
     if (enableUpdaterTracking) {
       if (isDevToolsPresent) {
         addFiberToLanesMap(root, fiber, lane);
