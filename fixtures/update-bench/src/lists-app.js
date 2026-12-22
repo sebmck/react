@@ -159,22 +159,32 @@ function OptionalCell({visible, index}) {
   return visible ? <b>{index}</b> : null;
 }
 
-function StatefulCell({index, setters}) {
+function StatefulCell({index, setters, pair}) {
   const [visible, setVisible] = useState(false);
   setters[index] = setVisible;
-  return visible ? <b>{index}</b> : null;
+  if (!visible) {
+    return null;
+  }
+  return pair ? (
+    <>
+      <b>{index}</b>
+      <i>details</i>
+    </>
+  ) : (
+    <b>{index}</b>
+  );
 }
 
 // The parent can reveal every cell, or each cell can update its own state.
 // In both cases, only the first row should have to search for the tail.
-window.measureRevealingCells = (count, local) => {
+window.measureRevealingCells = (count, local, pair = false) => {
   const setters = [];
   const app = mount(({value}) => {
     const cells = [];
     for (let i = 0; i < count; i++) {
       cells.push(
         local ? (
-          <StatefulCell key={i} index={i} setters={setters} />
+          <StatefulCell key={i} index={i} setters={setters} pair={pair} />
         ) : (
           <OptionalCell key={i} visible={value} index={i} />
         )
@@ -194,7 +204,8 @@ window.measureRevealingCells = (count, local) => {
       app.setValue(true);
     }
   });
-  if (parent.lastChild !== tail || parent.childElementCount !== count + 1) {
+  const expected = pair ? count * 2 : count;
+  if (parent.lastChild !== tail || parent.childElementCount !== expected + 1) {
     throw new Error('Missing cells or replaced tail.');
   }
   let cell = parent.firstChild;
@@ -203,6 +214,12 @@ window.measureRevealingCells = (count, local) => {
       throw new Error(`Cell ${i} is out of order.`);
     }
     cell = cell.nextSibling;
+    if (pair) {
+      if (cell.textContent !== 'details') {
+        throw new Error(`Missing details for cell ${i}.`);
+      }
+      cell = cell.nextSibling;
+    }
   }
   app.unmount();
   return duration;

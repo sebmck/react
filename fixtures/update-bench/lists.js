@@ -66,6 +66,10 @@ async function checkBuild(build) {
         await measureRuns(page, 'measureRevealingCells', cells, true)
       );
       printMedian(
+        `Reveal two elements per cell through ${cells} local updates`,
+        await measureRuns(page, 'measureRevealingCells', cells, true, true)
+      );
+      printMedian(
         `Move ${cells} keyed elements past empty cells`,
         await measureRuns(page, 'measureMovesPastEmptyCells', cells)
       );
