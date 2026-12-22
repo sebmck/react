@@ -603,6 +603,42 @@ describe('ReactDOMDirectUpdates', () => {
     ]);
   });
 
+  it('only looks at each update once to call getSnapshotBeforeUpdate', async () => {
+    class Snapshot extends React.Component {
+      getSnapshotBeforeUpdate() {
+        return null;
+      }
+      componentDidUpdate() {}
+      render() {
+        return this.props.value;
+      }
+    }
+    const App = ({count, value}) => {
+      const items = Array.from({length: count}, (_, i) => i);
+      return (
+        <div>
+          {[
+            ...items.map(i => (
+              <p key={i} className="row">
+                <Snapshot value={value} />
+              </p>
+            )),
+            ...items.map(i => (
+              <React.Profiler key={-i - 1} id="fiber" onRender={() => {}}>
+                <Snapshot value={value} />
+              </React.Profiler>
+            )),
+          ]}
+        </div>
+      );
+    };
+
+    const {reads} = await countReadsOfRows(App, 20);
+    const twice = await countReadsOfRows(App, 40);
+    expect(twice.text).toBe('1'.repeat(80));
+    expect(twice.reads).toBeLessThan(reads * 2.5);
+  });
+
   it('only goes through a list once if what is in it adds something too', async () => {
     const App = ({count, value}) => {
       const rows = Array.from({length: count}, (_, i) =>
