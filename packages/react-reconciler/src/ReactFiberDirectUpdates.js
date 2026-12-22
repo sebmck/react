@@ -421,7 +421,9 @@ function updateInside(
       if (node === permanentOwner) {
         childOfOwner = child;
       }
-      releaseUnusedWork(child, false);
+      if (child.alternate !== null) {
+        releaseUnusedWork(child, false);
+      }
       const childStatus = compareUnchanged(child);
       if (childStatus === GoInside) {
         enterUnchanged(child);
@@ -433,7 +435,9 @@ function updateInside(
       if (childStatus === HasFiber) {
         work = newWork;
       } else {
-        releaseUnusedWork(child, true);
+        if (child.alternate !== null) {
+          releaseUnusedWork(child, true);
+        }
         if (childStatus === UpdatedDirectly) {
           status = UpdatedDirectly;
         }
@@ -1105,6 +1109,17 @@ const NeedsComparison = 2;
 // To find out whether a node with a key is new or gone, all others are looked at.
 const MAX_CHILDREN_TO_SEARCH = 32;
 
+// Most children are, and this is a lot faster than getNextProps.
+function isSameElement(child: Fiber, nextChild: any): boolean {
+  return (
+    child.elementType !== null &&
+    child.elementType === nextChild.type &&
+    child.key === nextChild.key &&
+    child.tag !== Fragment &&
+    !(enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY)
+  );
+}
+
 // Whether the next children are the same nodes in the same places. What's removed goes in the
 // list before anything in the others does.
 function compareNodes(
@@ -1132,8 +1147,9 @@ function compareNodes(
     }
     if (
       existing !== null && hasNext
-        ? getNextProps(existing, nextChild) !== OtherNode &&
-          !(enableOptimisticKey && existing.key === REACT_OPTIMISTIC_KEY)
+        ? isSameElement(existing, nextChild) ||
+          (getNextProps(existing, nextChild) !== OtherNode &&
+            !(enableOptimisticKey && existing.key === REACT_OPTIMISTIC_KEY))
         : existing === null && !hasNext
     ) {
       continue;
@@ -1353,18 +1369,31 @@ function updateChildren(
     if (hasNoNode(nextChild)) {
       continue;
     }
-    const props = child !== null ? getNextProps(child, nextChild) : OtherNode;
+    let props: any = OtherNode;
+    let ref = null;
+    if (child !== null) {
+      if (isSameElement(child, nextChild)) {
+        props = nextChild.props;
+        if (props.ref !== undefined) {
+          ref = props.ref;
+        }
+      } else {
+        props = getNextProps(child, nextChild);
+        ref = refOfNextProps;
+      }
+    }
     if (child === null || props === OtherNode) {
       if (!addChild(parent, nextChild, i)) {
         return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
       }
       continue;
     }
-    const ref = refOfNextProps;
     if (parent === permanentOwner) {
       childOfOwner = child;
     }
-    releaseUnusedWork(child, false);
+    if (child.alternate !== null) {
+      releaseUnusedWork(child, false);
+    }
     const childStatus =
       __DEV__ && nextChild._debugInfo != null
         ? needFiber(child, props, ref)
@@ -1379,7 +1408,9 @@ function updateChildren(
       addWork(parent, nextProps, nextRef, earlyWork, newWork);
       didCreateWork = true;
     } else {
-      releaseUnusedWork(child, true);
+      if (child.alternate !== null) {
+        releaseUnusedWork(child, true);
+      }
       if (childStatus === UpdatedDirectly) {
         status = UpdatedDirectly;
       }
