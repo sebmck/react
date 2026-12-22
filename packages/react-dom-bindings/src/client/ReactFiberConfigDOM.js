@@ -106,6 +106,7 @@ import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
+import joinTitleChildren from '../shared/joinTitleChildren';
 import setTextContent, {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
@@ -412,6 +413,13 @@ export function resetAfterCommit(containerInfo: Container): void {
   selectionInformation = null;
 }
 
+// The reconciler doesn't create anything for the children of a hoistable.
+function getHoistableProps(type: string, props: any): any {
+  return type === 'title' && Array.isArray(props.children)
+    ? {...props, children: joinTitleChildren(props.children)}
+    : props;
+}
+
 export function createHoistableInstance(
   type: string,
   props: Props,
@@ -425,7 +433,7 @@ export function createHoistableInstance(
   const domElement: Instance = ownerDocument.createElement(type);
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
-  setInitialProperties(domElement, type, props);
+  setInitialProperties(domElement, type, getHoistableProps(type, props));
   markNodeAsHoistable(domElement);
   return domElement;
 }
@@ -756,6 +764,8 @@ export function canSkipUpdate(type: string): boolean {
     case 'select':
     case 'option':
     case 'form':
+    // Its children are its text.
+    case 'title':
       return false;
     default:
       return true;
@@ -964,6 +974,10 @@ export function commitUpdate(
       // Scripts that we create never run, but this one would if its type changed.
       newProps = {...newProps, type: currentType};
     }
+  }
+  if (type === 'title' && isMarkedHoistable(domElement)) {
+    oldProps = getHoistableProps(type, oldProps);
+    newProps = getHoistableProps(type, newProps);
   }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
@@ -5803,7 +5817,7 @@ export function hydrateHoistable(
       } else {
         moveIntoHead(ownerDocument, instance);
       }
-      setInitialProperties(instance, type, props);
+      setInitialProperties(instance, type, getHoistableProps(type, props));
       precacheFiberNode(internalInstanceHandle, instance);
       markNodeAsHoistable(instance);
       return instance;
