@@ -8263,9 +8263,14 @@ function flushCompletedChunks(request: Request): void {
     // the taint registry as they are written, and a deferred debug object can
     // be written long after this point.
     if (request.status < ABORTING) {
+      // Without a stack, because that keeps this request and everything on it
+      // in memory for as long as something has the signal or its reason.
+      const previousStackTraceLimit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 0;
       const abortReason = new Error(
         'This render completed successfully. All cacheSignals are now aborted to allow clean up of any unused resources.',
       );
+      Error.stackTraceLimit = previousStackTraceLimit;
       request.cacheController.abort(abortReason);
     }
     if (__DEV__) {
