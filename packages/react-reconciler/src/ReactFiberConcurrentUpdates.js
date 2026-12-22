@@ -259,7 +259,10 @@ function detectUpdateOnUnmountedFiber(sourceFiber: Fiber, parent: Fiber) {
       alternate === null &&
       (parent.flags & (Placement | Hydrating)) !== NoFlags
     ) {
-      warnAboutUpdateOnNotYetMountedFiberInDEV(sourceFiber);
+      warnAboutUpdateOnNotYetMountedFiberInDEV(
+        sourceFiber,
+        (parent.flags & Hydrating) !== NoFlags,
+      );
     }
   }
 }

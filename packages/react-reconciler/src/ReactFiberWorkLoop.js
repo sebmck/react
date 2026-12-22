@@ -200,7 +200,7 @@ import {
   OffscreenLane,
   SyncUpdateLanes,
   UpdateLanes,
-  claimNextTransitionDeferredLane,
+  getTransitionDeferredLane,
   checkIfRootIsPrerendering,
   includesOnlyViewTransitionEligibleLanes,
   isGestureRender,
@@ -776,7 +776,10 @@ export function requestDeferredLane(): Lane {
       workInProgressDeferredLane = OffscreenLane;
     } else {
       // Everything else is spawned as a transition.
-      workInProgressDeferredLane = claimNextTransitionDeferredLane();
+      workInProgressDeferredLane = getTransitionDeferredLane(
+        workInProgressRoot as any,
+        workInProgressRootEntangledRenderLanes,
+      );
     }
   }
 
@@ -5313,10 +5316,17 @@ function commitDoubleInvokeEffectsInDEV(root: FiberRoot) {
 }
 
 let didWarnStateUpdateForNotYetMountedComponent: Set<string> | null = null;
-export function warnAboutUpdateOnNotYetMountedFiberInDEV(fiber: Fiber) {
+export function warnAboutUpdateOnNotYetMountedFiberInDEV(
+  fiber: Fiber,
+  isHydrating: boolean,
+) {
   if (__DEV__) {
     if ((executionContext & RenderContext) !== NoContext) {
       // We let the other warning about render phase updates deal with this one.
+      return;
+    }
+    if (isHydrating && (executionContext & CommitContext) !== NoContext) {
+      // A custom element that got its properties can fire an event, or throw an error.
       return;
     }
 

@@ -667,7 +667,7 @@ describe('ReactDOMServerHydration', () => {
     }
   });
 
-  it('should not re-assign properties on hydration', async () => {
+  it('should only assign properties on hydration that are not in the HTML', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
 
@@ -704,7 +704,7 @@ describe('ReactDOMServerHydration', () => {
     expect(customElement.getAttribute('str')).toBe('string');
     expect(customElement.getAttribute('obj')).toBe(null);
     expect(customElement.str).toBe(undefined);
-    expect(customElement.obj).toBe(undefined);
+    expect(customElement.obj).toBe(jsx.props.obj);
   });
 
   it('refers users to apis that support Suspense when something suspends', async () => {
