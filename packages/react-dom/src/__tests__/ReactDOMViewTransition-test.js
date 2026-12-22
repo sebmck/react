@@ -2969,6 +2969,125 @@ describe('ReactDOMViewTransition', () => {
       });
     });
 
+    describe('if several roots have view transitions', () => {
+      let transitions;
+
+      beforeEach(() => {
+        transitions = [];
+        document.startViewTransition = function ({update}) {
+          const transition = {
+            skipped: false,
+            skipTransition() {
+              transition.skipped = true;
+            },
+          };
+          transition.ready = new Promise(resolve => {
+            // Like a browser, this calls it later.
+            transition.start = () => {
+              update();
+              resolve();
+            };
+          });
+          transition.finished = new Promise(resolve => {
+            transition.finish = resolve;
+          });
+          transitions.push(transition);
+          return transition;
+        };
+      });
+
+      afterEach(() => {
+        delete HTMLImageElement.prototype.decode;
+        delete HTMLImageElement.prototype.complete;
+      });
+
+      function createRoots(count) {
+        const roots = [];
+        for (let i = 0; i < count; i++) {
+          roots.push(
+            ReactDOMClient.createRoot(
+              container.appendChild(document.createElement('div')),
+            ),
+          );
+        }
+        return roots;
+      }
+
+      // Unlike `act`, this doesn't run the timers. They end the wait.
+      async function flush() {
+        for (let i = 0; i < 10; i++) {
+          await null;
+        }
+        Scheduler.unstable_flushAllWithoutAsserting();
+        for (let i = 0; i < 10; i++) {
+          await null;
+        }
+      }
+
+      function render(root, children) {
+        startTransition(() => {
+          root.render(<ViewTransition>{children}</ViewTransition>);
+        });
+        return flush();
+      }
+
+      async function play(transition) {
+        transition.start();
+        await flush();
+        transition.finish();
+        await flush();
+      }
+
+      it('runs them one after the other', async () => {
+        const [a, b, c] = createRoots(3);
+        await render(a, <p>A</p>);
+        await render(b, <p>B</p>);
+        await render(c, <p>C</p>);
+        expect(transitions.length).toBe(1);
+
+        // Both of the others waited for this one.
+        await play(transitions[0]);
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(transitions.length).toBe(3);
+        await play(transitions[2]);
+
+        expect(transitions.map(t => t.skipped)).toEqual([false, false, false]);
+        expect(container.textContent).toBe('ABC');
+      });
+
+      it('waits for one that started while a commit waited for an image', async () => {
+        let loadImage;
+        HTMLImageElement.prototype.decode = function () {
+          return new Promise(resolve => {
+            loadImage = resolve;
+          });
+        };
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+          configurable: true,
+          get: () => loadImage === null,
+        });
+
+        const [a, b] = createRoots(2);
+        await render(a, <img src="/slow" />);
+        await render(b, <p>B</p>);
+        expect(transitions.length).toBe(1);
+
+        const load = loadImage;
+        loadImage = null;
+        load();
+        await flush();
+        expect(transitions.length).toBe(1);
+
+        await play(transitions[0]);
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(transitions.map(t => t.skipped)).toEqual([false, false]);
+        expect(container.querySelector('img')).not.toBe(null);
+        expect(container.textContent).toBe('B');
+      });
+    });
+
     // The boundary has no effects, so the transition is the first commit in which
     // anything visits it after the mutation phase.
     it('removes the names it added inside of a boundary that had no effects', async () => {
