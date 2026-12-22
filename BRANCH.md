@@ -74,6 +74,21 @@ These are all in `packages/react-reconciler/src`. Start with the first two:
 | `ReactFiberEarlyRender.js`    | Rendering components while their parent is compared |
 | `ReactFiberPausedRender.js`   | Keeping and continuing a render                     |
 
+### What always has to be true
+
+If you change one of these on purpose, change it here too. They were checked with React's tests in development. The last three don't hold yet, and each of them is a bug or could hide one.
+
+1. Every child of a work fiber has the right `return` before anything walks through it, also if the permanent fiber shares its children.
+2. The list of changes is in the order of the tree. For each parent, removed nodes come first, then new indexes, then everything inside. Children come before their parent.
+3. During a commit, `alternate` of a permanent fiber is the finished work. After its content has moved, it's `null`, unless a paused render still has work for that node.
+4. If a parent remembers its only child with work, no other child has work.
+5. Before a parent is skipped, its `childLanes` have the lanes of all its children.
+6. At the end of a render, nothing counts as revealed or changed anymore, such as providers with a new value.
+7. A hint can only make something faster. If all hints are ignored, the result is the same.
+8. **Not yet:** if adding something fails, its parent is tried again once.
+9. **Not yet:** a list that's cleared leaves none of its flags behind.
+10. **Not yet:** only finished work can be reached from a permanent fiber.
+
 ## Status
 
 Last updated December 22, 2026. Update this in the same commit as the work that changes it.
@@ -92,11 +107,13 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 ### In progress
 
-| Work                                                                 | State                           |
-| -------------------------------------------------------------------- | ------------------------------- |
-| Bundle size                                                          | 0.4 KB saved so far, not merged |
-| Mounting, hydrating and moving: what's still slower than it could be | Measuring                       |
-| Random apps for hydration                                            | Being written                   |
+| Work                                                                  | State                           |
+| --------------------------------------------------------------------- | ------------------------------- |
+| Bundle size                                                           | 0.4 KB saved so far, not merged |
+| Mounting, hydrating and moving: what's still slower than it could be  | Measuring                       |
+| Adding invalid elements to several parents at once blocks for seconds | Being fixed                     |
+| Five rare updates that take quadratic time, but not in React today    | Being fixed                     |
+| Random apps for hydration                                             | Being written                   |
 
 ### Known gaps
 
