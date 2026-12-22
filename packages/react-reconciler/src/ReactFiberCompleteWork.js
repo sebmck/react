@@ -37,7 +37,6 @@ import {
   enableScopeAPI,
   enableProfilerTimer,
   enableTransitionTracing,
-  passChildrenWhenCloningPersistedNodes,
   enableViewTransition,
   disableClientCache,
   enableViewTransitionParentEnterExit,
@@ -366,12 +365,7 @@ function appendAllChildrenToContainer(
   workInProgress: Fiber,
   needsVisibilityToggle: boolean,
   isHidden: boolean,
-): boolean {
-  // Host components that have their visibility toggled by an OffscreenComponent
-  // do not support passChildrenWhenCloningPersistedNodes. To inform the callee
-  // about their presence, we track and return if they were added to the
-  // child set.
-  let hasOffscreenComponentChild = false;
+): void {
   if (supportsPersistence) {
     // We only have the top Fiber that was created but we need recurse down its
     // children to find all the terminal nodes.
@@ -415,8 +409,6 @@ function appendAllChildrenToContainer(
           /* needsVisibilityToggle */ true,
           /* isHidden */ true,
         );
-
-        hasOffscreenComponentChild = true;
       } else if (node.child !== null) {
         const child = node.child;
         const childrenParent = getParentOfChildren(node);
@@ -425,26 +417,22 @@ function appendAllChildrenToContainer(
           node = child;
           continue;
         }
-        if (
-          appendAllChildrenToContainer(
-            containerChildSet,
-            childrenParent,
-            needsVisibilityToggle,
-            isHidden,
-          )
-        ) {
-          hasOffscreenComponentChild = true;
-        }
+        appendAllChildrenToContainer(
+          containerChildSet,
+          childrenParent,
+          needsVisibilityToggle,
+          isHidden,
+        );
       }
       node = node as Fiber;
       if (node === workInProgress) {
-        return hasOffscreenComponentChild;
+        return;
       }
       // $FlowFixMe[incompatible-use] found when upgrading Flow
       while (node.sibling === null) {
         // $FlowFixMe[incompatible-use] found when upgrading Flow
         if (node.return === null || node.return === workInProgress) {
-          return hasOffscreenComponentChild;
+          return;
         }
         node = node.return;
       }
@@ -453,8 +441,6 @@ function appendAllChildrenToContainer(
       node = node.sibling;
     }
   }
-
-  return hasOffscreenComponentChild;
 }
 
 function updateHostContainer(current: null | Fiber, workInProgress: Fiber) {
@@ -513,27 +499,13 @@ function updateHostComponent(
     }
     const currentHostContext = getHostContext();
 
-    let newChildSet = null;
-    let hasOffscreenComponentChild = false;
-    if (requiresClone && passChildrenWhenCloningPersistedNodes) {
-      markCloned(workInProgress);
-      newChildSet = createContainerChildSet();
-      // If children might have changed, we have to add them all to the set.
-      hasOffscreenComponentChild = appendAllChildrenToContainer(
-        newChildSet,
-        workInProgress,
-        /* needsVisibilityToggle */ false,
-        /* isHidden */ false,
-      );
-    }
-
     const newInstance = cloneInstance(
       currentInstance,
       type,
       oldProps,
       newProps,
       !requiresClone,
-      !hasOffscreenComponentChild ? newChildSet : undefined,
+      null,
     );
     if (newInstance === currentInstance) {
       // No changes, just reuse the existing instance.
@@ -553,10 +525,7 @@ function updateHostComponent(
       markUpdate(workInProgress);
     }
     workInProgress.stateNode = newInstance;
-    if (
-      requiresClone &&
-      (!passChildrenWhenCloningPersistedNodes || hasOffscreenComponentChild)
-    ) {
+    if (requiresClone) {
       // If children have changed, we have to add them all to the set.
       appendAllChildren(
         newInstance,

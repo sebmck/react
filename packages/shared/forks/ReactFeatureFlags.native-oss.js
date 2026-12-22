@@ -43,8 +43,6 @@ export const enableScopeAPI: boolean = false;
 export const enableSuspenseCallback: boolean = false;
 export const enableTaint: boolean = true;
 export const enableTransitionTracing: boolean = false;
-export const passChildrenWhenCloningPersistedNodes: boolean = false;
-
 export const enableYieldingBeforePassive: boolean = false;
 
 export const enableViewTransition: boolean = true;

@@ -69,7 +69,6 @@ import {
   getInspectorDataForInstance,
 } from './ReactNativeFiberInspector';
 
-import {passChildrenWhenCloningPersistedNodes} from 'shared/ReactFeatureFlags';
 import {viewTransitionEnabled} from './ReactNativeFeatureFlags';
 import {REACT_CONTEXT_TYPE} from 'shared/ReactSymbols';
 import type {ReactContext} from 'shared/ReactTypes';
@@ -524,23 +523,10 @@ export function cloneInstance(
       return instance;
     }
   } else {
-    // If passChildrenWhenCloningPersistedNodes is enabled, children will be non-null
-    if (newChildSet != null) {
-      if (updatePayload !== null) {
-        clone = cloneNodeWithNewChildrenAndProps(
-          node,
-          newChildSet,
-          updatePayload,
-        );
-      } else {
-        clone = cloneNodeWithNewChildren(node, newChildSet);
-      }
+    if (updatePayload !== null) {
+      clone = cloneNodeWithNewChildrenAndProps(node, updatePayload);
     } else {
-      if (updatePayload !== null) {
-        clone = cloneNodeWithNewChildrenAndProps(node, updatePayload);
-      } else {
-        clone = cloneNodeWithNewChildren(node);
-      }
+      clone = cloneNodeWithNewChildren(node);
     }
   }
 
@@ -608,22 +594,14 @@ export function isViewTransitionEnabledInPersistenceMode(): boolean {
 }
 
 export function createContainerChildSet(): ChildSet {
-  if (passChildrenWhenCloningPersistedNodes) {
-    return [];
-  } else {
-    return createChildNodeSet();
-  }
+  return createChildNodeSet();
 }
 
 export function appendChildToContainerChildSet(
   childSet: ChildSet,
   child: Instance | TextInstance,
 ): void {
-  if (passChildrenWhenCloningPersistedNodes) {
-    childSet.push(child.node);
-  } else {
-    appendChildNodeToSet(childSet, child.node);
-  }
+  appendChildNodeToSet(childSet, child.node);
 }
 
 export function finalizeContainerChildren(

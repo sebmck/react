@@ -39,7 +39,6 @@ export const enableFizzExternalRuntime: boolean = true;
 
 export const alwaysThrottleRetries: boolean = true;
 
-export const passChildrenWhenCloningPersistedNodes: boolean = false;
 export const disableClientCache: boolean = !__EXPERIMENTAL__;
 
 export const enableInfiniteRenderLoopDetection: boolean = false;
