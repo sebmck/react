@@ -426,11 +426,32 @@ Waiting for tests and builds is most of the work here, so faster tools are worth
 - **The oxc minifier** could replace Closure Compiler. We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701) that makes it as good as Closure at making React small. On the client they're about even so far. It doesn't turn new syntax into ES5 like Closure does, and we still have to compare how fast the output runs.
 - **Flow, ESLint and Prettier stay.** React is written in Flow, and oxlint and oxfmt can't read it. Flow skips hidden folders, so it checks almost nothing in a worktree inside of `.claude`. Use the result from CI.
 
+### Installing
+
+Use the package manager you prefer. They all install the same versions:
+
+```sh
+yarn
+aube install --frozen-lockfile
+pnpm install --frozen-lockfile   # 11 or later, not tested yet
+```
+
+aube is the fastest if you have many worktrees: each one takes seconds and 3 MB, because they share the packages. npm doesn't work, because it can't read `link:` in `package.json`.
+
+Delete `node_modules` before you switch to another one, also those in `packages/*`.
+
+After a change to a `package.json`, update all lockfiles. This needs yarn and aube:
+
+```sh
+node scripts/tasks/sync-lockfiles.js
+node scripts/tasks/sync-lockfiles.js --check   # only says if they disagree
+```
+
 ## Working in parallel
 
 Several people or agents can work on this at once:
 
-- **Give everyone their own worktree and branch.** Start from this branch, and copy `node_modules` with `cp -cR` on a Mac. Never symlink it.
+- **Give everyone their own worktree and branch.** Start from this branch, and [install with aube](#installing), which takes seconds. Never symlink the whole `node_modules`.
 - **Share the machine.** Other work makes timings useless. Run everything heavy through the queue in `fixtures/update-bench`:
 
   ```sh
@@ -452,7 +473,7 @@ You don't need to know React's source to start. [How it works](#how-it-works) ha
 ```sh
 git clone --branch sebmck/one-update-path https://github.com/sebmck/react.git
 cd react
-yarn
+yarn   # or aube or pnpm, see Installing
 yarn test ReactResuming
 ```
 
