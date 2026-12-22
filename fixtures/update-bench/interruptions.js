@@ -17,9 +17,9 @@ const TIME_LIMIT = 30000;
 
 // Returns null if the page didn't open in time. A build that starts over after
 // each key may never get to the end.
-function measureRound(script, isTyping, hasRouter) {
+function measureRound(script, isTyping, app) {
   return withNewPage(script, async page => {
-    await page.evaluate(router => window.mountApp(router), hasRouter);
+    await page.evaluate(name => window.mountApp(name), app);
     let timer;
     const timeLimit = new Promise(resolve => {
       timer = setTimeout(resolve, TIME_LIMIT, null);
@@ -114,17 +114,16 @@ async function main() {
       isSameOutput = false;
     }
   };
-  for (const [title, label, isTyping, hasRouter] of [
-    ['Open a page', 'no typing', false, false],
-    ['Open a page while typing', 'typing', true, false],
-    ['Open a page with a router while typing', 'router', true, true],
+  for (const [title, label, isTyping, app] of [
+    ['Open a page', 'no typing', false, 'default'],
+    ['Open a page while typing', 'typing', true, 'default'],
+    ['Open a page with a router while typing', 'router', true, 'router'],
+    ['Open a page while typing, with the text above it', 'text', true, 'text'],
   ]) {
     report(
       title,
       label,
-      await runRounds(builds, i =>
-        measureRound(scripts[i], isTyping, hasRouter)
-      ),
+      await runRounds(builds, i => measureRound(scripts[i], isTyping, app)),
       printResults
     );
   }

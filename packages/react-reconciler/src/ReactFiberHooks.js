@@ -55,7 +55,6 @@ import {
   includesBlockingLane,
   includesOnlyNonUrgentLanes,
   mergeLanes,
-  removeLanes,
   includesSomeLane,
   GestureLane,
   UpdateLanes,
@@ -72,11 +71,8 @@ import {
   applyUpdates,
   basicStateReducer,
   createStateUpdate,
-  didSkipUpdateOrChangeState,
-  getLanesUpdatedDuringRender,
   hasUpdates,
   resetDidReadFromEntangledAsyncAction,
-  resetDidSkipUpdateOrChangeState,
   suspendIfUpdateReadFromEntangledAsyncAction,
 } from './ReactFiberStateQueue';
 import {HostComponent} from './ReactWorkTags';
@@ -140,6 +136,7 @@ import {
   getKeptMemoCache,
   currentRenderId,
   lastUncommittedRenderId,
+  takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
   getThenablesFromState,
@@ -545,7 +542,6 @@ export function renderWithHooks<Props, SecondArg>(
 ): any {
   renderLanes = nextRenderLanes;
   currentlyRenderingFiber = workInProgress;
-  resetDidSkipUpdateOrChangeState();
   isRerender = false;
 
   if (__DEV__) {
@@ -564,8 +560,16 @@ export function renderWithHooks<Props, SecondArg>(
     }
   }
 
-  workInProgress.memoizedState = null;
-  workInProgress.updateQueue = null;
+  const hasKeptHooks =
+    current === null &&
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    workInProgress.memoizedState = null;
+    workInProgress.updateQueue = null;
+  } else if (workInProgress.updateQueue !== null) {
+    resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+  }
   workInProgress.lanes = NoLanes;
 
   // The following should have already been reset
@@ -611,6 +615,16 @@ export function renderWithHooks<Props, SecondArg>(
     ? callComponentInDEV(Component, props, secondArg)
     : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
+
+  if (hasKeptHooks) {
+    // It's still mounting, so it doesn't need to have the same number of hooks as
+    // before. If there are fewer, the others are gone.
+    if (workInProgressHook === null) {
+      workInProgress.memoizedState = null;
+    } else {
+      workInProgressHook.next = null;
+    }
+  }
 
   // Check if there was a render phase update
   if (didScheduleRenderPhaseUpdateDuringThisPass) {
@@ -948,11 +962,7 @@ export function checkDidRenderIdHook(): boolean {
   return didRenderIdHook;
 }
 
-export function bailoutHooks(
-  current: Fiber,
-  workInProgress: Fiber,
-  lanes: Lanes,
-): void {
+export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
   workInProgress.updateQueue = current.updateQueue;
   // The state didn't change, but the dependencies of effects or memos can be new.
   // These effects won't run, so if we kept their dependencies, the next render
@@ -975,35 +985,6 @@ export function bailoutHooks(
     );
   } else {
     workInProgress.flags &= ~(PassiveEffect | UpdateEffect);
-  }
-  // The component rendered and its state did not change. If every update was
-  // applied and none of them changed the state, remove the render lanes from
-  // the current fiber, so that the next update can bail out early if the queue
-  // is empty.
-  //
-  // This render may still be thrown away. Then the current fiber is what the
-  // next render starts from. That is fine for a useState update that did not
-  // change the state: it was at the front of the queue, so whenever it is
-  // applied, it is applied to the same state, and does nothing. Those updates
-  // were removed from the current hooks when they were applied (see
-  // applyUpdates), so the queues are empty.
-  //
-  // It is not fine for anything else. An update that was skipped still has
-  // to render in its lane. So does an update that changed the state, even if
-  // a later one changed it back: a later render may apply only one of them.
-  // So does a useReducer action, even if it did not change the state: a later
-  // render may apply it with a different reducer. In those cases the current
-  // fiber keeps all of its lanes.
-  if (!didSkipUpdateOrChangeState) {
-    // Keep the lanes of updates that were dispatched during this render.
-    // Those are not in a queue yet: they are added later.
-    // Until then, the lanes on the fiber are the only sign that the queue is
-    // not empty, so that the next update does not compute its state eagerly
-    // without them.
-    current.lanes = removeLanes(
-      current.lanes,
-      removeLanes(lanes, getLanesUpdatedDuringRender()),
-    );
   }
 }
 
@@ -1528,8 +1509,10 @@ function useSyncExternalStore<T>(
     if (
       !isHydrating &&
       // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused.
-      (isNew || !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+      // can be blocking, but this render can still be paused. And what mounts next to
+      // something that suspends is kept until later, also if it's called again before that.
+      (currentHook === null ||
+        !includesBlockingLane(getWorkInProgressRootRenderLanes()))
     ) {
       pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
     }
@@ -2124,6 +2107,7 @@ function useActionStateImpl<S, P>(
     // to detect when the action function changes so we can update it in
     // an effect. If this is a rerender, it may have changed since the last one.
     actionQueueHook.memoizedState = action;
+    actionQueue.action = action;
   } else if (action !== actionQueueHook.memoizedState) {
     // A new action was passed. Update it in an effect.
     fiber.flags |= PassiveEffect;
