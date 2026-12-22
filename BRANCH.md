@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 5:42 PM CST. React issues fixed: 135, +25 unreported, bugs that we found. Bundle size: 1.11× larger (React today 68.8 KB, This branch 76.5 KB). With hydration: 1.19× larger (React today 68.8 KB, This branch 81.7 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Change an unread context, 2× slower; An error in a transition, 2× slower; Hide and show an Activity, 1.8× slower; Change a title, first times, 1.7× slower; Update 100 rows, 1.7× slower; Update in a transition, first times, 1.6× slower; Move the last of 3 rows, 1.6× slower; Render a parent again, first times, 1.6× slower; Change a text, first times, 1.6× slower; Swap two of 3 rows, 1.6× slower; Set a state, first times, 1.5× slower; Change an unread context above rows, 1.5× slower; Suspense waits for new data, 1.5× slower; Change a title, later, 1.5× slower; Update 10 nested components, 1.5× slower; Choose another option, 1.4× slower; Add or remove a row in a portal, 1.4× slower; Update 40 nested components, 1.4× slower. Working on: A smaller core, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Many updates at once, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Short names for the fields that React uses internally, being built; Less code for effects, being built; Make the bundle smaller, being built; A build without concurrent rendering, being built; Measure more than instructions in real apps, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 5:43 PM CST. React issues fixed: 135, +25 unreported, bugs that we found. Bundle size: 1.11× larger (React today 68.8 KB, This branch 76.5 KB). With hydration: 1.19× larger (React today 68.8 KB, This branch 81.7 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Change an unread context, 2× slower; An error in a transition, 2× slower; Hide and show an Activity, 1.8× slower; Change a title, first times, 1.7× slower; Update 100 rows, 1.7× slower; Update in a transition, first times, 1.6× slower; Move the last of 3 rows, 1.6× slower; Render a parent again, first times, 1.6× slower; Change a text, first times, 1.6× slower; Swap two of 3 rows, 1.6× slower; Set a state, first times, 1.5× slower; Change an unread context above rows, 1.5× slower; Suspense waits for new data, 1.5× slower; Change a title, later, 1.5× slower; Update 10 nested components, 1.5× slower; Choose another option, 1.4× slower; Add or remove a row in a portal, 1.4× slower; Update 40 nested components, 1.4× slower. Working on: A smaller core, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Many updates at once, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Short names for the fields that React uses internally, being built; Less code for effects, being built; Make the bundle smaller, being built; A build without concurrent rendering, being built; Measure more than instructions in real apps, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -574,6 +574,24 @@ An app that uses `hydrateRoot` is about 12 KB larger than with React today. We t
 | **About 100 other fixes and small features** | under 0.3 KB each | |
 
 Without the first three, an app would be 0.7 KB larger than with React today. So all fixes together cost about as much as our simplifications saved. We also took out every part that looked unnecessary. Each one that isn't a fix saves work somewhere, or our measurements didn't cover it. One design for the first two parts could save 1 to 1.5 KB, but large pages would open much later if something keeps interrupting them, so we don't build it.
+
+### Slower than today, and what we do about it
+
+Nothing should be slower than in React today, so this comes before everything else. A change that makes one of [these](#whats-slower) even slower isn't merged.
+
+| What's slower | State |
+| --- | --- |
+| The first 500 small updates | 🔨 One update goes through 185 of our functions, and 109 of React today's, and the browser prepares each one when it first runs. We're building a short path for a single component, and trying to join functions when we build React |
+| Rows with their own comparison, and a context that nothing reads | 🧪 Faster than today with the fixes, which aren't merged yet |
+| Clicks in long lists, keys, scrolling, nested components | 🧪 [Fixes are merged](https://github.com/sebmck/react/commit/8b7fe2f48c), and being timed |
+| Rows in a portal | 🧪 19% fewer instructions than today with the fix, which isn't merged yet |
+| Another option of a `<select>` | 🔨 A first fix took it from 58 to 41% more instructions |
+| `Activity`, `Suspense`, and errors in transitions | 🔨 Without what a render needs to pause, `Suspense` and errors take about half as long. So that should only be created when a render really pauses |
+| Swap or move one of a few rows | 🔨 Trying to move rows without fibers |
+| `useTransition`, form actions and `startTransition` | 🔨 Just started |
+| A store or an own state in 10,000 components | 🔨 Just started |
+| Go to another page, and back | 🧪 The [smaller core](#in-progress) takes back two thirds of it, but it made inserting into lists slower, so that has to be fixed first |
+| Lists in Firefox | 🔨 Just started |
 
 ### In progress
 
