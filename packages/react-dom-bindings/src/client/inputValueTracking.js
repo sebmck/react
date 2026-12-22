@@ -211,6 +211,30 @@ export function isChanging(
   return true;
 }
 
+/**
+ * As long as nobody changed a field, it shows its default. So if that changes, React
+ * knows the new value.
+ */
+export function updateDefaultValue(
+  node: ElementWithValueTracker,
+  defaultValue: null | string,
+): void {
+  if (node.defaultValue === defaultValue) {
+    return;
+  }
+  const lastValue = getTrackedValue(node);
+  if (defaultValue === null) {
+    node.removeAttribute('value');
+  } else {
+    node.defaultValue = defaultValue;
+  }
+  const value = getTrackedValue(node);
+  const tracker = node._valueTracker;
+  if (tracker && value !== lastValue) {
+    tracker.setValue(value);
+  }
+}
+
 // Before a form is reset, because that changes the values without the setter.
 export function resetTrackedValue(node: ElementWithValueTracker): void {
   if (node === composingField && node.value !== node.defaultValue) {

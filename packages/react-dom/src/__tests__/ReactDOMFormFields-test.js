@@ -1157,4 +1157,28 @@ describe('ReactDOMFormFields', () => {
     });
     expect(log).toEqual([]);
   });
+
+  // https://github.com/react/react/issues/26998
+  it.each(['input', 'textarea'])(
+    'calls onChange if the %s shows a default that changed',
+    async Type => {
+      const onChange = event => log.push(event.target.value);
+      const render = defaultValue =>
+        act(() =>
+          root.render(
+            <Type id="field" defaultValue={defaultValue} onChange={onChange} />,
+          ),
+        );
+      await render('');
+      await render('new');
+      expect(find('field').value).toBe('new');
+      await act(() => typeText(find('field'), ''));
+      expect(log).toEqual(['']);
+      // Now it doesn't show the default anymore.
+      await render('newer');
+      expect(find('field').value).toBe('');
+      await act(() => typeText(find('field'), 'x'));
+      expect(log).toEqual(['', 'x']);
+    },
+  );
 });
