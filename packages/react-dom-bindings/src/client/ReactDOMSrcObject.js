@@ -7,10 +7,10 @@
  * @flow
  */
 
-// The browser prefers this over the src.
-export function clearSrcObject(domElement: Element): void {
-  if ((domElement as any).srcObject) {
-    (domElement as any).srcObject = null;
+// The browser prefers this over the src. Only media elements have it.
+export function clearSrcObject(domElement: any): void {
+  if (domElement.srcObject) {
+    domElement.srcObject = null;
   }
 }
 

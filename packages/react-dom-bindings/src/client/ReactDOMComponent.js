@@ -655,7 +655,7 @@ function setBuiltInProp(
           }
         }
       }
-      if (enableSrcObject && (tag === 'video' || tag === 'audio')) {
+      if (enableSrcObject) {
         clearSrcObject(domElement);
       }
       // Fallthrough
