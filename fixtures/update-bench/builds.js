@@ -65,6 +65,7 @@ async function bundleWithBuild(build, file, options) {
     ...options,
     define,
     plugins: [
+      ...(options?.plugins ?? []),
       {
         name: 'react-from-build',
         setup(bundler) {
