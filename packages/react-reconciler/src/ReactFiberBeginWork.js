@@ -2450,9 +2450,6 @@ function updateSuspenseComponent(
           renderLanes,
         );
       }
-      // Only the first try to replace a fallback comes before the next paint, see
-      // updateDehydratedSuspenseComponent. If this one doesn't commit, it's still over.
-      prevState.retryLane = NoLane;
     }
 
     if (
