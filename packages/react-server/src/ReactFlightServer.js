@@ -5617,11 +5617,13 @@ function serializeDebugErrorValue(
       const errorsId = outlineDebugModel(request, counter, errors);
       errorInfo.errors = serializeByValueID(errorsId);
     }
-    // +1 compared to the stack alone since errorInfo itself also counts
-    // against the limit.
+    // Nothing in here can be deferred, because the client needs all of it to
+    // create the Error. Strings count too if they're large. So that's errorInfo,
+    // its stack, name, message and env, and for each frame the frame itself,
+    // its function name and its file name.
     const id = outlineDebugModel(
       request,
-      {objectLimit: stack.length * 2 + 2},
+      {objectLimit: stack.length * 3 + 5},
       errorInfo,
     );
     return '$Z' + id.toString(16);

@@ -4560,4 +4560,29 @@ describe('ReactFlight', () => {
     );
     expect(await ReactNoopFlightClient.read(chunks)).toBe(text);
   });
+
+  it.each(['name', 'message', 'environmentName', 'function name'])(
+    'can transport a debug error without stack frames and with a large %s',
+    async field => {
+      const large = 'x'.repeat(1024);
+      const error = new Error('hi');
+      error.stack = 'Error: hi';
+      if (field === 'function name') {
+        error.stack += '\n    at ' + large + ' (/' + large + '.js:1:1)';
+      } else {
+        error[field] = large;
+      }
+
+      function App() {
+        return 'ok';
+      }
+      const transport = ReactNoopFlightServer.render({
+        root: ReactServer.createElement(App, {error}),
+      });
+      const {root} = await ReactNoopFlightClient.read(transport);
+      expect(await root).toBe('ok');
+      const info = getDebugInfo({_debugInfo: root._debugInfo});
+      expect(info).not.toBe(null);
+    },
+  );
 });
