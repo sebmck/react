@@ -129,6 +129,79 @@ describe('ReactResumingFallback', () => {
     );
   });
 
+  // @gate enableSuspenseList
+  it('continues with the rows of a list that it went through again', async () => {
+    const {Suspense, unstable_SuspenseList: SuspenseList} = React;
+    const resolvers = [];
+    const cache = new Map();
+    const setters = {};
+    function Row({name}) {
+      const [step, setStep] = React.useState(0);
+      setters[name] = setStep;
+      const content = name + step;
+      Scheduler.log(content);
+      if (step > 0) {
+        if (!cache.has(content)) {
+          cache.set(content, new Promise(r => resolvers.push(r)));
+        }
+        React.use(cache.get(content));
+      }
+      return <b>{content}</b>;
+    }
+    const createRow = name => (
+      <Suspense key={name} fallback="loading">
+        <Row name={name} />
+      </Suspense>
+    );
+    let setText;
+    function Text() {
+      const [text, _setText] = React.useState('');
+      setText = _setText;
+      return <i>{text}</i>;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Text />
+          <SuspenseList revealOrder="backwards" tail="visible">
+            {createRow('C')}
+            <Suspense key="inner" fallback="loading">
+              <SuspenseList revealOrder="together">
+                {createRow('A')}
+                {createRow('B')}
+              </SuspenseList>
+            </Suspense>
+          </SuspenseList>
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    // This one waits already.
+    await act(() => setters.B(1));
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      React.startTransition(() => {
+        setters.A(1);
+        setters.C(1);
+      });
+      // All of them suspend, so the outer list goes through its rows again.
+      await waitFor(['A1', 'B1', 'C1', 'A1']);
+      ReactNoop.flushSync(() => setText('typed'));
+      resolvers.forEach(resolve => resolve());
+    });
+    Scheduler.unstable_clearLog();
+    // In development, the commit also checks that every fiber belongs to its tree.
+    expect(root).toMatchRenderedOutput(
+      <>
+        <i>typed</i>
+        <b>A1</b>
+        <b>B1</b>
+        <b>C1</b>
+      </>,
+    );
+  });
+
   it('keeps what mounted next to something that suspended', async () => {
     let resolve;
     const data = new Promise(_resolve => (resolve = _resolve));
