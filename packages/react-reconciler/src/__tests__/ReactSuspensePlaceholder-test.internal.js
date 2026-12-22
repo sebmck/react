@@ -436,7 +436,6 @@ describe('ReactSuspensePlaceholder', () => {
           'Suspend! [Loaded]',
           'Fallback',
           // pre-warming
-          'Suspending',
           'Suspend! [Loaded]',
           'Text',
         ]);
@@ -481,7 +480,6 @@ describe('ReactSuspensePlaceholder', () => {
           'Fallback',
           'Suspend! [Sibling]',
           // pre-warming
-          'Suspending',
           'Suspend! [Loaded]',
           'New',
           'Suspend! [Sibling]',
@@ -499,7 +497,7 @@ describe('ReactSuspensePlaceholder', () => {
             'Promise resolved [Loaded]',
             'Promise resolved [Sibling]',
           ]);
-          await waitForAll(['Suspending', 'Loaded', 'New', 'Sibling']);
+          await waitForAll(['Loaded', 'New', 'Sibling']);
         });
 
         expect(onRender).toHaveBeenCalledTimes(
@@ -507,9 +505,13 @@ describe('ReactSuspensePlaceholder', () => {
         );
 
         // When the suspending data is resolved and our final UI is rendered,
-        // both times should include the 6ms rendering Text,
-        // the 2ms rendering Suspending, and the 1ms rendering AsyncText.
-        expect(onRender.mock.calls[4][2]).toBe(9);
+        // both times should include the 6ms rendering Text, and the 1ms rendering
+        // AsyncText. Only the second has the 2ms rendering Suspending, because it didn't
+        // render again since the fallback was shown. With the config for throttling, the
+        // attempts before this one count too.
+        expect(onRender.mock.calls[4][2]).toBe(
+          gate('enableSuspenseThrottleConfig') ? 9 : 7,
+        );
         expect(onRender.mock.calls[4][3]).toBe(
           gate('alwaysThrottleRetries') ? 9 : 10,
         );
