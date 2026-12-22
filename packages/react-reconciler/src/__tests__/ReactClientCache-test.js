@@ -86,9 +86,18 @@ describe('ReactClientCache', () => {
     return value;
   }
 
-  function Gate({promise}) {
+  function Gate({promise, children = null}) {
     use(promise);
-    return null;
+    return children;
+  }
+
+  // A component that finished isn't rendered again when what's next to it retries. This
+  // one suspends itself, so each attempt reads from the cache.
+  function ValueBehindGate({id, label, promise}) {
+    const value = computeValue(id);
+    Scheduler.log('Render ' + (label ? label + ' ' : '') + value);
+    use(promise);
+    return value;
   }
 
   // Filter to Compute logs for tests that only care about cache misses.
@@ -335,8 +344,7 @@ describe('ReactClientCache', () => {
         <>
           {label}
           <Suspense fallback="(Loading)">
-            <Value id="X" />
-            <Gate promise={gate.promise} />
+            <ValueBehindGate id="X" promise={gate.promise} />
           </Suspense>
         </>
       );
@@ -391,8 +399,7 @@ describe('ReactClientCache', () => {
         <>
           {showOutside ? <Value id="X" /> : null}
           <Suspense fallback="(Loading)">
-            <Value id="X" />
-            <Gate promise={gate.promise} />
+            <ValueBehindGate id="X" promise={gate.promise} />
             {showOutside ? 'inside' : null}
           </Suspense>
         </>
@@ -639,8 +646,7 @@ describe('ReactClientCache', () => {
     await act(() =>
       rootA.render(
         <Suspense fallback="(Loading)">
-          <Value id="X" />
-          <Gate promise={gate.promise} />
+          <ValueBehindGate id="X" promise={gate.promise} />
           <After />
         </Suspense>,
       ),
@@ -1094,7 +1100,7 @@ describe('ReactClientCache', () => {
   it('does not copy a cache hit from one enclosing holder into another', async () => {
     const first = createGate();
     const second = createGate();
-    const reads = {hidden: false, second: false, first: false};
+    const reads = {hidden: false, second: false};
     function MaybeValue({label}) {
       return reads[label] ? <Value id="K" label={label} /> : null;
     }
@@ -1102,8 +1108,9 @@ describe('ReactClientCache', () => {
       return (
         <>
           <Suspense fallback="(1)">
-            <MaybeValue label="first" />
-            <Gate promise={first.promise} />
+            <Gate promise={first.promise}>
+              <Value id="K" label="first" />
+            </Gate>
           </Suspense>
           <Activity mode={mode}>
             <MaybeValue label="hidden" />
@@ -1131,7 +1138,6 @@ describe('ReactClientCache', () => {
     expect(log).toContain('Render second K1');
 
     // Retrying the first boundary doesn't see K1 and recomputes.
-    reads.first = true;
     await act(() => first.open());
     assertLog(['Compute K2', 'Render first K2']);
   });

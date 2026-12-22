@@ -2473,7 +2473,12 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => B.resolve());
-    assertLog(['B', 'Suspend! [C]', 'B', 'Suspend! [C]']);
+    // With the throttle, the retry waits, and it renders again once it's over.
+    assertLog(
+      gate('enableSuspenseThrottleConfig')
+        ? ['B', 'Suspend! [C]', 'B', 'Suspend! [C]']
+        : ['B', 'Suspend! [C]', 'Suspend! [C]'],
+    );
 
     // Incremental loading is suspended.
     jest.advanceTimersByTime(500);
@@ -2491,7 +2496,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(['B', 'C']);
+    assertLog(gate('enableSuspenseThrottleConfig') ? ['B', 'C'] : ['C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -3190,7 +3195,7 @@ describe('ReactSuspenseList', () => {
 
     // actualDuration
     expect(onRender.mock.calls[1][2]).toBe(
-      gate('alwaysThrottleRetries') ? 1 + 4 + 5 : 5,
+      gate('alwaysThrottleRetries') ? 1 + 4 + 5 : 0,
     );
     // treeBaseDuration
     expect(onRender.mock.calls[1][3]).toBe(
@@ -3268,7 +3273,9 @@ describe('ReactSuspenseList', () => {
     );
 
     // actualDuration
-    expect(onRender.mock.calls[5][2]).toBe(0);
+    expect(onRender.mock.calls[5][2]).toBe(
+      gate('alwaysThrottleRetries') ? 0 : 5 + 12,
+    );
     // treeBaseDuration
     expect(onRender.mock.calls[5][3]).toBe(1 + 4 + 5 + 3);
   });

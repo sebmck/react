@@ -66,6 +66,8 @@ describe('ReactPartialChildren', () => {
     expect(getParagraph().children).toEqual([]);
   });
 
+  // Persistent renderers don't count this.
+  // @gate !persistent
   it('does not update elements if only something inside of them changed', async () => {
     const Count = ({count}) => <b prop={count} />;
     function App() {
@@ -99,6 +101,8 @@ describe('ReactPartialChildren', () => {
     );
   });
 
+  // Persistent renderers don't count this.
+  // @gate !persistent
   it('only skips elements with equal props if the renderer allows it', async () => {
     async function countUpdates(Type) {
       function App() {

@@ -477,9 +477,12 @@ describe('ReactDOMClientCache', () => {
       const gate = new Promise(r => {
         open = r;
       });
-      function Gate() {
+      // It suspends itself, so it reads from the cache again when it retries.
+      function ValueBehindGate({id}) {
+        const value = computeValue(id);
+        Scheduler.log('Render ' + value);
         use(gate);
-        return null;
+        return value;
       }
       function App({show}) {
         if (!show) {
@@ -489,8 +492,7 @@ describe('ReactDOMClientCache', () => {
           <ViewTransition>
             <div>
               <Suspense fallback="Loading">
-                <Value id="X" />
-                <Gate />
+                <ValueBehindGate id="X" />
               </Suspense>
             </div>
           </ViewTransition>
