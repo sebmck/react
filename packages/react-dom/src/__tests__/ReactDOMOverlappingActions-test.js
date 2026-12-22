@@ -291,8 +291,8 @@ describe('ReactDOMOverlappingActions', () => {
     await click('a');
     await click('b');
     await fail('a1');
-    // The error waits for the other one.
-    expect(text('a-item')).toBe('a1? (pending)');
+    // The error doesn't wait for the other one.
+    expect(text('a-item')).toBe('a1 failed');
     expect(text('b-item')).toBe('b1? (pending)');
     await respond('b1', 'saved');
     expect(text('a-item')).toBe('a1 failed');
@@ -309,7 +309,7 @@ describe('ReactDOMOverlappingActions', () => {
     await click('a');
     await click('b');
     await fail('b1');
-    expect(text('b-item')).toBe('b1? (pending)');
+    expect(text('b-item')).toBe('b1 failed');
     await respond('a1', 'saved');
     expect(text('a-item')).toBe('saved');
     expect(text('b-item')).toBe('b1 failed');
@@ -531,6 +531,34 @@ describe('ReactDOMOverlappingActions', () => {
     expect(text('fast')).toBe('old');
     await respond('slow', 'saved');
     expect(text('fast')).toBe('saved');
+  });
+
+  it('shows an error of an urgent update while an Action is running', async () => {
+    let crash;
+    function Crash() {
+      const [shouldCrash, setShouldCrash] = useState(false);
+      crash = () => setShouldCrash(true);
+      if (shouldCrash) {
+        throw new Error('crashed');
+      }
+      return 'ok';
+    }
+    await render(
+      <>
+        <SaveItem id="slow" />
+        <p id="item">
+          <ErrorBoundary>
+            <Crash />
+          </ErrorBoundary>
+        </p>
+      </>,
+    );
+    await click('slow');
+    await act(() => crash());
+    expect(text('item')).toBe('crashed');
+    expect(text('slow')).toBe('slow1? (pending)');
+    await respond('slow1', 'saved');
+    expect(text('slow')).toBe('saved');
   });
 
   it('an Action that never finishes', async () => {
