@@ -854,6 +854,66 @@ describe('ReactResumingRegressions', () => {
     expect(refB.current).not.toBe(null);
   });
 
+  it('updates a reader that was mounted while a finished context change was paused', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const row = <Row />;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <Context value={value}>
+          <div>{row}</div>
+        </Context>
+      );
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    // Nothing read the context when this got to the provider.
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    expect(root).toMatchRenderedOutput(<div>0</div>);
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(<div>1</div>);
+  });
+
   // @gate !disableLegacyContext
   it('renders again if a legacy context changed', async () => {
     let setTheme;

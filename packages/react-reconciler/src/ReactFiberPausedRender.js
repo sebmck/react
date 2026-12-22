@@ -1297,11 +1297,16 @@ function findOutdatedChildren(
   since: number,
   renderLanes: Lanes,
 ): OutdatedChildren | null {
-  return takeOutdatedUpdates(workInProgress, fiber => {
+  return takeOutdatedUpdates(workInProgress, (fiber, nextProps) => {
     const changes =
       root.changedNodes !== null ? root.changedNodes.get(fiber) : undefined;
     return (
-      (changes !== undefined && changes.self > since) ||
+      (changes !== undefined &&
+        (changes.self > since ||
+          // Something in it may read the context since, and only knows the old value.
+          (changes.below > since &&
+            fiber.tag === ContextProvider &&
+            !is(fiber.memoizedProps.value, nextProps.value)))) ||
       includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
     );
   });

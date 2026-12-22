@@ -1415,7 +1415,7 @@ export type OutdatedChildren = Map<Fiber, {props: any, ref: any}>;
 // that, or null if there are none. The others stay updated.
 export function takeOutdatedUpdates(
   workInProgress: Fiber,
-  isOutdated: (fiber: Fiber) => boolean,
+  isOutdated: (fiber: Fiber, nextProps: any) => boolean,
 ): OutdatedChildren | null {
   if (!hasDirectUpdates(workInProgress)) {
     return null;
@@ -1424,7 +1424,11 @@ export function takeOutdatedUpdates(
   const updates = getDirectUpdates(workInProgress);
   let outdated: OutdatedChildren | null = null;
   for (let i = 0; i < updates.length; i += DirectUpdateLength) {
-    if (isOutdated(updates[i])) {
+    const fiber: Fiber = updates[i];
+    // If it's only removed or moved, its props stay the same.
+    const nextProps =
+      updates[i + 3] === null ? updates[i + 1] : fiber.memoizedProps;
+    if (isOutdated(fiber, nextProps)) {
       outdated = outdated || new Map();
       const child = getChildOfUpdate(permanentParent, updates, i);
       outdated.set(child, {props: child.memoizedProps, ref: child.ref});
