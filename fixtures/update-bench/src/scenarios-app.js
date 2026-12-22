@@ -137,7 +137,9 @@ const SCENARIOS = {
     if (container.querySelector('.card') !== card) {
       throw new Error('The page was replaced.');
     }
-    return {'Open a page from the server': result};
+    // People see the page before, and it looks the same after that. So there's nothing
+    // to paint, and the next frame only comes earlier or later.
+    return {'Open a page from the server': {...result, painted: null}};
   },
 
   // Someone clicks while React starts, so the click is handled as soon as it can be.
