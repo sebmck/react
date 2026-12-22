@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 11:53 AM CST. 125 of React's open issues are fixed, and 16 bugs in it that nobody had reported. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Hydrate while the HTML is still arriving; Continue an interrupted page; Be as fast as today the first time something happens; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 12:01 PM CST. 125 of React's open issues are fixed, and 16 bugs in it that nobody had reported. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Continue an interrupted page; Need less memory on ordinary pages too; Make the bundle smaller; Render before the next paint while scrolling; Send complete HTML; Hydrate while the HTML is still arriving; Be as fast as today the first time something happens; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -305,10 +305,10 @@ How well it behaves:
 | Work | State |
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
-| Continue an interrupted page if a context changes, as in many routers | 🔨 We know where it happens |
+| Continue an interrupted page if a context changes, as in many routers | 🧪 Works: 0.97 s instead of 5.92 until a page with a router opens while someone types. It's being reviewed |
 | Need less memory on ordinary pages too, not only in long lists | 🧪 The first fix brings an ordinary page to what React needs today. Code for rare cases was compiled along with what always runs |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
-| Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them, up to 4 KB. And ours is smaller than React before compression, but 5 KB larger after it |
+| Make the bundle smaller | 🧪 1.5 KB less by ordering and declaring things so that they compress better. Leaving out view transitions in apps that don't use them is next |
 | Render before the next paint while scrolling, so that long lists don't go blank | 🧪 Works in three browsers, and is being reviewed |
 | Send complete HTML if a server waited for the whole page | 🧪 Works, and is being reviewed. Prerendered pages stay as they are |
 | Hydrate while the HTML is still arriving, instead of throwing the page away ([react/react#37321](https://github.com/react/react/issues/37321)) | 🧪 Works in three browsers, and is being reviewed |
