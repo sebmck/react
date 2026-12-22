@@ -11,7 +11,7 @@ What it has achieved so far, compared to React today:
 - **Long lists don't get slow.** Filling an empty list takes time in proportion to its length. Today, twice as many rows take four times as long.
 - **The same behavior.** Random apps ran the same in 130 of 131 cases, and the last one is being looked at.
 
-What it hasn't: the bundle is 17% larger. [Status](#status) has all numbers and what's open.
+What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5 KB instead of 77.0 KB, minified and gzipped. That's 17% more, and [Status](#status) has all other numbers and what's open.
 
 ## This has to stay React
 
