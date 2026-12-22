@@ -305,11 +305,14 @@ Parked:
 | --- | --- |
 | Modern JavaScript in the ES modules, while the CommonJS files stay ES5 | It could be faster, but then the benchmarks would also compare two kinds of syntax, not only two versions of React. For size it makes nearly no difference: the client stays the same, and server files get about 1% smaller |
 
-Worth continuing, but not on this branch, because they need a compiler:
+With a compiler. These are being tried together with [a port of React Compiler](https://github.com/sebmck/react-compiler). React never needs it: everything here has to be fast with plain JSX too.
 
 | Idea | What we know |
 | --- | --- |
 | A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | It was faster in all the cases we tried. Updating every row, for example, took 5.8 ms instead of 10.6. It's only a prototype so far |
+| Tell React which action an update after an `await` belongs to | Browsers can't do that yet, so such an update joins all running actions. A compiler could remember it |
+| Hydrate only components that have state, effects or handlers | React can't know that before a component has run, but a compiler may |
+| Run only the part of a component that reads what changed | Unsure. It may break what people expect from a render |
 
 Didn't work out:
 
