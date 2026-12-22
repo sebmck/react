@@ -126,6 +126,7 @@ import {
   finishHooks,
   checkDidRenderIdHook,
   resetHooksState,
+  saveHooksState,
   HooksDispatcher,
   currentResumableState,
   setCurrentResumableState,
@@ -1204,6 +1205,10 @@ function rerenderStalledTask(request: Request, task: Task): void {
 
   const prevContext = getActiveContext();
   const prevDispatcher = ReactSharedInternals.H;
+  // If a component renders something else to a string, it continues with its own
+  // hooks after that.
+  const restoreHooksState =
+    prevDispatcher === HooksDispatcher ? saveHooksState() : null;
   ReactSharedInternals.H = HooksDispatcher;
   const prevAsyncDispatcher = ReactSharedInternals.A;
   ReactSharedInternals.A = DefaultAsyncDispatcher;
@@ -1232,7 +1237,7 @@ function rerenderStalledTask(request: Request, task: Task): void {
     ReactSharedInternals.A = prevAsyncDispatcher;
 
     ReactSharedInternals.getCurrentStack = prevGetCurrentStackImpl;
-    if (prevDispatcher === HooksDispatcher) {
+    if (restoreHooksState !== null) {
       // This means that we were in a reentrant work loop. This could happen
       // in a renderer that supports synchronous work like renderToString,
       // when it's called from within another renderer.
@@ -1241,6 +1246,7 @@ function rerenderStalledTask(request: Request, task: Task): void {
       // context again. However, when we're inside a synchronous loop like this
       // we'll to restore the context to what it was before returning.
       switchContext(prevContext);
+      restoreHooksState();
     }
     currentRequest = prevRequest;
     request.status = prevStatus;
@@ -5851,6 +5857,10 @@ export function performWork(request: Request): void {
   }
   const prevContext = getActiveContext();
   const prevDispatcher = ReactSharedInternals.H;
+  // If a component renders something else to a string, it continues with its own
+  // hooks after that.
+  const restoreHooksState =
+    prevDispatcher === HooksDispatcher ? saveHooksState() : null;
   ReactSharedInternals.H = HooksDispatcher;
   const prevAsyncDispatcher = ReactSharedInternals.A;
   ReactSharedInternals.A = DefaultAsyncDispatcher;
@@ -5889,7 +5899,7 @@ export function performWork(request: Request): void {
     if (__DEV__) {
       ReactSharedInternals.getCurrentStack = prevGetCurrentStackImpl;
     }
-    if (prevDispatcher === HooksDispatcher) {
+    if (restoreHooksState !== null) {
       // This means that we were in a reentrant work loop. This could happen
       // in a renderer that supports synchronous work like renderToString,
       // when it's called from within another renderer.
@@ -5898,6 +5908,7 @@ export function performWork(request: Request): void {
       // context again. However, when we're inside a synchronous loop like this
       // we'll to restore the context to what it was before returning.
       switchContext(prevContext);
+      restoreHooksState();
     }
     currentRequest = prevRequest;
   }
