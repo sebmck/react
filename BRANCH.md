@@ -226,15 +226,15 @@ Check this before you try something, and add what you found, also if it didn't w
 
 Worth continuing:
 
-| Idea                                                                                         | What we know                                                                                 |
-| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| No fibers at all for plain elements like `<li><b /></li>` (`sebmck/elements-without-fibers`) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger |
+| Idea                                                                                                                                                                | What we know                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| No fibers at all for plain elements like `<li><b /></li>` ([`sebmck/elements-without-fibers`](https://github.com/sebmck/react/tree/sebmck/elements-without-fibers)) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger |
 
 Worth continuing, but not on this branch, because they need a compiler:
 
-| Idea                                                                                   | What we know                                                                                |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| A compiler that splits JSX into a template and its values (`sebmck/element-templates`) | Faster in every case, for example updating every row in 5.8 instead of 10.6 ms. A prototype |
+| Idea                                                                                                                                                    | What we know                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | Faster in every case, for example updating every row in 5.8 instead of 10.6 ms. A prototype |
 
 Didn't work out:
 
@@ -391,7 +391,7 @@ yarn test ReactResuming
 - **Try React DevTools and React Native.** We don't know how well they work, see [Known gaps](#known-gaps). For DevTools, build the extension from this branch, because the one you have installed doesn't work with it. Then look at the component tree, the Profiler and highlighted updates. For React Native, run a real app. It helps to know what works, too.
 - **Try Safari and Firefox.** Everything here was only tested and measured in Chromium. Run the [benchmarks](#benchmarking) or your own app in another browser, also on a phone. A speedup may only be there in Chromium's JavaScript engine, and focus, forms and view transitions work differently in each browser.
 - **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
-- **Take something from [Known gaps](#known-gaps), [Ideas](#ideas) or [React's open issues](#reacts-open-issues).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
+- **Take something from [Known gaps](#known-gaps), [Ideas](#ideas) or [React's open issues](#reacts-open-issues).** Open a pull request against [`sebmck/one-update-path`](https://github.com/sebmck/react/tree/sebmck/one-update-path) on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
 
 **Please don't edit `BRANCH.md` in a pull request.** It changes all the time, so it would only conflict. Write what should be in there into the description instead. `README.md` is a link to the same file.
 
