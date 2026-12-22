@@ -3,6 +3,7 @@ build
 
 # It would align the columns of each table, so changing one row changes all of them.
 BRANCH.md
+ISSUES.md
 
 packages/react-devtools-core/dist
 packages/react-devtools-extensions/chrome/build

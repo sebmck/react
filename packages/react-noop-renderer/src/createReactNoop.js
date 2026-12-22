@@ -622,6 +622,8 @@ function createReactNoop(
       return type !== 'always-update';
     },
 
+    setInstanceProps(instance: Object, props: Object): void {},
+
     getInstanceFromNode() {
       throw new Error('Not yet implemented.');
     },

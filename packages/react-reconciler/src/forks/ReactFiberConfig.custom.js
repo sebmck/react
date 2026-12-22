@@ -74,6 +74,8 @@ export const canMoveInitialChildren: (type: mixed) => boolean =
   $$$config.canMoveInitialChildren || (() => false);
 export const canSkipUpdate: (type: mixed) => boolean =
   $$$config.canSkipUpdate || (() => false);
+export const setInstanceProps: (instance: mixed, props: mixed) => void =
+  $$$config.setInstanceProps || (() => {});
 export const supportsMutation = $$$config.supportsMutation;
 export const supportsPersistence = $$$config.supportsPersistence;
 export const supportsHydration = $$$config.supportsHydration;

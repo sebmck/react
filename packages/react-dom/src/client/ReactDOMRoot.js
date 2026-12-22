@@ -14,7 +14,10 @@ import type {
 } from 'react-reconciler/src/ReactInternalTypes';
 
 import {isValidContainer} from 'react-dom-bindings/src/client/ReactDOMContainer';
-import {queueExplicitHydrationTarget} from 'react-dom-bindings/src/events/ReactDOMEventReplaying';
+import {
+  enableEventReplaying,
+  queueExplicitHydrationTarget,
+} from 'react-dom-bindings/src/events/ReactDOMEventReplaying';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {
   disableCommentsAsDOMContainers,
@@ -343,6 +346,7 @@ export function hydrateRoot(
     }
   }
 
+  enableEventReplaying();
   const root = createHydrationContainer(
     initialChildren,
     null,

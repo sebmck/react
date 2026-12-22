@@ -816,177 +816,49 @@ function mountClassInstance(
     instance.state = workInProgress.memoizedState;
   }
 
-  if (typeof instance.componentDidMount === 'function') {
-    workInProgress.flags |= Update | LayoutStatic;
-  }
-  if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
-    workInProgress.flags |= MountLayoutDev;
-  }
+  markCommitLifecycles(null, workInProgress, true);
 }
 
-function resumeMountClassInstance(
+// Marks the lifecycles that run when this commits. An update that turns out to be a
+// bailout can still have them, if an earlier attempt had already changed something.
+function markCommitLifecycles(
+  current: Fiber | null,
   workInProgress: Fiber,
-  ctor: any,
-  newProps: any,
-  renderLanes: Lanes,
-): boolean {
+  didChange: boolean,
+): void {
   const instance = workInProgress.stateNode;
-
-  const unresolvedOldProps = workInProgress.memoizedProps;
-  const oldProps = resolveClassComponentProps(ctor, unresolvedOldProps);
-  instance.props = oldProps;
-
-  const oldContext = instance.context;
-  const contextType = ctor.contextType;
-  let nextContext = emptyContextObject;
-  if (typeof contextType === 'object' && contextType !== null) {
-    nextContext = readContext(contextType);
-  } else if (!disableLegacyContext) {
-    const nextLegacyUnmaskedContext = getUnmaskedContext(
-      workInProgress,
-      ctor,
-      true,
-    );
-    nextContext = getMaskedContext(workInProgress, nextLegacyUnmaskedContext);
-  }
-
-  const getDerivedStateFromProps = ctor.getDerivedStateFromProps;
-  const hasNewLifecycles =
-    typeof getDerivedStateFromProps === 'function' ||
-    typeof instance.getSnapshotBeforeUpdate === 'function';
-
-  // When comparing whether props changed, we should compare using the
-  // unresolved props object that is stored on the fiber, rather than the
-  // one that gets assigned to the instance, because that object may have been
-  // cloned to resolve default props and/or remove `ref`.
-  const unresolvedNewProps = workInProgress.pendingProps;
-  const didReceiveNewProps = unresolvedNewProps !== unresolvedOldProps;
-
-  // Note: During these life-cycles, instance.props/instance.state are what
-  // ever the previously attempted to render - not the "current". However,
-  // during componentDidUpdate we pass the "current" props.
-
-  // In order to support react-lifecycles-compat polyfilled components,
-  // Unsafe lifecycles should not be invoked for components using the new APIs.
-  if (
-    !hasNewLifecycles &&
-    (typeof instance.UNSAFE_componentWillReceiveProps === 'function' ||
-      typeof instance.componentWillReceiveProps === 'function')
-  ) {
-    if (didReceiveNewProps || oldContext !== nextContext) {
-      callComponentWillReceiveProps(
-        workInProgress,
-        instance,
-        newProps,
-        nextContext,
-      );
-    }
-  }
-
-  resetHasForceUpdateBeforeProcessing();
-
-  const oldState = workInProgress.memoizedState;
-  let newState = (instance.state = oldState);
-  processUpdateQueue(workInProgress, newProps, instance, renderLanes);
-  suspendIfUpdateReadFromEntangledAsyncAction();
-  newState = workInProgress.memoizedState;
-  if (
-    !didReceiveNewProps &&
-    oldState === newState &&
-    !hasContextChanged() &&
-    !checkHasForceUpdateAfterProcessing()
-  ) {
-    // If an update was already in progress, we should schedule an Update
-    // effect even though we're bailing out, so that cWU/cDU are called.
+  if (current === null) {
     if (typeof instance.componentDidMount === 'function') {
       workInProgress.flags |= Update | LayoutStatic;
     }
     if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
       workInProgress.flags |= MountLayoutDev;
     }
-    return false;
+  } else if (didChange) {
+    if (typeof instance.componentDidUpdate === 'function') {
+      workInProgress.flags |= Update;
+    }
+    if (typeof instance.getSnapshotBeforeUpdate === 'function') {
+      workInProgress.flags |= Snapshot;
+    }
   }
-
-  if (typeof getDerivedStateFromProps === 'function') {
-    applyDerivedStateFromProps(
-      workInProgress,
-      ctor,
-      getDerivedStateFromProps,
-      newProps,
-    );
-    newState = workInProgress.memoizedState;
-  }
-
-  const shouldUpdate =
-    checkHasForceUpdateAfterProcessing() ||
-    checkShouldComponentUpdate(
-      workInProgress,
-      ctor,
-      oldProps,
-      newProps,
-      oldState,
-      newState,
-      nextContext,
-    );
-
-  if (shouldUpdate) {
-    // In order to support react-lifecycles-compat polyfilled components,
-    // Unsafe lifecycles should not be invoked for components using the new APIs.
-    if (
-      !hasNewLifecycles &&
-      (typeof instance.UNSAFE_componentWillMount === 'function' ||
-        typeof instance.componentWillMount === 'function')
-    ) {
-      if (typeof instance.componentWillMount === 'function') {
-        instance.componentWillMount();
-      }
-      if (typeof instance.UNSAFE_componentWillMount === 'function') {
-        instance.UNSAFE_componentWillMount();
-      }
-    }
-    if (typeof instance.componentDidMount === 'function') {
-      workInProgress.flags |= Update | LayoutStatic;
-    }
-    if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
-      workInProgress.flags |= MountLayoutDev;
-    }
-  } else {
-    // If an update was already in progress, we should schedule an Update
-    // effect even though we're bailing out, so that cWU/cDU are called.
-    if (typeof instance.componentDidMount === 'function') {
-      workInProgress.flags |= Update | LayoutStatic;
-    }
-    if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
-      workInProgress.flags |= MountLayoutDev;
-    }
-
-    // If shouldComponentUpdate returned false, we should still update the
-    // memoized state to indicate that this work can be reused.
-    workInProgress.memoizedProps = newProps;
-    workInProgress.memoizedState = newState;
-  }
-
-  // Update the existing instance's state, props, and context pointers even
-  // if shouldComponentUpdate returns false.
-  instance.props = newProps;
-  instance.state = newState;
-  instance.context = nextContext;
-
-  return shouldUpdate;
 }
 
-// Invokes the update life-cycles and returns false if it shouldn't rerender.
+// Invokes the life-cycles of an instance that has rendered before, and returns false if
+// it shouldn't rerender. There's no current fiber if it didn't commit yet, for example
+// because it's an error boundary that captured something while it mounted.
 function updateClassInstance(
-  current: Fiber,
+  current: Fiber | null,
   workInProgress: Fiber,
   ctor: any,
   newProps: any,
   renderLanes: Lanes,
 ): boolean {
   const instance = workInProgress.stateNode;
-  markClassInstanceUsed(workInProgress);
-
-  cloneUpdateQueue(current, workInProgress);
+  if (current !== null) {
+    markClassInstanceUsed(workInProgress);
+    cloneUpdateQueue(current, workInProgress);
+  }
 
   const unresolvedOldProps = workInProgress.memoizedProps;
   const oldProps = resolveClassComponentProps(ctor, unresolvedOldProps);
@@ -1040,37 +912,24 @@ function updateClassInstance(
   suspendIfUpdateReadFromEntangledAsyncAction();
   newState = workInProgress.memoizedState;
 
+  const didChangeBefore =
+    current !== null &&
+    (unresolvedOldProps !== current.memoizedProps ||
+      oldState !== current.memoizedState);
   if (
     unresolvedOldProps === unresolvedNewProps &&
     oldState === newState &&
     !hasContextChanged() &&
     !checkHasForceUpdateAfterProcessing() &&
     !(
-      // prettier-ignore
-      // $FlowFixMe[invalid-compare]
-      (current !== null &&
-        current.dependencies !== null &&
-        checkIfContextChanged(current.dependencies))
+      current !== null &&
+      current.dependencies !== null &&
+      checkIfContextChanged(current.dependencies)
     )
   ) {
     // If an update was already in progress, we should schedule an Update
     // effect even though we're bailing out, so that cWU/cDU are called.
-    if (typeof instance.componentDidUpdate === 'function') {
-      if (
-        unresolvedOldProps !== current.memoizedProps ||
-        oldState !== current.memoizedState
-      ) {
-        workInProgress.flags |= Update;
-      }
-    }
-    if (typeof instance.getSnapshotBeforeUpdate === 'function') {
-      if (
-        unresolvedOldProps !== current.memoizedProps ||
-        oldState !== current.memoizedState
-      ) {
-        workInProgress.flags |= Snapshot;
-      }
-    }
+    markCommitLifecycles(current, workInProgress, didChangeBefore);
     return false;
   }
 
@@ -1099,7 +958,6 @@ function updateClassInstance(
     // both before and after `shouldComponentUpdate` has been called. Not ideal,
     // but I'm loath to refactor this function. This only happens for memoized
     // components so it's not that common.
-    // $FlowFixMe[invalid-compare]
     (current !== null &&
       current.dependencies !== null &&
       checkIfContextChanged(current.dependencies));
@@ -1107,43 +965,28 @@ function updateClassInstance(
   if (shouldUpdate) {
     // In order to support react-lifecycles-compat polyfilled components,
     // Unsafe lifecycles should not be invoked for components using the new APIs.
-    if (
-      !hasNewLifecycles &&
-      (typeof instance.UNSAFE_componentWillUpdate === 'function' ||
-        typeof instance.componentWillUpdate === 'function')
-    ) {
-      if (typeof instance.componentWillUpdate === 'function') {
-        instance.componentWillUpdate(newProps, newState, nextContext);
+    if (!hasNewLifecycles) {
+      if (current === null) {
+        if (typeof instance.componentWillMount === 'function') {
+          instance.componentWillMount();
+        }
+        if (typeof instance.UNSAFE_componentWillMount === 'function') {
+          instance.UNSAFE_componentWillMount();
+        }
+      } else {
+        if (typeof instance.componentWillUpdate === 'function') {
+          instance.componentWillUpdate(newProps, newState, nextContext);
+        }
+        if (typeof instance.UNSAFE_componentWillUpdate === 'function') {
+          instance.UNSAFE_componentWillUpdate(newProps, newState, nextContext);
+        }
       }
-      if (typeof instance.UNSAFE_componentWillUpdate === 'function') {
-        instance.UNSAFE_componentWillUpdate(newProps, newState, nextContext);
-      }
     }
-    if (typeof instance.componentDidUpdate === 'function') {
-      workInProgress.flags |= Update;
-    }
-    if (typeof instance.getSnapshotBeforeUpdate === 'function') {
-      workInProgress.flags |= Snapshot;
-    }
+    markCommitLifecycles(current, workInProgress, true);
   } else {
     // If an update was already in progress, we should schedule an Update
     // effect even though we're bailing out, so that cWU/cDU are called.
-    if (typeof instance.componentDidUpdate === 'function') {
-      if (
-        unresolvedOldProps !== current.memoizedProps ||
-        oldState !== current.memoizedState
-      ) {
-        workInProgress.flags |= Update;
-      }
-    }
-    if (typeof instance.getSnapshotBeforeUpdate === 'function') {
-      if (
-        unresolvedOldProps !== current.memoizedProps ||
-        oldState !== current.memoizedState
-      ) {
-        workInProgress.flags |= Snapshot;
-      }
-    }
+    markCommitLifecycles(current, workInProgress, didChangeBefore);
 
     // If shouldComponentUpdate returned false, we should still update the
     // memoized props/state to indicate that this work can be reused.
@@ -1195,9 +1038,4 @@ export function resolveClassComponentProps(
   return newProps;
 }
 
-export {
-  constructClassInstance,
-  mountClassInstance,
-  resumeMountClassInstance,
-  updateClassInstance,
-};
+export {constructClassInstance, mountClassInstance, updateClassInstance};

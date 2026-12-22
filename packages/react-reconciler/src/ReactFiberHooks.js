@@ -62,6 +62,7 @@ import {
   includesSomeLane,
   GestureLane,
   UpdateLanes,
+  peekRunningActionThenable,
 } from './ReactFiberLane';
 import {
   ContinuousEventPriority,
@@ -75,7 +76,6 @@ import {
   basicStateReducer,
   createStateUpdate,
   didSkipUpdateOrChangeState,
-  entangleTransitionUpdate,
   getLanesUpdatedDuringRender,
   hasUpdates,
   resetDidReadFromEntangledAsyncAction,
@@ -115,14 +115,12 @@ import {
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import is from 'shared/objectIs';
 import isArray from 'shared/isArray';
+import describeHookDependencies from 'shared/describeHookDependencies';
 import {
   markWorkInProgressReceivedUpdate,
   checkIfWorkInProgressReceivedUpdate,
 } from './ReactFiberBeginWork';
-import {
-  getIsHydrating,
-  tryToClaimNextHydratableFormMarkerInstance,
-} from './ReactFiberHydrationContext';
+import {getIsHydrating, hydration} from './ReactFiberHydrationContext';
 import {
   markStateUpdateScheduled,
   setIsStrictModeForDevtools,
@@ -135,7 +133,6 @@ import {
   enqueueConcurrentUpdate,
   enqueueConcurrentRenderForLane,
 } from './ReactFiberConcurrentUpdates';
-import {getTreeId} from './ReactFiberTreeContext';
 import {
   getCurrentFiber,
   getPermanentFiber,
@@ -160,10 +157,17 @@ import {
 import type {ThenableState} from './ReactFiberThenable';
 import type {Transition} from 'react/src/ReactStartTransition';
 import {
-  peekEntangledActionLane,
+  entangleAsyncAction,
+  entangleTransitionsOfQueue,
   chainThenableValue,
 } from './ReactFiberAsyncAction';
-import {requestTransitionLane} from './ReactFiberRootScheduler';
+import {
+  enterActionOfQueue,
+  exitActionOfQueue,
+  peekUpdatedTransitionLane,
+  requestTransitionLane,
+  runQueuedAction,
+} from './ReactFiberRootScheduler';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {requestCurrentTransition} from './ReactFiberTransition';
 
@@ -173,7 +177,6 @@ import {scheduleGesture} from './ReactFiberGestureScheduler';
 
 export type HookQueue<S, A> = {
   pending: Array<StateUpdate<S, A>> | null,
-  lanes: Lanes,
   dispatch: (A => mixed) | null,
   lastRenderedReducer: ((S, A) => S) | null,
   lastRenderedState: S | null,
@@ -518,8 +521,8 @@ function areHookInputsEqual(
           'Previous: %s\n' +
           'Incoming: %s',
         currentHookNameInDev,
-        `[${prevDeps.join(', ')}]`,
-        `[${nextDeps.join(', ')}]`,
+        describeHookDependencies(prevDeps),
+        describeHookDependencies(nextDeps),
       );
     }
   }
@@ -923,6 +926,16 @@ export function bailoutHooks(
   lanes: Lanes,
 ): void {
   workInProgress.updateQueue = current.updateQueue;
+  // The state didn't change, but the dependencies of effects or memos can be new.
+  // These effects won't run, so if we kept their dependencies, the next render
+  // would skip them as well.
+  let hook: Hook | null = workInProgress.memoizedState;
+  let currentHookToKeep: Hook | null = current.memoizedState;
+  while (hook !== null && currentHookToKeep !== null) {
+    hook.memoizedState = currentHookToKeep.memoizedState;
+    hook = hook.next;
+    currentHookToKeep = currentHookToKeep.next;
+  }
   // TODO: Don't need to reset the flags here, because they're reset in the
   // complete phase (bubbleProperties).
   if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
@@ -1259,7 +1272,6 @@ function initializeStateHook<S, A>(
   hook.memoizedState = hook.baseState = initialState;
   return (hook.queue = {
     pending: null,
-    lanes: NoLanes,
     dispatch: null,
     lastRenderedReducer: reducer,
     lastRenderedState: initialState,
@@ -1642,11 +1654,10 @@ type ActionStateQueueNode<S, P> = {
   // This is never null because it's part of a circular linked list.
   next: ActionStateQueueNode<S, P>,
 
-  // Whether or not the action was dispatched as part of a transition. We use
-  // this to restore the transition context when the queued action is run. Once
-  // we're able to track parallel async actions, this should be updated to
-  // represent the specific transition instance the action is associated with.
-  isTransition: boolean,
+  // The lane of the transition that the action was dispatched in, or NoLane if
+  // it wasn't part of one. We use this to restore the transition context when
+  // the queued action is run.
+  transitionLane: Lane,
 
   // Implements the Thenable interface. We use it to suspend until the action
   // finishes.
@@ -1674,11 +1685,15 @@ function dispatchActionState<S, P>(
     return;
   }
 
+  // Check if we're inside a transition. If so, we'll need to restore the
+  // transition context when the action is run.
+  const prevTransition = ReactSharedInternals.T;
   const actionNode: ActionStateQueueNode<S, P> = {
     payload,
     action: currentAction,
     next: null as any, // circular
-    isTransition: true,
+    transitionLane:
+      prevTransition !== null ? requestTransitionLane(prevTransition) : NoLane,
 
     status: 'pending',
     value: null,
@@ -1693,21 +1708,13 @@ function dispatchActionState<S, P>(
     },
   };
 
-  // Check if we're inside a transition. If so, we'll need to restore the
-  // transition context when the action is run.
-  const prevTransition = ReactSharedInternals.T;
   if (prevTransition !== null) {
     // Optimistically update the pending state, similar to useTransition.
     // This will be reverted automatically when all actions are finished.
     setPendingState(true);
-    // `actionNode` is a thenable that resolves to the return value of
-    // the action.
-    setState(actionNode);
-  } else {
-    // This is not a transition.
-    actionNode.isTransition = false;
-    setState(actionNode);
   }
+  // `actionNode` is a thenable that resolves to the return value of the action.
+  setState(actionNode);
 
   const last = actionQueue.pending;
   if (last === null) {
@@ -1717,6 +1724,11 @@ function dispatchActionState<S, P>(
     runActionStateAction(actionQueue, actionNode);
   } else {
     // There's already an action running. Add to the queue.
+    if (prevTransition !== null) {
+      // The transition is waiting for this action, even though it's not
+      // running yet.
+      entangleAsyncAction(prevTransition, actionNode as any);
+    }
     const first = last.next;
     actionNode.next = first;
     actionQueue.pending = last.next = actionNode;
@@ -1817,7 +1829,7 @@ function runActionStateAction<S, P>(
   const payload = node.payload;
   const prevState = actionQueue.state;
 
-  if (node.isTransition) {
+  if (node.transitionLane !== NoLane) {
     // The original dispatch was part of a transition. We restore its
     // transition context here.
 
@@ -1870,7 +1882,7 @@ function handleActionReturnValue<S, P>(
     );
 
     if (__DEV__) {
-      if (!node.isTransition) {
+      if (node.transitionLane === NoLane) {
         console.error(
           'An async function with useActionState was called outside of a transition. ' +
             'This is likely not what you intended (for example, isPending will not update ' +
@@ -1911,7 +1923,16 @@ function onActionSuccess<S, P>(
       last.next = next;
 
       // Run the next action.
-      runActionStateAction(actionQueue, next);
+      if (next.transitionLane !== NoLane) {
+        runQueuedAction(
+          next.transitionLane,
+          runActionStateAction,
+          actionQueue,
+          next,
+        );
+      } else {
+        runActionStateAction(actionQueue, next);
+      }
     }
   }
 }
@@ -1994,7 +2015,8 @@ function useActionStateImpl<S, P>(
       // markers that we need to hydrate. These indicate whether the form state
       // matches this hook instance.
       if (ssrFormState !== null) {
-        const isMatching = tryToClaimNextHydratableFormMarkerInstance(fiber);
+        const isMatching =
+          hydration.tryToClaimNextHydratableFormMarkerInstance(fiber);
         if (isMatching) {
           initialState = ssrFormState[0];
         }
@@ -2553,7 +2575,11 @@ function startTransition<S>(
     // optimistic update anyway to make it less likely the behavior accidentally
     // diverges; for example, both an optimistic update and this one should
     // share the same lane.
-    dispatchOptimisticSetState(fiber, false, queue, pendingState);
+    // If this continues an action that is running, it's pending already.
+    const isContinuation = enterActionOfQueue(queue);
+    if (!isContinuation) {
+      dispatchOptimisticSetState(fiber, false, queue, pendingState);
+    }
 
     try {
       const returnValue = callAction(currentTransition, callback);
@@ -2589,7 +2615,9 @@ function startTransition<S>(
           thenableForFinishedState as any,
           requestUpdateLane(fiber),
         );
-      } else {
+      } else if (!isContinuation) {
+        // The action that this continues sets this state when it has finished. If
+        // it fails, that has to be the last update, or else the error is lost.
         dispatchSetStateInternal(
           fiber,
           queue,
@@ -2613,6 +2641,9 @@ function startTransition<S>(
         requestUpdateLane(fiber),
       );
     } finally {
+      if (isContinuation) {
+        exitActionOfQueue();
+      }
       setCurrentUpdatePriority(previousPriority);
     }
   }, options);
@@ -2828,7 +2859,7 @@ function useId(): string {
 
   let id;
   if (getIsHydrating()) {
-    const treeId = getTreeId();
+    const treeId = hydration.getTreeId();
 
     // Use a captial R prefix for server-generated ids.
     id = '_' + identifierPrefix + 'R_' + treeId;
@@ -2861,7 +2892,7 @@ function scheduleHookUpdate<S, A>(
   const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
-    entangleTransitionUpdate(root, queue, lane);
+    entangleTransitionsOfQueue(root, queue, lane);
   }
   return root;
 }
@@ -3055,8 +3086,8 @@ function dispatchOptimisticSetState<S, A>(
 
       // Once AsyncContext starts landing in browsers, we will provide better
       // warnings in development for these cases.
-      if (peekEntangledActionLane() !== NoLane) {
-        // There is a pending async action. Don't warn.
+      if (peekRunningActionThenable(peekUpdatedTransitionLane()) !== null) {
+        // The update will be part of a pending async action. Don't warn.
       } else {
         // There's no pending async action. The most likely cause is that we're
         // inside a regular event handler (e.g. onSubmit) instead of an action.

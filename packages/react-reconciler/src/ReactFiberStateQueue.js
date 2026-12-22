@@ -52,6 +52,7 @@
 // regardless of priority. Intermediate state may vary according to system
 // resources, but the final state is always the same.
 
+import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
@@ -70,9 +71,7 @@ import {
   isSubsetOfLanes,
   mergeLanes,
   removeLanes,
-  intersectLanes,
-  isTransitionLane,
-  markRootEntangled,
+  peekRunningActionThenable,
 } from './ReactFiberLane';
 import {
   getWorkInProgressRoot,
@@ -80,10 +79,6 @@ import {
   markSkippedUpdateLanes,
 } from './ReactFiberWorkLoop';
 import {getConcurrentlyUpdatedLanesForRoot} from './ReactFiberConcurrentUpdates';
-import {
-  peekEntangledActionLane,
-  peekEntangledActionThenable,
-} from './ReactFiberAsyncAction';
 
 export type StateUpdate<S, A> = {
   lane: Lane,
@@ -98,7 +93,6 @@ export type StateUpdate<S, A> = {
 export type StateQueue<S, A> = {
   // The updates that no render has seen yet.
   pending: Array<StateUpdate<S, A>> | null,
-  lanes: Lanes,
   ...
 };
 
@@ -175,10 +169,11 @@ export function resetDidSkipUpdateOrChangeState(): void {
   didSkipUpdateOrChangeState = false;
 }
 
-let didReadFromEntangledAsyncAction: boolean = false;
+// The async action that is still running, if we applied one of its updates.
+let pendingActionThenable: Thenable<void> | null = null;
 
 export function resetDidReadFromEntangledAsyncAction(): void {
-  didReadFromEntangledAsyncAction = false;
+  pendingActionThenable = null;
 }
 
 // Each call site calls this individually, because it can only suspend once
@@ -190,18 +185,11 @@ export function suspendIfUpdateReadFromEntangledAsyncAction(): void {
   // TODO: Once we support hooks inside useMemo (or an equivalent
   // memoization boundary like Forget), hoist this logic so that it only
   // suspends if the memo boundary produces a new value.
-  if (didReadFromEntangledAsyncAction) {
-    suspendUntilEntangledActionFinishes();
-  }
-}
-
-function suspendUntilEntangledActionFinishes(): void {
-  const entangledActionThenable = peekEntangledActionThenable();
-  if (entangledActionThenable !== null) {
+  if (pendingActionThenable !== null) {
     // TODO: Instead of the throwing the thenable directly, throw a
     // special object like `use` does so we can detect if it's captured
     // by userspace.
-    throw entangledActionThenable;
+    throw pendingActionThenable;
   }
 }
 
@@ -227,14 +215,6 @@ export function applyUpdates<S, A>(
   let newState = state.baseState;
   const updates = state.baseQueue;
   if (updates === null) {
-    // `queue.lanes` is used for entangling transitions. We can set it back to
-    // zero once the queue is empty. Keep the lanes of updates that were
-    // dispatched during this render. Those may be for this queue, and they
-    // are not in it yet: they are added later. If there's no current state, this
-    // may be another pass of the render that applied them.
-    if (current !== null) {
-      queue.lanes = intersectLanes(queue.lanes, getLanesUpdatedDuringRender());
-    }
     return newState;
   }
 
@@ -300,8 +280,9 @@ export function applyUpdates<S, A>(
       // We do this even if reverting would not change the state now:
       // the update has to stay in the queue, because the passthrough
       // may change before the action has finished.
-      if (revertLane === peekEntangledActionLane()) {
-        suspendUntilEntangledActionFinishes();
+      const actionThenable = peekRunningActionThenable(revertLane);
+      if (actionThenable !== null) {
+        throw actionThenable;
       }
       didNothing = false;
       continue;
@@ -347,8 +328,11 @@ export function applyUpdates<S, A>(
     // Check if this update is part of a pending async action. If so,
     // we'll need to suspend until the action has finished, so that it's
     // batched together with future updates in the same action.
-    if (revertLane === NoLane && updateLane === peekEntangledActionLane()) {
-      didReadFromEntangledAsyncAction = true;
+    if (revertLane === NoLane) {
+      const actionThenable = peekRunningActionThenable(updateLane);
+      if (actionThenable !== null) {
+        pendingActionThenable = actionThenable;
+      }
     }
 
     // Process this update.
@@ -387,31 +371,4 @@ export function applyUpdates<S, A>(
   state.baseState = newBaseQueue === null ? newState : newBaseState;
   state.baseQueue = newBaseQueue;
   return newState;
-}
-
-// If there are already updates in this queue that are part of a transition, the new one
-// has to finish in the same render.
-export function entangleTransitionUpdate(
-  root: FiberRoot,
-  queue: StateQueue<any, any>,
-  lane: Lane,
-): void {
-  if (isTransitionLane(lane)) {
-    let queueLanes = queue.lanes;
-
-    // If any entangled lanes are no longer pending on the root, then they
-    // must have finished. We can remove them from the shared queue, which
-    // represents a superset of the actually pending lanes. In some cases we
-    // may entangle more than we need to, but that's OK. In fact it's worse if
-    // we *don't* entangle when we should.
-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
-
-    // Entangle the new transition lane with the other transition lanes.
-    const newQueueLanes = mergeLanes(queueLanes, lane);
-    queue.lanes = newQueueLanes;
-    // Even if queue.lanes already include lane, we don't know for certain if
-    // the lane finished since the last time we entangled it. So we need to
-    // entangle it again, just to be sure.
-    markRootEntangled(root, newQueueLanes);
-  }
 }

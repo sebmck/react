@@ -22,7 +22,6 @@ import {
   addPendingUpdate,
   applyUpdates,
   createStateUpdate,
-  entangleTransitionUpdate,
   hasUpdates,
   laneOfAppliedUpdate,
   resetDidReadFromEntangledAsyncAction,
@@ -51,6 +50,7 @@ import {
 import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
 
 import assign from 'shared/assign';
+import {entangleTransitionsOfQueue} from './ReactFiberAsyncAction';
 
 export type ClassUpdate = {
   tag: 0 | 1 | 2 | 3,
@@ -60,7 +60,6 @@ export type ClassUpdate = {
 
 type ClassStateQueue<State> = {
   pending: Array<StateUpdate<State, ClassUpdate>> | null,
-  lanes: Lanes,
   hiddenCallbacks: Array<() => mixed> | null,
 };
 
@@ -103,7 +102,6 @@ function createUpdateQueue<State>(
 export function initializeUpdateQueue(fiber: Fiber): void {
   fiber.updateQueue = createUpdateQueue(fiber.memoizedState, null, {
     pending: null,
-    lanes: NoLanes,
     hiddenCallbacks: null,
   });
 }
@@ -178,7 +176,7 @@ export function scheduleClassUpdate(
   const root = enqueueUpdate(fiber, update, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
-    entangleTransitionUpdate(
+    entangleTransitionsOfQueue(
       root,
       (fiber.updateQueue as any as ClassUpdateQueue<any>).queue,
       lane,

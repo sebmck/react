@@ -17,6 +17,7 @@ let Suspense;
 let SuspenseList;
 let ViewTransition;
 let act;
+let assertConsoleErrorDev;
 let assertLog;
 let Scheduler;
 let textCache;
@@ -32,7 +33,7 @@ describe('ReactDOMViewTransition', () => {
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
-    assertLog = require('internal-test-utils').assertLog;
+    ({assertConsoleErrorDev, assertLog} = require('internal-test-utils'));
     Activity = React.Activity;
     Suspense = React.Suspense;
     ViewTransition = React.ViewTransition;
@@ -249,6 +250,30 @@ describe('ReactDOMViewTransition', () => {
         document.startViewTransition = originalStartViewTransition;
       } else {
         delete document.startViewTransition;
+      }
+    });
+
+    // Regression test for https://github.com/react/react/issues/37765
+    // @gate enableViewTransition
+    it('can animate in a root whose container is a ShadowRoot', async () => {
+      const shadowRoot = container.attachShadow({mode: 'open'});
+      const root = ReactDOMClient.createRoot(shadowRoot);
+      function App({step}) {
+        return step === 1 ? (
+          <ViewTransition>
+            <p>Shown</p>
+          </ViewTransition>
+        ) : null;
+      }
+      const htmlStyle = document.documentElement.style;
+      // JSDOM doesn't know this property.
+      htmlStyle.viewTransitionName = '';
+      for (let step = 0; step < 4; step++) {
+        await act(() => {
+          startTransition(() => root.render(<App step={step % 2} />));
+        });
+        expect(shadowRoot.textContent).toBe(step % 2 === 1 ? 'Shown' : '');
+        expect(htmlStyle.viewTransitionName).toBe('');
       }
     });
 
@@ -2572,5 +2597,45 @@ describe('ReactDOMViewTransition', () => {
       expect(elements.length).toBe(6);
       expect(elements.filter(p => !!p.style.viewTransitionName)).toEqual([]);
     });
+  });
+
+  // Regression test for https://github.com/react/react/issues/37866
+  // @gate enableViewTransition
+  it('does not warn about a name that another ViewTransition had before', async () => {
+    function App({first, second}) {
+      return (
+        <>
+          <ViewTransition name={first}>
+            <i />
+          </ViewTransition>
+          {second && (
+            <ViewTransition name={second}>
+              <b />
+            </ViewTransition>
+          )}
+        </>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App first="cover" />));
+    await act(() => root.render(<App />));
+    await act(() => root.render(<App second="cover" />));
+    // They can also swap their names.
+    await act(() => root.render(<App first="other" second="cover" />));
+    await act(() => root.render(<App first="cover" second="other" />));
+
+    // It still warns if both are there at the same time.
+    await act(() => root.render(<App first="other" second="other" />));
+    assertConsoleErrorDev([
+      'There are two <ViewTransition name="other"> components with the same name mounted ' +
+        'at the same time. This is not supported and will cause View Transitions ' +
+        'to error. Try to use a more unique name e.g. by using a namespace prefix ' +
+        'and adding the id of an item to the name.\n' +
+        '    in ViewTransition (at **)\n' +
+        '    in App (at **)',
+      'The existing <ViewTransition name="other"> duplicate has this stack trace.\n' +
+        '    in ViewTransition (at **)\n' +
+        '    in App (at **)',
+    ]);
   });
 });

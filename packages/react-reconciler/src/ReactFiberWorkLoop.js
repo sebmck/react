@@ -129,7 +129,6 @@ import {
   stopViewTransition,
   addViewTransitionFinishedListener,
   createViewTransitionInstance,
-  flushHydrationEvents,
 } from './ReactFiberConfig';
 
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
@@ -137,6 +136,7 @@ import {isRootDehydrated} from './ReactFiberShellHydration';
 import {
   getIsHydrating,
   popHydrationStateOnInterruptedWork,
+  hydration,
 } from './ReactFiberHydrationContext';
 import {
   NoMode,
@@ -158,10 +158,6 @@ import {
   HostComponent,
   HostHoistable,
   HostSingleton,
-  HostPortal,
-  Profiler,
-  ViewTransitionComponent,
-  TracingMarkerComponent,
 } from './ReactWorkTags';
 import {
   NoFlags,
@@ -209,6 +205,7 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
+  getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
   addFiberToLanesMap,
@@ -425,7 +422,6 @@ import {
   scheduleGestureCommit,
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
-import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
@@ -1296,6 +1292,17 @@ export function performWorkOnRoot(
             lanesThatJustErrored,
             errorRetryLanes,
           );
+          if (
+            exitStatus === RootSuspendedWithDelay &&
+            errorRetryLanes !== lanesThatJustErrored
+          ) {
+            // Another update may have suspended, so it can't fix the error. If
+            // that's a transition, it has to wait, and not show fallbacks only
+            // because it rendered together with something urgent. So leave out
+            // everything that didn't error.
+            lanes = lanesThatJustErrored;
+            exitStatus = recoverFromConcurrentError(root, lanes, lanes);
+          }
           renderWasConcurrent = false;
           // Need to check the exit status again.
           if (exitStatus !== RootErrored) {
@@ -3327,6 +3334,20 @@ function throwAndUnwindWorkLoop(
     // throws an error. A weird edge case. There's a regression test for this.
     // To prevent an infinite loop, bubble the error up to the next parent.
     if (returnFiber !== null) {
+      unwindInterruptedWork(
+        unitOfWork.alternate,
+        unitOfWork,
+        workInProgressRootRenderLanes,
+      );
+      if (returnFiber.tag === HostRoot) {
+        // The root can't handle any error, so this one is fatal. That doesn't
+        // unwind the root, because usually it completed before.
+        unwindInterruptedWork(
+          returnFiber.alternate,
+          returnFiber,
+          workInProgressRootRenderLanes,
+        );
+      }
       workInProgress = returnFiber;
       throw error;
     } else {
@@ -3423,7 +3444,6 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
   // has no siblings nor a parent, we set it to null. Usually this is
   // handled by `completeUnitOfWork` or `unwindWork`, but since we're
   // intentionally not calling those, we need set it here.
-  // TODO: Consider calling `unwindWork` to pop the contexts.
   workInProgress = null;
 }
 
@@ -3439,7 +3459,7 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags, key, stateNode: instance} = unitOfWork;
+  const {flags, key} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
@@ -3447,18 +3467,6 @@ function beginAgain(unitOfWork: Fiber): void {
   unitOfWork.flags |= flags & PlacementDEV;
   if (enableOptimisticKey) {
     unitOfWork.key = key;
-  }
-  if (unitOfWork.alternate === null) {
-    switch (unitOfWork.tag) {
-      case HostPortal:
-      case Profiler:
-      case ViewTransitionComponent:
-      case TracingMarkerComponent:
-        // These are created with the fiber.
-        unitOfWork.stateNode = instance;
-        break;
-    }
-    unitOfWork.deletions = null;
   }
 }
 
@@ -3928,6 +3936,12 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  // Read the Transition Types for this commit before the root releases its
+  // finished lanes below.
+  const transitionTypes = enableViewTransition
+    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
+    : null;
+
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
   holdLanes(lanes);
@@ -3954,8 +3968,7 @@ function commitRoot(
   if (enableViewTransition) {
     pendingViewTransitionEvents = null;
     if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-      // Claim any pending Transition Types for this commit.
-      pendingTransitionTypes = claimQueuedTransitionTypes(root);
+      pendingTransitionTypes = transitionTypes;
       passiveSubtreeMask = PassiveTransitionMask;
     } else {
       pendingTransitionTypes = null;
@@ -4546,8 +4559,8 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (supportsHydration) {
-    flushHydrationEvents();
+  if (hydration !== null) {
+    hydration.flushHydrationEvents();
   }
 
   // If layout work was scheduled, flush it now.

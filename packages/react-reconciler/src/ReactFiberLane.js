@@ -9,6 +9,8 @@
 
 import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
 import type {Transition} from 'react/src/ReactStartTransition';
+import type {TransitionTypes} from 'react/src/ReactTransitionType';
+import type {Thenable} from 'shared/ReactTypes';
 import type {StateUpdate} from './ReactFiberStateQueue';
 
 // TODO: Ideally these types would be opaque but that doesn't work well with
@@ -28,7 +30,6 @@ import {
   retryLaneExpirationMs,
   enableDefaultTransitionIndicator,
   enableGestureTransition,
-  disableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {clz32} from './clz32';
@@ -430,19 +431,25 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
   // For those exceptions where entanglement is semantically important,
   // we should ensure that there is no partial work at the
   // time we apply the entanglement.
-  const allEntangledLanes = root.entangledLanes;
-  if (allEntangledLanes !== NoLanes) {
-    const entanglements = root.entanglements;
-    let lanes = entangledLanes & allEntangledLanes;
+  let prevLanes;
+  do {
+    prevLanes = entangledLanes;
+    let lanes = entangledLanes & root.entangledLanes;
     while (lanes > 0) {
       const index = pickArbitraryLaneIndex(lanes);
       const lane = 1 << index;
 
-      entangledLanes |= entanglements[index];
+      entangledLanes |= root.entanglements[index];
 
       lanes &= ~lane;
     }
-  }
+    // Async actions can entangle lanes on every root. If that added any lanes,
+    // those may be entangled with others on this root.
+    entangledLanes = getLanesInSameGroups(entangledLanes);
+  } while (
+    entangledLanes !== prevLanes &&
+    (entangledLanes & combinedLanes) !== NoLanes
+  );
 
   return entangledLanes;
 }
@@ -552,14 +559,12 @@ export function getLanesToRetrySynchronouslyOnError(
     return NoLanes;
   }
 
-  const everythingButOffscreen = root.pendingLanes & ~OffscreenLane;
-  if (everythingButOffscreen !== NoLanes) {
-    return everythingButOffscreen;
-  }
-  if (everythingButOffscreen & OffscreenLane) {
-    return OffscreenLane;
-  }
-  return NoLanes;
+  // Lanes that wait for an async action would only suspend the retry, and then
+  // the error isn't shown until the action finishes.
+  return (
+    (root.pendingLanes & ~OffscreenLane & ~lanesOfRunningActions) |
+    originallyAttemptedLanes
+  );
 }
 
 export function includesSyncLane(lanes: Lanes): boolean {
@@ -673,19 +678,20 @@ export function isGestureRender(lanes: Lanes): boolean {
   return lanes === GestureLane;
 }
 
-export function peekNextTransitionUpdateLane(): Lane {
-  return nextTransitionUpdateLane;
-}
-
 export function claimNextTransitionUpdateLane(): Lane {
   // Cycle through the lanes, assigning each new transition to the next lane.
-  // In most cases, this means every transition gets its own lane, until we
-  // run out of lanes and cycle back to the beginning.
-  const lane = nextTransitionUpdateLane;
-  nextTransitionUpdateLane <<= 1;
-  if ((nextTransitionUpdateLane & TransitionUpdateLanes) === NoLanes) {
-    nextTransitionUpdateLane = TransitionLane1;
+  // Skip the lanes that are still in use, because the new transition would have
+  // to wait for whatever they are waiting for. An async action can use a lane
+  // for much longer than it takes to cycle through all of them. If they are all
+  // in use, share the next one.
+  let lane = nextTransitionUpdateLane;
+  while (laneInstances[laneToIndex(lane)] !== null) {
+    lane = getTransitionUpdateLaneAfter(lane);
+    if (lane === nextTransitionUpdateLane) {
+      break;
+    }
   }
+  nextTransitionUpdateLane = getTransitionUpdateLaneAfter(lane);
   return lane;
 }
 
@@ -712,6 +718,13 @@ export function includesUpdate(lanes: Lanes): boolean {
 
 export function includesDeferredWork(lanes: Lanes): boolean {
   return (lanes & TransitionDeferredLanes) !== NoLanes;
+}
+
+function getTransitionUpdateLaneAfter(lane: Lane): Lane {
+  const nextLane = lane << 1;
+  return (nextLane & TransitionUpdateLanes) === NoLanes
+    ? TransitionLane1
+    : nextLane;
 }
 
 export function claimNextTransitionDeferredLane(): Lane {
@@ -818,38 +831,313 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
   return laneMap;
 }
 
-// A bit names one lane until its last hold is released. Wrapping around to
-// a bit that's still in use joins the existing lane, even on another root.
-type LaneInstance = {
+// A bit names one lane until nothing uses it anymore. Wrapping around to a bit
+// that's still in use joins the existing lane, even on another root.
+export type LaneInstance = {
+  +lane: Lane,
   holds: number,
   storage: LaneStorage | null,
+  // The queues that have received an update in this lane.
+  queues: WeakSet<interface {}> | Set<interface {}> | null,
+  group: LaneGroup,
+  // Resolves when no action in the group is running anymore. Only created if
+  // something waits for it.
+  actionThenable: Thenable<void> | null,
 };
+
+// The lanes in a group always render in the same batch, on every root. A lane
+// starts in its own group.
+type LaneGroup = {
+  lanes: Lanes,
+  // The Transition types that apply to the updates in the lanes.
+  transitionTypes: null | TransitionTypes,
+  // How many async actions are running in the lanes. The lanes can't be shown
+  // until there are none.
+  runningActions: number,
+};
+
+const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
+
 const laneInstances: LaneMap<LaneInstance | null> = createLaneMap(null);
 let lanesWithStorage = NoLanes;
+// The lanes that are in a group with other lanes.
+let combinedLanes = NoLanes;
+// The lanes that are in a group with a running action. The group holds them.
+export let lanesOfRunningActions: Lanes = NoLanes;
 
 function holdLane(index: number): LaneInstance {
-  const lane = laneInstances[index];
-  if (lane !== null) {
-    lane.holds++;
-    return lane;
+  const existingInstance = laneInstances[index];
+  if (existingInstance !== null) {
+    existingInstance.holds++;
+    return existingInstance;
   }
-  const instance: LaneInstance = {holds: 1, storage: null};
+  const lane = 1 << index;
+  const instance: LaneInstance = {
+    lane,
+    holds: 1,
+    storage: null,
+    queues: null,
+    group: {lanes: lane, transitionTypes: null, runningActions: 0},
+    actionThenable: null,
+  };
   laneInstances[index] = instance;
   return instance;
 }
 
 function releaseLane(index: number): void {
-  const lane = laneInstances[index];
-  if (lane !== null && --lane.holds === 0) {
+  const instance = laneInstances[index];
+  if (instance !== null && --instance.holds === 0) {
     laneInstances[index] = null;
-    lanesWithStorage &= ~(1 << index);
+    const lane = 1 << index;
+    lanesWithStorage &= ~lane;
+    combinedLanes &= ~lane;
+    // The next update to use this lane has nothing to do with the other lanes.
+    instance.group.lanes &= ~lane;
   }
+}
+
+// From now on, these lanes render in the same batch. Unlike markRootEntangled,
+// this applies to every root, and to updates in hidden trees. The caller holds
+// the lanes.
+export function combineLanes(lanesToCombine: Lanes): void {
+  let lanes = getLanesInSameGroups(lanesToCombine);
+  if (getInstanceOfLane(lanes).group.lanes === lanes) {
+    // They are in one group already.
+    return;
+  }
+  const group: LaneGroup = {
+    lanes,
+    transitionTypes: null,
+    runningActions: 0,
+  };
+  combinedLanes |= lanes;
+  while (lanes !== NoLanes) {
+    const lane = getHighestPriorityLane(lanes);
+    lanes &= ~lane;
+    const instance = getInstanceOfLane(lane);
+    const prevGroup = instance.group;
+    if (prevGroup.transitionTypes !== null) {
+      group.transitionTypes = mergeTransitionTypes(
+        group.transitionTypes,
+        prevGroup.transitionTypes,
+      );
+    }
+    // Only count them once if several lanes were in this group.
+    group.runningActions += prevGroup.runningActions;
+    prevGroup.runningActions = 0;
+    instance.group = group;
+  }
+  if (group.runningActions > 0) {
+    holdLanesForActions(group.lanes);
+  }
+}
+
+function getInstanceOfLane(lanes: Lanes): LaneInstance {
+  // The caller knows that the lane is in use.
+  return laneInstances[pickArbitraryLaneIndex(lanes)] as any;
+}
+
+function holdLanesForActions(lanes: Lanes): void {
+  holdLanes(lanes & ~lanesOfRunningActions);
+  lanesOfRunningActions |= lanes;
+}
+
+export function startActionInLane(lane: Lane): LaneInstance {
+  const index = laneToIndex(lane);
+  const instance = holdLane(index);
+  instance.group.runningActions++;
+  holdLanesForActions(instance.group.lanes);
+  releaseLane(index);
+  return instance;
+}
+
+// Returns the lanes that don't have to wait anymore, and calls the listeners
+// of everything that did.
+export function finishActionInLane(instance: LaneInstance): Lanes {
+  // The group may have changed since the action started.
+  const group = instance.group;
+  if (--group.runningActions > 0) {
+    return NoLanes;
+  }
+  const finishedLanes = group.lanes;
+  const thenables: Array<Thenable<void>> = [];
+  let lanes = finishedLanes;
+  while (lanes !== NoLanes) {
+    const finishedInstance = getInstanceOfLane(lanes);
+    lanes &= ~finishedInstance.lane;
+    const thenable = finishedInstance.actionThenable;
+    if (thenable !== null) {
+      thenables.push(thenable);
+      finishedInstance.actionThenable = null;
+    }
+  }
+  lanesOfRunningActions &= ~finishedLanes;
+  releaseLanes(finishedLanes);
+  // Mark all of them before notifying anyone.
+  thenables.forEach(thenable => {
+    (thenable as any).status = 'fulfilled';
+  });
+  thenables.forEach(thenable => {
+    (thenable as any).listeners.forEach(listener => listener());
+  });
+  return finishedLanes;
+}
+
+// If the lane is waiting for an action, returns a thenable to suspend on until
+// it isn't anymore.
+export function peekRunningActionThenable(lane: Lane): Thenable<void> | null {
+  if ((lane & lanesOfRunningActions) === NoLanes) {
+    return null;
+  }
+  const instance = getInstanceOfLane(lane);
+  if (instance.actionThenable === null) {
+    const listeners: Array<() => mixed> = [];
+    const thenable: Thenable<void> = {
+      status: 'pending',
+      value: undefined,
+      listeners,
+      // It does not resolve to a value because it's only used for suspending
+      // the UI.
+      then(resolve: void => mixed) {
+        if (thenable.status === 'pending') {
+          listeners.push(resolve);
+        } else {
+          // The action finished before what suspended has committed.
+          Promise.resolve().then(resolve);
+        }
+      },
+    } as any;
+    instance.actionThenable = thenable;
+  }
+  return instance.actionThenable;
+}
+
+// The lanes among these that are waiting for an action, together with what
+// identifies them after the lane has been reused.
+export function getLaneInstancesOfRunningActions(
+  lanes: Lanes,
+): Array<LaneInstance> {
+  const instances = [];
+  let runningLanes = lanes & lanesOfRunningActions;
+  while (runningLanes !== NoLanes) {
+    const instance = getInstanceOfLane(runningLanes);
+    runningLanes &= ~instance.lane;
+    instances.push(instance);
+  }
+  return instances;
+}
+
+// Returns the given lanes and all lanes that are in a group with them.
+function getLanesInSameGroups(lanes: Lanes): Lanes {
+  let allLanes = lanes;
+  let lanesInGroups = lanes & combinedLanes;
+  while (lanesInGroups !== NoLanes) {
+    const groupLanes = getInstanceOfLane(lanesInGroups).group.lanes;
+    allLanes |= groupLanes;
+    lanesInGroups &= ~groupLanes;
+  }
+  return allLanes;
+}
+
+// All of the updates in a queue that wait for an action are in the same group, so
+// it doesn't matter which lane this returns.
+export function getRunningActionLaneOfQueue(queue: interface {}): Lane {
+  let lanes = lanesOfRunningActions;
+  while (lanes !== NoLanes) {
+    const {lane, queues} = getInstanceOfLane(lanes);
+    if (queues !== null && queues.has(queue)) {
+      return lane;
+    }
+    lanes &= ~lane;
+  }
+  return NoLane;
+}
+
+// Records that the queue received an update in this lane. Returns the lane and
+// the ones among the given lanes that also have an update in the queue. We can't
+// store the lanes on the queue because we wouldn't know when they are reused.
+export function addLaneToQueue(
+  queue: interface {},
+  lane: Lane,
+  otherLanes: Lanes,
+): Lanes {
+  let lanesOfQueue: Lanes = lane;
+  let lanes = otherLanes & TransitionLanes & ~lane;
+  while (lanes !== NoLanes) {
+    const index = pickArbitraryLaneIndex(lanes);
+    const otherLane = 1 << index;
+    lanes &= ~otherLane;
+    const otherInstance = laneInstances[index];
+    if (
+      otherInstance !== null &&
+      otherInstance.queues !== null &&
+      otherInstance.queues.has(queue)
+    ) {
+      lanesOfQueue |= otherLane;
+    }
+  }
+  const instance = laneInstances[laneToIndex(lane)];
+  if (instance !== null) {
+    if (instance.queues === null) {
+      instance.queues = new PossiblyWeakSet();
+    }
+    instance.queues.add(queue);
+  }
+  return lanesOfQueue;
+}
+
+export function addTransitionTypesToLane(
+  lane: Lane,
+  transitionTypes: TransitionTypes,
+): void {
+  const instance = laneInstances[laneToIndex(lane)];
+  // If nothing holds the lane, there are no updates that the types apply to.
+  if (instance !== null) {
+    const group = instance.group;
+    group.transitionTypes = mergeTransitionTypes(
+      group.transitionTypes,
+      transitionTypes,
+    );
+  }
+}
+
+export function getTransitionTypesOfLanes(
+  lanes: Lanes,
+): null | TransitionTypes {
+  let transitionTypes: null | TransitionTypes = null;
+  let transitionLanes = lanes & TransitionLanes;
+  while (transitionLanes !== NoLanes) {
+    // Lanes are assigned in this order, so the types are, too.
+    const lane = getHighestPriorityLane(transitionLanes);
+    transitionLanes &= ~lane;
+    const instance = laneInstances[laneToIndex(lane)];
+    if (instance !== null && instance.group.transitionTypes !== null) {
+      transitionTypes = mergeTransitionTypes(
+        transitionTypes,
+        instance.group.transitionTypes,
+      );
+    }
+  }
+  return transitionTypes;
+}
+
+function mergeTransitionTypes(
+  existingTypes: null | TransitionTypes,
+  newTypes: TransitionTypes,
+): TransitionTypes {
+  const mergedTypes = existingTypes === null ? [] : existingTypes;
+  for (let i = 0; i < newTypes.length; i++) {
+    const transitionType = newTypes[i];
+    if (mergedTypes.indexOf(transitionType) === -1) {
+      mergedTypes.push(transitionType);
+    }
+  }
+  return mergedTypes;
 }
 
 // Each root holds a lane once, regardless of how many updates it receives.
 // Events, async actions, and commits can hold a lane without a pending root.
 function holdRootLanes(root: FiberRoot, lanes: Lanes): void {
-  if (disableClientCache) return;
   lanes &= ~root.pendingLanes;
   while (lanes !== NoLanes) {
     const index = pickArbitraryLaneIndex(lanes);
@@ -859,12 +1147,10 @@ function holdRootLanes(root: FiberRoot, lanes: Lanes): void {
 }
 
 function releaseRootLane(index: number): void {
-  if (disableClientCache) return;
   releaseLane(index);
 }
 
 export function holdLanes(lanes: Lanes): void {
-  if (disableClientCache) return;
   while (lanes !== NoLanes) {
     const index = pickArbitraryLaneIndex(lanes);
     lanes &= ~(1 << index);
@@ -873,7 +1159,6 @@ export function holdLanes(lanes: Lanes): void {
 }
 
 export function releaseLanes(lanes: Lanes): void {
-  if (disableClientCache) return;
   while (lanes !== NoLanes) {
     const index = pickArbitraryLaneIndex(lanes);
     lanes &= ~(1 << index);
@@ -921,10 +1206,24 @@ export function markRootUpdated(root: FiberRoot, updateLane: Lane) {
   // idle updates until after all the regular updates have finished; there's no
   // way it could unblock a transition.
   if (updateLane !== IdleLane) {
-    root.suspendedLanes = NoLanes;
-    root.pingedLanes = NoLanes;
-    root.warmLanes = NoLanes;
+    unsuspendLanes(root, updateLane);
   }
+}
+
+// Lets the root try its suspended lanes again. Except for lanes that wait for an
+// async action: only the action can unblock them, and it pings them when it has
+// finished. If we tried them again whenever something else updates or commits,
+// every action that is running would be rendered each time.
+function unsuspendLanes(root: FiberRoot, updatedLanes: Lanes): void {
+  const waitingLanes =
+    root.suspendedLanes &
+    ~root.pingedLanes &
+    ~updatedLanes &
+    root.pendingLanes &
+    lanesOfRunningActions;
+  root.suspendedLanes = waitingLanes;
+  root.pingedLanes = NoLanes;
+  root.warmLanes &= waitingLanes;
 }
 
 export function markRootSuspended(
@@ -1008,9 +1307,7 @@ export function markRootFinished(
     : NoLanes;
 
   // Let's try everything again
-  root.suspendedLanes = NoLanes;
-  root.pingedLanes = NoLanes;
-  root.warmLanes = NoLanes;
+  unsuspendLanes(root, NoLanes);
 
   if (enableDefaultTransitionIndicator) {
     root.indicatorLanes &= remainingLanes;
@@ -1027,6 +1324,15 @@ export function markRootFinished(
   const entanglements = root.entanglements;
   const expirationTimes = root.expirationTimes;
   const hiddenUpdates = root.hiddenUpdates;
+
+  // A lane that has finished may be given to an unrelated transition later, so
+  // remove it from the entanglements of the other lanes.
+  let entangledLanes = root.entangledLanes;
+  while (entangledLanes !== NoLanes) {
+    const index = pickArbitraryLaneIndex(entangledLanes);
+    entangledLanes &= ~(1 << index);
+    entanglements[index] &= ~noLongerPendingLanes;
+  }
 
   // Clear the lanes that no longer have pending work, and the hidden updates
   // of the lanes that we just rendered.
@@ -1163,10 +1469,12 @@ export function markRootEntangled(root: FiberRoot, entangledLanes: Lanes) {
   while (lanes) {
     const index = pickArbitraryLaneIndex(lanes);
     const lane = 1 << index;
-    // Leave out the lanes that have finished. Their own entanglements were
-    // cleared, but other lanes may still list them, and a finished lane may
-    // be given to an unrelated transition later.
-    entangledLanes |= entanglements[index] & root.pendingLanes;
+    if ((root.entangledLanes & lane) !== NoLanes) {
+      entangledLanes |= entanglements[index];
+    } else {
+      // These are left over from an earlier use of the lane.
+      entanglements[index] = NoLanes;
+    }
     lanes &= ~lane;
   }
 

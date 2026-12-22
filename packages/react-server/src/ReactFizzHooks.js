@@ -41,6 +41,7 @@ import {createFastHash} from './ReactServerStreamConfig';
 
 import is from 'shared/objectIs';
 import hasOwnProperty from 'shared/hasOwnProperty';
+import describeHookDependencies from 'shared/describeHookDependencies';
 import {
   REACT_CONTEXT_TYPE,
   REACT_RECOVERABLE_TYPE,
@@ -218,8 +219,8 @@ function areHookInputsEqual(
           'Previous: %s\n' +
           'Incoming: %s',
         currentHookNameInDev,
-        `[${nextDeps.join(', ')}]`,
-        `[${prevDeps.join(', ')}]`,
+        describeHookDependencies(prevDeps),
+        describeHookDependencies(nextDeps),
       );
     }
   }
@@ -553,6 +554,9 @@ export function useReducer<S, I, A>(
 }
 
 function useMemo<T>(nextCreate: () => T, deps: Array<mixed> | void | null): T {
+  if (__DEV__) {
+    currentHookNameInDev = 'useMemo';
+  }
   currentlyRenderingComponent = resolveCurrentlyRenderingComponent();
   workInProgressHook = createWorkInProgressHook();
 

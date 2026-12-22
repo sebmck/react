@@ -21,6 +21,7 @@ import type {ActivityState} from './ReactFiberActivityComponent';
 import type {SuspenseState} from './ReactFiberSuspenseComponent';
 import type {TreeContext} from './ReactFiberTreeContext';
 import type {CapturedValue} from './ReactCapturedValue';
+import type {HydrationImplementation} from './ReactFiberHydration';
 import type {HydrationDiffNode} from './ReactFiberHydrationDiffs';
 
 import {
@@ -78,6 +79,17 @@ import {runWithFiberInDEV} from './ReactCurrentFiber';
 
 // The deepest Fiber on the stack involved in a hydration context.
 // This may have been an insertion or a hydration.
+// Everything that only a hydrating root needs. It's null until the first call to
+// hydrateRoot, so that an app that only calls createRoot doesn't need this code.
+// Only read it if something is hydrating or dehydrated, or check for null first.
+export let hydration: HydrationImplementation = null as any;
+
+export function setHydrationImplementation(
+  implementation: HydrationImplementation,
+): void {
+  hydration = implementation;
+}
+
 let hydrationParentFiber: null | Fiber = null;
 let nextHydratableInstance: null | HydratableInstance = null;
 let isHydrating: boolean = false;
@@ -421,9 +433,6 @@ function throwOnHydrationMismatch(fiber: Fiber, fromText: boolean = false) {
 
 function claimHydratableSingleton(fiber: Fiber): void {
   if (supportsSingletons) {
-    if (!isHydrating) {
-      return;
-    }
     const currentRootContainer = getRootHostContainer();
     const currentHostContext = getHostContext();
     const instance = (fiber.stateNode = resolveSingletonInstance(
@@ -462,10 +471,6 @@ function claimHydratableSingleton(fiber: Fiber): void {
 }
 
 function tryToClaimNextHydratableInstance(fiber: Fiber): void {
-  if (!isHydrating) {
-    return;
-  }
-
   // Validate that this is ok to render here before any mismatches.
   const currentHostContext = getHostContext();
   const shouldKeepWarning = validateHydratableInstance(
@@ -487,9 +492,6 @@ function tryToClaimNextHydratableInstance(fiber: Fiber): void {
 }
 
 function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {
-  if (!isHydrating) {
-    return;
-  }
   const text = fiber.pendingProps;
 
   let shouldKeepWarning = true;
@@ -533,9 +535,6 @@ function claimNextHydratableSuspenseInstance(fiber: Fiber): SuspenseInstance {
 export function tryToClaimNextHydratableFormMarkerInstance(
   fiber: Fiber,
 ): boolean {
-  if (!isHydrating) {
-    return false;
-  }
   if (nextHydratableInstance) {
     const markerInstance = canHydrateFormStateMarker(
       nextHydratableInstance,
@@ -736,14 +735,12 @@ function popToNextHostParent(fiber: Fiber): void {
 }
 
 function popHydrationState(fiber: Fiber): boolean {
-  if (!supportsHydration) {
-    return false;
-  }
-  if (fiber !== hydrationParentFiber) {
-    // We're deeper than the current hydration context, inside an inserted
-    // tree.
-    return false;
-  }
+  // Otherwise, we're deeper than the current hydration context, inside an
+  // inserted tree. Or nothing hydrates, and there's no parent.
+  return fiber === hydrationParentFiber && hydration.popHydrationParent(fiber);
+}
+
+function popHydrationParent(fiber: Fiber): boolean {
   if (!isHydrating) {
     // If we're not currently hydrating but we're in a hydration context, then
     // we were an insertion and now need to pop up reenter hydration of our
@@ -850,14 +847,14 @@ function resetHydrationState(): void {
 // before re-running beginWork on the same fiber, or when throwAndUnwindWorkLoop
 // calls unwindWork on ancestor fibers.
 function popHydrationStateOnInterruptedWork(fiber: Fiber): void {
-  if (!supportsHydration) {
-    return;
+  // Otherwise, we're deeper than the current hydration context, inside an
+  // inserted tree. Don't touch the cursor.
+  if (fiber === hydrationParentFiber) {
+    hydration.popHydrationParentOnInterruptedWork(fiber);
   }
-  if (fiber !== hydrationParentFiber) {
-    // We're deeper than the current hydration context, inside an inserted
-    // tree. Don't touch the cursor.
-    return;
-  }
+}
+
+function popHydrationParentOnInterruptedWork(fiber: Fiber): void {
   if (!isHydrating) {
     // If we're not currently hydrating but we're in a hydration context, then
     // we were an insertion and now need to pop up to reenter hydration of our
@@ -970,4 +967,6 @@ export {
   prepareToHydrateHostActivityInstance,
   prepareToHydrateHostSuspenseInstance,
   popHydrationState,
+  popHydrationParent,
+  popHydrationParentOnInterruptedWork,
 };

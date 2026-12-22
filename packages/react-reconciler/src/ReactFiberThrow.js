@@ -68,6 +68,7 @@ import {
   markDidThrowWhileHydratingDEV,
   queueHydrationError,
   HydrationMismatchException,
+  hydration,
 } from './ReactFiberHydrationContext';
 import {noopSuspenseyCommitThenable} from './ReactFiberThenable';
 import {runWithFiberInDEV} from './ReactCurrentFiber';
@@ -267,6 +268,72 @@ export function captureUpdate(
   enqueueCapturedUpdate(workInProgress, update, lane);
 }
 
+export function throwWhileHydrating(
+  root: FiberRoot,
+  sourceFiber: Fiber,
+  value: mixed,
+  rootRenderLanes: Lanes,
+): void {
+  markDidThrowWhileHydratingDEV();
+  const hydrationBoundary = getSuspenseHandler();
+  // If the error was thrown during hydration, we may be able to recover by
+  // discarding the dehydrated content and switching to a client render.
+  // Instead of surfacing the error, find the nearest Suspense boundary
+  // and render it again without hydration.
+  if (hydrationBoundary !== null) {
+    if (__DEV__) {
+      if (hydrationBoundary.tag === SuspenseListComponent) {
+        console.error(
+          'SuspenseList should never catch while hydrating. This is a bug in React.',
+        );
+      }
+    }
+    if ((hydrationBoundary.flags & ShouldCapture) === NoFlags) {
+      // Set a flag to indicate that we should try rendering the normal
+      // children again, not the fallback.
+      hydrationBoundary.flags |= ForceClientRender;
+    }
+    markSuspenseBoundaryShouldCapture(hydrationBoundary, rootRenderLanes);
+
+    // Even though the user may not be affected by this error, we should
+    // still log it so it can be fixed.
+    if (value !== HydrationMismatchException) {
+      const wrapperError = new Error(
+        'There was an error while hydrating but React was able to recover by ' +
+          'instead client rendering from the nearest Suspense boundary.',
+        {cause: value},
+      );
+      queueHydrationError(
+        createCapturedValueAtFiber(wrapperError, sourceFiber),
+      );
+    }
+  } else {
+    if (value !== HydrationMismatchException) {
+      const wrapperError = new Error(
+        'There was an error while hydrating but React was able to recover by ' +
+          'instead client rendering the entire root.',
+        {cause: value},
+      );
+      queueHydrationError(
+        createCapturedValueAtFiber(wrapperError, sourceFiber),
+      );
+    }
+    const workInProgress: Fiber = (root.current as any).alternate;
+    // Schedule an update at the root to log the error but this shouldn't
+    // actually happen because we should recover.
+    captureUpdate(
+      workInProgress,
+      // This should never actually get logged due to the recovery.
+      createRootErrorUpdate(
+        workInProgress.stateNode,
+        createCapturedValueAtFiber(value, sourceFiber),
+      ),
+      rootRenderLanes,
+    );
+    renderDidError();
+  }
+}
+
 function throwException(
   root: FiberRoot,
   returnFiber: Fiber | null,
@@ -381,66 +448,8 @@ function throwException(
 
   // This is a regular error, not a Suspense wakeable.
   if (getIsHydrating()) {
-    markDidThrowWhileHydratingDEV();
-    const hydrationBoundary = getSuspenseHandler();
-    // If the error was thrown during hydration, we may be able to recover by
-    // discarding the dehydrated content and switching to a client render.
-    // Instead of surfacing the error, find the nearest Suspense boundary
-    // and render it again without hydration.
-    if (hydrationBoundary !== null) {
-      if (__DEV__) {
-        if (hydrationBoundary.tag === SuspenseListComponent) {
-          console.error(
-            'SuspenseList should never catch while hydrating. This is a bug in React.',
-          );
-        }
-      }
-      if ((hydrationBoundary.flags & ShouldCapture) === NoFlags) {
-        // Set a flag to indicate that we should try rendering the normal
-        // children again, not the fallback.
-        hydrationBoundary.flags |= ForceClientRender;
-      }
-      markSuspenseBoundaryShouldCapture(hydrationBoundary, rootRenderLanes);
-
-      // Even though the user may not be affected by this error, we should
-      // still log it so it can be fixed.
-      if (value !== HydrationMismatchException) {
-        const wrapperError = new Error(
-          'There was an error while hydrating but React was able to recover by ' +
-            'instead client rendering from the nearest Suspense boundary.',
-          {cause: value},
-        );
-        queueHydrationError(
-          createCapturedValueAtFiber(wrapperError, sourceFiber),
-        );
-      }
-      return false;
-    } else {
-      if (value !== HydrationMismatchException) {
-        const wrapperError = new Error(
-          'There was an error while hydrating but React was able to recover by ' +
-            'instead client rendering the entire root.',
-          {cause: value},
-        );
-        queueHydrationError(
-          createCapturedValueAtFiber(wrapperError, sourceFiber),
-        );
-      }
-      const workInProgress: Fiber = (root.current as any).alternate;
-      // Schedule an update at the root to log the error but this shouldn't
-      // actually happen because we should recover.
-      captureUpdate(
-        workInProgress,
-        // This should never actually get logged due to the recovery.
-        createRootErrorUpdate(
-          workInProgress.stateNode,
-          createCapturedValueAtFiber(value, sourceFiber),
-        ),
-        rootRenderLanes,
-      );
-      renderDidError();
-      return false;
-    }
+    hydration.throwWhileHydrating(root, sourceFiber, value, rootRenderLanes);
+    return false;
   } else {
     // Otherwise, fall through to the error path.
   }

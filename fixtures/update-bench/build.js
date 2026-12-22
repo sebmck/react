@@ -8,8 +8,9 @@
 // committed. It works in a temporary copy, so the `build` folder and the files
 // of this checkout stay as they are.
 //
-//   DEV=1      Make a development build.
-//   SERVER=1   Also build react-dom/server for Node, for compare-hydration.js.
+//   DEV=1            Make a development build.
+//   SERVER=1         Also build react-dom/server for Node, for compare-hydration.js.
+//   CHANNEL=stable   Build what npm has, instead of the experimental channel.
 
 const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
@@ -17,6 +18,7 @@ const os = require('os');
 const path = require('path');
 
 const REPOSITORY = path.resolve(__dirname, '../..');
+const CHANNEL = process.env.CHANNEL ?? 'experimental';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
   'react-dom/index,react-dom/client,scheduler' +
@@ -42,6 +44,9 @@ function linkPackages(from, to) {
   }
 }
 
+// React's packages don't need these, and they're two thirds of all files.
+const NEEDED_FILES = ['.', ':(exclude)compiler', ':(exclude)fixtures'];
+
 // Lists the files of a commit, or those that are in the checkout now.
 function copySource(folder, commit) {
   const git = (args, options) =>
@@ -51,12 +56,15 @@ function copySource(folder, commit) {
       ...options,
     });
   if (commit !== undefined) {
-    const archive = git(['archive', commit]);
+    const archive = git(['archive', commit, '--', ...NEEDED_FILES]);
     execFileSync('tar', ['-x', '-C', folder], {input: archive});
     return;
   }
   const files = git(
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    [
+      ...['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'],
+      ...NEEDED_FILES,
+    ],
     {encoding: 'utf8'}
   );
   for (const file of new Set(files.split('\0'))) {
@@ -127,11 +135,11 @@ function main() {
     [
       ENTRY_POINTS,
       `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
-      '--release-channel=experimental',
+      `--release-channel=${CHANNEL}`,
     ],
-    {RELEASE_CHANNEL: 'experimental'},
+    {RELEASE_CHANNEL: CHANNEL},
     build =>
-      fs.cpSync(path.join(build, 'oss-experimental'), resultFolder, {
+      fs.cpSync(path.join(build, `oss-${CHANNEL}`), resultFolder, {
         recursive: true,
       })
   );

@@ -507,6 +507,67 @@ describe('ReactDOMReleasesMemory', () => {
     expect(kept.map(node => node.outerHTML)).toEqual([]);
   });
 
+  // With that flag, they're in a map that a test can't look into.
+  // @gate !enableInternalInstanceMap
+  it('releases the previous elements of what an update only changed inside', async () => {
+    const getProps = node =>
+      node[Object.keys(node).find(name => name.startsWith('__reactProps'))];
+    let memoRenders = 0;
+    const Memo = React.memo(function Memo() {
+      memoRenders++;
+      return (
+        <em>
+          <i>same</i>
+        </em>
+      );
+    });
+    let setInside;
+    const Inside = () => {
+      const [value, setValue] = React.useState('old');
+      setInside = setValue;
+      return <i>{value}</i>;
+    };
+    const App = ({value, element}) => (
+      <ul>
+        <li>
+          <b>
+            <i>{value}</i>
+          </b>
+        </li>
+        <Memo />
+        {/* This has an update, so what's around it gets a fiber. */}
+        <li>
+          <p>
+            <i>{value}</i>
+            <Inside />
+          </p>
+        </li>
+        <li>{element}</li>
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    const element = <s>given</s>;
+    await act(() => root.render(<App value="old" element={element} />));
+    const memoProps = getProps(container.querySelector('em'));
+    const sameProps = getProps(container.querySelector('s'));
+    await act(() => {
+      root.render(<App value="new" element={element} />);
+      setInside('new');
+    });
+    expect(container.textContent).toBe('newsamenewnewgiven');
+    // Nothing points to an element from before the update.
+    const outdated = Array.from(container.querySelectorAll('*')).filter(node =>
+      JSON.stringify(getProps(node), (name, value) =>
+        name.startsWith('_') ? undefined : value,
+      ).includes('old'),
+    );
+    expect(outdated.map(node => node.outerHTML)).toEqual([]);
+    // What didn't render keeps its props.
+    expect(memoRenders).toBe(1);
+    expect(getProps(container.querySelector('em'))).toBe(memoProps);
+    expect(getProps(container.querySelector('s'))).toBe(sameProps);
+  });
+
   it('releases what a class rendered with before', async () => {
     const {waitFor} = require('internal-test-utils');
     let setData;

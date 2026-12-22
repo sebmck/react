@@ -2108,7 +2108,8 @@ describe('ReactAsyncActions', () => {
       assertLog(['Count: 0']);
       expect(root).toMatchRenderedOutput('Count: 0');
     });
-    assertLog(['Loading']);
+    // The update of the action isn't tried again until the action finishes.
+    assertLog([]);
     expect(root).toMatchRenderedOutput('Count: 0');
 
     await act(() => resolveText('Wait'));
@@ -2157,7 +2158,8 @@ describe('ReactAsyncActions', () => {
       assertLog(['Pending: true']);
       expect(root).toMatchRenderedOutput('Pending: true');
     });
-    assertLog(['Loading']);
+    // The update of the action isn't tried again until the action finishes.
+    assertLog([]);
     expect(root).toMatchRenderedOutput('Pending: true');
 
     await act(() => resolveText('Wait'));
@@ -2395,4 +2397,57 @@ describe('ReactAsyncActions', () => {
     // That happened once. Every other time, the tab was revealed right away.
     expect(fallbackCount).toBe(1);
   });
+
+  // Regression test for https://github.com/react/react/issues/38431
+  it.each(['startTransition', 'useTransition'])(
+    'reveals content if an action (%s) completes before the fallback commits',
+    async kind => {
+      let setCount;
+      let start;
+      function Counter() {
+        const [count, _setCount] = useState(0);
+        const [isPending, startTransition] = useTransition();
+        setCount = _setCount;
+        start =
+          kind === 'useTransition' ? startTransition : React.startTransition;
+        return `${count}${isPending ? ' (pending)' : ''}`;
+      }
+      function Fallback() {
+        Scheduler.log('Fallback');
+        return 'Loading';
+      }
+      function Sibling() {
+        Scheduler.log('Sibling');
+        return null;
+      }
+      const root = ReactNoop.createRoot();
+      const content = (
+        <React.Suspense
+          fallback={
+            <>
+              <Fallback />
+              <Sibling />
+            </>
+          }>
+          <Counter />
+        </React.Suspense>
+      );
+      const render = mode =>
+        root.render(<React.Activity mode={mode}>{content}</React.Activity>);
+      await act(() => render('hidden'));
+
+      let completeAction;
+      await act(async () => {
+        start(async () => {
+          setCount(1);
+          await new Promise(resolve => (completeAction = resolve));
+        });
+        await waitFor(['Fallback']);
+        await completeAction();
+      });
+      Scheduler.unstable_clearLog();
+      await act(() => render('visible'));
+      expect(root).toMatchRenderedOutput('1');
+    },
+  );
 });

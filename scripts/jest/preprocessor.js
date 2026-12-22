@@ -30,6 +30,8 @@ const pathToTransformLazyJSXImport = require.resolve(
 );
 const pathToBabelrc = path.join(__dirname, '..', '..', 'babel.config.js');
 const pathToErrorCodes = require.resolve('../error-codes/codes.json');
+// This has the versions of the parser and of all Babel plugins.
+const pathToLockfile = path.join(__dirname, '../../yarn.lock');
 
 const ReactVersionTestingAgainst = process.env.REACT_VERSION || ReactVersion;
 
@@ -136,6 +138,7 @@ module.exports = {
       pathToTransformReactVersionPragma,
       pathToTransformLazyJSXImport,
       pathToErrorCodes,
+      pathToLockfile,
     ],
     [
       (process.env.REACT_VERSION != null).toString(),

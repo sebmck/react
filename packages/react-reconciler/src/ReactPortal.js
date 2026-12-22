@@ -38,7 +38,8 @@ export function createPortal(
     // This tag allow us to uniquely identify this as a React Portal
     $$typeof: REACT_PORTAL_TYPE,
     key: resolvedKey,
-    children,
+    // Props can't be null.
+    children: children == null ? [] : children,
     containerInfo,
     implementation,
   };

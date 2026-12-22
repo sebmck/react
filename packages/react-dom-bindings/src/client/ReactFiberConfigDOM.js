@@ -838,6 +838,11 @@ export function canSkipUpdate(type: string): boolean {
       return true;
   }
 }
+
+// If only the children of an element changed, there's nothing to update, but it has to point
+// to its latest props. The previous ones have all of the elements that were in it.
+export {updateFiberProps as setInstanceProps};
+
 // This initialization code may run even on server environments
 // if a component just imports ReactDOM (e.g. for findDOMNode).
 // Some environments might not have setTimeout or clearTimeout.
@@ -1740,6 +1745,8 @@ export function restoreRootViewTransitionName(rootContainer: Container): void {
     return;
   }
   if (
+    // A ShadowRoot can be a container too, but has no style.
+    containerInstance.nodeType === ELEMENT_NODE &&
     // $FlowFixMe[prop-missing]
     containerInstance.style.viewTransitionName === 'root'
   ) {
@@ -4756,6 +4763,9 @@ export function commitHydratedContainer(container: Container): void {
 export function commitHydratedActivityInstance(
   activityInstance: ActivityInstance,
 ): void {
+  // The comment stays in the page, but isn't a dehydrated boundary anymore. If it
+  // still looked like one, events after it would wait for it.
+  detachDeletedInstance(activityInstance as any);
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(activityInstance);
 }
@@ -4763,6 +4773,9 @@ export function commitHydratedActivityInstance(
 export function commitHydratedSuspenseInstance(
   suspenseInstance: SuspenseInstance,
 ): void {
+  // The comment stays in the page, but isn't a dehydrated boundary anymore. If it
+  // still looked like one, events after it would wait for it.
+  detachDeletedInstance(suspenseInstance as any);
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(suspenseInstance);
 }

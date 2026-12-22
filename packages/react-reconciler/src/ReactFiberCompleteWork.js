@@ -74,12 +74,8 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {
-  Added,
-  forEachDirectUpdate,
-  needsHostUpdate,
-} from './ReactFiberDirectUpdates';
-import {continueWithRows, mayAnimateMoves} from './ReactFiberPausedRender';
+import {Added, forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {continueWithRows} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
   Placement,
@@ -151,8 +147,6 @@ import {
 } from './ReactFiberLegacyContext';
 import {popProvider} from './ReactFiberNewContext';
 import {
-  prepareToHydrateHostInstance,
-  prepareToHydrateHostTextInstance,
   prepareToHydrateHostActivityInstance,
   prepareToHydrateHostSuspenseInstance,
   popHydrationState,
@@ -160,6 +154,7 @@ import {
   getIsHydrating,
   upgradeHydrationErrorsToRecoverable,
   emitPendingHydrationWarnings,
+  hydration,
 } from './ReactFiberHydrationContext';
 import {
   renderHasNotSuspendedYet,
@@ -246,7 +241,7 @@ function doesRequireClone(current: null | Fiber, completedWork: Fiber) {
   return false;
 }
 
-function appendAllChildren(
+export function appendAllChildren(
   parent: Instance,
   workInProgress: Fiber,
   needsVisibilityToggle: boolean,
@@ -501,10 +496,6 @@ function updateHostComponent(
       // we won't touch this node even if children changed.
       return;
     }
-    if (!mayAnimateMoves && !needsHostUpdate(type, oldProps, newProps)) {
-      return;
-    }
-
     workInProgress.flags |= HostUpdate;
   } else if (supportsPersistence) {
     const currentInstance = current.stateNode;
@@ -1090,7 +1081,7 @@ function bubbleProperties(completedWork: Fiber) {
   return didBailout;
 }
 
-function completeDehydratedActivityBoundary(
+export function completeDehydratedActivityBoundary(
   current: Fiber | null,
   workInProgress: Fiber,
   nextState: ActivityState | null,
@@ -1173,7 +1164,7 @@ function completeDehydratedActivityBoundary(
   }
 }
 
-function completeDehydratedSuspenseBoundary(
+export function completeDehydratedSuspenseBoundary(
   current: Fiber | null,
   workInProgress: Fiber,
   nextState: SuspenseState | null,
@@ -1341,7 +1332,9 @@ function completeWork(
               // If this was a forced client render, there may have been
               // recoverable errors during first hydration attempt. If so, add
               // them to a queue so we can log them in the commit phase.
-              upgradeHydrationErrorsToRecoverable();
+              if (hydration !== null) {
+                hydration.upgradeHydrationErrorsToRecoverable();
+              }
             }
           }
         }
@@ -1504,7 +1497,10 @@ function completeWork(
             // We ignore the boolean indicating there is an updateQueue because
             // it is used only to set text children and HostSingletons do not
             // use them.
-            prepareToHydrateHostInstance(workInProgress, currentHostContext);
+            hydration.prepareToHydrateHostInstance(
+              workInProgress,
+              currentHostContext,
+            );
             instance = workInProgress.stateNode;
           } else {
             instance = resolveSingletonInstance(
@@ -1567,7 +1563,10 @@ function completeWork(
         if (wasHydrated) {
           // TODO: Move this and createInstance step into the beginPhase
           // to consolidate.
-          prepareToHydrateHostInstance(workInProgress, currentHostContext);
+          hydration.prepareToHydrateHostInstance(
+            workInProgress,
+            currentHostContext,
+          );
           if (
             finalizeHydratedChildren(
               workInProgress.stateNode,
@@ -1649,7 +1648,7 @@ function completeWork(
         const currentHostContext = getHostContext();
         const wasHydrated = popHydrationState(workInProgress);
         if (wasHydrated) {
-          prepareToHydrateHostTextInstance(workInProgress);
+          hydration.prepareToHydrateHostTextInstance(workInProgress);
         } else {
           markCloned(workInProgress);
           workInProgress.stateNode = createTextInstance(
@@ -1666,9 +1665,12 @@ function completeWork(
     case ActivityComponent: {
       const nextState: null | ActivityState = workInProgress.memoizedState;
 
-      if (current === null || current.memoizedState !== null) {
+      if (
+        hydration !== null &&
+        (current === null || current.memoizedState !== null)
+      ) {
         const fallthroughToNormalOffscreenPath =
-          completeDehydratedActivityBoundary(
+          hydration.completeDehydratedActivityBoundary(
             current,
             workInProgress,
             nextState,
@@ -1712,12 +1714,13 @@ function completeWork(
       // of such a refactor, all the hydration logic is contained in
       // this branch.
       if (
-        current === null ||
-        (current.memoizedState !== null &&
-          current.memoizedState.dehydrated !== null)
+        hydration !== null &&
+        (current === null ||
+          (current.memoizedState !== null &&
+            current.memoizedState.dehydrated !== null))
       ) {
         const fallthroughToNormalSuspensePath =
-          completeDehydratedSuspenseBoundary(
+          hydration.completeDehydratedSuspenseBoundary(
             current,
             workInProgress,
             nextState,

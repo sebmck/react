@@ -62,6 +62,7 @@ import {
 } from './ReactFiberLegacyContext';
 import {createFiberRoot} from './ReactFiberRoot';
 import {isRootDehydrated} from './ReactFiberShellHydration';
+import {enableHydration} from './ReactFiberHydration';
 import {
   injectInternals,
   markRenderScheduled,
@@ -82,6 +83,7 @@ import {
   discreteUpdates,
   flushPendingEffects,
 } from './ReactFiberWorkLoop';
+import {runEventHandlers} from './ReactFiberRootScheduler';
 import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {
   createUpdate,
@@ -312,6 +314,7 @@ export function createHydrationContainer(
   transitionCallbacks: null | TransitionTracingCallbacks,
   formState: ReactFormState<any, any> | null,
 ): OpaqueRoot {
+  enableHydration();
   const hydrate = true;
   const root = createFiberRoot(
     containerInfo,
@@ -465,6 +468,7 @@ export {
   flushSyncWork,
   isAlreadyRendering,
   flushPendingEffects as flushPassiveEffects,
+  runEventHandlers,
 };
 
 export function getPublicRootInstance(

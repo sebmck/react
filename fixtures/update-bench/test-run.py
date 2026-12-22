@@ -13,6 +13,8 @@ import time
 RUN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'run.py')
 RECORD = 'import sys,time;f=open(sys.argv[1],"a");f.write(f"{time.time()} %s {sys.argv[2]}\\n")'
 
+ALL_SLOTS = [f's{i}' for i in range(max(1, os.cpu_count() * 3 // 5))]
+
 CASES = {
     'timing runs that wait go right after each other': (
         [(0, 'heavy', 'h1', 2), (1, 'timing', 't1', 1), (1.3, 'heavy', 'h2', 1),
@@ -37,6 +39,15 @@ CASES = {
         [(0, 'timing', 't', 3), (1, 'heavy', 'h', 1), (1.3, 'urgent heavy', 'u', 1)],
         [['t', 'u', 'h'], ['t', 'h', 'u']],
     ),
+    # The slots are kept for t, but t waits for h, and h waits for a slot.
+    'a timing run behind a command that waits does not block everyone': (
+        # They end one after another, so that u gets each slot before h does.
+        [*[(i * 0.3, 'heavy', name, 5) for i, name in enumerate(ALL_SLOTS)],
+         (len(ALL_SLOTS) * 0.3 + 0.3, 'heavy', 'h', 1),
+         (len(ALL_SLOTS) * 0.3 + 0.6, 'timing', 't', 1),
+         (len(ALL_SLOTS) * 0.3 + 0.9, 'urgent timing', 'u', 1)],
+        ['u', 'h', 't'],
+    ),
 }
 
 
@@ -56,8 +67,12 @@ def run_case(commands):
             processes.append(subprocess.Popen(
                 [sys.executable, RUN, how.split()[-1], 'sh', '-c', script],
                 env=env, stderr=subprocess.DEVNULL))
+        deadline = time.time() + 30
         for process in processes:
-            process.wait()
+            try:
+                process.wait(max(0, deadline - time.time()))
+            except subprocess.TimeoutExpired:
+                process.kill()
         # The process that keeps the locks notices that nobody waits.
         time.sleep(0.5)
         with open(log) as file:
@@ -80,7 +95,8 @@ def find_overlap(events, commands):
 is_ok = True
 for title, (commands, expected) in CASES.items():
     events = run_case(commands)
-    order = [name for event, name in events if event == 'start']
+    # The ones that fill all slots start at the same time.
+    order = [name for event, name in events if event == 'start' and name not in ALL_SLOTS]
     allowed = expected if isinstance(expected[0], list) else [expected]
     problem = find_overlap(events, commands)
     if problem is None and order not in allowed:

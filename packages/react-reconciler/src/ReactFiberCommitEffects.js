@@ -889,12 +889,8 @@ export function safelyDetachRef(
       } catch (error) {
         captureCommitPhaseError(current, nearestMountedAncestor, error);
       } finally {
-        // `refCleanup` has been called. Nullify all references to it to prevent double invocation.
+        // `refCleanup` has been called. Forget it to prevent double invocation.
         setRefCleanup(current, null);
-        const finishedWork = current.alternate;
-        if (finishedWork != null) {
-          setRefCleanup(finishedWork, null);
-        }
       }
     } else if (typeof ref === 'function') {
       try {

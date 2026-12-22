@@ -19,12 +19,11 @@ import type {
   SuspenseListTailMode,
   TracingMarkerProps,
   ProfilerProps,
-  Thenable,
 } from 'shared/ReactTypes';
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {TypeOfMode} from './ReactTypeOfMode';
-import type {Lanes, Lane} from './ReactFiberLane';
+import type {Lanes, Lane, LaneInstance} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
   SuspenseState,
@@ -123,7 +122,6 @@ import {
   REACT_CONTEXT_TYPE,
 } from 'shared/ReactSymbols';
 import {REACT_RECOVERABLE_DIGEST} from 'shared/ReactRecoverable';
-import {setCurrentFiber} from './ReactCurrentFiber';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 
 import {
@@ -132,6 +130,8 @@ import {
   cloneChildFibers,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
+  compareMemo,
+  reuseOrCreateWork,
 } from './ReactChildFiber';
 import {
   processUpdateQueue,
@@ -153,6 +153,7 @@ import {
   getLanesWithHiddenUpdates,
   getBumpedLaneForHydration,
   pickArbitraryLane,
+  getLaneInstancesOfRunningActions,
 } from './ReactFiberLane';
 import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
 import {
@@ -166,7 +167,6 @@ import {
   isSuspenseInstancePending,
   isSuspenseInstanceFallback,
   getSuspenseInstanceFallbackErrorDetails,
-  supportsHydration,
   supportsResources,
   supportsSingletons,
   isPrimaryRenderer,
@@ -201,10 +201,6 @@ import {
   getLaneStorageOfPosition,
   getHiddenLaneStorage,
 } from './ReactFiberLaneStorage';
-import {
-  peekEntangledActionLane,
-  peekEntangledActionThenable,
-} from './ReactFiberAsyncAction';
 import {
   pushHiddenContext,
   reuseHiddenContextOnStack,
@@ -245,18 +241,15 @@ import {
   reenterHydrationStateFromDehydratedActivityInstance,
   reenterHydrationStateFromDehydratedSuspenseInstance,
   resetHydrationState,
-  claimHydratableSingleton,
-  tryToClaimNextHydratableInstance,
-  tryToClaimNextHydratableTextInstance,
   claimNextHydratableActivityInstance,
   claimNextHydratableSuspenseInstance,
   warnIfHydrating,
   queueHydrationError,
+  hydration,
 } from './ReactFiberHydrationContext';
 import {
   constructClassInstance,
   mountClassInstance,
-  resumeMountClassInstance,
   updateClassInstance,
   resolveClassComponentProps,
 } from './ReactFiberClassComponent';
@@ -293,12 +286,7 @@ import {
   createClassErrorUpdate,
   initializeClassErrorUpdate,
 } from './ReactFiberThrow';
-import {
-  getForksAtLevel,
-  isForkedChild,
-  pushTreeId,
-  pushMaterializedTreeId,
-} from './ReactFiberTreeContext';
+import {getForksAtLevel, isForkedChild} from './ReactFiberTreeContext';
 import {
   pushRootTransition,
   pushTransition,
@@ -517,7 +505,7 @@ function updateForwardRef(
   }
 
   if (getIsHydrating() && hasId) {
-    pushMaterializedTreeId(workInProgress);
+    hydration.pushMaterializedTreeId(workInProgress);
   }
 
   // React DevTools reads this flag.
@@ -582,15 +570,20 @@ function updateMemoComponent(
     // unlike current.memoizedProps which will be the unresolved ones.
     const prevProps = currentChild.memoizedProps;
     // Default to shallow comparison
-    let compare = Component.compare;
-    compare = compare !== null ? compare : shallowEqual;
-    if (compare(prevProps, nextProps) && current.ref === workInProgress.ref) {
+    const compare = Component.compare;
+    if (
+      (compare !== null
+        ? compareMemo(compare, prevProps, nextProps)
+        : shallowEqual(prevProps, nextProps)) &&
+      current.ref === workInProgress.ref
+    ) {
       return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
     }
   }
   // React DevTools reads this flag.
   workInProgress.flags |= PerformedWork;
-  const newChild = createWorkInProgress(currentChild, nextProps);
+  // It may have rendered already, before something in it needed a fiber.
+  const newChild = reuseOrCreateWork(currentChild, nextProps);
   newChild.ref = workInProgress.ref;
   newChild.return = workInProgress;
   workInProgress.child = newChild;
@@ -854,7 +847,7 @@ function updateOffscreenComponent(
       // Rendering at offscreen, so we can clear the base lanes.
       const nextState: OffscreenState = {
         baseLanes: NoLanes,
-        deferredAction: null,
+        deferredLanes: null,
         laneStorage: getHiddenLaneStorage(workInProgress),
       };
       workInProgress.memoizedState = nextState;
@@ -890,24 +883,18 @@ function updateOffscreenComponent(
 
       // Push the lanes that were skipped when we bailed out.
       let hiddenContext: OffscreenState = prevState;
-      const deferredAction = prevState.deferredAction;
-      if (
-        deferredAction !== null &&
-        deferredAction === peekEntangledActionThenable()
-      ) {
+      const lanesStillWaiting = getLanesStillWaiting(prevState.deferredLanes);
+      if (lanesStillWaiting !== NoLanes) {
         // The base lanes are the lanes that were rendered around this tree
-        // while it was hidden. One of them is there only because of an action
-        // that has not finished (see getDeferredAction). Nothing outside of
-        // this tree shows the updates of that lane yet: a component that reads
-        // one suspends until the action finishes. So the lane is not added to
-        // the render lanes. The updates in it are skipped, and they render
-        // when the root renders that lane.
+        // while it was hidden. Some of them are there only because of actions
+        // that have not finished (see getDeferredLanes). Nothing outside of
+        // this tree shows the updates of those lanes yet: a component that
+        // reads one suspends until the action finishes. So the lanes are not
+        // added to the render lanes. The updates in them are skipped, and they
+        // render when the root renders those lanes.
         hiddenContext = {
-          baseLanes: removeLanes(
-            prevState.baseLanes,
-            peekEntangledActionLane(),
-          ),
-          deferredAction: null,
+          baseLanes: removeLanes(prevState.baseLanes, lanesStillWaiting),
+          deferredLanes: null,
           laneStorage: null,
         };
       }
@@ -953,46 +940,56 @@ function bailoutOffscreenComponent(
 }
 
 // The lanes that render around a hidden tree are added to its base lanes, so
-// that they render inside the tree when it is revealed. One of them may be the
-// lane of an action that is still running. This returns that action if its
-// lane is in the base lanes only because of it, so that a tree that is
-// revealed while the action is still running can leave the lane out. See
-// updateOffscreenComponent.
+// that they render inside the tree when it is revealed. Some of them may be
+// waiting for actions that have not finished. This returns the lanes that are in
+// the base lanes only because of those, so that a tree that is revealed before
+// they finish can leave the lanes out. See updateOffscreenComponent.
 //
-// A lane number is not enough to tell. Lanes are reused, so the lane of the
+// A lane number is not enough to tell. Lanes are reused, so the lane of an
 // action may already be in the base lanes because of an earlier transition
 // that has committed around this tree. Then the tree has to render that lane
-// to catch up with the rest of the screen, and we return null.
-function getDeferredAction(
+// to catch up with the rest of the screen, and we don't return it.
+function getDeferredLanes(
   prevState: OffscreenState | null,
   renderLanes: Lanes,
-): Thenable<void> | null {
-  const action = peekEntangledActionThenable();
-  if (action === null) {
-    return null;
-  }
+): Array<LaneInstance> | null {
+  let prevLanes: Lanes = NoLanes;
+  let prevDeferredLanes: Array<LaneInstance> | null = null;
   if (prevState !== null) {
-    if (prevState.deferredAction === action) {
-      // We already know that the lane is there because of this action.
-      return action;
-    }
-    if (includesSomeLane(prevState.baseLanes, peekEntangledActionLane())) {
-      // The lane was rendered around this tree before this action had it.
-      return null;
-    }
+    prevLanes = prevState.baseLanes;
+    prevDeferredLanes = prevState.deferredLanes;
   }
-  if (isCurrentTreeHidden()) {
-    // The render lanes include the base lanes of a parent that is hidden or
-    // was hidden, so the lane may be one that the parent has to catch up with.
-    // TODO: This means that a tree nested in another hidden tree still shows
-    // a fallback when it is revealed while the action is running. To tell the
-    // two cases apart here, the parent would have to track which of its base
-    // lanes it has to catch up with.
-    return null;
+  // If the parent is hidden or was hidden, the render lanes include its base
+  // lanes, so a lane may be one that the parent has to catch up with.
+  // TODO: This means that a tree nested in another hidden tree still shows
+  // a fallback when it is revealed while the action is running. To tell the
+  // two cases apart here, the parent would have to track which of its base
+  // lanes it has to catch up with.
+  const newLanes = isCurrentTreeHidden()
+    ? NoLanes
+    : removeLanes(renderLanes, prevLanes);
+  const deferredLanes = getLaneInstancesOfRunningActions(
+    mergeLanes(prevLanes, newLanes),
+  ).filter(
+    instance =>
+      includesSomeLane(newLanes, instance.lane) ||
+      (prevDeferredLanes !== null && prevDeferredLanes.includes(instance)),
+  );
+  return deferredLanes.length === 0 ? null : deferredLanes;
+}
+
+function getLanesStillWaiting(
+  deferredLanes: Array<LaneInstance> | null,
+): Lanes {
+  let lanes: Lanes = NoLanes;
+  if (deferredLanes !== null) {
+    getLaneInstancesOfRunningActions(~NoLanes).forEach(instance => {
+      if (deferredLanes.includes(instance)) {
+        lanes = mergeLanes(lanes, instance.lane);
+      }
+    });
   }
-  return includesSomeLane(renderLanes, peekEntangledActionLane())
-    ? action
-    : null;
+  return lanes;
 }
 
 function deferHiddenOffscreenComponent(
@@ -1004,7 +1001,7 @@ function deferHiddenOffscreenComponent(
 ) {
   const nextState: OffscreenState = {
     baseLanes: nextBaseLanes,
-    deferredAction: getDeferredAction(
+    deferredLanes: getDeferredLanes(
       current !== null ? current.memoizedState : null,
       renderLanes,
     ),
@@ -1147,7 +1144,7 @@ function mountDehydratedActivityComponent(
   return null;
 }
 
-function updateDehydratedActivityComponent(
+export function updateDehydratedActivityComponent(
   current: Fiber,
   workInProgress: Fiber,
   didSuspend: boolean,
@@ -1309,6 +1306,43 @@ function updateDehydratedActivityComponent(
   }
 }
 
+export function mountHydratingActivityComponent(
+  workInProgress: Fiber,
+  nextProps: ActivityProps,
+  renderLanes: Lanes,
+): null | Fiber {
+  if (nextProps.mode === 'hidden') {
+    // SSR doesn't render hidden Activity so it shouldn't hydrate,
+    // even at offscreen lane. Defer to a client rendered offscreen lane.
+    const primaryChildFragment = mountActivityChildren(
+      workInProgress,
+      nextProps,
+      renderLanes,
+    );
+    workInProgress.lanes = laneToLanes(OffscreenLane);
+    // This tree hasn't been mounted yet so there are no baseLanes to carry over.
+    const nextState: OffscreenState = {
+      baseLanes: NoLanes,
+      deferredLanes: null,
+      laneStorage: getHiddenLaneStorage(primaryChildFragment),
+    };
+    primaryChildFragment.memoizedState = nextState;
+
+    return bailoutOffscreenComponent(null, primaryChildFragment);
+  } else {
+    // We must push the suspense handler context *before* attempting to
+    // hydrate, to avoid a mismatch in case it errors.
+    pushDehydratedActivitySuspenseHandler(workInProgress);
+    const dehydrated: ActivityInstance =
+      claimNextHydratableActivityInstance(workInProgress);
+    return mountDehydratedActivityComponent(
+      workInProgress,
+      dehydrated,
+      renderLanes,
+    );
+  }
+}
+
 function updateActivityComponent(
   current: null | Fiber,
   workInProgress: Fiber,
@@ -1327,36 +1361,11 @@ function updateActivityComponent(
     // If we're currently hydrating, try to hydrate this boundary.
     // Hidden Activity boundaries are not emitted on the server.
     if (getIsHydrating()) {
-      if (nextProps.mode === 'hidden') {
-        // SSR doesn't render hidden Activity so it shouldn't hydrate,
-        // even at offscreen lane. Defer to a client rendered offscreen lane.
-        const primaryChildFragment = mountActivityChildren(
-          workInProgress,
-          nextProps,
-          renderLanes,
-        );
-        workInProgress.lanes = laneToLanes(OffscreenLane);
-        // This tree hasn't been mounted yet so there are no baseLanes to carry over.
-        const nextState: OffscreenState = {
-          baseLanes: NoLanes,
-          deferredAction: null,
-          laneStorage: getHiddenLaneStorage(primaryChildFragment),
-        };
-        primaryChildFragment.memoizedState = nextState;
-
-        return bailoutOffscreenComponent(null, primaryChildFragment);
-      } else {
-        // We must push the suspense handler context *before* attempting to
-        // hydrate, to avoid a mismatch in case it errors.
-        pushDehydratedActivitySuspenseHandler(workInProgress);
-        const dehydrated: ActivityInstance =
-          claimNextHydratableActivityInstance(workInProgress);
-        return mountDehydratedActivityComponent(
-          workInProgress,
-          dehydrated,
-          renderLanes,
-        );
-      }
+      return hydration.mountHydratingActivityComponent(
+        workInProgress,
+        nextProps,
+        renderLanes,
+      );
     }
 
     return mountActivityChildren(workInProgress, nextProps, renderLanes);
@@ -1368,7 +1377,7 @@ function updateActivityComponent(
 
     if (prevState !== null) {
       const dehydrated = prevState.dehydrated;
-      return updateDehydratedActivityComponent(
+      return hydration.updateDehydratedActivityComponent(
         current,
         workInProgress,
         didSuspend,
@@ -1679,7 +1688,7 @@ function updateFunctionComponent(
   }
 
   if (getIsHydrating() && hasId) {
-    pushMaterializedTreeId(workInProgress);
+    hydration.pushMaterializedTreeId(workInProgress);
   }
 
   // React DevTools reads this flag.
@@ -1722,7 +1731,7 @@ export function replayFunctionComponent(
   }
 
   if (getIsHydrating() && hasId) {
-    pushMaterializedTreeId(workInProgress);
+    hydration.pushMaterializedTreeId(workInProgress);
   }
 
   // React DevTools reads this flag.
@@ -1735,7 +1744,6 @@ function updateClassComponent(
   current: Fiber | null,
   workInProgress: Fiber,
   Component: any,
-  nextProps: any,
   renderLanes: Lanes,
 ) {
   if (__DEV__) {
@@ -1783,7 +1791,7 @@ function updateClassComponent(
 
   // Push context providers early to prevent context stack mismatches.
   // During mounting we don't know the child context yet as the instance doesn't exist.
-  // We will invalidate the child context in finishClassComponent() right after rendering.
+  // We will invalidate the child context right after rendering.
   let hasContext;
   if (isLegacyContextProvider(Component)) {
     hasContext = true;
@@ -1791,58 +1799,50 @@ function updateClassComponent(
   } else {
     hasContext = false;
   }
-  const early = takeEarlyRender(workInProgress);
-  if (early !== null) {
-    finishEarlyRender(workInProgress, early);
-    return finishClassComponent(
-      current,
-      workInProgress,
-      Component,
-      !early.didBailOut,
-      hasContext,
-      renderLanes,
-      early,
-    );
-  }
-  prepareToReadContext(workInProgress, renderLanes);
-
-  const instance = workInProgress.stateNode;
-  let shouldUpdate;
-  if (instance === null) {
-    // In the initial pass we might need to construct the instance.
-    constructClassInstance(workInProgress, Component, nextProps);
-    mountClassInstance(workInProgress, Component, nextProps, renderLanes);
-    shouldUpdate = true;
-  } else if (current === null) {
-    // In a resume, we'll already have an instance we can reuse.
-    shouldUpdate = resumeMountClassInstance(
-      workInProgress,
-      Component,
-      nextProps,
-      renderLanes,
-    );
-  } else {
-    shouldUpdate = updateClassInstance(
-      current,
-      workInProgress,
-      Component,
-      nextProps,
-      renderLanes,
-    );
-  }
-  const nextUnitOfWork = finishClassComponent(
+  const nextChildren = renderOrTakeEarly(
     current,
     workInProgress,
     Component,
-    shouldUpdate,
-    hasContext,
+    workInProgress.pendingProps,
     renderLanes,
-    null,
+    renderClassComponent,
   );
-  if (__DEV__ && shouldUpdate) {
-    warnIfPropsWereReassigned(workInProgress, nextProps);
+
+  // Refs should update even if shouldComponentUpdate returns false
+  markRef(current, workInProgress);
+
+  if (nextChildren === ClassDidBailOut) {
+    // Context providers should defer to sCU for rendering
+    if (hasContext) {
+      invalidateContextProvider(workInProgress, Component, false);
+    }
+
+    return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
-  return nextUnitOfWork;
+
+  // React DevTools reads this flag.
+  workInProgress.flags |= PerformedWork;
+  if (current !== null && (workInProgress.flags & DidCapture) !== NoFlags) {
+    // If we're recovering from an error, reconcile without reusing any of
+    // the existing children. Conceptually, the normal children and the children
+    // that are shown on error are two different sets, so we shouldn't reuse
+    // normal children even if their identities match.
+    forceUnmountCurrentAndReconcile(
+      current,
+      workInProgress,
+      nextChildren,
+      renderLanes,
+    );
+  } else {
+    reconcileChildren(current, workInProgress, nextChildren, renderLanes);
+  }
+
+  // The context might have changed so we need to recalculate it.
+  if (hasContext) {
+    invalidateContextProvider(workInProgress, Component, true);
+  }
+
+  return workInProgress.child;
 }
 
 function warnIfPropsWereReassigned(workInProgress: Fiber, nextProps: any) {
@@ -1862,7 +1862,7 @@ function warnIfPropsWereReassigned(workInProgress: Fiber, nextProps: any) {
 
 export const ClassDidBailOut: mixed = {};
 
-// Only for updates. Returns ClassDidBailOut if it doesn't have to render.
+// Returns ClassDidBailOut if it doesn't have to render.
 export function renderClassComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1872,24 +1872,47 @@ export function renderClassComponent(
 ): any {
   const nextProps = resolveClassComponentProps(Component, unresolvedProps);
   prepareToReadContext(workInProgress, renderLanes);
-  if (current === null) {
+  let shouldUpdate = true;
+  if (workInProgress.stateNode === null) {
+    // In the initial pass we might need to construct the instance.
     constructClassInstance(workInProgress, Component, nextProps);
     mountClassInstance(workInProgress, Component, nextProps, renderLanes);
-  } else if (
-    !updateClassInstance(
+  } else {
+    shouldUpdate = updateClassInstance(
       current,
       workInProgress,
       Component,
       nextProps,
       renderLanes,
-    )
-  ) {
+    );
+  }
+  const didCaptureError = (workInProgress.flags & DidCapture) !== NoFlags;
+  if (!shouldUpdate && !didCaptureError) {
     return ClassDidBailOut;
   }
   const instance = workInProgress.stateNode;
-  const nextChildren = callRender(workInProgress, instance);
+  let nextChildren;
+  if (
+    didCaptureError &&
+    typeof Component.getDerivedStateFromError !== 'function'
+  ) {
+    // If we captured an error, but getDerivedStateFromError is not defined,
+    // unmount all the children. componentDidCatch will schedule an update to
+    // re-render a fallback. This is temporary until we migrate everyone to
+    // the new API.
+    // TODO: Warn in a future release.
+    nextChildren = null;
+
+    if (enableProfilerTimer) {
+      stopProfilerTimerIfRunning(workInProgress);
+    }
+  } else {
+    nextChildren = callRender(workInProgress, instance);
+  }
+  // Memoize state using the values we just used to render.
+  // TODO: Restructure so we never read values from the instance.
   workInProgress.memoizedState = instance.state;
-  if (__DEV__) {
+  if (__DEV__ && shouldUpdate) {
     warnIfPropsWereReassigned(workInProgress, nextProps);
   }
   return nextChildren;
@@ -1917,84 +1940,6 @@ function callRender(workInProgress: Fiber, instance: any): any {
     markComponentRenderStopped();
   }
   return nextChildren;
-}
-
-function finishClassComponent(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  Component: any,
-  shouldUpdate: boolean,
-  hasContext: boolean,
-  renderLanes: Lanes,
-  early: EarlyRender | null,
-) {
-  // Refs should update even if shouldComponentUpdate returns false
-  markRef(current, workInProgress);
-
-  const didCaptureError = (workInProgress.flags & DidCapture) !== NoFlags;
-
-  if (!shouldUpdate && !didCaptureError) {
-    // Context providers should defer to sCU for rendering
-    if (hasContext) {
-      invalidateContextProvider(workInProgress, Component, false);
-    }
-
-    return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
-  }
-
-  const instance = workInProgress.stateNode;
-
-  // Rerender
-  if (__DEV__) {
-    setCurrentFiber(workInProgress);
-  }
-  let nextChildren;
-  if (
-    didCaptureError &&
-    typeof Component.getDerivedStateFromError !== 'function'
-  ) {
-    // If we captured an error, but getDerivedStateFromError is not defined,
-    // unmount all the children. componentDidCatch will schedule an update to
-    // re-render a fallback. This is temporary until we migrate everyone to
-    // the new API.
-    // TODO: Warn in a future release.
-    nextChildren = null;
-
-    if (enableProfilerTimer) {
-      stopProfilerTimerIfRunning(workInProgress);
-    }
-  } else {
-    nextChildren =
-      early !== null ? early.children : callRender(workInProgress, instance);
-  }
-
-  // React DevTools reads this flag.
-  workInProgress.flags |= PerformedWork;
-  if (current !== null && didCaptureError) {
-    // If we're recovering from an error, reconcile without reusing any of
-    // the existing children. Conceptually, the normal children and the children
-    // that are shown on error are two different sets, so we shouldn't reuse
-    // normal children even if their identities match.
-    forceUnmountCurrentAndReconcile(
-      current,
-      workInProgress,
-      nextChildren,
-      renderLanes,
-    );
-  } else {
-    reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  }
-
-  // Memoize state using the values we just used to render.
-  // TODO: Restructure so we never read values from the instance.
-  workInProgress.memoizedState = instance.state;
-
-  // The context might have changed so we need to recalculate it.
-  if (hasContext) {
-    invalidateContextProvider(workInProgress, Component, true);
-  }
-
-  return workInProgress.child;
 }
 
 function pushHostRootContext(workInProgress: Fiber) {
@@ -2044,72 +1989,14 @@ function updateHostRoot(
   // Caution: React DevTools currently depends on this property
   // being called "element".
   const nextChildren = nextState.element;
-  if (supportsHydration && prevState.isDehydrated) {
-    // This is a hydration root whose shell has not yet hydrated. We should
-    // attempt to hydrate.
-
-    // Flip isDehydrated to false to indicate that when this render
-    // finishes, the root will no longer be dehydrated.
-    const overrideState: RootState = {
-      element: nextChildren,
-      isDehydrated: false,
-    };
-    const updateQueue: ClassUpdateQueue<RootState> =
-      workInProgress.updateQueue as any;
-    // `baseState` can always be the last state because the root doesn't
-    // have reducer functions so it doesn't need rebasing.
-    updateQueue.baseState = overrideState;
-    workInProgress.memoizedState = overrideState;
-
-    if (workInProgress.flags & ForceClientRender) {
-      // Something errored during a previous attempt to hydrate the shell, so we
-      // forced a client render. We should have a recoverable error already scheduled.
-      return mountHostRootWithoutHydrating(
-        current,
-        workInProgress,
-        nextChildren,
-        renderLanes,
-      );
-    } else if (nextChildren !== prevChildren) {
-      const recoverableError = createCapturedValueAtFiber<mixed>(
-        new Error(
-          'This root received an early update, before anything was able ' +
-            'hydrate. Switched the entire root to client rendering.',
-        ),
-        workInProgress,
-      );
-      queueHydrationError(recoverableError);
-      return mountHostRootWithoutHydrating(
-        current,
-        workInProgress,
-        nextChildren,
-        renderLanes,
-      );
-    } else {
-      // The outermost shell has not hydrated yet. Start hydrating.
-      enterHydrationState(workInProgress);
-
-      const child = mountChildFibers(
-        workInProgress,
-        null,
-        nextChildren,
-        renderLanes,
-      );
-      workInProgress.child = child;
-
-      let node = child;
-      while (node) {
-        // Mark each child as hydrating. This is a fast path to know whether this
-        // tree is part of a hydrating tree. This is used to determine if a child
-        // node has fully mounted yet, and for scheduling event replaying.
-        // Conceptually this is similar to Placement in that a new subtree is
-        // inserted into the React tree here. It just happens to not need DOM
-        // mutations because it already exists.
-        // We should still treat it as a newly inserted Fiber to double invoke Strict Effects.
-        node.flags = (node.flags & ~Placement) | Hydrating | PlacementDEV;
-        node = node.sibling;
-      }
-    }
+  if (prevState.isDehydrated) {
+    return hydration.updateDehydratedHostRoot(
+      current,
+      workInProgress,
+      prevChildren,
+      nextChildren,
+      renderLanes,
+    );
   } else {
     // Root is not dehydrated. Either this is a client-only root, or it
     // already hydrated.
@@ -2118,6 +2005,81 @@ function updateHostRoot(
       return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
     }
     reconcileChildren(current, workInProgress, nextChildren, renderLanes);
+  }
+  return workInProgress.child;
+}
+
+export function updateDehydratedHostRoot(
+  current: Fiber,
+  workInProgress: Fiber,
+  prevChildren: ReactNodeList,
+  nextChildren: ReactNodeList,
+  renderLanes: Lanes,
+): null | Fiber {
+  // This is a hydration root whose shell has not yet hydrated. We should
+  // attempt to hydrate.
+
+  // Flip isDehydrated to false to indicate that when this render
+  // finishes, the root will no longer be dehydrated.
+  const overrideState: RootState = {
+    element: nextChildren,
+    isDehydrated: false,
+  };
+  const updateQueue: ClassUpdateQueue<RootState> =
+    workInProgress.updateQueue as any;
+  // `baseState` can always be the last state because the root doesn't
+  // have reducer functions so it doesn't need rebasing.
+  updateQueue.baseState = overrideState;
+  workInProgress.memoizedState = overrideState;
+
+  if (workInProgress.flags & ForceClientRender) {
+    // Something errored during a previous attempt to hydrate the shell, so we
+    // forced a client render. We should have a recoverable error already scheduled.
+    return mountHostRootWithoutHydrating(
+      current,
+      workInProgress,
+      nextChildren,
+      renderLanes,
+    );
+  } else if (nextChildren !== prevChildren) {
+    const recoverableError = createCapturedValueAtFiber<mixed>(
+      new Error(
+        'This root received an early update, before anything was able ' +
+          'hydrate. Switched the entire root to client rendering.',
+      ),
+      workInProgress,
+    );
+    queueHydrationError(recoverableError);
+    return mountHostRootWithoutHydrating(
+      current,
+      workInProgress,
+      nextChildren,
+      renderLanes,
+    );
+  } else {
+    // The outermost shell has not hydrated yet. Start hydrating.
+    enterHydrationState(workInProgress);
+
+    const child = mountChildFibers(
+      workInProgress,
+      null,
+      nextChildren,
+      renderLanes,
+    );
+    workInProgress.child = child;
+
+    let node = child;
+    while (node) {
+      // Mark each child as hydrating. This is a fast path to know whether this
+      // tree is part of a hydrating tree. This is used to determine if a child
+      // node has fully mounted yet, and for scheduling event replaying.
+      // Conceptually this is similar to Placement in that a new subtree is
+      // inserted into the React tree here. It just happens to not need DOM
+      // mutations because it already exists.
+      // We should still treat it as a newly inserted Fiber to double invoke Strict Effects.
+      node.flags = (node.flags & ~Placement) | Hydrating | PlacementDEV;
+      node = node.sibling;
+    }
   }
   return workInProgress.child;
 }
@@ -2142,8 +2104,8 @@ function updateHostComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  if (current === null) {
-    tryToClaimNextHydratableInstance(workInProgress);
+  if (current === null && getIsHydrating()) {
+    hydration.tryToClaimNextHydratableInstance(workInProgress);
   }
 
   pushHostContext(workInProgress);
@@ -2260,8 +2222,8 @@ function updateHostSingleton(
 ) {
   pushHostContext(workInProgress);
 
-  if (current === null) {
-    claimHydratableSingleton(workInProgress);
+  if (current === null && getIsHydrating()) {
+    hydration.claimHydratableSingleton(workInProgress);
   }
 
   const nextChildren = workInProgress.pendingProps.children;
@@ -2276,8 +2238,8 @@ function updateHostSingleton(
 }
 
 function updateHostText(current: null | Fiber, workInProgress: Fiber) {
-  if (current === null) {
-    tryToClaimNextHydratableTextInstance(workInProgress);
+  if (current === null && getIsHydrating()) {
+    hydration.tryToClaimNextHydratableTextInstance(workInProgress);
   }
   // Nothing to do here. This is terminal. We'll do the completion step
   // immediately after.
@@ -2300,15 +2262,8 @@ function mountLazyComponent(
 
   if (typeof Component === 'function') {
     if (isFunctionClassComponent(Component)) {
-      const resolvedProps = resolveClassComponentProps(Component, props);
       workInProgress.tag = ClassComponent;
-      return updateClassComponent(
-        null,
-        workInProgress,
-        Component,
-        resolvedProps,
-        renderLanes,
-      );
+      return updateClassComponent(null, workInProgress, Component, renderLanes);
     } else {
       workInProgress.tag = FunctionComponent;
       if (__DEV__) {
@@ -2427,7 +2382,7 @@ const SUSPENDED_MARKER: SuspenseState = {
 function mountSuspenseOffscreenState(renderLanes: Lanes): OffscreenState {
   return {
     baseLanes: renderLanes,
-    deferredAction: getDeferredAction(null, renderLanes),
+    deferredLanes: getDeferredLanes(null, renderLanes),
     // Hold the current position's storage so retries pick up the same entries.
     laneStorage: getLaneStorageOfPosition(),
   };
@@ -2439,7 +2394,7 @@ function updateSuspenseOffscreenState(
 ): OffscreenState {
   return {
     baseLanes: mergeLanes(prevOffscreenState.baseLanes, renderLanes),
-    deferredAction: getDeferredAction(prevOffscreenState, renderLanes),
+    deferredLanes: getDeferredLanes(prevOffscreenState, renderLanes),
     laneStorage: prevOffscreenState.laneStorage,
   };
 }
@@ -2546,19 +2501,9 @@ function updateSuspenseComponent(
     // Special path for hydration
     // If we're currently hydrating, try to hydrate this boundary.
     if (getIsHydrating()) {
-      // We must push the suspense handler context *before* attempting to
-      // hydrate, to avoid a mismatch in case it errors.
-      if (showFallback) {
-        pushPrimaryTreeSuspenseHandler(workInProgress);
-      } else {
-        pushFallbackTreeSuspenseHandler(workInProgress);
-      }
-      // This throws if we fail to hydrate.
-      const dehydrated: SuspenseInstance =
-        claimNextHydratableSuspenseInstance(workInProgress);
-      return mountDehydratedSuspenseComponent(
+      return hydration.mountHydratingSuspenseComponent(
         workInProgress,
-        dehydrated,
+        showFallback,
         renderLanes,
       );
     }
@@ -2654,7 +2599,7 @@ function updateSuspenseComponent(
     if (prevState !== null) {
       const dehydrated = prevState.dehydrated;
       if (dehydrated !== null) {
-        return updateDehydratedSuspenseComponent(
+        return hydration.updateDehydratedSuspenseComponent(
           current,
           workInProgress,
           didSuspend,
@@ -3002,6 +2947,28 @@ function mountSuspenseFallbackAfterRetryWithoutHydrating(
   return fallbackChildFragment;
 }
 
+export function mountHydratingSuspenseComponent(
+  workInProgress: Fiber,
+  showFallback: boolean,
+  renderLanes: Lanes,
+): null | Fiber {
+  // We must push the suspense handler context *before* attempting to
+  // hydrate, to avoid a mismatch in case it errors.
+  if (showFallback) {
+    pushPrimaryTreeSuspenseHandler(workInProgress);
+  } else {
+    pushFallbackTreeSuspenseHandler(workInProgress);
+  }
+  // This throws if we fail to hydrate.
+  const dehydrated: SuspenseInstance =
+    claimNextHydratableSuspenseInstance(workInProgress);
+  return mountDehydratedSuspenseComponent(
+    workInProgress,
+    dehydrated,
+    renderLanes,
+  );
+}
+
 function mountDehydratedSuspenseComponent(
   workInProgress: Fiber,
   suspenseInstance: SuspenseInstance,
@@ -3025,7 +2992,7 @@ function mountDehydratedSuspenseComponent(
   return null;
 }
 
-function updateDehydratedSuspenseComponent(
+export function updateDehydratedSuspenseComponent(
   current: Fiber,
   workInProgress: Fiber,
   didSuspend: boolean,
@@ -3672,8 +3639,6 @@ function updateViewTransition(
   renderLanes: Lanes,
 ) {
   if (workInProgress.stateNode === null) {
-    // We previously reset the work-in-progress.
-    // We need to create a new ViewTransitionState instance.
     const instance: ViewTransitionState = {
       autoName: null,
       paired: null,
@@ -3698,7 +3663,7 @@ function updateViewTransition(
     // The server may have used useId to auto-assign a generated name for this boundary.
     // We push a materialization to ensure child ids line up with the server.
     if (getIsHydrating()) {
-      pushMaterializedTreeId(workInProgress);
+      hydration.pushMaterializedTreeId(workInProgress);
     }
   }
   if (__DEV__) {
@@ -4052,6 +4017,17 @@ export function pushResumedWork(
   }
 }
 
+// What's in a boundary may read any context. If one changes before it has
+// hydrated, it has to hydrate first, with the values that the server had.
+function didContextOfDehydratedBoundaryChange(
+  current: Fiber,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
+  return includesSomeLane(renderLanes, workInProgress.childLanes);
+}
+
 function attemptEarlyBailoutIfNoScheduledUpdate(
   current: Fiber,
   workInProgress: Fiber,
@@ -4120,6 +4096,15 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
     case ActivityComponent: {
       const state: ActivityState | null = workInProgress.memoizedState;
       if (state !== null) {
+        if (
+          didContextOfDehydratedBoundaryChange(
+            current,
+            workInProgress,
+            renderLanes,
+          )
+        ) {
+          return updateActivityComponent(current, workInProgress, renderLanes);
+        }
         // We're dehydrated so we're not going to render the children. This is just
         // to maintain push/pop symmetry.
         // We know that this component will suspend again because if it has
@@ -4135,6 +4120,22 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       const state: SuspenseState | null = workInProgress.memoizedState;
       if (state !== null) {
         if (state.dehydrated !== null) {
+          if (
+            // It can't hydrate before its content is here. It stays as it is,
+            // because rendering it on the client would show the fallback.
+            !isSuspenseInstancePending(state.dehydrated) &&
+            didContextOfDehydratedBoundaryChange(
+              current,
+              workInProgress,
+              renderLanes,
+            )
+          ) {
+            return updateSuspenseComponent(
+              current,
+              workInProgress,
+              renderLanes,
+            );
+          }
           // We're not going to render the children, so this is just to maintain
           // push/pop symmetry
           pushPrimaryTreeSuspenseHandler(workInProgress);
@@ -4400,7 +4401,7 @@ function beginWork(
       // logic is located in this special branch.
       const slotIndex = workInProgress.index;
       const numberOfForks = getForksAtLevel(workInProgress);
-      pushTreeId(workInProgress, numberOfForks, slotIndex);
+      hydration.pushTreeId(workInProgress, numberOfForks, slotIndex);
     }
   }
 
@@ -4427,17 +4428,10 @@ function beginWork(
       );
     }
     case ClassComponent: {
-      const Component = workInProgress.type;
-      const unresolvedProps = workInProgress.pendingProps;
-      const resolvedProps = resolveClassComponentProps(
-        Component,
-        unresolvedProps,
-      );
       return updateClassComponent(
         current,
         workInProgress,
-        Component,
-        resolvedProps,
+        workInProgress.type,
         renderLanes,
       );
     }
