@@ -288,6 +288,7 @@ export function initInput(
   track(node, getTrackedValue(node));
 }
 
+/** @noinline */
 export function hydrateInput(
   element: Element,
   value: ?string,

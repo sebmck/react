@@ -264,6 +264,7 @@ export function initSelect(
   }
 }
 
+/** @noinline */
 export function hydrateSelect(
   element: Element,
   value: ?string,
