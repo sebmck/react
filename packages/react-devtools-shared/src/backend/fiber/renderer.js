@@ -880,7 +880,12 @@ export function attach(
     applyComponentFilters(componentFiltersOrComponentFiltersPromise, null);
   } else {
     componentFiltersOrComponentFiltersPromise.then(componentFilters => {
-      applyComponentFilters(componentFilters, null);
+      if (rootToFiberInstanceMap.size > 0 && !isProfiling) {
+        // The app was faster than these. It would keep what they hide.
+        updateComponentFilters(componentFilters);
+      } else {
+        applyComponentFilters(componentFilters, null);
+      }
     });
   }
 

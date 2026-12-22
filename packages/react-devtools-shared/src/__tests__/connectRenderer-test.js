@@ -17,11 +17,11 @@ describe('connecting to React', () => {
   let renderers;
   let roots;
 
-  function install(changeRenderer = renderer => renderer) {
+  function install(changeRenderer = renderer => renderer, filters = []) {
     delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     jest.resetModules();
     const {installHook} = require('react-devtools-shared/src/hook');
-    hook = installHook(global, []);
+    hook = installHook(global, filters);
     renderers = [];
     roots = new Set();
     const connect = hook.connect;
@@ -48,6 +48,30 @@ describe('connecting to React', () => {
 
   beforeEach(() => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  // @reactVersion >= 19.3
+  it('hides what filters say if those arrive after the app', async () => {
+    let resolve;
+    const filters = new Promise(resolvePromise => {
+      resolve = resolvePromise;
+    });
+    install(undefined, filters);
+    const App = () => <p>text</p>;
+    act(() => render(<App />));
+    const [rendererInterface] = Array.from(hook.rendererInterfaces.values());
+    const getName = () =>
+      rendererInterface.getDisplayNameForElementID(
+        rendererInterface.getElementIDForHostInstance(container.firstChild),
+      );
+    expect(getName()).toBe('p');
+
+    const {
+      getDefaultComponentFilters,
+    } = require('react-devtools-shared/src/utils');
+    resolve(getDefaultComponentFilters());
+    await filters;
+    expect(getName()).toBe('App');
   });
 
   // @reactVersion >= 19.3
