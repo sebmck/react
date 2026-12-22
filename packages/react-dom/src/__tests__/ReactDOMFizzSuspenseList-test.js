@@ -1079,11 +1079,13 @@ describe('ReactDOMFizzSuspenseList', () => {
         await new Promise(resolve => setImmediate(resolve));
       }
       expect(result).not.toBe(null);
+      // An app can store this before it reads the prelude.
+      const stored = JSON.parse(JSON.stringify(result.postponed));
       await serverAct(async () => {
         result.prelude.pipe(writable);
         await waitForEnd();
       });
-      return JSON.parse(JSON.stringify(result.postponed));
+      return stored;
     }
 
     // @gate enableSuspenseList

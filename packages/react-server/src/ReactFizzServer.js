@@ -5807,20 +5807,22 @@ function finishedTask(
         }
       }
       const boundaryRow = boundary.row;
-      if (boundaryRow !== null && boundaryRow.together) {
+      if (boundaryRow !== null) {
         if (
           boundary.status === POSTPONED &&
           request.trackedPostpones !== null
         ) {
-          // This one won't be shown now, so none of the row can be.
+          // This one won't be shown now, so nothing that waits for it can be. This
+          // can't wait until an earlier row is written, because an app can store the
+          // postponed state before that.
           request.allPendingTasks++;
           trackPostponedSuspenseListRow(
             request,
             request.trackedPostpones,
-            boundaryRow,
+            boundaryRow.together ? boundaryRow : boundaryRow.next,
           );
           request.allPendingTasks--;
-        } else {
+        } else if (boundaryRow.together) {
           queueWrittenTogetherBoundary(request, boundary);
           tryToResolveTogetherRow(request, boundaryRow);
         }
