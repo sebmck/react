@@ -151,7 +151,7 @@ function observeOptions(node: HTMLSelectElement) {
         const element = target.closest ? target : target.parentNode;
         // The browser copies the option that a person chose into <selectedcontent>,
         // before it tells anyone about the choice.
-        if (element !== null && element.closest('selectedcontent') === null) {
+        if (element && element.closest('selectedcontent') === null) {
           selects.add(element.closest('select'));
         }
       });
