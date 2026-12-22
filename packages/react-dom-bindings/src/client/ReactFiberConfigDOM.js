@@ -5672,6 +5672,10 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
     );
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
+      if (isStyleOfHiddenBoundary(node)) {
+        // It isn't in the right position, and gets hoisted by the Fizz runtime.
+        continue;
+      }
       // $FlowFixMe[prop-missing]
       const precedence: string = node.dataset.precedence;
       const group = index.groups.get(precedence);
@@ -5684,15 +5688,19 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
   }
   return index;
 }
+
+// If that boundary failed on the server, nothing ever turns it on.
+function isStyleOfHiddenBoundary(node: Element): boolean {
+  return node.nodeName === 'STYLE' && node.getAttribute('media') === 'not all';
+}
+
 function indexStyleTag(index: StylesheetIndex, node: Element): void {
   // $FlowFixMe[prop-missing]
   const hrefs: void | string = node.dataset.href;
   if (
     node.nodeName === 'STYLE' &&
     hrefs !== undefined &&
-    // It belongs to a boundary that isn't shown yet. If that failed on the server,
-    // nothing ever turns it on.
-    node.getAttribute('media') !== 'not all'
+    !isStyleOfHiddenBoundary(node)
   ) {
     hrefs.split(' ').forEach(href => {
       if (!index.styles.has(href)) {
@@ -5743,114 +5751,68 @@ export function hydrateHoistable(
   const ownerDocument = getDocumentFromRoot(hoistableRoot);
 
   let instance: ?Instance = null;
-  getInstance: switch (type) {
-    case 'title': {
-      instance = ownerDocument.getElementsByTagName('title')[0];
-      if (
-        !instance ||
-        isOwnedInstance(instance) ||
-        instance.namespaceURI === SVG_NAMESPACE ||
-        instance.hasAttribute('itemprop')
-      ) {
-        instance = ownerDocument.createElement(type);
-        (ownerDocument.head as any).insertBefore(
-          instance,
-          ownerDocument.querySelector('head > title'),
-        );
-      } else {
-        moveIntoHead(ownerDocument, instance);
-      }
-      setInitialProperties(instance, type, getHoistableProps(type, props));
-      precacheFiberNode(internalInstanceHandle, instance);
-      markNodeAsHoistable(instance);
-      return instance;
+  if (type === 'title') {
+    instance = ownerDocument.getElementsByTagName('title')[0];
+    if (
+      !instance ||
+      isOwnedInstance(instance) ||
+      instance.namespaceURI === SVG_NAMESPACE ||
+      instance.hasAttribute('itemprop')
+    ) {
+      instance = ownerDocument.createElement(type);
+      mountHoistable(ownerDocument, type, instance);
+    } else {
+      moveIntoHead(ownerDocument, instance);
     }
-    case 'link': {
-      const cache = getHydratableHoistableCache('link', 'href', ownerDocument);
-      const key = type + (props.href || '');
-      const maybeNodes = cache.get(key);
-      if (maybeNodes) {
-        const nodes = maybeNodes;
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i];
-          if (
-            node.getAttribute('href') !==
-              (props.href == null || props.href === '' ? null : props.href) ||
-            node.getAttribute('rel') !==
-              (props.rel == null ? null : props.rel) ||
-            node.getAttribute('title') !==
-              (props.title == null ? null : props.title) ||
-            node.getAttribute('crossorigin') !==
-              (props.crossOrigin == null ? null : props.crossOrigin) ||
-            (isImagePreloadWithoutHref(props) &&
-              node.getAttribute('imagesrcset') !== props.imageSrcSet)
-          ) {
-            // mismatch, try the next node;
-            continue;
-          }
-          instance = node;
-          nodes.splice(i, 1);
-          moveIntoHead(ownerDocument, node);
-          break getInstance;
-        }
+    setInitialProperties(instance, type, getHoistableProps(type, props));
+  } else {
+    let content = null;
+    if (props.content != null) {
+      // We coerce content to string because it is the most likely one to
+      // use a `toString` capable value. For the rest we just do identity match
+      // passing non-strings here is not really valid anyway.
+      if (__DEV__) {
+        checkAttributeStringCoercion(props.content, 'content');
       }
+      content = '' + props.content;
+    }
+    // It's the same tag if all of these are.
+    const names =
+      type === 'link'
+        ? ['href', 'rel', 'title', 'crossorigin', 'imagesrcset']
+        : ['content', 'name', 'property', 'http-equiv', 'charset'];
+    const values: Array<any> =
+      type === 'link'
+        ? [
+            props.href || null,
+            props.rel,
+            props.title,
+            props.crossOrigin,
+            isImagePreloadWithoutHref(props) ? props.imageSrcSet : undefined,
+          ]
+        : [content, props.name, props.property, props.httpEquiv, props.charSet];
+    const nodes =
+      getHydratableHoistables(type, names[0], ownerDocument).get(
+        type + (values[0] || ''),
+      ) || [];
+    const index = nodes.findIndex(node =>
+      names.every(
+        (name, i) =>
+          node.getAttribute(name) === (values[i] == null ? null : values[i]) ||
+          // With an address, that says enough.
+          (name === 'imagesrcset' && values[i] === undefined),
+      ),
+    );
+    if (index !== -1) {
+      instance = nodes.splice(index, 1)[0];
+      moveIntoHead(ownerDocument, instance);
+    } else {
       instance = ownerDocument.createElement(type);
       setInitialProperties(instance, type, props);
-      (ownerDocument.head as any).appendChild(instance);
-      break;
+      mountHoistable(ownerDocument, type, instance);
     }
-    case 'meta': {
-      const cache = getHydratableHoistableCache(
-        'meta',
-        'content',
-        ownerDocument,
-      );
-      const key = type + (props.content || '');
-      const maybeNodes = cache.get(key);
-      if (maybeNodes) {
-        const nodes = maybeNodes;
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i];
-
-          // We coerce content to string because it is the most likely one to
-          // use a `toString` capable value. For the rest we just do identity match
-          // passing non-strings here is not really valid anyway.
-          if (__DEV__) {
-            checkAttributeStringCoercion(props.content, 'content');
-          }
-          if (
-            node.getAttribute('content') !==
-              (props.content == null ? null : '' + props.content) ||
-            node.getAttribute('name') !==
-              (props.name == null ? null : props.name) ||
-            node.getAttribute('property') !==
-              (props.property == null ? null : props.property) ||
-            node.getAttribute('http-equiv') !==
-              (props.httpEquiv == null ? null : props.httpEquiv) ||
-            node.getAttribute('charset') !==
-              (props.charSet == null ? null : props.charSet)
-          ) {
-            // mismatch, try the next node;
-            continue;
-          }
-          instance = node;
-          nodes.splice(i, 1);
-          moveIntoHead(ownerDocument, node);
-          break getInstance;
-        }
-      }
-      instance = ownerDocument.createElement(type);
-      setInitialProperties(instance, type, props);
-      (ownerDocument.head as any).appendChild(instance);
-      break;
-    }
-    default:
-      throw new Error(
-        `getNodesForType encountered a type it did not expect: "${type}". This is a bug in React.`,
-      );
   }
 
-  // This node is a match
   precacheFiberNode(internalInstanceHandle, instance);
   markNodeAsHoistable(instance);
   return instance;
@@ -5865,27 +5827,14 @@ function moveIntoHead(ownerDocument: Document, instance: Element): void {
   }
 }
 
-function getHydratableHoistableCache(
+function getHydratableHoistables(
   type: HoistableTagType,
   keyAttribute: string,
   ownerDocument: Document,
 ): KeyedTagCache {
-  let cache: KeyedTagCache;
-  let caches: DocumentTagCaches;
-  if (tagCaches === null) {
-    cache = new Map();
-    caches = tagCaches = new Map();
-    caches.set(ownerDocument, cache);
-  } else {
-    caches = tagCaches;
-    const maybeCache = caches.get(ownerDocument);
-    if (!maybeCache) {
-      cache = new Map();
-      caches.set(ownerDocument, cache);
-    } else {
-      cache = maybeCache;
-    }
-  }
+  const caches: DocumentTagCaches = tagCaches || (tagCaches = new Map());
+  const cache: KeyedTagCache = caches.get(ownerDocument) || new Map();
+  caches.set(ownerDocument, cache);
 
   if (cache.has(type)) {
     // We use type as a special key that signals that this cache has been seeded for this type
@@ -6235,7 +6184,10 @@ export function suspendInstance(
       state.imgBytes += estimateImageBytes(instance as any);
       state.suspenseyImages.push(instance as any);
     }
-    const ping = onUnsuspendImg.bind(state);
+    const ping = () => {
+      state.imgCount--;
+      commitIfReady(state, false);
+    };
     // $FlowFixMe[prop-missing]
     instance.decode().then(ping, ping);
   }
@@ -6271,17 +6223,9 @@ export function suspendResource(
           // as part of the preamble and therefore synchronously loaded. It could have
           // errored however which we still do not yet have a means to detect. For now
           // we assume it is loaded.
-          const maybeLoadingState: ?Promise<mixed> = (instance as any)._p;
-          if (
-            maybeLoadingState !== null &&
-            typeof maybeLoadingState === 'object' &&
-            // $FlowFixMe[method-unbinding]
-            typeof maybeLoadingState.then === 'function'
-          ) {
-            const loadingState = maybeLoadingState;
-            state.count++;
-            const ping = onUnsuspend.bind(state);
-            loadingState.then(ping, ping);
+          const loadingState: any = (instance as any)._p;
+          if (loadingState && typeof loadingState.then === 'function') {
+            waitForLoading(state, loadingState);
           }
           resource.state.loading |= Inserted;
           resource.instance = instance;
@@ -6304,10 +6248,7 @@ export function suspendResource(
 
       const preloadEl = resource.state.preload;
       if (preloadEl && (resource.state.loading & Settled) === NotLoaded) {
-        state.count++;
-        const ping = onUnsuspend.bind(state);
-        preloadEl.addEventListener('load', ping);
-        preloadEl.addEventListener('error', ping);
+        waitForLoading(state, preloadEl);
       }
     }
   }
@@ -6328,10 +6269,23 @@ export function suspendOnActiveViewTransition(
   if (activeViewTransition == null) {
     return false;
   }
-  state.count++;
-  const ping = onUnsuspend.bind(state);
-  activeViewTransition.finished.then(ping, ping);
+  waitForLoading(state, activeViewTransition.finished);
   return true;
+}
+
+// Waits for a promise, or for an element that loads.
+function waitForLoading(state: SuspendedState, target: any): void {
+  state.count++;
+  const ping = () => {
+    state.count--;
+    commitIfReady(state, false);
+  };
+  if (typeof target.then === 'function') {
+    target.then(ping, ping);
+  } else {
+    target.addEventListener('load', ping);
+    target.addEventListener('error', ping);
+  }
 }
 
 const SUSPENSEY_STYLESHEET_TIMEOUT = 60000;
@@ -6342,24 +6296,32 @@ const SUSPENSEY_IMAGE_TIME_ESTIMATE = 500;
 
 let estimatedBytesWithinLimit: number = 0;
 
-function stopWaiting(state: SuspendedState): void {
-  if (state.stylesheets) {
-    insertSuspendedStylesheets(state, state.stylesheets);
-  }
-  unsuspendCommit(state);
-}
-
-function unsuspendCommit(state: SuspendedState): void {
-  const {unsuspend, viewTransitionDocument} = state;
+function commitIfReady(state: SuspendedState, isTimeout: boolean): void {
   if (
-    unsuspend !== null &&
-    // Another root may have started one while this was waiting. Committing now would
-    // skip it.
-    (viewTransitionDocument === null ||
-      !suspendOnActiveViewTransition(state, viewTransitionDocument))
+    isTimeout ||
+    (state.count === 0 && (state.imgCount === 0 || !state.waitingForImages))
   ) {
-    state.unsuspend = null;
-    unsuspend();
+    const stylesheets = state.stylesheets;
+    if (stylesheets) {
+      // If we haven't actually inserted the stylesheets yet we need to do so now before starting the commit.
+      // The reason we do this after everything else has finished is because we want to have all the stylesheets
+      // load synchronously right before mutating. Ideally the new styles will cause a single recalc only on the
+      // new tree. When we filled up stylesheets we only inlcuded stylesheets with matching media attributes so we
+      // wait for them to load before actually continuing. We expect this to increase the count above zero
+      insertSuspendedStylesheets(state, stylesheets);
+    }
+    const {unsuspend, viewTransitionDocument} = state;
+    if (
+      unsuspend &&
+      (isTimeout || !stylesheets) &&
+      // Another root may have started one while this was waiting. Committing now would
+      // skip it.
+      (viewTransitionDocument === null ||
+        !suspendOnActiveViewTransition(state, viewTransitionDocument))
+    ) {
+      state.unsuspend = null;
+      unsuspend();
+    }
   }
 }
 
@@ -6389,7 +6351,7 @@ export function waitForCommitToBeReady(
         // This counts from now, unlike the timer for images. If someone waited a minute
         // for data, it would skip a view transition that has only just started.
         state.viewTransitionDocument = null;
-        stopWaiting(state);
+        commitIfReady(state, true);
       }, SUSPENSEY_STYLESHEET_TIMEOUT);
 
       if (state.imgBytes > 0 && estimatedBytesWithinLimit === 0) {
@@ -6407,9 +6369,7 @@ export function waitForCommitToBeReady(
       const imgTimer = setTimeout(() => {
         // We're no longer blocked on images. If CSS resolves after this we can commit.
         state.waitingForImages = false;
-        if (state.count === 0) {
-          stopWaiting(state);
-        }
+        commitIfReady(state, state.count === 0);
       }, imgTimeout + timeoutOffset);
 
       const stopTimers = () => {
@@ -6456,46 +6416,6 @@ export function getSuspendedCommitReason(
   return null;
 }
 
-function checkIfFullyUnsuspended(state: SuspendedState) {
-  if (state.count === 0 && (state.imgCount === 0 || !state.waitingForImages)) {
-    if (state.stylesheets) {
-      // If we haven't actually inserted the stylesheets yet we need to do so now before starting the commit.
-      // The reason we do this after everything else has finished is because we want to have all the stylesheets
-      // load synchronously right before mutating. Ideally the new styles will cause a single recalc only on the
-      // new tree. When we filled up stylesheets we only inlcuded stylesheets with matching media attributes so we
-      // wait for them to load before actually continuing. We expect this to increase the count above zero
-      insertSuspendedStylesheets(state, state.stylesheets);
-    } else {
-      unsuspendCommit(state);
-    }
-  }
-}
-
-function onUnsuspend(this: SuspendedState) {
-  this.count--;
-  checkIfFullyUnsuspended(this);
-}
-
-function onUnsuspendImg(this: SuspendedState) {
-  this.imgCount--;
-  checkIfFullyUnsuspended(this);
-}
-
-// We use a value that is type distinct from precedence to track which one is last.
-// This ensures there is no collision with user defined precedences. Normally we would
-// just track this in module scope but since the precedences are tracked per HoistableRoot
-// we need to associate it to something other than a global scope hence why we try to
-// colocate it with the map of precedences in the first place
-const LAST_PRECEDENCE = null;
-
-// This is typecast to non-null because it will always be set before read.
-// it is important that this not be used except when the stack guarantees it exists.
-// Currentlyt his is only during insertSuspendedStylesheet.
-let precedencesByRoot: Map<
-  HoistableRoot,
-  Map<string | typeof LAST_PRECEDENCE, Instance>,
-> = null as any;
-
 function insertSuspendedStylesheets(
   state: SuspendedState,
   resources: Map<StylesheetResource, HoistableRoot>,
@@ -6511,85 +6431,28 @@ function insertSuspendedStylesheets(
   // Temporarily increment count. we don't want any synchronously loaded stylesheets to try to unsuspend
   // before we finish inserting all stylesheets.
   state.count++;
-
-  precedencesByRoot = new Map();
-  resources.forEach(insertStylesheetIntoRoot, state);
-  precedencesByRoot = null as any;
-
+  // This isn't in a commit, so anything could have changed them.
+  stylesheetIndexes = null;
+  resources.forEach((root, resource) => {
+    // Otherwise it was inserted by another root committing.
+    if ((resource.state.loading & Inserted) === NotLoaded) {
+      // We only call this after we have constructed an instance so we assume it here
+      const instance: Instance = resource.instance as any;
+      waitForLoading(state, instance);
+      insertStylesheet(
+        instance,
+        instance.getAttribute('data-precedence') as any,
+        root,
+      );
+      resource.state.loading |= Inserted;
+    }
+  });
+  stylesheetIndexes = null;
   // We can remove our temporary count and if we're still at zero we can unsuspend.
   // If we are in the synchronous phase before deciding if the commit should suspend and this
   // ends up hitting the unsuspend path it will just invoke the noop unsuspend.
-  onUnsuspend.call(state);
-}
-
-function insertStylesheetIntoRoot(
-  this: SuspendedState,
-  root: HoistableRoot,
-  resource: StylesheetResource,
-  map: Map<StylesheetResource, HoistableRoot>,
-) {
-  if (resource.state.loading & Inserted) {
-    // This resource was inserted by another root committing. we don't need to insert it again
-    return;
-  }
-
-  let last;
-  let precedences = precedencesByRoot.get(root);
-  if (!precedences) {
-    precedences = new Map();
-    precedencesByRoot.set(root, precedences);
-    const nodes = root.querySelectorAll(
-      'link[data-precedence],style[data-precedence]',
-    );
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      if (
-        node.nodeName === 'LINK' ||
-        // We omit style tags with media="not all" because they are not in the right position
-        // and will be hoisted by the Fizz runtime imminently.
-        node.getAttribute('media') !== 'not all'
-      ) {
-        precedences.set(
-          // $FlowFixMe[prop-missing]
-          node.dataset.precedence,
-          node,
-        );
-        last = node;
-      }
-    }
-    if (last) {
-      precedences.set(LAST_PRECEDENCE, last);
-    }
-  } else {
-    last = precedences.get(LAST_PRECEDENCE);
-  }
-
-  // We only call this after we have constructed an instance so we assume it here
-  const instance: HTMLLinkElement = resource.instance as any;
-  // We will always have a precedence for stylesheet instances
-  const precedence: string = instance.getAttribute('data-precedence') as any;
-
-  const prior = precedences.get(precedence) || last;
-  if (prior === last) {
-    precedences.set(LAST_PRECEDENCE, instance);
-  }
-  precedences.set(precedence, instance);
-
-  this.count++;
-  const onComplete = onUnsuspend.bind(this);
-  instance.addEventListener('load', onComplete);
-  instance.addEventListener('error', onComplete);
-
-  if (prior) {
-    (prior.parentNode as any).insertBefore(instance, prior.nextSibling);
-  } else {
-    const parent =
-      root.nodeType === DOCUMENT_NODE
-        ? ((root as any as Document).head as any as Element)
-        : (root as any as ShadowRoot);
-    parent.insertBefore(instance, parent.firstChild);
-  }
-  resource.state.loading |= Inserted;
+  state.count--;
+  commitIfReady(state, false);
 }
 
 export const NotPendingTransition: TransitionStatus = NotPending;
