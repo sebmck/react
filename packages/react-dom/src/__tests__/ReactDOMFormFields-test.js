@@ -510,4 +510,21 @@ describe('ReactDOMFormFields', () => {
     expect(node.value).toBe('A');
     expect(log).not.toContain('onChange');
   });
+
+  it('keeps controlled fields if one has the name "elements"', async () => {
+    await act(() =>
+      root.render(
+        <form id="form">
+          <input id="elements" name="elements" />
+          <Fields />
+          <button id="reset" type="reset" />
+        </form>,
+      ),
+    );
+    // JSDOM doesn't do this by itself.
+    Object.defineProperty(find('form'), 'elements', {value: find('elements')});
+    await fillFields();
+    await act(() => find('reset').click());
+    expect(readFields()).toEqual(filledFields);
+  });
 });

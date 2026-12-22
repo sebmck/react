@@ -2562,7 +2562,8 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
  * runs. That's why it also sets the value itself.
  */
 function prepareFormReset(form: HTMLFormElement): void {
-  const fields: any = form.elements;
+  // A field can have the name "elements", and form.elements would be that field.
+  const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i];
     const props: any = getFiberCurrentPropsFromNode(field);
