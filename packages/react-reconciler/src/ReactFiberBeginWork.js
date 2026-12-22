@@ -122,7 +122,6 @@ import {
   continueWithUpdatedChildren,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
-  compareMemo,
   reuseOrCreateWork,
 } from './ReactChildFiber';
 import {
@@ -159,6 +158,7 @@ import {
   nextPlainNodes,
 } from './ReactFiberPlainElements';
 import {
+  compareMemo,
   discardDirectUpdates,
   markStructureChanged,
 } from './ReactFiberDirectUpdates';
@@ -556,7 +556,7 @@ function updateMemoComponent(
     const compare = Component.compare;
     if (
       (compare !== null
-        ? compareMemo(compare, prevProps, nextProps)
+        ? compareMemo(current, nextProps)
         : shallowEqual(prevProps, nextProps)) &&
       current.ref === workInProgress.ref
     ) {

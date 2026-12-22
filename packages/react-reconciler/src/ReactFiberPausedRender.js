@@ -197,7 +197,7 @@ type SuspenseBoundaryCheckpoint = {
 };
 
 export let lastChange: number = 0;
-let lastRenderId: number = 0;
+export let lastRenderId: number = 0;
 // The number for everything that the current render or commit does to an instance. What's
 // paused was before it, and it doesn't make its own work outdated.
 let changeOfInstances: number = 0;

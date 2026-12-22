@@ -70,6 +70,7 @@ import {
 } from './ReactFiberWorkLoop';
 import {
   currentRenderId,
+  lastRenderId,
   hasViewTransitions,
   isPausedRenderId,
   mayAnimateMoves,
@@ -280,8 +281,6 @@ export function rendersNothing(children: mixed): boolean {
 // fiber. Otherwise, a component has to wait, so that they render in order.
 let renderLanes: Lanes = NoLanes;
 let canRenderNow = true;
-// Whether the parent already found out that the props of its child are different.
-let didCompareProps = false;
 // Whether a context above has a different value than before.
 let didContextChange = false;
 // The permanent fiber of the one that gets the list, and its child that's compared now.
@@ -845,6 +844,44 @@ function updateComponent(
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 
+// The last time that a memo component called its own comparison. It stays on the permanent
+// fiber, which has no other use for its stateNode, so that updates don't create one each.
+type MemoComparison = {
+  renderId: number,
+  nextProps: any,
+  areEqual: boolean,
+};
+
+// The children can be compared again if one of them needs something else, and when they
+// begin. An app can see how often its comparison is called, so that's once per render. A
+// render that continues has the same id as before, but the previous props can be others by
+// then. So this has the number of the last one that started.
+export function compareMemo(permanent: Fiber, nextProps: any): boolean {
+  let last: MemoComparison | null = permanent.stateNode;
+  if (
+    last !== null &&
+    last.renderId === lastRenderId &&
+    last.nextProps === nextProps
+  ) {
+    return last.areEqual;
+  }
+  // Those have default props.
+  const prevProps = (permanent.child as any as Fiber).memoizedProps;
+  const areEqual = !!permanent.type.compare(prevProps, nextProps);
+  if (last === null) {
+    last = permanent.stateNode = {
+      renderId: lastRenderId,
+      nextProps,
+      areEqual,
+    };
+  } else {
+    last.renderId = lastRenderId;
+    last.nextProps = nextProps;
+    last.areEqual = areEqual;
+  }
+  return areEqual;
+}
+
 // It renders the component in it, unless the props are the same.
 function updateMemo(
   fiber: Fiber,
@@ -856,19 +893,23 @@ function updateMemo(
   if (component === null || !isEarlyRenderedType(component)) {
     return AlwaysNeedsFiber;
   }
-  const compare = fiber.type.compare;
-  if (compare !== null && !didCompareProps) {
-    // It's called when the parent compares its children, or when it begins. Not both.
+  let areEqual;
+  if (fiber.type.compare === null) {
+    areEqual = shallowEqual(component.memoizedProps, nextProps);
+  } else if (canRenderNow) {
+    try {
+      areEqual = compareMemo(fiber, nextProps);
+    } catch {
+      // It throws again when it begins, so that it's the one that failed.
+      return NeedsFiber;
+    }
+  } else {
+    // Like a component, it's called in the order of the tree.
     return NeedsFiber;
   }
-  if (
-    compare === null &&
-    fiber.ref === nextRef &&
-    shallowEqual(component.memoizedProps, nextProps)
-  ) {
+  if (areEqual && fiber.ref === nextRef) {
     return updateInside(fiber, false);
   }
-  didCompareProps = false;
   // If it finished before a pause, that's what these have to be the same as.
   const finishedProps = getEarlyRenderedProps(component);
   if (finishedProps !== null && shallowEqual(finishedProps, nextProps)) {
@@ -1507,11 +1548,9 @@ export function updateDirectly(
   nextProps: any,
   nextRef: any,
   isBeforeFibers: boolean,
-  areDifferent: boolean,
 ): boolean {
   childOfOwner = child;
   canRenderNow = isBeforeFibers;
-  didCompareProps = areDifferent;
   const previous = lastUpdate;
   const prevFlags = flagsOfUpdates;
   const prevStaticFlags = staticFlagsOfUpdates;
