@@ -133,7 +133,6 @@ import {
   enableCreateEventHandleAPI,
   enableScopeAPI,
   enableMoveBefore,
-  disableCommentsAsDOMContainers,
   enableSrcObject,
   enableViewTransition,
   enableHydrationChangeEvent,
@@ -328,10 +327,7 @@ export function getRootHostContext(
       ? getOwnHostContext(root.namespaceURI)
       : HostContextNamespaceNone;
   } else {
-    const container: any =
-      !disableCommentsAsDOMContainers && nodeType === COMMENT_NODE
-        ? rootContainerInstance.parentNode
-        : rootContainerInstance;
+    const container: any = rootContainerInstance;
     type = container.tagName;
     context = getChildHostContextProd(
       getOwnHostContext(container.namespaceURI),
@@ -1093,9 +1089,6 @@ function getParentNodeInContainer(
   if (container.nodeType === DOCUMENT_NODE) {
     return (container as any).body;
   }
-  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
-    return container.parentNode as any;
-  }
   if (container.nodeName === 'HTML') {
     return container.ownerDocument.body as any;
   }
@@ -1110,10 +1103,6 @@ export function appendChildToContainer(
     warnForReactChildrenConflict(container);
   }
   const parentNode = getParentNodeInContainer(container);
-  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
-    insertBefore(parentNode as any, child, container as any);
-    return;
-  }
   appendChild(parentNode as any, child);
 
   // This container might be used for a portal.
@@ -1595,18 +1584,6 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
       : rootContainer.ownerDocument.documentElement;
 
   if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    if (__DEV__) {
-      console.warn(
-        'Cannot cancel root view transition on a comment node. All view transitions will be globally scoped.',
-      );
-    }
-    return;
-  }
-
-  if (
     documentElement !== null &&
     // $FlowFixMe[prop-missing]
     documentElement.style.viewTransitionName === ''
@@ -1629,12 +1606,6 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
 }
 
 export function restoreRootViewTransitionName(rootContainer: Container): void {
-  if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    return;
-  }
   // If the container is not the whole document, then we ideally should probably
   // clone the whole document outside of the React too.
   const containerInstance: Instance = getParentNodeInContainer(
@@ -1770,14 +1741,6 @@ export function cloneRootViewTransitionContainer(
     documentElement.style.viewTransitionName = 'none';
   }
 
-  if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    throw new Error(
-      'Cannot use a startGestureTransition() with a comment node root.',
-    );
-  }
   // If the container is not the whole document, then we ideally should probably
   // clone the whole document outside of the React too.
   const containerInstance: HTMLElement = getParentNodeInContainer(

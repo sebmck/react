@@ -172,10 +172,6 @@ export const disableClientCache: boolean = !__EXPERIMENTAL__;
 // grouped because we will likely batch all of them into a single major release.
 // -----------------------------------------------------------------------------
 
-// Disable support for comment nodes as React DOM containers. Already disabled
-// in open source, but www codebase still relies on it. Need to remove.
-export const disableCommentsAsDOMContainers: boolean = true;
-
 // -----------------------------------------------------------------------------
 // Debugging and DevTools
 // -----------------------------------------------------------------------------

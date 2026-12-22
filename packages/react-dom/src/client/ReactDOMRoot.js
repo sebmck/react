@@ -20,7 +20,6 @@ import {
 } from 'react-dom-bindings/src/events/ReactDOMEventReplaying';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 import {
-  disableCommentsAsDOMContainers,
   enableDefaultTransitionIndicator,
   enableSuspenseThrottleConfig,
 } from 'shared/ReactFeatureFlags';
@@ -88,8 +87,6 @@ import {
   unmarkContainerAsRoot,
 } from 'react-dom-bindings/src/client/ReactDOMComponentTree';
 import {listenToAllSupportedEvents} from 'react-dom-bindings/src/events/DOMPluginEventSystem';
-import {COMMENT_NODE} from 'react-dom-bindings/src/client/HTMLNodeType';
-
 import {
   createContainer,
   createHydrationContainer,
@@ -263,11 +260,7 @@ export function createRoot(
   }
   markContainerAsRoot(root.current, container);
 
-  const rootContainerElement: Document | Element | DocumentFragment =
-    !disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE
-      ? (container.parentNode as any)
-      : container;
-  listenToAllSupportedEvents(rootContainerElement);
+  listenToAllSupportedEvents(container);
 
   // $FlowFixMe[invalid-constructor] Flow no longer supports calling new on functions
   return new ReactDOMRoot(root);

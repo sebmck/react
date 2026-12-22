@@ -41,7 +41,7 @@ import {
   getEventListenerSet,
   getEventHandlerListeners,
 } from '../client/ReactDOMComponentTree';
-import {COMMENT_NODE, DOCUMENT_NODE} from '../client/HTMLNodeType';
+import {DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
 import getListener from './getListener';
 import {passiveBrowserEventsSupported} from './checkPassiveEvents';
@@ -50,7 +50,6 @@ import {
   enableLegacyFBSupport,
   enableCreateEventHandleAPI,
   enableScopeAPI,
-  disableCommentsAsDOMContainers,
   enableScrollEndPolyfill,
 } from 'shared/ReactFeatureFlags';
 import {createEventListenerWrapperWithPriority} from './ReactDOMEventListener';
@@ -545,18 +544,6 @@ function deferClickToDocumentForLegacyFBSupport(
   );
 }
 
-function isMatchingRootContainer(
-  grandContainer: Element,
-  targetContainer: EventTarget,
-): boolean {
-  return (
-    grandContainer === targetContainer ||
-    (!disableCommentsAsDOMContainers &&
-      grandContainer.nodeType === COMMENT_NODE &&
-      grandContainer.parentNode === targetContainer)
-  );
-}
-
 export function dispatchEventForPluginEventSystem(
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
@@ -609,7 +596,7 @@ export function dispatchEventForPluginEventSystem(
         const nodeTag = node.tag;
         if (nodeTag === HostRoot || nodeTag === HostPortal) {
           let container = node.stateNode.containerInfo;
-          if (isMatchingRootContainer(container, targetContainerNode)) {
+          if (container === targetContainerNode) {
             break;
           }
           if (nodeTag === HostPortal) {
@@ -622,9 +609,7 @@ export function dispatchEventForPluginEventSystem(
               const grandTag = grandNode.tag;
               if (grandTag === HostRoot || grandTag === HostPortal) {
                 const grandContainer = grandNode.stateNode.containerInfo;
-                if (
-                  isMatchingRootContainer(grandContainer, targetContainerNode)
-                ) {
+                if (grandContainer === targetContainerNode) {
                   // This is the rootContainer we're looking for and we found it as
                   // a parent of the Portal. That means we can ignore it because the
                   // Portal will bubble through to us.
