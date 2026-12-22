@@ -3088,8 +3088,8 @@ describe('ReactFlightAsyncDebugInfo', () => {
       moduleMap: {},
       moduleLoading: {},
     });
+    await delay(1); // Data before the client's first timer counts as cached.
     stream.pipe(readable);
-
     expect(await result).toBe('Lorem ipsum dolor sit amet');
 
     await finishLoadingStream(readable);
