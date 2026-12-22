@@ -214,19 +214,17 @@ function printEvents(title, results, select) {
     }
   }
   console.log(`\n${title}`);
-  const sorted = [...found].sort((x, y) => y[1].length - x[1].length);
-  for (const [name, labels] of sorted.slice(0, 15)) {
+  // What only happens in one action is often because something else moved a little.
+  const often = [...found]
+    .filter(([, labels]) => labels.length > 1)
+    .sort((x, y) => y[1].length - x[1].length);
+  for (const [name, labels] of often.slice(0, 12)) {
     console.log(
       `  ${name} | ${labels.length}: ${labels.slice(0, 2).join('; ')}`
     );
   }
-  console.log(
-    sorted.length === 0
-      ? '  None.'
-      : sorted.length > 15
-        ? `  And ${sorted.length - 15} more.`
-        : ''
-  );
+  const more = found.size - Math.min(often.length, 12);
+  console.log(more > 0 ? `  And ${more} more, or in one action.` : '');
 }
 
 function printResults(selected) {
@@ -244,9 +242,11 @@ function printResults(selected) {
         Object.fromEntries(
           ['a', 'b', 'a2'].map(version => [
             version,
-            Array.from({length: kind === 'samples' ? ROUNDS : 1}, (_, round) =>
-              read(app, action, kind, version, round)
-            ).reduce(addAll, {}),
+            kind === 'samples'
+              ? Array.from({length: ROUNDS}, (_, round) =>
+                  read(app, action, kind, version, round)
+                ).reduce(addAll, {})
+              : read(app, action, kind, version, 0),
           ])
         );
       const samples = get('samples');
