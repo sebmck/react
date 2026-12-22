@@ -129,6 +129,41 @@ describe('ReactResumingFeatures', () => {
     expect(root).toMatchRenderedOutput('[xy]ACaught: OopsC');
   });
 
+  it('continues next to an error that a boundary handled', async () => {
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null
+          ? 'Caught: ' + this.state.error.message
+          : this.props.children;
+      }
+    }
+    function Throws() {
+      throw new Error('Oops');
+    }
+    const root = await setup(() => (
+      <>
+        <ErrorBoundary>
+          <Throws />
+        </ErrorBoundary>
+        <Text text="A" />
+        <Text text="B" />
+        <Text text="C" />
+      </>
+    ));
+    startTransition(() => set.page(1));
+    await waitFor(['A']);
+    ReactNoop.flushSync(() => set.input('1'));
+    await waitFor(['B']);
+    ReactNoop.flushSync(() => set.input('2'));
+    // At the end, React tries again without pausing, like after every error.
+    await waitForAll(['C', 'A', 'B', 'C']);
+    expect(root).toMatchRenderedOutput('[2]Caught: OopsABC');
+  });
+
   it('keeps ids unique', async () => {
     const ids = [];
     function Id() {
