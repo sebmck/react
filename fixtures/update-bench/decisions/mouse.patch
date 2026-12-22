@@ -1,0 +1,80 @@
+diff --git a/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js b/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js
+index 6c32967..9b0b7c5 100644
+--- a/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js
++++ b/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js
+@@ -38,6 +38,36 @@ function registerEvents() {
+   registerDirectEvent('onPointerLeave', ['pointerout', 'pointerover']);
+ }
+ 
++// What the mouse was over last, with all parents, and the over event that said so.
++const lastPaths: {[overEventName: string]: Array<any>} = {};
++const previousPaths: WeakMap<AnyNativeEvent, Array<any>> = new WeakMap();
++
++// If the element under the mouse was removed, Safari says that the mouse comes from
++// nowhere. But it's still inside of the parents.
++function getParentOfRemoved(overEventName: string, nativeEvent: any): any {
++  if (!previousPaths.has(nativeEvent)) {
++    previousPaths.set(nativeEvent, lastPaths[overEventName] || []);
++    lastPaths[overEventName] =
++      nativeEvent.pointerType === undefined ||
++      nativeEvent.pointerType === 'mouse'
++        ? nativeEvent.composedPath()
++        : [];
++  }
++  const path = previousPaths.get(nativeEvent) as any;
++  if (path.length === 0 || path[0].isConnected) {
++    return null;
++  }
++  const parent = path.find(node => node.isConnected);
++  const inst = parent ? getClosestInstanceFromNode(parent) : null;
++  return inst !== null &&
++    inst === getNearestMountedFiber(inst) &&
++    (inst.tag === HostComponent ||
++      inst.tag === HostSingleton ||
++      inst.tag === HostText)
++    ? inst
++    : null;
++}
++
+ /**
+  * For almost every interaction we care about, there will be both a top-level
+  * `mouseover` and `mouseout` event that occurs. Only use `mouseout` so that
+@@ -59,7 +89,9 @@ function extractEvents(
+   const isOutEvent =
+     domEventName === 'mouseout' || domEventName === 'pointerout';
+ 
++  let parentOfRemoved = null;
+   if (isOverEvent && !isReplayingEvent(nativeEvent)) {
++    parentOfRemoved = getParentOfRemoved(domEventName, nativeEvent);
+     // If this is an over event with a target, we might have already dispatched
+     // the event in the out event of the other target. If this is replayed,
+     // then it's because we couldn't dispatch against this target previously
+@@ -75,6 +107,7 @@ function extractEvents(
+       ) {
+         return;
+       }
++      parentOfRemoved = null;
+     }
+   }
+ 
+@@ -102,6 +135,8 @@ function extractEvents(
+   let to;
+   if (isOutEvent) {
+     const related = nativeEvent.relatedTarget || (nativeEvent as any).toElement;
++    // It left the element. React may not hear about what the mouse is over next.
++    lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];
+     from = targetInst;
+     to = related ? getClosestInstanceFromNode(related as any) : null;
+     if (to !== null) {
+@@ -115,8 +150,9 @@ function extractEvents(
+       }
+     }
+   } else {
+-    // Moving to a node from outside the window.
+-    from = null;
++    // Moving to a node from outside the window, or from what's below something that
++    // was removed.
++    from = parentOfRemoved;
+     to = targetInst;
+   }
+ 

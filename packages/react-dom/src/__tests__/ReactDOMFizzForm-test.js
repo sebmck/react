@@ -523,6 +523,34 @@ describe('ReactDOMFizzForm', () => {
     expect(rootActionCalled).toBe(false);
   });
 
+  it('should replay a form action with the method of the button', async () => {
+    const methods = [];
+    function Status() {
+      const {pending, method} = useFormStatus();
+      if (pending) {
+        methods.push(method);
+      }
+      return null;
+    }
+    function App() {
+      return (
+        <form action={() => {}}>
+          <Status />
+          <button formMethod="dialog" />
+        </form>
+      );
+    }
+    const stream = await serverAct(() =>
+      ReactDOMServer.renderToReadableStream(<App />),
+    );
+    await readIntoContainer(stream);
+    submit(container.getElementsByTagName('button')[0]);
+    await act(async () => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    expect(methods).toEqual(['dialog']);
+  });
+
   it('useOptimistic returns passthrough value', async () => {
     function App() {
       const [optimisticState] = useOptimistic('hi');

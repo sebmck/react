@@ -12,7 +12,12 @@ import isArray from 'shared/isArray';
 import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCurrentFiber';
 import {getToStringValue, toString} from './ToStringValue';
 
-import {isChanging, track, trackHydrated} from './inputValueTracking';
+import {
+  isChanging,
+  track,
+  trackHydrated,
+  updateDefaultValue,
+} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
 let didWarnValDefaultVal = false;
@@ -62,7 +67,7 @@ export function validateTextareaProps(element: Element, props: Object) {
 
 export function updateTextarea(
   element: Element,
-  {value, defaultValue}: Object,
+  {value, defaultValue, children}: Object,
   lastProps: Object,
 ): void {
   const node: HTMLTextAreaElement = element as any;
@@ -75,13 +80,15 @@ export function updateTextarea(
   ) {
     node.value = stringValue;
   }
-  const newDefaultValue =
-    defaultValue != null
-      ? toString(getToStringValue(defaultValue))
-      : stringValue || '';
-  if (node.defaultValue !== newDefaultValue) {
-    node.defaultValue = newDefaultValue;
-  }
+  // Children are like a default value, see initTextarea. Without them, the next render
+  // would empty a field that the server sent.
+  updateDefaultValue(
+    node as any,
+    defaultValue ??
+      stringValue ??
+      (isArray(children) ? children[0] : children) ??
+      '',
+  );
 }
 
 /** @noinline */

@@ -12,6 +12,7 @@ import {
   getFiberCurrentPropsFromNode,
 } from '../client/ReactDOMComponentTree';
 
+import {isSameField} from '../client/inputValueTracking';
 import {restoreControlledState} from 'react-dom-bindings/src/client/ReactDOMComponent';
 
 // Use to restore controlled state after a change event has fired.
@@ -26,15 +27,20 @@ export function enqueueStateRestore(target: Node): void {
   }
 }
 
-// If something stops the event of a field that wasn't written because of it, React never
-// hears the event, and the field still has to show its state.
-export function restoreAfterEvent(target: Node, event: any): void {
-  setTimeout(() => {
-    if (!event._reactHandled) {
-      enqueueStateRestore(target);
-      restoreStateIfNeeded();
-    }
-  });
+// The fields with a change that React has heard about, but hasn't called onChange for.
+let fieldsBeforeChange: Array<Node> = [];
+
+export function startChange(field: Node): void {
+  enqueueStateRestore(field);
+  fieldsBeforeChange.push(field);
+}
+
+export function callsOnChangeNow(field: Node): void {
+  fieldsBeforeChange = fieldsBeforeChange.filter(other => other !== field);
+}
+
+export function isBeforeChange(node: any): boolean {
+  return fieldsBeforeChange.some(field => isSameField(field, node));
 }
 
 export function needsStateRestore(): boolean {
@@ -44,6 +50,8 @@ export function needsStateRestore(): boolean {
 export function restoreStateIfNeeded() {
   const targets = restoreQueue;
   restoreQueue = null;
+  // It's only not empty if finding the handlers failed.
+  fieldsBeforeChange = [];
   if (targets !== null) {
     for (let i = 0; i < targets.length; i++) {
       // We perform this translation at the end of the event loop so that we
