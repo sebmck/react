@@ -32,6 +32,7 @@
  *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
  *     lateeffect      Suspense and Activity without passive effects at first.
  *     memorows        Lists of memoized rows, where only some change.
+ *     longrows        More than 32 rows of all kinds, where a few come and go.
  *     single          Elements that have one child, or the same one next to others.
  *     children        Everything that can be a child in JSX, as the only one, without
  *                     a key next to others, and as what a component returns. It
@@ -127,6 +128,7 @@ const EXTRA_FEATURES = [
   'lateeffect',
   'single',
   'memorows',
+  'longrows',
   'children',
 ];
 const STEPS_PER_APP = 18;
@@ -175,6 +177,7 @@ function getComponentKinds(features) {
         feature === 'lateeffect' ||
         feature === 'single' ||
         feature === 'memorows' ||
+        feature === 'longrows' ||
         feature === 'children'
       ) {
         kinds.push(feature, feature);
@@ -301,6 +304,9 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   // Makes it possible to update a component from outside, while it's mounted.
   function useSetter(id, setState) {
     React.useInsertionEffect(() => {
+      if (id === null) {
+        return undefined;
+      }
       app.setters.set(id, setState);
       return () => {
         if (app.setters.get(id) === setState) {
@@ -1175,6 +1181,219 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     return createElement('li', {title}, title, children);
   }
 
+  // More rows than what's searched one by one. A few of them come and go in each update,
+  // next to others that change on their own.
+  const contextReader = createElement(ReadsContext);
+
+  function ReadsContext() {
+    const theme = React.useContext(ThemeContext);
+    const [first] = React.useState(theme);
+    React.useLayoutEffect(() => {
+      log(`reads ${theme} since ${first}`);
+      return () => log(`read ${theme}`);
+    }, [theme, first]);
+    return createElement('var', null, theme, ' ', first);
+  }
+
+  function LongRow({id, value, isEmpty}) {
+    trackRender(id);
+    // If every row could be updated on its own, the lists themselves would hardly be.
+    const [state, setState] = React.useState(0);
+    useSetter(id.endsWith('~20') || id.endsWith('~33') ? id : null, setState);
+    const first = React.useRef(value);
+    React.useLayoutEffect(() => {
+      log(`long row ${id} ${value} ${state} since ${first.current}`);
+      return () => log(`long row cleanup ${id} ${value} ${state}`);
+    }, [id, value, state]);
+    React.useEffect(() => {
+      log(`long row effect ${id}`);
+      return () => log(`long row effect cleanup ${id}`);
+    }, [id]);
+    return isEmpty === state % 2
+      ? null
+      : createElement('li', {title: state}, id, value, first.current);
+  }
+
+  const MemoLongRow = React.memo(LongRow);
+
+  class LongClassRow extends React.Component {
+    componentDidMount() {
+      log(`long class mount ${this.props.id}`);
+    }
+    componentDidUpdate(prevProps) {
+      log(`long class ${this.props.id} ${prevProps.value} ${this.props.value}`);
+    }
+    componentWillUnmount() {
+      log(`long class unmount ${this.props.id}`);
+    }
+    render() {
+      trackRender(this.props.id);
+      return createElement('li', null, this.props.value, contextReader);
+    }
+  }
+
+  function createLongRow(node, id, i, state) {
+    const key = 'r' + i;
+    const rowId = id + '~' + i;
+    let kind = (i * 5 + node.id) % 16;
+    if (node.id % 4 !== 0 && kind >= 8 && kind <= 12) {
+      // If one of these comes or goes, the whole list is updated in another way. So most
+      // lists only have one of them, which stays.
+      kind = i === 20 && node.id % 4 === 1 ? 8 + (node.id % 3) : 13;
+    }
+    // The same if something in a row changes that can't be updated without a fiber.
+    const isSimple = node.id % 4 > 1;
+    switch (kind) {
+      case 0:
+        return createElement('li', {key, ref: getStableRef(rowId)}, i);
+      case 1:
+        return createElement(LongRow, {key, id: rowId, value: state});
+      case 2:
+        return createElement(MemoLongRow, {key, id: rowId, value: state >> 2});
+      case 3:
+        return createElement(LongRow, {
+          key,
+          id: rowId,
+          value: state >> 1,
+          isEmpty: 0,
+        });
+      case 4:
+        return createElement(
+          React.Fragment,
+          {key},
+          createElement('li', null, i),
+          state % 3 === 0 ? createElement('li', null, state) : null,
+          createElement(LongRow, {id: rowId, value: 0, isEmpty: 1})
+        );
+      case 5:
+        return createElement(
+          ThemeContext.Provider,
+          {key, value: isSimple ? i : state + i},
+          contextReader,
+          createElement('li', null, contextReader)
+        );
+      case 6:
+        return createElement(isSimple && i % 3 > 0 ? LongRow : LongClassRow, {
+          key,
+          id: rowId,
+          value: state,
+          ref:
+            node.variant === 0 && !isSimple ? getStableRef(rowId) : undefined,
+        });
+      case 7:
+        return createElement('li', {key}, createElement('input', {title: i}));
+      case 8:
+        return createElement(
+          node.passesValue ? React.Suspense : React.Fragment,
+          {key},
+          createElement(MemoLongRow, {id: rowId, value: state >> 1})
+        );
+      case 9:
+        return createElement(
+          React.Activity || React.Fragment,
+          {key, mode: (state + i) % 5 === 0 ? 'hidden' : 'visible'},
+          createElement(LongRow, {id: rowId, value: state >> 1})
+        );
+      case 10:
+        return createElement(
+          'li',
+          {key},
+          ReactDOM.createPortal(
+            createElement(LongRow, {id: rowId, value: state}),
+            getPortalOf(id)
+          ),
+          i
+        );
+      case 11:
+        return node.variant === 2
+          ? ReactDOM.createPortal(
+              createElement(LongRow, {id: rowId, value: state}),
+              getPortalOf(id),
+              key
+            )
+          : createElement('li', {key}, [
+              createElement('i', {key: 'a'}, state),
+              state % 2 === 0 ? createElement('i', {key: 'b'}, i) : null,
+            ]);
+      case 12:
+        return createElement(
+          state % 7 === 3 ? 'div' : 'li',
+          {key, id: rowId},
+          i
+        );
+      default:
+        return createElement('li', {key, className: 'c' + (state >> 2)}, i);
+    }
+  }
+
+  const portalsOfLists = new Map();
+  function getPortalOf(id) {
+    let element = portalsOfLists.get(id);
+    if (element === undefined) {
+      element = document.createElement('aside');
+      document.body.appendChild(element);
+      portalsOfLists.set(id, element);
+    }
+    return element;
+  }
+
+  function LongList({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const items = [];
+    const count = 36 + node.id;
+    for (let i = 0; i < count; i++) {
+      const isShown =
+        i === 20 ||
+        (node.passesValue && state % 5 === 4
+          ? i % 2 === 0
+          : (i * 13 + state * 17) % 23 > 2 || (i + state) % 4 === 0);
+      if (isShown) {
+        items.push(createLongRow(node, id, i, state));
+      } else if (i % 5 === 0) {
+        items.push(null);
+      }
+      if (node.variant === 1 && i % 9 === 0) {
+        // They have no key, so they stay in their place.
+        items.push(state % 3 === 0 ? 'text' : state % 3 === 1 ? null : i);
+      }
+    }
+    if (state % 9 === 7) {
+      items.push(items.shift());
+    }
+    const list = node.variant === 2 ? [items] : items;
+    return createElement(
+      'section',
+      // A list that has changed once is updated in another way for a while.
+      {key: state >> 1, title: node.passesValue ? value : 0},
+      createElement(
+        'ul',
+        null,
+        list,
+        node.passesValue ? renderChildren(node, id, value) : null
+      ),
+      createElement(
+        'ol',
+        null,
+        ...items.slice(0, 40).map((_, i) =>
+          (i + state) % 6 === 0
+            ? null
+            : createElement(
+                'u',
+                {
+                  key:
+                    (i * 7 + state) % 3 === 0
+                      ? undefined
+                      : 'u' + (i - (state % 3)),
+                },
+                i
+              )
+        )
+      ),
+      state % 2 === 0 ? createElement('b', null, state) : null
+    );
+  }
+
   const MemoWithoutContext = React.memo(function MemoWithoutContext({
     node,
     id,
@@ -1281,6 +1500,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(Toggle, {node, id, value});
       case 'memorows':
         return createElement(MemoRows, {node, id});
+      case 'longrows':
+        return createElement(LongList, {node, id, value});
       case 'single':
         return createElement(OneOrMoreChildren, {node, id, value});
       case 'children':
