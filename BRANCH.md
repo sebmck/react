@@ -317,6 +317,7 @@ How well it behaves:
 
 ### Known gaps
 
+- **In Chrome, a controlled `<select>` with a `<selectedcontent>` can't be changed.** And a field can show something other than its state if a listener outside of React stops its event. Both are in the current release as well. They're fixed, and go into the next one.
 - **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
 - **An interrupted transition starts over if it changes a context,** as with a router that keeps its page in one. In a realistic app, a page with 1,000 rows rendered 7,000 to 9,000 of them before it opened, about as many as in React today. It should be 1,000.
 - **The first time something happens, React needs more time here.** In a realistic app on a slow processor, opening a page took 84 to 89 ms instead of 78 until React was done, changing the theme 6.3 instead of 5.1, and going back about 21 instead of 17.5. Until it's painted, the difference is at most 12%, and often none. After a warm-up it's gone, so most of our benchmarks didn't show it. These are from one round of 7 runs, and we're measuring again.
