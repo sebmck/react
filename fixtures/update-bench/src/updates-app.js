@@ -11,7 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {flushSync} from 'react-dom';
+import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
 const range = (length, create) => Array.from({length}, (_, i) => create(i));
@@ -202,6 +202,52 @@ function ClickTarget({depth}) {
   );
 }
 
+function Cell({value}) {
+  return <b title={value}>text</b>;
+}
+
+const CellWithComparison = memo(
+  Cell,
+  (prevProps, nextProps) => prevProps.value === nextProps.value
+);
+
+function LargePage({value}) {
+  return (
+    <main>
+      {range(4000, i => (
+        <Cell key={i} value={value} />
+      ))}
+    </main>
+  );
+}
+
+const dialogContainer = document.createElement('div');
+
+function DialogInPortal() {
+  return createPortal(<p>text</p>, dialogContainer);
+}
+
+function DialogWithSuspense() {
+  return (
+    <Suspense fallback={null}>
+      <p>text</p>
+    </Suspense>
+  );
+}
+
+// The dialog is there every other time. Something that needs a fiber to be added is what's
+// special here: comparing all of the page before that's found out would be for nothing.
+function createPageWithDialog(Dialog) {
+  return {
+    create: value => (
+      <>
+        <LargePage value={value} />
+        {value % 2 === 1 ? <Dialog /> : null}
+      </>
+    ),
+  };
+}
+
 let roots = [];
 let resolveData;
 const neverResolves = new Promise(() => {});
@@ -345,6 +391,21 @@ const CASES = {
         <ValueContext value={value}>{readers}</ValueContext>
       ),
   },
+  '4,000 rows with their own comparison get new props': {
+    create: value =>
+      range(4000, i => <CellWithComparison key={i} value={value} />),
+  },
+  '1 of 4,000 rows with their own comparison gets new props': {
+    create: value =>
+      range(4000, i => (
+        <CellWithComparison key={i} value={i === 0 ? value : 0} />
+      )),
+    repeat: 20,
+  },
+  'open and close a dialog in a portal after 4,000 components':
+    createPageWithDialog(DialogInPortal),
+  'open and close a dialog with Suspense after 4,000 components':
+    createPageWithDialog(DialogWithSuspense),
   '10,000 components read a store': {
     create: () => range(10000, i => <StoreReader key={i} />),
     update: value => store.set(value),

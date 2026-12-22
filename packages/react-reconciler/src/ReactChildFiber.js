@@ -106,7 +106,7 @@ import {
   hasChildToReuse,
   reuseChild,
   reuseMountedChildren,
-  currentRenderId,
+  compareMemo,
 } from './ReactFiberPausedRender';
 import {pushTreeFork} from './ReactFiberTreeContext';
 import {
@@ -2100,13 +2100,7 @@ function cloneChildrenWithWork(
         canUpdateDirectly &&
         // It, or something in it, may have been finished before a pause.
         !hasChildToReuse(child) &&
-        updateDirectly(
-          child,
-          child.memoizedProps,
-          child.ref,
-          previous === null,
-          false,
-        )
+        updateDirectly(child, child.memoizedProps, child.ref, previous === null)
       ) {
         disconnectUnusedWork(child, workInProgress);
       } else {
@@ -2329,37 +2323,6 @@ function hasSameProps(prevProps: any, nextProps: any): boolean {
   );
 }
 
-// The last time that a memo component's own comparison was called, by the next props. The
-// children can be compared again if one of them needs something else, and when they begin.
-const comparisons: WeakMap<
-  any,
-  {renderId: number, compare: mixed, prevProps: any, areEqual: boolean},
-> = new WeakMap();
-
-export function compareMemo(
-  compare: (any, any) => boolean,
-  prevProps: any,
-  nextProps: any,
-): boolean {
-  const last = comparisons.get(nextProps);
-  if (
-    last !== undefined &&
-    last.renderId === currentRenderId &&
-    last.compare === compare &&
-    last.prevProps === prevProps
-  ) {
-    return last.areEqual;
-  }
-  const areEqual = compare(prevProps, nextProps);
-  comparisons.set(nextProps, {
-    renderId: currentRenderId,
-    compare,
-    prevProps,
-    areEqual,
-  });
-  return areEqual;
-}
-
 const Unchanged = 0;
 const NeedsWork = 1;
 // It's a memo component, and its props were already compared.
@@ -2385,7 +2348,7 @@ function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
       try {
         return (
           compare !== null
-            ? compareMemo(compare, prevProps, nextProps)
+            ? compareMemo(child, compare, nextProps)
             : hasSameProps(prevProps, nextProps)
         )
           ? Unchanged
@@ -2487,13 +2450,7 @@ export function reconcileChildrenInPlace(
       (!__DEV__ || nextChild._debugInfo == null) &&
       // It, or something in it, may have been finished before a pause.
       !hasChildToReuse(child) &&
-      updateDirectly(
-        child,
-        nextProps,
-        nextRef,
-        previous === null,
-        didCompareProps,
-      )
+      updateDirectly(child, nextProps, nextRef, previous === null)
     ) {
       disconnectUnusedWork(child, workInProgress);
     } else {

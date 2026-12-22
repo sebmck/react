@@ -121,7 +121,6 @@ import {
   continueWithUpdatedChildren,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
-  compareMemo,
   reuseOrCreateWork,
 } from './ReactChildFiber';
 import {
@@ -177,7 +176,7 @@ import {
 } from './ReactFiberConfig';
 import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
 import {shouldError, shouldSuspend} from './ReactFiberReconciler';
-import {markDehydratedBoundary} from './ReactFiberPausedRender';
+import {compareMemo, markDehydratedBoundary} from './ReactFiberPausedRender';
 import {
   canRenderPartialChildren,
   markViewTransitionInParents,
@@ -555,7 +554,7 @@ function updateMemoComponent(
     const compare = Component.compare;
     if (
       (compare !== null
-        ? compareMemo(compare, prevProps, nextProps)
+        ? compareMemo(current, compare, nextProps)
         : shallowEqual(prevProps, nextProps)) &&
       current.ref === workInProgress.ref
     ) {
