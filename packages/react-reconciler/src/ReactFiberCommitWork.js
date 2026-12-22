@@ -48,7 +48,6 @@ import {
   enableProfilerCommitHooks,
   enableUpdaterTracking,
   enableTransitionTracing,
-  enableLegacyHidden,
   enableComponentPerformanceTrack,
   enableViewTransition,
   enableDefaultTransitionIndicator,
@@ -81,7 +80,6 @@ import {
   SimpleMemoComponent,
   SuspenseListComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
   TracingMarkerComponent,
   ViewTransitionComponent,
   Fragment,
@@ -1221,8 +1219,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       hydration.commitShowHideSuspenseBoundary(fiber, isHidden);
       return;
     }
-    case OffscreenComponent:
-    case LegacyHiddenComponent: {
+    case OffscreenComponent: {
       const offscreenState: OffscreenState | null = fiber.memoizedState;
       if (offscreenState !== null) {
         // Found a nested Offscreen component that is hidden.
@@ -4160,23 +4157,6 @@ function commitPassiveMountOnFiber(
       }
       break;
     }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        recursivelyTraversePassiveMountEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          endTime,
-        );
-
-        if (flags & Passive) {
-          const instance: OffscreenInstance = finishedWork.stateNode;
-          commitOffscreenPassiveMountEffects(finishedWork, instance);
-        }
-      }
-      break;
-    }
     case OffscreenComponent: {
       // TODO: Pass `current` as argument to this function
       const instance: OffscreenInstance = finishedWork.stateNode;
@@ -4502,24 +4482,6 @@ export function reconnectPassiveEffects(
     // case HostRoot: {
     //  ...
     // }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        recursivelyTraverseReconnectPassiveEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          includeWorkInProgressEffects,
-          endTime,
-        );
-
-        if (includeWorkInProgressEffects && flags & Passive) {
-          const instance: OffscreenInstance = finishedWork.stateNode;
-          commitOffscreenPassiveMountEffects(finishedWork, instance);
-        }
-      }
-      break;
-    }
     case OffscreenComponent: {
       const instance: OffscreenInstance = finishedWork.stateNode;
       const nextState: OffscreenState | null = finishedWork.memoizedState;

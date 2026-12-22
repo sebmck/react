@@ -15,12 +15,10 @@ import type {HeldLaneStorage} from './ReactFiberLaneStorage';
 import {createCursor, push, pop} from './ReactFiberStack';
 import {
   getHeldLaneStorage,
-  getHeldLaneStorageInRender,
   pushHeldLaneStorage,
   popHeldLaneStorage,
 } from './ReactFiberLaneStorage';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
-import {OffscreenComponent} from './ReactWorkTags';
 
 // The Suspense handler is the boundary that should capture if something
 // suspends, i.e. it's the nearest `catch` block on the stack.
@@ -121,25 +119,16 @@ export function pushDehydratedActivitySuspenseHandler(fiber: Fiber): void {
 }
 
 export function pushOffscreenSuspenseHandler(fiber: Fiber): void {
-  if (fiber.tag === OffscreenComponent) {
-    pushHandler(
-      fiber,
-      fiber,
-      forcedFallbackStackCursor.current,
-      // Replaces enclosing held storage so hidden Activity writes stay isolated.
-      (fiber.memoizedState as OffscreenState).laneStorage,
-    );
-    // We're rendering hidden content. If it suspends, we can handle it by
-    // just not committing the offscreen boundary.
-    markShellBoundary(fiber);
-  } else {
-    // This is a LegacyHidden component.
-    pushVisibleLegacyHiddenSuspenseHandler(fiber);
-  }
-}
-
-export function pushVisibleLegacyHiddenSuspenseHandler(fiber: Fiber): void {
-  reuseSuspenseHandlerOnStack(fiber, getHeldLaneStorageInRender());
+  pushHandler(
+    fiber,
+    fiber,
+    forcedFallbackStackCursor.current,
+    // Replaces enclosing held storage so hidden Activity writes stay isolated.
+    (fiber.memoizedState as OffscreenState).laneStorage,
+  );
+  // We're rendering hidden content. If it suspends, we can handle it by
+  // just not committing the offscreen boundary.
+  markShellBoundary(fiber);
 }
 
 function reuseSuspenseHandlerOnStack(

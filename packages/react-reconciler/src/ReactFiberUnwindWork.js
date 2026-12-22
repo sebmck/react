@@ -30,7 +30,6 @@ import {
   SuspenseComponent,
   SuspenseListComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
   TracingMarkerComponent,
 } from './ReactWorkTags';
 import {DidCapture, NoFlags, ShouldCapture, Update} from './ReactFiberFlags';
@@ -205,7 +204,6 @@ function unwindInterruptedWork(
       popProvider(context, interruptedWork);
       break;
     case OffscreenComponent:
-    case LegacyHiddenComponent:
       popSuspenseHandler(interruptedWork);
       popHiddenContext(interruptedWork);
       popTransition(interruptedWork, current);

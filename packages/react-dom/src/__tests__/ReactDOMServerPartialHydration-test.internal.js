@@ -128,19 +128,6 @@ describe('ReactDOMServerPartialHydration', () => {
     IdleEventPriority = require('react-reconciler/constants').IdleEventPriority;
   });
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
-    return (
-      <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
-      </div>
-    );
-  }
-
   it('hydrates a parent even if a child Suspense boundary is blocked', async () => {
     let suspend = false;
     let resolve;
@@ -3441,43 +3428,6 @@ describe('ReactDOMServerPartialHydration', () => {
     expect(container.textContent).toBe('Click meHello');
 
     document.body.removeChild(container);
-  });
-
-  // This test fails, in both forks. Without a boundary, the deferred tree won't
-  // re-enter hydration mode. It doesn't come up in practice because there's
-  // always a parent Suspense boundary. But it's still a bug. Leaving for a
-  // follow up.
-  //
-  // @gate FIXME
-  it('hydrates a hidden subtree outside of a Suspense boundary', async () => {
-    const ref = React.createRef();
-
-    function App() {
-      return (
-        <LegacyHiddenDiv mode="hidden">
-          <span ref={ref}>Hidden child</span>
-        </LegacyHiddenDiv>
-      );
-    }
-
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    const span = container.getElementsByTagName('span')[0];
-    expect(span.innerHTML).toBe('Hidden child');
-
-    await act(() =>
-      ReactDOMClient.hydrateRoot(container, <App />, {
-        onRecoverableError(error) {
-          Scheduler.log('onRecoverableError: ' + error.message);
-        },
-      }),
-    );
-
-    expect(ref.current).toBe(span);
-    expect(span.innerHTML).toBe('Hidden child');
   });
 
   it('a visible Activity component is surrounded by comment markers', async () => {

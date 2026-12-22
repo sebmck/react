@@ -30,7 +30,6 @@ import type {
   SuspenseListRenderState,
 } from './ReactFiberSuspenseComponent';
 import type {
-  LegacyHiddenProps,
   OffscreenProps,
   OffscreenState,
   OffscreenQueue,
@@ -68,7 +67,6 @@ import {
   SimpleMemoComponent,
   LazyComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
   TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
@@ -105,7 +103,6 @@ import {
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
   enableTransitionTracing,
-  enableLegacyHidden,
   enableCPUSuspense,
   enableViewTransition,
 } from 'shared/ReactFeatureFlags';
@@ -203,7 +200,6 @@ import {
   pushFallbackTreeSuspenseHandler,
   pushDehydratedActivitySuspenseHandler,
   pushOffscreenSuspenseHandler,
-  pushVisibleLegacyHiddenSuspenseHandler,
   popSuspenseHandler,
 } from './ReactFiberSuspenseContext';
 import {
@@ -754,10 +750,7 @@ function updateOffscreenComponent(
     // can't wait for the first passive effects of the tree, because nothing visits
     // it until it has some, and by then it's too late to tell an update from a tree
     // that appears.
-    const isConnected =
-      nextProps.mode !== 'hidden' &&
-      nextProps.mode !== 'unstable-defer-without-hiding' &&
-      !isCurrentTreeHidden();
+    const isConnected = nextProps.mode !== 'hidden' && !isCurrentTreeHidden();
     workInProgress.stateNode = createOffscreenInstance(
       isConnected
         ? OffscreenVisible | OffscreenPassiveEffectsConnected
@@ -765,10 +758,7 @@ function updateOffscreenComponent(
     );
   }
 
-  if (
-    nextProps.mode === 'hidden' ||
-    (enableLegacyHidden && nextProps.mode === 'unstable-defer-without-hiding')
-  ) {
+  if (nextProps.mode === 'hidden') {
     // Rendering a hidden tree.
 
     const didSuspend = (workInProgress.flags & DidCapture) !== NoFlags;
@@ -919,11 +909,7 @@ function updateOffscreenComponent(
       // to avoid a push/pop misalignment.
       reuseHiddenContextOnStack(workInProgress);
     }
-    if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
-      pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
-    } else {
-      pushFallbackTreeSuspenseHandler(workInProgress);
-    }
+    pushFallbackTreeSuspenseHandler(workInProgress);
     workInProgress.memoizedState = null;
   }
 
@@ -1047,24 +1033,6 @@ function deferHiddenOffscreenComponent(
   workInProgress.childLanes = remainingChildLanes;
 
   return null;
-}
-
-function updateLegacyHiddenComponent(
-  current: null | Fiber,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  const nextProps: LegacyHiddenProps = workInProgress.pendingProps;
-  // Note: These happen to have identical begin phases, for now. We shouldn't hold
-  // ourselves to this constraint, though. If the behavior diverges, we should
-  // fork the function.
-  // This just works today because it has the same Props.
-  return updateOffscreenComponent(
-    current,
-    workInProgress,
-    renderLanes,
-    nextProps,
-  );
 }
 
 function mountActivityChildren(
@@ -4314,17 +4282,6 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       }
       // Fallthrough
     }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        workInProgress.lanes = NoLanes;
-        return updateLegacyHiddenComponent(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      // Fallthrough
-    }
   }
   return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
 }
@@ -4520,16 +4477,6 @@ function beginWork(
         renderLanes,
         workInProgress.pendingProps,
       );
-    }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        return updateLegacyHiddenComponent(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      break;
     }
     case TracingMarkerComponent: {
       if (enableTransitionTracing) {

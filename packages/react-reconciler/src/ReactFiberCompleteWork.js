@@ -32,7 +32,6 @@ import type {
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import {
   disableLegacyContext,
-  enableLegacyHidden,
   enableProfilerTimer,
   enableTransitionTracing,
   enableViewTransition,
@@ -64,7 +63,6 @@ import {
   SimpleMemoComponent,
   LazyComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
   TracingMarkerComponent,
   ViewTransitionComponent,
   ActivityComponent,
@@ -2039,29 +2037,24 @@ function completeWork(
       completeSuspenseList(workInProgress, renderState);
       return null;
     }
-    case OffscreenComponent:
-    case LegacyHiddenComponent: {
+    case OffscreenComponent: {
       popSuspenseHandler(workInProgress);
       popHiddenContext(workInProgress);
       const nextState: OffscreenState | null = workInProgress.memoizedState;
       const nextIsHidden = nextState !== null;
 
       // Schedule a Visibility effect if the visibility has changed
-      if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
-        // LegacyHidden doesn't do any hiding — it only pre-renders.
+      if (current !== null) {
+        const prevState: OffscreenState | null = current.memoizedState;
+        const prevIsHidden = prevState !== null;
+        if (prevIsHidden !== nextIsHidden) {
+          workInProgress.flags |= Visibility;
+        }
       } else {
-        if (current !== null) {
-          const prevState: OffscreenState | null = current.memoizedState;
-          const prevIsHidden = prevState !== null;
-          if (prevIsHidden !== nextIsHidden) {
-            workInProgress.flags |= Visibility;
-          }
-        } else {
-          // On initial mount, we only need a Visibility effect if the tree
-          // is hidden.
-          if (nextIsHidden) {
-            workInProgress.flags |= Visibility;
-          }
+        // On initial mount, we only need a Visibility effect if the tree
+        // is hidden.
+        if (nextIsHidden) {
+          workInProgress.flags |= Visibility;
         }
       }
 
@@ -2079,11 +2072,7 @@ function completeWork(
           // Check if there was an insertion or update in the hidden subtree.
           // If so, we need to hide those nodes in the commit phase, so
           // schedule a visibility effect.
-          if (
-            (!enableLegacyHidden ||
-              workInProgress.tag !== LegacyHiddenComponent) &&
-            workInProgress.subtreeFlags & (Placement | Update | HostUpdate)
-          ) {
+          if (workInProgress.subtreeFlags & (Placement | Update | HostUpdate)) {
             workInProgress.flags |= Visibility;
           }
         }

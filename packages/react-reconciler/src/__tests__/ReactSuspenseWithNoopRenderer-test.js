@@ -59,15 +59,10 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     return Promise.resolve().then(() => {});
   }
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -1983,11 +1978,10 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     expect(root).toMatchRenderedOutput(<span prop="Foo" />);
   });
 
-  // @gate enableLegacyHidden
   it('should not render hidden content while suspended on higher pri', async () => {
     function Offscreen() {
       Scheduler.log('Offscreen');
-      return 'Offscreen';
+      return <span prop="Offscreen" />;
     }
     function App({showContent}) {
       React.useLayoutEffect(() => {
@@ -1995,9 +1989,9 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       });
       return (
         <>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Offscreen />
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <Suspense fallback={<Text text="Loading..." />}>
             {showContent ? <AsyncText text="A" /> : null}
           </Suspense>
@@ -2027,17 +2021,18 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     await waitForAll(['Offscreen']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
-        <div hidden={true}>Offscreen</div>
+        <div hidden={true}>
+          <span hidden={true} prop="Offscreen" />
+        </div>
         <span prop="A" />
       </>,
     );
   });
 
-  // @gate enableLegacyHidden
   it('should be able to unblock higher pri content before suspended hidden', async () => {
     function Offscreen() {
       Scheduler.log('Offscreen');
-      return 'Offscreen';
+      return <span prop="Offscreen" />;
     }
     function App({showContent}) {
       React.useLayoutEffect(() => {
@@ -2045,10 +2040,10 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       });
       return (
         <Suspense fallback={<Text text="Loading..." />}>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <AsyncText text="A" />
             <Offscreen />
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           {showContent ? <AsyncText text="A" /> : null}
         </Suspense>
       );
@@ -2080,8 +2075,8 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <div hidden={true}>
-          <span prop="A" />
-          Offscreen
+          <span hidden={true} prop="A" />
+          <span hidden={true} prop="Offscreen" />
         </div>
         <span prop="A" />
       </>,

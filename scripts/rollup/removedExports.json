@@ -42,6 +42,7 @@
     "unstable_Cache",
     "unstable_ConcurrentMode",
     "unstable_DebugTracingMode",
+    "unstable_LegacyHidden",
     "unstable_Offscreen",
     "unstable_Profiler",
     "unstable_Scope",

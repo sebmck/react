@@ -242,49 +242,6 @@ describe('ReactDOMSettledTree', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  // @gate enableLegacyHidden
-  it('shows everything of a boundary after a LegacyHidden component rendered', async () => {
-    let resolve;
-    let suspend;
-    const promise = new Promise(r => {
-      resolve = r;
-    });
-    function Async() {
-      const [isSuspended, setIsSuspended] = React.useState(false);
-      suspend = () => setIsSuspended(true);
-      return isSuspended ? React.use(promise) : 'ready';
-    }
-    function Wrapper({children}) {
-      return children;
-    }
-    function App({count}) {
-      return (
-        <>
-          <div hidden={true}>
-            <React.unstable_LegacyHidden mode="unstable-defer-without-hiding">
-              {count}
-            </React.unstable_LegacyHidden>
-          </div>
-          <React.Suspense fallback="Loading">
-            <Wrapper>
-              <p>static</p>
-              <Async />
-            </Wrapper>
-          </React.Suspense>
-        </>
-      );
-    }
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => root.render(<App count={0} />));
-    await act(() => root.render(<App count={1} />));
-    await act(() => root.render(<App count={2} />));
-    const p = container.querySelector('p');
-    await act(() => suspend());
-    expect(p.style.display).toBe('none');
-    await act(() => resolve('data'));
-    expect(p.style.display).toBe('');
-  });
-
   it('keeps what is on the screen when a component continues with its data', async () => {
     let setPromise;
     let setCount;

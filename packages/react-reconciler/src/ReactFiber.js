@@ -20,10 +20,7 @@ import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
 import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
-import type {
-  LegacyHiddenProps,
-  OffscreenProps,
-} from './ReactFiberOffscreenComponent';
+import type {OffscreenProps} from './ReactFiberOffscreenComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 
 import {
@@ -34,7 +31,6 @@ import {
 } from './ReactFiberConfig';
 import {
   enableProfilerTimer,
-  enableLegacyHidden,
   enableTransitionTracing,
   enableViewTransition,
 } from 'shared/ReactFeatureFlags';
@@ -61,7 +57,6 @@ import {
   SimpleMemoComponent,
   LazyComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
   TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
@@ -95,7 +90,6 @@ import {
   REACT_SUSPENSE_LIST_TYPE,
   REACT_MEMO_TYPE,
   REACT_LAZY_TYPE,
-  REACT_LEGACY_HIDDEN_TYPE,
   REACT_TRACING_MARKER_TYPE,
   REACT_ELEMENT_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
@@ -452,11 +446,6 @@ export function createFiberFromTypeAndProps(
       // $FlowFixMe[invalid-compare]
       case REACT_SUSPENSE_LIST_TYPE:
         return createFiberFromSuspenseList(pendingProps, mode, lanes, key);
-      // $FlowFixMe[invalid-compare]
-      case REACT_LEGACY_HIDDEN_TYPE:
-        if (enableLegacyHidden) {
-          return createFiberFromLegacyHidden(pendingProps, mode, lanes, key);
-        }
       // $FlowFixMe[invalid-compare] -- falls through
       case REACT_VIEW_TRANSITION_TYPE:
         if (enableViewTransition) {
@@ -707,18 +696,6 @@ export function createFiberFromViewTransition(
   mode |= SuspenseyImagesMode;
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
-  fiber.lanes = lanes;
-  return fiber;
-}
-
-export function createFiberFromLegacyHidden(
-  pendingProps: LegacyHiddenProps,
-  mode: TypeOfMode,
-  lanes: Lanes,
-  key: ReactKey,
-): Fiber {
-  const fiber = createFiber(LegacyHiddenComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_LEGACY_HIDDEN_TYPE;
   fiber.lanes = lanes;
   return fiber;
 }

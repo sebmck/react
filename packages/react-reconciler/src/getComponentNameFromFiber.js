@@ -10,10 +10,7 @@
 import type {ReactContext, ReactConsumerType} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 
-import {
-  enableLegacyHidden,
-  enableViewTransition,
-} from 'shared/ReactFeatureFlags';
+import {enableViewTransition} from 'shared/ReactFeatureFlags';
 
 import {
   FunctionComponent,
@@ -37,7 +34,6 @@ import {
   DehydratedFragment,
   SuspenseListComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
   TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
@@ -142,11 +138,6 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
       }
       if (typeof type === 'string') {
         return type;
-      }
-      break;
-    case LegacyHiddenComponent:
-      if (enableLegacyHidden) {
-        return 'LegacyHidden';
       }
       break;
     case Throw: {

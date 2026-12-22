@@ -60,9 +60,7 @@ export const LazyComponent = 16;
 export const IncompleteClassComponent = 17;
 export const DehydratedFragment = 18;
 export const SuspenseListComponent = 19;
-// 21 was for scopes. DevTools still knows it from other versions.
 export const OffscreenComponent = 22;
-export const LegacyHiddenComponent = 23;
 export const TracingMarkerComponent = 25;
 export const HostHoistable = 26;
 export const HostSingleton = 27;

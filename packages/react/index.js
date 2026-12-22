@@ -46,7 +46,6 @@ export {
   cache,
   cacheSignal,
   startTransition,
-  unstable_LegacyHidden,
   Activity,
   unstable_Activity,
   SuspenseList,

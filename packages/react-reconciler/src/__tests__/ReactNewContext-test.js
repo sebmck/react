@@ -56,15 +56,10 @@ describe('ReactNewContext', () => {
     return dispatcher.readContext(Context);
   }
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -702,7 +697,6 @@ describe('ReactNewContext', () => {
         );
       });
 
-      // @gate enableLegacyHidden
       it("context consumer doesn't bail out inside hidden subtree", async () => {
         const Context = React.createContext('dark');
         const Consumer = getConsumer(Context);
@@ -710,9 +704,9 @@ describe('ReactNewContext', () => {
         function App({theme}) {
           return (
             <Context.Provider value={theme}>
-              <LegacyHiddenDiv mode="hidden">
+              <HiddenDiv mode="hidden">
                 <Consumer>{value => <Text text={value} />}</Consumer>
-              </LegacyHiddenDiv>
+              </HiddenDiv>
             </Context.Provider>
           );
         }
@@ -721,7 +715,7 @@ describe('ReactNewContext', () => {
         await waitForAll(['dark']);
         expect(ReactNoop.getChildrenAsJSX()).toEqual(
           <div hidden={true}>
-            <span prop="dark" />
+            <span hidden={true} prop="dark" />
           </div>,
         );
 
@@ -729,7 +723,7 @@ describe('ReactNewContext', () => {
         await waitForAll(['light']);
         expect(ReactNoop.getChildrenAsJSX()).toEqual(
           <div hidden={true}>
-            <span prop="light" />
+            <span hidden={true} prop="light" />
           </div>,
         );
       });

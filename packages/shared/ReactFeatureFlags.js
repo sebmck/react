@@ -98,9 +98,6 @@ export const enableOptimisticKey: boolean = true;
 
 export const enableTransitionTracing: boolean = false;
 
-// FB-only usage. The new API has different semantics.
-export const enableLegacyHidden: boolean = false;
-
 export const enableCPUSuspense = __EXPERIMENTAL__;
 
 // Test in www before enabling in open source.

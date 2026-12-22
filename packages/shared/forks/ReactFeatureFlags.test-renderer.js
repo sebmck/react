@@ -26,8 +26,6 @@ export const enableTaint: boolean = true;
 export const enableCPUSuspense: boolean = false;
 export const enableMoveBefore: boolean = false;
 
-export const enableLegacyHidden: boolean = false;
-
 export const enableTransitionTracing: boolean = false;
 
 export const enableFizzExternalRuntime: boolean = true;

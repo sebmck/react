@@ -38,15 +38,10 @@ describe('ReactIncremental', () => {
     } = require('internal-test-utils'));
   });
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -243,7 +238,6 @@ describe('ReactIncremental', () => {
     expect(inst.state).toEqual({text: 'bar', text2: 'baz'});
   });
 
-  // @gate enableLegacyHidden
   it('can deprioritize unfinished work and resume it later', async () => {
     function Bar(props) {
       Scheduler.log('Bar');
@@ -260,13 +254,13 @@ describe('ReactIncremental', () => {
       return (
         <div>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>{props.text}</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>Footer</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         </div>
       );
     }
@@ -283,7 +277,6 @@ describe('ReactIncremental', () => {
     await waitForAll(['Middle', 'Middle']);
   });
 
-  // @gate enableLegacyHidden
   it('can deprioritize a tree from without dropping work', async () => {
     function Bar(props) {
       Scheduler.log('Bar');
@@ -300,13 +293,13 @@ describe('ReactIncremental', () => {
       return (
         <div>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>{props.text}</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <Bar>{props.text}</Bar>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>Footer</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         </div>
       );
     }
@@ -1909,7 +1902,7 @@ describe('ReactIncremental', () => {
     ]);
   });
 
-  // @gate enableLegacyHidden && !disableLegacyContext
+  // @gate !disableLegacyContext
   it('provides context when reusing work', async () => {
     class Intl extends React.Component {
       static childContextTypes = {
@@ -1940,12 +1933,12 @@ describe('ReactIncremental', () => {
       ReactNoop.render(
         <Intl locale="fr">
           <ShowLocale />
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <ShowLocale />
             <Intl locale="ru">
               <ShowLocale />
             </Intl>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <ShowLocale />
         </Intl>,
       );
