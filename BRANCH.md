@@ -306,7 +306,6 @@ How well it behaves:
 | An extra view transition if an urgent update hides what another one was changing | Open |
 | ES modules in the same packages, so that apps only ship what they use | They work, and are being tested |
 | An API for DevTools, so that they don't read or change fibers | Planned |
-| Faster tests and builds | See [Tooling](#tooling) |
 
 ### Known gaps
 
@@ -349,7 +348,7 @@ Parked:
 
 | Idea | Why |
 | --- | --- |
-| Modern JavaScript in the ES modules, while the CommonJS files stay ES5 | It could be faster, but then the benchmarks would also compare two kinds of syntax, not only two versions of React. For size it makes nearly no difference: the client stays the same, and server files get about 1% smaller |
+| Modern JavaScript in the ES modules, while the CommonJS files stay ES5 | In a short test it wasn't faster, and the benchmarks would also compare two kinds of syntax, not only two versions of React. For size it makes nearly no difference: the client stays the same, and server files get about 1% smaller |
 
 With a compiler. These are being tried together with [a port of React Compiler](https://github.com/sebmck/react-compiler). React never needs it: everything here has to be fast with plain JSX too.
 
@@ -508,9 +507,11 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
 
 - **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js). All checkouts on a machine also share the files that Babel transformed, so the first tests in a new one take 11 seconds instead of 26. That's the `id` line.
+- **Random apps** take about 15 seconds for 100 apps instead of 75.
+- **`yarn instructions`** counts what the processor does instead of measuring time, so it doesn't need an idle machine. It finds a difference of 5%, and only works on a Mac. Use it to look for slowdowns, and `yarn rows` for how large they are.
 - **Prettier and ESLint** only look at files that changed. `yarn prettier-check` takes 2 seconds instead of 15, and `yarn lint` 2 instead of 13.
 - **Builds for benchmarks** take about a quarter less time, because several bundles are built at once.
-- **Vitest** is being tried. It has to run the same test files with the same results, and be faster than Jest is now.
+- **Vitest** isn't worth it for us. It runs our test files unchanged with a small adapter, and 5,990 of 5,994 tests have the same result. But each test loads React again, and Jest does that faster now: Vitest needs 4 to 16% more CPU time.
 - **Rolldown** will replace Rollup, also to build ES modules.
 - **The oxc minifier** is parked together with [modern JavaScript](#ideas). We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701), and with it, `react-dom/client` is minified in 0.05 seconds instead of 3.4 with Closure Compiler, and gets as small. But that's modern JavaScript. React ships ES5, which oxc can't write. With Babel after it, the server files get 3% smaller, but the client gets about 1% larger.
 - **Flow, ESLint and Prettier stay.** React is written in Flow, and oxlint and oxfmt can't read it. Flow skips hidden folders, so it checks almost nothing in a worktree inside of `.claude`. Use the result from CI.
