@@ -266,7 +266,8 @@ export function commitHookEffectListUnmount(
           // Unmount
           const inst = effect.inst;
           const destroy = inst.destroy;
-          if (destroy !== undefined) {
+          // An effect that returns null only gets a warning in development.
+          if (destroy != null) {
             inst.destroy = undefined;
             if (enableSchedulingProfiler) {
               if ((flags & HookPassive) !== NoHookEffect) {
