@@ -1993,6 +1993,171 @@ describe('ReactDOMFizzStaticBrowser', () => {
     expect(container.querySelector('template')).toBe(null);
   });
 
+  describe('when resuming a prerender is aborted before it gets to the holes', () => {
+    const never = new Promise(() => {});
+    let stage;
+    let controller;
+    let errors;
+    beforeEach(() => {
+      stage = 0;
+      errors = [];
+    });
+
+    // Suspends or aborts while the second prerender looks for the holes.
+    function Wrapper({children, sync}) {
+      if (stage === 1) {
+        if (sync) {
+          controller.abort('abort 1');
+        } else {
+          React.use(never);
+        }
+      }
+      return <section>{children}</section>;
+    }
+
+    function Wait({children, readyAt = 2}) {
+      if (stage < readyAt) {
+        React.use(never);
+      }
+      return children;
+    }
+
+    async function prerenderAndAbort(element, postponed) {
+      controller = new AbortController();
+      const options = {
+        signal: controller.signal,
+        onError(error) {
+          errors.push(error);
+        },
+      };
+      let pending;
+      await serverAct(() => {
+        pending = postponed
+          ? ReactDOMFizzStatic.resumeAndPrerender(element, postponed, options)
+          : ReactDOMFizzStatic.prerender(element, options);
+      });
+      await serverAct(() => controller.abort('abort ' + stage));
+      const result = await pending;
+      await readIntoContainer(result.prelude);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(new Set(errors)).toEqual(new Set(['abort ' + stage]));
+      errors = [];
+      stage++;
+      return JSON.parse(JSON.stringify(result.postponed));
+    }
+
+    async function resume(element, postponed) {
+      const stream = await serverAct(() =>
+        ReactDOMFizzServer.resume(element, postponed, {
+          onError(error) {
+            errors.push(error);
+          },
+        }),
+      );
+      await readIntoContainer(stream);
+      expect(errors).toEqual([]);
+      expect(container.querySelector('template')).toBe(null);
+    }
+
+    [false, true].forEach(sync => {
+      const how = sync ? 'while it renders' : 'while it waits';
+
+      it(`saves a hole in a boundary again (${how})`, async () => {
+        const app = (
+          <main>
+            <Suspense fallback={<p>Loading</p>}>
+              <Wrapper sync={sync}>
+                <Wait>Hello</Wait>
+              </Wrapper>
+            </Suspense>
+          </main>
+        );
+        const first = await prerenderAndAbort(app);
+        const second = await prerenderAndAbort(app, first);
+        expect(second).not.toBe(null);
+        expect(getVisibleChildren(container)).toEqual(
+          <main>
+            <p>Loading</p>
+          </main>,
+        );
+        await resume(app, second);
+        expect(getVisibleChildren(container)).toEqual(
+          <main>
+            <section>Hello</section>
+          </main>,
+        );
+      });
+
+      it(`saves boundaries below the shell again (${how})`, async () => {
+        const app = (
+          <main>
+            <Wrapper sync={sync}>
+              <Suspense fallback="Loading A">
+                <Wait>A</Wait>
+              </Suspense>
+              <Suspense fallback="Loading B">
+                <Wait>B</Wait>
+              </Suspense>
+            </Wrapper>
+          </main>
+        );
+        const first = await prerenderAndAbort(app);
+        const second = await prerenderAndAbort(app, first);
+        expect(second).not.toBe(null);
+        await resume(app, second);
+        expect(getVisibleChildren(container)).toEqual(
+          <main>
+            <section>
+              {'A'}
+              {'B'}
+            </section>
+          </main>,
+        );
+      });
+
+      it(`keeps the holes that did finish (${how})`, async () => {
+        const app = (
+          <main>
+            <Suspense fallback="Loading">
+              <div>
+                <Wait readyAt={1}>A</Wait>
+                <Wait>B</Wait>
+              </div>
+              <Wrapper sync={sync}>
+                <Wait>C</Wait>
+                <Suspense fallback="Loading D">
+                  <Wait>D</Wait>
+                </Suspense>
+              </Wrapper>
+              <Wrapper>
+                <Wait>E</Wait>
+              </Wrapper>
+            </Suspense>
+          </main>
+        );
+        const first = await prerenderAndAbort(app);
+        const second = await prerenderAndAbort(app, first);
+        expect(second).not.toBe(null);
+        expect(getVisibleChildren(container)).toEqual(<main>Loading</main>);
+        expect(container.querySelector('div').textContent).toContain('A');
+        await resume(app, second);
+        expect(getVisibleChildren(container)).toEqual(
+          <main>
+            <div>
+              {'A'}
+              {'B'}
+            </div>
+            <section>
+              {'C'}
+              {'D'}
+            </section>
+            <section>E</section>
+          </main>,
+        );
+      });
+    });
+  });
+
   ['forwards', 'backwards', 'together'].forEach(revealOrder => {
     [true, false].forEach(abortBeforeList => {
       // @gate enableSuspenseList

@@ -3488,12 +3488,15 @@ function replayElement(
         task.replay.pendingTasks--;
       } catch (x) {
         if (
-          typeof x === 'object' &&
-          x !== null &&
-          (x === SuspenseException ||
-            typeof x.then === 'function' ||
-            // Rethrow so retryReplayTask can trampoline on stack overflow.
-            x.message === 'Maximum call stack size exceeded')
+          (typeof x === 'object' &&
+            x !== null &&
+            (x === SuspenseException ||
+              typeof x.then === 'function' ||
+              // Rethrow so retryReplayTask can trampoline on stack overflow. This
+              // can't call anything before it restores the task, since that could
+              // overflow again.
+              x.message === 'Maximum call stack size exceeded')) ||
+          (request.aborted && canPostponeAbortedReplay(request))
         ) {
           // Suspend
           if (task.node === currentNode) {
@@ -4008,9 +4011,15 @@ function replayFragment(
       task.replay.pendingTasks--;
     } catch (x) {
       if (
-        typeof x === 'object' &&
-        x !== null &&
-        (x === SuspenseException || typeof x.then === 'function')
+        (typeof x === 'object' &&
+          x !== null &&
+          (x === SuspenseException ||
+            typeof x.then === 'function' ||
+            // Rethrow so retryReplayTask can trampoline on stack overflow. This
+            // can't call anything before it restores the task, since that could
+            // overflow again.
+            x.message === 'Maximum call stack size exceeded')) ||
+        (request.aborted && canPostponeAbortedReplay(request))
       ) {
         // Suspend
         throw x;
@@ -4399,6 +4408,76 @@ function trackPostpone(
   }
 }
 
+// If a prerender that resumes another one is aborted, what it didn't get to is
+// saved for later again, instead of leaving it to the client.
+function canPostponeAbortedReplay(request: Request): boolean {
+  return (
+    request.aborted &&
+    request.trackedPostpones !== null &&
+    !isRecoverableError(request.fatalError)
+  );
+}
+
+function trackPostponedReplay(
+  request: Request,
+  trackedPostpones: PostponedHoles,
+  task: ReplayTask,
+  errorInfo: ThrownInfo,
+): void {
+  const replay = task.replay;
+  const nodes = replay.nodes;
+  const slots = replay.slots;
+  replay.pendingTasks--;
+  if (
+    nodes.length === 0 &&
+    (slots === null ||
+      (typeof slots === 'object' && Object.keys(slots).length === 0))
+  ) {
+    // Nothing is left here. It might share its holes with another task that has
+    // already saved them.
+    return;
+  }
+  logRecoverableError(
+    request,
+    request.fatalError,
+    errorInfo,
+    __DEV__ ? task.debugTask : null,
+  );
+
+  const boundary = task.blockedBoundary;
+  if (boundary !== null && boundary.status === PENDING) {
+    trackPostponedBoundary(request, trackedPostpones, boundary);
+  }
+  const keyPath = task.keyPath;
+  if (keyPath === null) {
+    // The shell is complete, so it has boundaries, but no slots.
+    trackedPostpones.rootNodes.push(...nodes);
+  } else {
+    let node = trackedPostpones.workingMap.get(keyPath);
+    if (node === undefined) {
+      node = [keyPath[1], keyPath[2], [] as Array<ReplayNode>, null];
+      trackedPostpones.workingMap.set(keyPath, node);
+      addToReplayParent(node, keyPath[0], trackedPostpones);
+    }
+    node[2].push(...nodes);
+    if (typeof slots === 'number') {
+      node[3] = slots;
+    } else if (slots !== null) {
+      node[3] = {...(node[3] as any), ...slots};
+    }
+  }
+
+  // Empty the set, so that the siblings that share it don't save it again.
+  nodes.length = 0;
+  if (typeof slots === 'number') {
+    replay.slots = null;
+  } else {
+    for (const index in slots) {
+      delete slots[index as any];
+    }
+  }
+}
+
 // In case a boundary errors, we need to stop tracking it because we won't
 // resume it.
 function untrackBoundary(request: Request, boundary: SuspenseBoundary) {
@@ -4498,19 +4577,10 @@ function spawnNewSuspendedRenderTask(
   );
 }
 
-function postponeNewSuspendedRenderTask(
-  request: Request,
-  task: RenderTask,
-  thenableState: ThenableState | null,
-): void {
-  // Preserve the segment rendered so far and leave a hole at this node. The
+function postponeNewSuspendedTask(request: Request, postponedTask: Task): void {
+  // Preserve what was rendered so far and leave a hole at this node. The
   // request has already been aborted, so this new task must be finished now
   // rather than scheduled for another attempt.
-  const postponedTask = spawnNewSuspendedRenderTask(
-    request,
-    task,
-    thenableState,
-  );
   if (__DEV__) {
     abortTaskDEV(postponedTask, request);
   } else {
@@ -4567,6 +4637,39 @@ function renderNode(
           : thrownValue;
 
       if (request.aborted) {
+        if (canPostponeAbortedReplay(request)) {
+          const thenableState =
+            thrownValue === SuspenseException
+              ? getThenableStateAfterSuspending()
+              : null;
+          postponeNewSuspendedTask(
+            request,
+            spawnNewSuspendedReplayTask(
+              request,
+              // $FlowFixMe[incompatible-type]: Refined.
+              task,
+              thenableState,
+            ),
+          );
+
+          // Restore the context. We assume that this will be restored by the inner
+          // functions in case nothing throws so we don't use "finally" here.
+          task.formatContext = previousFormatContext;
+          if (!disableLegacyContext) {
+            task.legacyContext = previousLegacyContext;
+          }
+          task.context = previousContext;
+          task.keyPath = previousKeyPath;
+          task.treeContext = previousTreeContext;
+          task.componentStack = previousComponentStack;
+          task.replay = previousReplaySet;
+          if (__DEV__) {
+            task.debugTask = previousDebugTask;
+          }
+          // Restore all active ReactContexts to what they were before.
+          switchContext(previousContext);
+          return;
+        }
         // We are aborting so we can just bubble up to the task by falling through
         // $FlowFixMe[invalid-compare]
       } else if (typeof x === 'object' && x !== null) {
@@ -4679,11 +4782,14 @@ function renderNode(
             thrownValue === SuspenseException
               ? getThenableStateAfterSuspending()
               : null;
-          postponeNewSuspendedRenderTask(
+          postponeNewSuspendedTask(
             request,
-            // $FlowFixMe[incompatible-type]: Refined.
-            task,
-            thenableState,
+            spawnNewSuspendedRenderTask(
+              request,
+              // $FlowFixMe[incompatible-type]: Refined.
+              task,
+              thenableState,
+            ),
           );
 
           // Restore the context. We assume that this will be restored by the inner
@@ -5150,6 +5256,15 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
       }
       return;
     }
+    if (
+      !isRecoverableReason &&
+      request.trackedPostpones !== null &&
+      request.status !== CLOSING &&
+      request.status !== CLOSED
+    ) {
+      trackPostponedReplay(request, request.trackedPostpones, task, errorInfo);
+      return finishedTask(request, null, task.row, null);
+    }
     if (request.status !== CLOSING && request.status !== CLOSED) {
       // If the shell aborts during a replay, that's not a fatal error. Instead
       // we should be able to recover by client rendering all the root boundaries in
@@ -5183,15 +5298,20 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
     // boundary the message is referring to
     const trackedPostpones = request.trackedPostpones;
     if (boundary.status !== CLIENT_RENDERED) {
-      if (
-        !isRecoverableReason &&
-        trackedPostpones !== null &&
-        segment !== null
-      ) {
+      if (!isRecoverableReason && trackedPostpones !== null) {
         // We are aborting a prerender and must halt this boundary.
         // We treat this like other postpones during prerendering
-        logRecoverableError(request, error, errorInfo, task.debugTask);
-        trackPostpone(request, trackedPostpones, task, segment);
+        if (segment !== null) {
+          logRecoverableError(request, error, errorInfo, task.debugTask);
+          trackPostpone(request, trackedPostpones, task, segment);
+        } else {
+          trackPostponedReplay(
+            request,
+            trackedPostpones,
+            task as any as ReplayTask,
+            errorInfo,
+          );
+        }
         // If this boundary was still pending then we haven't already cancelled its fallbacks.
         // We'll need to abort the fallbacks, which will also error that parent boundary.
         boundary.fallbackAbortableTasks.forEach(fallbackTask =>
