@@ -60,6 +60,28 @@ function Nested({depth, value}) {
   );
 }
 
+function Levels({depth, children}) {
+  return depth === 0 ? children : <Levels depth={depth - 1}>{children}</Levels>;
+}
+
+function createUpdatesBelow(depth, count, repeat) {
+  return {
+    create: () => (
+      <Levels depth={depth}>
+        {range(count, i => (
+          <Counter key={i} index={i} />
+        ))}
+      </Levels>
+    ),
+    update: value => {
+      for (let i = 0; i < count; i++) {
+        setters[i](value);
+      }
+    },
+    repeat,
+  };
+}
+
 function createChains(depth) {
   return {
     create: value =>
@@ -331,6 +353,13 @@ const CASES = {
     },
     repeat: 20,
   },
+  // Each update marks its parents, and most of those are the same.
+  '1,000 components below 5 levels update': createUpdatesBelow(5, 1000),
+  '1,000 components below 80 levels update': createUpdatesBelow(80, 1000),
+  '1,000 components below 300 levels update': createUpdatesBelow(300, 1000),
+  '3 components below 80 levels update': createUpdatesBelow(80, 3, 100),
+  '1 component below 5 levels updates': createUpdatesBelow(5, 1, 100),
+  '1 component below 80 levels updates': createUpdatesBelow(80, 1, 100),
   '1 of 2,000 rows reads a context': {
     create: value => (
       <ValueContext value={value}>
