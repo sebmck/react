@@ -13,11 +13,14 @@ import {changePrices} from './scenarios-page';
 
 const MS_BETWEEN_KEYS = 110;
 
-const channel = new MessageChannel();
 function nextTask() {
   return new Promise(resolve => {
-    channel.port1.onmessage = resolve;
-    channel.port2.postMessage(null);
+    const {port1, port2} = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
   });
 }
 
@@ -235,7 +238,8 @@ const SCENARIOS = {
     const waits = [];
     let text = '';
     const start = performance.now();
-    const isOpen = app.goTo('orders');
+    let isOpen;
+    const opening = measure(() => (isOpen = app.goTo('orders')), start);
     while (true) {
       // When someone pressed the key, also if the page was busy at that time.
       const pressed = start + 20 + waits.length * MS_BETWEEN_KEYS;
@@ -255,7 +259,7 @@ const SCENARIOS = {
       await nextPaint();
       waits.push({done, painted: performance.now() - pressed});
     }
-    const opened = await measure(() => isOpen, start);
+    const opened = await opening;
     if (waits.length === 0) {
       throw new Error('The page opened before anything was typed.');
     }
