@@ -4453,9 +4453,14 @@ function trackPostponedReplay(
     // The shell is complete, so it has boundaries, but no slots.
     trackedPostpones.rootNodes.push(...nodes);
   } else {
-    let node = trackedPostpones.workingMap.get(keyPath);
+    let node: void | ReplayNode = trackedPostpones.workingMap.get(keyPath);
     if (node === undefined) {
-      node = [keyPath[1], keyPath[2], [] as Array<ReplayNode>, null];
+      node = [
+        keyPath[1],
+        keyPath[2],
+        [] as Array<ReplayNode>,
+        null,
+      ] as ReplayNode;
       trackedPostpones.workingMap.set(keyPath, node);
       addToReplayParent(node, keyPath[0], trackedPostpones);
     }
@@ -5262,7 +5267,12 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
       request.status !== CLOSING &&
       request.status !== CLOSED
     ) {
-      trackPostponedReplay(request, request.trackedPostpones, task, errorInfo);
+      trackPostponedReplay(
+        request,
+        request.trackedPostpones,
+        task as any as ReplayTask,
+        errorInfo,
+      );
       return finishedTask(request, null, task.row, null);
     }
     if (request.status !== CLOSING && request.status !== CLOSED) {

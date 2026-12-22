@@ -298,7 +298,7 @@ function prerenderToNodeStream(
         destroy(error, callback) {
           stopFlowing(request);
           abort(request, error === null ? undefined : error);
-          callback(error);
+          callback(error as any);
         },
       });
       const writable = createFakeWritable(readable);

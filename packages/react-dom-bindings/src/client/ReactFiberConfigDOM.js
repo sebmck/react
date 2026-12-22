@@ -1008,7 +1008,7 @@ export function commitUpdate(
   internalInstanceHandle: Object,
 ): void {
   if (type === 'script' && !isScriptDataBlock(newProps)) {
-    const currentType = domElement.getAttribute('type');
+    const currentType: any = domElement.getAttribute('type');
     if (isScriptDataBlock({type: currentType})) {
       // Scripts that we create never run, but this one would if its type changed.
       newProps = {...newProps, type: currentType};
