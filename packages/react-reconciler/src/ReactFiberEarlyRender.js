@@ -48,6 +48,7 @@ import {
 import {
   currentRenderId,
   hasChildToReuse,
+  isMountOutdated,
   isRenderOutdated,
   lastChange,
 } from './ReactFiberPausedRender';
@@ -94,7 +95,7 @@ export type EarlyRender = {
   change: number,
   // A class only has one place for this, so it says which fiber it belongs to.
   work: Fiber,
-  // Whether it's in mountedEarly.
+  // Whether it's in mountedEarly or updatedEarly.
   isKept: boolean,
 };
 
@@ -337,14 +338,84 @@ function needsMountWarning(type: any): boolean {
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
 // but it can be used more than once. Then they're taken in the same order.
-const mountedEarly: Map<any, {fibers: Array<Fiber>, next: number}> = new Map();
-let mountedEarlyId = 0;
+let mountedEarly: Map<any, {fibers: Array<Fiber>, next: number}> = new Map();
+// The same for components that were there already. Their permanent fibers point to these,
+// until another render works on them.
+let updatedEarly: Array<Fiber> = [];
+let keptEarlyId = 0;
+
+export type KeptEarlyRenders = {
+  mounts: typeof mountedEarly,
+  updates: Array<Fiber>,
+};
+
+function startKeeping(): void {
+  if (keptEarlyId !== currentRenderId) {
+    mountedEarly.clear();
+    updatedEarly.length = 0;
+    keptEarlyId = currentRenderId;
+  }
+}
+
+export function keepUpdate(work: Fiber): void {
+  startKeeping();
+  const render = getEarlyRender(work);
+  if (render !== null && !render.isKept) {
+    render.isKept = true;
+    updatedEarly.push(work);
+  }
+}
+
+// Called when it doesn't need a fiber after all.
+export function forgetUpdate(work: Fiber): void {
+  const render = getEarlyRender(work);
+  if (render !== null) {
+    render.isKept = false;
+  }
+}
+
+// Called when a render is done, or gives up.
+export function forgetKeptEarlyRenders(): void {
+  mountedEarly.clear();
+  updatedEarly.length = 0;
+}
+
+// Called when a render is paused. Other renders come before it continues.
+export function takeKeptEarlyRenders(id: number): KeptEarlyRenders | null {
+  if (keptEarlyId !== id || mountedEarly.size + updatedEarly.length === 0) {
+    return null;
+  }
+  const kept = {mounts: mountedEarly, updates: updatedEarly};
+  mountedEarly = new Map();
+  updatedEarly = [];
+  return kept;
+}
+
+// Called when it continues, after the fibers in its tree are connected.
+export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
+  mountedEarly = kept.mounts;
+  updatedEarly = kept.updates;
+  keptEarlyId = currentRenderId;
+  for (let i = 0; i < updatedEarly.length; i++) {
+    const work = updatedEarly[i];
+    const permanent = work.alternate;
+    const render = getEarlyRender(work);
+    if (
+      permanent !== null &&
+      // Otherwise it began since.
+      render !== null &&
+      render.isKept &&
+      (permanent.alternate === null ||
+        permanent.alternate.renderId !== currentRenderId)
+    ) {
+      permanent.alternate = work;
+      work.childLanes = permanent.childLanes;
+    }
+  }
+}
 
 export function keepMounts(fiber: Fiber): void {
-  if (mountedEarlyId !== currentRenderId) {
-    mountedEarly.clear();
-    mountedEarlyId = currentRenderId;
-  }
+  startKeeping();
   const render = getEarlyRender(fiber);
   if (render !== null && !render.isKept) {
     render.isKept = true;
@@ -370,16 +441,12 @@ export function finishEarlyMount(fiber: Fiber): void {
   }
 }
 
-export function forgetMounts(): void {
-  mountedEarly.clear();
-}
-
 export function takeMount(
   element: ReactElement,
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber | null {
-  if (mountedEarly.size === 0 || mountedEarlyId !== currentRenderId) {
+  if (mountedEarly.size === 0 || keptEarlyId !== currentRenderId) {
     return null;
   }
   const mounts = mountedEarly.get(element.props);
@@ -394,7 +461,7 @@ export function takeMount(
   render.isKept = false;
   if (
     fiber.elementType !== element.type ||
-    render.change !== lastChange ||
+    isMountOutdated(fiber, render.change) ||
     fiber.key !== element.key
   ) {
     return null;
