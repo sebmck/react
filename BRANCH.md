@@ -93,6 +93,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#-tests). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
 ### Features that are stable here
