@@ -36,6 +36,7 @@ export {
   startTransition,
   SuspenseList,
   unstable_SuspenseList,
+  optimisticKey,
   useId,
   useCallback,
   useContext,

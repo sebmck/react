@@ -1047,6 +1047,74 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
+  // Like in older versions of Safari.
+  describe('onScrollEnd without a native event', () => {
+    let container;
+    let log;
+    let child;
+    let removed;
+
+    beforeEach(async () => {
+      removed = [Document.prototype, HTMLElement.prototype].map(prototype => {
+        const descriptor = Object.getOwnPropertyDescriptor(
+          prototype,
+          'onscrollend',
+        );
+        delete prototype.onscrollend;
+        return [prototype, descriptor];
+      });
+      jest.resetModules();
+      React = require('react');
+      ReactDOMClient = require('react-dom/client');
+      act = require('internal-test-utils').act;
+      log = [];
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = ReactDOMClient.createRoot(container);
+      const getProps = name => ({
+        onScrollEnd: () => log.push('bubble ' + name),
+        onScrollEndCapture: () => log.push('capture ' + name),
+      });
+      await act(() =>
+        root.render(
+          <div {...getProps('parent')}>
+            <div {...getProps('child')} />
+          </div>,
+        ),
+      );
+      child = container.firstChild.firstChild;
+    });
+
+    afterEach(() => {
+      document.body.removeChild(container);
+      removed.forEach(([prototype, descriptor]) =>
+        Object.defineProperty(prototype, 'onscrollend', descriptor),
+      );
+    });
+
+    // @gate enableScrollEndPolyfill
+    it('fires once scrolling stopped, and does not bubble', () => {
+      child.dispatchEvent(new Event('scroll'));
+      jest.advanceTimersByTime(150);
+      child.dispatchEvent(new Event('scroll'));
+      jest.advanceTimersByTime(150);
+      expect(log).toEqual([]);
+      jest.advanceTimersByTime(150);
+      expect(log).toEqual(['capture parent', 'capture child', 'bubble child']);
+    });
+
+    // @gate enableScrollEndPolyfill
+    it('fires after something was dragged', () => {
+      child.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+      child.dispatchEvent(new Event('scroll'));
+      jest.advanceTimersByTime(1000);
+      expect(log).toEqual([]);
+      child.dispatchEvent(new MouseEvent('dragend', {bubbles: true}));
+      jest.advanceTimersByTime(1000);
+      expect(log).toEqual(['capture parent', 'capture child', 'bubble child']);
+    });
+  });
+
   it('should subscribe to scroll during updates', async () => {
     const container = document.createElement('div');
     const ref = React.createRef();

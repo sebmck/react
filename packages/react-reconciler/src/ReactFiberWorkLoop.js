@@ -61,7 +61,6 @@ import {
   enableYieldingBeforePassive,
   enableThrottledScheduling,
   enableViewTransition,
-  enableOptimisticKey,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
@@ -3679,15 +3678,12 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags, key} = unitOfWork;
+  const {flags} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
-  // The parent set these, and may not render again.
+  // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
-  if (enableOptimisticKey) {
-    unitOfWork.key = key;
-  }
 }
 
 // A provider tells a boundary if its value changed, because what's in the boundary

@@ -54,6 +54,7 @@ export {
   unstable_Scope,
   SuspenseList,
   unstable_SuspenseList,
+  optimisticKey,
   unstable_TracingMarker,
   useId,
   useCallback,
