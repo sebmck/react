@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 4:33 PM CST. React issues fixed: 135, +24 unreported, bugs that we found. Bundle size: 1.1× larger (React today 68.8 KB, This branch 75.6 KB). With hydration: 1.18× larger (React today 68.8 KB, This branch 80.9 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Update a store, 1.09× slower; Update 10,000 components, 1.08× slower. Working on: A smaller core, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Many updates at once, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; A build without concurrent rendering, being built; Only listen to CSS transitions and animations, being built; Copy props faster in createElement, being built; Measure more than instructions in real apps, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 4:39 PM CST. React issues fixed: 135, +24 unreported, bugs that we found. Bundle size: 1.1× larger (React today 68.8 KB, This branch 75.8 KB). With hydration: 1.18× larger (React today 68.8 KB, This branch 81.2 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Update a store, 1.09× slower; Update 10,000 components, 1.08× slower. Working on: A smaller core, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Many updates at once, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; A build without concurrent rendering, being built; Only listen to CSS transitions and animations, being built; Copy props faster in createElement, being built; Measure more than instructions in real apps, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -42,7 +42,7 @@ Compared to React today:
 ### ⚠️ What doesn't yet
 
 - **Without `memo`, an interrupted page can still start over,** like in React today. That happens if the text that someone types is in the same component as the page. [Rows with `memo`](#known-gaps) keep what they have.
-- **It's larger.** `react-dom/client` is 75.6 KB in an app that only uses `createRoot`, and 80.9 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.2 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 75.8 KB in an app that only uses `createRoot`, and 81.2 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.2 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
 [Status](#-status) has the rest.
@@ -191,6 +191,8 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 16:36:** 9 more issues with forms and events are fixed that React had closed. For example, [`onMouseLeave` runs if the element was removed](https://github.com/sebmck/react/commit/939a2b5929), [`useFormStatus` knows the method of the button](https://github.com/sebmck/react/commit/b111eb6faa) that sent the form, and [`onSelect` works if selecting ends over an iframe](https://github.com/sebmck/react/commit/6a88dd62f4).
+- **Dec 22, 16:28:** [What failed in React's full CI is fixed](https://github.com/sebmck/react/commit/def7cf49e2). It ran on this branch for the first time today, and 161 of 169 jobs passed. The failures were two types and one test.
 - **Dec 22, 16:18:** `onClose` and `onCancel` of a dialog [bubble in React again](https://github.com/sebmck/react/commit/618324e987), as its docs promise. We had changed that, and an agent that compared all of our changes with the docs found it.
 - **Dec 22, 16:11:** Pages with several React roots can animate, and [no root cuts off another's view transition](https://github.com/sebmck/react/commit/68f4d3abc3) or makes it hang. React today can do both. We check that in Chromium, Firefox and Safari's engine for every batch now.
 - **Dec 22, 15:54:** Tenth release: [dff0c46](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727). Fields show the right value after hydration, typing is about as fast as today, and it has the fixes that the tests of 19 libraries found.
@@ -369,14 +371,14 @@ In Firefox, updating all rows and 10,000 components probably takes longer than w
 | Reverse a list. 10,000 rows with their own lists | 216.6 ms | 20.8 ms | 🟢 10x faster |
 | Switch pages. While another one still opens, no router | 121.0 ms | 71.6 ms | 🟢 69% faster |
 | Update all 10,000 rows. Every row has new props | 4.20 ms | 4.00 ms | ⚪ About the same |
-| Update 10,000 components. Each one sets its own state | 2.70 ms | 3.00 ms | 🔴 11% slower |
-| Update 100 of 4,000 rows. Each one sets its own state | 0.18 ms | 0.0450 ms | 🟢 3.9x faster |
-| Update 100 places in a page. State that is 10 levels deep | 0.14 ms | 0.0775 ms | 🟢 87% faster |
-| Change a context for 1 reader. In a page with 2,000 rows | 0.10 ms | 0.0200 ms | 🟢 5.3x faster |
-| Change a context. 10,000 components read it | 2.30 ms | 2.30 ms | ⚪ About the same |
+| Update 10,000 components. Each one sets its own state | 2.60 ms | 2.80 ms | 🔴 8% slower |
+| Update 100 of 4,000 rows. Each one sets its own state | 0.18 ms | 0.0450 ms | 🟢 4.1x faster |
+| Update 100 places in a page. State that is 10 levels deep | 0.16 ms | 0.0750 ms | 🟢 2.1x faster |
+| Change a context for 1 reader. In a page with 2,000 rows | 0.10 ms | 0.0200 ms | 🟢 5.2x faster |
+| Change a context. 10,000 components read it | 2.10 ms | 2.20 ms | ⚪ About the same |
 | Update nested components. 100 chains, each 300 deep | 3.25 ms | 3.35 ms | ⚪ About the same |
-| Update a store. 10,000 components read it | 2.80 ms | 3.20 ms | 🔴 14% slower |
-| Type into 1 of 1,000 fields. All of them share their state | 0.50 ms | 0.60 ms | 🔴 20% slower |
+| Update a store. 10,000 components read it | 2.90 ms | 3.15 ms | 🔴 9% slower |
+| Type into 1 of 1,000 fields. All of them share their state | 0.60 ms | 0.50 ms | ⚪ Unclear |
 | Mount 10,000 rows. After a warm-up | 7.45 ms | 7.05 ms | 🟢 6% faster |
 | Remove 10,000 rows. After a warm-up | 2.90 ms | 1.20 ms | 🟢 2.4x faster |
 | Hydrate 10,000 rows. The first time in a page | 19.6 ms | 17.4 ms | 🟢 13% faster |
@@ -384,10 +386,10 @@ In Firefox, updating all rows and 10,000 components probably takes longer than w
 | Memory of an ordinary page. After 200 updates | 2.58 MB | 2.84 MB | 🔴 10% more |
 | Memory after mounting. 10,000 rows | 11.7 MB | 8.8 MB | 🟢 24% less |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.8 MB | 🟢 26% less |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 75.6 KB | 🔴 10% larger |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 80.9 KB | 🔴 18% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 75.8 KB | 🔴 10% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 81.2 KB | 🔴 18% larger |
 
-Measured on [`756dc3c`](https://github.com/sebmck/react/commit/756dc3ccbf) and [`1446089`](https://github.com/sebmck/react/commit/144608936f).
+Measured on [`756dc3c`](https://github.com/sebmck/react/commit/756dc3ccbf) and [`dff0c46`](https://github.com/sebmck/react/commit/dff0c46727) and [`fb42ce9`](https://github.com/sebmck/react/commit/fb42ce9b2c).
 
 <!-- /numbers -->
 
@@ -542,6 +544,7 @@ Everything that an app could notice when it changes from React today to this bra
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
 | While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
 | `autoFocus` works on every element that can have the focus, like in HTML. The page can scroll to it | Only on buttons and fields | Remove `autoFocus` where you don't want it. A library that passes it on and handles it itself can get confused: React Aria's Picker doesn't give the focus back to its button. [We may take this back](https://github.com/sebmck/react/issues/8) |
+| An `<output>` with more than a text in it keeps its content when its form is reset. For that, it has an empty `form` attribute for a moment | Firefox and Safari replace the content with its text, and React can throw later | Nothing |
 | If someone types the same text again after a form was reset, `onChange` runs | It's lost | Nothing |
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
 | `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
@@ -1079,6 +1082,14 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#37455](https://github.com/react/react/issues/37455), [#37598](https://github.com/react/react/issues/37598), [#37600](https://github.com/react/react/issues/37600), [#37606](https://github.com/react/react/issues/37606) (closed) | Listeners and events of Fragment refs |
 | [#31358](https://github.com/react/react/issues/31358) (closed) | A click on a checkbox or a letter gets lost if a parent renders right away |
 | [#21025](https://github.com/react/react/issues/21025) (closed) | A `<select>` shows the old choice after its form was saved |
+| [#6807](https://github.com/react/react/issues/6807) (closed) | `onMouseLeave` doesn't run if the element was removed or replaced |
+| [#26165](https://github.com/react/react/issues/26165) (closed) | `onSelect` stops if the mouse button is released over an iframe |
+| [#29813](https://github.com/react/react/issues/29813), [#33542](https://github.com/react/react/issues/33542) (closed) | `onSelect` doesn't run in `contentEditable="plaintext-only"` |
+| [#26998](https://github.com/react/react/issues/26998) (closed) | `onChange` doesn't run if a field with a changed `defaultValue` is cleared |
+| [#29036](https://github.com/react/react/issues/29036) (closed) | `onChange` doesn't run if another listener changed the value first |
+| [#27858](https://github.com/react/react/issues/27858) (closed) | A file input has no `onCancel` |
+| [#33361](https://github.com/react/react/issues/33361) (closed) | `useFormStatus` ignores the `formMethod` of the button |
+| [#31352](https://github.com/react/react/issues/31352) (closed) | Links from `preload()` are placed differently from others |
 
 ## 📬 React's open issues
 
