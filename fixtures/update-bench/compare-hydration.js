@@ -911,7 +911,7 @@ function hasServer(folder) {
 
 function findServer(folders) {
   if (process.env.SERVER) {
-    const [{root}] = findBuilds([process.env.SERVER]);
+    const [{root}] = findBuilds([process.env.SERVER], {allowFastBuilds: true});
     return hasServer(root)
       ? root
       : exitWithUsage(`${root} has no react-dom/server.`);
@@ -930,7 +930,9 @@ function parseArguments() {
   if (folderA === undefined || folderB === undefined) {
     exitWithUsage('It needs the folders of two builds.');
   }
-  const folders = findBuilds([folderA, folderB]).map(build => build.root);
+  const folders = findBuilds([folderA, folderB], {allowFastBuilds: true}).map(
+    build => build.root
+  );
   const firstSeed = Number(first);
   const lastSeed = Number(last);
   if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {

@@ -22,6 +22,12 @@ yarn build-react /tmp/after
 
 The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
 
+`FAST=1` takes 10 to 20 seconds the first time, and 2 to 4 after that, because it remembers each file that it compiled. It's for the scripts that check or compare what React does, such as `compare-apps`. Those behave the same with it, but it isn't the code we ship: it leaves out Closure, and uses another bundler for some files. So the scripts that measure size, memory or speed refuse such a build. Check with a real build too before you ship something.
+
+```sh
+FAST=1 yarn build-react /tmp/after
+```
+
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
 
 ## Scripts

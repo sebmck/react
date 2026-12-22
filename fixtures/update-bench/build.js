@@ -12,6 +12,9 @@
 //   DEV=1            Make a development build.
 //   SERVER=1         Also build react-dom/server for Node, for compare-hydration.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
+//   FAST=1           Takes seconds, for scripts that check behavior, such as
+//                    compare-apps.js. It leaves out Closure and uses another bundler,
+//                    so it isn't what we ship, and benchmarks refuse it.
 
 const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
@@ -20,6 +23,9 @@ const path = require('path');
 
 const REPOSITORY = path.resolve(__dirname, '../..');
 const CHANNEL = process.env.CHANNEL ?? 'experimental';
+const IS_FAST = process.env.FAST === '1';
+// This file is in a build that's only for checking behavior.
+const FAST_BUILD_MARKER = 'not-for-benchmarks';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
   'react-dom/index,react-dom/client,scheduler' +
@@ -68,14 +74,16 @@ function copySource(folder, commit) {
     ],
     {encoding: 'utf8'}
   );
-  for (const file of new Set(files.split('\0'))) {
-    // A file that was deleted can still be in the index.
-    if (file !== '' && fs.existsSync(path.join(REPOSITORY, file))) {
-      const target = path.join(folder, file);
-      fs.mkdirSync(path.dirname(target), {recursive: true});
-      fs.cpSync(path.join(REPOSITORY, file), target, {verbatimSymlinks: true});
-    }
-  }
+  // A file that was deleted can still be in the index.
+  const existing = [...new Set(files.split('\0'))].filter(
+    file => file !== '' && fs.existsSync(path.join(REPOSITORY, file))
+  );
+  const archive = execFileSync('tar', ['-c', '--null', '-T', '-'], {
+    cwd: REPOSITORY,
+    input: existing.join('\0'),
+    maxBuffer: 1024 ** 3,
+  });
+  execFileSync('tar', ['-x', '-C', folder], {input: archive});
 }
 
 // On a Mac without Java, there's a `java` command that only says so.
@@ -112,13 +120,14 @@ function buildInCopy(commit, options, env, callback) {
       ['./scripts/rollup/build-all-release-channels.js', ...options],
       {
         cwd: folder,
-        stdio: 'inherit',
+        stdio: IS_FAST ? ['ignore', 'ignore', 'inherit'] : 'inherit',
         env: {
           ...process.env,
           ...env,
+          FAST_BUILD: IS_FAST ? '1' : '',
           NODE_OPTIONS: [
             process.env.NODE_OPTIONS,
-            hasJava()
+            IS_FAST || hasJava()
               ? null
               : `--require ${JSON.stringify(
                   path.join(__dirname, 'closure-without-java.js')
@@ -152,10 +161,14 @@ function main() {
       `--release-channel=${CHANNEL}`,
     ],
     {RELEASE_CHANNEL: CHANNEL},
-    build =>
+    build => {
       fs.cpSync(path.join(build, `oss-${CHANNEL}`), resultFolder, {
         recursive: true,
-      })
+      });
+      if (IS_FAST) {
+        fs.writeFileSync(path.join(resultFolder, FAST_BUILD_MARKER), '');
+      }
+    }
   );
 }
 
@@ -163,4 +176,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = {REPOSITORY, withCopy, buildInCopy};
+module.exports = {FAST_BUILD_MARKER, REPOSITORY, withCopy, buildInCopy};

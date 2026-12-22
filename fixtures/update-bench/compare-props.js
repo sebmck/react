@@ -550,7 +550,7 @@ async function main() {
     process.exit(2);
   }
   const [a, b] = await Promise.all(
-    findBuilds([folderA, folderB]).map(loadVersion)
+    findBuilds([folderA, folderB], {allowFastBuilds: true}).map(loadVersion)
   );
   const differencesShown = Number(process.env.SHOW || 3);
   let differences = 0;
