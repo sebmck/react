@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {DevToolsNode} from './ReactFiberDevToolsReader';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {RootTag} from './ReactRootTags';
 import type {
@@ -25,6 +26,7 @@ import {
 } from './ReactFiberTreeReflection';
 import {get as getInstance} from 'shared/ReactInstanceMap';
 import {
+  ClassComponent,
   HostComponent,
   HostSingleton,
   FunctionComponent,
@@ -117,6 +119,7 @@ export {
 import {getLabelForLane, TotalLanes} from 'react-reconciler/src/ReactFiberLane';
 import {registerDefaultIndicator} from './ReactFiberAsyncAction';
 import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {createDevToolsReader} from './ReactFiberDevToolsReader';
 import {getFirstStandIn} from './ReactFiberPlainElements';
 
 type OpaqueRoot = FiberRoot;
@@ -825,6 +828,109 @@ function getLaneLabelMap(): Map<Lane, string> | null {
   }
 }
 
+// What someone changed in DevTools: the state of a hook, or otherwise a prop.
+type DevToolsEdit = {
+  type: 'set' | 'delete' | 'rename',
+  hookID?: number,
+  path: Array<string | number>,
+  newPath?: Array<string | number>,
+  value?: any,
+};
+
+// What DevTools get in development. They never see a fiber.
+function createDevToolsRenderer(internals: any): Object {
+  const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
+    forEachDirectUpdate,
+    getFirstStandIn,
+  );
+  // What DevTools force a boundary to do. `false` is a boundary that has to forget the
+  // error that it was forced to have, the next time it renders.
+  const forcedErrors: WeakMap<DevToolsNode, boolean> = new WeakMap();
+  const forcedFallbacks: WeakSet<DevToolsNode> = new WeakSet();
+  shouldErrorImpl = fiber => {
+    const node = getNode(fiber);
+    const isForced = forcedErrors.get(node);
+    if (isForced === false) {
+      forcedErrors.delete(node);
+    }
+    return isForced;
+  };
+  shouldSuspendImpl = fiber => forcedFallbacks.has(getNode(fiber));
+
+  return {
+    apiVersion: 1,
+    getRootNode: (root: FiberRoot) => getNode(root.current),
+    version: internals.version,
+    reconcilerVersion: internals.reconcilerVersion,
+    rendererPackageName: internals.rendererPackageName,
+    rendererConfig: internals.rendererConfig,
+    bundleType: internals.bundleType,
+    dispatcherRef: internals.dispatcherRef,
+    readTree,
+    readParents,
+    getRenderingNode: () =>
+      ReactCurrentFiberCurrent !== null
+        ? getNode(ReactCurrentFiberCurrent)
+        : null,
+    edit(node: DevToolsNode, change: DevToolsEdit) {
+      const fiber = getFiber(node);
+      const {hookID, path, newPath, value} = change;
+      if (hookID !== undefined) {
+        if (change.type === 'set') {
+          internals.overrideHookState(fiber, hookID, path, value);
+        } else if (change.type === 'delete') {
+          internals.overrideHookStateDeletePath(fiber, hookID, path);
+        } else {
+          internals.overrideHookStateRenamePath(
+            fiber,
+            hookID,
+            path,
+            newPath as any,
+          );
+        }
+      } else if (change.type === 'set') {
+        internals.overrideProps(fiber, path, value);
+      } else if (change.type === 'delete') {
+        internals.overridePropsDeletePath(fiber, path);
+      } else {
+        internals.overridePropsRenamePath(fiber, path, newPath as any);
+      }
+      if (hookID === undefined && fiber.tag === ClassComponent) {
+        // It may have a shouldComponentUpdate that doesn't know about this.
+        fiber.stateNode.forceUpdate();
+      }
+    },
+    force(
+      node: DevToolsNode,
+      state: 'error' | 'suspended' | null,
+      canAnimate: boolean,
+    ) {
+      if (state === 'error') {
+        forcedErrors.set(node, true);
+      } else if (forcedErrors.has(node)) {
+        forcedErrors.set(node, false);
+      }
+      if (state === 'suspended') {
+        forcedFallbacks.add(node);
+      } else {
+        forcedFallbacks.delete(node);
+      }
+      const fiber = getFiber(node);
+      if (canAnimate) {
+        internals.scheduleRetry(fiber);
+      } else {
+        internals.scheduleUpdate(fiber);
+      }
+    },
+    // For Fast Refresh.
+    scheduleRefresh: (root: DevToolsNode, update: any) =>
+      scheduleRefresh(getFiber(root).stateNode, update),
+    scheduleRoot: (root: DevToolsNode, element: ReactNodeList) =>
+      scheduleRoot(getFiber(root).stateNode, element),
+    setRefreshHandler,
+  };
+}
+
 export function injectIntoDevTools(): boolean {
   const internals: Object = {
     bundleType: __DEV__ ? 1 : 0, // Might add PROFILE later.
@@ -871,5 +977,8 @@ export function injectIntoDevTools(): boolean {
     internals.getLaneLabelMap = getLaneLabelMap;
     internals.injectProfilingHooks = injectProfilingHooks;
   }
-  return injectInternals(internals);
+  return injectInternals(
+    internals,
+    __DEV__ ? () => createDevToolsRenderer(internals) : null,
+  );
 }
