@@ -13,6 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
+import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
@@ -291,6 +292,8 @@ export function updateSelect(
   if (value != null) {
     if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
       updateOptions(node, !!multiple, value, false);
+    } else if (window.event.type === 'change') {
+      restoreAfterEvent(node);
     }
     observeOptions(node);
   } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {

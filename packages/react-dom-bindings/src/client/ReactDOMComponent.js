@@ -1212,7 +1212,7 @@ export function updateProperties(
       // Update the wrapper around inputs *after* updating props. This has to
       // happen after updating the rest of props. Otherwise HTML5 input validations
       // raise warnings and prevent the new value from being assigned.
-      updateInput(domElement, nextProps, lastProps.defaultValue);
+      updateInput(domElement, nextProps, lastProps);
       break;
     case 'select':
       // <select> value update needs to occur after <option> children
@@ -1220,7 +1220,7 @@ export function updateProperties(
       updateSelect(domElement, nextProps, lastProps);
       break;
     case 'textarea':
-      updateTextarea(domElement, nextProps);
+      updateTextarea(domElement, nextProps, lastProps);
       break;
   }
 }
@@ -2594,7 +2594,7 @@ export function restoreControlledState(
       restoreControlledInputState(domElement, props);
       return;
     case 'textarea':
-      updateTextarea(domElement, props);
+      updateTextarea(domElement, props, props);
       return;
     case 'select':
       updateSelect(domElement, props, null);
