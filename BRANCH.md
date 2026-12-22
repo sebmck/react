@@ -4,7 +4,7 @@
 
 It started as [react/react#38863](https://github.com/react/react/pull/38863). Unfinished renders continue instead of starting over, and every node has one fiber instead of two. Those two changes made a lot of other things possible, so this branch keeps pulling on them: less code, less memory, and maybe answers to a few problems that people have had with React for years. Some of that will turn out to be a bad idea, and then it says so here.
 
-**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The one exception is [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a). [Others](#people) found bugs and changed the design with their questions.
+**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and [a pull request by Suvesh Moza](https://github.com/sebmck/react/pull/1). [Others](#people) found bugs and changed the design with their questions.
 
 It's a personal experiment. I'm not planning to contribute it to React.
 
@@ -368,6 +368,8 @@ yarn test ReactResuming
 - **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
 - **Take something from [Known gaps](#known-gaps), [Ideas](#ideas) or [React's open issues](#reacts-open-issues).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
 
+**Please don't edit `BRANCH.md` in a pull request.** It changes all the time, so it would only conflict. Write what should be in there into the description instead. `README.md` is a link to the same file.
+
 If you found a bug but no fix, a pull request with only the failing test is just as welcome. Every other one needs a test that fails without the change. If it's about speed, it also needs numbers for both builds. Agents are welcome, but check what they claim.
 
 ## People
@@ -380,6 +382,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [Jacob Groß](https://github.com/kurtextrem) showed that moving fewer rows can clear the focus or a selection, so lists move the same rows as in React again. They also noticed that a store that changed threw away finished work.
 - [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
 - [Theo](https://github.com/t3dotgg) tried this branch in [T3 Code](https://github.com/pingdotgg/t3code), and reported that lists froze in development, that an input lost its text, and two slowdowns.
+- [Suvesh Moza](https://github.com/suveshmoza) sent the first pull request. It makes showing many empty components at once fast, and has tests and benchmarks for three more problems.
 
 ## Bugs fixed on this branch
 
