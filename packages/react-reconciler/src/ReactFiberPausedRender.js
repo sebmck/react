@@ -1035,11 +1035,12 @@ export function isRenderOutdated(
   );
 }
 
-// The same for a component that mounts, which can't have changed otherwise.
+// The same for a component that mounts, which can't have changed otherwise. The same element
+// can also be in another place, where it reads another value.
 export function isMountOutdated(work: Fiber, since: number): boolean {
   return (
-    since !== lastChange &&
-    (hasDifferentContext(work) || readsChangedStore(work))
+    hasDifferentContext(work) ||
+    (since !== lastChange && readsChangedStore(work))
   );
 }
 
