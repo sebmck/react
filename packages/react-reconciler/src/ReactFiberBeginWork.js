@@ -97,6 +97,7 @@ import {
   ViewTransitionNamedMount,
   LayoutStatic,
   HostUpdate,
+  NeedsPropagation,
 } from './ReactFiberFlags';
 import {
   disableLegacyContext,
@@ -3871,8 +3872,15 @@ function bailoutOnAlreadyFinishedWork(
   renderLanes: Lanes,
 ): Fiber | null {
   if (current !== null) {
+    const dependencies = current.dependencies;
+    if (dependencies !== null && workInProgress.dependencies !== dependencies) {
+      // It rendered, maybe because a parent found that it reads a context that
+      // changed. Then the parent left what's inside to us. Reading a context
+      // sets this flag too, but not if it's only one of the children.
+      workInProgress.flags |= NeedsPropagation;
+    }
     // Reuse previous dependencies
-    workInProgress.dependencies = current.dependencies;
+    workInProgress.dependencies = dependencies;
   }
 
   if (enableProfilerTimer) {

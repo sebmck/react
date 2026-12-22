@@ -820,6 +820,35 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><i>1</i>by</div>');
   });
 
+  it('updates what is next to a context that did not change in there', async () => {
+    const Context = React.createContext('none');
+    const Shadowed = React.createContext('none');
+    const Reader = React.memo(() => React.useContext(Context));
+    const Both = () => (
+      <>
+        {Shadowed}
+        <b>{Context}</b>
+        <Reader />
+      </>
+    );
+    const Inner = React.memo(() => (
+      <Shadowed value="same">
+        <Both />
+      </Shadowed>
+    ));
+    const App = ({value}) => (
+      <Context value={value}>
+        <Shadowed value={value}>
+          <Inner />
+        </Shadowed>
+      </Context>
+    );
+    await render(<App value="1" />);
+    expect(container.innerHTML).toBe('same<b>1</b>1');
+    await render(<App value="2" />);
+    expect(container.innerHTML).toBe('same<b>2</b>2');
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
