@@ -1257,6 +1257,42 @@ describe('ReactDOMFizzSuspenseList', () => {
     });
 
     // @gate enableSuspenseList
+    it('is sent if a part of a "together" list at the root fails', async () => {
+      let reject;
+      const promise = new Promise((_, rej) => (reject = rej));
+      function Fails() {
+        return React.use(promise);
+      }
+      // Without a parent, each part could contain the <html>, so nothing is sent
+      // before all of them are done.
+      const app = (
+        <SuspenseList revealOrder="together">
+          {[
+            <Suspense key="A" fallback={<i title="Loading A" />}>
+              <p title="A" />
+            </Suspense>,
+            <Suspense key="B" fallback={<i title="Loading B" />}>
+              <Fails />
+            </Suspense>,
+          ]}
+        </SuspenseList>
+      );
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(app, {
+          onError(error) {
+            errors.push(error.message);
+          },
+        }).pipe(writable);
+      });
+      await serverAct(async () => {
+        reject(new Error('failed'));
+        await waitForEnd();
+      });
+      expect(errors).toEqual(['failed']);
+      expect(getShown()).toEqual(['A', 'Loading B']);
+    });
+
+    // @gate enableSuspenseList
     it('waits for all of a "together" list if another list in it is done', async () => {
       const app = (
         <div>

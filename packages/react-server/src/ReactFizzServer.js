@@ -2134,6 +2134,9 @@ function stopBlockingRow(request: Request, boundary: SuspenseBoundary): void {
     boundary.blocksRow = false;
     if (--row.pendingTasks === 0) {
       finishSuspenseListRow(request, row);
+    } else if (row.together) {
+      // If this one failed, it can have been the last one that wasn't done.
+      tryToResolveTogetherRow(request, row);
     }
   }
 }
