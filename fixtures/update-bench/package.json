@@ -10,6 +10,7 @@
     "build-react": "node build.js",
     "pack-react": "node pack.js",
     "rows": "node rows.js",
+    "instructions": "node instructions.js",
     "updates": "node updates.js",
     "lists": "node lists.js",
     "list-operations": "node list-operations.js",
