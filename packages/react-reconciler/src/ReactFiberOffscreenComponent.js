@@ -54,7 +54,7 @@ export type OffscreenQueue = {
   retryQueue: RetryQueue | null,
 };
 
-type OffscreenVisibility = number;
+export type OffscreenVisibility = number;
 
 export const OffscreenVisible = /*                     */ 0b001;
 export const OffscreenPassiveEffectsConnected = /*     */ 0b010;

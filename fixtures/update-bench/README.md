@@ -13,13 +13,14 @@ yarn install
 yarn playwright install chromium
 ```
 
-Make a build of each version, from the root of the repository. The build script empties `build`, so move each one somewhere else before the next:
+Then make a build of each version you want to compare. This needs Java, like every build of React:
 
 ```sh
-yarn build react/index,react-dom/index,react-dom/client,scheduler \
-  --type=NODE_PROD --release-channel=experimental
-mv build/oss-experimental /tmp/before
+yarn build-react /tmp/before main
+yarn build-react /tmp/after
 ```
+
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build.
 
 ## Scripts
 
@@ -34,6 +35,8 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
 | `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
+
+`JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
 ## Reading the results
 

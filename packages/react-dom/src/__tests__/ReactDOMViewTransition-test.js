@@ -2515,5 +2515,62 @@ describe('ReactDOMViewTransition', () => {
         pendingUpdate();
       });
     });
+
+    // The boundary has no effects, so the transition is the first commit in which
+    // anything visits it after the mutation phase.
+    // @gate enableViewTransition
+    it('removes the names it added inside of a boundary that had no effects', async () => {
+      function App({step}) {
+        const boundaries = [
+          <ViewTransition key="update">
+            <p>{'updated ' + step}</p>
+          </ViewTransition>,
+          step > 0 ? (
+            <ViewTransition key="enter">
+              <p>entered</p>
+            </ViewTransition>
+          ) : null,
+          <section key="nested">
+            {'long'.repeat(step)}
+            <div>
+              <ViewTransition>
+                <p>nested</p>
+              </ViewTransition>
+            </div>
+          </section>,
+        ];
+        return (
+          <>
+            <Suspense fallback="Loading">{boundaries}</Suspense>
+            <Activity>{boundaries}</Activity>
+          </>
+        );
+      }
+
+      const names = [];
+      document.startViewTransition = function ({update}) {
+        update();
+        container.querySelectorAll('p').forEach(p => {
+          names.push(p.style.viewTransitionName);
+        });
+        return {
+          ready: Promise.resolve(),
+          finished: Promise.resolve(),
+          skipTransition() {},
+        };
+      };
+
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App step={0} />));
+      await act(() => {
+        startTransition(() => root.render(<App step={1} />));
+      });
+
+      // They had names during the transition, and don't anymore.
+      expect(names.filter(name => !!name).length).toBeGreaterThan(3);
+      const elements = Array.from(container.querySelectorAll('p'));
+      expect(elements.length).toBe(6);
+      expect(elements.filter(p => !!p.style.viewTransitionName)).toEqual([]);
+    });
   });
 });

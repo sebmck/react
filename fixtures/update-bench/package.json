@@ -7,6 +7,7 @@
     "playwright": "^1.65.1"
   },
   "scripts": {
+    "build-react": "node build.js",
     "rows": "node rows.js",
     "lists": "node lists.js",
     "size": "node size.js",

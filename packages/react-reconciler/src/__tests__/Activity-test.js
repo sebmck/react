@@ -1826,4 +1826,66 @@ describe('Activity', () => {
       </>,
     );
   });
+
+  // The first effect in the boundary is added by an update that doesn't render the
+  // boundary itself.
+  function createAppWithoutEffects(Boundary) {
+    function Effect({name}) {
+      useEffect(() => {
+        Scheduler.log('mount ' + name);
+        return () => Scheduler.log('unmount ' + name);
+      }, [name]);
+      return null;
+    }
+
+    const app = {App: null, setState: null, setCount: null};
+    function Toggle() {
+      const [count, setCount] = useState(0);
+      app.setCount = setCount;
+      return <span>{count > 0 ? <Effect name="B" /> : null}</span>;
+    }
+    app.App = function App() {
+      const [state, setState] = useState({show: false, mode: 'visible'});
+      app.setState = setState;
+      return (
+        <div>
+          <Boundary mode={state.mode}>
+            <div>{state.show ? <Effect name="A" /> : null}</div>
+            <Toggle />
+          </Boundary>
+        </div>
+      );
+    };
+    return app;
+  }
+
+  it('disconnects the first passive effect that was added to a visible tree', async () => {
+    const app = createAppWithoutEffects(Activity);
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<app.App />));
+    assertLog([]);
+
+    await act(() => app.setState({show: true, mode: 'visible'}));
+    assertLog(['mount A']);
+    await act(() => app.setState({show: true, mode: 'hidden'}));
+    assertLog(['unmount A']);
+    await act(() => app.setState({show: true, mode: 'visible'}));
+    assertLog(['mount A']);
+  });
+
+  it('does not mount the first passive effect that was added to a visible tree twice', async () => {
+    const app = createAppWithoutEffects(({children}) => (
+      <Suspense fallback="Loading">{children}</Suspense>
+    ));
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<app.App />));
+    assertLog([]);
+
+    await act(() => app.setState({show: true}));
+    assertLog(['mount A']);
+    await act(() => app.setCount(1));
+    assertLog(['mount B']);
+    await act(() => root.render(null));
+    assertLog(['unmount A', 'unmount B']);
+  });
 });

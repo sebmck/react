@@ -8,6 +8,7 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  saveRuns,
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
@@ -99,6 +100,11 @@ function printTable(title, builds, rounds, kind) {
   const names = builds.map(build => build.name.padStart(26)).join('');
   console.log(title.padEnd(44) + names);
   for (const stage of Object.keys(rounds[0][0].stages)) {
+    saveRuns(
+      `${title}: ${stage}`,
+      builds,
+      rounds.map(results => results.map(({stages}) => stages[stage][kind]))
+    );
     const sizes = rounds.map(results =>
       formatMedianAndRange(results.map(({stages}) => stages[stage][kind]))
     );

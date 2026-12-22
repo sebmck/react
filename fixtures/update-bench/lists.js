@@ -9,6 +9,7 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  saveRuns,
 } = require('./builds');
 
 const RUNS = 7;
@@ -19,56 +20,61 @@ function callInPage(page, name, ...args) {
   return page.evaluate(([fn, fnArgs]) => window[fn](...fnArgs), [name, args]);
 }
 
-async function measureMedian(page, name, ...args) {
+async function measureRuns(page, name, ...args) {
   const durations = [];
   for (let i = 0; i < RUNS; i++) {
     durations.push(await callInPage(page, name, ...args));
   }
-  return `${getMedian(durations).toFixed(1)} ms`;
+  return durations;
 }
 
 async function checkBuild(build) {
   const script = (await bundleWithBuild(build, 'src/lists-app.js')).text;
   const print = (label, result) =>
     console.log(`  ${label.padEnd(64)}${result}`);
+  const durations = {};
+  const printMedian = (label, runs) => {
+    durations[label] = runs;
+    print(label, `${getMedian(runs).toFixed(1)} ms`);
+  };
 
   console.log(build.name);
   await withNewPage(script, async page => {
     for (const rows of [4000, 8000, 16000]) {
-      print(
+      printMedian(
         `Fill an empty list with ${rows} rows`,
-        await measureMedian(page, 'measureFill', rows)
+        await measureRuns(page, 'measureFill', rows)
       );
     }
     for (const pairs of [1000, 2000, 4000]) {
-      print(
+      printMedian(
         `Replace siblings and add nested children in ${pairs} pairs`,
-        await measureMedian(page, 'measureNestedInsertions', pairs)
+        await measureRuns(page, 'measureNestedInsertions', pairs)
       );
-      print(
+      printMedian(
         `Update ${pairs} pairs with one snapshot`,
-        await measureMedian(page, 'measureMixedSnapshots', pairs)
+        await measureRuns(page, 'measureMixedSnapshots', pairs)
       );
     }
     for (const cells of [1000, 2000, 4000]) {
-      print(
+      printMedian(
         `Reveal ${cells} empty cells before a stable tail`,
-        await measureMedian(page, 'measureRevealingCells', cells, false)
+        await measureRuns(page, 'measureRevealingCells', cells, false)
       );
-      print(
+      printMedian(
         `Reveal ${cells} empty cells through their own state`,
-        await measureMedian(page, 'measureRevealingCells', cells, true)
+        await measureRuns(page, 'measureRevealingCells', cells, true)
       );
-      print(
+      printMedian(
         `Move ${cells} keyed elements past empty cells`,
-        await measureMedian(page, 'measureMovesPastEmptyCells', cells)
+        await measureRuns(page, 'measureMovesPastEmptyCells', cells)
       );
     }
     for (const mode of ['end', 'holes', 'alternate']) {
       for (const rows of [8000, 16000]) {
-        print(
+        printMedian(
           `Remove half of ${rows} rows (${mode})`,
-          await measureMedian(page, 'measureRemoval', rows, rows / 2, mode)
+          await measureRuns(page, 'measureRemoval', rows, rows / 2, mode)
         );
       }
     }
@@ -103,6 +109,7 @@ async function checkBuild(build) {
       print(`Update a tree of ${depth} nested ${name}`, result);
     }
   }
+  return durations;
 }
 
 async function main() {
@@ -111,8 +118,16 @@ async function main() {
     console.error('Usage: yarn lists <build> [more builds]');
     process.exit(2);
   }
+  const results = [];
   for (const build of builds) {
-    await checkBuild(build);
+    results.push(await checkBuild(build));
+  }
+  for (const label of Object.keys(results[0])) {
+    saveRuns(
+      label,
+      builds,
+      results.map(durations => durations[label])
+    );
   }
 }
 
