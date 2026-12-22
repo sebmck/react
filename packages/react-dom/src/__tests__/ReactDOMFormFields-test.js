@@ -352,4 +352,46 @@ describe('ReactDOMFormFields', () => {
     await act(() => find('radio-b').click());
     expect(log).toEqual(['c', true]);
   });
+
+  // Regression test for #38163
+  it('restores radio buttons if their type is in uppercase', async () => {
+    await act(() =>
+      root.render(
+        <>
+          <input id="a" type="RADIO" name="r" checked={true} readOnly={true} />
+          <input id="b" type="RADIO" name="r" checked={false} readOnly={true} />
+        </>,
+      ),
+    );
+    await act(() => find('b').click());
+    expect(find('a').checked).toBe(true);
+    expect(find('b').checked).toBe(false);
+  });
+
+  // Regression test for #36229
+  it('does not touch fields that did not change', async () => {
+    const fields = n => (
+      <div>
+        <input data-n={n} name="a" value="x" readOnly={true} />
+        <input data-n={n} type="text" name="b" defaultValue="x" />
+        <input data-n={n} type="number" value={1} readOnly={true} />
+        <input data-n={n} type="checkbox" name="d" defaultChecked={true} />
+        <textarea data-n={n} value="x" readOnly={true} />
+        <textarea data-n={n} defaultValue="x" />
+      </div>
+    );
+    await act(() => root.render(fields(1)));
+    const observer = new MutationObserver(records => {
+      records.forEach(it => log.push(it.attributeName));
+    });
+    observer.observe(container, {
+      attributes: true,
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    await act(() => root.render(fields(2)));
+    observer.disconnect();
+    expect(log).toEqual(Array(6).fill('data-n'));
+  });
 });

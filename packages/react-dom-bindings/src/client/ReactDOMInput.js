@@ -97,6 +97,29 @@ export function toChecked(checked: mixed): boolean {
   );
 }
 
+function setOrRemoveAttribute(
+  node: HTMLInputElement,
+  name: 'type' | 'name',
+  value: any,
+): void {
+  if (
+    value == null ||
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'boolean'
+  ) {
+    node.removeAttribute(name);
+    return;
+  }
+  if (__DEV__) {
+    checkAttributeStringCoercion(value, name);
+  }
+  const stringValue = '' + value;
+  if (node.getAttribute(name) !== stringValue) {
+    node[name] = stringValue;
+  }
+}
+
 export function updateInput(
   element: Element,
   value: ?string,
@@ -114,26 +137,16 @@ export function updateInput(
   // Changing the type or name as the same time as changing the checked value
   // needs to be atomically applied. We can only ensure that by disconnecting
   // the name while do the mutations and then reapply the name after that's done.
-  node.name = '';
-
-  if (
-    type != null &&
-    typeof type !== 'function' &&
-    typeof type !== 'symbol' &&
-    typeof type !== 'boolean'
-  ) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(type, 'type');
-    }
-    node.type = type;
-  } else {
-    node.removeAttribute('type');
+  if (node.type === 'radio' || node.type !== (type || 'text')) {
+    node.name = '';
   }
+
+  setOrRemoveAttribute(node, 'type', type);
 
   if (value != null) {
     if (!canWrite) {
       // It's restored after the event.
-    } else if (type === 'number') {
+    } else if (node.type === 'number') {
       if (
         // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
         // $FlowFixMe[incompatible-type]
@@ -150,7 +163,7 @@ export function updateInput(
     } else if (node.value !== toString(getToStringValue(value))) {
       node.value = toString(getToStringValue(value));
     }
-  } else if (type === 'submit' || type === 'reset') {
+  } else if (node.type === 'submit' || node.type === 'reset') {
     // Submit/reset inputs need the attribute removed completely to avoid
     // blank-text buttons.
     node.removeAttribute('value');
@@ -173,7 +186,7 @@ export function updateInput(
     //  3. Otherwise there should be no change
     if (value != null) {
       if (
-        type === 'number' &&
+        node.type === 'number' &&
         // We explicitly want to coerce to number here if possible.
         // eslint-disable-next-line
         node.value == (value as any)
@@ -199,13 +212,17 @@ export function updateInput(
     // updated as new props come in.
     if (defaultChecked == null) {
       node.removeAttribute('checked');
-    } else {
+    } else if (node.defaultChecked !== !!defaultChecked) {
       node.defaultChecked = !!defaultChecked;
     }
   } else {
     // When syncing the checked attribute, it only changes when it needs
     // to be removed, such as transitioning from a checkbox into a text input
-    if (checked == null && defaultChecked != null) {
+    if (
+      checked == null &&
+      defaultChecked != null &&
+      node.defaultChecked !== !!defaultChecked
+    ) {
       node.defaultChecked = !!defaultChecked;
     }
   }
@@ -218,19 +235,7 @@ export function updateInput(
     node.checked = toChecked(checked);
   }
 
-  if (
-    name != null &&
-    typeof name !== 'function' &&
-    typeof name !== 'symbol' &&
-    typeof name !== 'boolean'
-  ) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(name, 'name');
-    }
-    node.name = toString(getToStringValue(name));
-  } else {
-    node.removeAttribute('name');
-  }
+  setOrRemoveAttribute(node, 'name', name);
 }
 
 export function initInput(
@@ -245,17 +250,7 @@ export function initInput(
 ) {
   const node: HTMLInputElement = element as any;
 
-  if (
-    type != null &&
-    typeof type !== 'function' &&
-    typeof type !== 'symbol' &&
-    typeof type !== 'boolean'
-  ) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(type, 'type');
-    }
-    node.type = type;
-  }
+  setOrRemoveAttribute(node, 'type', type);
 
   if (value != null || defaultValue != null) {
     const defaultValueStr =
@@ -351,17 +346,7 @@ export function initInput(
   }
 
   // Name needs to be set at the end so that it applies atomically to connected radio buttons.
-  if (
-    name != null &&
-    typeof name !== 'function' &&
-    typeof name !== 'symbol' &&
-    typeof name !== 'boolean'
-  ) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(name, 'name');
-    }
-    node.name = name;
-  }
+  setOrRemoveAttribute(node, 'name', name);
   track(node, getTrackedValue(node));
 }
 
@@ -417,24 +402,13 @@ export function restoreControlledInputState(element: Element, props: Object) {
     props.name,
   );
   const name = props.name;
-  if (props.type === 'radio' && name != null) {
-    let queryRoot: Element = rootNode;
-
-    while (queryRoot.parentNode) {
-      queryRoot = queryRoot.parentNode as any as Element;
-    }
-
-    // If `rootNode.form` was non-null, then we could try `form.elements`,
-    // but that sometimes behaves strangely in IE8. We could also try using
-    // `form.getElementsByName`, but that will only return direct children
-    // and won't include inputs that use the HTML5 `form=` attribute. Since
-    // the input might not even be in a form. It might not even be in the
-    // document. Let's just use the local `querySelectorAll` to ensure we don't
-    // miss anything.
+  if (rootNode.type === 'radio' && name != null) {
+    // The other radio buttons can be outside of a form, or in it only because of
+    // the `form` attribute, and neither has to be in the document.
     if (__DEV__) {
       checkAttributeStringCoercion(name, 'name');
     }
-    const group = queryRoot.querySelectorAll(
+    const group = (rootNode.getRootNode() as any).querySelectorAll(
       'input[name="' +
         escapeSelectorAttributeValueInsideDoubleQuotes('' + name) +
         '"][type="radio"]',

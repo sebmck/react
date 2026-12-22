@@ -67,26 +67,18 @@ export function updateTextarea(
   defaultValue: ?string,
 ) {
   const node: HTMLTextAreaElement = element as any;
-  if (value != null) {
-    // Cast `value` to a string to ensure the value is set correctly. While
-    // browsers typically do this as necessary, jsdom doesn't.
-    const newValue = toString(getToStringValue(value));
-    // To avoid side effects (such as losing text selection), only set value if changed
-    if (newValue !== node.value && !isChanging(node)) {
-      node.value = newValue;
-    }
-    // TOOO: This should respect disableInputAttributeSyncing flag.
-    if (defaultValue == null) {
-      if (node.defaultValue !== newValue) {
-        node.defaultValue = newValue;
-      }
-      return;
-    }
+  const stringValue = value != null ? toString(getToStringValue(value)) : null;
+  // To avoid side effects (such as losing text selection), only set value if changed
+  if (stringValue !== null && stringValue !== node.value && !isChanging(node)) {
+    node.value = stringValue;
   }
-  if (defaultValue != null) {
-    node.defaultValue = toString(getToStringValue(defaultValue));
-  } else {
-    node.defaultValue = '';
+  // TOOO: This should respect disableInputAttributeSyncing flag.
+  const newDefaultValue =
+    defaultValue != null
+      ? toString(getToStringValue(defaultValue))
+      : stringValue || '';
+  if (node.defaultValue !== newDefaultValue) {
+    node.defaultValue = newDefaultValue;
   }
 }
 
