@@ -106,6 +106,7 @@ import {
   ViewTransitionNamedStatic,
   PortalStatic,
   PassiveStatic,
+  RemovedDirectly,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -343,7 +344,7 @@ export function commitBeforeMutationEffects(
     root.containerInfo,
     // If only elements change, no effects or refs run while they do.
     (flags &
-      (BeforeMutationMask | MutationMask | Callback) &
+      (BeforeMutationMask | MutationMask | Callback | RemovedDirectly) &
       ~(HostUpdate | DirectUpdate)) !==
       NoFlags,
   );
