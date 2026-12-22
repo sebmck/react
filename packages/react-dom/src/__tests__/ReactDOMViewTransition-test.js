@@ -2036,8 +2036,10 @@ describe('ReactDOMViewTransition', () => {
       restoreStyles();
     });
 
-    // @gate enableViewTransition
     it('does not start a view transition if only the state of a component changed', async () => {
+      if (!gate(flags => flags.enableViewTransition)) {
+        return;
+      }
       const start = jest.fn(document.startViewTransition);
       document.startViewTransition = start;
       const Context = React.createContext(0);
@@ -2066,8 +2068,10 @@ describe('ReactDOMViewTransition', () => {
       expect(start).toHaveBeenCalledTimes(0);
     });
 
-    // @gate enableViewTransition
     it('does not animate a boundary if only a ref in it changed', async () => {
+      if (!gate(flags => flags.enableViewTransition)) {
+        return;
+      }
       const restoreStyles = mockStyles();
       const onUpdate = jest.fn();
       let setState;
