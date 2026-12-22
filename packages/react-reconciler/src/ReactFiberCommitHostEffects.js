@@ -82,6 +82,7 @@ import {
 } from './ReactFiberCommitWork';
 import {
   IndexChange,
+  Move,
   getAddedStaticFlags,
   getFirstUpdate,
   needsHostUpdate,
@@ -473,6 +474,40 @@ function commitAdded(added: Fiber, finishedWork: Fiber): void {
   ownerOfAdded = null;
 }
 
+// Puts the children in their next order. Those that move have Placement until they're there,
+// so that nothing is inserted before them until then.
+function commitOrder(order: Array<any>): void {
+  const parent: Fiber = order[1].return;
+  let previous: Fiber | null = order[0];
+  let lastIndex = -1;
+  for (let i = 1; i < order.length; i += 2) {
+    const child: Fiber = order[i];
+    if (child.index < lastIndex) {
+      child.flags |= Placement;
+    } else {
+      lastIndex = child.index;
+    }
+    child.index = order[i + 1];
+    if (previous === null) {
+      parent.child = child;
+    } else {
+      previous.sibling = child;
+    }
+    previous = child;
+  }
+  (previous as any).sibling = null;
+  previousChildren.delete(parent);
+}
+
+function commitMoved(moved: Fiber, finishedWork: Fiber): void {
+  isMovingDirectly = true;
+  ownerOfAdded = finishedWork;
+  commitHostPlacement(moved);
+  isMovingDirectly = false;
+  ownerOfAdded = null;
+  moved.flags &= ~Placement;
+}
+
 // Commits those from `first` on that are in children before the given index, and
 // returns where to continue.
 export function commitDirectUpdates(
@@ -497,9 +532,18 @@ export function commitDirectUpdates(
       continue;
     }
     if ((flags & IndexChange) !== NoFlags) {
-      for (let i = 0; i < props.length; i += 2) {
-        props[i].index = props[i + 1];
+      if ((flags & Move) !== NoFlags) {
+        commitOrder(props);
+      } else {
+        for (let i = 0; i < props.length; i += 2) {
+          props[i].index = props[i + 1];
+        }
       }
+      update = update.next;
+      continue;
+    }
+    if ((flags & Move) !== NoFlags) {
+      commitMoved(fiber, finishedWork);
       update = update.next;
       continue;
     }
@@ -832,6 +876,8 @@ export function isHostContainer(hostParent: Fiber): boolean {
 
 // Whether what's inserted was already in the page.
 let isMoving = false;
+// The same if it has no temporary fiber.
+let isMovingDirectly = false;
 
 function insertOrAppendPlacementNode(
   node: Fiber,
@@ -915,7 +961,7 @@ function commitPlacement(finishedWork: Fiber): void {
     // Clear ContentReset from the effect tag
     hostParent.flags &= ~ContentReset;
   }
-  isMoving = finishedWork.alternate !== null;
+  isMoving = isMovingDirectly || finishedWork.alternate !== null;
   // We only have the top Fiber that was inserted but we need to recurse down its
   // children to find all the terminal nodes.
   insertOrAppendPlacementNode(

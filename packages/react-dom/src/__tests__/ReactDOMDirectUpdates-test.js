@@ -1554,6 +1554,50 @@ describe('ReactDOMDirectUpdates', () => {
     expect(reads()).toBeLessThan(20);
   });
 
+  it('moves children without rendering or attaching anything again', async () => {
+    const log = [];
+    const Row = ({id}) => {
+      log.push('render ' + id);
+      React.useLayoutEffect(() => {
+        log.push('mount ' + id);
+        return () => log.push('unmount ' + id);
+      }, [id]);
+      return id === 'c' ? [<b key="1">c</b>, 'text'] : <i>{id}</i>;
+    };
+    const rows = {};
+    ['a', 'b', 'c', 'd', 'e'].forEach(id => {
+      rows[id] = <Row key={id} id={id} />;
+    });
+    const App = ({ids, value}) => (
+      <main>
+        <section title={value}>
+          {Array.from(ids, id => rows[id] || <u key={id}>{id + value}</u>)}
+        </section>
+        <p>{value}</p>
+      </main>
+    );
+    await render(<App ids="abcde" value={0} />);
+    const section = container.querySelector('section');
+    const nodes = Array.from(section.childNodes);
+    const update = async (ids, value) => {
+      log.length = 0;
+      await act(() =>
+        ReactDOM.flushSync(() => root.render(<App ids={ids} value={value} />)),
+      );
+      return section.textContent;
+    };
+    expect(await update('cbade', 1)).toBe('ctextbade');
+    expect(await update('edcba', 2)).toBe('edctextba');
+    expect(log).toEqual([]);
+    expect(new Set(section.childNodes)).toEqual(new Set(nodes));
+    // Together with something new, something that's removed, and text that changes.
+    expect(await update('xacye', 3)).toBe('x3actexty3e');
+    expect(log).toEqual(['unmount d', 'unmount b']);
+    expect(await update('yxe', 4)).toBe('y4x4e');
+    expect(await update('exy', 5)).toBe('ex5y5');
+    expect(await update('ey', 6)).toBe('ey6');
+  });
+
   it('uses the same insertion point for a group that expands and moves', async () => {
     const ids = Array.from({length: 300}, (_, i) => i);
     const App = ({open, tail}) => (
@@ -1584,7 +1628,7 @@ describe('ReactDOMDirectUpdates', () => {
       const spy = jest.spyOn(list, method).mockImplementationOnce(function (
         ...args
       ) {
-        let group = list[key].alternate.child.child;
+        let group = list[key].child.child;
         for (let i = 0; i < 250; i++) {
           group = group.sibling;
         }

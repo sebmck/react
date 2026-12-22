@@ -88,6 +88,7 @@ import {
 import {
   Callback,
   ChildDeletion,
+  ContentReset,
   DirectUpdate,
   HostUpdate,
   LayoutMask,
@@ -171,6 +172,10 @@ export type ListedUpdate = {
 // Some children have another index now. They're all in one entry, and its props are a list
 // where each of them is followed by its next index. Nothing else in the list has this flag.
 export const IndexChange: Flags = Ref;
+// A child goes to another place. This comes after what changes in it. Together with
+// IndexChange, the list has all children from the first difference on that stay, in their
+// next order, and before them the child that they come after.
+export const Move: Flags = ContentReset;
 
 // A fiber with a list doesn't delete any of its children itself.
 export function getFirstUpdate(workInProgress: Fiber): ListedUpdate | null {
@@ -1133,6 +1138,7 @@ type FirstDifference = {
   // Where the next children differ from the previous ones, and which previous one is there.
   index: number,
   child: Fiber | null,
+  before: Fiber | null,
 };
 
 function findDifference(
@@ -1142,6 +1148,7 @@ function findDifference(
   count: number,
 ): FirstDifference | null {
   let child = parent.child;
+  let before: Fiber | null = null;
   let index = 0;
   for (; index < count; index++) {
     const nextChild = isList ? nextChildren[index] : nextChildren;
@@ -1153,11 +1160,12 @@ function findDifference(
       child.index !== index ||
       !isSameNode(child, nextChild)
     ) {
-      return {index, child};
+      return {index, child, before};
     }
+    before = child;
     child = child.sibling;
   }
-  return child !== null ? {index, child} : null;
+  return child !== null ? {index, child, before} : null;
 }
 
 // What identifies a child: its key, or its index if it has none.
@@ -1169,13 +1177,13 @@ const MAX_ADDED_AT_ONCE = 20;
 
 // Finds the previous one of each next child from the first difference on, or null for those
 // that are new. What's removed goes in the list before anything in the others
-// does, and after that, what has another index now. Returns null if something moved, or can
-// only be added or removed with a fiber.
+// does, and after that, what has another index now. Returns null if something can only
+// be added, removed or moved with a fiber.
 function matchChildren(
   parent: Fiber,
   nextChildren: Array<any>,
   isList: boolean,
-  {index: firstIndex, child: firstChild}: FirstDifference,
+  {index: firstIndex, child: firstChild, before: childBefore}: FirstDifference,
 ): Array<Fiber | null> | null {
   if (
     // They animate what enters and exits.
@@ -1207,6 +1215,7 @@ function matchChildren(
   const matches: Array<Fiber | null> = [];
   const reindexed: Array<any> = [];
   let addedCount = 0;
+  let hasMoved = false;
   let lastIndex = -1;
   for (let i = firstIndex; i < nextChildren.length; i++) {
     const nextChild = nextChildren[i];
@@ -1222,12 +1231,17 @@ function matchChildren(
         (isList || previous === firstChild || !isText(nextChild))
       ) {
         if (previous.index < lastIndex) {
-          return null;
+          if (canPauseRender()) {
+            // Something else can change it before this commits.
+            return null;
+          }
+          hasMoved = true;
+        } else {
+          lastIndex = previous.index;
         }
         match = previous;
-        lastIndex = previous.index;
         existing.delete(place);
-        if (lastIndex !== i) {
+        if (previous.index !== i) {
           reindexed.push(previous, i);
         }
       } else if (
@@ -1262,7 +1276,15 @@ function matchChildren(
   for (let i = 0; i < removed.length; i++) {
     pushChange(removed[i], parent, HostUpdate | ChildDeletion);
   }
-  if (reindexed.length > 0) {
+  if (hasMoved) {
+    const order: Array<any> = [childBefore];
+    for (let i = 0; i < matches.length; i++) {
+      if (matches[i] !== null) {
+        order.push(matches[i], firstIndex + i);
+      }
+    }
+    pushChange(order[1], order, IndexChange | Move);
+  } else if (reindexed.length > 0) {
     pushChange(reindexed[0], reindexed, IndexChange);
   }
   return matches;
@@ -1439,9 +1461,9 @@ function updateChildren(
   let matches: Array<Fiber | null> | null = null;
   // Up to here, they're the same nodes in the same places.
   let firstMatch = count;
-  const difference =
+  const difference: FirstDifference | null =
     __DEV__ && (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent))
-      ? {index: 0, child: parent.child}
+      ? {index: 0, child: parent.child, before: null}
       : findDifference(parent, nextChildren, isList, count);
   if (difference !== null) {
     matches = matchChildren(
@@ -1459,6 +1481,7 @@ function updateChildren(
   let parentWork: Fiber | null = null;
   let hasPushedParents = false;
   let next: Fiber | null = parent.child;
+  let lastIndex = -1;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
     if (hasNoNode(nextChild)) {
@@ -1514,6 +1537,12 @@ function updateChildren(
       __DEV__ && nextChild._debugInfo != null
         ? needFiber(child, props, ref)
         : updateNode(child, props, ref);
+    const hasMoved = matches !== null && child.index < lastIndex;
+    if (!hasMoved) {
+      lastIndex = child.index;
+    } else if (childStatus === HasFiber) {
+      return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
+    }
     if (childStatus === HasFiber) {
       if (__DEV__) {
         newWork._debugInfo = nextChild._debugInfo;
@@ -1529,6 +1558,9 @@ function updateChildren(
       }
       if (childStatus === UpdatedDirectly) {
         status = UpdatedDirectly;
+      }
+      if (hasMoved) {
+        pushChange(child, null, HostUpdate | Move);
       }
     }
   }
@@ -1785,7 +1817,7 @@ export function forEachDirectUpdate(
   let update = getFirstUpdate(finishedWork);
   for (; update !== null; update = update.next) {
     const {fiber, flags} = update;
-    if ((flags & IndexChange) !== NoFlags) {
+    if ((flags & (IndexChange | Move)) !== NoFlags) {
       continue;
     }
     const change =
