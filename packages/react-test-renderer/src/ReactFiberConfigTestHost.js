@@ -253,6 +253,8 @@ export function resolveUpdatePriority(): EventPriority {
 }
 
 export function trackSchedulerEvent(): void {}
+
+export const scheduleBeforePaint = null;
 export function resolveEventType(): null | string {
   return null;
 }

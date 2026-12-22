@@ -418,6 +418,8 @@ export function resolveUpdatePriority(): EventPriority {
 }
 
 let schedulerEvent: void | Event = undefined;
+export const scheduleBeforePaint = null;
+
 export function trackSchedulerEvent(): void {
   schedulerEvent = global.event;
 }

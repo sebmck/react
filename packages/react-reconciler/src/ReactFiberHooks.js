@@ -170,7 +170,7 @@ import {scheduleGesture} from './ReactFiberGestureScheduler';
 export type HookQueue<S, A> = {
   pending: Array<StateUpdate<S, A>> | null,
   dispatch: (A => mixed) | null,
-  lastRenderedReducer: ((S, A) => S) | null,
+  fiber: Fiber,
   lastRenderedState: S | null,
   // The render that this state is from.
   lastRenderId: number,
@@ -1227,19 +1227,24 @@ function callInitializer<S>(init: () => S): S {
   return initialState;
 }
 
-function initializeStateHook<S, A>(
+// The dispatch function is bound to the queue, and that knows everything else.
+function initializeStateHook(
   hook: Hook,
-  initialState: S,
-  reducer: null | ((S, A) => S),
-): HookQueue<S, A> {
+  initialState: any,
+  fiber: Fiber,
+  dispatch: any,
+): void {
   hook.memoizedState = hook.baseState = initialState;
-  return (hook.queue = {
+  const queue: HookQueue<any, any> = (hook.queue = {
     pending: null,
     dispatch: null,
-    lastRenderedReducer: reducer,
+    fiber,
     lastRenderedState: initialState,
     lastRenderId: currentRenderId,
   });
+  if (dispatch !== null) {
+    queue.dispatch = dispatch.bind(queue);
+  }
 }
 
 function useReducer<S, I, A>(
@@ -1263,18 +1268,14 @@ function useReducerImpl<S, I, A>(
 ): [S, Dispatch<A>] {
   const hook = getNextHook();
   if (isNewHook) {
-    const queue = initializeStateHook<S, A>(
+    initializeStateHook(
       hook,
       init !== undefined
         ? callInitializer(() => init(initialArg))
         : (initialArg as any as S),
-      reducer,
-    );
-    queue.dispatch = dispatchReducerAction.bind(
-      null,
       currentlyRenderingFiber,
-      queue,
-    ) as any;
+      dispatchReducerAction,
+    );
   }
   return processUpdatesOfHook(hook, reducer);
 }
@@ -1295,8 +1296,6 @@ function processUpdatesOfHook<S, A>(
         'which is not allowed. (https://react.dev/link/invalid-hook-call)',
     );
   }
-
-  queue.lastRenderedReducer = reducer;
 
   // If there are no pending updates, then the memoized state should be the
   // same as the base state. Currently these only diverge in the case of
@@ -1539,19 +1538,15 @@ function useStateImpl<S>(
 ): [S, Dispatch<BasicStateAction<S>>] {
   const hook = getNextHook();
   if (isNewHook) {
-    const queue = initializeStateHook<S, BasicStateAction<S>>(
+    initializeStateHook(
       hook,
       typeof initialState === 'function'
         ? // $FlowFixMe[incompatible-use]: Flow doesn't like mixed types
           callInitializer(initialState as any)
         : initialState,
-      basicStateReducer,
-    );
-    queue.dispatch = dispatchSetState.bind(
-      null,
       currentlyRenderingFiber,
-      queue,
-    ) as any;
+      dispatchSetState,
+    );
   }
   return processUpdatesOfHook(hook, basicStateReducer as any);
 }
@@ -1565,15 +1560,13 @@ function useOptimistic<S, A>(
   }
   const hook = getNextHook();
   if (isNewHook) {
-    // Optimistic state does not use the eager update optimization.
-    const queue = initializeStateHook<S, A>(hook, passthrough, null);
     // This is different than the normal setState function.
-    queue.dispatch = dispatchOptimisticSetState.bind(
-      null,
+    initializeStateHook(
+      hook,
+      passthrough,
       currentlyRenderingFiber,
-      true,
-      queue,
-    ) as any;
+      dispatchOptimisticSetState,
+    );
   }
   // Optimistic updates are always rebased on top of the latest value passed in
   // as an argument. It's called a passthrough because if there are no pending
@@ -1927,10 +1920,6 @@ function notifyActionListeners<S, P>(actionNode: ActionStateQueueNode<S, P>) {
   }
 }
 
-function actionStateReducer<S>(oldState: S, newState: S): S {
-  return newState;
-}
-
 function useFormStateInDEV<S, P>(
   action: (Awaited<S>, P) => S,
   initialState: Awaited<S>,
@@ -1979,36 +1968,20 @@ function useActionStateImpl<S, P>(
         }
       }
     }
-    // TODO: Typing this "correctly" results in recursion limit errors
-    const stateQueue = initializeStateHook<any, any>(
-      stateHook,
-      initialState,
-      actionStateReducer,
-    );
-    stateQueue.dispatch = dispatchSetState.bind(null, fiber, stateQueue) as any;
+    initializeStateHook(stateHook, initialState, fiber, dispatchSetState);
   }
   // Unlike useState, useActionState doesn't support render phase updates. So a
   // rerender does the same as an update.
-  const [actionResult, setState] = processUpdatesOfHook<
-    S | Thenable<S>,
-    S | Thenable<S>,
-  >(stateHook, actionStateReducer);
+  const [actionResult, setState] = processUpdatesOfHook<S | Thenable<S>, any>(
+    stateHook,
+    basicStateReducer,
+  );
 
   // Pending state. This is used to store the pending state of the action.
   // Tracked optimistically, like a transition pending state.
   const pendingStateHook = getNextHook();
   if (isNewHook) {
-    const pendingQueue = initializeStateHook<boolean, any>(
-      pendingStateHook,
-      false,
-      basicStateReducer,
-    );
-    pendingQueue.dispatch = dispatchOptimisticSetState.bind(
-      null,
-      fiber,
-      false,
-      pendingQueue,
-    ) as any;
+    initializeStateHook(pendingStateHook, false, fiber, dispatchPendingState);
   }
   const [isPending, setPendingState] = processUpdatesOfHook<boolean, any>(
     pendingStateHook,
@@ -2513,7 +2486,6 @@ function releaseAsyncTransition() {
 }
 
 function startTransition<S>(
-  fiber: Fiber,
   queue: HookQueue<S | Thenable<S>, BasicStateAction<S | Thenable<S>>>,
   pendingState: S,
   finishedState: S,
@@ -2535,7 +2507,7 @@ function startTransition<S>(
     // If this continues an action that is running, it's pending already.
     const isContinuation = enterActionOfQueue(queue);
     if (!isContinuation) {
-      dispatchOptimisticSetState(fiber, false, queue, pendingState);
+      dispatchOptimisticUpdate(queue, false, pendingState);
     }
 
     try {
@@ -2567,19 +2539,17 @@ function startTransition<S>(
           finishedState,
         );
         dispatchSetStateInternal(
-          fiber,
           queue,
           thenableForFinishedState as any,
-          requestUpdateLane(fiber),
+          requestUpdateLane(queue.fiber),
         );
       } else if (!isContinuation) {
         // The action that this continues sets this state when it has finished. If
         // it fails, that has to be the last update, or else the error is lost.
         dispatchSetStateInternal(
-          fiber,
           queue,
           finishedState,
-          requestUpdateLane(fiber),
+          requestUpdateLane(queue.fiber),
         );
       }
     } catch (error) {
@@ -2592,10 +2562,9 @@ function startTransition<S>(
         reason: error,
       };
       dispatchSetStateInternal(
-        fiber,
         queue,
         rejectedThenable,
-        requestUpdateLane(fiber),
+        requestUpdateLane(queue.fiber),
       );
     } finally {
       if (isContinuation) {
@@ -2631,7 +2600,6 @@ export function startHostTransition<F>(
   startHostActionTimer(formFiber);
 
   startTransition(
-    formFiber,
     queue,
     pendingState,
     NoPendingHostTransition,
@@ -2665,17 +2633,14 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
   // Create the state hook used by TransitionAwareHostComponent. It has no bound
   // dispatch method, because we can call it directly in startTransition.
   const stateHook = createHook();
-  initializeStateHook<
-    Thenable<TransitionStatus> | TransitionStatus,
-    BasicStateAction<Thenable<TransitionStatus> | TransitionStatus>,
-  >(stateHook, NoPendingHostTransition, basicStateReducer);
+  initializeStateHook(stateHook, NoPendingHostTransition, formFiber, null);
 
   // We use another state hook to track whether the form needs to be reset.
   // The state is an empty object. To trigger a reset, we update the state
   // to a new object. Then during rendering, we detect that the state has
   // changed and schedule a commit effect.
   const resetStateHook = (stateHook.next = createHook());
-  initializeStateHook<Object, Object>(resetStateHook, {}, basicStateReducer);
+  initializeStateHook(resetStateHook, {}, formFiber, null);
 
   // Add the hook list to both fiber alternates. The idea is that the fiber
   // had this hook all along.
@@ -2729,7 +2694,6 @@ export function requestFormReset(formFiber: Fiber) {
   const resetStateHook: Hook = stateHook.next as any;
   const resetStateQueue = resetStateHook.queue;
   dispatchSetStateInternal(
-    formFiber,
     resetStateQueue,
     newResetState,
     requestUpdateLane(formFiber),
@@ -2745,7 +2709,8 @@ function useTransition(): [
   }
   const stateHook = getNextHook();
   if (isNewHook) {
-    initializeStateHook<any, any>(stateHook, false, basicStateReducer);
+    // Nothing calls a dispatch function, because `start` knows the queue.
+    initializeStateHook(stateHook, false, currentlyRenderingFiber, null);
   }
   const [booleanOrThenable] = processUpdatesOfHook<
     Thenable<boolean> | boolean,
@@ -2755,7 +2720,6 @@ function useTransition(): [
   if (isNewHook) {
     hook.memoizedState = startTransition.bind(
       null,
-      currentlyRenderingFiber,
       stateHook.queue,
       true,
       false,
@@ -2841,11 +2805,11 @@ function useId(): string {
 }
 
 function scheduleHookUpdate<S, A>(
-  fiber: Fiber,
   queue: HookQueue<S, A>,
   update: StateUpdate<S, A>,
   lane: Lane,
 ): FiberRoot | null {
+  const {fiber} = queue;
   const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
@@ -2854,15 +2818,11 @@ function scheduleHookUpdate<S, A>(
   return root;
 }
 
-function dispatchReducerAction<S, A>(
-  fiber: Fiber,
-  queue: HookQueue<S, A>,
-  action: A,
-): void {
+function dispatchReducerAction<S, A>(this: HookQueue<S, A>, action: A): void {
   if (__DEV__) {
     // using a reference to `arguments` bails out of GCC optimizations which affect function arity
     const args = arguments;
-    if (typeof args[3] === 'function') {
+    if (typeof args[1] === 'function') {
       console.error(
         "State updates from the useState() and useReducer() Hooks don't support the " +
           'second callback argument. To execute a side effect after ' +
@@ -2871,14 +2831,15 @@ function dispatchReducerAction<S, A>(
     }
   }
 
+  const {fiber} = this;
   const lane = requestUpdateLane(fiber);
 
   const update = createStateUpdate<S, A>(lane, action);
 
   if (isRenderPhaseUpdate(fiber)) {
-    enqueueRenderPhaseUpdate(queue, update);
+    enqueueRenderPhaseUpdate(this, update);
   } else {
-    const root = scheduleHookUpdate(fiber, queue, update, lane);
+    const root = scheduleHookUpdate(this, update, lane);
     if (root !== null) {
       startUpdateTimerByLane(lane, 'dispatch()', fiber);
     }
@@ -2887,15 +2848,11 @@ function dispatchReducerAction<S, A>(
   markUpdateInDevTools(fiber, lane, action);
 }
 
-function dispatchSetState<S, A>(
-  fiber: Fiber,
-  queue: HookQueue<S, A>,
-  action: A,
-): void {
+function dispatchSetState<S, A>(this: HookQueue<S, A>, action: A): void {
   if (__DEV__) {
     // using a reference to `arguments` bails out of GCC optimizations which affect function arity
     const args = arguments;
-    if (typeof args[3] === 'function') {
+    if (typeof args[1] === 'function') {
       console.error(
         "State updates from the useState() and useReducer() Hooks don't support the " +
           'second callback argument. To execute a side effect after ' +
@@ -2904,13 +2861,9 @@ function dispatchSetState<S, A>(
     }
   }
 
+  const {fiber} = this;
   const lane = requestUpdateLane(fiber);
-  const didScheduleUpdate = dispatchSetStateInternal(
-    fiber,
-    queue,
-    action,
-    lane,
-  );
+  const didScheduleUpdate = dispatchSetStateInternal(this, action, lane);
   if (didScheduleUpdate) {
     startUpdateTimerByLane(lane, 'setState()', fiber);
   }
@@ -2932,7 +2885,6 @@ function findCommittedHook(
 }
 
 function dispatchSetStateInternal<S, A>(
-  boundFiber: Fiber,
   queue: HookQueue<S, A>,
   action: A,
   lane: Lane,
@@ -2940,7 +2892,7 @@ function dispatchSetStateInternal<S, A>(
   const update = createStateUpdate<S, A>(lane, action);
 
   // Only this one knows whether other updates are waiting.
-  const fiber = getPermanentFiber(boundFiber);
+  const fiber = getPermanentFiber(queue.fiber);
   if (isRenderPhaseUpdate(fiber)) {
     enqueueRenderPhaseUpdate(queue, update);
   } else {
@@ -2958,7 +2910,6 @@ function dispatchSetStateInternal<S, A>(
       // here with such an update waiting, compute the state without it, and
       // append this update ahead of it. See bailoutHooks, which keeps those
       // lanes when a component bails out.
-      const lastRenderedReducer = queue.lastRenderedReducer;
       // Usually the last render has committed. A component can have many hooks, so this
       // only looks for the right one if it may not have.
       const didCommit = queue.lastRenderId > lastUncommittedRenderId;
@@ -2966,9 +2917,9 @@ function dispatchSetStateInternal<S, A>(
         ? null
         : findCommittedHook(current, queue);
       if (
-        lastRenderedReducer !== null &&
         // Otherwise, it's still mounting.
-        (didCommit || committedHook !== null)
+        didCommit ||
+        committedHook !== null
       ) {
         const wasCallingFunctionOfHook = isCallingFunctionOfHookInDEV;
         if (__DEV__) {
@@ -2979,18 +2930,15 @@ function dispatchSetStateInternal<S, A>(
             committedHook !== null
               ? committedHook.memoizedState
               : (queue.lastRenderedState as any);
-          const eagerState = lastRenderedReducer(currentState, action);
-          // Stash the eagerly computed state, and the reducer used to compute
-          // it, on the update object. If the reducer hasn't changed by the
-          // time we enter the render phase, then the eager state can be used
-          // without calling the reducer again.
+          // Everything that gets here is a state of this kind. Reducers can change, and
+          // optimistic states depend on what's passed to them.
+          const eagerState = basicStateReducer(currentState, action as any);
+          // Stash the eagerly computed state on the update object, so that the render
+          // phase doesn't have to call the reducer again.
           update.hasEagerState = true;
           update.eagerState = eagerState;
           if (is(eagerState, currentState)) {
             // Fast path. We can bail out without scheduling React to re-render.
-            // It's still possible that we'll need to rebase this update later,
-            // if the component re-renders for a different reason and by that
-            // time the reducer has changed.
             // TODO: Do we still need to entangle transitions in this case?
             // Nothing was in the queue, and this doesn't change the state. The
             // reducer of useState never changes, so it can be forgotten. It
@@ -3007,17 +2955,28 @@ function dispatchSetStateInternal<S, A>(
       }
     }
 
-    return scheduleHookUpdate(fiber, queue, update, lane) !== null;
+    return scheduleHookUpdate(queue, update, lane) !== null;
   }
   return false;
 }
 
 function dispatchOptimisticSetState<S, A>(
-  fiber: Fiber,
-  throwIfDuringRender: boolean,
-  queue: HookQueue<S, A>,
+  this: HookQueue<S, A>,
   action: A,
 ): void {
+  dispatchOptimisticUpdate(this, true, action);
+}
+
+function dispatchPendingState<S, A>(this: HookQueue<S, A>, action: A): void {
+  dispatchOptimisticUpdate(this, false, action);
+}
+
+function dispatchOptimisticUpdate<S, A>(
+  queue: HookQueue<S, A>,
+  throwIfDuringRender: boolean,
+  action: A,
+): void {
+  const {fiber} = queue;
   const transition = requestCurrentTransition();
 
   if (__DEV__) {
@@ -3084,7 +3043,7 @@ function dispatchOptimisticSetState<S, A>(
       }
     }
   } else {
-    const root = scheduleHookUpdate(fiber, queue, update, lane);
+    const root = scheduleHookUpdate(queue, update, lane);
     if (root !== null) {
       // NOTE: The optimistic update implementation assumes that the transition
       // will never be attempted before the optimistic update. This currently
