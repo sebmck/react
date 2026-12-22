@@ -20,6 +20,10 @@ export function defaultOnDefaultTransitionIndicator(): void | (() => void) {
     if (event.canIntercept && event.info === 'react-transition') {
       event.intercept({
         handler() {
+          // View transitions don't wait for this one. Safari forgets properties of the
+          // navigation itself, unless something refers to it.
+          // $FlowFixMe[prop-missing]
+          document.__reactIndicatorNavigation = navigation.transition;
           return new Promise(resolve => (pendingResolve = resolve));
         },
         focusReset: 'manual',

@@ -2954,8 +2954,9 @@ describe('ReactDOMViewTransition', () => {
           };
           transition.ready = new Promise(resolve => {
             // Like a browser, this calls it later.
-            transition.start = () => {
-              update();
+            transition.start = async () => {
+              await update();
+              transition.isAnimating = true;
               resolve();
             };
           });
@@ -2970,6 +2971,8 @@ describe('ReactDOMViewTransition', () => {
       afterEach(() => {
         delete HTMLImageElement.prototype.decode;
         delete HTMLImageElement.prototype.complete;
+        delete window.navigation;
+        delete document.__reactViewTransition;
       });
 
       function createRoots(count) {
@@ -3059,6 +3062,60 @@ describe('ReactDOMViewTransition', () => {
         expect(transitions.length).toBe(2);
         await play(transitions[1]);
         expect(container.textContent).toBe('AB');
+      });
+
+      // @gate enableDefaultTransitionIndicator
+      it('does not wait for the loading indicator of another root', async () => {
+        const navigation = new EventTarget();
+        navigation.transition = null;
+        navigation.currentEntry = {url: '/', getState: () => null};
+        navigation.navigate = (url, {info}) => {
+          let handler;
+          const event = new Event('navigate');
+          event.canIntercept = true;
+          event.info = info;
+          event.intercept = options => (handler = options.handler);
+          navigation.dispatchEvent(event);
+          navigation.transition = {};
+          navigation.transition.finished = handler();
+        };
+        window.navigation = navigation;
+
+        const [a, b] = createRoots(2);
+        const data = new Promise(() => {});
+        function Data() {
+          return React.use(data);
+        }
+        await render(a, <Data />);
+        jest.advanceTimersByTime(100);
+        expect(navigation.transition).not.toBe(null);
+
+        // This one's data only arrives later, so its indicator stays.
+        await render(b, <p>B</p>);
+        transitions[0].start();
+        await flush();
+        expect(container.textContent).toBe('B');
+        expect(transitions[0].isAnimating).toBe(true);
+      });
+
+      it('does not wait long for a navigation that could wait for it', async () => {
+        window.navigation = {
+          transition: {finished: new Promise(() => {})},
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const [a, b] = createRoots(2);
+        await render(a, <p>A</p>);
+        await render(b, <p>B</p>);
+        transitions[0].start();
+        await flush();
+        expect(transitions[0].isAnimating).toBe(undefined);
+        jest.advanceTimersByTime(500);
+        await flush();
+        expect(transitions[0].isAnimating).toBe(true);
+        transitions[0].finish();
+        await flush();
+        expect(transitions.length).toBe(2);
       });
 
       it('waits for one that started while a commit waited for an image', async () => {

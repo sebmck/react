@@ -1952,7 +1952,8 @@ export function hasInstanceAffectedParent(
 // an issue when it's a new load and slow, yet long enough that you have a chance to load
 // it. Otherwise we wait for no reason. The assumption here is that you likely have
 // either cached the font or preloaded it earlier.
-// This timeout is also used for Suspensey Images when they're blocking a View Transition.
+// This timeout is also used for Suspensey Images and navigations when they're blocking a
+// View Transition.
 const SUSPENSEY_FONT_AND_IMAGE_TIMEOUT = 500;
 
 function customizeViewTransitionError(
@@ -2054,6 +2055,26 @@ function waitForImageToLoad(this: HTMLImageElement, resolve: () => void) {
 // https://issues.chromium.org/issues/591290408
 const MAX_NAMES_TO_OPTIMIZE = 50;
 
+function getPendingNavigation(ownerDocument: any): any {
+  const navigation = ownerDocument.defaultView.navigation;
+  const pendingNavigation = navigation && navigation.transition;
+  // Our own loading indicator is a navigation too. It only stops when all transitions
+  // are done, and those wait for the view transition that asks this.
+  return pendingNavigation !== ownerDocument.__reactIndicatorNavigation
+    ? pendingNavigation
+    : null;
+}
+
+function waitForNavigation(pendingNavigation: any): Promise<mixed> {
+  // The navigation can be waiting for a commit that waits for this view transition.
+  return Promise.race([
+    pendingNavigation.finished,
+    new Promise(resolve =>
+      setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
+    ),
+  ]);
+}
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2086,8 +2107,7 @@ export function startViewTransition(
         // mutations. That way we're not waiting on a navigation that we spawned
         // from this update. Only navigations that started before this commit.
         const ownerWindow = ownerDocument.defaultView;
-        const pendingNavigation =
-          ownerWindow.navigation && ownerWindow.navigation.transition;
+        const pendingNavigation = getPendingNavigation(ownerDocument);
         // $FlowFixMe[prop-missing]
         const previousFontLoadingStatus = ownerDocument.fonts.status;
         mutationCallback();
@@ -2153,13 +2173,19 @@ export function startViewTransition(
             ),
           ]).then(layoutCallback, layoutCallback);
           const allReady = pendingNavigation
-            ? Promise.allSettled([pendingNavigation.finished, blockingReady])
+            ? Promise.allSettled([
+                waitForNavigation(pendingNavigation),
+                blockingReady,
+              ])
             : blockingReady;
           return allReady.then(nameNewState, nameNewState);
         }
         layoutCallback();
         if (pendingNavigation) {
-          return pendingNavigation.finished.then(nameNewState, nameNewState);
+          return waitForNavigation(pendingNavigation).then(
+            nameNewState,
+            nameNewState,
+          );
         } else {
           nameNewState();
         }
