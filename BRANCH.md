@@ -138,7 +138,7 @@ When the branch got somewhere, latest first, in Central Time. The numbers are fr
 - **Dec 20, 07:59:** Reordering a list [no longer clears the focus](https://github.com/sebmck/react/commit/2a7038401c) or a selection, which Jacob Groß noticed.
 - **Dec 20, 05:05:** An update [goes straight to the only child with work](https://github.com/sebmck/react/commit/ccd916da07), so updating one of 10,000 rows takes 0.004 ms instead of 0.03.
 - **Dec 19, 16:19:** Plain elements [update without a temporary fiber](https://github.com/sebmck/react/commit/adcb51928d), and updating all 10,000 rows is faster than in React today for the first time, by 9%.
-- **Dec 19, 08:25:** Both of these [work together](https://github.com/sebmck/react/commit/1792105749).
+- **Dec 19, 08:25:** Renders that continue and permanent fibers [work together](https://github.com/sebmck/react/commit/1792105749).
 - **Dec 19, 05:22:** Every node has [one permanent fiber](https://github.com/sebmck/react/commit/a8e0fa0016), which makes updating one of 10,000 rows take 0.02 ms instead of 0.48 and needs 42% less memory after updating all of them, although that update got slower at first.
 - **Dec 19, 03:53:** Clicks and updates [no longer get lost](https://github.com/sebmck/react/commit/fe554447d0) while a transition is paused.
 - **Dec 19, 00:55:** An interrupted render [continues instead of starting over](https://github.com/sebmck/react/commit/31ed0e357c), so 2,000 rows that are interrupted 8 times take 2,000 component calls instead of 9,992.
