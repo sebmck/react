@@ -532,17 +532,15 @@ Also run `yarn test --persistent` after a change to the commit, because React Na
 
 ### Known failures
 
-These tests fail on our machines, but not because of this branch. We're fixing them. We ran the first four with React without our changes as well, and there they fail too, with Node 24 and 26:
+Most of the tests that used to fail here only did so with Node 26. They pass with Node 24, the version in [mise.toml](mise.toml). These are left, none of them because of this branch, and we're fixing them:
 
 | Test | What goes wrong |
 | --- | --- |
-| `ReactDOMFizzShellHydration`: large component stack, and sometimes `ReactDOMFizzServer`: very deep trees | They use up the whole stack on purpose. Then `__DEV__` "is not defined", although it is |
-| `ReactDOMFrameScheduling`: `findDOMNode` | It deletes `window`, and our version of jsdom doesn't allow that |
-| `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first |
-| `ReactFlightDOMNode`: three tests of the `Buffer` pool | They expect a pool of 65,536 bytes, and Node's has 65,600 |
-| `ReactClassEquivalence` | It passes, but only if you start it with `yarn test` |
-| `ReactFlightAsyncDebugInfo`: file reads | It fails in some runs and passes in others |
+| `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
 | `ReactFlightDOMEdge`: large sync components | It counts bytes that include file paths, so it fails if the path of your checkout is long, about 78 characters |
+| `ReactFlightAsyncDebugInfo`: file reads | It fails in some runs and passes in others |
+| `ReactClassEquivalence` | It passes, but only if you start it with `yarn test` |
+| Two tests with very deep trees, in `ReactDOMFizzShellHydration` and `ReactDOMFizzServer` | Only with Node 26. Once the stack is used up, `__DEV__` "is not defined" |
 
 Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
