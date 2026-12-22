@@ -2,24 +2,70 @@
 
 const fs = require('fs');
 const {performance} = require('perf_hooks');
+
+// Makes the same packages without Closure, and with Rolldown for all of them. They
+// behave the same, so this is for checking behavior, and takes a second. It isn't what
+// we ship, so its size, memory and speed mean nothing.
+const IS_FAST_BUILD = process.env.FAST_BUILD === '1';
+
+// Start Rust pre-strip and Rolldown ESM import at t=0ms so they overlap completely
+// with loading Modules, Bundles, Packaging, Wrappers, and es-modules (~25ms saved).
+const fastStrip = require('./plugins/fast-strip-plugin');
+let rolldownPromise = null;
+const getRolldown = () => (rolldownPromise ??= import('rolldown'));
+let earlyWarmUpPromise = null;
+if (!process.argv.includes('--watch') && fastStrip.isAvailable()) {
+  const cliPositional = [];
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === '--type' || arg === '-r' || arg === '--release-channel') {
+      i++;
+      continue;
+    }
+    if (!arg.startsWith('-')) {
+      const parts = arg.split(',');
+      for (let j = 0; j < parts.length; j++) {
+        const p = parts[j].trim().toLowerCase();
+        if (p) cliPositional.push(p);
+      }
+    }
+  }
+  let earlyPackages = null;
+  if (cliPositional.length > 0) {
+    earlyPackages = new Set();
+    for (let i = 0; i < cliPositional.length; i++) {
+      const p = cliPositional[i];
+      const slash = p.indexOf('/');
+      const base = slash === -1 ? p : p.slice(0, slash);
+      earlyPackages.add(base);
+      if (p.includes('server')) {
+        earlyPackages.add(`${base}-server`);
+      }
+    }
+  }
+  earlyWarmUpPromise = fastStrip.warmUp({
+    stripUseStrict: IS_FAST_BUILD,
+    includeErrorCodes: IS_FAST_BUILD,
+    packageNames: earlyPackages,
+  });
+  if (IS_FAST_BUILD) {
+    getRolldown();
+  }
+}
+
 const argv = require('minimist')(process.argv.slice(2));
 const Modules = require('./modules');
 const Bundles = require('./bundles');
 const useForks = require('./plugins/use-forks-plugin');
-const fastStrip = require('./plugins/fast-strip-plugin');
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
 const dynamicImports = require('./plugins/dynamic-imports');
 const externalRuntime = require('./plugins/external-runtime-plugin');
 const Packaging = require('./packaging');
 const Wrappers = require('./wrappers');
-const {
-  isESModuleOfApp,
-  addExports,
-  writeESModuleEntries,
-  checkWhatBundlersLeaveOut,
-} = require('./es-modules');
 
-// Lazy-loaded modules not needed by FAST_BUILD=1 (saves ~210 ms startup).
+// Lazy-loaded modules not needed by FAST_BUILD=1 (saves ~215 ms startup).
+let _esModules;
+const getESModules = () => (_esModules ??= require('./es-modules'));
 let _chalk;
 const getChalk = () => (_chalk ??= require('chalk'));
 let _cachedTransforms;
@@ -49,19 +95,12 @@ const getSizes = () => (_sizes ??= require('./plugins/sizes-plugin'));
 let _codeFrame;
 const getCodeFrame = () =>
   (_codeFrame ??= require('@babel/code-frame').default);
-let rolldownPromise = null;
-const getRolldown = () => (rolldownPromise ??= import('rolldown'));
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
 
 // The syntax of the ES modules for apps, besides import and export. It's the same
 // as in the CommonJS files, so that their speed can be compared.
 const ES_MODULE_LANGUAGE = 'ECMASCRIPT5_STRICT';
-
-// Makes the same packages without Closure, and with Rolldown for all of them. They
-// behave the same, so this is for checking behavior, and takes a second. It isn't what
-// we ship, so its size, memory and speed mean nothing.
-const IS_FAST_BUILD = process.env.FAST_BUILD === '1';
 
 // Default to building in experimental mode. If the release channel is set via
 // an environment variable, then check if it's "experimental".
@@ -567,7 +606,7 @@ function getPlugins(
       isBundleOfESModules(bundle, bundleType) && {
         name: 'exports-of-es-modules',
         renderChunk(source) {
-          return addExports(source, bundle.entry);
+          return getESModules().addExports(source, bundle.entry);
         },
       },
       {
@@ -679,7 +718,7 @@ function usesRolldown(bundle, bundleType) {
 }
 
 function isBundleOfESModules(bundle, bundleType) {
-  return bundleType === ESM_PROD && isESModuleOfApp(bundle);
+  return bundleType === ESM_PROD && getESModules().isESModuleOfApp(bundle);
 }
 
 async function createBundle(bundle, bundleType) {
@@ -811,9 +850,12 @@ async function createBundle(bundle, bundleType) {
         await result.write(rollupOutputOptions);
       }
       if (isBundleOfESModules(bundle, bundleType)) {
-        writeESModuleEntries(mainOutputPath, bundle.entry);
+        getESModules().writeESModuleEntries(mainOutputPath, bundle.entry);
         if (!IS_FAST_BUILD) {
-          await checkWhatBundlersLeaveOut(mainOutputPath, bundle.entry);
+          await getESModules().checkWhatBundlersLeaveOut(
+            mainOutputPath,
+            bundle.entry
+          );
         }
       }
     } catch (error) {
@@ -986,6 +1028,54 @@ async function createFastBundle(bundle, bundleType) {
   );
   const isESMApp = isBundleOfESModules(bundle, bundleType);
 
+  // For non-ESM bundles, compute static banner/footer once so Rolldown wraps in Rust
+  // with zero JS renderChunk N-API crossings or 1 MB string copies.
+  let banner;
+  let footer;
+  let wrapPlugin = null;
+  if (isESMApp) {
+    wrapPlugin = {
+      name: 'fast-wrap-and-exports',
+      renderChunk(source) {
+        let out = Wrappers.wrapWithTopLevelDefinitions(
+          source,
+          bundleType,
+          bundle.global,
+          filename,
+          bundle.moduleType,
+          bundle.wrapWithModuleBoundaries
+        );
+        out = getESModules().addExports(out, bundle.entry);
+        return Wrappers.wrapWithLicenseHeader(
+          out,
+          bundleType,
+          bundle.global,
+          filename,
+          bundle.moduleType
+        );
+      },
+    };
+  } else {
+    const sentinel = '/*__REACT_FAST_WRAP_SENTINEL__*/';
+    const wrapped = Wrappers.wrapWithLicenseHeader(
+      Wrappers.wrapWithTopLevelDefinitions(
+        sentinel,
+        bundleType,
+        bundle.global,
+        filename,
+        bundle.moduleType,
+        bundle.wrapWithModuleBoundaries
+      ),
+      bundleType,
+      bundle.global,
+      filename,
+      bundle.moduleType
+    );
+    const idx = wrapped.indexOf(sentinel);
+    banner = wrapped.slice(0, idx);
+    footer = wrapped.slice(idx + sentinel.length);
+  }
+
   const plugins = [
     dynamicImports(),
     {
@@ -1016,29 +1106,7 @@ async function createFastBundle(bundle, bundleType) {
         isProduction && bundle.minifyWithProdErrorCodes !== false,
     }),
     bundle.entry.includes('server-external-runtime') && externalRuntime(),
-    {
-      name: 'fast-wrap-and-exports',
-      renderChunk(source) {
-        let out = Wrappers.wrapWithTopLevelDefinitions(
-          source,
-          bundleType,
-          bundle.global,
-          filename,
-          bundle.moduleType,
-          bundle.wrapWithModuleBoundaries
-        );
-        if (isESMApp) {
-          out = addExports(out, bundle.entry);
-        }
-        return Wrappers.wrapWithLicenseHeader(
-          out,
-          bundleType,
-          bundle.global,
-          filename,
-          bundle.moduleType
-        );
-      },
-    },
+    wrapPlugin,
   ].filter(Boolean);
 
   const result = await rolldown({
@@ -1070,9 +1138,11 @@ async function createFastBundle(bundle, bundleType) {
       exports: 'auto',
       externalLiveBindings: false,
       comments: {legal: true, annotation: true, jsdoc: false},
+      ...(banner ? {banner} : null),
+      ...(footer ? {footer} : null),
     });
     if (isESMApp) {
-      writeESModuleEntries(mainOutputPath, bundle.entry);
+      getESModules().writeESModuleEntries(mainOutputPath, bundle.entry);
     }
   } finally {
     await result.close();
@@ -1119,15 +1189,16 @@ async function buildEverything() {
     }
   }
 
-  // Start Rust pre-strip and Rolldown ESM import in parallel with cleaning build/.
+  // Reuse the early t=0ms warmUp started at top of module if available.
   const warmUpPromise =
-    !isWatchMode && fastStrip.isAvailable()
+    earlyWarmUpPromise ??
+    (!isWatchMode && fastStrip.isAvailable()
       ? fastStrip.warmUp({
           stripUseStrict: IS_FAST_BUILD,
           includeErrorCodes: IS_FAST_BUILD,
           packageNames: requestedPackages,
         })
-      : Promise.resolve();
+      : Promise.resolve());
   if (IS_FAST_BUILD) {
     getRolldown();
   }
