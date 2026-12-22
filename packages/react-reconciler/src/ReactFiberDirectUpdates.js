@@ -1429,9 +1429,8 @@ export function takeOutdatedUpdates(
   let outdated: OutdatedChildren | null = null;
   for (let i = 0; i < updates.length; i += DirectUpdateLength) {
     const fiber: Fiber = updates[i];
-    // If it's only removed or moved, its props stay the same.
-    const nextProps =
-      updates[i + 3] === null ? updates[i + 1] : fiber.memoizedProps;
+    // An entry for something that's added, removed or moved has no props.
+    const nextProps = updates[i + 3] === null ? updates[i + 1] : null;
     if (isOutdated(fiber, nextProps)) {
       outdated = outdated || new Map();
       const child = getChildOfUpdate(permanentParent, updates, i);

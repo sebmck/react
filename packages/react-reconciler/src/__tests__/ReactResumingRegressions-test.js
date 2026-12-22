@@ -985,6 +985,75 @@ describe('ReactResumingRegressions', () => {
     );
   });
 
+  it('continues after a provider with a new value was removed', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setIsRemoved;
+    let setText;
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <b /> : null;
+    }
+    const row = <Row />;
+    function Provider({value}) {
+      const [isRemoved, _setIsRemoved] = useState(false);
+      setIsRemoved = _setIsRemoved;
+      return (
+        <div>{isRemoved ? null : <Context value={value}>{row}</Context>}</div>
+      );
+    }
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <p>
+          <Provider value={value} />
+        </p>
+      );
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    ReactNoop.flushSync(() => setIsRemoved(true));
+    // If this threw, it would start over.
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <p>
+        <div />
+      </p>,
+    );
+  });
+
   it.each(['context', 'context as a child', 'store'])(
     'updates a new reader of a %s that changed while it was paused',
     async kind => {
