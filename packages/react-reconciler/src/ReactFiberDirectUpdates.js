@@ -828,7 +828,7 @@ function updateChildrenOfProps(
 }
 
 // Whether a child still is the fragment or nested array that has this fiber.
-export function isSameFragment(fiber: Fiber, nextChild: any): boolean {
+function isSameFragment(fiber: Fiber, nextChild: any): boolean {
   if (
     fiber.tag !== Fragment ||
     typeof nextChild !== 'object' ||
@@ -860,7 +860,7 @@ export function unwrapTopLevelFragment(children: any): any {
     : children;
 }
 
-export function isSamePortal(fiber: Fiber, nextChild: any): boolean {
+function isSamePortal(fiber: Fiber, nextChild: any): boolean {
   return (
     fiber.tag === HostPortal &&
     typeof nextChild === 'object' &&
@@ -870,14 +870,6 @@ export function isSamePortal(fiber: Fiber, nextChild: any): boolean {
     nextChild.containerInfo === fiber.stateNode.containerInfo &&
     nextChild.implementation === fiber.stateNode.implementation
   );
-}
-
-export function getChildrenOfPortal(portal: any): any {
-  return portal.children || [];
-}
-
-export function getChildrenOfFragment(nextChild: any): any {
-  return isArray(nextChild) ? nextChild : nextChild.props.children;
 }
 
 function canChangeChildrenDirectly(parent: Fiber): boolean {
@@ -1077,6 +1069,48 @@ function updateChildren(
   return status;
 }
 
+// The ref of the last child that getNextProps was called for.
+export let refOfNextProps: any = null;
+
+export const OtherNode: {} = {};
+
+// The next props of a node, or `OtherNode` if the next child is another one.
+export function getNextProps(child: Fiber, nextChild: any): any {
+  refOfNextProps = null;
+  if (typeof nextChild !== 'object') {
+    // It's a string or a number.
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    const nextText = isText(nextChild) ? '' + nextChild : '';
+    return child.tag === HostText && nextText !== '' ? nextText : OtherNode;
+  }
+  switch (child.tag) {
+    case HostText:
+      return OtherNode;
+    case HostPortal:
+      return isSamePortal(child, nextChild)
+        ? nextChild.children || []
+        : OtherNode;
+    case Fragment:
+      return child.ref === null && isSameFragment(child, nextChild)
+        ? isArray(nextChild)
+          ? nextChild
+          : nextChild.props.children
+        : OtherNode;
+  }
+  if (
+    nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
+    child.key !== nextChild.key ||
+    child.elementType !== nextChild.type
+  ) {
+    return OtherNode;
+  }
+  const {props} = nextChild;
+  if (props.ref !== undefined) {
+    refOfNextProps = props.ref;
+  }
+  return props;
+}
+
 // Updates a node with the next child that's in the same place.
 function updateChild(
   child: Fiber,
@@ -1091,53 +1125,37 @@ function updateChild(
     // From a render that was abandoned. It would stay in memory.
     releaseWork(child);
   }
-  if (child.tag === HostText) {
-    if (!isText(nextChild)) {
-      return NeedsFiber;
-    }
-    // It's a string or a number.
-    // eslint-disable-next-line react-internal/safe-string-coercion
-    const nextText = '' + nextChild;
-    if (child.memoizedProps === nextText) {
-      return Unchanged;
-    }
-    pushUpdate(updates, child, nextText, null, null);
-    flagsOfUpdates |= HostUpdate;
-    return UpdatedDirectly;
-  }
-  if (!canUpdateDirectly(child)) {
-    return AlwaysNeedsFiber;
-  }
-  if (typeof nextChild !== 'object') {
-    return NeedsFiber;
-  }
-  if (__DEV__ && nextChild._debugInfo != null) {
+  if (
+    __DEV__ &&
+    typeof nextChild === 'object' &&
+    (nextChild as any)._debugInfo != null
+  ) {
     // The fiber has a copy of this.
     return NeedsFiber;
   }
-  if (child.tag === HostPortal) {
-    return isSamePortal(child, nextChild)
-      ? updateElement(child, getChildrenOfPortal(nextChild), null, updates)
-      : NeedsFiber;
+  const nextProps = getNextProps(child, nextChild);
+  return nextProps === OtherNode
+    ? NeedsFiber
+    : updateNode(child, nextProps, refOfNextProps, updates);
+}
+
+function updateNode(
+  fiber: Fiber,
+  nextProps: any,
+  nextRef: any,
+  updates: DirectUpdates,
+): DirectUpdateStatus {
+  if (fiber.tag === HostText) {
+    if (fiber.memoizedProps === nextProps) {
+      return Unchanged;
+    }
+    pushUpdate(updates, fiber, nextProps, null, null);
+    flagsOfUpdates |= HostUpdate;
+    return UpdatedDirectly;
   }
-  if (child.tag === Fragment) {
-    return isSameFragment(child, nextChild)
-      ? updateElement(child, getChildrenOfFragment(nextChild), null, updates)
-      : NeedsFiber;
-  }
-  if (
-    nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
-    child.elementType !== nextChild.type
-  ) {
-    return NeedsFiber;
-  }
-  const nextRef = nextChild.props.ref;
-  return updateElement(
-    child,
-    nextChild.props,
-    nextRef !== undefined ? nextRef : null,
-    updates,
-  );
+  return canUpdateDirectly(fiber)
+    ? updateElement(fiber, nextProps, nextRef, updates)
+    : AlwaysNeedsFiber;
 }
 
 function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
@@ -1205,16 +1223,9 @@ export function updateDirectly(
   const length = isFirst ? 0 : updates.length;
   endOfUpdates = length;
   flagsOfUpdates = staticFlagsOfUpdates = NoFlags;
-  let status: DirectUpdateStatus = NeedsFiber;
-  if (child.tag === HostText) {
-    status = UpdatedDirectly;
-    pushUpdate(updates, child, nextProps, null, null);
-    flagsOfUpdates |= HostUpdate;
-  } else if (canUpdateDirectly(child)) {
-    status = updateElement(child, nextProps, nextRef, updates);
-    // This one gets its fiber right away.
-    child.mode &= ~NeedsFiberOnceMode;
-  }
+  const status = updateNode(child, nextProps, nextRef, updates);
+  // This one gets its fiber right away.
+  child.mode &= ~NeedsFiberOnceMode;
   if (status > UpdatedDirectly) {
     keepEarlyRenders(updates, length, endOfUpdates);
     if (!isFirst && updates.length !== length) {

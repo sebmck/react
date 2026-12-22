@@ -86,15 +86,13 @@ import {
   canHaveDirectUpdates,
   discardDirectUpdates,
   hasSameAttributes,
-  isText,
   rendersNothing,
   markStructureChanged,
-  getChildrenOfFragment,
-  getChildrenOfPortal,
+  OtherNode,
+  getNextProps,
+  refOfNextProps,
   hasAddedElements,
   resetAddedElements,
-  isSameFragment,
-  isSamePortal,
   unwrapTopLevelFragment,
   updateDirectly,
 } from './ReactFiberDirectUpdates';
@@ -2571,56 +2569,20 @@ export function reconcileChildrenInPlace(
     if (__DEV__ && child._debugNeedsRemount) {
       break;
     }
-    let nextProps: any;
-    let nextRef = null;
-    let isUnchanged;
-    let didCompareProps = false;
-    if (typeof nextChild === 'object') {
-      if (child.ref === null && isSameFragment(child, nextChild)) {
-        nextProps = getChildrenOfFragment(nextChild);
-        isUnchanged =
-          child.memoizedProps === nextProps &&
-          !mayHaveContextChange &&
-          !includesSomeLane(child.lanes | child.childLanes, lanes);
-      } else if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
-        if (
-          child.key !== nextChild.key ||
-          child.elementType !== nextChild.type ||
-          nextChild.type === REACT_FRAGMENT_TYPE
-        ) {
-          break;
-        }
-        nextProps = nextChild.props;
-        if (nextProps.ref !== undefined) {
-          nextRef = nextProps.ref;
-        }
-        const comparison =
-          !mayHaveContextChange &&
-          child.ref === nextRef &&
-          !includesSomeLane(child.lanes | child.childLanes, lanes)
-            ? compareWithProps(child, nextProps)
-            : NeedsWork;
-        isUnchanged = comparison === Unchanged;
-        didCompareProps = comparison === HasDifferentProps;
-      } else if (isSamePortal(child, nextChild)) {
-        nextProps = getChildrenOfPortal(nextChild);
-        isUnchanged = false;
-      } else {
-        break;
-      }
-    } else if (isText(nextChild) && child.tag === HostText) {
-      // It's a string or a number.
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      const nextText: string = '' + (nextChild as any);
-      if (nextText.length === 0) {
-        break;
-      }
-      nextProps = nextText;
-      isUnchanged = child.memoizedProps === nextProps;
-    } else {
+    const nextProps = getNextProps(child, nextChild);
+    if (nextProps === OtherNode) {
       break;
     }
-    if (isUnchanged) {
+    const nextRef = refOfNextProps;
+    const comparison =
+      child.tag === HostText ||
+      (!mayHaveContextChange &&
+        child.ref === nextRef &&
+        !includesSomeLane(child.lanes | child.childLanes, lanes))
+        ? compareWithProps(child, nextProps)
+        : NeedsWork;
+    const didCompareProps = comparison === HasDifferentProps;
+    if (comparison === Unchanged) {
       disconnectUnusedWork(child, workInProgress);
     } else if (
       mayHaveDirectUpdates &&
