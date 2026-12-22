@@ -277,14 +277,15 @@ export default class ReactFlightWebpackPlugin {
             chunkGroup.chunks.forEach(function (c) {
               // eslint-disable-next-line no-for-of-loops/no-for-of-loops
               for (const file of c.files) {
+                // The other files can come before the one we're looking for.
                 if (!(file.endsWith('.js') || file.endsWith('.mjs'))) {
-                  return;
+                  continue;
                 }
                 if (
                   file.endsWith('.hot-update.js') ||
                   file.endsWith('.hot-update.mjs')
                 )
-                  return;
+                  continue;
                 chunks.push(c.id, file);
                 break;
               }
