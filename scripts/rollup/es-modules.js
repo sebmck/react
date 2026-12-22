@@ -167,6 +167,58 @@ if (process.env.NODE_ENV === 'production') {
 `;
 }
 
+// What an app gets if it only uses a part of React. `rest` is only in the code for what
+// it doesn't use.
+const APPS_WITH_PART_OF_REACT = {
+  react: {
+    code: file => `import React from ${file}; console.log(React.useState);`,
+    codeWithRest: file =>
+      `import React from ${file}; console.log(React.cloneElement);`,
+    rest: 'The argument must be a React element',
+  },
+  'react-dom/client': {
+    code: file => `export {createRoot} from ${file};`,
+    codeWithRest: file => `export {hydrateRoot} from ${file};`,
+    rest: '$$reactFormReplay',
+  },
+};
+
+// Any step of the build could change what a bundler can leave out, and nothing else
+// would notice. So this bundles a small app with the finished file.
+async function checkWhatBundlersLeaveOut(productionFile, entry) {
+  const app = APPS_WITH_PART_OF_REACT[entry];
+  if (app === undefined) {
+    return;
+  }
+  const {rolldown} = await import('rolldown');
+  const file = JSON.stringify(path.resolve(productionFile));
+  const hasRest = async code => {
+    const bundle = await rolldown({
+      input: 'app',
+      external: ['react', 'react-dom', 'scheduler'],
+      plugins: [
+        {
+          name: 'app',
+          resolveId: id => (id === 'app' ? id : null),
+          load: id => (id === 'app' ? code : null),
+        },
+      ],
+    });
+    const {output} = await bundle.generate({format: 'es'});
+    await bundle.close();
+    return output[0].code.includes(app.rest);
+  };
+  if (!(await hasRest(app.codeWithRest(file)))) {
+    throw new Error(`"${app.rest}" isn't in ${entry} anymore.`);
+  }
+  if (await hasRest(app.code(file))) {
+    throw new Error(
+      `A bundler can't leave out what an app doesn't use of ${entry} anymore. ` +
+        `This app has "${app.rest}" in it: ${app.code(file)}`
+    );
+  }
+}
+
 function writeESModuleEntries(productionFile, entry) {
   const file = path.basename(productionFile);
   fs.writeFileSync(
@@ -186,4 +238,5 @@ module.exports = {
   getNamesInSource,
   addExports,
   writeESModuleEntries,
+  checkWhatBundlersLeaveOut,
 };
