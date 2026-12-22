@@ -43,6 +43,13 @@ describe('ReactOwnerStacks', () => {
     waitFor = require('internal-test-utils').waitFor;
   });
 
+  // Owner stacks are cut off after 10,000. Rendering that many takes too long, so this
+  // pretends that all but 500 of them exist already, and the one of the caller.
+  function almostReachOwnerStackLimit() {
+    React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE.recentlyCreatedOwnerStacks =
+      10000 - 500 + 1;
+  }
+
   function normalizeCodeLocInfo(str) {
     return (
       str &&
@@ -54,11 +61,7 @@ describe('ReactOwnerStacks', () => {
 
   it('behavior in production', () => {
     if (!__DEV__) {
-      if (gate('fb')) {
-        expect(React).toHaveProperty('captureOwnerStack', undefined);
-      } else {
-        expect(React).not.toHaveProperty('captureOwnerStack');
-      }
+      expect(React).not.toHaveProperty('captureOwnerStack');
     }
   });
 
@@ -110,6 +113,9 @@ describe('ReactOwnerStacks', () => {
   // @gate __DEV__
   it('cuts off at the owner stack limit', async () => {
     function App({siblingsBeforeStackOne}) {
+      if (siblingsBeforeStackOne > 0) {
+        almostReachOwnerStackLimit();
+      }
       const children = [];
       for (
         let i = 0;
@@ -144,13 +150,7 @@ describe('ReactOwnerStacks', () => {
     }
 
     await act(() => {
-      ReactNoop.render(
-        <App
-          key="one"
-          // Should be the value with of `ownerStackLimit` with `__VARIANT__` so that we see the cutoff
-          siblingsBeforeStackOne={500}
-        />,
-      );
+      ReactNoop.render(<App key="one" siblingsBeforeStackOne={500} />);
     });
 
     expect({
@@ -160,11 +160,9 @@ describe('ReactOwnerStacks', () => {
     }).toEqual({
       pendingTimers: 0,
       stackOne: '\n    in App (at **)',
-      stackTwo: __VARIANT__
-        ? // captured right after cutoff
-          '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in App (at **)',
+      stackTwo:
+        // captured right after cutoff
+        '\n    in UnknownOwner (at **)',
     });
 
     await act(() => {
@@ -183,16 +181,12 @@ describe('ReactOwnerStacks', () => {
       stackTwo: normalizeCodeLocInfo(stackTwo),
     }).toEqual({
       pendingTimers: 0,
-      stackOne: __VARIANT__
-        ? // We re-rendered immediately so not enough time has ellapsed to reset the limit.
-          '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in App (at **)',
-      stackTwo: __VARIANT__
-        ? // We re-rendered immediately so not enough time has ellapsed to reset the limit.
-          '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in App (at **)',
+      stackOne:
+        // We re-rendered immediately so not enough time has ellapsed to reset the limit.
+        '\n    in UnknownOwner (at **)',
+      stackTwo:
+        // We re-rendered immediately so not enough time has ellapsed to reset the limit.
+        '\n    in UnknownOwner (at **)',
     });
 
     // advance time so that we reset the limit
@@ -203,9 +197,7 @@ describe('ReactOwnerStacks', () => {
         <App
           // TODO: Owner Stacks should update on re-render.
           key="three"
-          // We reset after <App /> so we need to render one more
-          // to have similar cutoff as the initial render (key="one")
-          siblingsBeforeStackOne={501}
+          siblingsBeforeStackOne={500}
         />,
       );
     });
@@ -217,17 +209,18 @@ describe('ReactOwnerStacks', () => {
     }).toEqual({
       pendingTimers: 0,
       stackOne: '\n    in App (at **)',
-      stackTwo: __VARIANT__
-        ? // captured right after cutoff
-          '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in App (at **)',
+      stackTwo:
+        // captured right after cutoff
+        '\n    in UnknownOwner (at **)',
     });
   });
 
   // @gate __DEV__
   it('Fiber: resets the owner stack limit periodically', async () => {
     function App({siblingsBeforeStackOne, timeout}) {
+      if (siblingsBeforeStackOne > 0) {
+        almostReachOwnerStackLimit();
+      }
       const children = [];
       for (
         let i = 0;
@@ -272,7 +265,6 @@ describe('ReactOwnerStacks', () => {
       ReactNoop.render(
         <App
           key="one"
-          // Should be the value with of `ownerStackLimit` with `__VARIANT__` so that we see the cutoff
           siblingsBeforeStackOne={500}
           timeout={
             new Promise(resolve =>
@@ -312,18 +304,19 @@ describe('ReactOwnerStacks', () => {
     }).toEqual({
       pendingTimers: 0,
       stackOne: '\n    in App (at **)',
-      stackTwo: __VARIANT__
-        ? // We don't reset in Fiber until we start a new render.
-          // Here we just continued after a ping.
-          '\n    in UnknownOwner (at **)' + '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in OwnerStackDelayed (at **)' + '\n    in App (at **)',
+      stackTwo:
+        // We don't reset in Fiber until we start a new render.
+        // Here we just continued after a ping.
+        '\n    in UnknownOwner (at **)' + '\n    in UnknownOwner (at **)',
     });
   });
 
   // @gate __DEV__
   it('Fizz: resets the owner stack limit periodically', async () => {
     function App({siblingsBeforeStackOne, timeout}) {
+      if (siblingsBeforeStackOne > 0) {
+        almostReachOwnerStackLimit();
+      }
       const children = [];
       for (
         let i = 0;
@@ -367,7 +360,6 @@ describe('ReactOwnerStacks', () => {
     ReactNoopServer.render(
       <App
         key="one"
-        // Should be the value with of `ownerStackLimit` with `__VARIANT__` so that we see the cutoff
         siblingsBeforeStackOne={500}
         timeout={
           new Promise(resolve =>
@@ -405,12 +397,10 @@ describe('ReactOwnerStacks', () => {
     }).toEqual({
       pendingTimers: 0,
       stackOne: '\n    in App (at **)',
-      stackTwo: __VARIANT__
-        ? // We don't reset in Fiber until we start a new render.
-          // Here we just continued after a ping.
-          '\n    in UnknownOwner (at **)' + '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in OwnerStackDelayed (at **)' + '\n    in App (at **)',
+      stackTwo:
+        // We don't reset in Fiber until we start a new render.
+        // Here we just continued after a ping.
+        '\n    in UnknownOwner (at **)' + '\n    in UnknownOwner (at **)',
     });
   });
 });

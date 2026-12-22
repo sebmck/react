@@ -1,0 +1,22 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMComponent.js b/packages/react-dom-bindings/src/client/ReactDOMComponent.js
+index ca2491664c..cb525026b5 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMComponent.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMComponent.js
+@@ -679,12 +679,14 @@ function setProp(
+     case 'suppressHydrationWarning':
+     case 'defaultValue': // Reserved
+     case 'defaultChecked':
+-    case 'innerHTML':
+-    case 'ref': {
+-      // TODO: `ref` is pretty common, should we move it up?
++    case 'innerHTML': {
+       // Noop
+       break;
+     }
++    case 'ref': {
++      // It isn't a mutation.
++      return;
++    }
+     case 'autoFocus': {
+       // We polyfill it separately on the client during commit.
+       // We could have excluded it in the property list instead of

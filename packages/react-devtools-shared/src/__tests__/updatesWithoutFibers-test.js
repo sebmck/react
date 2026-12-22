@@ -32,9 +32,9 @@ describe('updates without fibers', () => {
     Scheduler = require('scheduler');
   });
 
-  const {render} = getVersionedRenderImplementation();
+  const {render, getContainer} = getVersionedRenderImplementation();
 
-  function mount(create) {
+  function createApp(create) {
     set = null;
     function App() {
       const [value, setValue] = React.useState(0);
@@ -42,7 +42,11 @@ describe('updates without fibers', () => {
       set = set || setValue;
       return create(value);
     }
-    utils.act(() => render(<App />));
+    return <App />;
+  }
+
+  function mount(create) {
+    utils.act(() => render(createApp(create)));
   }
 
   // The name of each component that rendered in the last commit, with what's recorded.
@@ -228,5 +232,144 @@ describe('updates without fibers', () => {
     expect(printStore(store)).toContain('<Leaf>');
     expect(getIDs()).toEqual(ids);
     expect(getTitle()).toBe(2);
+  });
+
+  // @reactVersion >= 19.0
+  it('updates what is inside of a Suspense boundary', () => {
+    const Leaf = ({value}) => <i>{value}</i>;
+    mount(value => (
+      <div>
+        <React.Suspense name="boundary" fallback={null}>
+          <Leaf value={value} />
+          {value % 2 === 1 ? <Leaf key="added" value={value} /> : null}
+        </React.Suspense>
+      </div>
+    ));
+    const before = printStore(store);
+    for (let i = 1; i < 6; i++) {
+      utils.act(() => set(i));
+      const after = printStore(store);
+      if (i % 2 === 1) {
+        expect(after).toContain('<Leaf key="added">');
+      } else {
+        expect(after).toBe(before);
+      }
+    }
+  });
+
+  // @reactVersion >= 19.0
+  it('shows a boundary that suspends again next to one that only updates', async () => {
+    const resolvers = [];
+    const promises = [0, 1].map(
+      i => new Promise(resolve => (resolvers[i] = () => resolve('data'))),
+    );
+    const Data = ({value}) => React.use(promises[value >> 1]);
+    const Leaf = ({value}) => <i>{value}</i>;
+    const app = createApp(value => (
+      <div>
+        <React.Suspense name="suspends" fallback={<em />}>
+          <Data value={value} />
+        </React.Suspense>
+        <React.Suspense name="updates" fallback={null}>
+          <Leaf value={value} />
+        </React.Suspense>
+      </div>
+    ));
+    await utils.actAsync(() => render(app));
+    await utils.actAsync(() => resolvers[0]());
+    const before = printStore(store);
+    expect(before).toContain('<Data>');
+    expect(before).toContain('<Leaf>');
+    await utils.actAsync(() => set(1));
+    expect(printStore(store)).toBe(before);
+    await utils.actAsync(() => set(2));
+    expect(printStore(store)).not.toContain('<Data>');
+    expect(printStore(store)).toContain('<Leaf>');
+    await utils.actAsync(() => resolvers[1]());
+    expect(printStore(store)).toBe(before);
+    await utils.actAsync(() => set(3));
+    expect(printStore(store)).toBe(before);
+  });
+
+  // @reactVersion >= 18.0
+  it('keeps what is inside of a hidden element if only its props changed', () => {
+    const Same = React.memo(function Same() {
+      return <i />;
+    });
+    // Elements are filtered by default.
+    mount(value => (
+      <section>
+        <p title={value}>
+          <Same />
+          <Same />
+        </p>
+      </section>
+    ));
+    const before = printStore(store);
+    const ids = [1, 2].map(i => store.getElementAtIndex(i).id);
+    for (let i = 1; i < 4; i++) {
+      utils.act(() => set(i));
+      expect(printStore(store)).toBe(before);
+      expect([1, 2].map(j => store.getElementAtIndex(j).id)).toEqual(ids);
+    }
+  });
+
+  // @reactVersion >= 18.0
+  it('visits elements that have no fiber next to something that updates', () => {
+    const Leaf = ({value}) => <i>{value}</i>;
+    // Elements are filtered by default.
+    mount(value => (
+      <section>
+        <p>
+          <b>
+            <u /> text
+          </b>
+          text
+        </p>
+        <Leaf value={value} />
+        {value > 1 ? <Leaf key="added" value={value} /> : null}
+      </section>
+    ));
+    const before = printStore(store);
+    utils.act(() => set(1));
+    expect(printStore(store)).toBe(before);
+    utils.act(() => set(2));
+    expect(printStore(store)).toContain('<Leaf key="added">');
+    utils.act(() => set(3));
+    expect(printStore(store)).toContain('<Leaf key="added">');
+    utils.act(() => set(0));
+    expect(printStore(store)).toBe(before);
+  });
+
+  // @reactVersion >= 18.0
+  it('finds the component of elements that were added without a fiber', () => {
+    const App = ({value}) => (
+      <section>
+        {value > 0 ? <b title={value} /> : null}
+        <p>
+          {value > 1 ? (
+            <i>
+              <u />
+            </i>
+          ) : null}
+        </p>
+      </section>
+    );
+    for (let i = 0; i < 4; i++) {
+      utils.act(() => render(<App value={i} />));
+      const app = store.getElementAtIndex(0).id;
+      getContainer()
+        .querySelectorAll('*')
+        .forEach(node => {
+          expect(global.agent.getIDForHostInstance(node)?.id).toBe(app);
+        });
+    }
+    utils.act(() => render(null));
+    expect(store.numElements).toBe(0);
+    // Without any component, and removed without a fiber.
+    utils.act(() => render(<p title="p" />));
+    expect(store.roots).toHaveLength(1);
+    utils.act(() => render(null));
+    expect(store.roots).toHaveLength(0);
   });
 });

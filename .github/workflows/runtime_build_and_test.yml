@@ -226,18 +226,6 @@ jobs:
           - "-r=stable --env=production"
           - "-r=experimental --env=development"
           - "-r=experimental --env=production"
-          - "-r=www-classic --env=development --variant=false"
-          - "-r=www-classic --env=production --variant=false"
-          - "-r=www-classic --env=development --variant=true"
-          - "-r=www-classic --env=production --variant=true"
-          - "-r=www-modern --env=development --variant=false"
-          - "-r=www-modern --env=production --variant=false"
-          - "-r=www-modern --env=development --variant=true"
-          - "-r=www-modern --env=production --variant=true"
-          - "-r=xplat --env=development --variant=false"
-          - "-r=xplat --env=development --variant=true"
-          - "-r=xplat --env=production --variant=false"
-          - "-r=xplat --env=production --variant=true"
           # TODO: Test more persistent configurations?
           - "-r=stable --env=development --persistent"
           - "-r=experimental --env=development --persistent"
@@ -400,22 +388,6 @@ jobs:
           -r=stable --env=production,
           -r=experimental --env=development,
           -r=experimental --env=production,
-
-          # TODO: Update test config to support www build tests
-          # - "-r=www-classic --env=development --variant=false"
-          # - "-r=www-classic --env=production --variant=false"
-          # - "-r=www-classic --env=development --variant=true"
-          # - "-r=www-classic --env=production --variant=true"
-          # - "-r=www-modern --env=development --variant=false"
-          # - "-r=www-modern --env=production --variant=false"
-          # - "-r=www-modern --env=development --variant=true"
-          # - "-r=www-modern --env=production --variant=true"
-
-          # TODO: Update test config to support xplat build tests
-          # - "-r=xplat --env=development --variant=false"
-          # - "-r=xplat --env=development --variant=true"
-          # - "-r=xplat --env=production --variant=false"
-          # - "-r=xplat --env=production --variant=true"
 
           # TODO: Test more persistent configurations?
         ]
@@ -582,10 +554,6 @@ jobs:
       - name: Display structure of build
         run: ls -R build
       - run: echo ${{ github.event.pull_request.head.sha || github.sha }} >> build/COMMIT_SHA
-      - name: Scrape warning messages
-        run: |
-          mkdir -p ./build/__test_utils__
-          node ./scripts/print-warnings/print-warnings.js > build/__test_utils__/ReactAllWarnings.js
         # Compress build directory into a single tarball for easy download
       - run: tar -zcvf ./build.tgz ./build
         # TODO: Migrate scripts to use `build` directory instead of `build2`
@@ -1093,10 +1061,6 @@ jobs:
           pattern: _build_*
           path: build
           merge-multiple: true
-      - name: Scrape warning messages
-        run: |
-          mkdir -p ./build/__test_utils__
-          node ./scripts/print-warnings/print-warnings.js > build/__test_utils__/ReactAllWarnings.js
       - name: Display structure of build for PR
         run: ls -R build
       - run: echo ${{ github.event.pull_request.head.sha || github.sha }} >> build/COMMIT_SHA

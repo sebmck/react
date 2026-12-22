@@ -36,7 +36,7 @@ import type {
 } from './ReactFiberConfig';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
-import type {ConcurrentUpdate} from './ReactFiberConcurrentUpdates';
+import type {StateUpdate} from './ReactFiberStateQueue';
 import type {ComponentStackNode} from 'react-server/src/ReactFizzComponentStack';
 import type {ThenableState} from './ReactFiberThenable';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
@@ -72,7 +72,6 @@ export type ContextDependency<T> = {
 };
 
 export type Dependencies = {
-  lanes: Lanes,
   firstContext: ContextDependency<mixed> | null,
   _debugThenableState?: null | ThenableState, // DEV-only
   ...
@@ -236,6 +235,7 @@ type BaseFiberRootProperties = {
   // is holding back. Only meaningful while one of them is set.
   suspendedCommitLanes: Lanes,
   // Top context object, used by renderSubtreeIntoContainer
+  // These only exist without disableLegacyContext.
   context: Object | null,
   pendingContext: Object | null,
 
@@ -248,7 +248,7 @@ type BaseFiberRootProperties = {
   callbackNode: any,
   callbackPriority: Lane,
   expirationTimes: LaneMap<number>,
-  hiddenUpdates: LaneMap<Array<ConcurrentUpdate> | null>,
+  hiddenUpdates: LaneMap<Array<StateUpdate<any, any>> | null>,
 
   pendingLanes: Lanes,
   suspendedLanes: Lanes,

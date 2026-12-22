@@ -18,7 +18,6 @@ const argv = require('minimist')(process.argv.slice(2));
 const Modules = require('./modules');
 const Bundles = require('./bundles');
 const Stats = require('./stats');
-const Sync = require('./sync');
 const sizes = require('./plugins/sizes-plugin');
 const useForks = require('./plugins/use-forks-plugin');
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
@@ -29,9 +28,18 @@ const {selectShard, writeShardTimings} = require('./sharding');
 const {asyncRimRaf} = require('./utils');
 const codeFrame = require('@babel/code-frame').default;
 const Wrappers = require('./wrappers');
+const {
+  isESModuleOfApp,
+  addExports,
+  writeESModuleEntries,
+} = require('./es-modules');
 const commonjs = require('@rollup/plugin-commonjs');
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
+
+// The syntax of the ES modules for apps, besides import and export. It's the same
+// as in the CommonJS files, so that their speed can be compared.
+const ES_MODULE_LANGUAGE = 'ECMASCRIPT5_STRICT';
 
 // Default to building in experimental mode. If the release channel is set via
 // an environment variable, then check if it's "experimental".
@@ -59,15 +67,9 @@ const {
   NODE_PROFILING,
   BUN_DEV,
   BUN_PROD,
-  FB_WWW_DEV,
-  FB_WWW_PROD,
-  FB_WWW_PROFILING,
   RN_OSS_DEV,
   RN_OSS_PROD,
   RN_OSS_PROFILING,
-  RN_FB_DEV,
-  RN_FB_PROD,
-  RN_FB_PROFILING,
   BROWSER_SCRIPT,
   CJS_DTS,
   ESM_DTS,
@@ -107,8 +109,6 @@ const requestedBundleNames = parseRequestedNames(
 );
 const forcePrettyOutput = argv.pretty;
 const isWatchMode = argv.watch;
-const syncFBSourcePath = argv['sync-fbsource'];
-const syncWWWPath = argv['sync-www'];
 
 // Non-ES2015 stuff applied before closure compiler.
 const babelPlugins = [
@@ -232,15 +232,9 @@ function getFormat(bundleType) {
     case NODE_PROFILING:
     case BUN_DEV:
     case BUN_PROD:
-    case FB_WWW_DEV:
-    case FB_WWW_PROD:
-    case FB_WWW_PROFILING:
     case RN_OSS_DEV:
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
-    case RN_FB_DEV:
-    case RN_FB_PROD:
-    case RN_FB_PROFILING:
     case CJS_DTS:
       return `cjs`;
     case ESM_DEV:
@@ -259,20 +253,14 @@ function isProductionBundleType(bundleType) {
     case ESM_DEV:
     case NODE_DEV:
     case BUN_DEV:
-    case FB_WWW_DEV:
     case RN_OSS_DEV:
-    case RN_FB_DEV:
       return false;
     case ESM_PROD:
     case NODE_PROD:
     case BUN_PROD:
     case NODE_PROFILING:
-    case FB_WWW_PROD:
-    case FB_WWW_PROFILING:
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
-    case RN_FB_PROD:
-    case RN_FB_PROFILING:
     case BROWSER_SCRIPT:
     case CJS_DTS:
     case ESM_DTS:
@@ -285,14 +273,10 @@ function isProductionBundleType(bundleType) {
 function isProfilingBundleType(bundleType) {
   switch (bundleType) {
     case NODE_ES2015:
-    case FB_WWW_DEV:
-    case FB_WWW_PROD:
     case NODE_DEV:
     case NODE_PROD:
     case BUN_DEV:
     case BUN_PROD:
-    case RN_FB_DEV:
-    case RN_FB_PROD:
     case RN_OSS_DEV:
     case RN_OSS_PROD:
     case ESM_DEV:
@@ -301,9 +285,7 @@ function isProfilingBundleType(bundleType) {
     case CJS_DTS:
     case ESM_DTS:
       return false;
-    case FB_WWW_PROFILING:
     case NODE_PROFILING:
-    case RN_FB_PROFILING:
     case RN_OSS_PROFILING:
       return true;
     default:
@@ -311,31 +293,16 @@ function isProfilingBundleType(bundleType) {
   }
 }
 
-function getBundleTypeFlags(bundleType) {
-  const isFBWWWBundle =
-    bundleType === FB_WWW_DEV ||
-    bundleType === FB_WWW_PROD ||
-    bundleType === FB_WWW_PROFILING;
-  const isRNBundle =
-    bundleType === RN_OSS_DEV ||
-    bundleType === RN_OSS_PROD ||
-    bundleType === RN_OSS_PROFILING ||
-    bundleType === RN_FB_DEV ||
-    bundleType === RN_FB_PROD ||
-    bundleType === RN_FB_PROFILING;
-
-  const isFBRNBundle =
-    bundleType === RN_FB_DEV ||
-    bundleType === RN_FB_PROD ||
-    bundleType === RN_FB_PROFILING;
-
-  const shouldStayReadable = isFBWWWBundle || isRNBundle || forcePrettyOutput;
-
+// Resolves imports of React's own packages like Node does. Otherwise they lead to
+// the ES modules for apps, which only exist after a build.
+function resolveOwnPackages() {
   return {
-    isFBWWWBundle,
-    isRNBundle,
-    isFBRNBundle,
-    shouldStayReadable,
+    name: 'resolve-own-packages',
+    resolveId(importee, importer) {
+      return importer && /^react(-dom)?(\/|$)/.test(importee)
+        ? require.resolve(importee)
+        : null;
+    },
   };
 }
 
@@ -374,7 +341,7 @@ function getPlugins(
     const isProfiling = isProfilingBundleType(bundleType);
 
     const needsMinifiedByClosure =
-      bundleType !== ESM_PROD &&
+      (bundleType !== ESM_PROD || usesRolldown(bundle, bundleType)) &&
       bundleType !== ESM_DEV &&
       // TODO(@poteto) figure out ICE in closure compiler for eslint-plugin-react-hooks (ts)
       bundle.tsconfig == null;
@@ -410,6 +377,7 @@ function getPlugins(
       },
       // Ensure we don't try to bundle any fbjs modules.
       forbidFBJSImports(),
+      resolveOwnPackages(),
       // Use Node resolution mechanism.
       resolve({
         // `external` rollup config takes care of marking builtins as externals
@@ -463,8 +431,7 @@ function getPlugins(
             globalName,
             filename,
             moduleType,
-            bundle.wrapWithModuleBoundaries,
-            bundle.wrapWithNodeDevGuard
+            bundle.wrapWithModuleBoundaries
           );
         },
       },
@@ -488,7 +455,9 @@ function getPlugins(
               ? 'ECMASCRIPT_2020'
               : bundleType === BROWSER_SCRIPT
                 ? 'ECMASCRIPT5'
-                : 'ECMASCRIPT5_STRICT',
+                : usesRolldown(bundle, bundleType)
+                  ? ES_MODULE_LANGUAGE
+                  : 'ECMASCRIPT5_STRICT',
           emit_use_strict:
             bundleType !== BROWSER_SCRIPT &&
             bundleType !== ESM_PROD &&
@@ -519,6 +488,12 @@ function getPlugins(
           trailingComma: 'none',
           bracketSpacing: true,
         }),
+      usesRolldown(bundle, bundleType) && {
+        name: 'exports-of-es-modules',
+        renderChunk(source) {
+          return addExports(source, bundle.entry);
+        },
+      },
       {
         name: 'license-and-signature-header',
         renderChunk(source) {
@@ -595,41 +570,13 @@ function shouldSkipBundle(bundle, bundleType) {
   return false;
 }
 
-function resolveEntryFork(resolvedEntry, isFBBundle, isDev) {
+function resolveEntryFork(resolvedEntry, isDev) {
   // Pick which entry point fork to use:
-  // .modern.fb.js
-  // .classic.fb.js
-  // .fb.js
   // .stable.js
   // .experimental.js
   // .js
   // or any of those plus .development.js
 
-  if (isFBBundle) {
-    const resolvedFBEntry = resolvedEntry.replace(
-      '.js',
-      __EXPERIMENTAL__ ? '.modern.fb.js' : '.classic.fb.js'
-    );
-    const devFBEntry = resolvedFBEntry.replace('.js', '.development.js');
-    if (isDev && fs.existsSync(devFBEntry)) {
-      return devFBEntry;
-    }
-    if (fs.existsSync(resolvedFBEntry)) {
-      return resolvedFBEntry;
-    }
-    const resolvedGenericFBEntry = resolvedEntry.replace('.js', '.fb.js');
-    const devGenericFBEntry = resolvedGenericFBEntry.replace(
-      '.js',
-      '.development.js'
-    );
-    if (isDev && fs.existsSync(devGenericFBEntry)) {
-      return devGenericFBEntry;
-    }
-    if (fs.existsSync(resolvedGenericFBEntry)) {
-      return resolvedGenericFBEntry;
-    }
-    // Even if it's a FB bundle we fallthrough to pick stable or experimental if we don't have an FB fork.
-  }
   const resolvedForkedEntry = resolvedEntry.replace(
     '.js',
     __EXPERIMENTAL__ ? '.experimental.js' : '.stable.js'
@@ -645,6 +592,12 @@ function resolveEntryFork(resolvedEntry, isFBBundle, isDev) {
   return resolvedEntry;
 }
 
+// Bundles move from Rollup to Rolldown one kind at a time. Both take the same
+// plugins.
+function usesRolldown(bundle, bundleType) {
+  return bundleType === ESM_PROD && isESModuleOfApp(bundle);
+}
+
 async function createBundle(bundle, bundleType) {
   const filename = getFilename(bundle, bundleType);
   const logKey =
@@ -652,11 +605,8 @@ async function createBundle(bundle, bundleType) {
   const format = getFormat(bundleType);
   const packageName = Packaging.getPackageName(bundle.entry);
 
-  const {isFBWWWBundle, isFBRNBundle} = getBundleTypeFlags(bundleType);
-
   const resolvedEntry = resolveEntryFork(
     require.resolve(bundle.entry),
-    isFBWWWBundle || isFBRNBundle,
     !isProductionBundleType(bundleType)
   );
 
@@ -752,8 +702,13 @@ async function createBundle(bundle, bundleType) {
   } else {
     console.log(`${chalk.bgYellow.black(' BUILDING ')} ${logKey}`);
     try {
-      const result = await rollup.rollup(rollupConfig);
-      await result.write(rollupOutputOptions);
+      if (usesRolldown(bundle, bundleType)) {
+        await buildWithRolldown(rollupConfig, mainOutputPath, format);
+        writeESModuleEntries(mainOutputPath, bundle.entry);
+      } else {
+        const result = await rollup.rollup(rollupConfig);
+        await result.write(rollupOutputOptions);
+      }
     } catch (error) {
       console.log(`${chalk.bgRed.black(' OH NOES! ')} ${logKey}\n`);
       handleRollupError(error);
@@ -761,6 +716,27 @@ async function createBundle(bundle, bundleType) {
     }
     console.log(`${chalk.bgGreen.black(' COMPLETE ')} ${logKey}\n`);
   }
+}
+
+async function buildWithRolldown(rollupConfig, outputPath, format) {
+  const {rolldown} = await import('rolldown');
+  const result = await rolldown({
+    input: rollupConfig.input,
+    treeshake: rollupConfig.treeshake,
+    external: rollupConfig.external,
+    onwarn: rollupConfig.onwarn,
+    plugins: rollupConfig.plugins,
+    // Rolldown can resolve and replace without plugins. But the bundles that
+    // still use Rollup need the plugins, and both should do the same.
+    checks: {preferBuiltinFeature: false, bundlerTimings: false},
+  });
+  await result.write({
+    file: outputPath,
+    format,
+    // React's own comments are only useful in its source.
+    comments: {legal: true, annotation: true, jsdoc: false},
+  });
+  await result.close();
 }
 
 function handleRollupWarning(warning) {
@@ -859,15 +835,9 @@ async function buildEverything() {
       [bundle, NODE_PROFILING],
       [bundle, BUN_DEV],
       [bundle, BUN_PROD],
-      [bundle, FB_WWW_DEV],
-      [bundle, FB_WWW_PROD],
-      [bundle, FB_WWW_PROFILING],
       [bundle, RN_OSS_DEV],
       [bundle, RN_OSS_PROD],
       [bundle, RN_OSS_PROFILING],
-      [bundle, RN_FB_DEV],
-      [bundle, RN_FB_PROD],
-      [bundle, RN_FB_PROFILING],
       [bundle, BROWSER_SCRIPT],
       [bundle, CJS_DTS],
       [bundle, ESM_DTS]
@@ -915,14 +885,8 @@ async function buildEverything() {
   );
   writeShardTimings(shardTimings);
 
-  await Packaging.copyAllShims();
+  await Packaging.copyRNShims();
   await Packaging.prepareNpmPackages();
-
-  if (syncFBSourcePath) {
-    await Sync.syncReactNative(syncFBSourcePath);
-  } else if (syncWWWPath) {
-    await Sync.syncReactDom('build/facebook-www', syncWWWPath);
-  }
 
   console.log(Stats.printResults());
   if (!forcePrettyOutput) {

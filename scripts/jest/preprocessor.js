@@ -16,6 +16,9 @@ const pathToBabel = path.join(
   '../..',
   'package.json'
 );
+const pathToTransformInlineDev = require.resolve(
+  '../babel/transform-inline-dev'
+);
 const pathToTransformInfiniteLoops = require.resolve(
   '../babel/transform-prevent-infinite-loops'
 );
@@ -40,6 +43,7 @@ const babelOptions = {
     // For Node environment only. For builds, Rollup takes care of ESM.
     require.resolve('@babel/plugin-transform-modules-commonjs'),
 
+    pathToTransformInlineDev,
     pathToTransformInfiniteLoops,
     pathToTransformTestGatePragma,
 
@@ -133,6 +137,7 @@ module.exports = {
       __filename,
       pathToBabel,
       pathToBabelrc,
+      pathToTransformInlineDev,
       pathToTransformInfiniteLoops,
       pathToTransformTestGatePragma,
       pathToTransformReactVersionPragma,

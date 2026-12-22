@@ -20,7 +20,7 @@ yarn build-react /tmp/before main
 yarn build-react /tmp/after
 ```
 
-The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`.
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
 
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
 
@@ -40,16 +40,18 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
 | `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
-| `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
+| `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app that only uses `createRoot`, and in one that only uses `hydrateRoot`, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |
-| `yarn test-all` | Runs React's own tests in ten setups, and lists what failed in each. `yarn test-all stable xplat` runs only those, and `yarn test-all stable -- ReactHooks` only some tests. Known failures are in [BRANCH.md](../../BRANCH.md#-tests). |
+| `yarn test-all` | Runs React's own tests in five setups, and lists what failed in each. `yarn test-all stable experimental` runs only those, and `yarn test-all stable -- ReactHooks` only some tests. Known failures are in [BRANCH.md](../../BRANCH.md#-tests). |
 | `yarn trace-app /tmp/before /tmp/after 42 all --component r/2/5` | Runs one app that `compare-apps` found again, and shows what each build did to a component, or each call of a function in React. The top of [trace-app.js](trace-app.js) has its options. |
 | `yarn test-without <commit> ReactHooks` | Runs tests with a change to the source and without it, to see if they check it. What's after the commit goes to `yarn test`, and `uncommitted` instead of a commit takes what isn't committed yet. It works in a temporary copy. |
 
 `PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#-profiling).
+
+`yarn check-es-modules /tmp/after` checks that an app gets one copy of React, no matter how it and its libraries import it. It needs a build with the development and the production files. It skips bundlers that aren't installed, and says which. To include Vite, add a folder that has it in `node_modules`.
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
@@ -59,4 +61,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 - Times only mean something on a machine that isn't doing anything else. `rows` and `updates` measure the first build a second time, as `<name> again`. If another build differs by less than that one did in any round, there's a `?` behind the number, because it could be chance. For small differences, use `yarn instructions`.
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
-- With the feature `viewtransition`, a build where `setProp` in `ReactDOMComponent.js` counts a changed `ref` as a mutation has more elements in its transitions than one where it doesn't.
+- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps`, it only reports what none of these explains:
+  - `refs`: a changed `ref` doesn't count as a change in a view transition.
+  - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
+  - `names`: elements don't keep the names of a view transition that's done.

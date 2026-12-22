@@ -7,96 +7,25 @@
  * @flow
  */
 
-// UpdateQueue is a linked list of prioritized updates.
-//
-// Like fibers, update queues come in pairs: a current queue, which represents
-// the visible state of the screen, and a work-in-progress queue, which can be
-// mutated and processed asynchronously before it is committed — a form of
-// double buffering. If a work-in-progress render is discarded before finishing,
-// we create a new work-in-progress by cloning the current queue.
-//
-// Both queues share a persistent, singly-linked list structure. To schedule an
-// update, we append it to the end of both queues. Each queue maintains a
-// pointer to first update in the persistent list that hasn't been processed.
-// The work-in-progress pointer always has a position equal to or greater than
-// the current queue, since we always work on that one. The current queue's
-// pointer is only updated during the commit phase, when we swap in the
-// work-in-progress.
-//
-// For example:
-//
-//   Current pointer:           A - B - C - D - E - F
-//   Work-in-progress pointer:              D - E - F
-//                                          ^
-//                                          The work-in-progress queue has
-//                                          processed more updates than current.
-//
-// The reason we append to both queues is because otherwise we might drop
-// updates without ever processing them. For example, if we only add updates to
-// the work-in-progress queue, some updates could be lost whenever a work-in
-// -progress render restarts by cloning from current. Similarly, if we only add
-// updates to the current queue, the updates will be lost whenever an already
-// in-progress queue commits and swaps with the current queue. However, by
-// adding to both queues, we guarantee that the update will be part of the next
-// work-in-progress. (And because the work-in-progress queue becomes the
-// current queue once it commits, there's no danger of applying the same
-// update twice.)
-//
-// Prioritization
-// --------------
-//
-// Updates are not sorted by priority, but by insertion; new updates are always
-// appended to the end of the list.
-//
-// The priority is still important, though. When processing the update queue
-// during the render phase, only the updates with sufficient priority are
-// included in the result. If we skip an update because it has insufficient
-// priority, it remains in the queue to be processed later, during a lower
-// priority render. Crucially, all updates subsequent to a skipped update also
-// remain in the queue *regardless of their priority*. That means high priority
-// updates are sometimes processed twice, at two separate priorities. We also
-// keep track of a base state, that represents the state before the first
-// update in the queue is applied.
-//
-// For example:
-//
-//   Given a base state of '', and the following queue of updates
-//
-//     A1 - B2 - C1 - D2
-//
-//   where the number indicates the priority, and the update is applied to the
-//   previous state by appending a letter, React will process these updates as
-//   two separate renders, one per distinct priority level:
-//
-//   First render, at priority 1:
-//     Base state: ''
-//     Updates: [A1, C1]
-//     Result state: 'AC'
-//
-//   Second render, at priority 2:
-//     Base state: 'A'            <-  The base state does not include C1,
-//                                    because B2 was skipped.
-//     Updates: [B2, C1, D2]      <-  C1 was rebased on top of B2
-//     Result state: 'ABCD'
-//
-// Because we process updates in insertion order, and rebase high priority
-// updates when preceding updates are skipped, the final result is deterministic
-// regardless of priority. Intermediate state may vary according to system
-// resources, but the final state is always the same.
-
-import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
+import type {StateUpdate} from './ReactFiberStateQueue';
 
 import {
   NoLane,
   NoLanes,
   OffscreenLane,
-  isSubsetOfLanes,
-  mergeLanes,
-  removeLanes,
-  peekRunningActionThenable,
+  includesSomeLane,
 } from './ReactFiberLane';
+import {
+  addBaseUpdates,
+  addPendingUpdate,
+  applyUpdates,
+  createStateUpdate,
+  hasUpdates,
+  laneOfAppliedUpdate,
+  resetDidReadFromEntangledAsyncAction,
+} from './ReactFiberStateQueue';
 import {
   enterDisallowedContextReadInDEV,
   exitDisallowedContextReadInDEV,
@@ -111,12 +40,11 @@ import getComponentNameFromFiber from './getComponentNameFromFiber';
 
 import {StrictLegacyMode} from './ReactTypeOfMode';
 import {
-  markSkippedUpdateLanes,
   isUnsafeClassRenderPhaseUpdate,
-  isHiddenUpdateInRender,
+  scheduleUpdateOnFiber,
 } from './ReactFiberWorkLoop';
 import {
-  enqueueConcurrentClassUpdate,
+  enqueueConcurrentUpdate,
   unsafe_markUpdateLaneFromFiberToRoot,
 } from './ReactFiberConcurrentUpdates';
 import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
@@ -124,26 +52,21 @@ import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
 import assign from 'shared/assign';
 import {entangleTransitionsOfQueue} from './ReactFiberAsyncAction';
 
-export type Update<State> = {
-  lane: Lane,
-
+export type ClassUpdate = {
   tag: 0 | 1 | 2 | 3,
   payload: any,
   callback: (() => mixed) | null,
-
-  next: Update<State> | null,
 };
 
-export type SharedQueue<State> = {
-  pending: Update<State> | null,
+type ClassStateQueue<State> = {
+  pending: Array<StateUpdate<State, ClassUpdate>> | null,
   hiddenCallbacks: Array<() => mixed> | null,
 };
 
-export type UpdateQueue<State> = {
+export type ClassUpdateQueue<State> = {
   baseState: State,
-  firstBaseUpdate: Update<State> | null,
-  lastBaseUpdate: Update<State> | null,
-  shared: SharedQueue<State>,
+  baseQueue: Array<StateUpdate<State, ClassUpdate>> | null,
+  queue: ClassStateQueue<State>,
   callbacks: Array<() => mixed> | null,
 };
 
@@ -158,7 +81,7 @@ export const CaptureUpdate = 3;
 let hasForceUpdate = false;
 
 let didWarnUpdateInsideUpdate;
-let currentlyProcessingQueue: ?SharedQueue<$FlowFixMe>;
+let currentlyProcessingQueue: ?ClassStateQueue<any>;
 export let resetCurrentlyProcessingQueue: () => void;
 if (__DEV__) {
   didWarnUpdateInsideUpdate = false;
@@ -168,70 +91,56 @@ if (__DEV__) {
   };
 }
 
-export function initializeUpdateQueue<State>(fiber: Fiber): void {
-  const queue: UpdateQueue<State> = {
-    baseState: fiber.memoizedState,
-    firstBaseUpdate: null,
-    lastBaseUpdate: null,
-    shared: {
-      pending: null,
-      hiddenCallbacks: null,
-    },
-    callbacks: null,
-  };
-  fiber.updateQueue = queue;
+function createUpdateQueue<State>(
+  baseState: State,
+  baseQueue: Array<StateUpdate<State, ClassUpdate>> | null,
+  queue: ClassStateQueue<State>,
+): ClassUpdateQueue<State> {
+  return {baseState, baseQueue, queue, callbacks: null};
 }
 
-export function cloneUpdateQueue<State>(
-  current: Fiber,
+export function initializeUpdateQueue(fiber: Fiber): void {
+  fiber.updateQueue = createUpdateQueue(fiber.memoizedState, null, {
+    pending: null,
+    hiddenCallbacks: null,
+  });
+}
+
+export function cloneUpdateQueue(
+  current: Fiber | null,
   workInProgress: Fiber,
 ): void {
   // Clone the update queue from current. Unless it's already a clone.
-  const queue: UpdateQueue<State> = workInProgress.updateQueue as any;
-  const currentQueue: UpdateQueue<State> = current.updateQueue as any;
-  if (queue === currentQueue) {
-    const clone: UpdateQueue<State> = {
-      baseState: currentQueue.baseState,
-      firstBaseUpdate: currentQueue.firstBaseUpdate,
-      lastBaseUpdate: currentQueue.lastBaseUpdate,
-      shared: currentQueue.shared,
-      callbacks: null,
-    };
-    workInProgress.updateQueue = clone;
+  const queue: ClassUpdateQueue<any> = workInProgress.updateQueue as any;
+  if (current !== null && queue === current.updateQueue) {
+    workInProgress.updateQueue = createUpdateQueue(
+      queue.baseState,
+      queue.baseQueue,
+      queue.queue,
+    );
   }
 }
 
-export function createUpdate(lane: Lane): Update<mixed> {
-  const update: Update<mixed> = {
-    lane,
-
-    tag: UpdateState,
-    payload: null,
-    callback: null,
-
-    next: null,
-  };
-  return update;
+export function createUpdate(): ClassUpdate {
+  return {tag: UpdateState, payload: null, callback: null};
 }
 
-export function enqueueUpdate<State>(
+export function enqueueUpdate(
   fiber: Fiber,
-  update: Update<State>,
+  update: ClassUpdate,
   lane: Lane,
 ): FiberRoot | null {
-  const updateQueue = fiber.updateQueue;
+  const updateQueue: ClassUpdateQueue<any> | null = fiber.updateQueue as any;
   if (updateQueue === null) {
     // Only occurs if the fiber has been unmounted.
     return null;
   }
 
-  const sharedQueue: SharedQueue<State> = (updateQueue as any).shared;
+  const queue = updateQueue.queue;
+  const stateUpdate = createStateUpdate<any, ClassUpdate>(lane, update);
 
   if (__DEV__) {
-    if (
-      currentlyProcessingQueue === sharedQueue &&
-      !didWarnUpdateInsideUpdate
-    ) {
+    if (currentlyProcessingQueue === queue && !didWarnUpdateInsideUpdate) {
       const componentName = getComponentNameFromFiber(fiber);
       console.error(
         'An update (setState, replaceState, or forceUpdate) was scheduled ' +
@@ -247,15 +156,7 @@ export function enqueueUpdate<State>(
   if (isUnsafeClassRenderPhaseUpdate(fiber)) {
     // This is an unsafe render phase update. Add directly to the update
     // queue so we can process it immediately during the current render.
-    const pending = sharedQueue.pending;
-    if (pending === null) {
-      // This is the first update. Create a circular list.
-      update.next = update;
-    } else {
-      update.next = pending.next;
-      pending.next = update;
-    }
-    sharedQueue.pending = update;
+    addPendingUpdate(queue, stateUpdate);
 
     // Update the childLanes even though we're most likely already rendering
     // this fiber. This is for backwards compatibility in the case where you
@@ -263,107 +164,47 @@ export function enqueueUpdate<State>(
     // currently renderings (a pattern that is accompanied by a warning).
     return unsafe_markUpdateLaneFromFiberToRoot(fiber, lane);
   } else {
-    return enqueueConcurrentClassUpdate(fiber, sharedQueue, update, lane);
+    return enqueueConcurrentUpdate(fiber, queue, stateUpdate, lane);
   }
 }
 
-export function entangleTransitions(root: FiberRoot, fiber: Fiber, lane: Lane) {
-  const updateQueue = fiber.updateQueue;
-  if (updateQueue === null) {
-    // Only occurs if the fiber has been unmounted.
-    return;
+export function scheduleClassUpdate(
+  fiber: Fiber,
+  update: ClassUpdate,
+  lane: Lane,
+): FiberRoot | null {
+  const root = enqueueUpdate(fiber, update, lane);
+  if (root !== null) {
+    scheduleUpdateOnFiber(root, fiber, lane);
+    entangleTransitionsOfQueue(
+      root,
+      (fiber.updateQueue as any as ClassUpdateQueue<any>).queue,
+      lane,
+    );
   }
-
-  const sharedQueue: SharedQueue<mixed> = (updateQueue as any).shared;
-  entangleTransitionsOfQueue(root, sharedQueue, lane);
+  return root;
 }
 
-export function enqueueCapturedUpdate<State>(
+export function enqueueCapturedUpdate(
   workInProgress: Fiber,
-  capturedUpdate: Update<State>,
+  capturedUpdate: ClassUpdate,
+  lane: Lane,
 ) {
   // Captured updates are updates that are thrown by a child during the render
   // phase. They should be discarded if the render is aborted. Therefore,
   // we should only put them on the work-in-progress queue, not the current one.
-  let queue: UpdateQueue<State> = workInProgress.updateQueue as any;
-
-  // Check if the work-in-progress queue is a clone.
-  const current = workInProgress.alternate;
-  if (current !== null) {
-    const currentQueue: UpdateQueue<State> = current.updateQueue as any;
-    if (queue === currentQueue) {
-      // The work-in-progress queue is the same as current. This happens when
-      // we bail out on a parent fiber that then captures an error thrown by
-      // a child. Since we want to append the update only to the work-in
-      // -progress queue, we need to clone the updates. We usually clone during
-      // processUpdateQueue, but that didn't happen in this case because we
-      // skipped over the parent when we bailed out.
-      let newFirst = null;
-      let newLast = null;
-      const firstBaseUpdate = queue.firstBaseUpdate;
-      if (firstBaseUpdate !== null) {
-        // Loop through the updates and clone them.
-        let update: Update<State> = firstBaseUpdate;
-        do {
-          const clone: Update<State> = {
-            lane: update.lane,
-
-            tag: update.tag,
-            payload: update.payload,
-            // When this update is rebased, we should not fire its
-            // callback again.
-            callback: null,
-
-            next: null,
-          };
-          if (newLast === null) {
-            newFirst = newLast = clone;
-          } else {
-            newLast.next = clone;
-            newLast = clone;
-          }
-          // $FlowFixMe[incompatible-type] we bail out when we get a null
-          update = update.next;
-        } while (update !== null);
-
-        // Append the captured update the end of the cloned list.
-        // $FlowFixMe[invalid-compare]
-        if (newLast === null) {
-          newFirst = newLast = capturedUpdate;
-        } else {
-          newLast.next = capturedUpdate;
-          newLast = capturedUpdate;
-        }
-      } else {
-        // There are no base updates.
-        newFirst = newLast = capturedUpdate;
-      }
-      queue = {
-        baseState: currentQueue.baseState,
-        firstBaseUpdate: newFirst,
-        lastBaseUpdate: newLast,
-        shared: currentQueue.shared,
-        callbacks: currentQueue.callbacks,
-      };
-      workInProgress.updateQueue = queue;
-      return;
-    }
-  }
-
-  // Append the update to the end of the list.
-  const lastBaseUpdate = queue.lastBaseUpdate;
-  if (lastBaseUpdate === null) {
-    queue.firstBaseUpdate = capturedUpdate;
-  } else {
-    lastBaseUpdate.next = capturedUpdate;
-  }
-  queue.lastBaseUpdate = capturedUpdate;
+  //
+  // The work-in-progress queue is the same as current if we bailed out on a parent
+  // fiber that then captures an error thrown by a child.
+  cloneUpdateQueue(workInProgress.alternate, workInProgress);
+  addBaseUpdates(workInProgress.updateQueue as any, [
+    createStateUpdate(lane, capturedUpdate),
+  ]);
 }
 
 function getStateFromUpdate<State>(
   workInProgress: Fiber,
-  queue: UpdateQueue<State>,
-  update: Update<State>,
+  update: ClassUpdate,
   prevState: State,
   nextProps: any,
   instance: any,
@@ -437,230 +278,59 @@ function getStateFromUpdate<State>(
   return prevState;
 }
 
-// The async action that is still running, if we read one of its updates.
-let pendingActionThenable: Thenable<void> | null = null;
-
-// Each call to processUpdateQueue should be accompanied by a call to this. It's
-// only in a separate function because in updateHostRoot, it must happen after
-// all the context stacks have been pushed to, to prevent a stack mismatch. A
-// bit unfortunate.
-export function suspendIfUpdateReadFromEntangledAsyncAction() {
-  // Check if this update is part of a pending async action. If so, we'll
-  // need to suspend until the action has finished, so that it's batched
-  // together with future updates in the same action.
-  // TODO: Once we support hooks inside useMemo (or an equivalent
-  // memoization boundary like Forget), hoist this logic so that it only
-  // suspends if the memo boundary produces a new value.
-  if (pendingActionThenable !== null) {
-    // TODO: Instead of the throwing the thenable directly, throw a
-    // special object like `use` does so we can detect if it's captured
-    // by userspace.
-    throw pendingActionThenable;
-  }
-}
-
 export function processUpdateQueue<State>(
   workInProgress: Fiber,
   props: any,
   instance: any,
   renderLanes: Lanes,
 ): void {
-  pendingActionThenable = null;
-
-  // This is always non-null on a ClassComponent or HostRoot
-  const queue: UpdateQueue<State> = workInProgress.updateQueue as any;
-
+  resetDidReadFromEntangledAsyncAction();
   hasForceUpdate = false;
 
+  // This is always non-null on a ClassComponent or HostRoot
+  const updateQueue: ClassUpdateQueue<State> =
+    workInProgress.updateQueue as any;
+  const current = workInProgress.alternate;
+
   if (__DEV__) {
-    currentlyProcessingQueue = queue.shared;
+    currentlyProcessingQueue = updateQueue.queue;
   }
 
-  let firstBaseUpdate = queue.firstBaseUpdate;
-  let lastBaseUpdate = queue.lastBaseUpdate;
-
-  // Check if there are pending updates. If so, transfer them to the base queue.
-  let pendingQueue = queue.shared.pending;
-  if (pendingQueue !== null) {
-    queue.shared.pending = null;
-
-    // The pending queue is circular. Disconnect the pointer between first
-    // and last so that it's non-circular.
-    const lastPendingUpdate = pendingQueue;
-    const firstPendingUpdate = lastPendingUpdate.next;
-    lastPendingUpdate.next = null;
-    // Append pending updates to base queue
-    if (lastBaseUpdate === null) {
-      firstBaseUpdate = firstPendingUpdate;
-    } else {
-      lastBaseUpdate.next = firstPendingUpdate;
-    }
-    lastBaseUpdate = lastPendingUpdate;
-
-    // If there's a current queue, and it's different from the base queue, then
-    // we need to transfer the updates to that queue, too. Because the base
-    // queue is a singly-linked list with no cycles, we can append to both
-    // lists and take advantage of structural sharing.
-    // TODO: Pass `current` as argument
-    const current = workInProgress.alternate;
-    if (current !== null) {
-      // This is always non-null on a ClassComponent or HostRoot
-      const currentQueue: UpdateQueue<State> = current.updateQueue as any;
-      const currentLastBaseUpdate = currentQueue.lastBaseUpdate;
-      if (currentLastBaseUpdate !== lastBaseUpdate) {
-        if (currentLastBaseUpdate === null) {
-          currentQueue.firstBaseUpdate = firstPendingUpdate;
-        } else {
-          currentLastBaseUpdate.next = firstPendingUpdate;
-        }
-        currentQueue.lastBaseUpdate = lastPendingUpdate;
-      }
-    }
-  }
-
-  // These values may change as we process the queue.
-  if (firstBaseUpdate !== null) {
-    // Iterate through the list of updates to compute the result.
-    let newState = queue.baseState;
-    // TODO: Don't need to accumulate this. Instead, we can remove renderLanes
-    // from the original lanes.
-    let newLanes: Lanes = NoLanes;
-
-    let newBaseState = null;
-    let newFirstBaseUpdate = null;
-    let newLastBaseUpdate: null | Update<State> = null;
-
-    let update: Update<State> = firstBaseUpdate;
+  if (hasUpdates(updateQueue)) {
+    workInProgress.lanes = NoLanes;
     do {
-      // An extra OffscreenLane bit is added to updates that were made to
-      // a hidden tree, so that we can distinguish them from updates that were
-      // already there when the tree was hidden.
-      const updateLane = removeLanes(update.lane, OffscreenLane);
-      const isHiddenUpdate = updateLane !== update.lane;
-
-      // Check if this update was made while the tree was hidden. If so, then
-      // it's not a "base" update and we should disregard the extra base lanes
-      // that were added to renderLanes when we entered the Offscreen tree. We
-      // should not disregard the lanes that are entangled with the lanes we
-      // started working on at the root: those are being rendered, too.
-      const shouldSkipUpdate = isHiddenUpdate
-        ? !isHiddenUpdateInRender(updateLane)
-        : !isSubsetOfLanes(renderLanes, updateLane);
-
-      if (shouldSkipUpdate) {
-        // Priority is insufficient. Skip this update. If this is the first
-        // skipped update, the previous update/state is the new base
-        // update/state.
-        const clone: Update<State> = {
-          lane: updateLane,
-
-          tag: update.tag,
-          payload: update.payload,
-          callback: update.callback,
-
-          next: null,
-        };
-        if (newLastBaseUpdate === null) {
-          newFirstBaseUpdate = newLastBaseUpdate = clone;
-          newBaseState = newState;
-        } else {
-          newLastBaseUpdate = newLastBaseUpdate.next = clone;
-        }
-        // Update the remaining priority in the queue.
-        newLanes = mergeLanes(newLanes, updateLane);
-      } else {
-        // This update does have sufficient priority.
-
-        // Check if this update is part of a pending async action. If so,
-        // we'll need to suspend until the action has finished, so that it's
-        // batched together with future updates in the same action.
-        const actionThenable = peekRunningActionThenable(updateLane);
-        if (actionThenable !== null) {
-          pendingActionThenable = actionThenable;
-        }
-
-        if (newLastBaseUpdate !== null) {
-          const clone: Update<State> = {
-            // This update is going to be committed so we never want uncommit
-            // it. Using NoLane works because 0 is a subset of all bitmasks, so
-            // this will never be skipped by the check above.
-            lane: NoLane,
-
-            tag: update.tag,
-            payload: update.payload,
-
-            // When this update is rebased, we should not fire its
-            // callback again.
-            callback: null,
-
-            next: null,
-          };
-          newLastBaseUpdate = newLastBaseUpdate.next = clone;
-        }
-
-        // Process this update.
-        newState = getStateFromUpdate(
-          workInProgress,
-          queue,
-          update,
-          newState,
-          props,
-          instance,
-        );
-        const callback = update.callback;
-        if (callback !== null) {
-          workInProgress.flags |= Callback;
-          if (isHiddenUpdate) {
-            workInProgress.flags |= Visibility;
+      workInProgress.memoizedState = applyUpdates<State, ClassUpdate>(
+        workInProgress,
+        updateQueue,
+        current !== null ? (current.updateQueue as any) : null,
+        (prevState, update) => {
+          const callback = update.callback;
+          // If an earlier render already showed this update, its callback was called.
+          if (callback !== null && laneOfAppliedUpdate !== NoLane) {
+            workInProgress.flags |= Callback;
+            if (includesSomeLane(laneOfAppliedUpdate, OffscreenLane)) {
+              workInProgress.flags |= Visibility;
+            }
+            if (updateQueue.callbacks === null) {
+              updateQueue.callbacks = [callback];
+            } else {
+              updateQueue.callbacks.push(callback);
+            }
           }
-          const callbacks = queue.callbacks;
-          if (callbacks === null) {
-            queue.callbacks = [callback];
-          } else {
-            callbacks.push(callback);
-          }
-        }
-      }
-      // $FlowFixMe[incompatible-type] we bail out when we get a null
-      update = update.next;
-      if (update === null) {
-        pendingQueue = queue.shared.pending;
-        if (pendingQueue === null) {
-          break;
-        } else {
-          // An update was scheduled from inside a reducer. Add the new
-          // pending updates to the end of the list and keep processing.
-          const lastPendingUpdate = pendingQueue;
-          // Intentionally unsound. Pending updates form a circular list, but we
-          // unravel them when transferring them to the base queue.
-          const firstPendingUpdate =
-            lastPendingUpdate.next as any as Update<State>;
-          lastPendingUpdate.next = null;
-          update = firstPendingUpdate;
-          queue.lastBaseUpdate = lastPendingUpdate;
-          queue.shared.pending = null;
-        }
-      }
-    } while (true);
-
-    if (newLastBaseUpdate === null) {
-      newBaseState = newState;
-    }
-
-    queue.baseState = newBaseState as any as State;
-    queue.firstBaseUpdate = newFirstBaseUpdate;
-    queue.lastBaseUpdate = newLastBaseUpdate;
-
-    // Set the remaining expiration time to be whatever is remaining in the queue.
-    // This should be fine because the only two other things that contribute to
-    // expiration time are props and context. We're already in the middle of the
-    // begin phase by the time we start processing the queue, so we've already
-    // dealt with the props. Context in components that specify
-    // shouldComponentUpdate is tricky; but we'll have to account for
-    // that regardless.
-    markSkippedUpdateLanes(newLanes);
-    workInProgress.lanes = newLanes;
-    workInProgress.memoizedState = newState;
+          return getStateFromUpdate(
+            workInProgress,
+            update,
+            prevState,
+            props,
+            instance,
+          );
+        },
+        renderLanes,
+        // The reducer above does that.
+        false,
+      );
+      // An update function may have scheduled another update.
+    } while (updateQueue.queue.pending !== null);
   }
 
   if (__DEV__) {
@@ -668,15 +338,22 @@ export function processUpdateQueue<State>(
   }
 }
 
-function callCallback(callback: () => mixed, context: any) {
-  if (typeof callback !== 'function') {
-    throw new Error(
-      'Invalid argument passed as callback. Expected a function. Instead ' +
-        `received: ${callback}`,
-    );
+function callCallbacks(
+  callbacks: Array<() => mixed> | null,
+  context: any,
+): void {
+  if (callbacks !== null) {
+    for (let i = 0; i < callbacks.length; i++) {
+      const callback = callbacks[i];
+      if (typeof callback !== 'function') {
+        throw new Error(
+          'Invalid argument passed as callback. Expected a function. Instead ' +
+            `received: ${callback}`,
+        );
+      }
+      callback.call(context);
+    }
   }
-
-  callback.call(context);
 }
 
 export function resetHasForceUpdateBeforeProcessing() {
@@ -687,50 +364,38 @@ export function checkHasForceUpdateAfterProcessing(): boolean {
   return hasForceUpdate;
 }
 
-export function deferHiddenCallbacks<State>(
-  updateQueue: UpdateQueue<State>,
-): void {
+export function deferHiddenCallbacks(updateQueue: ClassUpdateQueue<any>): void {
   // When an update finishes on a hidden component, its callback should not
   // be fired until/unless the component is made visible again. Stash the
   // callback on the shared queue object so it can be fired later.
   const newHiddenCallbacks = updateQueue.callbacks;
   if (newHiddenCallbacks !== null) {
-    const existingHiddenCallbacks = updateQueue.shared.hiddenCallbacks;
+    const existingHiddenCallbacks = updateQueue.queue.hiddenCallbacks;
     if (existingHiddenCallbacks === null) {
-      updateQueue.shared.hiddenCallbacks = newHiddenCallbacks;
+      updateQueue.queue.hiddenCallbacks = newHiddenCallbacks;
     } else {
-      updateQueue.shared.hiddenCallbacks =
+      updateQueue.queue.hiddenCallbacks =
         existingHiddenCallbacks.concat(newHiddenCallbacks);
     }
   }
 }
 
-export function commitHiddenCallbacks<State>(
-  updateQueue: UpdateQueue<State>,
+export function commitHiddenCallbacks(
+  updateQueue: ClassUpdateQueue<any>,
   context: any,
 ): void {
   // This component is switching from hidden -> visible. Commit any callbacks
   // that were previously deferred.
-  const hiddenCallbacks = updateQueue.shared.hiddenCallbacks;
-  if (hiddenCallbacks !== null) {
-    updateQueue.shared.hiddenCallbacks = null;
-    for (let i = 0; i < hiddenCallbacks.length; i++) {
-      const callback = hiddenCallbacks[i];
-      callCallback(callback, context);
-    }
-  }
+  const callbacks = updateQueue.queue.hiddenCallbacks;
+  updateQueue.queue.hiddenCallbacks = null;
+  callCallbacks(callbacks, context);
 }
 
-export function commitCallbacks<State>(
-  updateQueue: UpdateQueue<State>,
+export function commitCallbacks(
+  updateQueue: ClassUpdateQueue<any>,
   context: any,
 ): void {
   const callbacks = updateQueue.callbacks;
-  if (callbacks !== null) {
-    updateQueue.callbacks = null;
-    for (let i = 0; i < callbacks.length; i++) {
-      const callback = callbacks[i];
-      callCallback(callback, context);
-    }
-  }
+  updateQueue.callbacks = null;
+  callCallbacks(callbacks, context);
 }

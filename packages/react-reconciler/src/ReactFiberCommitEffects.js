@@ -13,7 +13,7 @@ import type {
   ProfilerPhase,
 } from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
-import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 import type {HookFlags} from './ReactHookEffectTags';
 import type {FragmentInstanceType} from './ReactFiberConfig';
@@ -522,7 +522,7 @@ export function commitClassDidMount(finishedWork: Fiber) {
 export function commitClassCallbacks(finishedWork: Fiber) {
   // TODO: I think this is now always non-null by the time it reaches the
   // commit phase. Consider removing the type check.
-  const updateQueue: UpdateQueue<mixed> | null =
+  const updateQueue: ClassUpdateQueue<mixed> | null =
     finishedWork.updateQueue as any;
   if (updateQueue !== null) {
     const instance = finishedWork.stateNode;
@@ -572,7 +572,7 @@ export function commitClassCallbacks(finishedWork: Fiber) {
 export function commitClassHiddenCallbacks(finishedWork: Fiber) {
   // Commit any callbacks that would have fired while the component
   // was hidden.
-  const updateQueue: UpdateQueue<mixed> | null =
+  const updateQueue: ClassUpdateQueue<mixed> | null =
     finishedWork.updateQueue as any;
   if (updateQueue !== null) {
     const instance = finishedWork.stateNode;
@@ -596,7 +596,7 @@ export function commitClassHiddenCallbacks(finishedWork: Fiber) {
 export function commitRootCallbacks(finishedWork: Fiber) {
   // TODO: I think this is now always non-null by the time it reaches the
   // commit phase. Consider removing the type check.
-  const updateQueue: UpdateQueue<mixed> | null =
+  const updateQueue: ClassUpdateQueue<mixed> | null =
     finishedWork.updateQueue as any;
   if (updateQueue !== null) {
     let instance = null;

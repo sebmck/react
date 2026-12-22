@@ -9,13 +9,15 @@
 
 'use strict';
 
-const React = require('react');
-const ReactDOMClient = require('react-dom/client');
-const act = require('internal-test-utils').act;
+let React;
+let ReactDOMClient;
+let act;
 
 // Helpers
-const testAllPermutations = async function (testCases) {
-  for (let i = 0; i < testCases.length; i += 2) {
+// With more than one part, this only starts with every nth case. It still updates
+// each of those to all other cases.
+const testAllPermutations = async function (testCases, part = 0, parts = 1) {
+  for (let i = part * 2; i < testCases.length; i += parts * 2) {
     const renderWithChildren = testCases[i];
     const expectedResultAfterRender = testCases[i + 1];
 
@@ -77,12 +79,20 @@ const expectChildren = function (container, children) {
  * faster to render and update.
  */
 describe('ReactMultiChildText', () => {
-  jest.setTimeout(30000);
+  beforeEach(() => {
+    jest.resetModules();
+    React = require('react');
+    ReactDOMClient = require('react-dom/client');
+    act = require('internal-test-utils').act;
+  });
 
-  it('should correctly handle all possible children for render and update', async () => {
-    spyOnDev(console, 'error').mockImplementation(() => {});
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function createTestCases() {
     // prettier-ignore
-    await testAllPermutations([
+    return [
       // basic values
       undefined, [],
       null, [],
@@ -167,17 +177,26 @@ describe('ReactMultiChildText', () => {
     
       [true, <div>{1.2}{''}{<div />}{'foo'}</div>, true, 1.2], [<div />, '1.2'],
       ['', 'foo', <div>{true}{<div />}{1.2}{''}</div>, 'foo'], ['', 'foo', <div />, 'foo'],
-    ]);
-    if (__DEV__) {
-      expect(console.error).toHaveBeenCalledTimes(2);
-      expect(console.error.mock.calls[0][0]).toMatch(
-        'Each child in a list should have a unique "key" prop.',
-      );
-      expect(console.error.mock.calls[1][0]).toMatch(
-        'Each child in a list should have a unique "key" prop.',
-      );
-    }
-  });
+    ];
+  }
+
+  // This is thousands of updates, so it's split to stay far from the time limit.
+  const PARTS = 8;
+  for (let part = 0; part < PARTS; part++) {
+    it(`should correctly handle all possible children for render and update (${part + 1} of ${PARTS})`, async () => {
+      spyOnDev(console, 'error').mockImplementation(() => {});
+      await testAllPermutations(createTestCases(), part, PARTS);
+      if (__DEV__) {
+        expect(console.error).toHaveBeenCalledTimes(2);
+        expect(console.error.mock.calls[0][0]).toMatch(
+          'Each child in a list should have a unique "key" prop.',
+        );
+        expect(console.error.mock.calls[1][0]).toMatch(
+          'Each child in a list should have a unique "key" prop.',
+        );
+      }
+    });
+  }
 
   it('should correctly handle bigint children for render and update', async () => {
     // prettier-ignore

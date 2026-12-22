@@ -29,7 +29,6 @@ import type {
   SuspenseState,
   SuspenseListRenderState,
 } from './ReactFiberSuspenseComponent';
-import type {SuspenseContext} from './ReactFiberSuspenseContext';
 import type {
   LegacyHiddenProps,
   OffscreenProps,
@@ -38,7 +37,7 @@ import type {
   OffscreenInstance,
   OffscreenVisibility,
 } from './ReactFiberOffscreenComponent';
-import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {RootState} from './ReactFiberRoot';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
@@ -91,7 +90,6 @@ import {
   ChildDeletion,
   ForceUpdateForLegacySuspense,
   StaticMask,
-  ShouldCapture,
   ForceClientRender,
   Passive,
   DidDefer,
@@ -139,9 +137,8 @@ import {
 import {
   processUpdateQueue,
   cloneUpdateQueue,
-  enqueueCapturedUpdate,
-  suspendIfUpdateReadFromEntangledAsyncAction,
 } from './ReactFiberClassUpdateQueue';
+import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {
   NoLane,
   NoLanes,
@@ -168,6 +165,7 @@ import {
   comparePlainChildren,
   getPlainNodes,
   hasPlainChildren,
+  nextPlainNodes,
 } from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
@@ -194,24 +192,19 @@ import {
   canRenderPartialChildren,
   markViewTransitionInParents,
 } from './ReactFiberPermanentTree';
-import {getParentOfChildren} from './ReactFiberPermanentFiber';
 import {
+  getHostContext,
   pushHostContext,
   pushHostContainer,
   getRootHostContainer,
 } from './ReactFiberHostContext';
 import {
-  suspenseStackCursor,
+  isFallbackForced,
   pushSuspenseListContext,
-  ForceSuspenseFallback,
-  hasSuspenseListContext,
-  setDefaultShallowSuspenseListContext,
-  setShallowSuspenseListContext,
   pushPrimaryTreeSuspenseHandler,
   pushFallbackTreeSuspenseHandler,
   pushDehydratedActivitySuspenseHandler,
   pushOffscreenSuspenseHandler,
-  pushVisibleOffscreenSuspenseHandler,
   pushVisibleLegacyHiddenSuspenseHandler,
   popSuspenseHandler,
 } from './ReactFiberSuspenseContext';
@@ -233,7 +226,6 @@ import {
   readContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
-  scheduleContextWorkOnParentPath,
 } from './ReactFiberNewContext';
 import {
   renderWithHooks,
@@ -300,6 +292,7 @@ import {
   OffscreenPassiveEffectsConnected,
 } from './ReactFiberOffscreenComponent';
 import {
+  captureUpdate,
   createClassErrorUpdate,
   initializeClassErrorUpdate,
 } from './ReactFiberThrow';
@@ -438,6 +431,10 @@ function forceUnmountCurrentAndReconcile(
   );
 }
 
+// Like every other component, one that uses forwardRef gets the same props object
+// if only its state changes. So the copies without the ref are kept.
+const propsWithoutRefs: WeakMap<interface {}, {[string]: any}> = new WeakMap();
+
 export function renderForwardRef(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -466,14 +463,18 @@ export function renderForwardRef(
     // `ref` is just a prop now, but `forwardRef` expects it to not appear in
     // the props object. This used to happen in the JSX runtime, but now we do
     // it here.
-    propsWithoutRef = {} as {[string]: any};
-    for (const key in nextProps) {
-      // Since `ref` should only appear in props via the JSX transform, we can
-      // assume that this is a plain object. So we don't need a
-      // hasOwnProperty check.
-      if (key !== 'ref') {
-        propsWithoutRef[key] = nextProps[key];
+    propsWithoutRef = propsWithoutRefs.get(nextProps);
+    if (propsWithoutRef === undefined) {
+      propsWithoutRef = {} as {[string]: any};
+      for (const key in nextProps) {
+        // Since `ref` should only appear in props via the JSX transform, we can
+        // assume that this is a plain object. So we don't need a
+        // hasOwnProperty check.
+        if (key !== 'ref') {
+          propsWithoutRef[key] = nextProps[key];
+        }
       }
+      propsWithoutRefs.set(nextProps, propsWithoutRef);
     }
   } else {
     propsWithoutRef = nextProps;
@@ -931,7 +932,7 @@ function updateOffscreenComponent(
     if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
       pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
     } else {
-      pushVisibleOffscreenSuspenseHandler(workInProgress);
+      pushFallbackTreeSuspenseHandler(workInProgress);
     }
     workInProgress.memoizedState = null;
   }
@@ -1784,11 +1785,8 @@ function updateClassComponent(
       }
       case true: {
         workInProgress.flags |= DidCapture;
-        workInProgress.flags |= ShouldCapture;
         // eslint-disable-next-line react-internal/prod-error-codes
         const error = new Error('Simulated error coming from DevTools');
-        const lane = pickArbitraryLane(renderLanes);
-        workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
         // Schedule the error boundary to re-render using updated state
         const root: FiberRoot | null = getWorkInProgressRoot();
         if (root === null) {
@@ -1796,14 +1794,14 @@ function updateClassComponent(
             'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
           );
         }
-        const update = createClassErrorUpdate(lane);
+        const update = createClassErrorUpdate();
         initializeClassErrorUpdate(
           update,
           root,
           workInProgress,
           createCapturedValueAtFiber(error, workInProgress),
         );
-        enqueueCapturedUpdate(workInProgress, update);
+        captureUpdate(workInProgress, update, renderLanes);
         break;
       }
     }
@@ -1964,7 +1962,9 @@ function callRender(workInProgress: Fiber, instance: any): any {
 
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
-  if (root.pendingContext) {
+  if (disableLegacyContext) {
+    // There's only the host context.
+  } else if (root.pendingContext) {
     pushTopLevelContextObject(
       workInProgress,
       root.pendingContext,
@@ -2043,7 +2043,8 @@ export function updateDehydratedHostRoot(
     element: nextChildren,
     isDehydrated: false,
   };
-  const updateQueue: UpdateQueue<RootState> = workInProgress.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<RootState> =
+    workInProgress.updateQueue as any;
   // `baseState` can always be the last state because the root doesn't
   // have reducer functions so it doesn't need rebasing.
   updateQueue.baseState = overrideState;
@@ -2198,10 +2199,13 @@ function updateHostComponent(
       nextProps.children,
       // It clones what changed.
       !isGestureRender(renderLanes),
+      true,
+      getHostContext,
     );
     if (status !== PlainNeedsFibers) {
       if (status === PlainUpdated) {
         workInProgress.flags |= HostUpdate;
+        workInProgress.updateQueue = nextPlainNodes;
       }
       return null;
     }
@@ -2458,8 +2462,7 @@ function shouldRemainOnFallback(
     const suspenseState: SuspenseState = current.memoizedState;
     // $FlowFixMe[invalid-compare]
     if (suspenseState === null) {
-      // Currently showing content. Don't hide it, even if ForceSuspenseFallback
-      // is true. More precise name might be "ForceRemainSuspenseFallback".
+      // Currently showing content. Don't hide it, even if the fallback is forced. More precise name might be "ForceRemainSuspenseFallback".
       // Note: This is a factoring smell. Can't remain on a fallback if there's
       // no fallback to remain on.
       return false;
@@ -2467,11 +2470,7 @@ function shouldRemainOnFallback(
   }
 
   // Not currently showing content. Consult the Suspense context.
-  const suspenseContext: SuspenseContext = suspenseStackCursor.current;
-  return hasSuspenseListContext(
-    suspenseContext,
-    ForceSuspenseFallback as SuspenseContext,
-  );
+  return isFallbackForced();
 }
 
 function getRemainingWorkInPrimaryTree(
@@ -3294,20 +3293,21 @@ export function updateDehydratedSuspenseComponent(
   }
 }
 
-function propagateSuspenseContextChange(
-  workInProgress: Fiber,
-  firstChild: null | Fiber,
-  renderLanes: Lanes,
-): void {
+// This goes through what's on the page, because that has the fallbacks. If this render
+// was paused before, its rows can still be from before they were shown.
+function propagateSuspenseContextChange(list: Fiber, renderLanes: Lanes): void {
   // Mark any Suspense boundaries with fallbacks as having work to do.
   // If they were previously forced into fallbacks, they may now be able
   // to unblock.
-  let node = firstChild;
+  let node = list.child;
+  if (node !== null) {
+    node.return = list;
+  }
   while (node !== null) {
     if (node.tag === SuspenseComponent) {
       const state: SuspenseState | null = node.memoizedState;
       if (state !== null) {
-        scheduleContextWorkOnFiber(node, renderLanes, workInProgress);
+        scheduleContextWorkOnFiber(node, renderLanes, list);
       }
     } else if (node.tag === SuspenseListComponent) {
       // If the tail is hidden there might not be an Suspense boundaries
@@ -3315,27 +3315,16 @@ function propagateSuspenseContextChange(
       // list itself.
       // We don't have to traverse to the children of the list since
       // the list will propagate the change when it rerenders.
-      scheduleContextWorkOnFiber(node, renderLanes, workInProgress);
+      scheduleContextWorkOnFiber(node, renderLanes, list);
     } else if (node.child !== null) {
-      const child = node.child;
-      const parent = getParentOfChildren(node);
-      if (parent === node) {
-        child.return = node;
-        node = child;
-        continue;
-      }
-      propagateSuspenseContextChange(parent, parent.child, renderLanes);
-      if (includesSomeLane(parent.childLanes, renderLanes)) {
-        scheduleContextWorkOnParentPath(node, renderLanes, workInProgress);
-      }
-    }
-    if (node === workInProgress) {
-      return;
+      node.child.return = node;
+      node = node.child;
+      continue;
     }
     // $FlowFixMe[incompatible-use] found when upgrading Flow
     while (node.sibling === null) {
       // $FlowFixMe[incompatible-use] found when upgrading Flow
-      if (node.return === null || node.return === workInProgress) {
+      if (node.return === null || node.return === list) {
         return;
       }
       node = node.return;
@@ -3528,29 +3517,18 @@ function updateSuspenseListComponent(
   const tailMode: SuspenseListTailMode = nextProps.tail;
   const newChildren = nextProps.children;
 
-  let suspenseContext: SuspenseContext = suspenseStackCursor.current;
+  const shouldForceFallback = isFallbackForced();
+  pushSuspenseListContext(workInProgress, shouldForceFallback);
 
   if (workInProgress.flags & DidCapture) {
     // This is the second pass after having suspended in a row. Proceed directly
     // to the complete phase.
-    pushSuspenseListContext(workInProgress, suspenseContext);
     return null;
   }
 
-  const shouldForceFallback = hasSuspenseListContext(
-    suspenseContext,
-    ForceSuspenseFallback as SuspenseContext,
-  );
   if (shouldForceFallback) {
-    suspenseContext = setShallowSuspenseListContext(
-      suspenseContext,
-      ForceSuspenseFallback,
-    );
     workInProgress.flags |= DidCapture;
-  } else {
-    suspenseContext = setDefaultShallowSuspenseListContext(suspenseContext);
   }
-  pushSuspenseListContext(workInProgress, suspenseContext);
 
   validateRevealOrder(revealOrder);
   validateTailOptions(tailMode, revealOrder);
@@ -3570,20 +3548,14 @@ function updateSuspenseListComponent(
   const treeForkCount = getIsHydrating() ? getForksAtLevel(workInProgress) : 0;
 
   if (!shouldForceFallback) {
-    const didSuspendBefore =
-      current !== null && (current.flags & DidCapture) !== NoFlags;
-    if (didSuspendBefore) {
+    if (current !== null && (current.flags & DidCapture) !== NoFlags) {
       if (enableSuspenseThrottleConfig && revealOrder === 'together') {
         markSuspenseListRetry();
       }
       // If we previously forced a fallback, we need to schedule work
       // on any nested boundaries to let them know to try to render
       // again. This is the same as context updating.
-      propagateSuspenseContextChange(
-        workInProgress,
-        workInProgress.child,
-        renderLanes,
-      );
+      propagateSuspenseContextChange(current, renderLanes);
     }
   }
 
@@ -4062,7 +4034,7 @@ export function pushResumedWork(
         pushTransition(workInProgress, null);
       }
       reuseHiddenContextOnStack(workInProgress);
-      pushVisibleOffscreenSuspenseHandler(workInProgress);
+      pushFallbackTreeSuspenseHandler(workInProgress);
       break;
     case Profiler:
       if (enableProfilerTimer && enableProfilerCommitHooks) {
@@ -4326,7 +4298,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         renderState.tail = null;
         renderState.lastEffect = null;
       }
-      pushSuspenseListContext(workInProgress, suspenseStackCursor.current);
+      pushSuspenseListContext(workInProgress, isFallbackForced());
 
       if (hasChildWork) {
         break;

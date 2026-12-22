@@ -21,8 +21,37 @@ function findBuilds(folders) {
   });
 }
 
+// Finds the file that a bundler gets for an import. It's not the same as in Node,
+// which doesn't use the ES modules.
+function resolveInBuild(build, request, conditions) {
+  const [name, ...rest] = request.split('/');
+  const folder = path.join(build.root, name);
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(folder, 'package.json'), 'utf8')
+  );
+  let target = manifest.exports?.[['.', ...rest].join('/')];
+  while (typeof target === 'object') {
+    target =
+      target[
+        Object.keys(target).find(condition => conditions.includes(condition))
+      ];
+  }
+  return target === undefined
+    ? require.resolve(path.join(build.root, request))
+    : path.join(folder, target);
+}
+
 // Bundles a file of this fixture with the React of one build.
 async function bundleWithBuild(build, file, options) {
+  const define = {
+    'process.env.NODE_ENV': '"production"',
+    ...options?.define,
+  };
+  const conditions = [
+    'module',
+    JSON.parse(define['process.env.NODE_ENV']),
+    'default',
+  ];
   const result = await esbuild.build({
     entryPoints: [path.join(__dirname, file)],
     bundle: true,
@@ -30,15 +59,23 @@ async function bundleWithBuild(build, file, options) {
     format: 'iife',
     jsx: 'automatic',
     loader: {'.js': 'jsx'},
-    define: {'process.env.NODE_ENV': '"production"'},
     ...options,
+    define,
     plugins: [
       {
         name: 'react-from-build',
         setup(bundler) {
           bundler.onResolve(
             {filter: /^(react|react-dom|scheduler)(\/|$)/},
-            args => ({path: require.resolve(path.join(build.root, args.path))})
+            args => ({
+              path: resolveInBuild(
+                build,
+                args.path,
+                args.kind === 'require-call'
+                  ? ['require', ...conditions]
+                  : conditions
+              ),
+            })
           );
         },
       },
@@ -55,6 +92,13 @@ async function withNewPage(script, callback) {
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
+    // Only what was created recently. If the browser has to collect everything it can, with
+    // HeapProfiler.collectGarbage, it also throws away what it knows about the code. That
+    // can make the faster of two builds look slower.
+    await page.evaluate(() => {
+      window.collectRecentGarbage = () =>
+        window.gc({type: 'minor', execution: 'sync'});
+    });
     await page.addScriptTag({content: script});
     return await callback(page);
   } finally {

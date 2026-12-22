@@ -140,7 +140,7 @@ export function getFlagsOfTree(fiber: Fiber): Flags {
 
 // The host context inside of an element that has no fiber in this render. The stack
 // only has the one of the parent that does.
-function getHostContextInside(
+export function getHostContextInside(
   element: Fiber,
   parentWithFiber: Fiber,
 ): HostContext {

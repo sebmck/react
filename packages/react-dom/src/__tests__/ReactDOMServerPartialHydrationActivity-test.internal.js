@@ -12,7 +12,6 @@
 
 let Activity;
 let React = require('react');
-let ReactDOM;
 let ReactDOMClient;
 let ReactDOMServer;
 let ReactFeatureFlags;
@@ -21,6 +20,7 @@ let Suspense;
 let useSyncExternalStore;
 let use;
 let act;
+let runWithPriority;
 let IdleEventPriority;
 let waitForAll;
 let waitFor;
@@ -97,7 +97,6 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     ReactFeatureFlags.enableCreateEventHandleAPI = true;
 
     React = require('react');
-    ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     act = require('internal-test-utils').act;
     ReactDOMServer = require('react-dom/server');
@@ -114,6 +113,8 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     waitForPaint = InternalTestUtils.waitForPaint;
     assertConsoleErrorDev = InternalTestUtils.assertConsoleErrorDev;
 
+    runWithPriority =
+      require('react-dom-bindings/src/client/ReactDOMUpdatePriority').runWithPriority;
     IdleEventPriority = require('react-reconciler/constants').IdleEventPriority;
   });
 
@@ -1508,7 +1509,6 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     expect(span.className).toBe('hi');
   });
 
-  // @gate www
   it('blocks updates to hydrate the content first if props changed at idle priority', async () => {
     let suspend = false;
     let resolve;
@@ -1557,7 +1557,7 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     expect(span.textContent).toBe('Hello');
 
     // Schedule an update at idle priority
-    ReactDOM.unstable_runWithPriority(IdleEventPriority, () => {
+    runWithPriority(IdleEventPriority, () => {
       root.render(<App text="Hi" className="hi" />);
     });
 
@@ -2362,88 +2362,6 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     document.body.removeChild(container);
   });
 
-  // @gate www
-  it('does not invoke an event on a hydrated event handle until it commits', async () => {
-    const setClick = ReactDOM.unstable_createEventHandle('click');
-    let suspend = false;
-    let isServerRendering = true;
-    let resolve;
-    const promise = new Promise(resolvePromise => (resolve = resolvePromise));
-
-    function Sibling({text}) {
-      if (suspend) {
-        throw promise;
-      } else {
-        return 'Hello';
-      }
-    }
-
-    const onEvent = jest.fn();
-
-    function Button() {
-      const ref = React.useRef(null);
-      if (!isServerRendering) {
-        React.useLayoutEffect(() => {
-          return setClick(ref.current, onEvent);
-        });
-      }
-      return <a ref={ref}>Click me</a>;
-    }
-
-    function App() {
-      return (
-        <div>
-          <Activity>
-            <Button />
-            <Sibling />
-          </Activity>
-        </div>
-      );
-    }
-
-    suspend = false;
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    // We need this to be in the document since we'll dispatch events on it.
-    document.body.appendChild(container);
-
-    const a = container.getElementsByTagName('a')[0];
-
-    // On the client we don't have all data yet but we want to start
-    // hydrating anyway.
-    suspend = true;
-    isServerRendering = false;
-    ReactDOMClient.hydrateRoot(container, <App />);
-
-    // We'll do one click before hydrating.
-    a.click();
-    // This should be delayed.
-    expect(onEvent).toHaveBeenCalledTimes(0);
-
-    await waitForAll([]);
-
-    // We're now partially hydrated.
-    await act(() => {
-      a.click();
-    });
-    // We should not have invoked the event yet because we're not
-    // yet hydrated.
-    expect(onEvent).toHaveBeenCalledTimes(0);
-
-    // Resolving the promise so that rendering can complete.
-    await act(async () => {
-      suspend = false;
-      resolve();
-      await promise;
-    });
-
-    expect(onEvent).toHaveBeenCalledTimes(0);
-
-    document.body.removeChild(container);
-  });
-
   it('invokes discrete events on nested activity boundaries in a root (legacy system)', async () => {
     let suspend = false;
     let resolve;
@@ -2520,91 +2438,6 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     });
 
     expect(clicks).toBe(0);
-
-    document.body.removeChild(container);
-  });
-
-  // @gate www
-  it('invokes discrete events on nested activity boundaries in a root (createEventHandle)', async () => {
-    let suspend = false;
-    let isServerRendering = true;
-    let resolve;
-    const promise = new Promise(resolvePromise => (resolve = resolvePromise));
-
-    const onEvent = jest.fn();
-    const setClick = ReactDOM.unstable_createEventHandle('click');
-
-    function Button() {
-      const ref = React.useRef(null);
-
-      if (!isServerRendering) {
-        React.useLayoutEffect(() => {
-          return setClick(ref.current, onEvent);
-        });
-      }
-
-      return <a ref={ref}>Click me</a>;
-    }
-
-    function Child() {
-      if (suspend) {
-        throw promise;
-      } else {
-        return (
-          <Activity>
-            <Button />
-          </Activity>
-        );
-      }
-    }
-
-    function App() {
-      return (
-        <Activity>
-          <Child />
-        </Activity>
-      );
-    }
-
-    suspend = false;
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    // We need this to be in the document since we'll dispatch events on it.
-    document.body.appendChild(container);
-
-    const a = container.getElementsByTagName('a')[0];
-
-    // On the client we don't have all data yet but we want to start
-    // hydrating anyway.
-    suspend = true;
-    isServerRendering = false;
-    ReactDOMClient.hydrateRoot(container, <App />);
-
-    // We'll do one click before hydrating.
-    a.click();
-    // This should be delayed.
-    expect(onEvent).toHaveBeenCalledTimes(0);
-
-    await waitForAll([]);
-
-    // We're now partially hydrated.
-    await act(() => {
-      a.click();
-    });
-    // We should not have invoked the event yet because we're not
-    // yet hydrated.
-    expect(onEvent).toHaveBeenCalledTimes(0);
-
-    // Resolving the promise so that rendering can complete.
-    await act(async () => {
-      suspend = false;
-      resolve();
-      await promise;
-    });
-
-    expect(onEvent).toHaveBeenCalledTimes(0);
 
     document.body.removeChild(container);
   });

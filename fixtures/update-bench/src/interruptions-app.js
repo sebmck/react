@@ -176,7 +176,7 @@ window.switchPages = async () => {
   await switchPagesOnce();
   const results = [];
   for (let i = 0; i < SWITCH_ROUNDS; i++) {
-    window.gc();
+    window.collectRecentGarbage();
     results.push(await switchPagesOnce());
   }
   results.sort((a, b) => a.duration - b.duration);

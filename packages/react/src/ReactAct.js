@@ -45,6 +45,9 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
     // If we're already inside an `act` scope, reuse the existing queue.
     const prevActQueue = ReactSharedInternals.actQueue;
     const prevActScopeDepth = actScopeDepth;
+    // While the outermost scope flushes its queue, it has already been popped. A
+    // scope inside of that is nested, so it leaves its updates to that flush.
+    const isOutermostScope = prevActScopeDepth === 0 && !isFlushing;
     actScopeDepth++;
     const queue = (ReactSharedInternals.actQueue =
       prevActQueue !== null ? prevActQueue : []);
@@ -61,7 +64,7 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
     if (ReactSharedInternals.thrownErrors.length > 0) {
       const thrownError = takeThrownErrors();
       popActScope(prevActQueue, prevActScopeDepth);
-      if (prevActScopeDepth === 0) {
+      if (isOutermostScope) {
         // We're exiting the outermost `act` scope. React counts on the tasks in
         // the queue, so flush them like we do if nothing throws.
         flushActQueue(queue);
@@ -115,7 +118,7 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
           thenable.then(
             returnValue => {
               popActScope(prevActQueue, prevActScopeDepth);
-              if (prevActScopeDepth === 0) {
+              if (isOutermostScope) {
                 // We're exiting the outermost `act` scope. Flush the queue.
                 try {
                   flushActQueue(queue);
@@ -142,7 +145,7 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
                   ? takeThrownErrors()
                   : error;
               popActScope(prevActQueue, prevActScopeDepth);
-              if (prevActScopeDepth === 0) {
+              if (isOutermostScope) {
                 // We're exiting the outermost `act` scope. React counts on the
                 // tasks in the queue, so flush them like we do if nothing
                 // throws.
@@ -167,7 +170,7 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
       // The callback is not an async function. Exit the current
       // scope immediately.
       popActScope(prevActQueue, prevActScopeDepth);
-      if (prevActScopeDepth === 0) {
+      if (isOutermostScope) {
         // We're exiting the outermost `act` scope. Flush the queue.
         flushActQueue(queue);
 
@@ -217,7 +220,7 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
       return {
         then(resolve: T => mixed, reject: mixed => mixed) {
           didAwaitActCall = true;
-          if (prevActScopeDepth === 0) {
+          if (isOutermostScope) {
             // If the `act` call is awaited, restore the queue we were
             // using before (see long comment above) so we can flush it.
             ReactSharedInternals.actQueue = queue;

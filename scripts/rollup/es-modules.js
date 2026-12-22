@@ -1,0 +1,178 @@
+'use strict';
+
+/* eslint-disable no-for-of-loops/no-for-of-loops */
+
+// The ES modules that bundlers use for apps. They're only for production, because
+// removing what an app doesn't use doesn't matter in development, and tools for
+// development replace functions on the object that require('react') returns.
+
+const fs = require('fs');
+const path = require('path');
+const {parse} = require('@babel/parser');
+const removedExports = require('./removedExports.json');
+
+const CLIENT_FILE = 'react-dom-client.production.js';
+
+// The file in the package that has the CommonJS version of each entry.
+const ENTRIES = {
+  react: 'index.js',
+  'react/jsx-runtime': 'jsx-runtime.js',
+  'react/compiler-runtime': 'compiler-runtime.js',
+  'react-dom': 'index.js',
+  'react-dom/client': 'client.js',
+};
+
+function isESModuleOfApp(bundle) {
+  return Object.hasOwn(ENTRIES, bundle.entry);
+}
+
+// All names that any channel exports, in development or production.
+function getNamesInSource(entry) {
+  const [name, file] = entry.split('/');
+  const folder = path.join(__dirname, '../../packages', name);
+  const names = new Set();
+  for (const candidate of fs.readdirSync(folder)) {
+    if (candidate.split('.')[0] !== (file ?? 'index')) {
+      continue;
+    }
+    if (!candidate.endsWith('.js') || candidate.includes('fb.')) {
+      continue;
+    }
+    const code = fs.readFileSync(path.join(folder, candidate), 'utf8');
+    const ast = parse(code, {sourceType: 'module', plugins: ['flow']});
+    for (const node of ast.program.body) {
+      if (
+        node.type !== 'ExportNamedDeclaration' ||
+        node.exportKind === 'type'
+      ) {
+        continue;
+      }
+      for (const specifier of node.specifiers) {
+        names.add(specifier.exported.name);
+      }
+      if (node.declaration != null) {
+        for (const {id} of node.declaration.declarations ?? [
+          node.declaration,
+        ]) {
+          names.add(id.name);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+const EXPORTS = /^export \{([^}]*)\};$/m;
+
+function getExports(code) {
+  return EXPORTS.exec(code)[1]
+    .split(',')
+    .map(name => name.trim().split(' as '))
+    .filter(([local]) => local !== '')
+    .map(([local, exported = local]) => ({local, exported}));
+}
+
+// Makes `import React from 'react'` work, and imports of names that this build
+// doesn't have. They're undefined, like with CommonJS. Otherwise, one old library
+// would be enough that an app doesn't build anymore.
+function addExports(code, entry) {
+  const own = getExports(code);
+  const ownNames = new Set(own.map(({exported}) => exported));
+  const missing = [
+    ...new Set([...getNamesInSource(entry), ...(removedExports[entry] ?? [])]),
+  ].filter(name => !ownNames.has(name) && name !== 'default');
+
+  // It reads Scheduler.log, which only a mock of scheduler has. webpack stops with
+  // an error if a name is missing in a namespace, but not in a default import.
+  code = code.replace(
+    /^import \* as (\w+) from (['"]scheduler['"]);$/m,
+    'import $1 from $2;'
+  );
+
+  if (entry === 'react-dom/client') {
+    // Nothing replaces functions of this one. So the default export can be the
+    // module itself, and then bundlers also remove what isn't used from
+    // `import ReactDOM from 'react-dom/client'`.
+    code += `export * as default from './${CLIENT_FILE}';\n`;
+  } else {
+    const properties = own.map(({local, exported}) =>
+      local === exported ? local : `${exported}: ${local}`
+    );
+    code += `export default { ${properties.join(', ')} };\n`;
+  }
+  if (missing.length > 0) {
+    const names = missing.map(name => `missing as ${name}`);
+    code += `var missing;\nexport { ${names.join(', ')} };\n`;
+  }
+  return code;
+}
+
+// Some bundlers don't have a mode, so they don't choose between development and
+// production in package.json. They replace process.env.NODE_ENV instead, and then
+// only include one of the two.
+function getEntryWithoutMode(productionFile, entry) {
+  const production = path.basename(productionFile);
+  const file = production.replace('.production.', '.');
+  const code = fs.readFileSync(productionFile, 'utf8');
+  const names = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
+    .flatMap(([block]) => getExports(block))
+    .map(({exported}) => exported);
+  return (
+    `import * as production from './${production}';\n` +
+    `import development from '../${ENTRIES[entry]}';\n` +
+    names
+      .map(
+        name =>
+          `export var ${name} = process.env.NODE_ENV === 'production' ` +
+          `? production.${name} : development.${name};\n`
+      )
+      .join('') +
+    (entry === 'react-dom/client'
+      ? `export * as default from './${file}';\n`
+      : `var all = process.env.NODE_ENV === 'production' ` +
+        `? production.default : development;\n` +
+        `export { all as default };\n`)
+  );
+}
+
+// What require() returns in a bundler. It has to lead to the ES module, because
+// there would be two copies of React otherwise. But an ES module can't be changed,
+// and some libraries replace functions of React. So this returns an object, like
+// in Node.
+function getEntryForRequire(productionFile) {
+  const production = path.basename(productionFile);
+  const development = production.replace('.production.', '.development.');
+  let result = `require('../esm/${production}').default`;
+  if (production === CLIENT_FILE) {
+    result = `Object.assign({}, ${result})`;
+  }
+  return `'use strict';
+
+if (process.env.NODE_ENV === 'production') {
+  module.exports = ${result};
+} else {
+  module.exports = require('./${development}');
+}
+`;
+}
+
+function writeESModuleEntries(productionFile, entry) {
+  const file = path.basename(productionFile);
+  fs.writeFileSync(
+    productionFile.replace('.production.js', '.js'),
+    getEntryWithoutMode(productionFile, entry)
+  );
+  const folder = path.join(path.dirname(productionFile), '../cjs');
+  fs.mkdirSync(folder, {recursive: true});
+  fs.writeFileSync(
+    path.join(folder, file.replace('.production.', '.bundler.')),
+    getEntryForRequire(productionFile)
+  );
+}
+
+module.exports = {
+  isESModuleOfApp,
+  getNamesInSource,
+  addExports,
+  writeESModuleEntries,
+};

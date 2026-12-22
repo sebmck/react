@@ -11,15 +11,9 @@ const {
   NODE_PROFILING,
   BUN_DEV,
   BUN_PROD,
-  FB_WWW_DEV,
-  FB_WWW_PROD,
-  FB_WWW_PROFILING,
   RN_OSS_DEV,
   RN_OSS_PROD,
   RN_OSS_PROFILING,
-  RN_FB_DEV,
-  RN_FB_PROD,
-  RN_FB_PROFILING,
   BROWSER_SCRIPT,
   CJS_DTS,
   ESM_DTS,
@@ -104,27 +98,6 @@ ${source}
     return source;
   },
 
-  /****************** FB_WWW_DEV ******************/
-  [FB_WWW_DEV](source, globalName, filename, moduleType) {
-    return `'use strict';
-
-if (__DEV__) {
-  (function() {
-${source}
-  })();
-}`;
-  },
-
-  /****************** FB_WWW_PROD ******************/
-  [FB_WWW_PROD](source, globalName, filename, moduleType) {
-    return source;
-  },
-
-  /****************** FB_WWW_PROFILING ******************/
-  [FB_WWW_PROFILING](source, globalName, filename, moduleType) {
-    return source;
-  },
-
   /****************** RN_OSS_DEV ******************/
   [RN_OSS_DEV](source, globalName, filename, moduleType) {
     return `'use strict';
@@ -143,27 +116,6 @@ ${source}
 
   /****************** RN_OSS_PROFILING ******************/
   [RN_OSS_PROFILING](source, globalName, filename, moduleType) {
-    return source;
-  },
-
-  /****************** RN_FB_DEV ******************/
-  [RN_FB_DEV](source, globalName, filename, moduleType) {
-    return `'use strict';
-
-if (__DEV__) {
-  (function() {
-${source}
-  })();
-}`;
-  },
-
-  /****************** RN_FB_PROD ******************/
-  [RN_FB_PROD](source, globalName, filename, moduleType) {
-    return source;
-  },
-
-  /****************** RN_FB_PROFILING ******************/
-  [RN_FB_PROFILING](source, globalName, filename, moduleType) {
     return source;
   },
 };
@@ -208,47 +160,6 @@ ${source}
 module.exports.default = module.exports;
 Object.defineProperty(module.exports, "__esModule", { value: true });
 `;
-  },
-
-  /***************** FB_WWW_DEV (reconciler only) *****************/
-  [FB_WWW_DEV](source, globalName, filename, moduleType) {
-    return `'use strict';
-
-if (__DEV__) {
-  module.exports = function $$$reconciler($$$config) {
-    var exports = {};
-${source}
-    return exports;
-  };
-  module.exports.default = module.exports;
-  Object.defineProperty(module.exports, "__esModule", { value: true });
-}
-`;
-  },
-
-  /***************** FB_WWW_PROD (reconciler only) *****************/
-  [FB_WWW_PROD](source, globalName, filename, moduleType) {
-    return `module.exports = function $$$reconciler($$$config) {
-
-      var exports = {};
-  ${source}
-      return exports;
-  };
-  module.exports.default = module.exports;
-  Object.defineProperty(module.exports, "__esModule", { value: true });
-  `;
-  },
-
-  /***************** FB_WWW_PROFILING (reconciler only) *****************/
-  [FB_WWW_PROFILING](source, globalName, filename, moduleType) {
-    return `module.exports = function $$$reconciler($$$config) {
-      var exports = {};
-  ${source}
-      return exports;
-  };
-  module.exports.default = module.exports;
-  Object.defineProperty(module.exports, "__esModule", { value: true });
-  `;
   },
 
   /***************** CJS_DTS *****************/
@@ -359,48 +270,6 @@ ${license}
 ${source}`;
   },
 
-  /****************** FB_WWW_DEV ******************/
-  [FB_WWW_DEV](source, globalName, filename, moduleType) {
-    return `/**
-${license}
- *
- * @noflow
- * @nolint
- * @preventMunge
- * @preserve-invariant-messages
- */
-
-${source}`;
-  },
-
-  /****************** FB_WWW_PROD ******************/
-  [FB_WWW_PROD](source, globalName, filename, moduleType) {
-    return `/**
-${license}
- *
- * @noflow
- * @nolint
- * @preventMunge
- * @preserve-invariant-messages
- */
-
-${source}`;
-  },
-
-  /****************** FB_WWW_PROFILING ******************/
-  [FB_WWW_PROFILING](source, globalName, filename, moduleType) {
-    return `/**
-${license}
- *
- * @noflow
- * @nolint
- * @preventMunge
- * @preserve-invariant-messages
- */
-
-${source}`;
-  },
-
   /****************** RN_OSS_DEV ******************/
   [RN_OSS_DEV](source, globalName, filename, moduleType) {
     return `/**
@@ -429,45 +298,6 @@ ${source}`;
 
   /****************** RN_OSS_PROFILING ******************/
   [RN_OSS_PROFILING](source, globalName, filename, moduleType) {
-    return `/**
-${license}
- *
- * @noflow
- * @nolint
- * @preventMunge
- */
-
-${source}`;
-  },
-
-  /****************** RN_FB_DEV ******************/
-  [RN_FB_DEV](source, globalName, filename, moduleType) {
-    return `/**
-${license}
- *
- * @noflow
- * @nolint
- * @preventMunge
- */
-
-${source}`;
-  },
-
-  /****************** RN_FB_PROD ******************/
-  [RN_FB_PROD](source, globalName, filename, moduleType) {
-    return `/**
-${license}
- *
- * @noflow
- * @nolint
- * @preventMunge
- */
-
-${source}`;
-  },
-
-  /****************** RN_FB_PROFILING ******************/
-  [RN_FB_PROFILING](source, globalName, filename, moduleType) {
     return `/**
 ${license}
  *
@@ -510,19 +340,14 @@ function wrapWithTopLevelDefinitions(
   globalName,
   filename,
   moduleType,
-  wrapWithModuleBoundaries,
-  wrapWithNodeDevGuard
+  wrapWithModuleBoundaries
 ) {
   if (wrapWithModuleBoundaries) {
     switch (bundleType) {
       case NODE_DEV:
       case NODE_PROFILING:
-      case FB_WWW_DEV:
-      case FB_WWW_PROFILING:
       case RN_OSS_DEV:
       case RN_OSS_PROFILING:
-      case RN_FB_DEV:
-      case RN_FB_PROFILING:
         // Remove the 'use strict' directive from source.
         // The module start wrapper will add its own.
         // This directive is only meaningful when it is the first statement in a file or function.
@@ -554,14 +379,8 @@ function wrapWithTopLevelDefinitions(
     return wrapper(source, globalName, filename, moduleType);
   }
 
-  // Node.js build tools (e.g. ESLint plugins) use process.env.NODE_ENV instead
-  // of __DEV__ even when building for FB_WWW, since they run in Node.js where
-  // __DEV__ is not defined.
-  const effectiveBundleType =
-    wrapWithNodeDevGuard && bundleType === FB_WWW_DEV ? NODE_DEV : bundleType;
-
   // All the other packages.
-  const wrapper = topLevelDefinitionWrappers[effectiveBundleType];
+  const wrapper = topLevelDefinitionWrappers[bundleType];
   if (typeof wrapper !== 'function') {
     throw new Error(`Unsupported build type: ${bundleType}.`);
   }

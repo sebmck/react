@@ -24,15 +24,9 @@ const {
   NODE_PROFILING,
   BUN_DEV,
   BUN_PROD,
-  FB_WWW_DEV,
-  FB_WWW_PROD,
-  FB_WWW_PROFILING,
   RN_OSS_DEV,
   RN_OSS_PROD,
   RN_OSS_PROFILING,
-  RN_FB_DEV,
-  RN_FB_PROD,
-  RN_FB_PROFILING,
   BROWSER_SCRIPT,
   CJS_DTS,
   ESM_DTS,
@@ -61,34 +55,12 @@ function getBundleOutputPath(bundle, bundleType, filename, packageName) {
     case NODE_PROFILING:
     case CJS_DTS:
       return `build/node_modules/${packageName}/cjs/${filename}`;
-    case FB_WWW_DEV:
-    case FB_WWW_PROD:
-    case FB_WWW_PROFILING:
-      return `build/facebook-www/${filename}`;
     case RN_OSS_DEV:
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
       switch (packageName) {
         case 'react-native-renderer':
           return `build/react-native/implementations/${filename}`;
-        default:
-          throw new Error('Unknown RN package.');
-      }
-    case RN_FB_DEV:
-    case RN_FB_PROD:
-    case RN_FB_PROFILING:
-      switch (packageName) {
-        case 'scheduler':
-        case 'react':
-        case 'react-dom':
-        case 'react-is':
-        case 'react-test-renderer':
-          return `build/facebook-react-native/${packageName}/cjs/${filename}`;
-        case 'react-native-renderer':
-          return `build/react-native/implementations/${filename.replace(
-            /\.js$/,
-            '.fb.js'
-          )}`;
         default:
           throw new Error('Unknown RN package.');
       }
@@ -114,13 +86,6 @@ function getBundleOutputPath(bundle, bundleType, filename, packageName) {
   }
 }
 
-async function copyWWWShims() {
-  await asyncCopyTo(
-    `${__dirname}/shims/facebook-www`,
-    'build/facebook-www/shims'
-  );
-}
-
 async function copyRNShims() {
   await asyncCopyTo(
     `${__dirname}/shims/react-native`,
@@ -130,10 +95,6 @@ async function copyRNShims() {
     require.resolve('react-native-renderer/src/ReactNativeTypes.js'),
     'build/react-native/shims/ReactNativeTypes.js'
   );
-}
-
-async function copyAllShims() {
-  await Promise.all([copyWWWShims(), copyRNShims()]);
 }
 
 function getTarOptions(tgzName, packageName) {
@@ -160,11 +121,7 @@ let entryPointsToHasBundle = new Map();
 for (const bundle of Bundles.bundles) {
   let hasBundle = entryPointsToHasBundle.get(bundle.entry);
   if (!hasBundle) {
-    const hasNonFBBundleTypes = bundle.bundleTypes.some(
-      type =>
-        type !== FB_WWW_DEV && type !== FB_WWW_PROD && type !== FB_WWW_PROFILING
-    );
-    entryPointsToHasBundle.set(bundle.entry, hasNonFBBundleTypes);
+    entryPointsToHasBundle.set(bundle.entry, bundle.bundleTypes.length > 0);
   }
 }
 
@@ -250,6 +207,39 @@ function filterOutEntrypoints(name) {
   }
 }
 
+// What of a package has to run even if nothing is imported from it. This isn't in
+// the package.json files of the source, because then React's own build would also
+// remove modules that it needs.
+const SIDE_EFFECTS = {
+  react: false,
+  'react-dom': ['./unstable_server-external-runtime.js'],
+};
+
+// Lets bundlers use the ES modules, if this build has them.
+function prepareESModules(name) {
+  if (!(name in SIDE_EFFECTS)) {
+    return;
+  }
+  const folder = `build/node_modules/${name}`;
+  const manifestPath = `${folder}/package.json`;
+  const manifest = JSON.parse(readFileSync(manifestPath));
+  let hasESModules = false;
+  Object.values(manifest.exports).forEach(target => {
+    if (target.module === undefined) {
+      return;
+    }
+    if (existsSync(`${folder}/${target.module.production}`)) {
+      hasESModules = true;
+    } else {
+      delete target.module;
+    }
+  });
+  if (hasESModules) {
+    manifest.sideEffects = SIDE_EFFECTS[name];
+  }
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, '  '));
+}
+
 async function prepareNpmPackage(name) {
   await Promise.all([
     asyncCopyTo('LICENSE', `build/node_modules/${name}/LICENSE`),
@@ -264,6 +254,7 @@ async function prepareNpmPackage(name) {
     asyncCopyTo(`packages/${name}/npm`, `build/node_modules/${name}`),
   ]);
   filterOutEntrypoints(name);
+  prepareESModules(name);
   const tgzName = (
     await asyncExecuteCommand(`npm pack build/node_modules/${name}`)
   ).trim();
@@ -284,7 +275,7 @@ async function prepareNpmPackages() {
 }
 
 module.exports = {
-  copyAllShims,
+  copyRNShims,
   getPackageName,
   getBundleOutputPath,
   prepareNpmPackages,
