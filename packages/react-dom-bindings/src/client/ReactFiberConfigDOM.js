@@ -2878,10 +2878,12 @@ export function getCurrentGestureOffset(timeline: GestureTimeline): number {
 type StoredEventListener = {
   type: string,
   listener: EventListener,
-  optionsOrUseCapture: void | EventListenerOptionsOrUseCapture,
+  capture: boolean,
   // When once:true, a wrapper that removes the fragment listener after the
   // first fire. Otherwise the same as listener.
   attachedListener: EventListener,
+  // For the host children. The fragment itself takes care of once and signal.
+  attachOptions: void | EventListenerOptionsOrUseCapture,
   cleanup: null | (() => void),
 };
 
@@ -2953,12 +2955,8 @@ function toggleFragmentListeners(
   const eventListeners = fragmentInstance._eventListeners;
   if (eventListeners !== null) {
     for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      node[method](
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
+      const {type, attachedListener, attachOptions} = eventListeners[i];
+      node[method](type, attachedListener, attachOptions);
     }
   }
 }
@@ -2970,9 +2968,18 @@ FragmentInstance.prototype.addEventListener = function (
   listener: EventListener,
   optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
 ): void {
+  // Options are only read once, like in the DOM. The caller could change them later.
+  const capture = isCaptureOption(optionsOrUseCapture);
+  let attachOptions = optionsOrUseCapture;
+  let isOnce = false;
   let signal: null | AbortSignal = null;
   let cleanup: null | (() => void) = null;
   if (optionsOrUseCapture != null && typeof optionsOrUseCapture !== 'boolean') {
+    const childOptions: any = Object.assign({} as any, optionsOrUseCapture);
+    delete childOptions.once;
+    delete childOptions.signal;
+    attachOptions = childOptions;
+    isOnce = optionsOrUseCapture.once === true;
     signal = optionsOrUseCapture.signal || null;
     if (signal !== null && signal.aborted) {
       return;
@@ -2985,27 +2992,18 @@ FragmentInstance.prototype.addEventListener = function (
 
   const listeners = this._eventListeners;
   // Element.addEventListener will only apply uniquely new event listeners by default. Since we
-  // need to collect the listeners to apply to appended children, we track them ourselves and use
-  // custom equality check for the options.
+  // need to collect the listeners to apply to appended children, we track them ourselves.
   const isNewEventListener =
-    indexOfEventListener(listeners, type, listener, optionsOrUseCapture) === -1;
+    indexOfEventListener(listeners, type, listener, capture) === -1;
   if (isNewEventListener) {
     const fragmentInstance = this;
     let attachedListener = listener;
-    if (isOnceOption(optionsOrUseCapture)) {
+    if (isOnce) {
       // once is fragment-scoped: the first fire on any child removes this
       // listener from the fragment and every host child.
       attachedListener = function (this: EventTarget, event: Event) {
-        fragmentInstance.removeEventListener(
-          type,
-          listener,
-          optionsOrUseCapture,
-        );
-        if (typeof listener === 'function') {
-          listener.call(this, event);
-        } else {
-          listener.handleEvent(event);
-        }
+        fragmentInstance.removeEventListener(type, listener, capture);
+        callEventListener(listener, this, event);
       };
     }
     if (signal !== null) {
@@ -3013,18 +3011,18 @@ FragmentInstance.prototype.addEventListener = function (
         fragmentInstance,
         type,
         listener,
-        optionsOrUseCapture,
+        capture,
       );
       signal.addEventListener('abort', onAbort, {once: true});
       // $FlowFixMe[method-unbinding]
       cleanup = signal.removeEventListener.bind(signal, 'abort', onAbort);
     }
-    const attachOptions = getAttachOptions(optionsOrUseCapture);
     listeners.push({
       type,
       listener,
-      optionsOrUseCapture,
+      capture,
       attachedListener,
+      attachOptions,
       cleanup,
     });
     forEachFragmentChild(this, instance => {
@@ -3048,17 +3046,12 @@ FragmentInstance.prototype.removeEventListener = function (
     listeners,
     type,
     listener,
-    optionsOrUseCapture,
+    isCaptureOption(optionsOrUseCapture),
   );
   if (index === -1) {
     return;
   }
-  const {
-    attachedListener,
-    optionsOrUseCapture: storedOptions,
-    cleanup,
-  } = listeners[index];
-  const attachOptions = getAttachOptions(storedOptions);
+  const {attachedListener, attachOptions, cleanup} = listeners[index];
   forEachFragmentChild(this, instance => {
     instance.removeEventListener(type, attachedListener, attachOptions);
   });
@@ -3067,54 +3060,34 @@ FragmentInstance.prototype.removeEventListener = function (
     cleanup();
   }
 };
-function isOnceOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
-  return opts != null && typeof opts !== 'boolean' && opts.once === true;
+function callEventListener(
+  listener: EventListener,
+  target: EventTarget,
+  event: Event,
+): void {
+  if (typeof listener === 'function') {
+    listener.call(target, event);
+  } else {
+    listener.handleEvent(event);
+  }
 }
-function getAttachOptions(
-  opts: void | EventListenerOptionsOrUseCapture,
-): void | EventListenerOptionsOrUseCapture {
-  // Strip once and signal when attaching to host children; Fragment owns once and signal semantics.
-  if (
-    opts == null ||
-    typeof opts === 'boolean' ||
-    (opts.once !== true && !(opts.signal instanceof AbortSignal))
-  ) {
-    return opts;
-  }
-  return {
-    capture: opts.capture,
-    passive: opts.passive,
-  };
-}
-function normalizeListenerOptions(
-  opts: ?EventListenerOptionsOrUseCapture,
-): string {
-  if (opts == null) {
-    return 'c=0';
-  }
-
-  if (typeof opts === 'boolean') {
-    return `c=${opts ? '1' : '0'}`;
-  }
-
-  return `c=${opts.capture ? '1' : '0'}`;
+function isCaptureOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
+  return opts != null && typeof opts !== 'boolean'
+    ? !!opts.capture
+    : opts === true;
 }
 function indexOfEventListener(
   eventListeners: Array<StoredEventListener>,
   type: string,
   listener: EventListener,
-  optionsOrUseCapture: void | EventListenerOptionsOrUseCapture,
+  capture: boolean,
 ): number {
-  if (eventListeners.length === 0) {
-    return -1;
-  }
-  const normalizedOptions = normalizeListenerOptions(optionsOrUseCapture);
   for (let i = 0; i < eventListeners.length; i++) {
     const item = eventListeners[i];
     if (
       item.type === type &&
       item.listener === listener &&
-      normalizeListenerOptions(item.optionsOrUseCapture) === normalizedOptions
+      item.capture === capture
     ) {
       return i;
     }
@@ -3148,12 +3121,26 @@ FragmentInstance.prototype.dispatchEvent = function (
       parentHostInstance.nodeType === DOCUMENT_NODE
         ? (parentHostInstance as any as Document).createComment('')
         : document.createTextNode('');
-    toggleFragmentListeners(this, temp, 'addEventListener');
+    if (eventListeners !== null) {
+      eventListeners.forEach(item => {
+        temp.addEventListener(
+          item.type,
+          function (this: EventTarget, dispatchedEvent: Event) {
+            // One that ran before could have removed this one.
+            if (eventListeners.includes(item)) {
+              callEventListener(item.attachedListener, this, dispatchedEvent);
+            }
+          },
+          item.attachOptions,
+        );
+      });
+    }
     parentHostInstance.appendChild(temp);
-    const cancelable = temp.dispatchEvent(event);
-    toggleFragmentListeners(this, temp, 'removeEventListener');
-    parentHostInstance.removeChild(temp);
-    return cancelable;
+    try {
+      return temp.dispatchEvent(event);
+    } finally {
+      temp.remove();
+    }
   } else {
     return parentHostInstance.dispatchEvent(event);
   }
@@ -3466,7 +3453,7 @@ FragmentInstance.prototype.compareDocumentPosition = function (
   // our best guess is to use the parent of the child instance, rather than
   // the fiber tree host parent.
   const parentHostInstanceFromDOM = fiberIsPortaledIntoHost(this._fragmentFiber)
-    ? (firstNode.parentElement as ?Instance)
+    ? (firstNode.parentNode as any as ?Instance)
     : parentHostInstance;
 
   if (parentHostInstanceFromDOM == null) {
