@@ -928,6 +928,14 @@ function isReactWrapper(functionName: void | string, wrapperName: string) {
   return hookName === wrapperName;
 }
 
+// Minifiers rename the functions of a React that's bundled as an ES module.
+function isHookName(functionName: void | string): boolean {
+  return (
+    functionName !== undefined &&
+    /(^|[. ])(unstable_|experimental_)?use/.test(functionName)
+  );
+}
+
 function findPrimitiveIndex(hookStack: ParsedStackFrame[], hook: HookLogEntry) {
   const stackCache = getPrimitiveStackCache();
   const primitiveStack = stackCache.get(hook.primitive);
@@ -940,17 +948,19 @@ function findPrimitiveIndex(hookStack: ParsedStackFrame[], hook: HookLogEntry) {
     if (primitiveStack[i].source !== hookStack[i].source) {
       // If the next two frames are functions called `useX` then we assume that they're part of the
       // wrappers that the React package or other packages adds around the dispatcher.
-      if (
-        i < hookStack.length - 1 &&
-        isReactWrapper(hookStack[i].functionName, hook.dispatcherHookName)
+      // Only React calls the dispatcher, so the frame after its own is one with any name.
+      for (
+        let skipped = 0;
+        skipped < 2 && i < hookStack.length - 1;
+        skipped++
       ) {
-        i++;
-      }
-      if (
-        i < hookStack.length - 1 &&
-        isReactWrapper(hookStack[i].functionName, hook.dispatcherHookName)
-      ) {
-        i++;
+        const {functionName} = hookStack[i];
+        if (
+          isReactWrapper(functionName, hook.dispatcherHookName) ||
+          (i === 1 && !isHookName(functionName))
+        ) {
+          i++;
+        }
       }
 
       return i;
@@ -1036,10 +1046,13 @@ function buildTree(
     let displayName = hook.displayName;
     if (displayName === null && primitiveFrame !== null) {
       displayName =
-        parseHookName(primitiveFrame.functionName) ||
         // Older versions of React do not have sourcemaps.
         // In those versions there was always a 1:1 mapping between wrapper and dispatcher method.
-        parseHookName(hook.dispatcherHookName);
+        parseHookName(
+          isHookName(primitiveFrame.functionName)
+            ? primitiveFrame.functionName
+            : hook.dispatcherHookName,
+        );
     }
     if (stack !== null) {
       // Note: The indices 0 <= n < length-1 will contain the names.
