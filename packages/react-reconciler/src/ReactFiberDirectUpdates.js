@@ -106,6 +106,7 @@ import {
   PlainNeedsOwnFiber,
   PlainUpdated,
   comparePlainChildren,
+  isPlainNode,
   nextPlainNodes,
   releasePlainNodes,
 } from './ReactFiberPlainElements';
@@ -1127,24 +1128,35 @@ function isSameNode(child: Fiber, nextChild: any): boolean {
   );
 }
 
-function hasSameNodes(
+type FirstDifference = {
+  // Where the next children differ from the previous ones, and which previous one is there.
+  index: number,
+  child: Fiber | null,
+};
+
+function findDifference(
   parent: Fiber,
   nextChildren: any,
   isList: boolean,
   count: number,
-): boolean {
+): FirstDifference | null {
   let child = parent.child;
-  for (let i = 0; i < count; i++) {
-    const nextChild = isList ? nextChildren[i] : nextChildren;
+  let index = 0;
+  for (; index < count; index++) {
+    const nextChild = isList ? nextChildren[index] : nextChildren;
     if (hasNoNode(nextChild)) {
       continue;
     }
-    if (child === null || child.index !== i || !isSameNode(child, nextChild)) {
-      return false;
+    if (
+      child === null ||
+      child.index !== index ||
+      !isSameNode(child, nextChild)
+    ) {
+      return {index, child};
     }
     child = child.sibling;
   }
-  return child === null;
+  return child !== null ? {index, child} : null;
 }
 
 // What identifies a child: its key, or its index if it has none.
@@ -1152,13 +1164,16 @@ function getPlace(key: any, index: number): string | number {
   return key === null ? index : key;
 }
 
-// If the children aren't the same nodes, this finds the previous one of each next child, or
-// null for those that are new. What's removed goes in the list before anything in the others
+const MAX_ADDED_AT_ONCE = 20;
+
+// Finds the previous one of each next child from the first difference on, or null for those
+// that are new. What's removed goes in the list before anything in the others
 // does, and after that, what has another index now. Returns null if something moved, or can
 // only be added or removed with a fiber.
 function matchChildren(
   parent: Fiber,
   nextChildren: Array<any>,
+  {index: firstIndex, child: firstChild}: FirstDifference,
 ): Array<Fiber | null> | null {
   if (
     hasViewTransitions ||
@@ -1167,7 +1182,7 @@ function matchChildren(
     return null;
   }
   const existing: Map<string | number, Fiber> = new Map();
-  let child = parent.child;
+  let child = firstChild;
   while (child !== null) {
     if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
       return null;
@@ -1183,8 +1198,9 @@ function matchChildren(
   }
   const matches: Array<Fiber | null> = [];
   const reindexed: Array<any> = [];
+  let addedCount = 0;
   let lastIndex = -1;
-  for (let i = 0; i < nextChildren.length; i++) {
+  for (let i = firstIndex; i < nextChildren.length; i++) {
     const nextChild = nextChildren[i];
     let match: Fiber | null = null;
     if (!hasNoNode(nextChild)) {
@@ -1204,6 +1220,10 @@ function matchChildren(
       } else if (
         !canAddTo(parent) ||
         !canAdd(nextChild) ||
+        // Many elements can take long, and components can also suspend. A render that can
+        // pause only keeps what's finished in those if there are fibers around them.
+        (canPauseRender() &&
+          (++addedCount > MAX_ADDED_AT_ONCE || !isPlainNode(nextChild))) ||
         // It can be the same as this one once it's loaded.
         (previous !== undefined &&
           (isLazyType(previous.elementType) ||
@@ -1237,7 +1257,6 @@ function matchChildren(
 function canAddTo(parent: Fiber): boolean {
   return (
     canRenderNow &&
-    !canPauseRender() &&
     // Its effects run twice.
     !(__DEV__ && (parent.mode & StrictEffectsMode) !== NoMode)
   );
@@ -1302,9 +1321,8 @@ function popParents(parent: Fiber): void {
   }
 }
 
-// A render that can pause creates new nodes with fibers around them. They can take long.
 function getContextToAdd(parent: Fiber): HostContext | null {
-  const canPush = !canPauseRender() && pushParents(parent);
+  const canPush = pushParents(parent);
   const context = canPush ? getHostContext() : null;
   popParents(parent);
   return context;
@@ -1317,33 +1335,29 @@ function addChild(parent: Fiber, nextChild: any, index: number): boolean {
     // One of the children before it needs a fiber.
     return false;
   }
-  let didMount = false;
-  if (pushParents(parent)) {
-    let fiber;
-    if (isText(nextChild)) {
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      fiber = createFiberFromText('' + nextChild, parent.mode, renderLanes);
-    } else {
-      fiber = createOrTakeFiber(nextChild, parent.mode, renderLanes);
-      fiber.ref = nextChild.props.ref || null;
-    }
-    fiber.return = parent;
-    fiber.index = index;
-    didMount = mountDirectly(fiber);
-    if (didMount) {
-      const flags = fiber.flags | fiber.subtreeFlags;
-      pushChange(
-        fiber,
-        parent,
-        HostUpdate |
-          Placement |
-          ((flags & LayoutMask) !== NoFlags ? Callback : NoFlags) |
-          (flags & (Passive | StoreConsistency | StaticMask)),
-      );
-    }
+  let fiber;
+  if (isText(nextChild)) {
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    fiber = createFiberFromText('' + nextChild, parent.mode, renderLanes);
+  } else {
+    fiber = createOrTakeFiber(nextChild, parent.mode, renderLanes);
+    fiber.ref = nextChild.props.ref || null;
   }
-  popParents(parent);
-  return didMount;
+  fiber.return = parent;
+  fiber.index = index;
+  if (!mountDirectly(fiber)) {
+    return false;
+  }
+  const flags = fiber.flags | fiber.subtreeFlags;
+  pushChange(
+    fiber,
+    parent,
+    HostUpdate |
+      Placement |
+      ((flags & LayoutMask) !== NoFlags ? Callback : NoFlags) |
+      (flags & (Passive | StoreConsistency | StaticMask)),
+  );
+  return true;
 }
 
 // Its children have to be compared by the fiber of the parent. What's in the list for them
@@ -1397,25 +1411,33 @@ function updateChildren(
   const before = lastUpdate;
   let status: DirectUpdateStatus = Unchanged;
   let matches: Array<Fiber | null> | null = null;
-  if (
-    (__DEV__ &&
-      (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent))) ||
-    !hasSameNodes(parent, nextChildren, isList, count)
-  ) {
+  // Up to here, they're the same nodes in the same places.
+  let firstMatch = count;
+  const difference =
+    __DEV__ && (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent))
+      ? {index: 0, child: parent.child}
+      : findDifference(parent, nextChildren, isList, count);
+  if (difference !== null) {
     const firstChild = parent.child;
     matches =
       isList ||
       // Otherwise it can be any of the previous ones.
       firstChild === null ||
       (firstChild.index === 0 && firstChild.sibling === null)
-        ? matchChildren(parent, isList ? nextChildren : [nextChildren])
+        ? matchChildren(
+            parent,
+            isList ? nextChildren : [nextChildren],
+            difference,
+          )
         : null;
     if (matches === null) {
       return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
     }
     status = UpdatedDirectly;
+    firstMatch = difference.index;
   }
   let parentWork: Fiber | null = null;
+  let hasPushedParents = false;
   let next: Fiber | null = parent.child;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
@@ -1423,10 +1445,13 @@ function updateChildren(
       continue;
     }
     let child = next;
-    if (matches !== null) {
-      child = matches[i];
+    if (matches !== null && i >= firstMatch) {
+      child = matches[i - firstMatch];
       if (child === null) {
-        if (!addChild(parent, nextChild, i)) {
+        // Several in a row only need the context of the parent once.
+        hasPushedParents = hasPushedParents || pushParents(parent);
+        if (!hasPushedParents || !addChild(parent, nextChild, i)) {
+          popParents(parent);
           return compareWithFiber(
             parent,
             nextProps,
@@ -1443,9 +1468,14 @@ function updateChildren(
     if (child === null) {
       break;
     }
+    if (hasPushedParents) {
+      popParents(parent);
+      hasPushedParents = false;
+    }
     let props: any;
     let ref = null;
-    if (isSameElement(child, nextChild)) {
+    if (child.elementType !== null && child.tag !== Fragment) {
+      // It's the same element, or it wouldn't be here.
       props = nextChild.props;
       if (props.ref !== undefined) {
         ref = props.ref;
@@ -1481,6 +1511,9 @@ function updateChildren(
         status = UpdatedDirectly;
       }
     }
+  }
+  if (hasPushedParents) {
+    popParents(parent);
   }
   if (parentWork === null) {
     return status;
