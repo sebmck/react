@@ -66,7 +66,7 @@ import {
   takeMount,
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
-import {NoMode, ProfileMode} from './ReactTypeOfMode';
+import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
@@ -272,6 +272,10 @@ function mountNode(
     fiber.flags = NoFlags;
   }
   if (fiber.ref !== null) {
+    if (__DEV__ && (fiber.mode & StrictEffectsMode) !== NoMode) {
+      // It's attached twice when it mounts.
+      return false;
+    }
     if (fiber.tag === HostComponent) {
       fiber.flags = Ref | RefStatic;
     } else if (fiber.tag !== ClassComponent) {

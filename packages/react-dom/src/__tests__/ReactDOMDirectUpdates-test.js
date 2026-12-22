@@ -576,6 +576,28 @@ describe('ReactDOMDirectUpdates', () => {
     ]);
   });
 
+  it('attaches the refs of added elements twice in StrictMode', async () => {
+    const log = [];
+    const ref = node => {
+      log.push('attach');
+      return () => log.push('detach');
+    };
+    const App = ({isOpen}) => (
+      <div>
+        <p>{isOpen ? <b ref={ref} /> : null}</p>
+      </div>
+    );
+    const renderStrict = isOpen =>
+      render(
+        <React.StrictMode>
+          <App isOpen={isOpen} />
+        </React.StrictMode>,
+      );
+    await renderStrict(false);
+    await renderStrict(true);
+    expect(log).toEqual(__DEV__ ? ['attach', 'detach', 'attach'] : ['attach']);
+  });
+
   it('ignores functions and symbols that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({replaced, added}) => (
