@@ -3754,10 +3754,7 @@ function commitRoot(
   if (__DEV__ && hasPotentialUseWarnings()) {
     clearUseWarningsOfRoot(root);
   }
-  const pausedRenders = root.pausedRenders;
-  if (pausedRenders !== null) {
-    trackChangesOfCommit(root, pausedRenders, finishedWork);
-  }
+  trackChangesOfCommit(root, finishedWork);
 
   // Check which lanes no longer have any work scheduled on them, and mark
   // those as finished.

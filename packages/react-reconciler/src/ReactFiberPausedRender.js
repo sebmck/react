@@ -390,9 +390,12 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
 /** @noinline */
 export function trackChangesOfCommit(
   root: FiberRoot,
-  pausedRenders: Array<PausedRender>,
   finishedWork: Fiber,
 ): void {
+  const pausedRenders = root.pausedRenders;
+  if (pausedRenders === null) {
+    return;
+  }
   const change = (changeOfInstances = ++lastChange);
   const nodes = [finishedWork];
   while (nodes.length > 0) {
@@ -706,17 +709,9 @@ export function startRender(
   forgetAttempt();
 
   const pausedRenders = root.pausedRenders;
-  return pausedRenders === null
-    ? null
-    : resumeRender(root, pausedRenders, entangledLanes);
-}
-
-/** @noinline */
-function resumeRender(
-  root: FiberRoot,
-  pausedRenders: Array<PausedRender>,
-  entangledLanes: Lanes,
-): PausedRender | null {
+  if (pausedRenders === null) {
+    return null;
+  }
   const remaining = [];
   let resumed: PausedRender | null = null;
   for (let i = 0; i < pausedRenders.length; i++) {
@@ -1237,16 +1232,6 @@ export function reuseMountedChildren(
   if (mountsToReuse.size === 0) {
     return firstChild;
   }
-  return replaceWithMounts(root, resumed, parent, firstChild);
-}
-
-/** @noinline */
-function replaceWithMounts(
-  root: FiberRoot,
-  resumed: PausedRender | null,
-  parent: Fiber,
-  firstChild: Fiber | null,
-): Fiber | null {
   const mounts = mountsToReuse.get(parent);
   if (mounts === undefined) {
     return firstChild;
