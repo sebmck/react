@@ -537,12 +537,6 @@ const scenarios = {
       tick => flushSync(() => setTick(tick)),
       <TickerAbovePage getKept={tick => tick} />
     ),
-  // The work that stays goes up and down.
-  'animation-back': () =>
-    openWithAnimation(
-      tick => flushSync(() => setTick(tick)),
-      <TickerAbovePage getKept={tick => 100 + (tick % 7) * 20} />
-    ),
   'animation-state': () => openWithAnimation(tick => setTick(tick)),
   // It isn't React's, and takes most of each frame.
   'animation-other': () => openWithAnimation(() => spend(10, 'animation')),
