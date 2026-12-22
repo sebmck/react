@@ -411,20 +411,16 @@ function getPlugins(
           // `external` rollup config takes care of marking builtins as externals
           preferBuiltins: false,
         }),
-      ...(IS_FAST_BUILD
-        ? [
-            cachedTransforms(
-              {
-                isProduction,
-                isProfiling,
-                __EXPERIMENTAL__,
-                minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
-                updateBabelOptions: String(updateBabelOptions),
-              },
-              getFileTransforms
-            ),
-          ]
-        : getFileTransforms()),
+      cachedTransforms(
+        {
+          isProduction,
+          isProfiling,
+          __EXPERIMENTAL__,
+          minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
+          updateBabelOptions: String(updateBabelOptions),
+        },
+        getFileTransforms
+      ),
       needsCompression && shortenHydrationNames(),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),

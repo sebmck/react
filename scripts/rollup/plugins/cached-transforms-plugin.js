@@ -26,6 +26,9 @@ const INPUTS = [
   '../../../yarn.lock',
 ];
 
+// Files that Babel compiled can import its helpers. Only its own plugin has this module.
+const BABEL_HELPERS = '\0rollupPluginBabelHelpers.js';
+
 const hash = parts => {
   const result = crypto.createHash('sha256');
   parts.forEach(part => result.update(part).update('\0'));
@@ -47,8 +50,26 @@ module.exports = function cachedTransforms(options, getPlugins) {
   const optionsHash = hash([inputs, JSON.stringify(options)]);
   fs.mkdirSync(FOLDER, {recursive: true});
   let plugins = null;
+  const loadPlugins = context => {
+    if (plugins === null) {
+      plugins = getPlugins();
+      // The bundler would call this, but it doesn't know them.
+      plugins.forEach(plugin => plugin.options?.call(context, {}));
+    }
+    return plugins;
+  };
   return {
     name: 'scripts/rollup/plugins/cached-transforms-plugin',
+    resolveId(id) {
+      return id === BABEL_HELPERS ? id : null;
+    },
+    load(id) {
+      return id === BABEL_HELPERS
+        ? loadPlugins(this)
+            .find(plugin => plugin.name === 'babel')
+            .load.call(this, id)
+        : null;
+    },
     async transform(source, id) {
       const name = path.relative(process.cwd(), id);
       const file = path.join(FOLDER, hash([optionsHash, name, source]));
@@ -57,14 +78,10 @@ module.exports = function cachedTransforms(options, getPlugins) {
         code = fs.readFileSync(file, 'utf8');
       }
       if (code === undefined) {
-        if (plugins === null) {
-          plugins = getPlugins();
-          // The bundler would call this, but it doesn't know them.
-          plugins.forEach(plugin => plugin.options?.call(this, {}));
-        }
+        const transforms = loadPlugins(this);
         code = source;
-        for (let i = 0; i < plugins.length; i++) {
-          const result = await plugins[i].transform.call(this, code, id);
+        for (let i = 0; i < transforms.length; i++) {
+          const result = await transforms[i].transform.call(this, code, id);
           if (result != null) {
             code = typeof result === 'string' ? result : result.code;
           }
