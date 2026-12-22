@@ -210,7 +210,6 @@ export const mediaEventTypes: Array<DOMEventName> = [
 // because these events do not consistently bubble in the DOM.
 export const nonDelegatedEvents: Set<DOMEventName> = new Set([
   'beforetoggle',
-  'cancel',
   'close',
   'invalid',
   'load',
@@ -329,7 +328,8 @@ export function listenToNonDelegatedEvent(
   targetElement: Element,
 ): void {
   if (__DEV__) {
-    if (!nonDelegatedEvents.has(domEventName)) {
+    // It bubbles from a file input, but not from a dialog.
+    if (!nonDelegatedEvents.has(domEventName) && domEventName !== 'cancel') {
       console.error(
         'Did not expect a listenToNonDelegatedEvent() call for "%s". ' +
           'This is a bug in React. Please file an issue.',

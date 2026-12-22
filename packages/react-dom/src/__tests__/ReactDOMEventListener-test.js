@@ -1732,4 +1732,37 @@ describe('ReactDOMEventListener', () => {
       document.addEventListener = addEventListener;
     }
   });
+
+  // https://github.com/react/react/issues/27858
+  it('should call onCancel once for a file input', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <div onCancel={() => log.push('div')}>
+            <input type="file" onCancel={() => log.push('input')} />
+            <dialog onCancel={() => log.push('dialog')}>
+              <input type="file" onCancel={() => log.push('inner input')} />
+            </dialog>
+          </div>,
+        );
+      });
+      const [input, dialog] = container.firstChild.childNodes;
+      input.dispatchEvent(new Event('cancel', {bubbles: true}));
+      expect(log).toEqual(['input', 'div']);
+
+      log.length = 0;
+      dialog.firstChild.dispatchEvent(new Event('cancel', {bubbles: true}));
+      expect(log).toEqual(['inner input', 'dialog', 'div']);
+
+      // It doesn't bubble from the dialog itself.
+      log.length = 0;
+      dialog.dispatchEvent(new Event('cancel'));
+      expect(log).toEqual(['dialog']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });
