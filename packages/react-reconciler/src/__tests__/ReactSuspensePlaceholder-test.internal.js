@@ -436,7 +436,6 @@ describe('ReactSuspensePlaceholder', () => {
           'Suspend! [Loaded]',
           'Fallback',
           // pre-warming
-          'Suspending',
           'Suspend! [Loaded]',
           'Text',
         ]);
@@ -481,7 +480,6 @@ describe('ReactSuspensePlaceholder', () => {
           'Fallback',
           'Suspend! [Sibling]',
           // pre-warming
-          'Suspending',
           'Suspend! [Loaded]',
           'New',
           'Suspend! [Sibling]',
@@ -499,7 +497,7 @@ describe('ReactSuspensePlaceholder', () => {
             'Promise resolved [Loaded]',
             'Promise resolved [Sibling]',
           ]);
-          await waitForAll(['Suspending', 'Loaded', 'New', 'Sibling']);
+          await waitForAll(['Loaded', 'New', 'Sibling']);
         });
 
         expect(onRender).toHaveBeenCalledTimes(

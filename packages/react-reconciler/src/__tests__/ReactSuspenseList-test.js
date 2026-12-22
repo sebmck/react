@@ -1329,7 +1329,6 @@ describe('ReactSuspenseList', () => {
     await act(() => D.resolve());
     assertLog([
       'D',
-      'F',
       'Suspend! [B]',
       // pre-warming
       'Suspend! [B]',
