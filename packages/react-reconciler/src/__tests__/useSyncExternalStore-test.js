@@ -203,9 +203,7 @@ describe('useSyncExternalStore', () => {
           // one, so it doesn't have to if the render continues.
           'A1',
           'B1',
-          ...(gate(flags => flags.enableResumingInterruptedRenders)
-            ? []
-            : ['C1']),
+          ...[],
           // The layout effects reads consistent children.
           'Children observed during layout: A1B1C1',
         ]);
@@ -235,9 +233,7 @@ describe('useSyncExternalStore', () => {
           // re-renders the new values.
           'A1',
           'B1',
-          ...(gate(flags => flags.enableResumingInterruptedRenders)
-            ? []
-            : ['C1']),
+          ...[],
           // The layout effects reads consistent children.
           'Children observed during layout: A1B1C1',
         ]);
@@ -338,9 +334,7 @@ describe('useSyncExternalStore', () => {
         // this test, this causes A to suspend.
         'Suspend A',
         // pre-warming
-        ...(gate(flags => flags.enableResumingInterruptedRenders)
-          ? []
-          : ['B: Updated']),
+        ...[],
       ]);
       // Nothing has committed, because A suspended and no fallback
       // was provided.
@@ -348,11 +342,7 @@ describe('useSyncExternalStore', () => {
 
       // Resolve the data and finish rendering.
       await act(() => resolve());
-      assertLog(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['A: Updated']
-          : ['A: Updated', 'B: Updated'],
-      );
+      assertLog(['A: Updated']);
       expect(root).toMatchRenderedOutput(
         <>
           <span>A: Updated</span>
@@ -569,7 +559,7 @@ describe('useSyncExternalStore', () => {
     assertLog([
       'A',
       'B',
-      'A',
+      ...(gate('enableSuspenseThrottleConfig') ? ['A'] : []),
       'B',
       'B',
       ...(gate('alwaysThrottleRetries') ? [] : ['B']),

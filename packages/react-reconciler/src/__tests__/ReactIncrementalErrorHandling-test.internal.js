@@ -282,23 +282,9 @@ describe('ReactIncrementalErrorHandling', () => {
     // This tells Scheduler to render a single unit of work. Because the render
     // to recover from the error is synchronous, this should be enough to
     // finish the rest of the work.
-    if (gate(flags => flags.enableResumingInterruptedRenders)) {
-      // The second update replaces the first one, so that doesn't get to the
-      // point where it has to recover.
-      await waitForPaint(['success', 'commit', 'commit']);
-    } else {
-      Scheduler.unstable_flushNumberOfYields(1);
-      assertLog([
-        'success',
-        // Nothing commits until the second update completes.
-        'commit',
-        'commit',
-      ]);
-      assertConsoleErrorDev([
-        'Error: There was an error during concurrent rendering but React was able to recover by instead synchronously rendering the entire root.' +
-          '\n    in <stack>',
-      ]);
-    }
+    // The second update replaces the first one, so that doesn't get to the
+    // point where it has to recover.
+    await waitForPaint(['success', 'commit', 'commit']);
     expect(ReactNoop).toMatchRenderedOutput(
       <span prop="Everything is fine." />,
     );
@@ -344,23 +330,9 @@ describe('ReactIncrementalErrorHandling', () => {
     // This tells Scheduler to render a single unit of work. Because the render
     // to recover from the error is synchronous, this should be enough to
     // finish the rest of the work.
-    if (gate(flags => flags.enableResumingInterruptedRenders)) {
-      // The second update replaces the first one, so that doesn't get to the
-      // point where it has to recover.
-      await waitForPaint(['success', 'commit', 'commit']);
-    } else {
-      Scheduler.unstable_flushNumberOfYields(1);
-      assertLog([
-        'success',
-        // Nothing commits until the second update completes.
-        'commit',
-        'commit',
-      ]);
-      assertConsoleErrorDev([
-        'Error: There was an error during concurrent rendering but React was able to recover by instead synchronously rendering the entire root.' +
-          '\n    in <stack>',
-      ]);
-    }
+    // The second update replaces the first one, so that doesn't get to the
+    // point where it has to recover.
+    await waitForPaint(['success', 'commit', 'commit']);
     // This should not include the offscreen content
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -1808,12 +1780,7 @@ describe('ReactIncrementalErrorHandling', () => {
     });
 
     // Should finish without throwing.
-    if (!gate(flags => flags.enableResumingInterruptedRenders)) {
-      assertConsoleErrorDev([
-        'Error: There was an error during concurrent rendering but React was able to recover by instead synchronously rendering the entire root.' +
-          '\n    in <stack>',
-      ]);
-    }
+
     expect(root).toMatchRenderedOutput('Everything is fine.');
   });
 

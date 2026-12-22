@@ -69,7 +69,6 @@ describe('ReactDOMReleasesMemory', () => {
     return false;
   }
 
-  // @gate enablePermanentTree
   it('releases the previous state and props (#14380, #31705)', async () => {
     let setData;
     function Child({data}) {
@@ -91,7 +90,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(isReachable(first)).toBe(false);
   });
 
-  // @gate enablePermanentTree
   it('releases rows that were removed (#13702)', async () => {
     let setRows;
     function Row({row}) {
@@ -116,7 +114,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(rows.map(isReachable)).toEqual([true, false, false]);
   });
 
-  // @gate enablePermanentTree
   it('releases what an unmounted component had created (#30727)', async () => {
     let setShown;
     let created;
@@ -148,7 +145,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(isReachable(created)).toBe(false);
   });
 
-  // @gate enablePermanentTree
   it('releases the dependencies of an effect that ran again (#14057)', async () => {
     let setItems;
     const all = [];
@@ -176,7 +172,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(all.map(isReachable)).toEqual([false, false, false, true]);
   });
 
-  // @gate enablePermanentTree
   it('does not render again if the state is the same (#18098)', async () => {
     let setCount;
     function App() {
@@ -196,7 +191,6 @@ describe('ReactDOMReleasesMemory', () => {
     assertLog([]);
   });
 
-  // @gate enablePermanentTree
   it('releases updates that return the same state (#21706, #28981)', async () => {
     let setCount;
     function App() {
@@ -212,7 +206,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(isReachable(update)).toBe(false);
   });
 
-  // @gate enablePermanentTree
   it('does not render again if an effect sets the same state (#26936)', async () => {
     let setCount;
     function App() {
@@ -273,7 +266,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(container.textContent).toBe('false');
   });
 
-  // @gate enablePermanentTree
   it('releases a render that was abandoned once its parent renders again', async () => {
     const {waitFor} = require('internal-test-utils');
     let setApp;
@@ -384,7 +376,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(kept.map(node => node.outerHTML)).toEqual([]);
   });
 
-  // @gate enablePermanentTree
   it('releases what a class rendered with before', async () => {
     const {waitFor} = require('internal-test-utils');
     let setData;

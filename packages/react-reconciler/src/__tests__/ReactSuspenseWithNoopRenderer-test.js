@@ -124,11 +124,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
         </>,
       );
       // Next, we'll flush the complete content.
-      await waitForAll(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['A', 'B']
-          : ['Bar', 'A', 'B'],
-      );
+      await waitForAll(['A', 'B']);
     });
 
     expect(ReactNoop).toMatchRenderedOutput(
@@ -188,11 +184,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     // Resolve the data
     await resolveText('A');
     // Renders successfully
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A']
-        : ['Foo', 'Bar', 'A', 'B'],
-    );
+    await waitForAll(['A']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span prop="A" />
@@ -287,11 +279,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
 
     // Wait for data to resolve
     await resolveText('B');
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['B']
-        : ['A', 'B', 'C', 'D'],
-    );
+    await waitForAll(['B']);
     // Renders successfully
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -521,11 +509,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     expect(ReactNoop).toMatchRenderedOutput(null);
 
     await resolveText('A');
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A']
-        : ['A', 'B'],
-    );
+    await waitForAll(['A']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span prop="A" />
@@ -1161,13 +1145,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
 
       // Restart and render the complete content.
       await waitForAll(
-        gate(
-          flags =>
-            flags.enableResumingInterruptedRenders &&
-            !flags.enableSuspenseThrottleConfig,
-        )
-          ? ['B']
-          : ['A', 'B'],
+        gate(flags => !flags.enableSuspenseThrottleConfig) ? ['B'] : ['A', 'B'],
       );
 
       if (gate(flags => flags.alwaysThrottleRetries)) {
@@ -1512,11 +1490,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
 
     // Eventually we resolve and show the data.
     await act(() => resolveText('A'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A']
-        : ['A', 'B'],
-    );
+    assertLog(['A']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span prop="A" />
@@ -2129,15 +2103,11 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       'Suspend! [A]',
       'Loading...',
       // pre-warming
-      ...(gate(flags => flags.enableResumingInterruptedRenders) ? [] : ['Hi!']),
+      ...[],
       'Suspend! [A]',
     ]);
     await act(() => resolveText('A'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A']
-        : ['Hi!', 'A'],
-    );
+    assertLog(['A']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span prop="Hi!" />
@@ -2168,11 +2138,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       </>,
     );
     await resolveText('B');
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['B']
-        : ['Hi!', 'B'],
-    );
+    await waitForAll(['B']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span prop="Hi!" />
@@ -2233,11 +2199,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       </>,
     );
     await resolveText('B');
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['B']
-        : ['Hi!', 'B'],
-    );
+    await waitForAll(['B']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span prop="Hi!" />
@@ -3362,7 +3324,6 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     },
   );
 
-  // @gate enableRetryLaneExpiration || enableResumingInterruptedRenders
   it('recurring updates in siblings should not block expensive content in suspense boundary from committing', async () => {
     const {useState} = React;
 
@@ -3420,11 +3381,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       </>,
     );
 
-    await waitFor(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Async']
-        : ['Async', 'A', 'B'],
-    );
+    await waitFor(['Async']);
     ReactNoop.expire(100000);
     await advanceTimers(100000);
     setText('2');
@@ -3432,11 +3389,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
 
     await waitForMicrotasks();
     Scheduler.unstable_flushNumberOfYields(1);
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? []
-        : ['Async', 'A', 'B', 'C'],
-    );
+    assertLog([]);
 
     expect(root).toMatchRenderedOutput(
       <>
@@ -3754,11 +3707,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     );
 
     await act(() => resolveText('O1'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['O1']
-        : ['C0', 'O1'],
-    );
+    assertLog(['O1']);
     expect(root).toMatchRenderedOutput(
       <>
         <span prop="C0" />
@@ -3839,11 +3788,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     );
 
     await act(() => resolveText('O1'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['O1']
-        : ['C0', 'O1'],
-    );
+    assertLog(['O1']);
     expect(root).toMatchRenderedOutput(
       <>
         <span prop="C0" />
@@ -4239,11 +4184,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
         setStep(1);
       });
     });
-    assertLog(
-      gate(flags => flags.enablePermanentTree)
-        ? ['Suspend! [Sibling 1]']
-        : ['Render Child', 'Suspend! [Sibling 1]'],
-    );
+    assertLog(['Suspend! [Sibling 1]']);
 
     // The transition finishes without rendering Child again.
     await act(() => resolveText('Sibling 1'));

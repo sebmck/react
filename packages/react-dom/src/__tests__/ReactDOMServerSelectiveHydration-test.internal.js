@@ -1427,9 +1427,7 @@ describe('ReactDOMServerSelectiveHydration', () => {
         'B',
         'b',
         // Begin the Idle update again, or continue it.
-        ...(gate(flags => flags.enableResumingInterruptedRenders)
-          ? []
-          : ['App']),
+        ...[],
         'AA',
         'aa',
         'Commit',
@@ -1805,9 +1803,7 @@ describe('ReactDOMServerSelectiveHydration', () => {
       assertLog(['A']);
       await waitForAll([
         // The update continues after the hydration.
-        ...(gate(flags => flags.enableResumingInterruptedRenders)
-          ? []
-          : ['App']),
+        ...[],
         'AA',
         'DefaultContext',
         'Commit',

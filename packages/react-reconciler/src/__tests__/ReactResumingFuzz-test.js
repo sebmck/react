@@ -1953,11 +1953,7 @@ describe('ReactResumingFuzz', () => {
       process.stdout.write(JSON.stringify(totals) + '\n');
     }
     expect(totals.interrupted).toBeGreaterThan(totals.runs / 4);
-    if (gate(flags => flags.enableResumingInterruptedRenders)) {
-      expect(totals.paused).toBeGreaterThan(totals.runs / 10);
-      expect(totals.pausedTogether).toBeGreaterThan(totals.runs / 100);
-    } else {
-      expect(totals.paused).toBe(0);
-    }
+    expect(totals.paused).toBeGreaterThan(totals.runs / 10);
+    expect(totals.pausedTogether).toBeGreaterThan(totals.runs / 100);
   });
 });

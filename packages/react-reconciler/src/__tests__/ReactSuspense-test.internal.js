@@ -142,11 +142,7 @@ describe('ReactSuspense', () => {
     expect(container.textContent).toEqual('');
 
     resolveText('A');
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A']
-        : ['Foo', 'Bar', 'A', 'B'],
-    );
+    await waitForAll(['A']);
     expect(container.textContent).toEqual('AB');
   });
 
@@ -255,16 +251,7 @@ describe('ReactSuspense', () => {
     expect(container.textContent).toEqual('Initial');
 
     // Start over from the root, instead of continuing.
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Async', 'Sibling']
-        : [
-            // Async renders again *before* Sibling
-            'Async',
-            'After Suspense',
-            'Sibling',
-          ],
-    );
+    await waitForAll(['Async', 'Sibling']);
     expect(container.textContent).toEqual('AsyncAfter SuspenseSibling');
   });
 
@@ -308,7 +295,7 @@ describe('ReactSuspense', () => {
     await act(() => resolveText('B'));
     // By this point, B has resolved.
     // The contents of both should pop in together.
-    assertLog(['A', 'B']);
+    assertLog(gate('enableSuspenseThrottleConfig') ? ['A', 'B'] : ['B']);
     expect(container.textContent).toEqual('AB');
   });
 
@@ -710,19 +697,13 @@ describe('ReactSuspense', () => {
     await waitForAll([
       'Child 1',
       'Suspend! [Child 2]',
-      ...(gate('alwaysThrottleRetries')
-        ? []
-        : ['Child 1', 'Suspend! [Child 2]']),
+      ...(gate('alwaysThrottleRetries') ? [] : ['Suspend! [Child 2]']),
     ]);
 
     jest.advanceTimersByTime(6000);
 
     await act(() => resolveText('Child 2'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Child 2']
-        : ['Child 1', 'Child 2'],
-    );
+    assertLog(['Child 2']);
     expect(container.textContent).toEqual(['Child 1', 'Child 2'].join(''));
   });
 

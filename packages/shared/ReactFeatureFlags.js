@@ -143,11 +143,11 @@ export const enableNoCloningMemoCache: boolean = false;
 
 // Every node keeps one fiber, instead of two that take turns. A render only
 // creates fibers for what it works on.
-export const enablePermanentTree: boolean = false;
+export const enablePermanentTree: boolean = true;
 
 // Continue an interrupted render from the components it already rendered,
 // instead of starting over. Needs enablePermanentTree.
-export const enableResumingInterruptedRenders: boolean = false;
+export const enableResumingInterruptedRenders: boolean = true;
 
 // Test in www before enabling in open source.
 // Enables DOM-server to stream its instruction set as data-attributes

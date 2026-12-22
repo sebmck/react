@@ -47,7 +47,6 @@ describe('ReactResumingLanes', () => {
     Scheduler.unstable_clearLog();
   }
 
-  // @gate enableResumingInterruptedRenders
   it('keeps what a deferred value has rendered while someone types', async () => {
     let setQuery;
     const Row = React.memo(function Row({index}) {
@@ -89,7 +88,6 @@ describe('ReactResumingLanes', () => {
     expect(getText(root)).toBe('abcde abcde 0 1 2 3 4 5 6 7 8 9 10 11');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('does not finish a transition after a newer one replaced it', async () => {
     let setTab;
     const Row = React.memo(function Row({index}) {

@@ -42,7 +42,7 @@ describe('ReactIncrementalUpdatesMinimalism', () => {
     await act(() => ReactNoop.render(<Parent />));
     expect(ReactNoop.stopTrackingHostCounters()).toEqual({
       // The element didn't change.
-      hostUpdateCounter: gate(flags => flags.enablePermanentTree) ? 0 : 1,
+      hostUpdateCounter: 0,
     });
   });
 
@@ -136,7 +136,7 @@ describe('ReactIncrementalUpdatesMinimalism', () => {
       // Child > Leaf > span > b
       // Child > Leaf > span > #text
       // With permanent fibers, only the text.
-      hostUpdateCounter: gate(flags => flags.enablePermanentTree) ? 1 : 4,
+      hostUpdateCounter: 1,
     });
 
     ReactNoop.startTrackingHostCounters();
@@ -153,7 +153,7 @@ describe('ReactIncrementalUpdatesMinimalism', () => {
       // Parent > section > div > Leaf > span
       // Parent > section > div > Leaf > span > b
       // With permanent fibers, nothing, because it's all the same as before.
-      hostUpdateCounter: gate(flags => flags.enablePermanentTree) ? 0 : 10,
+      hostUpdateCounter: 0,
     });
   });
 });

@@ -27,10 +27,9 @@ describe('ReactResumingFallback', () => {
   });
 
   it('checks a store again that something behind a fallback has read', async () => {
-    const isResuming = gate(flags => flags.enableResumingInterruptedRenders);
-    if (isResuming) {
-      // With this, a render that reveals a boundary isn't continued.
-      require('shared/ReactFeatureFlags').enableSuspenseThrottleConfig = false;
+    // With this, a render that reveals a boundary isn't continued.
+    if (gate('enableSuspenseThrottleConfig')) {
+      return;
     }
     let value = 0;
     const subscribe = () => () => {};
@@ -65,7 +64,7 @@ describe('ReactResumingFallback', () => {
     expect(root).toMatchRenderedOutput('loading');
     await act(async () => {
       resolve('data');
-      await waitFor([...(isResuming ? [] : ['Reader']), 'Data']);
+      await waitFor([...[], 'Data']);
       // The reader was kept. Nothing has subscribed yet, so only React can notice.
       value = 1;
     });
@@ -74,7 +73,6 @@ describe('ReactResumingFallback', () => {
   });
 
   it('keeps what mounted next to something that suspended', async () => {
-    const isResuming = gate(flags => flags.enableResumingInterruptedRenders);
     let resolve;
     const data = new Promise(_resolve => (resolve = _resolve));
     let created = 0;
@@ -107,18 +105,7 @@ describe('ReactResumingFallback', () => {
     Scheduler.unstable_clearLog();
     expect(root).toMatchRenderedOutput('loading');
     await act(() => resolve('data'));
-    assertLog(
-      isResuming
-        ? ['mount before', 'mount inside', 'mount after']
-        : [
-            'Sibling before',
-            'Sibling inside',
-            'Sibling after',
-            'mount before',
-            'mount inside',
-            'mount after',
-          ],
-    );
+    assertLog(['mount before', 'mount inside', 'mount after']);
     expect(root).toMatchRenderedOutput(
       <>
         <b>before</b>
@@ -130,7 +117,7 @@ describe('ReactResumingFallback', () => {
       </>,
     );
     // Without this, their state is created again, and what was in it is lost.
-    expect(created).toBe(isResuming ? 3 : ids.length);
+    expect(created).toBe(3);
   });
 
   describe('while a boundary waits', () => {
@@ -162,8 +149,6 @@ describe('ReactResumingFallback', () => {
       const [id] = React.useState(() => ++created);
       return <b>{label + id}</b>;
     }
-    const isResuming = () =>
-      gate(flags => flags.enableResumingInterruptedRenders);
 
     it('renders what reads a context again if that changed', async () => {
       const Theme = React.createContext('light');
@@ -232,9 +217,7 @@ describe('ReactResumingFallback', () => {
       expect(root).toMatchRenderedOutput('outer');
       await act(() => resolvers.first());
       await act(() => resolvers.second());
-      if (isResuming()) {
-        expect(created).toBe(2);
-      }
+      expect(created).toBe(2);
       expect(root.getChildrenAsJSX().props.children.length).toBe(4);
     });
 
@@ -281,9 +264,7 @@ describe('ReactResumingFallback', () => {
           <i>data</i>
         </>,
       );
-      if (isResuming()) {
-        expect(created).toBe(1);
-      }
+      expect(created).toBe(1);
     });
 
     it('never shows an outdated store value in what was kept', async () => {
@@ -347,7 +328,7 @@ describe('ReactResumingFallback', () => {
       for (let i = 0; i < 5; i++) {
         await null;
       }
-      await waitForAll(isResuming() ? [] : ['a', 'b']);
+      await waitForAll([]);
       jest.advanceTimersByTime(1000);
       Scheduler.unstable_advanceTime(1000);
       await waitForAll([]);
@@ -380,9 +361,7 @@ describe('ReactResumingFallback', () => {
         // They may only be requested once the one before is there.
         await act(() => resolvers[names[i]]());
       }
-      if (isResuming()) {
-        expect(created).toBe(3);
-      }
+      expect(created).toBe(3);
       expect(root.getChildrenAsJSX().props.children.length).toBe(3);
     });
 

@@ -199,7 +199,6 @@ describe('ReactResuming', () => {
     expect(seen).toEqual([1]);
   });
 
-  // @gate enableResumingInterruptedRenders
   it('does not render finished components again after an interruption', async () => {
     let setPage;
     function Page() {
@@ -224,7 +223,6 @@ describe('ReactResuming', () => {
     expect(root).toMatchRenderedOutput('[xy]A1B1C1D1');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('keeps the state of components that were mounting', async () => {
     let setShow;
     const setCounts = {};
@@ -289,7 +287,6 @@ describe('ReactResuming', () => {
     assertLog(['cleanup A', 'cleanup B']);
   });
 
-  // @gate enableResumingInterruptedRenders
   it('does not start over when data arrives', async () => {
     let setPage;
     let resolve;
@@ -319,7 +316,6 @@ describe('ReactResuming', () => {
     expect(root).toMatchRenderedOutput('[]A1dataB1');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('keeps a promise that was created while mounting', async () => {
     let setShow;
     const resolvers = [];
@@ -373,11 +369,7 @@ describe('ReactResuming', () => {
     ReactNoop.flushSync(() => setCounts.A(c => c + 1));
     assertLog(['A0:1']);
     expect(root).toMatchRenderedOutput('[]A0:1B0:0C0:0');
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A1:1', 'C1:0']
-        : ['A1:1', 'B1:0', 'C1:0'],
-    );
+    await waitForAll(['A1:1', 'C1:0']);
     expect(root).toMatchRenderedOutput('[]A1:1B1:0C1:0');
   });
 
@@ -532,15 +524,10 @@ describe('ReactResuming', () => {
     await waitFor(['A1:light', 'New1:light', 'B1']);
     ReactNoop.flushSync(() => setTheme('dark'));
     assertLog(['A0:dark']);
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A1:dark', 'New1:dark', 'C1']
-        : ['A1:dark', 'New1:dark', 'B1', 'C1'],
-    );
+    await waitForAll(['A1:dark', 'New1:dark', 'C1']);
     expect(root).toMatchRenderedOutput('[]A1:darkNew1:darkB1C1');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('continues a memoized component inside of elements when their parent renders again', async () => {
     const Item = memo(({text}) => <Text text={text} />);
     const Page = memo(({page}) => {
@@ -587,7 +574,6 @@ describe('ReactResuming', () => {
     );
   });
 
-  // @gate enableResumingInterruptedRenders
   it('continues a memoized component when its parent renders again', async () => {
     let setState;
     const Row = memo(function Row({text}) {
@@ -676,7 +662,6 @@ describe('ReactResuming', () => {
       ),
     };
     for (const description in mounts) {
-      // @gate enableResumingInterruptedRenders
       it(`${description}`, async () => {
         const Row = memo(function Row({text}) {
           const [state] = useState(() => {
@@ -698,7 +683,6 @@ describe('ReactResuming', () => {
       });
     }
 
-    // @gate enableResumingInterruptedRenders
     it('only renders what is different', async () => {
       const Row = memo(Text);
       let setPrefix;
@@ -731,7 +715,6 @@ describe('ReactResuming', () => {
       expect(root).toMatchRenderedOutput('[]Anew BC');
     });
 
-    // @gate enableResumingInterruptedRenders
     it('keeps what is in elements that had finished', async () => {
       const Row = memo(Text);
       const Rows = () => (
@@ -759,7 +742,6 @@ describe('ReactResuming', () => {
       );
     });
 
-    // @gate enableResumingInterruptedRenders
     it('keeps elements that are the same as before', async () => {
       const content = (
         <div>
@@ -810,15 +792,10 @@ describe('ReactResuming', () => {
     // Nothing subscribes yet, because the reader hasn't mounted.
     value = 'v2';
     ReactNoop.flushSync(() => setInput('x'));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['v2:1', 'B1']
-        : ['A1', 'v2:1', 'B1'],
-    );
+    await waitForAll(['v2:1', 'B1']);
     expect(root).toMatchRenderedOutput('[x]A1v2:1B1');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('only renders what read a store if it changed before the commit', async () => {
     let value = 'A';
     const store = {
@@ -853,7 +830,7 @@ describe('ReactResuming', () => {
   });
 
   ['forwards', 'together', 'independent'].forEach(revealOrder => {
-    // @gate enableSuspenseList && enableResumingInterruptedRenders
+    // @gate enableSuspenseList
     it(`keeps finished rows of a SuspenseList (${revealOrder})`, async () => {
       let setPage;
       function Page() {
@@ -884,7 +861,7 @@ describe('ReactResuming', () => {
   });
 
   ['forwards', 'backwards'].forEach(revealOrder => {
-    // @gate enableSuspenseList && enableResumingInterruptedRenders
+    // @gate enableSuspenseList
     it(`keeps finished rows of a SuspenseList that shows fallbacks (${revealOrder})`, async () => {
       let resolve;
       const promise = new Promise(r => (resolve = r));
@@ -1039,11 +1016,7 @@ describe('ReactResuming', () => {
         list.props.children,
         row => row.props.children,
       );
-      expect(rows || []).toEqual(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['a', 'b', 'c']
-          : [],
-      );
+      expect(rows || []).toEqual(['a', 'b', 'c']);
     });
   });
 
@@ -1068,11 +1041,7 @@ describe('ReactResuming', () => {
     startTransition(() => setPage(1));
     await waitFor(['deferred:initial']);
     ReactNoop.flushSync(() => setInput('x'));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A1', 'deferred:1']
-        : ['deferred:initial', 'A1', 'deferred:1'],
-    );
+    await waitForAll(['A1', 'deferred:1']);
     expect(root).toMatchRenderedOutput('[x]deferred:1A1');
   });
 
@@ -1098,11 +1067,7 @@ describe('ReactResuming', () => {
     startTransition(() => setShow(true));
     await waitFor(['Counter']);
     ReactNoop.flushSync(() => setInput('x'));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Counter']
-        : ['Counter', 'Counter'],
-    );
+    await waitForAll(['Counter']);
     await act(() => setters[setters.length - 1](1));
     assertLog(['Counter']);
     expect(root).toMatchRenderedOutput(
@@ -1183,7 +1148,6 @@ describe('ReactResuming', () => {
     expect(root).toMatchRenderedOutput('[]A3B3');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('continues inside of Suspense and Activity', async () => {
     let setPage;
     function Page() {
@@ -1208,7 +1172,6 @@ describe('ReactResuming', () => {
     expect(root).toMatchRenderedOutput('[x]ABC');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('is not held up by updates that keep coming', async () => {
     let setPage;
     let renders = 0;
@@ -1276,11 +1239,7 @@ describe('ReactResuming', () => {
           {'B0'}
         </>,
       );
-      await waitForAll(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['B1', 'unmount 1']
-          : ['A1', 'B1', 'unmount 1'],
-      );
+      await waitForAll(['B1', 'unmount 1']);
       expect(root).toMatchRenderedOutput('[]A1B1');
     });
 
@@ -1362,11 +1321,7 @@ describe('ReactResuming', () => {
       await waitFor(['class1']);
       // Unrelated, so the class is kept.
       ReactNoop.flushSync(() => setInput('x'));
-      await waitForAll(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['B1', 'update 0->1 state0->state1']
-          : ['class1', 'B1', 'update 0->1 state0->state1'],
-      );
+      await waitForAll(['B1', 'update 0->1 state0->state1']);
       expect(instance.props.page).toBe(1);
 
       startTransition(() => setPage(2));
@@ -1562,7 +1517,6 @@ describe('ReactResuming', () => {
       return {root, set};
     }
 
-    // @gate enableResumingInterruptedRenders
     it('continues each of them', async () => {
       const {root, set} = await setup(['A', 'B', 'C']);
       const rendered = [];
@@ -1596,7 +1550,6 @@ describe('ReactResuming', () => {
       );
     });
 
-    // @gate enableResumingInterruptedRenders
     it('keeps two unfinished transitions at the same time', async () => {
       const {set} = await setup(['A', 'B']);
       // Go through the lanes, so that the next transition is in the last one
@@ -1692,19 +1645,11 @@ describe('ReactResuming', () => {
       await waitFor(['load page1', 'Apage1']);
       ReactNoop.flushSync(() => setInput(1));
       assertLog(['load urgent1']);
-      await waitFor(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['Bpage1']
-          : ['Apage1', 'Bpage1'],
-      );
+      await waitFor(['Bpage1']);
       ReactNoop.flushSync(() => setInput(2));
       assertLog(['load urgent2']);
       // It's never loaded again.
-      await waitForAll(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['Cpage1']
-          : ['Apage1', 'Bpage1', 'Cpage1'],
-      );
+      await waitForAll(['Cpage1']);
       expect(new Set(seen).size).toBe(1);
       expect(root).toMatchRenderedOutput('2Apage1Bpage1Cpage1');
     });

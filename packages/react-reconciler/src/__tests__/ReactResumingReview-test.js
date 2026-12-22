@@ -250,6 +250,6 @@ describe('ReactResumingReview', () => {
     await waitFor(['item', 'item']);
     ReactNoop.flushSync(() => set.input(1));
     await settle();
-    expect(rows).toBe(gate(f => f.enableResumingInterruptedRenders) ? 4 : 6);
+    expect(rows).toBe(4);
   });
 });

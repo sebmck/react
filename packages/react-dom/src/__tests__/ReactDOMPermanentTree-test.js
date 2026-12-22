@@ -109,7 +109,6 @@ describe('ReactDOMPermanentTree', () => {
       return fragmentRef.current;
     }
 
-    // @gate enablePermanentTree
     it('does not find what a suspended transition would add', async () => {
       const fragment = await suspendAfterQuietCommit(
         React.memo(({changed}) =>
@@ -136,7 +135,6 @@ describe('ReactDOMPermanentTree', () => {
       expect(onClick).toHaveBeenCalledTimes(1);
     });
 
-    // @gate enablePermanentTree
     it('still finds what a suspended transition would remove', async () => {
       const fragment = await suspendAfterQuietCommit(
         React.memo(({changed}) =>
@@ -158,7 +156,6 @@ describe('ReactDOMPermanentTree', () => {
       );
     });
 
-    // @gate enablePermanentTree
     it('reads what is on the screen in getSnapshotBeforeUpdate', async () => {
       function Throws() {
         throw new Error('Oops');

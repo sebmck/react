@@ -81,10 +81,7 @@ describe('ReactResumingRegressions', () => {
     ReactNoop.flushSync(() => setInput('y'));
     // This has to render together with the first transition.
     startTransition(() => setCount(2));
-    if (!gate(flags => flags.enableResumingInterruptedRenders)) {
-      // So that starts over. It works on the second fiber.
-      await waitFor(['Page:A']);
-    }
+
     // Both fibers that `setLog` knows look like nothing is waiting.
     ReactNoop.flushSync(() => setLog(s => s + 'B'));
     assertLog(['Page:B']);
@@ -130,11 +127,7 @@ describe('ReactResumingRegressions', () => {
     ReactNoop.flushSync(() => setShown(true));
     assertLog(['mount']);
     expect(root).toMatchRenderedOutput(<div>Child</div>);
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['unmount']
-        : ['Page1', 'unmount'],
-    );
+    await waitForAll(['unmount']);
     expect(root).toMatchRenderedOutput('empty');
   });
 
@@ -275,11 +268,7 @@ describe('ReactResumingRegressions', () => {
     // Continues, and is interrupted again before it gets to the child.
     await waitFor(['Parent11']);
     ReactNoop.flushSync(() => setOther(1));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Child:AB']
-        : ['Parent11', 'Child:AB'],
-    );
+    await waitForAll(['Child:AB']);
     expect(root).toMatchRenderedOutput(
       <>
         <span prop={11} />
@@ -338,11 +327,7 @@ describe('ReactResumingRegressions', () => {
       </>,
     );
     ReactNoop.flushSync(() => setOrder('ba'));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Rest1']
-        : ['A1', 'Rest1'],
-    );
+    await waitForAll(['Rest1']);
     expect(root).toMatchRenderedOutput(
       <>
         <span prop="b" />
@@ -395,11 +380,7 @@ describe('ReactResumingRegressions', () => {
     await waitFor(['Last']);
     ReactNoop.flushSync(() => setValue(1));
     // This would report an error that was recovered from.
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Last']
-        : ['Last', 'Last'],
-    );
+    await waitForAll(['Last']);
     expect(root).toMatchRenderedOutput(
       <div>
         <span prop={1} />
@@ -529,21 +510,13 @@ describe('ReactResumingRegressions', () => {
     startTransition(() => setSlow(1));
     await waitFor(['Slow1']);
     ReactNoop.flushSync(() => item.setState({count: 1}));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Last']
-        : ['Slow1', 'Last'],
-    );
+    await waitForAll(['Last']);
     ReactNoop.flushSync(() => item.setState({count: 2}));
 
     startTransition(() => setPage(1));
     await waitFor(['Page1', 'Last']);
     ReactNoop.flushSync(() => setOther(1));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['Last', 'unmount2']
-        : ['Page1', 'Last', 'Last', 'unmount2'],
-    );
+    await waitForAll(['Last', 'unmount2']);
   });
 
   it('keeps a fallback that is still needed after a paused reveal continues', async () => {

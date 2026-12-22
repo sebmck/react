@@ -107,11 +107,7 @@ describe('ReactDOMResuming', () => {
         await null;
         expect(button.textContent).toBe('2');
         assertLog(['Button2']);
-        await waitForAll(
-          gate(flags => flags.enableResumingInterruptedRenders)
-            ? ['B1', 'C1']
-            : ['A1', 'B1', 'C1'],
-        );
+        await waitForAll(['B1', 'C1']);
       });
       expect(text()).toBe('A1B1C1');
       // It's the server's node, and still works.
@@ -163,11 +159,7 @@ describe('ReactDOMResuming', () => {
         await null;
         expect(button.textContent).toBe(clicks + ':0');
       }
-      await waitForAll(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['B1', 'C1']
-          : ['A1', 'B1', 'C1'],
-      );
+      await waitForAll(['B1', 'C1']);
     });
     expect(button.textContent).toBe('4:1');
     await act(() => button.click());
@@ -221,21 +213,19 @@ describe('ReactDOMResuming', () => {
     await act(() => root.render(<App />));
     created.length = 0;
 
-    const kept = gate(flags => flags.enableResumingInterruptedRenders);
-    const all = ['A', 'B', 'C', 'D'];
     await act(async () => {
       startTransition(() => setApp(app => ({...app, page: 1})));
       await waitFor(['A', 'B', 'C']);
       ReactDOM.flushSync(() => setApp(app => ({...app, input: 'x'})));
       expect(container.innerHTML).toBe('<p>x</p>');
       // Continue for a bit, so that it's interrupted a second time.
-      await waitFor(kept ? ['D'] : all.slice(0, 3));
+      await waitFor(['D']);
       ReactDOM.flushSync(() => setApp(app => ({...app, input: 'xy'})));
       expect(container.innerHTML).toBe('<p>xy</p>');
-      await waitForAll(kept ? [] : all);
+      await waitForAll([]);
     });
     spy.mockRestore();
-    expect(created.filter(type => type === 'button').length).toBe(kept ? 4 : 8);
+    expect(created.filter(type => type === 'button').length).toBe(4);
     const buttons = container.querySelectorAll('button');
     expect(buttons.length).toBe(4);
     for (let i = 0; i < buttons.length; i++) {

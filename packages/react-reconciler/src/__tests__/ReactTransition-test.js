@@ -472,16 +472,7 @@ describe('ReactTransition', () => {
       await act(() => {
         resolveText('B content');
       });
-      assertLog(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['Suspend! [C content]', 'Loading...']
-          : [
-              // Attempt to render C, but it suspends
-              'C label',
-              'Suspend! [C content]',
-              'Loading...',
-            ],
-      );
+      assertLog(['Suspend! [C content]', 'Loading...']);
       expect(root).toMatchRenderedOutput(
         <>
           C label (loading...)<div>A content</div>
@@ -492,11 +483,7 @@ describe('ReactTransition', () => {
       await act(() => {
         resolveText('C content');
       });
-      assertLog(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['C content']
-          : ['C label', 'C content'],
-      );
+      assertLog(['C content']);
       expect(root).toMatchRenderedOutput(
         <>
           C label<div>C content</div>
@@ -604,16 +591,7 @@ describe('ReactTransition', () => {
       await act(() => {
         resolveText('B content');
       });
-      assertLog(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['Suspend! [C content]', 'Loading...']
-          : [
-              // Attempt to render C, but it suspends
-              'C label',
-              'Suspend! [C content]',
-              'Loading...',
-            ],
-      );
+      assertLog(['Suspend! [C content]', 'Loading...']);
       expect(root).toMatchRenderedOutput(
         <>
           C label (loading...)<div>A content</div>
@@ -624,11 +602,7 @@ describe('ReactTransition', () => {
       await act(() => {
         resolveText('C content');
       });
-      assertLog(
-        gate(flags => flags.enableResumingInterruptedRenders)
-          ? ['C content']
-          : ['C label', 'C content'],
-      );
+      assertLog(['C content']);
       expect(root).toMatchRenderedOutput(
         <>
           C label<div>C content</div>
@@ -874,11 +848,7 @@ describe('ReactTransition', () => {
         // Since the two transitions are not entangled, we then later go back
         // and finish retry the first transition. Not really relevant to this
         // test but I'll assert the result anyway.
-        await waitForAll(
-          gate(flags => flags.enableResumingInterruptedRenders)
-            ? ['shouldHideInParent: true', '(empty)', 'C']
-            : ['A', 'shouldHideInParent: true', '(empty)', 'B', 'C'],
-        );
+        await waitForAll(['shouldHideInParent: true', '(empty)', 'C']);
         expect(root).toMatchRenderedOutput('A(empty)BC');
       });
     },
@@ -926,15 +896,7 @@ describe('ReactTransition', () => {
         startTransition(() => {
           root.render(<App shouldSuspend={false} step={2} />);
         });
-        if (!gate(flags => flags.enableResumingInterruptedRenders)) {
-          // We'll keep working on the first update.
-          await waitFor([
-            // Now the async component suspends
-            'Suspend! [Async]',
-            'Loading...',
-            'B1',
-          ]);
-        }
+
         // Should not have committed loading state
         expect(root).toMatchRenderedOutput('A0B0C0');
 
@@ -1272,16 +1234,7 @@ describe('ReactTransition', () => {
     });
     // The third transition does not render without the first two: x10 is never on
     // the screen.
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['App', 'x11 y2']
-        : [
-            // The render in progress suspends.
-            'Suspend! [x11 y1]',
-            'App',
-            'x11 y2',
-          ],
-    );
+    assertLog(['App', 'x11 y2']);
     expect(root).toMatchRenderedOutput('x11 y2');
   });
 });

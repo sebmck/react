@@ -189,11 +189,7 @@ describe('ReactTestRendererAsync', () => {
     React.startTransition(() => setApp(app => ({...app, page: 1})));
     await waitFor(['A', 'B']);
     root.unstable_flushSync(() => setApp(app => ({...app, input: 'x'})));
-    await waitForAll(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A', 'C']
-        : ['A', 'B', 'C'],
-    );
+    await waitForAll(['A', 'C']);
     const [input, first, second] = root.toJSON();
     expect(input).toBe('[x]');
     expect(first.children).toEqual(['A']);

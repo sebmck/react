@@ -34,8 +34,8 @@ export const disableTextareaChildren: boolean = false;
 export const enableSuspenseAvoidThisFallback: boolean = true;
 export const enableCPUSuspense: boolean = false;
 export const enableNoCloningMemoCache: boolean = false;
-export const enablePermanentTree: boolean = false;
-export const enableResumingInterruptedRenders: boolean = false;
+export const enablePermanentTree: boolean = true;
+export const enableResumingInterruptedRenders: boolean = true;
 export const enableLegacyFBSupport: boolean = false;
 export const enableMoveBefore: boolean = false;
 

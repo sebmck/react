@@ -1560,7 +1560,6 @@ describe('ReactDOMEarlyRender', () => {
 
   // Applies random updates to random apps. After each, the page has to be the same
   // as if it was rendered from scratch.
-  // @gate enablePermanentTree
   it('tells DevTools about what updated without a fiber', async () => {
     const previousHook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     const updates = [];

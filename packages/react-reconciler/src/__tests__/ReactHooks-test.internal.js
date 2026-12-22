@@ -103,7 +103,7 @@ describe('ReactHooks', () => {
 
     // Update that bails out.
     await act(() => setCounter1(1));
-    assertLog(gate(flags => flags.enablePermanentTree) ? [] : ['Parent: 1, 1']);
+    assertLog([]);
 
     // This time, one of the state updates but the other one doesn't. So we
     // can't bail out.
@@ -191,9 +191,7 @@ describe('ReactHooks', () => {
 
     // Update that bails out.
     await act(() => setCounter1(1));
-    assertLog(
-      gate(flags => flags.enablePermanentTree) ? [] : ['Parent: 1, 1 (light)'],
-    );
+    assertLog([]);
 
     // This time, one of the state updates but the other one doesn't. So we
     // can't bail out.
@@ -221,9 +219,7 @@ describe('ReactHooks', () => {
       root.update(<Parent theme="dark" />);
     });
 
-    assertLog(
-      gate(flags => flags.enablePermanentTree) ? [] : ['Parent: 1, 2 (dark)'],
-    );
+    assertLog([]);
   });
 
   it('warns about setState second argument', async () => {
@@ -354,9 +350,7 @@ describe('ReactHooks', () => {
 
     // Update that doesn't change state, so it bails out
     await act(() => setCounter(1));
-    assertLog(
-      gate(flags => flags.enablePermanentTree) ? [] : ['Parent: 1 (light)'],
-    );
+    assertLog([]);
     expect(root).toMatchRenderedOutput('1 (light)');
 
     // Update that doesn't change state, but the context changes, too, so it
@@ -409,7 +403,7 @@ describe('ReactHooks', () => {
     // enter the render phase before we can bail out. But we bail out before
     // rendering the child, and we don't fire any effects.
     await act(() => setCounter(1));
-    assertLog(gate(flags => flags.enablePermanentTree) ? [] : ['Parent: 1']);
+    assertLog([]);
     expect(root).toMatchRenderedOutput('1');
 
     // Update to the same state again. This times, neither fiber has pending
@@ -435,7 +429,7 @@ describe('ReactHooks', () => {
       setCounter(0);
     });
 
-    assertLog(gate(flags => flags.enablePermanentTree) ? [] : ['Parent: 0']);
+    assertLog([]);
     expect(root).toMatchRenderedOutput('0');
 
     // Update again to the same state. Should bail out.

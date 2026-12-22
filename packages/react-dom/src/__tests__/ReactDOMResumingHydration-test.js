@@ -66,29 +66,14 @@ describe('ReactDOMResumingHydration', () => {
     // The boundary isn't hydrated yet.
     React.startTransition(() => setTheme('dark'));
     await act(() => {});
-    const isResuming = gate(flags => flags.enableResumingInterruptedRenders);
-    assertLog(
-      isResuming
-        ? [
-            'App',
-            'first dark',
-            'second dark',
-            'boundary light',
-            'boundary dark',
-            'last dark',
-          ]
-        : [
-            'App',
-            'first dark',
-            'second dark',
-            'boundary light',
-            'App',
-            'first dark',
-            'second dark',
-            'boundary dark',
-            'last dark',
-          ],
-    );
+    assertLog([
+      'App',
+      'first dark',
+      'second dark',
+      'boundary light',
+      'boundary dark',
+      'last dark',
+    ]);
     expect(container.textContent).toBe(
       'first darksecond darkboundary darklast dark',
     );

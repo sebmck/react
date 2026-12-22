@@ -37,7 +37,6 @@ describe('without the throttle config', () => {
     jest.resetModules();
     const flags = require('shared/ReactFeatureFlags');
     expect(flags.enableSuspenseThrottleConfig).toBe(false);
-    expect(flags.enableResumingInterruptedRenders).toBe(__VARIANT__);
   });
 
   // Only www can resume renders.

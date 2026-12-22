@@ -141,7 +141,11 @@ describe('ReactSuspenseThrottledRetry', () => {
     // Resolve the transition's data. Rendering it throws away the throttled
     // retry's finished work.
     resolveText('O2');
-    await waitForAll(['O2', 'A']);
+    await waitForAll([
+      'O2',
+      // Without the throttle config, the retry continues what had finished.
+      ...(gate('enableSuspenseThrottleConfig') ? ['A'] : []),
+    ]);
 
     jest.advanceTimersByTime(5000);
     await waitForAll([]);
@@ -157,7 +161,11 @@ describe('ReactSuspenseThrottledRetry', () => {
     // doesn't commit. The retry still needs to render again, even though
     // nothing will ping it, since its data already resolved.
     resolveText('O2');
-    await waitForAll(['Suspend! [O2 (more)]', 'Loading other...', 'A']);
+    await waitForAll([
+      'Suspend! [O2 (more)]',
+      'Loading other...',
+      ...(gate('enableSuspenseThrottleConfig') ? ['A'] : []),
+    ]);
     expect(root).toMatchRenderedOutput('Loading A...O1');
 
     // The retry is throttled again. Once the throttle expires, it commits,
@@ -185,7 +193,11 @@ describe('ReactSuspenseThrottledRetry', () => {
     // the throttled retry's finished work, then suspends on more data and
     // doesn't commit. The retry still needs to render again.
     resolveText('O2');
-    await waitForAll(['Suspend! [O2 (more)]', 'Loading other...', 'A']);
+    await waitForAll([
+      'Suspend! [O2 (more)]',
+      'Loading other...',
+      ...(gate('enableSuspenseThrottleConfig') ? ['A'] : []),
+    ]);
     expect(root).toMatchRenderedOutput('Loading A...O1');
 
     jest.advanceTimersByTime(5000);
@@ -234,7 +246,11 @@ describe('ReactSuspenseThrottledRetry', () => {
     // timeout for the retry. The transition suspends on more data and doesn't
     // commit. The retry still needs to render again, even though nothing
     // will ping it, since its data already resolved.
-    await waitForAll(['Suspend! [O2 (more)]', 'Loading other...', 'A']);
+    await waitForAll([
+      'Suspend! [O2 (more)]',
+      'Loading other...',
+      ...(gate('enableSuspenseThrottleConfig') ? ['A'] : []),
+    ]);
     expect(root).toMatchRenderedOutput('Loading A...O1');
 
     // The retry is throttled again. Once the throttle expires, it commits,

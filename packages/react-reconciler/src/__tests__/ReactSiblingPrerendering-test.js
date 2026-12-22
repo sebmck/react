@@ -279,9 +279,6 @@ describe('ReactSiblingPrerendering', () => {
 
       // Now that the fallback is visible, we can prerender the siblings. Start
       // prerendering, then yield to simulate an interleaved event.
-      if (!gate(flags => flags.enableResumingInterruptedRenders)) {
-        await waitFor(['A']);
-      }
 
       // To avoid the Suspense throttling mechanism, let's pretend there's been
       // more than a Just Noticeable Difference since we rendered the
@@ -319,9 +316,7 @@ describe('ReactSiblingPrerendering', () => {
       // optimize this by detecting inside the retry listener that the
       // outer boundary is no longer suspended, and therefore doesn't need
       // to be updated.
-      ...(gate(flags => flags.enableResumingInterruptedRenders)
-        ? []
-        : ['Suspend! [C]']),
+      ...[],
 
       // Now we're in prerender mode, so D is incuded in this attempt.
       'Suspend! [C]',

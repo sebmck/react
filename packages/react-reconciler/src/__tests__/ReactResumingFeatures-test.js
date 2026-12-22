@@ -36,8 +36,6 @@ describe('ReactResumingFeatures', () => {
     set = {};
   });
 
-  const isResuming = () => gate(f => f.enableResumingInterruptedRenders);
-
   function Text({text}) {
     Scheduler.log(text);
     return text;
@@ -87,7 +85,7 @@ describe('ReactResumingFeatures', () => {
     startTransition(() => set.page(1));
     await waitFor(['A']);
     ReactNoop.flushSync(() => set.input('x'));
-    await waitForAll(isResuming() ? ['B', 'C'] : ['A', 'B', 'C']);
+    await waitForAll(['B', 'C']);
     expect(root).toMatchRenderedOutput('[x]C');
     expect(container.children.map(child => child.text)).toEqual(['A', 'B']);
   });
@@ -196,7 +194,7 @@ describe('ReactResumingFeatures', () => {
     ReactNoop.flushSync(() => set.input('x'));
     expect(root).toMatchRenderedOutput('[x]');
     await act(() => load());
-    assertLog(isResuming() ? ['Lazy'] : ['A', 'Lazy', 'B']);
+    assertLog(['Lazy']);
     expect(root).toMatchRenderedOutput('[x]ALazyB');
   });
 
@@ -220,7 +218,7 @@ describe('ReactResumingFeatures', () => {
     await waitFor(['A1', 'B1']);
     ReactNoop.flushSync(() => set.state(s => ({...s, input: 'x'})));
     Scheduler.unstable_clearLog();
-    await waitForAll(isResuming() ? ['C1'] : ['A1', 'B1', 'C1']);
+    await waitForAll(['C1']);
     expect(root).toMatchRenderedOutput('A1B1C1');
   });
 
@@ -263,10 +261,8 @@ describe('ReactResumingFeatures', () => {
     expect(root).toMatchRenderedOutput('[x]A0B0C0');
     await act(() => resolve[1]());
     const last = Scheduler.unstable_clearLog();
-    if (isResuming()) {
-      expect(second.filter(text => text !== 'Loading')).toEqual(['2']);
-      expect(last).toEqual(['1']);
-    }
+    expect(second.filter(text => text !== 'Loading')).toEqual(['2']);
+    expect(last).toEqual(['1']);
     expect(root).toMatchRenderedOutput('[x]A11B12C1');
   });
 

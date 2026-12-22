@@ -325,7 +325,6 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  // @gate enablePermanentTree
   it('does not compare first if the structure changed the last time', async () => {
     const {jsx} = require('react/jsx-runtime');
     let reads = 0;

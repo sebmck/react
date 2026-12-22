@@ -318,17 +318,7 @@ describe('ReactAsyncActions', () => {
     // together, only when the all of A, B, and C updates are unblocked is the
     // render allowed to proceed.
     await act(() => resolveText('A1'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['A1', 'Suspend! [B1]', 'Suspend! [C1]']
-        : [
-            'Pending: false',
-            'A1',
-            'Suspend! [B1]',
-            // pre-warming
-            'Suspend! [C1]',
-          ],
-    );
+    assertLog(['A1', 'Suspend! [B1]', 'Suspend! [C1]']);
     expect(root).toMatchRenderedOutput(
       <>
         <span>Pending: true</span>
@@ -336,11 +326,7 @@ describe('ReactAsyncActions', () => {
       </>,
     );
     await act(() => resolveText('B1'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['B1', 'Suspend! [C1]']
-        : ['Pending: false', 'A1', 'B1', 'Suspend! [C1]'],
-    );
+    assertLog(['B1', 'Suspend! [C1]']);
     expect(root).toMatchRenderedOutput(
       <>
         <span>Pending: true</span>
@@ -350,11 +336,7 @@ describe('ReactAsyncActions', () => {
 
     // Finally, all the data has loaded and the transition is complete.
     await act(() => resolveText('C1'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['C1']
-        : ['Pending: false', 'A1', 'B1', 'C1'],
-    );
+    assertLog(['C1']);
     expect(root).toMatchRenderedOutput(
       <>
         <span>Pending: false</span>
@@ -689,15 +671,7 @@ describe('ReactAsyncActions', () => {
 
     // Resolve the transition
     await act(() => resolveText('B'));
-    assertLog(
-      gate(flags => flags.enableResumingInterruptedRenders)
-        ? ['B']
-        : [
-            // Render the pending state immediately
-            'Pending: false',
-            'B',
-          ],
-    );
+    assertLog(['B']);
   });
 
   it('useOptimistic rebases pending updates on top of passthrough value', async () => {

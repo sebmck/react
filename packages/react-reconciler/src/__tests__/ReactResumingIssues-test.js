@@ -79,7 +79,6 @@ describe('ReactResumingIssues', () => {
     };
   }
 
-  // @gate enableResumingInterruptedRenders
   it('#35211: lazy siblings render once', async () => {
     const resolvers = {};
     const names = ['A', 'B', 'C', 'D'];
@@ -114,7 +113,6 @@ describe('ReactResumingIssues', () => {
     expect(logs).toEqual(['A', 'B', 'C', 'D']);
   });
 
-  // @gate enableResumingInterruptedRenders
   it('#32313: lazy from useMemo in a boundary of the parent', async () => {
     const server = createServer();
     function Child({n}) {
@@ -141,7 +139,6 @@ describe('ReactResumingIssues', () => {
     expect(root).toMatchRenderedOutput('Child 2');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('#24201: what is next to a lazy component keeps its state', async () => {
     let resolve;
     let created = 0;
@@ -174,7 +171,6 @@ describe('ReactResumingIssues', () => {
     expect(created).toBe(1);
   });
 
-  // @gate enableResumingInterruptedRenders
   it('#33939: a fallback that keeps updating does not hold up slow content', async () => {
     let resolve;
     const promise = new Promise(r => (resolve = r));
@@ -222,7 +218,6 @@ describe('ReactResumingIssues', () => {
 
   ['input', 'fallback'].forEach(target => {
     [false, true].forEach(isMounted => {
-      // @gate enableResumingInterruptedRenders
       it(`a reveal that is interrupted by the ${target}${isMounted ? ', of content that was there before' : ''}`, async () => {
         let resolve;
         let promise = isMounted ? null : new Promise(r => (resolve = r));
@@ -358,7 +353,6 @@ describe('ReactResumingIssues', () => {
     expect(mounted).toBe(1);
   });
 
-  // @gate enableResumingInterruptedRenders
   it('content that is about to be revealed continues after an interruption', async () => {
     let resolve;
     const promise = new Promise(r => (resolve = r));
@@ -422,7 +416,6 @@ describe('ReactResumingIssues', () => {
     expect(root).toMatchRenderedOutput('[11]A:1 B:2 data C:1 D:2 E:3 ');
   });
 
-  // @gate enableResumingInterruptedRenders
   it('#34408: a transition does not block after a few seconds of updates', async () => {
     let setTab;
     let setCount;

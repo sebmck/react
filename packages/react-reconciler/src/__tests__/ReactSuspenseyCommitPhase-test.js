@@ -606,14 +606,7 @@ describe('ReactSuspenseyCommitPhase', () => {
       );
     });
 
-    assertLog([
-      'render effect',
-      'Image requested [A]',
-      'Loading...',
-      ...(gate(flags => flags.enableResumingInterruptedRenders)
-        ? []
-        : ['render effect']),
-    ]);
+    assertLog(['render effect', 'Image requested [A]', 'Loading...', ...[]]);
     expect(root).toMatchRenderedOutput('Loading...');
 
     await act(() => {
