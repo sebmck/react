@@ -91,9 +91,10 @@ async function bundleWithBuild(build, file, options) {
 // version of Playwright would download another one, and returns null without any.
 async function launchBrowser(name = process.env.BROWSER || 'chromium') {
   if (name === 'chrome') {
-    // The one that people use. It starts with an empty profile.
+    // Google's own build of what people use. It has to be chrome-headless-shell, because the
+    // Chrome that's installed shows up in the Dock each time that it starts.
     return playwright.chromium.launch({
-      channel: 'chrome',
+      executablePath: process.env.CHROME,
       args: ['--js-flags=--expose-gc'],
     });
   }
