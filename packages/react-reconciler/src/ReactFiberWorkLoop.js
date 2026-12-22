@@ -1309,7 +1309,7 @@ export function performWorkOnRoot(
               // an error that stays. So go back to what that rendered.
               lanes = errorRetryLanes;
               discardUncommittedRenders(root);
-              exitStatus = renderRootSync(root, lanes, false);
+              exitStatus = renderRoot(root, lanes, false, false);
               workInProgressRootRecoverableErrors = recoverableErrors;
               workInProgressRootInterleavedUpdatedLanes = interleavedLanes;
             }
