@@ -129,6 +129,156 @@ describe('ReactDOMResumingHydration', () => {
     expect(container.textContent).toBe('22');
   });
 
+  it('retries a boundary like every other one if its HTML never came', async () => {
+    const resolves = {};
+    const createData = name =>
+      new Promise(resolve => (resolves[name] = () => resolve(name)));
+    const contentData = createData('content');
+    const transitionData = createData('transition');
+    let setCount;
+    let setShown;
+    function Content({count}) {
+      React.use(contentData);
+      React.useLayoutEffect(() => Scheduler.log('content'), []);
+      return count;
+    }
+    function Boundary() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <React.Suspense fallback="loading">
+          <Content count={count} />
+        </React.Suspense>
+      );
+    }
+    function Other() {
+      const [isShown, _setShown] = React.useState(false);
+      setShown = _setShown;
+      React.useLayoutEffect(() => {
+        if (isShown) {
+          Scheduler.log('transition');
+        }
+      }, [isShown]);
+      return <b>{isShown ? React.use(transitionData) : null}</b>;
+    }
+    let readyState = 'loading';
+    Object.defineProperty(document, 'readyState', {
+      configurable: true,
+      get: () => readyState,
+    });
+    container.innerHTML =
+      '<p><!--$?--><template id="B:0"></template>loading<!--/$--></p><b></b>';
+    await act(() => {
+      ReactDOMClient.hydrateRoot(
+        container,
+        <>
+          <p>
+            <Boundary />
+          </p>
+          <Other />
+        </>,
+      );
+    });
+    // Its HTML isn't there yet, so it can't hydrate, and shows its own fallback.
+    await act(() => ReactDOM.flushSync(() => setCount(1)));
+    await act(() => React.startTransition(() => setShown(true)));
+    assertLog([]);
+    await act(() => {
+      resolves.content();
+      resolves.transition();
+      readyState = 'complete';
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+    });
+    delete document.readyState;
+    // Nobody waits for the boundary, so it doesn't go first.
+    assertLog(['transition', 'content']);
+    expect(container.textContent).toBe('1transition');
+  });
+
+  it('retries a boundary like every other one if a retry waits to be shown', async () => {
+    const resolves = {};
+    const createData = name =>
+      new Promise(resolve => (resolves[name] = () => resolve(name)));
+    const contentData = createData('content');
+    const transitionData = createData('transition');
+    const otherData = createData('other');
+    let setShown;
+    function Content({count}) {
+      React.use(contentData);
+      React.useLayoutEffect(() => {
+        if (count === 1) {
+          Scheduler.log('content');
+        }
+      }, [count]);
+      return count;
+    }
+    // It changes before its boundary can hydrate.
+    function Boundary() {
+      const [count, setCount] = React.useState(0);
+      React.useLayoutEffect(() => setCount(1), []);
+      return (
+        <React.Suspense fallback="loading">
+          <Content count={count} />
+        </React.Suspense>
+      );
+    }
+    // The next boundary can only show 300 ms after this one.
+    function OtherBoundary() {
+      const [isMounted, setMounted] = React.useState(false);
+      React.useLayoutEffect(() => setMounted(true), []);
+      return isMounted ? (
+        <React.Suspense fallback="waiting">
+          <Data promise={otherData} />
+        </React.Suspense>
+      ) : null;
+    }
+    function Data({promise}) {
+      return React.use(promise);
+    }
+    function Other() {
+      const [isShown, _setShown] = React.useState(false);
+      setShown = _setShown;
+      React.useLayoutEffect(() => {
+        if (isShown) {
+          Scheduler.log('transition');
+        }
+      }, [isShown]);
+      return <b>{isShown ? <Data promise={transitionData} /> : null}</b>;
+    }
+    const flushWithoutTimers = async () => {
+      for (let i = 0; i < 3; i++) {
+        Scheduler.unstable_flushAllWithoutAsserting();
+        for (let j = 0; j < 10; j++) {
+          await null;
+        }
+      }
+    };
+    container.innerHTML = '<p><!--$-->0<!--/$--></p><b></b>';
+    React.startTransition(() => {
+      ReactDOMClient.hydrateRoot(
+        container,
+        <>
+          <p>
+            <Boundary />
+          </p>
+          <OtherBoundary />
+          <Other />
+        </>,
+      );
+    });
+    await flushWithoutTimers();
+    React.startTransition(() => setShown(true));
+    await flushWithoutTimers();
+    expect(container.textContent).toBe('loadingwaiting');
+    assertLog([]);
+    await act(() => {
+      resolves.content();
+      resolves.transition();
+    });
+    assertLog(['transition', 'content']);
+    expect(container.textContent).toBe('1waitingtransition');
+  });
+
   it('keeps what a transition finished before a boundary had to hydrate', async () => {
     let setTheme;
     const Row = React.memo(function Row({name, theme}) {

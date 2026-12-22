@@ -900,22 +900,6 @@ describe('ReactDOMEventListener', () => {
       });
     });
 
-    it('onCancel', async () => {
-      await testEmulatedBubblingEvent({
-        type: 'dialog',
-        reactEvent: 'onCancel',
-        reactEventType: 'cancel',
-        nativeEvent: 'cancel',
-        dispatch(node) {
-          const e = new Event('cancel', {
-            bubbles: false,
-            cancelable: true,
-          });
-          node.dispatchEvent(e);
-        },
-      });
-    });
-
     it('onCanPlay', async () => {
       await testEmulatedBubblingEvent({
         type: 'video',
@@ -940,22 +924,6 @@ describe('ReactDOMEventListener', () => {
         nativeEvent: 'canplaythrough',
         dispatch(node) {
           const e = new Event('canplaythrough', {
-            bubbles: false,
-            cancelable: true,
-          });
-          node.dispatchEvent(e);
-        },
-      });
-    });
-
-    it('onClose', async () => {
-      await testEmulatedBubblingEvent({
-        type: 'dialog',
-        reactEvent: 'onClose',
-        reactEventType: 'close',
-        nativeEvent: 'close',
-        dispatch(node) {
-          const e = new Event('close', {
             bubbles: false,
             cancelable: true,
           });
@@ -1416,6 +1384,38 @@ describe('ReactDOMEventListener', () => {
   });
 
   describe('non-bubbling events that do not bubble in React', () => {
+    it('onCancel', async () => {
+      await testNonBubblingEvent({
+        type: 'dialog',
+        reactEvent: 'onCancel',
+        reactEventType: 'cancel',
+        nativeEvent: 'cancel',
+        dispatch(node) {
+          const e = new Event('cancel', {
+            bubbles: false,
+            cancelable: true,
+          });
+          node.dispatchEvent(e);
+        },
+      });
+    });
+
+    it('onClose', async () => {
+      await testNonBubblingEvent({
+        type: 'dialog',
+        reactEvent: 'onClose',
+        reactEventType: 'close',
+        nativeEvent: 'close',
+        dispatch(node) {
+          const e = new Event('close', {
+            bubbles: false,
+            cancelable: true,
+          });
+          node.dispatchEvent(e);
+        },
+      });
+    });
+
     it('onScroll', async () => {
       await testNonBubblingEvent({
         type: 'div',
