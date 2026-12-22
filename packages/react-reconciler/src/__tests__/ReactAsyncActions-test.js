@@ -2108,7 +2108,8 @@ describe('ReactAsyncActions', () => {
       assertLog(['Count: 0']);
       expect(root).toMatchRenderedOutput('Count: 0');
     });
-    assertLog(['Loading']);
+    // The update of the action isn't tried again until the action finishes.
+    assertLog([]);
     expect(root).toMatchRenderedOutput('Count: 0');
 
     await act(() => resolveText('Wait'));
@@ -2157,7 +2158,8 @@ describe('ReactAsyncActions', () => {
       assertLog(['Pending: true']);
       expect(root).toMatchRenderedOutput('Pending: true');
     });
-    assertLog(['Loading']);
+    // The update of the action isn't tried again until the action finishes.
+    assertLog([]);
     expect(root).toMatchRenderedOutput('Pending: true');
 
     await act(() => resolveText('Wait'));

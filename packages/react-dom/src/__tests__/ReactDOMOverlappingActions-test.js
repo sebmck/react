@@ -645,6 +645,98 @@ describe('ReactDOMOverlappingActions', () => {
     expect(text('slow')).toBe('saved');
   });
 
+  it('does not render running Actions again when something else updates', async () => {
+    let renders = [];
+    function Item({id}) {
+      const [value, setValue] = useState('old');
+      const [isPending, start] = useTransition();
+      renders.push(id);
+      return (
+        <button
+          id={id}
+          onClick={() =>
+            start(async () => {
+              const saved = await request(id);
+              start(() => setValue(saved));
+            })
+          }>
+          {value + (isPending ? ' (pending)' : '')}
+        </button>
+      );
+    }
+    let tick;
+    function Clock() {
+      const [time, setTime] = useState(0);
+      tick = () => setTime(time + 1);
+      return <b id="clock">{time}</b>;
+    }
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    await render(
+      <>
+        {ids.map(id => (
+          <Item key={id} id={id} />
+        ))}
+        <Clock />
+      </>,
+    );
+    for (let i = 0; i < ids.length; i++) {
+      await click(ids[i]);
+    }
+    renders = [];
+    await act(() => tick());
+    expect(text('clock')).toBe('1');
+    expect(renders).toEqual([]);
+
+    await respond('c', 'saved');
+    expect(text('c')).toBe('saved');
+    expect(new Set(renders)).toEqual(new Set(['c']));
+  });
+
+  it('shows an Action that was waiting for data that is not needed anymore', async () => {
+    // Rendering this again asks for new data, even if its state is the same.
+    let shouldLoad = false;
+    let setSame;
+    let remove;
+    function Loader() {
+      const [, setState] = useState(0);
+      setSame = () => setState(prev => prev);
+      return shouldLoad ? React.use(request('data')) : 'ready';
+    }
+    function App() {
+      const [isRemoved, setIsRemoved] = useState(false);
+      remove = () => setIsRemoved(true);
+      return isRemoved ? 'removed' : <Loader />;
+    }
+    function Button() {
+      const [value, setValue] = useState('old');
+      return (
+        <button
+          id="save"
+          onClick={() =>
+            startTransition(async () => {
+              shouldLoad = true;
+              setSame();
+              setValue('new');
+              await request('save');
+            })
+          }>
+          {value}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <App />
+        <Button />
+      </>,
+    );
+    await click('save');
+    await act(() => remove());
+    expect(container.textContent).toBe('removedold');
+    await respond('save');
+    expect(container.textContent).toBe('removednew');
+  });
+
   it('an Action that never finishes', async () => {
     await render(
       <>

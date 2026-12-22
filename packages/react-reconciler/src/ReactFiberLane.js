@@ -1310,10 +1310,24 @@ export function markRootUpdated(root: FiberRoot, updateLane: Lane) {
   // idle updates until after all the regular updates have finished; there's no
   // way it could unblock a transition.
   if (updateLane !== IdleLane) {
-    root.suspendedLanes = NoLanes;
-    root.pingedLanes = NoLanes;
-    root.warmLanes = NoLanes;
+    unsuspendLanes(root, updateLane);
   }
+}
+
+// Lets the root try its suspended lanes again. Except for lanes that wait for an
+// async action: only the action can unblock them, and it pings them when it has
+// finished. If we tried them again whenever something else updates or commits,
+// every action that is running would be rendered each time.
+function unsuspendLanes(root: FiberRoot, updatedLanes: Lanes): void {
+  const waitingLanes =
+    root.suspendedLanes &
+    ~root.pingedLanes &
+    ~updatedLanes &
+    root.pendingLanes &
+    lanesOfRunningActions;
+  root.suspendedLanes = waitingLanes;
+  root.pingedLanes = NoLanes;
+  root.warmLanes &= waitingLanes;
 }
 
 export function markRootSuspended(
@@ -1397,9 +1411,7 @@ export function markRootFinished(
     : NoLanes;
 
   // Let's try everything again
-  root.suspendedLanes = NoLanes;
-  root.pingedLanes = NoLanes;
-  root.warmLanes = NoLanes;
+  unsuspendLanes(root, NoLanes);
 
   if (enableDefaultTransitionIndicator) {
     root.indicatorLanes &= remainingLanes;
