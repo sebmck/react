@@ -21,6 +21,7 @@ export {
   Suspense,
   SuspenseList,
   unstable_SuspenseList,
+  optimisticKey,
   ViewTransition,
   unstable_ViewTransition,
   addTransitionType,

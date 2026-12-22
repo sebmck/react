@@ -19,4 +19,12 @@ describe('ReactStableNames', () => {
       expect(React['unstable_' + name]).toBe(React[name]);
     },
   );
+
+  // @gate !fb
+  it('exports optimisticKey, also for Server Components', () => {
+    expect(React.optimisticKey).toEqual(expect.any(Symbol));
+    jest.resetModules();
+    jest.mock('react', () => require('react/react.react-server'));
+    expect(require('react').optimisticKey).toBe(React.optimisticKey);
+  });
 });

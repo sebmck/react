@@ -104,15 +104,15 @@ export const enableViewTransitionParentEnterExit = __EXPERIMENTAL__;
 
 export const enableGestureTransition = __EXPERIMENTAL__;
 
-export const enableScrollEndPolyfill = __EXPERIMENTAL__;
+export const enableScrollEndPolyfill: boolean = true;
 
 export const enableSuspenseyImages: boolean = false;
 
 export const enableFizzBlockingRender = __EXPERIMENTAL__; // rel="expect"
 
-export const enableSrcObject = __EXPERIMENTAL__;
+export const enableSrcObject: boolean = true;
 
-export const enableHydrationChangeEvent = __EXPERIMENTAL__;
+export const enableHydrationChangeEvent: boolean = true;
 
 export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
 
@@ -121,7 +121,7 @@ export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
 // unstable_throttle={ms}>`.
 export const enableSuspenseThrottleConfig = __EXPERIMENTAL__;
 
-export const enableOptimisticKey = __EXPERIMENTAL__;
+export const enableOptimisticKey: boolean = true;
 
 /**
  * Switches Fiber creation to a simple object instead of a constructor.

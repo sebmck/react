@@ -93,6 +93,67 @@ describe('ReactDOMSrcObject', () => {
     expect(audioRef.current.src).toMatch(/^blob:/);
   });
 
+  // @gate enableSrcObject
+  it('can render a MediaStream as a video and audio src', async () => {
+    // Browsers don't create a URL for a stream.
+    class MediaStream {}
+    const createObjectURL = URL.createObjectURL;
+    jest.spyOn(URL, 'createObjectURL').mockImplementation(value => {
+      if (value instanceof Blob) {
+        return createObjectURL.call(URL, value);
+      }
+      throw new TypeError('Not a Blob');
+    });
+    Object.defineProperty(window.HTMLMediaElement.prototype, 'srcObject', {
+      configurable: true,
+      get() {
+        return this._srcObject || null;
+      },
+      set(value) {
+        if (value !== null && !(value instanceof MediaStream)) {
+          throw new TypeError('Not a MediaStream');
+        }
+        this._srcObject = value;
+      },
+    });
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      const stream = new MediaStream();
+      const tags = ['video', 'audio'];
+      for (let i = 0; i < tags.length; i++) {
+        const Tag = tags[i];
+        const getMedia = () => container.querySelector(Tag);
+        const render = src => act(() => root.render(<Tag src={src} />));
+        await render(stream);
+        expect(getMedia().srcObject).toBe(stream);
+        expect(getMedia().hasAttribute('src')).toBe(false);
+
+        // The browser would prefer the stream over any of these.
+        await render('/video.mp4');
+        expect(getMedia().srcObject).toBe(null);
+        expect(getMedia().getAttribute('src')).toBe('/video.mp4');
+
+        await render(stream);
+        expect(getMedia().srcObject).toBe(stream);
+        expect(getMedia().hasAttribute('src')).toBe(false);
+        await render(new Blob());
+        expect(getMedia().srcObject).toBe(null);
+        expect(getMedia().src).toMatch(/^blob:/);
+
+        await render(stream);
+        await render(undefined);
+        expect(getMedia().srcObject).toBe(null);
+        expect(getMedia().hasAttribute('src')).toBe(false);
+
+        // Anything else is still a string.
+        await render({toString: () => '/audio.mp3'});
+        expect(getMedia().getAttribute('src')).toBe('/audio.mp3');
+      }
+    } finally {
+      delete window.HTMLMediaElement.prototype.srcObject;
+    }
+  });
+
   // @gate enableSrcObject || !__DEV__
   it('warn when rendering a Blob as a source src of a video, audio or picture element', async () => {
     const root = ReactDOMClient.createRoot(container);

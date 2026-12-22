@@ -51,6 +51,7 @@ function registerEvents() {
     'touchend',
     'mousedown',
     'mouseup',
+    'dragend',
   ]);
 }
 
@@ -153,6 +154,8 @@ function extractEvents(
           isMouseDown = true;
           break;
         }
+        // There's no mouseup after something was dragged.
+        case 'dragend':
         case 'mouseup': {
           isMouseDown = false;
           break;

@@ -22,6 +22,11 @@ const STABLE_PARTS = [
     '    export type SuspenseListRevealOrder =',
     '    export const unstable_SuspenseList: ExoticComponent<SuspenseListProps>;\n',
   ],
+  // Blobs and streams as a src, and optimisticKey.
+  [
+    '    // @enableSrcObject\n',
+    '        optimisticKey: typeof optimisticKey;\n    }\n',
+  ],
 ];
 
 const OLD_NAMES = `

@@ -72,7 +72,7 @@ export const ownerStackLimit = 1e4;
 
 export const enableInternalInstanceMap: boolean = false;
 
-export const enableOptimisticKey: boolean = false;
+export const enableOptimisticKey: boolean = true;
 
 // Profiling Only
 export const enableProfilerTimer: boolean = __PROFILE__;
