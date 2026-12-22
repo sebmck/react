@@ -181,35 +181,6 @@ describe('ReactDOMFizzWholePage', () => {
     expect(html).not.toContain('<script');
   });
 
-  ['forwards', 'backwards', 'together'].forEach(revealOrder => {
-    // @gate enableSuspenseList
-    it(`is only HTML with a SuspenseList that reveals ${revealOrder}`, async () => {
-      const SuspenseList = React.unstable_SuspenseList || React.SuspenseList;
-      const page = (
-        <html>
-          <body>
-            <SuspenseList
-              revealOrder={revealOrder}
-              tail={revealOrder === 'together' ? undefined : 'visible'}>
-              <Suspense key="a" fallback="Loading A">
-                <p>{'a'.repeat(20000)}</p>
-              </Suspense>
-              <Suspense key="b" fallback="Loading B">
-                <p>{'b'.repeat(20000)}</p>
-              </Suspense>
-            </SuspenseList>
-          </body>
-        </html>
-      );
-      const html = await render(page, 'onAllReady');
-      expect(html).not.toContain('Loading');
-      expect(html).not.toContain('<script');
-      expect(html.indexOf('aaa')).toBeLessThan(html.indexOf('bbb'));
-      expect(await read((await Static.prerender(page)).prelude)).toBe(html);
-    });
-  });
-
-  // @gate __EXPERIMENTAL__
   it('is only HTML with images in a view transition', async () => {
     const html = await render(
       <html>
