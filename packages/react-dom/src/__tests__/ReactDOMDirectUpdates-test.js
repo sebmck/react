@@ -1877,4 +1877,25 @@ describe('ReactDOMDirectUpdates', () => {
         '<section><b>1</b></section></div>',
     );
   });
+
+  it('throws if an element that cannot have children gets some', async () => {
+    async function checkElement(props, noChildren) {
+      const testRoot = ReactDOMClient.createRoot(document.createElement('div'));
+      const show = children =>
+        act(() =>
+          testRoot.render(
+            <section>{React.createElement('br', props, children)}</section>,
+          ),
+        );
+      await show(noChildren);
+      await expect(show(<b />)).rejects.toThrow(
+        'br is a void element tag and must neither have',
+      );
+    }
+    // It has a fiber with a ref, and none without.
+    await checkElement({ref: () => {}}, null);
+    await checkElement({ref: () => {}}, undefined);
+    await checkElement({}, null);
+    await checkElement({}, undefined);
+  });
 });

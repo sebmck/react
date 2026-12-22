@@ -175,8 +175,12 @@ export function canHaveDirectUpdates(parent: Fiber): boolean {
   }
 }
 
-// Whether all props are the same, except for the children and the ref.
+// Whether all props are the same, except for the children and the ref. Whether there are
+// any children counts, because the ones that can't have some throw when they're updated.
 export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
+  if ((prevProps.children == null) !== (nextProps.children == null)) {
+    return false;
+  }
   let count = 0;
   for (const name in nextProps) {
     if (
