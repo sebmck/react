@@ -54,6 +54,28 @@ describe('ReactTestRenderer', () => {
     expect(errors[1].message.includes('indexOf is not a function')).toBe(true);
   });
 
+  // Regression test for https://github.com/react/react/issues/22650
+  it('reports an error in a cleanup while the root unmounts', async () => {
+    function Component() {
+      React.useEffect(
+        () => () => {
+          throw new Error('Cleanup');
+        },
+        [],
+      );
+      return null;
+    }
+    let root;
+    await act(() => {
+      root = ReactTestRenderer.create(<Component />, {
+        unstable_isConcurrent: true,
+      });
+    });
+    // This fails if anything else is logged.
+    await expect(act(() => root.unmount())).rejects.toThrow('Cleanup');
+    expect(root.toJSON()).toBe(null);
+  });
+
   it('find element by prop with suspended content', async () => {
     const neverResolve = new Promise(() => {});
 

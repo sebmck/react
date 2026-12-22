@@ -790,6 +790,35 @@ describe('ReactDOMFiber', () => {
     }
   });
 
+  // Regression test for https://github.com/react/react/issues/18616
+  it('should call event handlers in a portal that moved into another window', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    const portalContainer = document.createElement('div');
+    const handleClick = jest.fn();
+    function App() {
+      React.useEffect(() => {
+        iframe.contentDocument.body.appendChild(portalContainer);
+      }, []);
+      return ReactDOM.createPortal(
+        <button onClick={handleClick}>Click</button>,
+        portalContainer,
+      );
+    }
+    try {
+      await act(() => root.render(<App />));
+      const button = iframe.contentDocument.querySelector('button');
+      await act(() => {
+        button.dispatchEvent(
+          new iframe.contentWindow.MouseEvent('click', {bubbles: true}),
+        );
+      });
+      expect(handleClick).toHaveBeenCalledTimes(1);
+    } finally {
+      iframe.remove();
+    }
+  });
+
   it('should not onMouseLeave when staying in the portal', async () => {
     const portalContainer = document.createElement('div');
     document.body.appendChild(portalContainer);

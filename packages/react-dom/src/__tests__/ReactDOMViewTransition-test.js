@@ -2741,6 +2741,116 @@ describe('ReactDOMViewTransition', () => {
       ]);
     });
 
+    // Regression test for https://github.com/react/react/issues/38444
+    describe('if there are many boundaries', () => {
+      let log;
+      let animations;
+
+      beforeEach(() => {
+        log = [];
+        animations = [];
+        const measure = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () {
+          log.push('read');
+          return measure.call(this);
+        };
+        Object.defineProperty(
+          CSSStyleDeclaration.prototype,
+          'viewTransitionName',
+          {
+            configurable: true,
+            get() {
+              return this._viewTransitionName || '';
+            },
+            set(name) {
+              if (this.viewTransitionName !== name) {
+                this._viewTransitionName = name;
+                log.push('write');
+              }
+            },
+          },
+        );
+        Element.prototype.getAnimations = function () {
+          log.push('getAnimations');
+          return [];
+        };
+        Element.prototype.animate = function () {
+          const animation = {
+            isCanceled: false,
+            cancel() {
+              animation.isCanceled = true;
+            },
+          };
+          animations.push(animation);
+          return animation;
+        };
+        document.startViewTransition = function ({update}) {
+          log.push('old state');
+          update();
+          log.push('new state');
+          return {
+            ready: Promise.resolve(),
+            finished: Promise.resolve(),
+            skipTransition() {},
+          };
+        };
+        jest
+          .spyOn(navigator, 'userAgent', 'get')
+          .mockReturnValue('Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36');
+      });
+
+      afterEach(() => {
+        delete CSSStyleDeclaration.prototype.viewTransitionName;
+        jest.restoreAllMocks();
+      });
+
+      async function moveOneItem(count) {
+        const items = Array.from({length: count}, (_, i) => i);
+        function List({order}) {
+          return order.map(id => (
+            <ViewTransition key={id}>
+              <p>{'item' + id}</p>
+            </ViewTransition>
+          ));
+        }
+        const root = ReactDOMClient.createRoot(container);
+        await act(() => root.render(<List order={items} />));
+        const moved = items.slice(1).concat(items[0]);
+        log = [];
+        await act(() => {
+          startTransition(() => root.render(<List order={moved} />));
+        });
+        expect(container.lastChild.textContent).toBe('item0');
+        // Nothing keeps its name.
+        container.querySelectorAll('p').forEach(({style}) => {
+          expect(style.viewTransitionName).toBe('');
+        });
+      }
+
+      // @gate enableViewTransition
+      it('measures all of them before it writes to them', async () => {
+        await moveOneItem(10);
+        // Only the start of each group of the same entries.
+        const phases = log.filter((entry, i) => entry !== log[i - 1]);
+        expect(phases.slice(0, 4)).toEqual([
+          'read',
+          'write',
+          'old state',
+          'read',
+        ]);
+        expect(phases.filter(entry => entry === 'read').length).toBe(2);
+        expect(phases).toContain('getAnimations');
+      });
+
+      // @gate enableViewTransition
+      it('does not read all of the animations in Chrome', async () => {
+        await moveOneItem(100);
+        expect(log).not.toContain('getAnimations');
+        expect(animations.length).toBeGreaterThan(0);
+        expect(animations.every(({isCanceled}) => isCanceled)).toBe(true);
+      });
+    });
+
     describe('if a commit waits for images', () => {
       let images;
 

@@ -954,6 +954,38 @@ describe('ReactSuspenseList', () => {
     );
   });
 
+  // Regression test for https://github.com/react/react/issues/18434
+  // @gate enableSuspenseList
+  it('shows the end of a "backwards" list first if it has no tail prop', async () => {
+    const A = createAsyncText('A');
+    const B = createAsyncText('B');
+    await act(() =>
+      ReactNoop.render(
+        <SuspenseList revealOrder="backwards">
+          <Suspense fallback="Loading B">
+            <B />
+          </Suspense>
+          <Suspense fallback="Loading A">
+            <A />
+          </Suspense>
+        </SuspenseList>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    await act(() => B.resolve());
+    Scheduler.unstable_clearLog();
+    // It doesn't wait for A, which is above it.
+    expect(ReactNoop).toMatchRenderedOutput(<span>B</span>);
+    await act(() => A.resolve());
+    Scheduler.unstable_clearLog();
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        <span>A</span>
+        <span>B</span>
+      </>,
+    );
+  });
+
   // @gate enableSuspenseList
   it('displays each items in "backwards" order', async () => {
     const A = createAsyncText('A');

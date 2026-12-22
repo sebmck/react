@@ -1866,7 +1866,6 @@ function diffHydratedGenericElement(
       case 'checked': // TODO: Only ignore them on controlled tags.
       case 'selected':
       case 'defaultValue':
-      case 'defaultChecked':
       case 'innerHTML':
       case 'ref':
         // Noop
@@ -1917,6 +1916,22 @@ function diffHydratedGenericElement(
         extraAttributes.delete(propKey);
         const serverValue = (domElement as any).muted;
         warnForPropDifference(propKey, serverValue, value, serverDifferences);
+        continue;
+      }
+      case 'defaultChecked': {
+        // This is the attribute, so it's the same if someone already clicked on it.
+        const serverValue = (domElement as any).defaultChecked;
+        const isChecked =
+          !!value && typeof value !== 'function' && typeof value !== 'symbol';
+        // `checked` wins over this, and isn't validated.
+        if (props.checked == null) {
+          warnForPropDifference(
+            propKey,
+            serverValue,
+            isChecked,
+            serverDifferences,
+          );
+        }
         continue;
       }
       case 'autoFocus': {
