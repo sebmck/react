@@ -30,6 +30,9 @@ export function queueChangeEvent(field: any): void {
 // Whether the app still has to hear about a change of this field. If so, the field
 // can't be written now, and is restored after that.
 export function waitForQueuedChangeEvent(node: any): boolean {
+  if (missedChanges.size === 0) {
+    return false;
+  }
   const isQueued = Array.from(missedChanges).some(field =>
     isSameField(field, node),
   );

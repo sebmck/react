@@ -71,12 +71,13 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     // $FlowFixMe[missing-local-annot]
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
-      setValue(value);
-      if (this === composingField && this.value !== knownValue) {
+      if (this === composingField && this.value !== '' + value) {
         // This ends the composition, and Chromium doesn't have an event for that.
         composingField = null;
       }
       set.call(this, value);
+      // The browser may have changed it, for example because a number is too high.
+      setValue(get.call(this));
     },
   });
   node._valueTracker = {

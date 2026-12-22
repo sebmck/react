@@ -1093,4 +1093,38 @@ describe('ReactDOMFormFields', () => {
     expect(log).toEqual([]);
     document.body.removeChild(dialog);
   });
+
+  it('does not call onChange for what the browser made of a value', async () => {
+    let setIsUpdated;
+    function App() {
+      const [isUpdated, _setIsUpdated] = React.useState(false);
+      setIsUpdated = _setIsUpdated;
+      const change = e => log.push(e.target.id);
+      return (
+        <>
+          <input
+            id="range"
+            type="range"
+            max={100}
+            value={isUpdated ? 150 : 50}
+            onChange={change}
+          />
+          <textarea
+            id="textarea"
+            value={isUpdated ? 'one\r\ntwo' : 'one'}
+            onChange={change}
+          />
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => setIsUpdated(true));
+    expect(find('range').value).toBe('100');
+    expect(find('textarea').value).toBe('one\ntwo');
+    // The page has loaded, and nobody changed anything.
+    await act(() => {
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    expect(log).toEqual([]);
+  });
 });
