@@ -1588,6 +1588,60 @@ describe('ReactDOMFizzSuspenseList', () => {
       });
 
       // @gate enableSuspenseList
+      it.each(['right away', 'later', 'in a component'])(
+        `shows the next rows if one fails %s when it resumes (${revealOrder})`,
+        async when => {
+          let reject;
+          const promise = new Promise((_, rej) => (reject = rej));
+          promise.catch(() => {});
+          function Fails() {
+            if (stage === 0) {
+              React.use(never);
+            }
+            if (when === 'later') {
+              React.use(promise);
+            }
+            throw new Error('failed');
+          }
+          function Component() {
+            return <Fails />;
+          }
+          const app = (
+            <div>
+              {list([
+                <Suspense key="A" fallback={<i title="Loading A" />}>
+                  {when === 'in a component' ? <Component /> : <Fails />}
+                </Suspense>,
+                <Suspense key="B" fallback={<i title="Loading B" />}>
+                  <p title="B" />
+                </Suspense>,
+                row('C'),
+              ])}
+            </div>
+          );
+          const postponed = await prerender(app, null, true);
+          expect(postponed).not.toBe(null);
+          stage = 1;
+          errors = [];
+          restartStream();
+          await serverAct(async () => {
+            ReactDOMFizzServer.resumeToPipeableStream(app, postponed, {
+              onError(error) {
+                errors.push(error.message);
+              },
+            }).pipe(writable);
+            await new Promise(resolve => setImmediate(resolve));
+            reject(new Error('failed'));
+            await waitForEnd();
+          });
+          expect(errors).toEqual(['failed']);
+          expect(getShown()).toEqual(
+            sort(revealOrder, ['Loading A', 'B', 'C']),
+          );
+        },
+      );
+
+      // @gate enableSuspenseList
       it(`can resume an aborted prerender (${revealOrder})`, async () => {
         const app = (
           <div>{list([row('A'), row('B', 1), row('C'), row('D')])}</div>

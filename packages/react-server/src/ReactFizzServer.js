@@ -5236,6 +5236,10 @@ function abortRemainingReplayNodes(
       if (boundary.parentFlushed) {
         request.clientRenderedBoundaries.push(boundary);
       }
+      // Same as in erroredTask.
+      request.allPendingTasks++;
+      stopBlockingRow(request, boundary);
+      request.allPendingTasks--;
     }
     // Empty the set
     if (typeof slots === 'object') {
