@@ -38,7 +38,6 @@ import {
   enableScopeAPI,
   enableLegacyHidden,
   enableTransitionTracing,
-  enableObjectFiber,
   enableViewTransition,
   enableSuspenseyImages,
 } from 'shared/ReactFeatureFlags';
@@ -219,7 +218,7 @@ function FiberNode(
 //    is faster.
 // 5) It should be easy to port this to a C struct and keep a C implementation
 //    compatible.
-function createFiberImplClass(
+function createFiber(
   tag: WorkTag,
   pendingProps: mixed,
   key: ReactKey,
@@ -228,79 +227,6 @@ function createFiberImplClass(
   // $FlowFixMe[invalid-constructor]: the shapes are exact here but Flow doesn't like constructors
   return new FiberNode(tag, pendingProps, key, mode);
 }
-
-function createFiberImplObject(
-  tag: WorkTag,
-  pendingProps: mixed,
-  key: ReactKey,
-  mode: TypeOfMode,
-): Fiber {
-  // $FlowFixMe[incompatible-type] renderId is added below if it's needed.
-  const fiber: Fiber = {
-    // Instance
-    // tag, key - defined at the bottom as dynamic properties
-    elementType: null,
-    type: null,
-    stateNode: null,
-
-    // Fiber
-    return: null,
-    child: null,
-    sibling: null,
-    index: 0,
-
-    ref: null,
-
-    // pendingProps - defined at the bottom as dynamic properties
-    memoizedProps: null,
-    updateQueue: null,
-    memoizedState: null,
-    dependencies: null,
-
-    // Effects
-    flags: NoFlags,
-    subtreeFlags: NoFlags,
-    deletions: null,
-
-    lanes: NoLanes,
-    childLanes: NoLanes,
-
-    alternate: null,
-
-    // dynamic properties at the end for more efficient hermes bytecode
-    tag,
-    key,
-    pendingProps,
-    mode: mode & ~ModesOfOneFiber,
-  };
-
-  fiber.renderId = currentRenderId;
-
-  if (enableProfilerTimer) {
-    fiber.actualDuration = -0;
-    fiber.actualStartTime = -1.1;
-    fiber.selfBaseDuration = -0;
-    fiber.treeBaseDuration = -0;
-  }
-
-  if (__DEV__) {
-    // This isn't directly used but is handy for debugging internals:
-    fiber._debugInfo = null;
-    fiber._debugOwner = null;
-    fiber._debugStack = null;
-    fiber._debugTask = null;
-    fiber._debugNeedsRemount = false;
-    fiber._debugHookTypes = null;
-    if (!hasBadMapPolyfill && typeof Object.preventExtensions === 'function') {
-      Object.preventExtensions(fiber);
-    }
-  }
-  return fiber;
-}
-
-const createFiber = enableObjectFiber
-  ? createFiberImplObject
-  : createFiberImplClass;
 
 function shouldConstruct(Component: Function) {
   const prototype = Component.prototype;

@@ -117,11 +117,6 @@ export const enableSuspenseThrottleConfig = __EXPERIMENTAL__;
 
 export const enableOptimisticKey: boolean = true;
 
-/**
- * Switches Fiber creation to a simple object instead of a constructor.
- */
-export const enableObjectFiber: boolean = false;
-
 export const enableTransitionTracing: boolean = false;
 
 // FB-only usage. The new API has different semantics.

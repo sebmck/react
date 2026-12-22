@@ -82,8 +82,6 @@ export const disableLegacyContext: boolean = true;
 export const disableLegacyContextForFunctionComponents: boolean = true;
 export const enableReactTestRendererWarning: boolean = true;
 
-export const enableObjectFiber: boolean = false;
-
 export const enableOptimisticKey: boolean = true;
 
 export const eprh_enableUseKeyedStateCompilerLint: boolean = false;
