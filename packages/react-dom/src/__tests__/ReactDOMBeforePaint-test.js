@@ -113,4 +113,19 @@ describe('ReactDOMBeforePaint', () => {
     expect(list.textContent).toBe('1,0');
     expect(frameCallbacks.length).toBe(0);
   });
+
+  // @gate __DEV__
+  it('leaves updates in act to act, also if a frame was requested before it', async () => {
+    await dispatch('scroll');
+    expect(frameCallbacks.length).toBe(1);
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    await React.act(async () => {
+      await dispatch('scroll');
+      runFrame();
+      expect(list.textContent).toBe('0,0');
+    });
+    global.IS_REACT_ACT_ENVIRONMENT = false;
+    expect(list.textContent).toBe('2,0');
+    expect(renders).toBe(1);
+  });
 });

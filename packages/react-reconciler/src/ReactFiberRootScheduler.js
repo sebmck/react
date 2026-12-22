@@ -545,7 +545,9 @@ function renderContinuousUpdatesBeforePaint(): void {
     const next = root.next;
     if (
       root.callbackPriority === InputContinuousLane &&
-      root.callbackNode !== null
+      root.callbackNode !== null &&
+      // An update inside of `act` waits for the end of it.
+      !(__DEV__ && root.callbackNode === fakeActCallbackNode)
     ) {
       performWorkOnRootViaSchedulerTask(root, false);
     }
