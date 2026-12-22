@@ -262,7 +262,8 @@ type SuspenseBoundary = {
   // enableSuspenseThrottleConfig only. The boundary's own reveal throttle, if
   // it has one.
   throttle?: number | null,
-  fallbackAbortableTasks: Set<Task>, // used to cancel task on the fallback if the boundary completes or gets canceled.
+  fallbackAbortableTasks: AbortSet, // used to cancel task on the fallback if the boundary completes or gets canceled.
+  canOutline: boolean, // false if there's no fallback to show, because the content was done first.
   contentState: HoistableState,
   fallbackState: HoistableState,
   preamble: null | Preamble,
@@ -291,7 +292,7 @@ type RenderTask = {
   blockedSegment: Segment, // the segment we'll write to
   blockedPreamble: null | PreambleState,
   hoistableState: null | HoistableState, // Boundary state we'll mutate while rendering. This may not equal the state of the blockedBoundary
-  abortSet: Set<Task>, // the abortable set that this task belongs to
+  abortSet: AbortSet, // the abortable set that this task belongs to
   keyPath: Root | KeyNode, // the path of all parent keys currently rendering
   formatContext: FormatContext, // the format's specific context (e.g. HTML/SVG/MathML)
   context: ContextSnapshot, // the current new context that this task is executing in
@@ -321,7 +322,7 @@ type ReplayTask = {
   blockedSegment: null, // we don't write to anything when we replay
   blockedPreamble: null,
   hoistableState: null | HoistableState, // Boundary state we'll mutate while rendering. This may not equal the state of the blockedBoundary
-  abortSet: Set<Task>, // the abortable set that this task belongs to
+  abortSet: AbortSet, // the abortable set that this task belongs to
   keyPath: Root | KeyNode, // the path of all parent keys currently rendering
   formatContext: FormatContext, // the format's specific context (e.g. HTML/SVG/MathML)
   context: ContextSnapshot, // the current new context that this task is executing in
@@ -333,6 +334,15 @@ type ReplayTask = {
 };
 
 export type Task = RenderTask | ReplayTask;
+
+// The fallback of a boundary has its own set, because it's canceled once the content
+// is done. If the content failed, or is large, the fallback can still wait for data
+// when nothing else of the boundary is left. So a set also knows those of the
+// fallbacks inside of it.
+type AbortSet = {
+  +tasks: Set<Task>,
+  fallbacks: null | Array<AbortSet>,
+};
 
 const PENDING = 0;
 const COMPLETED = 1;
@@ -394,7 +404,8 @@ export opaque type Request = {
   completedRootSegment: null | Segment, // Completed but not yet flushed root segments.
   completedPreambleSegments: null | Array<Array<Segment>>, // contains the ready-to-flush segments that make up the preamble
   byteSize: number, // counts the number of bytes accumulated in the shell
-  abortableTasks: Set<Task>,
+  abortableTasks: AbortSet,
+  replaceableFallbacks: Array<SuspenseBoundary>, // Their content is done, so they don't have to wait for their fallback.
   pingedTasks: Array<Task>, // High priority tasks that should be worked on first.
   currentTask: null | Task, // The task currently executing in this request.
   // Queues to flush in order of priority
@@ -517,6 +528,7 @@ function isEligibleForOutlining(
   // The larger this limit is, the more we can save on preparing fallbacks in case we end up
   // outlining.
   return (
+    boundary.canOutline &&
     (boundary.byteSize > 500 ||
       hasSuspenseyContent(boundary.contentState, /* flushingInShell */ false) ||
       boundary.defer) &&
@@ -557,7 +569,7 @@ function RequestInstance(
   formState: void | null | ReactFormState<any, any>,
 ) {
   const pingedTasks: Array<Task> = [];
-  const abortSet: Set<Task> = new Set();
+  const abortSet = createAbortSet();
   this.destination = null;
   this.flushScheduled = false;
   this.resumableState = resumableState;
@@ -580,6 +592,7 @@ function RequestInstance(
   this.completedPreambleSegments = null;
   this.byteSize = 0;
   this.abortableTasks = abortSet;
+  this.replaceableFallbacks = [] as Array<SuspenseBoundary>;
   this.pingedTasks = pingedTasks;
   this.currentTask = null;
   this.clientRenderedBoundaries = [] as Array<SuspenseBoundary>;
@@ -927,7 +940,7 @@ function pingRejectedTask(request: Request, task: Task, error: mixed): void {
     pingTask(request, task);
     return;
   }
-  if (!task.abortSet.delete(task)) {
+  if (!task.abortSet.tasks.delete(task)) {
     // finishAbort already completed this task with the request's abort reason.
     return;
   }
@@ -941,10 +954,42 @@ function pingRejectedTask(request: Request, task: Task, error: mixed): void {
   }
 }
 
+function createAbortSet(): AbortSet {
+  return {tasks: new Set(), fallbacks: null};
+}
+
+function addFallbackAbortSet(parent: AbortSet, fallback: AbortSet): void {
+  if (parent.fallbacks === null) {
+    parent.fallbacks = [fallback];
+  } else {
+    parent.fallbacks.push(fallback);
+  }
+}
+
+function forEachAbortableTask(
+  abortSet: AbortSet,
+  callback: (task: Task) => void,
+): void {
+  abortSet.tasks.forEach(callback);
+  const fallbacks = abortSet.fallbacks;
+  if (fallbacks !== null) {
+    for (let i = 0; i < fallbacks.length; i++) {
+      forEachAbortableTask(fallbacks[i], callback);
+    }
+  }
+}
+
+function hasAbortableTasks(abortSet: AbortSet): boolean {
+  return (
+    abortSet.tasks.size > 0 ||
+    (abortSet.fallbacks !== null && abortSet.fallbacks.some(hasAbortableTasks))
+  );
+}
+
 function createSuspenseBoundary(
   request: Request,
   row: null | SuspenseListRow,
-  fallbackAbortableTasks: Set<Task>,
+  fallbackAbortableTasks: AbortSet,
   preamble: null | Preamble,
   defer: boolean,
 ): SuspenseBoundary {
@@ -959,6 +1004,7 @@ function createSuspenseBoundary(
     byteSize: 0,
     defer: defer,
     fallbackAbortableTasks,
+    canOutline: true,
     errorDigest: null,
     contentState: createHoistableState(),
     fallbackState: createHoistableState(),
@@ -1003,7 +1049,7 @@ function createRenderTask(
   blockedSegment: Segment,
   blockedPreamble: null | PreambleState,
   hoistableState: null | HoistableState,
-  abortSet: Set<Task>,
+  abortSet: AbortSet,
   keyPath: Root | KeyNode,
   formatContext: FormatContext,
   context: ContextSnapshot,
@@ -1045,7 +1091,7 @@ function createRenderTask(
   if (__DEV__) {
     task.debugTask = debugTask;
   }
-  abortSet.add(task);
+  abortSet.tasks.add(task);
   return task;
 }
 
@@ -1057,7 +1103,7 @@ function createReplayTask(
   childIndex: number,
   blockedBoundary: Root | SuspenseBoundary,
   hoistableState: null | HoistableState,
-  abortSet: Set<Task>,
+  abortSet: AbortSet,
   keyPath: Root | KeyNode,
   formatContext: FormatContext,
   context: ContextSnapshot,
@@ -1100,7 +1146,7 @@ function createReplayTask(
   if (__DEV__) {
     task.debugTask = debugTask;
   }
-  abortSet.add(task);
+  abortSet.tasks.add(task);
   return task;
 }
 
@@ -1596,7 +1642,7 @@ function renderSuspenseBoundary(
   const content: ReactNodeList = props.children;
   const defer: boolean = enableCPUSuspense && props.defer === true;
 
-  const fallbackAbortSet: Set<Task> = new Set();
+  const fallbackAbortSet = createAbortSet();
   const newBoundary = createSuspenseBoundary(
     request,
     task.row,
@@ -1838,6 +1884,10 @@ function renderSuspenseBoundary(
     ];
     // We create suspended task for the fallback because we don't want to actually work
     // on it yet in case we finish the main content, so we queue for later.
+    addFallbackAbortSet(task.abortSet, fallbackAbortSet);
+    if (newBoundary.status === COMPLETED) {
+      request.replaceableFallbacks.push(newBoundary);
+    }
     const suspendedFallbackTask = createRenderTask(
       request,
       null,
@@ -1891,7 +1941,7 @@ function replaySuspenseBoundary(
   const fallback: ReactNodeList = props.fallback;
   const defer: boolean = enableCPUSuspense && props.defer === true;
 
-  const fallbackAbortSet: Set<Task> = new Set();
+  const fallbackAbortSet = createAbortSet();
   const resumedBoundary = createSuspenseBoundary(
     request,
     task.row,
@@ -2008,6 +2058,7 @@ function replaySuspenseBoundary(
 
   // We create suspended task for the fallback because we don't want to actually work
   // on it yet in case we finish the main content, so we queue for later.
+  addFallbackAbortSet(task.abortSet, fallbackAbortSet);
   const fallbackReplay = {
     nodes: fallbackNodes,
     slots: fallbackSlots,
@@ -4562,7 +4613,7 @@ function postponeNewSuspendedTask(request: Request, postponedTask: Task): void {
   } else {
     abortTask(postponedTask, request);
   }
-  postponedTask.abortSet.delete(postponedTask);
+  postponedTask.abortSet.tasks.delete(postponedTask);
   if (__DEV__) {
     finishAbortedTaskDEV(postponedTask, request, request.fatalError);
   } else {
@@ -5006,17 +5057,46 @@ function erroredTask(
   completeAllIfReady(request);
 }
 
-function abortTaskSoft(this: Request, task: Task): void {
+function abortTaskSoft(request: Request, task: Task): void {
   // This aborts task without aborting the parent boundary that it blocks.
   // It's used for when we didn't need this task to complete the tree.
   // If task was needed, then it should use abortTask instead.
-  const request: Request = this;
-  const boundary = task.blockedBoundary;
   const segment = task.blockedSegment;
   if (segment !== null) {
     segment.status = ABORTED;
-    finishedTask(request, boundary, task.row, segment);
   }
+  const replay = task.replay;
+  if (replay !== null) {
+    replay.pendingTasks--;
+  }
+  finishedTask(request, task.blockedBoundary, task.row, segment);
+}
+
+// The content of this boundary is done, so its fallback isn't needed anymore.
+function cancelFallback(request: Request, boundary: SuspenseBoundary): void {
+  forEachAbortableTask(boundary.fallbackAbortableTasks, task => {
+    task.abortSet.tasks.delete(task);
+    abortTaskSoft(request, task);
+  });
+}
+
+// A large boundary is sent on its own, with its fallback in the meantime. But if the
+// fallback still waits for something when the content is done, everything around it
+// would wait for that too, maybe forever. So then the content is used right away.
+function replaceUnfinishedFallbacks(request: Request): void {
+  const boundaries = request.replaceableFallbacks;
+  for (let i = 0; i < boundaries.length; i++) {
+    const boundary = boundaries[i];
+    if (
+      boundary.status === COMPLETED &&
+      hasAbortableTasks(boundary.fallbackAbortableTasks)
+    ) {
+      boundary.canOutline = false;
+      cancelFallback(request, boundary);
+      stopBlockingRow(request, boundary);
+    }
+  }
+  boundaries.length = 0;
 }
 
 function abortRemainingSuspenseBoundary(
@@ -5122,7 +5202,6 @@ function abortTask(task: Task, request: Request): void {
     // This is a currently rendering Task. The render itself will abort the task.
     return;
   }
-  const boundary = task.blockedBoundary;
   const segment = task.blockedSegment;
   if (segment !== null) {
     segment.status = ABORTED;
@@ -5165,12 +5244,6 @@ function abortTask(task: Task, request: Request): void {
         pushSuspendedCallSiteOnComponentStack(request, task);
       }
     }
-  }
-
-  if (boundary !== null) {
-    boundary.fallbackAbortableTasks.forEach(fallbackTask =>
-      abortTask(fallbackTask, request),
-    );
   }
 }
 
@@ -5295,10 +5368,7 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
         }
         // If this boundary was still pending then we haven't already cancelled its fallbacks.
         // We'll need to abort the fallbacks, which will also error that parent boundary.
-        boundary.fallbackAbortableTasks.forEach(fallbackTask =>
-          finishAbortedTask(fallbackTask, request, error),
-        );
-        boundary.fallbackAbortableTasks.clear();
+        finishAbortedTasks(request, boundary.fallbackAbortableTasks, error);
         return finishedTask(request, boundary, task.row, segment);
       }
       boundary.status = CLIENT_RENDERED;
@@ -5326,10 +5396,7 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
 
     // If this boundary was still pending then we haven't already cancelled its fallbacks.
     // We'll need to abort the fallbacks, which will also error that parent boundary.
-    boundary.fallbackAbortableTasks.forEach(fallbackTask =>
-      finishAbortedTask(fallbackTask, request, error),
-    );
-    boundary.fallbackAbortableTasks.clear();
+    finishAbortedTasks(request, boundary.fallbackAbortableTasks, error);
   }
 
   const row = task.row;
@@ -5341,6 +5408,23 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
 
   request.allPendingTasks--;
   completeAllIfReady(request);
+}
+
+function finishAbortedTasks(
+  request: Request,
+  abortSet: AbortSet,
+  error: mixed,
+): void {
+  forEachAbortableTask(abortSet, task => {
+    // Finishing one can also finish others, or call onAllReady, which can start to
+    // write. So each leaves its set first.
+    task.abortSet.tasks.delete(task);
+    if (__DEV__) {
+      finishAbortedTaskDEV(task, request, error);
+    } else {
+      finishAbortedTask(task, request, error);
+    }
+  });
 }
 
 function finishAbortedTaskDEV(
@@ -5398,7 +5482,7 @@ function abortUnwoundTask(task: Task, request: Request): void {
   } else {
     abortTask(task, request);
   }
-  task.abortSet.delete(task);
+  task.abortSet.tasks.delete(task);
   if (__DEV__) {
     finishAbortedTaskDEV(task, request, request.fatalError);
   } else {
@@ -5646,11 +5730,12 @@ function finishedTask(
           // fan-outs so a nested finishedTask can't observe 0 and call completeAll
           // before this outer call reaches its own zero check.
           request.allPendingTasks++;
-          boundary.fallbackAbortableTasks.forEach(abortTaskSoft, request);
-          boundary.fallbackAbortableTasks.clear();
+          cancelFallback(request, boundary);
           // If we aren't eligible for outlining, we don't have to wait until we flush it.
           stopBlockingRow(request, boundary);
           request.allPendingTasks--;
+        } else if (hasAbortableTasks(boundary.fallbackAbortableTasks)) {
+          request.replaceableFallbacks.push(boundary);
         }
 
         if (
@@ -5787,7 +5872,7 @@ function retryRenderTask(
       segment.textEmbedded,
     );
 
-    task.abortSet.delete(task);
+    task.abortSet.tasks.delete(task);
     segment.status = COMPLETED;
     finishedSegment(request, task.blockedBoundary, segment);
     finishedTask(request, task.blockedBoundary, task.row, segment);
@@ -5852,7 +5937,7 @@ function retryRenderTask(
     }
 
     const errorInfo = getThrownInfo(task.componentStack);
-    task.abortSet.delete(task);
+    task.abortSet.tasks.delete(task);
 
     segment.status = ERRORED;
     erroredTask(
@@ -5873,8 +5958,8 @@ function retryRenderTask(
 }
 
 function retryReplayTask(request: Request, task: ReplayTask): void {
-  if (task.replay.pendingTasks === 0) {
-    // There are no pending tasks working on this set, so we must have aborted.
+  if (!task.abortSet.tasks.has(task)) {
+    // It was aborted, or nobody needs it anymore.
     return;
   }
 
@@ -5911,7 +5996,7 @@ function retryReplayTask(request: Request, task: ReplayTask): void {
     }
     task.replay.pendingTasks--;
 
-    task.abortSet.delete(task);
+    task.abortSet.tasks.delete(task);
     finishedTask(request, task.blockedBoundary, task.row, null);
   } catch (thrownValue) {
     resetHooksState();
@@ -5969,7 +6054,7 @@ function retryReplayTask(request: Request, task: ReplayTask): void {
       }
     }
     task.replay.pendingTasks--;
-    task.abortSet.delete(task);
+    task.abortSet.tasks.delete(task);
     const errorInfo = getThrownInfo(task.componentStack);
     erroredReplay(
       request,
@@ -6027,6 +6112,7 @@ export function performWork(request: Request): void {
       retryTask(request, task);
     }
     pingedTasks.splice(0, i);
+    replaceUnfinishedFallbacks(request);
     if (request.destination !== null) {
       flushCompletedQueues(request, request.destination);
     }
@@ -6761,7 +6847,7 @@ function flushCompletedQueues(
       completeWriting(destination);
       flushBuffered(destination);
       if (__DEV__) {
-        if (request.abortableTasks.size !== 0) {
+        if (hasAbortableTasks(request.abortableTasks)) {
           console.error(
             'There was still abortable task at the root when we closed. This is a bug in React.',
           );
@@ -6927,23 +7013,9 @@ export function stopFlowing(request: Request): void {
   request.destination = null;
 }
 
-function finishAbort(request: Request, abortableTasks: Set<Task>): void {
+function finishAbort(request: Request, abortableTasks: AbortSet): void {
   try {
-    if (abortableTasks.size > 0) {
-      const error = request.fatalError;
-      if (__DEV__) {
-        abortableTasks.forEach(task => {
-          // The last one calls onAllReady, which can start to write.
-          abortableTasks.delete(task);
-          finishAbortedTaskDEV(task, request, error);
-        });
-      } else {
-        abortableTasks.forEach(task => {
-          abortableTasks.delete(task);
-          finishAbortedTask(task, request, error);
-        });
-      }
-    }
+    finishAbortedTasks(request, abortableTasks, request.fatalError);
     if (request.destination !== null) {
       flushCompletedQueues(request, request.destination);
     }
@@ -7021,11 +7093,13 @@ export function abort(request: Request, reason: mixed): void {
   // so we can use it to abort any pending work.
   request.fatalError = error;
   const abortableTasks = request.abortableTasks;
-  if (__DEV__) {
-    abortableTasks.forEach(task => abortTaskDEV(task, request));
-  } else {
-    abortableTasks.forEach(task => abortTask(task, request));
-  }
+  forEachAbortableTask(abortableTasks, task => {
+    if (__DEV__) {
+      abortTaskDEV(task, request);
+    } else {
+      abortTask(task, request);
+    }
+  });
   // Even though this looks async some renderers schedule work sync
   // So it is important that the finish step does not assume the stack
   // has unwinded yet
