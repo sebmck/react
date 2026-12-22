@@ -45,7 +45,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |
 
-`PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#profiling).
+`PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#-profiling).
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 

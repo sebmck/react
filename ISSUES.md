@@ -201,7 +201,7 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 
 ## Needs a decision
 
-Fixing these changes how React behaves, or adds an API. This branch [doesn't do that](BRANCH.md#this-has-to-stay-react) without a good reason.
+Fixing these changes how React behaves, or adds an API. This branch [doesn't do that](BRANCH.md#-this-has-to-stay-react) without a good reason.
 
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
