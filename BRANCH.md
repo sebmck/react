@@ -449,18 +449,20 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
   | `startTransition`, the first 500 | 19.4 | 🔴 24.0 | 🔴 24.6 |
   | `startTransition`, after 40,000 | 9.79 | 🔴 10.2 | ⚪ 9.84 |
 
-  So later updates are nearly solved, and the first ones aren't. Fixing that comes before everything else. These are the instructions, before any fix:
+  So later updates are nearly solved, and the first ones aren't. Fixing that comes before everything else. These are the instructions of other small things, compared to React today and before any fix. We only have the first 10 times for some of them, because our later counts began too early:
 
-  | | The first 10 times | After 1,500 times |
+  | | The first 10 times | Later |
   | --- | --- | --- |
-  | One element changes | 🔴 43% more | 🔴 41% more |
-  | Other elements show than before, like in a menu or a tab | 🔴 37% more | 🔴 51% more |
-  | Two of 3 rows swap | 🔴 55% more | 🔴 52% more |
-  | `Activity` hides and shows | 🔴 44% more | 🔴 44% more |
-  | `Suspense` waits for new data and shows it | 🔴 57% more | 🔴 32% more |
-  | 10 components inside of each other get a new prop | 🔴 61% more | 🔴 28% more |
-  | The mouse moves onto an element | 🔴 37% more | 🔴 99% more |
-  | A click in a list of 100 rows | 🔴 145% more | 🔴 30% more |
+  | A text changes | 🔴 40 to 60% more | 🔴 17% more |
+  | Other elements show than before, like in a menu or a tab | 🔴 37% more | |
+  | Two of 3 rows swap | 🔴 55% more | |
+  | `Activity` hides and shows | 🔴 44% more | |
+  | `Suspense` waits for new data and shows it | 🔴 57% more | |
+  | 10 components inside of each other get a new prop | 🔴 61% more | |
+  | A click in a list of 100 rows | 🔴 145% more | |
+  | A context changes that nothing reads | 🔴 98% more | 🔴 85% more |
+  | A row is added or removed in a portal | 🔴 40% more | 🔴 65% more |
+  | Another option of a `<select>` is chosen | 🔴 63% more | 🔴 58% more |
 
 - **A `SuspenseList` inside of another one can keep showing a fallback or old content for good,** if the outer one reveals its rows together and one of them takes over 500 ms to render. Our releases have that, and so does React today in its experimental build. Its stable build has no `SuspenseList`. In our experimental build, it can also happen without a second list. The fix is being written.
 - **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, while Chromium takes about as long as with React today, and is what we measured everything with until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. All of it comes from the objects that we create for each update, and from collecting them again. The compiled code runs as many instructions as with React today. Some of that [is fixed](https://github.com/sebmck/react/commit/c2317702b3): Firefox only keeps 16 fields inside of an object, and a fiber has 23. Each component also [creates less garbage](https://github.com/sebmck/react/commit/4f1dd8a37d) since this was timed.
