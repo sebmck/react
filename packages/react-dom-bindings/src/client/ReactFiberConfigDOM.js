@@ -13,7 +13,7 @@ import type {
   IntersectionObserverOptions,
   ObserveVisibleRectsCallback,
 } from 'react-reconciler/src/ReactTestSelectors';
-import type {ReactContext} from 'shared/ReactTypes';
+import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 import type {
@@ -4253,6 +4253,96 @@ function getNextHydratable(node: ?Node) {
   return node as any;
 }
 
+// How often to look for more HTML before it's as if the page had loaded, so 3 seconds or
+// more. The connection can be gone, or the server has nothing to send for now. This isn't
+// a time, because on a busy page the parser also takes longer.
+const CHECK_INTERVAL = 10;
+const MAX_CHECKS_WITHOUT_HTML = 300;
+// Something can also be really missing on a page that keeps growing, for example while it
+// streams an answer. Until React reports that, nobody can use the page.
+const MAX_WAIT_FOR_HTML = 10000;
+// When hydration began to wait, and when it last did.
+let waitingSince = -Infinity;
+let waitedUntil = -Infinity;
+// Where the HTML ended when it had stopped arriving, with the text of that node.
+const stoppedAt: WeakMap<Node, null | string> = new WeakMap();
+
+// The last node that has arrived, or null if nothing more is expected.
+export function getEndOfLoadingHTML(
+  instance: Container | HydratableInstance,
+): null | Node {
+  let end: Node = getOwnerDocumentFromRootContainer(instance as any);
+  if (
+    (end as any as Document).readyState !== DOCUMENT_READY_STATE_LOADING ||
+    // A document can also say that without a parser, for example after
+    // document.open(), or in a test. Then nothing more may come.
+    typeof performance.getEntriesByType !== 'function'
+  ) {
+    return null;
+  }
+  const navigation: any = performance.getEntriesByType('navigation')[0];
+  if (!navigation || navigation.domInteractive !== 0) {
+    return null;
+  }
+  while (end.lastChild) {
+    end = end.lastChild;
+  }
+  return stoppedAt.get(end) === end.nodeValue ? null : end;
+}
+
+// Something is missing at the end of this instance, in a render that began when the
+// HTML ended with the given node. Returns something that resolves when it makes sense
+// to try again, or null if it's really missing.
+export function waitForHTML(
+  instance: Container | HydratableInstance,
+  end: Node,
+): null | Wakeable {
+  if (
+    getEndOfLoadingHTML(instance) === end &&
+    // What's in a boundary is next to the comment that it starts with.
+    !(
+      (instance.nodeType === COMMENT_NODE
+        ? instance.parentNode
+        : instance) as any
+    ).contains(end)
+  ) {
+    // The parser is already past it.
+    return null;
+  }
+  const start = performance.now();
+  if (start - waitedUntil > 1000) {
+    // The last time was about something else.
+    waitingSince = start;
+  }
+  waitedUntil = start;
+  if (start - waitingSince > MAX_WAIT_FOR_HTML) {
+    return null;
+  }
+  const text = end.nodeValue;
+  // Each attempt renders everything again that has arrived. So the longer this takes, the
+  // more has to arrive before the next one.
+  const pause = (start - waitingSince) / 4;
+  let checks = 0;
+  return new Promise(resolve => {
+    const check = () => {
+      const now = (waitedUntil = performance.now());
+      const newEnd = getEndOfLoadingHTML(instance);
+      if (newEnd !== null) {
+        // The parser also adds to a text that it has already inserted.
+        const hasGrown = newEnd !== end || newEnd.nodeValue !== text;
+        if (!hasGrown && checks++ === MAX_CHECKS_WITHOUT_HTML) {
+          stoppedAt.set(end, text);
+        } else if (!hasGrown || now - start < pause) {
+          setTimeout(check, CHECK_INTERVAL);
+          return;
+        }
+      }
+      resolve();
+    };
+    check();
+  });
+}
+
 export function getNextHydratableSibling(
   instance: HydratableInstance,
 ): null | HydratableInstance {
@@ -4268,9 +4358,9 @@ export function getFirstHydratableChild(
 export function getFirstHydratableChildWithinContainer(
   parentContainer: Container,
 ): null | HydratableInstance {
-  return getNextHydratable(
-    getParentNodeInContainer(parentContainer).firstChild,
-  );
+  // The <body> may not have arrived.
+  const parentNode: null | Node = getParentNodeInContainer(parentContainer);
+  return parentNode !== null ? getNextHydratable(parentNode.firstChild) : null;
 }
 
 export function getFirstHydratableChildWithinActivityInstance(
@@ -4380,6 +4470,13 @@ export function diffHydratedPropsForDevWarnings(
   props: Props,
   hostContext: HostContext,
 ): null | $ReadOnly<Props> {
+  if (__DEV__ && props.dangerouslySetInnerHTML != null) {
+    const end = getEndOfLoadingHTML(instance);
+    if (end !== null && instance.contains(end)) {
+      // The rest of its content hasn't arrived.
+      return null;
+    }
+  }
   return diffHydratedProperties(instance, type, props, hostContext);
 }
 
