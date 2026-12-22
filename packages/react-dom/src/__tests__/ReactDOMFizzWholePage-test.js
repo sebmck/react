@@ -109,7 +109,7 @@ describe('ReactDOMFizzWholePage', () => {
     expectWholePage(await render(<Page />, 'onAllReady'));
   });
 
-  it('is only HTML if it is prerendered', async () => {
+  it('still shows large parts last if it is prerendered', async () => {
     const Content = lazy(large);
     const page = (
       <Page>
@@ -117,15 +117,24 @@ describe('ReactDOMFizzWholePage', () => {
       </Page>
     );
     const node = await Static.prerenderToNodeStream(page);
-    expectWholePage(
-      await new Promise((resolve, reject) =>
-        pipeInto(resolve, reject, destination =>
-          node.prelude.pipe(destination),
-        ),
-      ),
+    const html = await new Promise((resolve, reject) =>
+      pipeInto(resolve, reject, destination => node.prelude.pipe(destination)),
     );
+    expectLargePartsLast(html);
+    // Nobody waited for this one, so it's in the same order.
+    const rendered = await render(<Page />, 'onShellReady');
+    expect(html).toBe(rendered);
     const web = await Static.prerender(page);
-    expectWholePage(await read(web.prelude));
+    expect(await read(web.prelude)).toBe(html);
+  });
+
+  it('can replace allReady', async () => {
+    const stream = await Server.renderToReadableStream(<Page />);
+    const allReady = Promise.resolve();
+    stream.allReady = allReady;
+    expect(stream.allReady).toBe(allReady);
+    // Nobody read ours.
+    expectLargePartsLast(await read(stream));
   });
 
   it('is only HTML if allReady is read before the stream', async () => {

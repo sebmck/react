@@ -22,7 +22,6 @@ import {
   resumeAndPrerenderRequest,
   startWork,
   startFlowing,
-  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -82,7 +81,6 @@ function prerender(
         {
           type: 'bytes',
           pull: (controller): ?Promise<void> => {
-            sendWholePageIfReady(request);
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
@@ -171,7 +169,6 @@ function resumeAndPrerender(
         {
           type: 'bytes',
           pull: (controller): ?Promise<void> => {
-            sendWholePageIfReady(request);
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
