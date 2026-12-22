@@ -249,6 +249,38 @@ export const nonDelegatedEvents: Set<DOMEventName> = new Set([
   ...mediaEventTypes,
 ]);
 
+const nonDelegatedEventsByTag: {[tag: string]: Array<DOMEventName>} = {
+  __proto__: null as any,
+  audio: mediaEventTypes,
+  details: ['toggle'],
+  dialog: ['beforetoggle', 'toggle', 'cancel', 'close'],
+  embed: ['error', 'load'],
+  iframe: ['load'],
+  image: ['error', 'load'],
+  img: ['error', 'load'],
+  input: ['invalid'],
+  link: ['error', 'load'],
+  object: ['load'],
+  select: ['invalid'],
+  source: ['error', 'load'],
+  textarea: ['invalid'],
+  video: mediaEventTypes,
+};
+
+// Makes sure that emulated bubble listeners still fire for the events that only
+// some kinds of elements have.
+export function listenToNonDelegatedEventsOfTag(
+  tag: string,
+  targetElement: Element,
+): void {
+  const events = nonDelegatedEventsByTag[tag];
+  if (events !== undefined) {
+    for (let i = 0; i < events.length; i++) {
+      listenToNonDelegatedEvent(events[i], targetElement);
+    }
+  }
+}
+
 function executeDispatch(
   event: ReactSyntheticEvent,
   listener: Function,

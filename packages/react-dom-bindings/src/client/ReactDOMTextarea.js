@@ -63,9 +63,8 @@ export function validateTextareaProps(element: Element, props: Object) {
 
 export function updateTextarea(
   element: Element,
-  value: ?string,
-  defaultValue: ?string,
-) {
+  {value, defaultValue}: Object,
+): void {
   const node: HTMLTextAreaElement = element as any;
   if (value != null) {
     // Cast `value` to a string to ensure the value is set correctly. While
@@ -90,15 +89,12 @@ export function updateTextarea(
   }
 }
 
-export function initTextarea(
-  element: Element,
-  value: ?string,
-  defaultValue: ?string,
-  children: ?string,
-) {
+export function initTextarea(element: Element, props: Object): void {
   const node: HTMLTextAreaElement = element as any;
 
-  let initialValue = value;
+  let initialValue = props.value;
+  let defaultValue = props.defaultValue;
+  let children = props.children;
 
   // Only bother fetching default value if we're going to use it
   if (initialValue == null) {
@@ -172,12 +168,4 @@ export function hydrateTextarea(
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);
   }
-}
-
-export function restoreControlledTextareaState(
-  element: Element,
-  props: Object,
-) {
-  // DOM component is still mounted; update
-  updateTextarea(element, props.value, props.defaultValue);
 }
