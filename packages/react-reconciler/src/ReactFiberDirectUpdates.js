@@ -375,7 +375,7 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
     case HostComponent:
       // A form that was submitted has state, and what's in it can read that.
       if (fiber.memoizedState === null) {
-        return GoInside;
+        return fiber.child === null ? Unchanged : GoInside;
       }
       break;
     case HostPortal:
@@ -422,7 +422,7 @@ function updateInside(
       // Back to what's around it.
       previous = node;
       leaveUnchanged(node);
-      work = getBegunWork(node);
+      work = hasOtherOwners ? getBegunWork(node) : null;
       node = node.return as any;
       rows = didContextChange ? null : getChildrenWithWork(node);
     } else {
@@ -470,7 +470,7 @@ function getStatusOfParent(
   parent: Fiber,
   status: DirectUpdateStatus,
 ): DirectUpdateStatus {
-  const work = getBegunWork(parent);
+  const work = hasOtherOwners ? getBegunWork(parent) : null;
   if (work === null) {
     return status;
   }
