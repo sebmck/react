@@ -3081,9 +3081,7 @@ body {
     );
   });
 
-  // eslint-disable-next-line jest/no-disabled-tests
-  it.skip('can delay commit until css resources error', async () => {
-    // TODO: This test fails and crashes jest. need to figure out why before unskipping.
+  it('can delay commit until css resources error', async () => {
     const root = ReactDOMClient.createRoot(container);
     expect(getMeaningfulChildren(container)).toBe(undefined);
     React.startTransition(() => {
@@ -3118,7 +3116,7 @@ body {
     errorStylesheets(['bar']);
 
     loadStylesheets(['foo']);
-    assertLog(['load stylesheet: foo', 'error stylesheet: bar']);
+    assertLog(['error stylesheet: bar', 'load stylesheet: foo']);
 
     // We expect that the commit finishes synchronously after the stylesheet loads.
     expect(getMeaningfulChildren(container)).toEqual(<div>hello</div>);
@@ -9611,15 +9609,15 @@ background-color: green;
             <link rel="rel4" href="linkhref" />
             <meta name="name3" content="metacontent" />
             <meta name="name4" content="metacontent" />
+            <link rel="rel5" href="linkhref" />
+            <link rel="rel6" href="linkhref" />
+            <meta name="name5" content="metacontent" />
+            <meta name="name6" content="metacontent" />
           </head>
           <body>
             <meta name="3rdparty" content="metacontent" />
             <link rel="3rdparty" href="linkhref" />
             <div>hello world</div>
-            <link rel="rel5" href="linkhref" />
-            <link rel="rel6" href="linkhref" />
-            <meta name="name5" content="metacontent" />
-            <meta name="name6" content="metacontent" />
           </body>
         </html>,
       );
@@ -10352,5 +10350,105 @@ background-color: green;
     // The boundary should be outlined because the suspensey image motivates
     // outlining for animation reveals, even during the shell flush.
     expect(streamedContent).toContain('Image Fallback');
+  });
+
+  it('moves tags that stream in after the shell into the head', async () => {
+    function App() {
+      return (
+        <html>
+          <head />
+          <body>
+            <Suspense fallback={null}>
+              <BlockedOn value="metadata">
+                <title>title</title>
+                <meta name="description" content="description" />
+                <link rel="canonical" href="/canonical" />
+                content
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App />).pipe(writable);
+    });
+    await act(() => resolveText('metadata'));
+    const link = document.querySelector('link[rel=canonical]');
+    expect(link.parentNode).toBe(document.body);
+
+    const root = ReactDOMClient.hydrateRoot(document, <App />);
+    await waitForAll([]);
+    expect(getMeaningfulChildren(document)).toEqual(
+      <html>
+        <head>
+          <title>title</title>
+          <meta name="description" content="description" />
+          <link rel="canonical" href="/canonical" />
+        </head>
+        <body>content</body>
+      </html>,
+    );
+    expect(document.querySelector('link[rel=canonical]')).toBe(link);
+
+    root.unmount();
+    expect(document.querySelector('title, meta, link[rel=canonical]')).toBe(
+      null,
+    );
+  });
+
+  describe('a stylesheet that fails to load', () => {
+    let rejections;
+    function onUnhandledRejection(reason) {
+      rejections.push(reason);
+    }
+    beforeEach(() => {
+      rejections = [];
+      process.on('unhandledRejection', onUnhandledRejection);
+    });
+    afterEach(() => {
+      process.off('unhandledRejection', onUnhandledRejection);
+    });
+
+    it('does not cause an unhandled rejection on the client', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      ReactDOM.preinit('preinit', {as: 'style'});
+      root.render(<link rel="stylesheet" href="render" precedence="default" />);
+      await waitForAll([]);
+      loadPreloads(['render']);
+      assertLog(['load preload: render']);
+      errorStylesheets(['preinit', 'render']);
+      assertLog(['error stylesheet: preinit', 'error stylesheet: render']);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+    });
+
+    it('does not cause an unhandled rejection if its media does not match', async () => {
+      await act(() => {
+        renderToPipeableStream(
+          <html>
+            <body>
+              <Suspense fallback="loading">
+                <BlockedOn value="content">
+                  <link
+                    rel="stylesheet"
+                    href="print"
+                    precedence="default"
+                    media="print"
+                  />
+                  content
+                </BlockedOn>
+              </Suspense>
+            </body>
+          </html>,
+        ).pipe(writable);
+      });
+      await act(() => resolveText('content'));
+      errorStylesheets(['print']);
+      assertLog(['error stylesheet: print']);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+      expect(document.body.textContent).toContain('content');
+    });
   });
 });

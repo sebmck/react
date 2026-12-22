@@ -13,6 +13,7 @@ import {
   createThrottledCompleteBoundary,
   completeBoundaryWithStyles,
   completeSegment,
+  scheduleFrame,
   listenToFormSubmissionsForReplaying,
   revealThrottledBoundaries,
   revealCompletedBoundariesWithViewTransitions,
@@ -22,6 +23,7 @@ import {
 // These will be renamed to local references by the external-runtime-plugin.
 window['$RM'] = new Map();
 window['$RB'] = [];
+window['$RQ'] = scheduleFrame;
 window['$RX'] = clientRenderBoundary;
 window['$RV'] = revealCompletedBoundariesWithViewTransitions.bind(
   null,

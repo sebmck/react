@@ -1132,4 +1132,43 @@ describe('ReactDOMFizzServerNode', () => {
     expect(result).toContain('Done');
     expect(result).toContain('$RX("B:1"');
   });
+
+  it('can render useActionState in FIPS mode', async () => {
+    jest.resetModules();
+    jest.doMock('crypto', () => {
+      const crypto = jest.requireActual('crypto');
+      return {
+        ...crypto,
+        getFips: () => 1,
+        createHash(algorithm) {
+          if (algorithm === 'md5') {
+            throw new Error('digital envelope routines::unsupported');
+          }
+          return crypto.createHash(algorithm);
+        },
+      };
+    });
+    React = require('react');
+    ReactDOMFizzServer = require('react-dom/server');
+
+    async function action() {}
+    action.$$FORM_ACTION = identifierPrefix => ({
+      name: '$ACTION_REF_' + identifierPrefix,
+      action: '',
+      method: 'POST',
+      encType: 'multipart/form-data',
+      data: new FormData(),
+    });
+    action.bind = () => action;
+    function App() {
+      const [state, dispatch] = React.useActionState(action, 'state');
+      return <form action={dispatch}>{state}</form>;
+    }
+    const {writable, output, completed} = getTestWritable();
+    ReactDOMFizzServer.renderToPipeableStream(<App />).pipe(writable);
+    await completed;
+    jest.dontMock('crypto');
+    expect(output.error).toBe(undefined);
+    expect(output.result).toContain('$ACTION_KEY');
+  });
 });

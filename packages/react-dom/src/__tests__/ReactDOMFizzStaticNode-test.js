@@ -623,4 +623,53 @@ describe('ReactDOMFizzStaticNode', () => {
       }
     });
   });
+
+  it('stops listening to the signal when the prelude is destroyed', async () => {
+    const {getEventListeners} = require('events');
+    async function countListenersAfter(render, error) {
+      const controller = new AbortController();
+      const {prelude} = await render({signal: controller.signal});
+      expect(getEventListeners(controller.signal, 'abort').length).toBe(1);
+      const errors = [];
+      prelude.on('error', x => errors.push(x));
+      const closed = new Promise(resolve => prelude.on('close', resolve));
+      prelude.destroy(error);
+      await closed;
+      expect(errors).toEqual(error ? [error] : []);
+      return getEventListeners(controller.signal, 'abort').length;
+    }
+
+    const prerender = options =>
+      ReactDOMFizzStatic.prerenderToNodeStream(<div>hello</div>, options);
+    expect(await countListenersAfter(prerender)).toBe(0);
+    expect(await countListenersAfter(prerender, theError)).toBe(0);
+
+    const controller = new AbortController();
+    function App({isDone}) {
+      return (
+        <div>
+          <Suspense fallback="Loading">
+            {isDone ? 'Done' : <InfiniteSuspend />}
+          </Suspense>
+        </div>
+      );
+    }
+    const pending = ReactDOMFizzStatic.prerenderToNodeStream(<App />, {
+      signal: controller.signal,
+      onError() {},
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    const {prelude, postponed} = await pending;
+    await readContent(prelude);
+    expect(
+      await countListenersAfter(options =>
+        ReactDOMFizzStatic.resumeAndPrerenderToNodeStream(
+          <App isDone={true} />,
+          JSON.parse(JSON.stringify(postponed)),
+          options,
+        ),
+      ),
+    ).toBe(0);
+  });
 });
