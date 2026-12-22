@@ -6350,6 +6350,17 @@ const SUSPENSEY_IMAGE_TIME_ESTIMATE = 500;
 
 let estimatedBytesWithinLimit: number = 0;
 
+function stopWaiting(state: SuspendedState): void {
+  if (state.stylesheets) {
+    insertSuspendedStylesheets(state, state.stylesheets);
+  }
+  if (state.unsuspend) {
+    const unsuspend = state.unsuspend;
+    state.unsuspend = null;
+    unsuspend();
+  }
+}
+
 export function waitForCommitToBeReady(
   state: SuspendedState,
   timeoutOffset: number,
@@ -6372,14 +6383,7 @@ export function waitForCommitToBeReady(
       // TODO: Figure out what the browser engines do during initial page load and
       // consider aligning our behavior with that.
       const stylesheetTimer = setTimeout(() => {
-        if (state.stylesheets) {
-          insertSuspendedStylesheets(state, state.stylesheets);
-        }
-        if (state.unsuspend) {
-          const unsuspend = state.unsuspend;
-          state.unsuspend = null;
-          unsuspend();
-        }
+        stopWaiting(state);
       }, SUSPENSEY_STYLESHEET_TIMEOUT + timeoutOffset);
 
       if (state.imgBytes > 0 && estimatedBytesWithinLimit === 0) {
@@ -6398,14 +6402,7 @@ export function waitForCommitToBeReady(
         // We're no longer blocked on images. If CSS resolves after this we can commit.
         state.waitingForImages = false;
         if (state.count === 0) {
-          if (state.stylesheets) {
-            insertSuspendedStylesheets(state, state.stylesheets);
-          }
-          if (state.unsuspend) {
-            const unsuspend = state.unsuspend;
-            state.unsuspend = null;
-            unsuspend();
-          }
+          stopWaiting(state);
         }
       }, imgTimeout + timeoutOffset);
 
