@@ -14,6 +14,8 @@ let ReactNoop;
 let act;
 let use;
 let Suspense;
+let useEffect;
+let useState;
 let DiscreteEventPriority;
 let startTransition;
 let waitForMicrotasks;
@@ -28,6 +30,8 @@ describe('isomorphic act()', () => {
     act = React.act;
     use = React.use;
     Suspense = React.Suspense;
+    useEffect = React.useEffect;
+    useState = React.useState;
     startTransition = React.startTransition;
 
     waitForMicrotasks = require('internal-test-utils').waitForMicrotasks;
@@ -161,6 +165,32 @@ describe('isomorphic act()', () => {
       });
     });
     expect(root).toMatchRenderedOutput('Async');
+  });
+
+  // @gate __DEV__
+  it('leaves updates to the outer scope if an effect calls act', async () => {
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    let setFromAct;
+    function App({step}) {
+      const [fromEffect, setFromEffect] = useState(0);
+      const [fromNestedAct, setFromNestedAct] = useState(0);
+      setFromAct = setFromNestedAct;
+      useEffect(() => {
+        if (step === 1) {
+          act(() => setFromAct(1));
+          setFromEffect(1);
+        }
+      }, [step]);
+      return step + ' ' + fromEffect + ' ' + fromNestedAct;
+    }
+    const root = ReactNoop.createRoot();
+    act(() => root.render(<App step={0} />));
+    act(() => root.render(<App step={1} />));
+    expect(root).toMatchRenderedOutput('1 1 1');
+
+    // These warnings are only logged after a few microtasks.
+    await waitForMicrotasks();
+    expect(console.error).toHaveBeenCalledTimes(0);
   });
 
   // @gate __DEV__
