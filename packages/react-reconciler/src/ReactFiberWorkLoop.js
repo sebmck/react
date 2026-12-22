@@ -429,6 +429,7 @@ import {
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
+  rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
 import {discardDirectUpdates} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
@@ -3293,10 +3294,14 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags} = unitOfWork;
+  const {flags, memoizedState, updateQueue} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
+  if (rendersWithKeptHooks(unitOfWork)) {
+    unitOfWork.memoizedState = memoizedState;
+    unitOfWork.updateQueue = updateQueue;
+  }
   // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
 }

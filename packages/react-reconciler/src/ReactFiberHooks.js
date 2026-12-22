@@ -140,6 +140,8 @@ import {
   getKeptMemoCache,
   currentRenderId,
   lastUncommittedRenderId,
+  rendersWithKeptHooks,
+  takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
   getThenablesFromState,
@@ -547,8 +549,9 @@ export function renderWithHooks<Props, SecondArg>(
 
   if (__DEV__) {
     hookTypesDev =
-      current !== null
-        ? (current._debugHookTypes as any as Array<HookType>)
+      current !== null || rendersWithKeptHooks(workInProgress)
+        ? ((current || workInProgress)
+            ._debugHookTypes as any as Array<HookType>)
         : null;
     hookTypesUpdateIndexDev = -1;
     isRecordingHookTypesDev = hookTypesDev === null;
@@ -561,8 +564,14 @@ export function renderWithHooks<Props, SecondArg>(
     }
   }
 
-  workInProgress.memoizedState = null;
-  workInProgress.updateQueue = null;
+  const hasKeptHooks =
+    current === null &&
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    workInProgress.memoizedState = null;
+    workInProgress.updateQueue = null;
+  }
   workInProgress.lanes = NoLanes;
 
   // The following should have already been reset
@@ -604,9 +613,11 @@ export function renderWithHooks<Props, SecondArg>(
     __DEV__ && (workInProgress.mode & StrictLegacyMode) !== NoMode;
 
   shouldDoubleInvokeUserFnsInHooksDEV = shouldDoubleRenderDEV;
-  let children = __DEV__
-    ? callComponentInDEV(Component, props, secondArg)
-    : Component(props, secondArg);
+  let children = hasKeptHooks
+    ? renderWithHooksAgain(workInProgress, Component, props, secondArg)
+    : __DEV__
+      ? callComponentInDEV(Component, props, secondArg)
+      : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
 
   // Check if there was a render phase update

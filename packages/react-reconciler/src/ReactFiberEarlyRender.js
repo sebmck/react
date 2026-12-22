@@ -569,7 +569,7 @@ export function needsFiberAfterRender(work: Fiber): boolean {
 }
 
 // Another update can have arrived since, with the same lanes.
-function hasPendingUpdate(firstHook: Hook | null): boolean {
+export function hasPendingUpdate(firstHook: Hook | null): boolean {
   let hook = firstHook;
   while (hook !== null) {
     if (hook.queue != null && hook.queue.pending != null) {

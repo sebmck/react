@@ -52,6 +52,7 @@ import {
 import type {KeptEarlyRenders} from './ReactFiberEarlyRender';
 import {
   continueWithEarlyRenders,
+  hasPendingUpdate,
   forgetKeptEarlyRenders,
   takeKeptEarlyRenders,
 } from './ReactFiberEarlyRender';
@@ -167,6 +168,9 @@ export type PausedRender = {
   behindFallback: Map<Fiber, Fiber>,
   // Components that rendered, but don't have a fiber in the tree yet.
   earlyRenders: KeptEarlyRenders | null,
+  // Components that were mounting when something above them changed. They're called again,
+  // but with the hooks that they have, like if they had mounted already.
+  mountsWithHooks: Set<Fiber>,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether the root handled an error, or something changed that isn't tracked.
@@ -282,6 +286,7 @@ export function getAttempt(): PausedRender {
       didReadStore: false,
       behindFallback: new Map(),
       earlyRenders: null,
+      mountsWithHooks: new Set(),
       memoCaches: new WeakMap(),
       mustStartOver: false,
     };
@@ -1211,6 +1216,22 @@ export function reuseMountedChildren(
           previous.sibling = child;
         }
         keptFibers.add(child);
+      } else if (
+        resumedRender !== null &&
+        canKeepHooks(mounted, created.pendingProps)
+      ) {
+        child = mounted;
+        const {pendingProps, ref} = created;
+        replaceCreatedChild(created, child);
+        child.pendingProps = pendingProps;
+        child.ref = ref;
+        if (previous === null) {
+          first = child;
+        } else {
+          previous.sibling = child;
+        }
+        keptFibers.add(child);
+        resumedRender.mountsWithHooks.add(child);
       } else {
         created.mode |= mounted.mode & HasViewTransitionMode;
         reuseOnlyChildren(root, mounted, created.pendingProps, created);
@@ -1220,6 +1241,28 @@ export function reuseMountedChildren(
     created = created.sibling;
   }
   return first;
+}
+
+// Its parent rendered again, so it has to be called again too. But if its props are the
+// same, what it had made of them for its state, refs and memos still is as well.
+function canKeepHooks(mounted: Fiber, nextProps: any): boolean {
+  return (
+    (mounted.tag === FunctionComponent || mounted.tag === ForwardRef) &&
+    mounted.memoizedState !== null &&
+    shallowEqual(mounted.memoizedProps, nextProps) &&
+    // An update to something that never mounted has nowhere to go.
+    !includesUpdate(mounted.lanes) &&
+    !hasPendingUpdate(mounted.memoizedState)
+  );
+}
+
+export function rendersWithKeptHooks(mount: Fiber): boolean {
+  return resumedRender !== null && resumedRender.mountsWithHooks.has(mount);
+}
+
+// It's only for the next time that it renders.
+export function takeKeptHooks(mount: Fiber): boolean {
+  return resumedRender !== null && resumedRender.mountsWithHooks.delete(mount);
 }
 
 function isSameKindOfMount(created: Fiber, mounted: Fiber): boolean {
@@ -1492,6 +1535,22 @@ export function getResumedWorkStatus(
   const lastRendered = renderedAt.get(workInProgress);
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 
+  const {mountsWithHooks} = resumed;
+  if (mountsWithHooks.has(workInProgress)) {
+    if (
+      isNotStarted ||
+      changes.self > since ||
+      isMountOutdated(workInProgress, since)
+    ) {
+      // The first value of its state can come from what changed.
+      mountsWithHooks.delete(workInProgress);
+    }
+    if (!isNotStarted) {
+      collectChildrenToReuse(workInProgress);
+    }
+    renderedAt.set(workInProgress, lastChange);
+    return RenderFromCurrent;
+  }
   if (isNotStarted || changes.self > since) {
     if (!isNotStarted) {
       collectChildrenToReuse(workInProgress);
