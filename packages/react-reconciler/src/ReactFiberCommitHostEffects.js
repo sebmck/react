@@ -126,6 +126,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {trackHostMutation} from './ReactFiberMutationTracking';
+import {commitPlainChildren} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
@@ -182,25 +183,24 @@ export function commitHostUpdate(
   newProps: any,
   oldProps: any,
 ): void {
+  const {type, stateNode: instance} = finishedWork;
   try {
-    if (__DEV__) {
+    commitPlainChildren(finishedWork, oldProps.children, newProps.children);
+    if (!needsHostUpdate(type, oldProps, newProps)) {
+      // Only something inside of it changed.
+      setInstanceProps(instance, newProps);
+    } else if (__DEV__) {
       runWithFiberInDEV(
         finishedWork,
         commitUpdate,
-        finishedWork.stateNode,
-        finishedWork.type,
+        instance,
+        type,
         oldProps,
         newProps,
         finishedWork,
       );
     } else {
-      commitUpdate(
-        finishedWork.stateNode,
-        finishedWork.type,
-        oldProps,
-        newProps,
-        finishedWork,
-      );
+      commitUpdate(instance, type, oldProps, newProps, finishedWork);
     }
     // Mutations are tracked manually from within commitUpdate.
   } catch (error) {
@@ -234,11 +234,7 @@ function commitDirectUpdate(
     if (nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
     }
-    if (needsHostUpdate(leaf.type, leaf.memoizedProps, nextProps)) {
-      commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
-    } else {
-      setInstanceProps(leaf.stateNode, nextProps);
-    }
+    commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
   } else if (work !== null) {
     if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);

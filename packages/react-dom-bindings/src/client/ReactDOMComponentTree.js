@@ -34,6 +34,8 @@ import {
   ActivityComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 
+import {standIns} from 'react-reconciler/src/ReactFiberPermanentFiber';
+
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
 import {
@@ -145,7 +147,7 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
   }
   if (targetInst) {
     // Don't return HostRoot, SuspenseComponent or ActivityComponent here.
-    return targetInst;
+    return standIns.getFiberOfNode(targetInst, targetNode);
   }
   // If the direct event target isn't a React owned DOM node, we need to look
   // to see if one of its parents is a React owned DOM node.
@@ -217,7 +219,7 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
           // below since it will bail out on the isMounted check later.
         }
       }
-      return targetInst;
+      return standIns.getFiberOfNode(targetInst, parentNode);
     }
     targetNode = parentNode;
     parentNode = targetNode.parentNode;
@@ -251,7 +253,7 @@ export function getInstanceFromNode(node: Node): Fiber | null {
       tag === HostSingleton ||
       tag === HostRoot
     ) {
-      return inst;
+      return standIns.getFiberOfNode(inst, node);
     } else {
       return null;
     }
