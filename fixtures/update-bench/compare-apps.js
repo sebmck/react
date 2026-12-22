@@ -1250,6 +1250,8 @@ async function interruptTransition(session, pickIds, update) {
   await waitForMicrotasks();
   const renderCountBefore = app.renderCount;
   const componentCount = 1 + random(14);
+  // It counts what was logged since the last time this was cleared.
+  Scheduler.unstable_clearLog();
   Scheduler.unstable_flushNumberOfYields(componentCount);
   if (
     Scheduler.unstable_hasPendingWork() &&
@@ -1266,6 +1268,8 @@ async function interruptTransition(session, pickIds, update) {
   if (interruptAgain) {
     const nextComponentCount = 1 + random(14);
     await waitForMicrotasks();
+    // It counts what was logged since the last time this was cleared.
+    Scheduler.unstable_clearLog();
     Scheduler.unstable_flushNumberOfYields(nextComponentCount);
     const nextUrgentIds = pickIds(1);
     ReactDOM.flushSync(() => update(nextUrgentIds));
