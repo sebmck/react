@@ -126,7 +126,6 @@ import {
 } from './ReactProfilerTimer';
 import {
   enqueueConcurrentHookUpdate,
-  enqueueConcurrentHookUpdateAndEagerlyBailout,
   enqueueConcurrentRenderForLane,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
@@ -1830,7 +1829,6 @@ function mountSyncExternalStore<T>(
       );
     }
 
-    const rootRenderLanes = getWorkInProgressRootRenderLanes();
     // If something suspends, this can be kept behind the fallback for later.
     pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
   }
@@ -3808,7 +3806,6 @@ function dispatchSetStateInternal<S, A>(
     // With one permanent tree, this is the fiber that has just committed while
     // effects run. The other one isn't up to date then.
     const current = getCurrentFiber(fiber);
-    const alternate = fiber.alternate;
     if (current.lanes === NoLanes) {
       // The queue is currently empty, which means we can eagerly compute the
       // next state before entering the render phase. If the new state is the
@@ -3833,10 +3830,7 @@ function dispatchSetStateInternal<S, A>(
           ReactSharedInternals.H = InvalidNestedHooksDispatcherOnUpdateInDEV;
         }
         try {
-          const currentState: S =
-            committedHook !== null
-              ? committedHook.memoizedState
-              : (queue.lastRenderedState as any);
+          const currentState: S = committedHook.memoizedState;
           const eagerState = lastRenderedReducer(currentState, action);
           // Stash the eagerly computed state, and the reducer used to compute
           // it, on the update object. If the reducer hasn't changed by the
@@ -3853,8 +3847,6 @@ function dispatchSetStateInternal<S, A>(
             // Nothing was in the queue, and this doesn't change the state. The
             // reducer of useState never changes, so it can be forgotten. It
             // would stay in memory until the component renders again.
-            return false;
-            enqueueConcurrentHookUpdateAndEagerlyBailout(fiber, queue, update);
             return false;
           }
         } catch (error) {

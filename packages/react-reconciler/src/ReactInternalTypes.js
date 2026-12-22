@@ -137,7 +137,7 @@ export type Fiber = {
     | (((handle: mixed) => void) & {_stringRef: ?string, ...})
     | RefObject,
 
-  // With enablePermanentTree, it's in ReactFiberCommitEffects.
+  // It's in ReactFiberCommitEffects.
   refCleanup?: null | (() => void),
 
   // Input is the data coming into process this fiber. Arguments. Props.
@@ -169,12 +169,11 @@ export type Fiber = {
   lanes: Lanes,
   childLanes: Lanes,
 
-  // This is a pooled version of a Fiber. Every fiber that gets updated will
-  // eventually have a pair. There are cases when we can clean up pairs to save
-  // memory if we need to.
+  // Every node has one permanent fiber. A render can create a temporary one for it, and
+  // until that commits or is abandoned, each points to the other.
   alternate: Fiber | null,
 
-  // enablePermanentTree only. The render that this fiber is used by. See
+  // The render that this fiber is used by. See
   // ReactFiberPermanentFiber.
   renderId: number,
 
@@ -306,7 +305,6 @@ type BaseFiberRootProperties = {
   pendingGestures: null | ScheduledGesture,
   gestureClone: null | Instance,
 
-  // enableResumingInterruptedRenders only
   pausedRenders: null | Array<PausedRender>,
   // Got to the end, but didn't commit yet.
   finishedRender: null | PausedRender,
