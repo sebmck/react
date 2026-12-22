@@ -107,6 +107,8 @@ import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import setTextContent from './setTextContent';
+import getNodeName from './getNodeName';
+import {getInlineStyle} from './CSSPropertyOperations';
 import isCustomElement from '../shared/isCustomElement';
 import {
   validateDOMNesting,
@@ -1371,7 +1373,7 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  const style = instance.style;
+  const style = getInlineStyle(instance);
   // $FlowFixMe[method-unbinding]
   if (typeof style.setProperty === 'function') {
     style.setProperty('display', 'none', 'important');
@@ -1391,10 +1393,7 @@ export function unhideDehydratedBoundary(
 }
 
 export function unhideInstance(instance: Instance, props: Props): void {
-  (instance as any as HTMLElement).style.display = getStyleValue(
-    props[STYLE],
-    'display',
-  );
+  getInlineStyle(instance).display = getStyleValue(props[STYLE], 'display');
 }
 
 // What the style prop says that a style should be, for one that we changed in
@@ -3902,7 +3901,7 @@ export function canHydrateInstance(
   while (instance.nodeType === ELEMENT_NODE) {
     const element: Element = instance as any;
     const anyProps = props as any;
-    if (element.nodeName.toLowerCase() !== type.toLowerCase()) {
+    if (getNodeName(element) !== type.toLowerCase()) {
       if (!inRootOrSingleton) {
         // Usually we error for mismatched tags.
         if (
@@ -4330,7 +4329,7 @@ export function describeHydratableInstanceForDevWarnings(
   if (instance.nodeType === ELEMENT_NODE) {
     // Reverse engineer a set of props that can print for dev warnings
     return {
-      type: instance.nodeName.toLowerCase(),
+      type: getNodeName(instance),
       props: getPropsFromElement(instance as any),
     };
   } else if (instance.nodeType === COMMENT_NODE) {

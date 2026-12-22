@@ -2487,4 +2487,105 @@ describe('ReactDOMForm', () => {
     await submit(container.querySelector('button'));
     expect(data).toBe('hi');
   });
+
+  // In browsers, a form has a property for each of its fields, no matter if that hides
+  // one of its own. jsdom doesn't do that.
+  function withFieldsAsProperties(names, callback) {
+    const originals = names.map(name => {
+      let prototype = HTMLFormElement.prototype;
+      while (!prototype.hasOwnProperty(name)) {
+        prototype = Object.getPrototypeOf(prototype);
+      }
+      return [name, Object.getOwnPropertyDescriptor(prototype, name)];
+    });
+    const own = Object.getOwnPropertyDescriptors(HTMLFormElement.prototype);
+    originals.forEach(([name, original]) => {
+      Object.defineProperty(HTMLFormElement.prototype, name, {
+        configurable: true,
+        get() {
+          return (
+            this.querySelector(`input[name=${name}]`) || original.get.call(this)
+          );
+        },
+      });
+    });
+    return callback().finally(() => {
+      names.forEach(name => {
+        delete HTMLFormElement.prototype[name];
+        if (own[name]) {
+          Object.defineProperty(HTMLFormElement.prototype, name, own[name]);
+        }
+      });
+    });
+  }
+
+  // https://github.com/react/react/issues/6284
+  it('works if a field is named "nodeName", "tagName" or "style"', async () => {
+    await withFieldsAsProperties(['nodeName', 'tagName', 'style'], async () => {
+      const log = [];
+      const form = React.createRef();
+      const input = React.createRef();
+      const App = ({color}) => (
+        <form
+          ref={form}
+          style={{color}}
+          onMouseDown={() => log.push('mousedown')}
+          onFocus={() => log.push('focus')}
+          onSelect={() => log.push('select')}
+          onChange={() => log.push('change')}>
+          <input ref={input} name="nodeName" />
+          <input name="tagName" />
+          <input name="style" />
+        </form>
+      );
+      const errors = [];
+      const onError = event => {
+        event.preventDefault();
+        errors.push(event.message);
+      };
+      window.addEventListener('error', onError);
+      try {
+        const root = ReactDOMClient.createRoot(container);
+        await act(() => root.render(<App color="green" />));
+        expect(form.current.getAttribute('style')).toBe('color: green;');
+        await act(() => root.render(<App color="blue" />));
+        expect(form.current.getAttribute('style')).toBe('color: blue;');
+
+        form.current.dispatchEvent(
+          new MouseEvent('mousedown', {bubbles: true}),
+        );
+        form.current.dispatchEvent(new FocusEvent('focusin', {bubbles: true}));
+        form.current.dispatchEvent(new Event('change', {bubbles: true}));
+        expect(errors).toEqual([]);
+        expect(log).toEqual(['mousedown', 'focus']);
+      } finally {
+        window.removeEventListener('error', onError);
+      }
+    });
+  });
+
+  // https://github.com/react/react/issues/23324
+  it('works if an element outside of the root has the id "nodeName"', async () => {
+    const onClick = jest.fn();
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<button onClick={onClick} />));
+    // Browsers make every element with an id a property of the window.
+    window.nodeName = document.createElement('p');
+    const errors = [];
+    const onError = event => {
+      event.preventDefault();
+      errors.push(event.message);
+    };
+    window.addEventListener('error', onError);
+    try {
+      container.dispatchEvent(new FocusEvent('focusin', {bubbles: true}));
+      container.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      container.firstChild.click();
+      expect(errors).toEqual([]);
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('error', onError);
+      delete window.nodeName;
+    }
+  });
 });

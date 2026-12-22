@@ -6,6 +6,7 @@
  */
 
 import getActiveElement from './getActiveElement';
+import getNodeName from './getNodeName';
 
 import {getOffsets, setOffsets} from './ReactDOMSelection';
 import {ELEMENT_NODE} from './HTMLNodeType';
@@ -69,7 +70,7 @@ function getActiveElementDeep(containerInfo) {
  * and `selectionEnd` rows.
  */
 export function hasSelectionCapabilities(elem) {
-  const nodeName = elem && elem.nodeName && elem.nodeName.toLowerCase();
+  const nodeName = elem && getNodeName(elem);
   return (
     nodeName &&
     ((nodeName === 'input' &&

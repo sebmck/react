@@ -759,6 +759,7 @@ describe('ReactDOMFizzForm', () => {
 
     expect(invoked).toBe(true);
   });
+
   // https://github.com/react/react/issues/37837
   it('replays a form that has a field named "action"', async () => {
     const log = [];
@@ -791,4 +792,32 @@ describe('ReactDOMFizzForm', () => {
     expect(log).toEqual(['delete']);
   });
 
+  // https://github.com/react/react/issues/23324
+  it('hydrates a form that has a field named "nodeName"', async () => {
+    const App = () => (
+      <form>
+        <input name="nodeName" defaultValue="text" />
+      </form>
+    );
+    const stream = await serverAct(() =>
+      ReactDOMServer.renderToReadableStream(
+        <div>
+          <App />
+        </div>,
+      ),
+    );
+    await readIntoContainer(stream);
+    const form = container.querySelector('form');
+    // Browsers do this by themselves, but jsdom doesn't.
+    Object.defineProperty(form, 'nodeName', {value: form.firstChild});
+    await act(async () => {
+      ReactDOMClient.hydrateRoot(
+        container,
+        <div>
+          <App />
+        </div>,
+      );
+    });
+    expect(container.querySelector('form')).toBe(form);
+  });
 });
