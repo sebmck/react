@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 1:42 PM CST. React issues fixed: 129, +18 unreported, bugs that we found. Bundle size: 1.07× larger (React today 68.8 KB, This branch 73.4 KB). With hydration: 1.14× larger (React today 68.8 KB, This branch 78.6 KB). Memory, 10,000 rows: 2.2× less (React today 21.0 MB, This branch 9.5 MB). Memory, usual page: 1.07× more (React today 2.67 MB, This branch 2.85 MB). Bugs fixed by area: Forms and inputs, 20; Events and elements, 17; Components and hooks, 14; Server Components, 14; Development and tests, 12; Hydration, 11; Rendering on the server, 11; Suspense, lazy and actions, 11; View transitions, 7; Media and resources, 6; Memory, 6. Slower than React today: Update 10,000 components, 1.11× slower. Working on: Don't start a page over while someone types in the same component, being tested; Change a few rows of a long list without fibers, being tested; Need less memory on ordinary pages too, being tested; Send complete HTML, being tested; Hydrate while the HTML is still arriving, being tested; Element templates, being tested; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; One way to update instead of two, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 2:02 PM CST. React issues fixed: 131, +18 unreported, bugs that we found. Bundle size: 1.07× larger (React today 68.8 KB, This branch 73.4 KB). With hydration: 1.14× larger (React today 68.8 KB, This branch 78.6 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 20; Events and elements, 17; Components and hooks, 14; Server Components, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Update 10,000 components, 1.11× slower. Working on: Send complete HTML, being tested; Element templates, being tested; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -94,8 +94,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-daa6e545b2/react-daa6e545b2.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-daa6e545b2/react-dom-daa6e545b2.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-4c6f6c52d2/react-4c6f6c52d2.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-4c6f6c52d2/react-dom-4c6f6c52d2.tgz"
   }
 }
 ```
@@ -126,7 +126,7 @@ The release has our own `@types/react`. It's the published one, plus what's stab
 ```json
 {
   "devDependencies": {
-    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-daa6e545b2/types-react-daa6e545b2.tgz",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-4c6f6c52d2/types-react-4c6f6c52d2.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -190,8 +190,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
-- **Dec 22, 14:02:** The [eighth release](https://github.com/sebmck/react/releases/tag/one-update-path-daa6e545b2) has everything since the last one, above all that new components can't get each other's state anymore. It also makes a small app 0.9 KB larger, so size is what we work on most now.
-- **Dec 22, 13:58:** [Changing a few rows of a long list](https://github.com/sebmck/react/commit/a621f1ebf3) is faster than with React today. In a list of 2,000, adding or removing one takes 29% fewer instructions, and 9% fewer the first time. A review of it found that new components could [get each other's state](https://github.com/sebmck/react/commit/e29d1ea2f3), an older bug of ours. That's fixed too.
+- **Dec 22, 13:59:** [Changing a few rows of a long list](https://github.com/sebmck/react/commit/a621f1ebf3) is faster than with React today. In a list of 2,000, adding or removing one takes 29% fewer instructions, and 9% fewer the first time. A review of it found that new components could [get each other's state](https://github.com/sebmck/react/commit/e29d1ea2f3), an older bug of ours. That's fixed too.
 - **Dec 22, 13:54:** Typing next to a page that opens [doesn't start it over anymore](https://github.com/sebmck/react/commit/7d6b376a70) if the text is in the same component. A page with 240 rows with `memo` renders 240 of them instead of 1,414.
 - **Dec 22, 13:54:** 2 more of React's open issues are fixed, 131 in total. A page from a server [isn't thrown away](https://github.com/sebmck/react/commit/ad8d992ec4) anymore because React hydrates faster than the HTML arrives, and a `<title>` with several parts [shows all of them](https://github.com/sebmck/react/commit/57bcdce389). Also 4 that React had closed without a fix, for example an error that [stopped the whole page for good](https://github.com/sebmck/react/commit/b69e96e66f).
 - **Dec 22, 13:54:** Packing the packages for npm [takes 0.06 s instead of 8.6](https://github.com/sebmck/react/commit/10ae391b78). [Sam Saccone](https://github.com/samccone) found that, together with other ways to make our tools faster.
