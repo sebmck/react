@@ -683,7 +683,7 @@ function setProp(
     case 'ref': {
       // TODO: `ref` is pretty common, should we move it up?
       // Noop
-      break;
+      return;
     }
     case 'autoFocus': {
       // We polyfill it separately on the client during commit.

@@ -2066,6 +2066,29 @@ describe('ReactDOMViewTransition', () => {
       expect(start).toHaveBeenCalledTimes(0);
     });
 
+    // @gate enableViewTransition
+    it('does not animate a boundary if only a ref in it changed', async () => {
+      const restoreStyles = mockStyles();
+      const onUpdate = jest.fn();
+      let setState;
+      function App() {
+        const [state, _setState] = React.useState(0);
+        setState = _setState;
+        return (
+          <ViewTransition onUpdate={onUpdate}>
+            <i ref={() => Scheduler.log('ref ' + state)}>same</i>
+          </ViewTransition>
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      assertLog(['ref 0']);
+      await act(() => startTransition(() => setState(1)));
+      assertLog(['ref 0', 'ref 1']);
+      expect(onUpdate).toHaveBeenCalledTimes(0);
+      restoreStyles();
+    });
+
     async function expectNameForEachElement(where) {
       if (!gate(flags => flags.enableViewTransition)) {
         return;
