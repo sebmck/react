@@ -1,6 +1,6 @@
 # About this branch
 
-**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The one exception is a commit by another contributor in the pull request that it builds on.
+**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The one exception is [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a). [Others](#people) found bugs and changed the design with their questions.
 
 This is a personal experiment, and there are no plans to contribute it to React. It continues from [react/react#38863](https://github.com/react/react/pull/38863), which added two things: interrupted and suspended renders continue instead of starting over, and every node has one permanent fiber instead of two. There, both are behind flags. Here, they're the only way React works, and most updates don't create fibers at all.
 
@@ -247,6 +247,33 @@ Several people or agents can work on this at once:
 
 - **Review before merging.** Check the main claim of a report yourself, then the change against the [priorities](#priorities). The measurement can be right and the explanation wrong.
 - **Change this file with the work.** A finished task updates [Status](#status), and an idea that failed goes in [Ideas](#ideas).
+
+## How to help
+
+You don't need to know React's source to start. [How it works](#how-it-works) has the idea and the files to read first.
+
+```sh
+git clone --branch sebmck/one-update-path https://github.com/sebmck/react.git
+cd react
+yarn
+yarn test ReactResuming
+```
+
+- **Find something that breaks.** This helps the most. Run random apps with seeds that nobody has tried, or use a build in your own app. A good report has the seed or a small component, and what React does today.
+- **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
+- **Take something from [Known gaps](#known-gaps) or [Ideas](#ideas).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
+
+If you found a bug but no fix, a pull request with only the failing test is just as welcome. Every other one needs a test that fails without the change. If it's about speed, it also needs numbers for both builds. Agents are welcome, but check what they claim.
+
+## People
+
+Thanks to everyone who made this better. Being listed doesn't mean that someone supports this branch, or speaks for the React team.
+
+- [Aiden Bai](https://github.com/aidenybai) fixed bugs in the first version of the single tree, and made lists and `memo` faster.
+- [imanbinamran](https://github.com/imanbinamran) reviewed the pull request and found four bugs in it.
+- [MaxwellCohen](https://github.com/MaxwellCohen) found that added functions showed up as text, and that a component could wait for the wrong promise.
+- [Jacob Groß](https://github.com/kurtextrem) showed that moving fewer rows can clear the focus or a selection, so lists move the same rows as in React again. They also noticed that a store that changed threw away finished work.
+- [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
 
 ## Bugs fixed on this branch
 
