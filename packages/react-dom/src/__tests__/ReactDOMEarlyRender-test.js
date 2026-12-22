@@ -1730,6 +1730,63 @@ describe('ReactDOMEarlyRender', () => {
     expect(created).toBe(1);
   });
 
+  it.each([1, 2])(
+    'keeps what the React Compiler memoized while it waits for %s promises',
+    async promiseCount => {
+      const {c: useMemoCache} = require('react/compiler-runtime');
+      const createPromise = () => {
+        let resolve;
+        const promise = new Promise(_resolve => (resolve = _resolve));
+        return {promise, resolve};
+      };
+      let created = 0;
+      const Page = ({first, second}) => {
+        const cache = useMemoCache(2);
+        const value = promiseCount === 2 ? React.use(first) : first;
+        if (cache[0] !== value) {
+          created++;
+          cache[0] = value;
+          cache[1] = 'expensive ';
+        }
+        return (
+          <b>
+            {cache[1]}
+            {React.use(second)}
+          </b>
+        );
+      };
+      let setCount;
+      const Top = () => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <i>{count}</i>;
+      };
+      const render = promises =>
+        root.render(
+          <div>
+            <Top />
+            <Page first={promises[0].promise} second={promises[1].promise} />
+          </div>,
+        );
+      const initial = [createPromise(), createPromise()];
+      initial.forEach(({resolve}) => resolve('old'));
+      await act(() => render(initial));
+      expect(container.textContent).toBe('0expensive old');
+
+      created = 0;
+      const next = [createPromise(), createPromise()];
+      await act(() => React.startTransition(() => render(next)));
+      await act(() => next[0].resolve('new'));
+      for (let i = 1; i <= 5; i++) {
+        await act(() => setCount(i));
+        expect(container.textContent).toBe(i + 'expensive old');
+      }
+      await act(() => next[1].resolve('new'));
+      expect(container.textContent).toBe('5expensive new');
+      expect(created).toBeLessThanOrEqual(2);
+    },
+  );
+
   it('can pause between components', async () => {
     const Row = ({value, index}) => {
       Scheduler.log(value + index);
