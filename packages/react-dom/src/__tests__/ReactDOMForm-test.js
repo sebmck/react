@@ -70,21 +70,7 @@ describe('ReactDOMForm', () => {
 
     textCache = new Map();
 
-    if (__VARIANT__) {
-      const originalConsoleError = console.error;
-      console.error = (error, ...args) => {
-        if (
-          typeof error !== 'string' ||
-          error.indexOf('ReactDOM.useFormState has been renamed') === -1
-        ) {
-          originalConsoleError(error, ...args);
-        }
-      };
-      // Remove after API is deleted.
-      useActionState = ReactDOM.useFormState;
-    } else {
-      useActionState = React.useActionState;
-    }
+    useActionState = React.useActionState;
   });
 
   function resolveText(text) {
@@ -1048,6 +1034,28 @@ describe('ReactDOMForm', () => {
     // Finally the last action finishes and we can render the result.
     assertLog(['2']);
     expect(container.textContent).toBe('2');
+  });
+
+  it('useFormState is the deprecated name of useActionState', async () => {
+    let dispatch;
+    function App() {
+      const [state, _dispatch] = ReactDOM.useFormState((s, a) => s + a, 1);
+      dispatch = _dispatch;
+      return <Text text={state} />;
+    }
+
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    assertConsoleErrorDev([
+      'ReactDOM.useFormState has been renamed to React.useActionState. ' +
+        'Please update App to use React.useActionState.\n' +
+        '    in App (at **)',
+    ]);
+    assertLog([1]);
+
+    await act(() => startTransition(() => dispatch(2)));
+    assertLog([1, 3]);
+    expect(container.textContent).toBe('3');
   });
 
   it('useActionState supports inline actions', async () => {
@@ -2425,5 +2433,66 @@ describe('ReactDOMForm', () => {
     await act(() => rerenderUnrelatedStatus());
 
     assertLog(['[unrelated form] pending: false, state: 1']);
+  });
+
+  // Regression test for #38043
+  it('supports fields that are named like the properties of a form', async () => {
+    function Status() {
+      const {pending, method} = useFormStatus();
+      return pending ? method : 'idle';
+    }
+    let finish;
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <form
+          action={() =>
+            new Promise(resolve => {
+              finish = resolve;
+            })
+          }>
+          <input name="reset" defaultValue="old" />
+          <input name="method" type="hidden" defaultValue="DELETE" />
+          <p>
+            <Status />
+          </p>
+          <button />
+        </form>,
+      ),
+    );
+    const input = container.querySelector('input');
+    const status = container.querySelector('p');
+    // Browsers do this by themselves, but jsdom doesn't.
+    Array.from(container.querySelectorAll('input')).forEach(field =>
+      Object.defineProperty(field.form, field.name, {value: field}),
+    );
+    input.value = 'new';
+    await submit(container.querySelector('button'));
+    expect(status.textContent).toBe('get');
+    await act(() => finish());
+    expect(status.textContent).toBe('idle');
+    expect(input.value).toBe('old');
+  });
+
+  // Regression test for #38183
+  it('runs the action if onSubmit removes the button', async () => {
+    let data;
+    function App() {
+      const [submitted, setSubmitted] = useState(false);
+      return (
+        <form
+          onSubmit={() => ReactDOM.flushSync(() => setSubmitted(true))}
+          action={formData => {
+            data = formData.get('message');
+          }}>
+          <input name="message" defaultValue="hi" />
+          {submitted ? null : <button name="intent" value="save" />}
+        </form>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await submit(container.querySelector('button'));
+    expect(data).toBe('hi');
   });
 });

@@ -6,7 +6,6 @@
  *
  * @flow
  */
-import type {TextInstance, Instance} from '../../client/ReactFiberConfigDOM';
 import type {AnyNativeEvent} from '../PluginModuleType';
 import type {DOMEventName} from '../DOMEventNames';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
@@ -17,101 +16,52 @@ import {registerTwoPhaseEvent} from '../EventRegistry';
 import {SyntheticEvent} from '../SyntheticEvent';
 import isTextInputElement from '../isTextInputElement';
 
-import {getNodeFromInstance} from '../../client/ReactDOMComponentTree';
-import {updateValueIfChanged} from '../../client/inputValueTracking';
+import {
+  isCheckable,
+  updateValueIfChanged,
+} from '../../client/inputValueTracking';
 import {enqueueStateRestore} from '../ReactDOMControlledComponent';
 
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
 function registerEvents() {
-  registerTwoPhaseEvent('onChange', [
-    'change',
-    'click',
-    'focusin',
-    'focusout',
-    'input',
-    'keydown',
-    'keyup',
-    'selectionchange',
-  ]);
-}
-
-function createAndAccumulateChangeEvent(
-  dispatchQueue: DispatchQueue,
-  inst: null | Fiber,
-  nativeEvent: AnyNativeEvent,
-  target: null | EventTarget,
-) {
-  // Flag this event loop as needing state restore.
-  enqueueStateRestore(target as any as Node);
-  queueTwoPhaseEvent(
-    dispatchQueue,
-    inst,
-    SyntheticEvent,
-    'onChange',
-    'change',
-    nativeEvent,
-    target,
-  );
-}
-/**
- * SECTION: handle `change` event
- */
-function shouldUseChangeEvent(elem: Instance | TextInstance) {
-  const nodeName = elem.nodeName && elem.nodeName.toLowerCase();
-  return (
-    nodeName === 'select' ||
-    (nodeName === 'input' && (elem as any).type === 'file')
-  );
-}
-
-function getInstIfValueChanged(targetInst: Object) {
-  const targetNode = getNodeFromInstance(targetInst);
-  if (updateValueIfChanged(targetNode as any as HTMLInputElement)) {
-    return targetInst;
-  }
-}
-
-function getTargetInstForChangeEvent(
-  domEventName: DOMEventName,
-  targetInst: null | Fiber,
-) {
-  if (domEventName === 'change') {
-    return targetInst;
-  }
+  registerTwoPhaseEvent('onChange', ['change', 'click', 'input']);
 }
 
 /**
- * SECTION: handle `click` event
+ * Whether this is the event that `onChange` fires for. Browsers only fire a
+ * `change` event for text once the field loses focus, so `onChange` follows the
+ * `input` event there. The `change` event after it, or a click on a radio button
+ * that was checked before, doesn't change the value anymore, and is ignored.
  */
-function shouldUseClickEvent(elem: any) {
-  // Use the `click` event to detect changes to checkbox and radio inputs.
-  // This approach works across all browsers, whereas `change` does not fire
-  // until `blur` in IE8.
-  const nodeName = elem.nodeName;
-  return (
-    nodeName &&
-    nodeName.toLowerCase() === 'input' &&
-    (elem.type === 'checkbox' || elem.type === 'radio')
-  );
-}
-
-function getTargetInstForClickEvent(
+function isChangeEvent(
   domEventName: DOMEventName,
-  targetInst: null | Fiber,
-) {
-  if (domEventName === 'click') {
-    return getInstIfValueChanged(targetInst);
-  }
-}
-
-function getTargetInstForInputOrChangeEvent(
-  domEventName: DOMEventName,
-  targetInst: null | Fiber,
-) {
-  if (domEventName === 'input' || domEventName === 'change') {
-    return getInstIfValueChanged(targetInst);
+  targetInst: Fiber,
+  target: any,
+): boolean {
+  switch (targetInst.type) {
+    case 'select':
+      return domEventName === 'change';
+    case 'input':
+      if (target.type === 'file') {
+        return domEventName === 'change';
+      }
+      if (isCheckable(target)) {
+        return domEventName === 'click' && updateValueIfChanged(target);
+      }
+    // Fallthrough
+    case 'textarea':
+      return (
+        domEventName !== 'click' &&
+        isTextInputElement(target) &&
+        updateValueIfChanged(target)
+      );
+    default:
+      return (
+        domEventName === 'change' &&
+        isCustomElement(targetInst.type, targetInst.memoizedProps)
+      );
   }
 }
 
@@ -134,33 +84,59 @@ function extractEvents(
   eventSystemFlags: EventSystemFlags,
   targetContainer: null | EventTarget,
 ) {
-  const targetNode = targetInst ? getNodeFromInstance(targetInst) : window;
-
-  let getTargetInstFunc;
-  if (shouldUseChangeEvent(targetNode)) {
-    getTargetInstFunc = getTargetInstForChangeEvent;
-  } else if (isTextInputElement(targetNode as any as HTMLElement)) {
-    getTargetInstFunc = getTargetInstForInputOrChangeEvent;
-  } else if (shouldUseClickEvent(targetNode)) {
-    getTargetInstFunc = getTargetInstForClickEvent;
-  } else if (
-    targetInst &&
-    isCustomElement(targetInst.elementType, targetInst.memoizedProps)
-  ) {
-    getTargetInstFunc = getTargetInstForChangeEvent;
+  switch (domEventName) {
+    case 'change':
+    case 'click':
+    case 'input':
+      if (
+        targetInst === null ||
+        !isChangeEvent(domEventName, targetInst, targetInst.stateNode)
+      ) {
+        return;
+      }
+      break;
+    case 'reset':
+      if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
+        // The browser resets the fields after this event, but only if no handler
+        // prevents that. So this has to run after all of them.
+        dispatchQueue.push({
+          event: new SyntheticEvent(
+            'onReset',
+            'reset',
+            null,
+            nativeEvent,
+            nativeEventTarget,
+          ),
+          listeners: [
+            {
+              instance: null,
+              listener() {
+                if (!nativeEvent.defaultPrevented) {
+                  enqueueStateRestore(nativeEventTarget as any as Node);
+                }
+              },
+              currentTarget: nativeEventTarget as any,
+            },
+          ],
+        });
+      }
+      return;
+    default:
+      return;
   }
-
-  if (getTargetInstFunc) {
-    const inst = getTargetInstFunc(domEventName, targetInst);
-    if (inst) {
-      createAndAccumulateChangeEvent(
-        dispatchQueue,
-        inst,
-        nativeEvent,
-        nativeEventTarget,
-      );
-    }
-  }
+  // From now on, updates know about the change.
+  (nativeEvent as any)._reactHandled = true;
+  // Flag this event loop as needing state restore.
+  enqueueStateRestore(nativeEventTarget as any as Node);
+  queueTwoPhaseEvent(
+    dispatchQueue,
+    targetInst,
+    SyntheticEvent,
+    'onChange',
+    'change',
+    nativeEvent,
+    nativeEventTarget,
+  );
 }
 
 export {registerEvents, extractEvents};

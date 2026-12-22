@@ -8,8 +8,6 @@ const path = require('path');
 const semver = require('semver');
 
 const ossConfig = './scripts/jest/config.source.js';
-const wwwConfig = './scripts/jest/config.source-www.js';
-const xplatConfig = './scripts/jest/config.source-xplat.js';
 const devToolsConfig = './scripts/jest/config.build-devtools.js';
 
 // TODO: These configs are separate but should be rolled into the configs above
@@ -47,7 +45,7 @@ const argv = yargs
       requiresArg: true,
       type: 'string',
       default: 'experimental',
-      choices: ['experimental', 'stable', 'www-classic', 'www-modern', 'xplat'],
+      choices: ['experimental', 'stable'],
     },
     env: {
       alias: 'e',
@@ -67,12 +65,6 @@ const argv = yargs
       requiresArg: false,
       type: 'boolean',
       default: false,
-    },
-    variant: {
-      alias: 'v',
-      describe: 'Run with www variant set to true.',
-      requiresArg: false,
-      type: 'boolean',
     },
     build: {
       alias: 'b',
@@ -124,23 +116,6 @@ const argv = yargs
 function logError(message) {
   console.error(chalk.red(`\n${message}`));
 }
-function isWWWConfig() {
-  return (
-    (argv.releaseChannel === 'www-classic' ||
-      argv.releaseChannel === 'www-modern') &&
-    argv.project !== 'devtools'
-  );
-}
-
-function isXplatConfig() {
-  return argv.releaseChannel === 'xplat' && argv.project !== 'devtools';
-}
-
-function isOSSConfig() {
-  return (
-    argv.releaseChannel === 'stable' || argv.releaseChannel === 'experimental'
-  );
-}
 
 function validateOptions() {
   let success = true;
@@ -174,13 +149,6 @@ function validateOptions() {
       success = false;
     }
 
-    if (argv.variant) {
-      logError(
-        'DevTool tests do not support --variant. Remove this option to continue.'
-      );
-      success = false;
-    }
-
     if (!argv.build) {
       logError('DevTool tests require --build.');
       success = false;
@@ -201,44 +169,9 @@ function validateOptions() {
     }
   }
 
-  if (isWWWConfig() || isXplatConfig()) {
-    if (argv.variant === undefined) {
-      // Turn internal experiments on by default
-      argv.variant = true;
-    }
-  } else {
-    if (argv.variant) {
-      logError(
-        'Variant is only supported for the www release channels. Update these options to continue.'
-      );
-      success = false;
-    }
-  }
-
   if (argv.build && argv.persistent) {
     logError(
       'Persistence is not supported for build targets. Update these options to continue.'
-    );
-    success = false;
-  }
-
-  if (!isOSSConfig() && argv.persistent) {
-    logError(
-      'Persistence only supported for oss release channels. Update these options to continue.'
-    );
-    success = false;
-  }
-
-  if (argv.build && isWWWConfig()) {
-    logError(
-      'Build targets are only not supported for www release channels. Update these options to continue.'
-    );
-    success = false;
-  }
-
-  if (argv.build && isXplatConfig()) {
-    logError(
-      'Build targets are only not supported for xplat release channels. Update these options to continue.'
     );
     success = false;
   }
@@ -292,17 +225,8 @@ function getConfig() {
     return buildConfig;
   } else if (argv.persistent) {
     return persistentConfig;
-  } else if (isWWWConfig()) {
-    return wwwConfig;
-  } else if (isXplatConfig()) {
-    return xplatConfig;
-  } else if (isOSSConfig()) {
-    return ossConfig;
-  } else {
-    // We should not get here.
-    logError('Unrecognized release channel');
-    process.exit(1);
   }
+  return ossConfig;
 }
 
 function getCommandArgs() {
@@ -338,9 +262,7 @@ function getCommandArgs() {
 function getEnvars() {
   const envars = {
     NODE_ENV: argv.env || 'development',
-    RELEASE_CHANNEL: argv.releaseChannel.match(/modern|experimental/)
-      ? 'experimental'
-      : 'stable',
+    RELEASE_CHANNEL: argv.releaseChannel,
 
     // Pass this flag through to the config environment
     // so the base config can conditionally load the console setup file.
@@ -356,10 +278,6 @@ function getEnvars() {
 
   if (argv.dev) {
     envars.NODE_ENV = 'development';
-  }
-
-  if (argv.variant) {
-    envars.VARIANT = true;
   }
 
   if (argv.reactVersion) {

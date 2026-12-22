@@ -17,5 +17,3 @@ global.__EXPERIMENTAL__ =
   typeof RELEASE_CHANNEL === 'string'
     ? RELEASE_CHANNEL === 'experimental'
     : true;
-
-global.__VARIANT__ = !!process.env.VARIANT;

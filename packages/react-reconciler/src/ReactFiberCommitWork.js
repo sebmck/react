@@ -27,7 +27,7 @@ import {
 } from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {SuspenseState, RetryQueue} from './ReactFiberSuspenseComponent';
-import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {Wakeable, ViewTransitionProps} from 'shared/ReactTypes';
 import type {
   OffscreenState,
@@ -274,6 +274,7 @@ import {
   getEndOfUpdatesBefore,
   hasDirectUpdates,
 } from './ReactFiberDirectUpdates';
+import {getPlainNodes} from './ReactFiberPlainElements';
 import {getFlagsOfTree} from './ReactFiberDirectChildren';
 import {
   commitFragmentInstanceDeletionEffects,
@@ -2222,7 +2223,7 @@ function commitMutationEffectsOnFiber(
       }
 
       if (flags & Callback && offscreenSubtreeIsHidden) {
-        const updateQueue: UpdateQueue<mixed> | null =
+        const updateQueue: ClassUpdateQueue<mixed> | null =
           finishedWork.updateQueue as any;
         if (updateQueue !== null) {
           deferHiddenCallbacks(updateQueue);
@@ -2329,6 +2330,8 @@ function commitMutationEffectsOnFiber(
               finishedWork,
               finishedWork.memoizedProps,
               current.memoizedProps,
+              null,
+              null,
             );
           }
         }
@@ -2348,7 +2351,7 @@ function commitMutationEffectsOnFiber(
         if (current !== null && flags & (Update | HostUpdate)) {
           const newProps = finishedWork.memoizedProps;
           const oldProps = current.memoizedProps;
-          commitHostUpdate(finishedWork, newProps, oldProps);
+          commitHostUpdate(finishedWork, newProps, oldProps, null, null);
         }
         break;
       }
@@ -2393,7 +2396,13 @@ function commitMutationEffectsOnFiber(
             const newProps = finishedWork.memoizedProps;
             const oldProps =
               current !== null ? current.memoizedProps : newProps;
-            commitHostUpdate(finishedWork, newProps, oldProps);
+            commitHostUpdate(
+              finishedWork,
+              newProps,
+              oldProps,
+              current !== null ? getPlainNodes(current) : null,
+              getPlainNodes(finishedWork),
+            );
           }
         }
 
@@ -3111,7 +3120,7 @@ function commitAfterMutationEffectsOnFiber(
         // then we should probably issue an event since this instance is part of it.
       } else {
         const props: ViewTransitionProps = finishedWork.memoizedProps;
-        scheduleViewTransitionEvent(finishedWork, props.onUpdate);
+        scheduleViewTransitionEvent(finishedWork, props.onUpdate, false);
 
         // If this boundary did update, we cannot cancel its children so those are dropped.
         popViewTransitionCancelableScope(prevCancelableChildren);

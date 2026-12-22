@@ -507,7 +507,7 @@ window.mountCase = async (name, warmUp) => {
         await before();
         document.body.getBoundingClientRect();
         // Otherwise it could be collected during the update.
-        window.gc();
+        window.collectRecentGarbage();
       }
       const start = performance.now();
       for (let i = 0; i < repeat; i++) {

@@ -76,11 +76,6 @@ describe('ReactFlightDOMForm', () => {
     assertConsoleErrorDev =
       require('internal-test-utils').assertConsoleErrorDev;
 
-    // TODO: Test the old api but it warns so needs warnings to be asserted.
-    // if (__VARIANT__) {
-    // Remove after API is deleted.
-    // useActionState = require('react-dom').useFormState;
-    // }
     useActionState = require('react').useActionState;
     container = document.createElement('div');
     document.body.appendChild(container);

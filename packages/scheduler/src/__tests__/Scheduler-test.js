@@ -203,7 +203,7 @@ describe('SchedulerBrowser', () => {
       'Task',
       gate(flags => flags.enableAlwaysYieldScheduler) ||
       !SchedulerFeatureFlags.enableRequestPaint
-        ? gate(flags => (flags.www ? 'Yield at 10ms' : 'Yield at 5ms'))
+        ? 'Yield at 5ms'
         : 'Yield at 0ms',
       'Post Message',
     ]);

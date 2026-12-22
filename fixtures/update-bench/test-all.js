@@ -4,7 +4,7 @@
 // and prints what failed in each. See the README for how to run it.
 //
 //   yarn test-all                           Everything
-//   yarn test-all stable xplat              Only these setups
+//   yarn test-all stable experimental       Only these setups
 //   yarn test-all stable -- ReactHooks -t x What's after -- goes to `yarn test`
 
 const {spawn} = require('child_process');
@@ -21,11 +21,6 @@ const SETUPS = {
   'stable-production': ['-r=stable', '--prod'],
   experimental: ['-r=experimental'],
   'experimental-production': ['-r=experimental', '--prod'],
-  'www-modern': ['-r=www-modern', '--variant=true'],
-  'www-modern-off': ['-r=www-modern', '--variant=false'],
-  'www-modern-production': ['-r=www-modern', '--variant=true', '--prod'],
-  'www-classic': ['-r=www-classic', '--variant=false'],
-  xplat: ['-r=xplat', '--variant=true'],
 };
 
 function runSetup(name, testArguments) {

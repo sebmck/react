@@ -324,9 +324,6 @@ importers:
       shelljs:
         specifier: ^0.8.5
         version: 0.8.5
-      signedsource:
-        specifier: ^2.0.0
-        version: 2.0.0
       targz:
         specifier: ^1.0.1
         version: 1.0.1
@@ -884,8 +881,6 @@ importers:
 
   packages/react-dom-bindings: {}
 
-  packages/react-flight-server-fb: {}
-
   packages/react-is: {}
 
   packages/react-markup: {}
@@ -936,12 +931,6 @@ importers:
       webpack-sources:
         specifier: ^3.2.0
         version: 3.2.3
-
-  packages/react-server-dom-fb:
-    dependencies:
-      scheduler:
-        specifier: ^0.28.0
-        version: link:../scheduler
 
   packages/react-server-dom-parcel: {}
 
@@ -8832,9 +8821,6 @@ packages:
   signal-exit@4.0.2:
     resolution: {integrity: sha512-MY2/qGx4enyjprQnFaZsHib3Yadh3IXyV2C321GY0pjGfVBu4un0uDJkwgdxqO+Rdx8JMT8IfJIRwbYVz3Ob3Q==}
     engines: {node: '>=14'}
-
-  signedsource@2.0.0:
-    resolution: {integrity: sha512-MscTxXbMij5JVgrW1xDiMIc+vFa0+H0+HP+rRrFjwa7ef2VAxIP/4L/E75I5H4xvyb4l1X+a9ch+6Zy5uFu7Fg==}
 
   simple-git@3.28.0:
     resolution: {integrity: sha512-Rs/vQRwsn1ILH1oBUy8NucJlXmnnLeLCfcvbSehkPzbv3wwoFWIdtfd6Ndo6ZPhlPsCZ60CPI4rxurnwAa+a2w==}
@@ -19124,8 +19110,6 @@ snapshots:
   signal-exit@3.0.7: {}
 
   signal-exit@4.0.2: {}
-
-  signedsource@2.0.0: {}
 
   simple-git@3.28.0(supports-color@8.1.1):
     dependencies:

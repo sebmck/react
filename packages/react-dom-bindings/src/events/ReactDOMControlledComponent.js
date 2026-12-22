@@ -16,59 +16,37 @@ import {restoreControlledState} from 'react-dom-bindings/src/client/ReactDOMComp
 
 // Use to restore controlled state after a change event has fired.
 
-let restoreTarget = null;
-let restoreQueue = null;
-
-function restoreStateOfTarget(target: Node) {
-  // We perform this translation at the end of the event loop so that we
-  // always receive the correct fiber here
-  const internalInstance = getInstanceFromNode(target);
-  if (!internalInstance) {
-    // Unmounted
-    return;
-  }
-
-  const stateNode = internalInstance.stateNode;
-  // Guard against Fiber being unmounted.
-  if (stateNode) {
-    const props = getFiberCurrentPropsFromNode(stateNode);
-    restoreControlledState(
-      internalInstance.stateNode,
-      internalInstance.type,
-      props,
-    );
-  }
-}
+let restoreQueue: null | Array<Node> = null;
 
 export function enqueueStateRestore(target: Node): void {
-  if (restoreTarget) {
-    if (restoreQueue) {
-      restoreQueue.push(target);
-    } else {
-      restoreQueue = [target];
-    }
+  if (restoreQueue === null) {
+    restoreQueue = [target];
   } else {
-    restoreTarget = target;
+    restoreQueue.push(target);
   }
 }
 
 export function needsStateRestore(): boolean {
-  return restoreTarget !== null || restoreQueue !== null;
+  return restoreQueue !== null;
 }
 
 export function restoreStateIfNeeded() {
-  if (!restoreTarget) {
-    return;
-  }
-  const target = restoreTarget;
-  const queuedTargets = restoreQueue;
-  restoreTarget = null;
+  const targets = restoreQueue;
   restoreQueue = null;
-
-  restoreStateOfTarget(target);
-  if (queuedTargets) {
-    for (let i = 0; i < queuedTargets.length; i++) {
-      restoreStateOfTarget(queuedTargets[i]);
+  if (targets !== null) {
+    for (let i = 0; i < targets.length; i++) {
+      // We perform this translation at the end of the event loop so that we
+      // always receive the correct fiber here
+      const instance = getInstanceFromNode(targets[i]);
+      // It's null if the target was unmounted.
+      if (instance !== null) {
+        const node = instance.stateNode;
+        restoreControlledState(
+          node,
+          instance.type,
+          getFiberCurrentPropsFromNode(node),
+        );
+      }
     }
   }
 }
