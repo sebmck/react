@@ -26,6 +26,7 @@
     "first-mount": "node first-mount.js",
     "hydration": "node hydration.js",
     "responsiveness": "node responsiveness.js",
+    "replay-inputs": "node replay-inputs.js",
     "development": "node development.js",
     "devtools-updates": "node devtools-updates.js",
     "check-browsers": "node check-browsers.js",
