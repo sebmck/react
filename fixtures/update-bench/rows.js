@@ -10,6 +10,7 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  saveRuns,
 } = require('./builds');
 
 const UPDATES_PER_ROUND = 60;
@@ -53,6 +54,7 @@ async function measureKind(builds, scripts, kind) {
       outputs.add(output);
     }
   }
+  saveRuns(kind, builds, durations);
   return {medians: durations.map(getMedian), isSameOutput: outputs.size === 1};
 }
 

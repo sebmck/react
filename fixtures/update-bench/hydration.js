@@ -8,6 +8,7 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  saveRuns,
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
@@ -70,6 +71,11 @@ async function main() {
   const printRow = (label, key) => {
     const times = rounds.map(results =>
       formatMedianAndRange(results.map(result => result[key]))
+    );
+    saveRuns(
+      label,
+      builds,
+      rounds.map(results => results.map(result => result[key]))
     );
     console.log(label.padEnd(44) + times.join(''));
   };

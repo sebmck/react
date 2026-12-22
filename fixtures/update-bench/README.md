@@ -36,6 +36,8 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
 
+`JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
+
 ## Reading the results
 
 - Times are in ms, so lower is better. `1.20x` is how many times faster a build is than the first one.

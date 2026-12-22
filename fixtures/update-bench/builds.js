@@ -66,4 +66,23 @@ function getMedian(numbers) {
   return sorted[sorted.length >> 1];
 }
 
-module.exports = {findBuilds, bundleWithBuild, withNewPage, getMedian};
+const savedRuns = {};
+
+// With JSON=<file>, the benchmarks also write down each run, for each build.
+function saveRuns(label, builds, runs) {
+  if (process.env.JSON === undefined) {
+    return;
+  }
+  savedRuns[label] = Object.fromEntries(
+    builds.map((build, i) => [build.name, runs[i]])
+  );
+  fs.writeFileSync(process.env.JSON, JSON.stringify(savedRuns, null, 2) + '\n');
+}
+
+module.exports = {
+  findBuilds,
+  bundleWithBuild,
+  withNewPage,
+  getMedian,
+  saveRuns,
+};
