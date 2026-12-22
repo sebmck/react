@@ -69,10 +69,15 @@ function startReadingFromStream(
   const streamState = createStreamState(response, stream);
 
   stream.on('data', chunk => {
-    if (typeof chunk === 'string') {
-      processStringChunk(response, streamState, chunk);
-    } else {
-      processBinaryChunk(response, streamState, chunk);
+    try {
+      if (typeof chunk === 'string') {
+        processStringChunk(response, streamState, chunk);
+      } else {
+        processBinaryChunk(response, streamState, chunk);
+      }
+    } catch (error) {
+      // Otherwise, what writes to the stream gets it, and the response never settles.
+      stream.destroy(error);
     }
   });
 
