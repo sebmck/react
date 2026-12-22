@@ -1,15 +1,81 @@
 'use strict';
 
-// Prints the size of react-dom/client in an app that only uses createRoot, and in
-// one that only uses hydrateRoot, with what they need of React and Scheduler.
+// Prints how large React is in small apps: all the JavaScript of an app that does
+// nothing else, minified and gzipped, from two bundlers.
 
+const path = require('path');
 const zlib = require('zlib');
-const {findBuilds, bundleWithBuild, saveRuns} = require('./builds');
+const {
+  findBuilds,
+  bundleWithBuild,
+  resolveInBuild,
+  saveRuns,
+} = require('./builds');
 
-const APPS = {
-  createRoot: 'src/size-app.js',
-  hydrateRoot: 'src/size-hydration-app.js',
-};
+// The first two were here before the others, and graphs know their labels.
+const APPS = [
+  {
+    name: 'only createRoot',
+    file: 'src/size-app.js',
+    label: 'bytes',
+  },
+  {
+    name: 'only hydrateRoot',
+    file: 'src/size-hydration-app.js',
+    label: 'bytes with hydrateRoot',
+  },
+  {
+    name: "createRoot, and a library that uses require('react')",
+    file: 'src/size-library-app.js',
+    label: 'bytes with a library that uses require',
+  },
+  {
+    name: "most of React's features",
+    file: 'src/size-features-app.js',
+    label: 'bytes with most features',
+  },
+];
+
+const BUNDLERS = [
+  {
+    name: 'esbuild',
+    suffix: '',
+    async bundle(build, file) {
+      return (await bundleWithBuild(build, file, {minify: true})).contents;
+    },
+  },
+  {
+    // Vite 8 uses it for production builds.
+    name: 'Rolldown',
+    suffix: ', Rolldown',
+    async bundle(build, file) {
+      const {rolldown} = await import('rolldown');
+      const bundle = await rolldown({
+        input: path.join(__dirname, file),
+        platform: 'browser',
+        transform: {define: {'process.env.NODE_ENV': '"production"'}},
+        plugins: [
+          {
+            name: 'react-from-build',
+            resolveId(request, importer, {kind}) {
+              return /^(react|react-dom|scheduler)(\/|$)/.test(request)
+                ? resolveInBuild(build, request, [
+                    ...(kind === 'require-call' ? ['require'] : []),
+                    'module',
+                    'production',
+                    'default',
+                  ])
+                : null;
+            },
+          },
+        ],
+      });
+      const {output} = await bundle.generate({format: 'iife', minify: true});
+      await bundle.close();
+      return Buffer.from(output[0].code);
+    },
+  },
+];
 
 async function main() {
   const builds = findBuilds(process.argv.slice(2));
@@ -17,29 +83,28 @@ async function main() {
     console.error('Usage: yarn size <build> [more builds]');
     process.exit(2);
   }
-  for (const [name, app] of Object.entries(APPS)) {
-    console.log(`An app with ${name}`);
-    let firstSize = null;
-    const sizes = [];
-    for (const build of builds) {
-      const file = await bundleWithBuild(build, app, {minify: true});
-      const minified = file.contents.length;
-      const gzipped = zlib.gzipSync(file.contents, {level: 9}).length;
-      firstSize ??= gzipped;
-      sizes.push([gzipped]);
-      const change = ((gzipped / firstSize - 1) * 100).toFixed(1);
-      console.log(
-        `  ${build.name.padEnd(24)}${(minified / 1000).toFixed(1)} KB minified, ` +
-          `${(gzipped / 1000).toFixed(2)} KB gzipped (${change}%)`
+  for (const app of APPS) {
+    for (const bundler of BUNDLERS) {
+      console.log(`${app.name}, ${bundler.name}`);
+      let firstSize = null;
+      const sizes = [];
+      for (const build of builds) {
+        const code = await bundler.bundle(build, app.file);
+        const gzipped = zlib.gzipSync(code, {level: 9}).length;
+        firstSize ??= gzipped;
+        sizes.push([gzipped]);
+        const change = ((gzipped / firstSize - 1) * 100).toFixed(1);
+        console.log(
+          `  ${build.name.padEnd(24)}${(code.length / 1000).toFixed(1)} KB minified, ` +
+            `${(gzipped / 1000).toFixed(2)} KB gzipped (${change}%)`
+        );
+      }
+      saveRuns(
+        `${app.label}, minified and gzipped${bundler.suffix}`,
+        builds,
+        sizes
       );
     }
-    saveRuns(
-      name === 'createRoot'
-        ? 'bytes, minified and gzipped'
-        : 'bytes with hydrateRoot, minified and gzipped',
-      builds,
-      sizes
-    );
   }
 }
 

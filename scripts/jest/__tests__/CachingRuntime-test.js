@@ -99,4 +99,11 @@ describe('CachingRuntime', () => {
       'loading'
     );
   });
+
+  it('keeps chalk loaded', () => {
+    const first = require('chalk');
+    jest.resetModules();
+    expect(require('chalk')).toBe(first);
+    expect(first.red('text')).toContain('text');
+  });
 });

@@ -10,14 +10,17 @@ const PACKAGES = ['react', 'react-dom', 'scheduler'];
 // Each argument is a folder that has react, react-dom and scheduler in it.
 function findBuilds(folders) {
   return folders.map(folder => {
-    const root = path.resolve(folder);
+    const given = path.resolve(folder);
+    // Bundlers follow links in some imports. If the folder is a link, like /tmp on a
+    // Mac, an app would get two copies of React.
+    const root = fs.existsSync(given) ? fs.realpathSync(given) : given;
     for (const name of PACKAGES) {
       if (!fs.existsSync(path.join(root, name, 'package.json'))) {
         console.error(`There's no build of ${name} in ${root}.`);
         process.exit(2);
       }
     }
-    return {name: path.basename(root), root};
+    return {name: path.basename(given), root};
   });
 }
 
@@ -173,6 +176,7 @@ module.exports = {
   UNCLEAR,
   addCopy,
   describeSpeedup,
+  resolveInBuild,
   findBuilds,
   bundleWithBuild,
   withNewPage,
