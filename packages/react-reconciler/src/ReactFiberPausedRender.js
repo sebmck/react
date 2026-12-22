@@ -1423,7 +1423,9 @@ function hasNothingLeftToDo(
 // commit once more for nothing. Returns whether something still needs them.
 function forgetRetries(work: Fiber, renderLanes: Lanes): boolean {
   if (
-    work.tag === SuspenseListComponent ||
+    (work.tag === SuspenseListComponent &&
+      // It took this lane itself, to render the rows that it left out.
+      (work.flags & DidCapture) === NoFlags) ||
     (work.tag === SuspenseComponent && work.memoizedState === null)
   ) {
     work.lanes = removeLanes(work.lanes, renderLanes);
