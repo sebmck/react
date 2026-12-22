@@ -43,7 +43,6 @@ export const enableSuspenseyImages: boolean = false;
 export const enableTransitionTracing: boolean = false;
 export const enableLegacyHidden: boolean = false;
 export const enableSuspenseAvoidThisFallback: boolean = false;
-export const enableNoCloningMemoCache: boolean = false;
 export const alwaysThrottleRetries: boolean = true;
 export const passChildrenWhenCloningPersistedNodes: boolean = false;
 export const enableRetryLaneExpiration: boolean = false;
