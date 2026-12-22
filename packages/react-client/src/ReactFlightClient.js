@@ -2985,9 +2985,16 @@ function fillSet(set: Set<any>, model: Array<any>): void {
   }
 }
 
-// What's in a Map or Set can refer to the Map or Set itself. So it's there right away,
-// like an object or array is, and gets its content once all of that has arrived.
-function getOutlinedCollection<T: Map<any, any> | Set<any>>(
+function fillFormData(formData: FormData, model: Array<[any, any]>): void {
+  for (let i = 0; i < model.length; i++) {
+    formData.append(model[i][0], model[i][1]);
+  }
+}
+
+// What's in a Map or Set can refer to the Map or Set itself, and something next to it can
+// refer to it before its content has arrived. So it's there right away, like an object
+// or array is, and gets its content once all of that is there.
+function getOutlinedCollection<T: Map<any, any> | Set<any> | FormData>(
   response: Response,
   reference: string,
   parentObject: Object,
@@ -3021,17 +3028,6 @@ function getOutlinedCollection<T: Map<any, any> | Set<any>>(
 
 function createBlob(response: Response, model: Array<any>): Blob {
   return new Blob(model.slice(1), {type: model[0]});
-}
-
-function createFormData(
-  response: Response,
-  model: Array<[any, any]>,
-): FormData {
-  const formData = new FormData();
-  for (let i = 0; i < model.length; i++) {
-    formData.append(model[i][0], model[i][1]);
-  }
-  return formData;
 }
 
 function applyConstructor(
@@ -3326,12 +3322,13 @@ function parseModelString(
       case 'K': {
         // FormData
         const ref = value.slice(2);
-        return getOutlinedModel(
+        return getOutlinedCollection(
           response,
           ref,
           parentObject,
           key,
-          createFormData,
+          new FormData(),
+          fillFormData,
         );
       }
       case 'Z': {

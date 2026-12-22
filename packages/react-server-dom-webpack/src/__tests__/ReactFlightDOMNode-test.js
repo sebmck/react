@@ -3511,4 +3511,22 @@ describe('ReactFlightDOMNode', () => {
     await new Promise(resolve => prelude.on('end', resolve));
     expect(html).toBe('client');
   });
+  it('can send a FormData twice if a file in it arrives later', async () => {
+    const formData = new FormData();
+    formData.append('file', new Blob(['text']));
+    const readable = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+      moduleLoading: null,
+    });
+    await serverAct(() => {
+      ReactServerDOMServer.renderToPipeableStream(
+        {first: {formData}, formData},
+        webpackMap,
+      ).pipe(readable);
+    });
+    const result = await response;
+    expect(await result.first.formData.get('file').text()).toBe('text');
+    expect(result.formData).toBe(result.first.formData);
+  });
 });

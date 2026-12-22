@@ -764,6 +764,45 @@ describe('ReactFlightDOMReply', () => {
     expect(response['c:d']).toBe(fn);
   });
 
+  it('can transport a Map or Set with an object that refers back to it', async () => {
+    const map = new Map();
+    map.set('item', {parent: map, list: [map]});
+    const set = new Set();
+    set.add({parent: set});
+
+    const decode = async model =>
+      ReactServerDOMServer.decodeReply(
+        await ReactServerDOMClient.encodeReply(model),
+        webpackServerMap,
+      );
+
+    const root = await decode(map);
+    expect(root.get('item').parent).toBe(root);
+    expect(root.get('item').list[0]).toBe(root);
+
+    const nested = await decode([{map}, set]);
+    expect(nested[0].map.get('item').parent).toBe(nested[0].map);
+    expect(nested[0].map.get('item').list[0]).toBe(nested[0].map);
+    expect(Array.from(nested[1])[0].parent).toBe(nested[1]);
+  });
+
+  it('leaves other references as they are when it fills in a Map', async () => {
+    // A client doesn't send this.
+    const body = new FormData();
+    body.append(
+      '1',
+      '[["item",{"list":"$0:list","map":"$0:map","no":"$0:no"}]]',
+    );
+    body.append('2', '["$0:map"]');
+    body.append('0', '{"map":"$Q1","list":"$2","no":null}');
+    const root = await ReactServerDOMServer.decodeReply(body, webpackServerMap);
+    expect(root.list[0]).toBe(root.map);
+    const item = root.map.get('item');
+    expect(item.map).toBe(root.map);
+    expect(item.list).toBe(null);
+    expect(item.no).toBe(null);
+  });
+
   it('can transport cyclic arrays', async () => {
     const obj = {};
     const cyclic = [obj];
