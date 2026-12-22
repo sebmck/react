@@ -5,6 +5,7 @@
 
 const path = require('path');
 const {parse} = require('@babel/parser');
+const traverse = require('@babel/traverse').default;
 
 // gzip only finds repeated code in the last 32 KB, and react-dom/client is much
 // larger than that. So this keeps code together that looks alike: everything that
@@ -115,4 +116,78 @@ function simplify() {
   };
 }
 
-module.exports = {groupFunctions, simplify};
+// Finds the variables of a function and what to replace to declare them all at its
+// start.
+function moveDeclarations(functionPath, code, edits) {
+  const {node} = functionPath;
+  if (node.body.type !== 'BlockStatement') {
+    return;
+  }
+  const uses = new Map();
+  const variables = new Set();
+  functionPath.traverse({
+    Identifier({node: {name}}) {
+      uses.set(name, (uses.get(name) ?? 0) + 1);
+    },
+  });
+  functionPath.traverse({
+    Function(path) {
+      path.skip();
+    },
+    VariableDeclaration({node: declaration, parentPath}) {
+      if (declaration.kind !== 'var') {
+        throw new Error('Expected that Closure only leaves `var`.');
+      }
+      let position = declaration.start;
+      let isFirst = true;
+      for (const {id, init, start, end} of declaration.declarations) {
+        variables.add(id.name);
+        const isLoopVariable =
+          parentPath.isForXStatement() && parentPath.node.left === declaration;
+        if (init !== null || isLoopVariable) {
+          edits.push({start: position, end: start, text: isFirst ? '' : ', '});
+          position = end;
+          isFirst = false;
+        }
+      }
+      const lastEnd = declaration.declarations.at(-1).end;
+      edits.push({start: position, end: lastEnd, text: ''});
+    },
+  });
+  for (const {name} of node.params) {
+    variables.delete(name);
+  }
+  if (variables.size > 0) {
+    // Minifiers give out names in this order, so the variable that's used the most
+    // has the same name in most functions.
+    const names = [...variables].sort((a, b) => uses.get(b) - uses.get(a));
+    const start = node.body.start + 1;
+    edits.push({start, end: start, text: `var ${names.join(', ')};`});
+  }
+}
+
+// Declares all variables of a function once, at its start. Otherwise there's a `var`
+// in many places, each in the middle of code that's often the same as elsewhere.
+function declareVariablesOnce() {
+  return {
+    name: 'declare-variables-once',
+    renderChunk(code) {
+      const edits = [];
+      traverse(parse(code, {sourceType: 'module'}), {
+        Function(functionPath) {
+          moveDeclarations(functionPath, code, edits);
+        },
+      });
+      edits.sort((a, b) => a.start - b.start || a.end - b.end);
+      let result = '';
+      let position = 0;
+      for (const {start, end, text} of edits) {
+        result += code.slice(position, start) + text;
+        position = end;
+      }
+      return {code: result + code.slice(position)};
+    },
+  };
+}
+
+module.exports = {groupFunctions, simplify, declareVariablesOnce};
