@@ -4014,4 +4014,71 @@ describe('ReactFlightDOMBrowser', () => {
       expect(container.innerHTML).toBe('CaughtCaught');
     },
   );
+
+  it('closes an AsyncIterable once, and only if it is not done', async () => {
+    async function render(next, onReturn) {
+      let closed = 0;
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next,
+          return() {
+            closed++;
+            return onReturn();
+          },
+        }),
+      };
+      const errors = [];
+      const controller = new AbortController();
+      const stream = await serverAct(() =>
+        ReactServerDOMServer.renderToReadableStream(
+          source,
+          {},
+          {
+            signal: controller.signal,
+            onError(x) {
+              errors.push(x.message);
+            },
+          },
+        ),
+      );
+      const reader = stream.getReader();
+      await serverAct(async () => {
+        reader.read();
+      });
+      await serverAct(() => controller.abort(new Error('aborted')));
+      return {closed, errors};
+    }
+
+    // It failed on its own.
+    expect(
+      await render(
+        () => Promise.reject(new Error('failed')),
+        () => Promise.resolve({done: true}),
+      ),
+    ).toEqual({closed: 0, errors: ['failed']});
+    // One of its values can't be sent.
+    expect(
+      await render(
+        () =>
+          Promise.resolve({
+            done: false,
+            value: {
+              get broken() {
+                throw new Error('broken');
+              },
+            },
+          }),
+        () => Promise.resolve({done: true}),
+      ),
+    ).toEqual({closed: 1, errors: ['broken']});
+    // Closing it fails too.
+    expect(
+      await render(
+        () => new Promise(() => {}),
+        () => {
+          throw new Error('not closed');
+        },
+      ),
+    ).toEqual({closed: 1, errors: ['aborted']});
+  });
 });

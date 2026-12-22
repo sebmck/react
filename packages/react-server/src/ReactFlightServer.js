@@ -2025,12 +2025,16 @@ function serializeReadableStream(
 
 // Lets an iterator clean up if we don't read it to its end.
 function closeAsyncIterator(iterator: any, reason: mixed): void {
-  // Both are optional. A generator has both, and with throw() it knows why. Other
-  // iterators usually only have return(), which is what a loop calls.
-  if (typeof iterator.throw === 'function') {
-    iterator.throw(reason).then(noop, noop);
-  } else if (typeof iterator.return === 'function') {
-    Promise.resolve(iterator.return()).then(noop, noop);
+  try {
+    // Both are optional. A generator has both, and with throw() it knows why. Other
+    // iterators usually only have return(), which is what a loop calls.
+    if (typeof iterator.throw === 'function') {
+      iterator.throw(reason).then(noop, noop);
+    } else if (typeof iterator.return === 'function') {
+      Promise.resolve(iterator.return()).then(noop, noop);
+    }
+  } catch (x) {
+    // This is called by an abort event, so nobody else would catch it.
   }
 }
 
@@ -2098,6 +2102,7 @@ function serializeAsyncIterable(
             stringify(serializeByValueID(chunkId)) +
             '\n';
         } catch (x) {
+          // The iterator is done already.
           error(x);
           return;
         }
@@ -2125,10 +2130,12 @@ function serializeAsyncIterable(
         }
       } catch (x) {
         error(x);
+        closeAsyncIterator(iterator, x);
         return;
       }
     }
   }
+  // If the iterator itself failed, there's nothing to close. A loop doesn't either.
   function error(reason: mixed) {
     if (streamTask.status !== PENDING) {
       return;
@@ -2137,7 +2144,6 @@ function serializeAsyncIterable(
     erroredTask(request, streamTask, reason);
     completeWork(request);
     enqueueFlush(request);
-    closeAsyncIterator(iterator, reason);
   }
   function abortIterable() {
     if (streamTask.status !== PENDING) {
