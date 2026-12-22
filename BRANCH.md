@@ -596,7 +596,7 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 
 ### Known gaps
 
-- **Most small updates take longer than with React today,** up to twice as long, and [the graphs show all of them](#whats-slower). Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. The first 500 times are the worst, because the browser hasn't optimized our code yet. A single update still only takes a few microseconds, and most of what someone waits for is the browser's own work. But they're what most apps do all the time, so fixing this comes before everything else. Two fixes aren't merged yet, one being tested and one being built. For a title that changes with `flushSync`, they take:
+- **Most small updates take longer than with React today,** up to twice as long, and [the graphs show all of them](#whats-slower). Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. The first 500 times are the worst, because the browser hasn't optimized our code yet. All of the first 500 together take 2 to 3 ms longer, so nobody notices a single one, and most of what someone waits for is the browser's own work. But they're what most apps do all the time, so fixing this comes before everything else. Two fixes aren't merged yet, one being tested and one being built. For a title that changes with `flushSync`, they take:
 
   | | React today | With the first fix | With both |
   | --- | --- | --- | --- |
