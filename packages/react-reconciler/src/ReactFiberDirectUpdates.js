@@ -1526,9 +1526,10 @@ function connectWork(fiber: Fiber, work: Fiber): void {
 // The components in the list are compared again, but they don't have to render again.
 function keepEarlyRenders(first: ListedUpdate | null): void {
   for (let update = first; update !== null; update = update.next) {
-    if (update.work !== null) {
-      connectWork(update.fiber, update.work);
-      keepUpdate(update.work);
+    const {work} = update;
+    if (work !== null) {
+      connectWork(update.fiber, work);
+      keepUpdate(work);
     }
     if (update.change === Added) {
       keepMounts(update.fiber);
