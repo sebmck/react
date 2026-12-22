@@ -93,7 +93,7 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#-tests). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [can still crash](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
@@ -327,7 +327,7 @@ Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [
 How well it behaves:
 
 - **Randomly generated apps:** we run each one with React today and with this branch, and compare the page, effects and errors after every step. The last 200 that start with HTML from a server were all the same, and so were 92 of 93 others. In the last one, React today animates one more boundary. We're looking into it.
-- **React's own tests:** only [known failures](#-tests) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
+- **React's own tests:** only [known failures](#known-failures) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
 
 ### In progress
 
@@ -527,6 +527,8 @@ yarn test -r=xplat --variant=true
 
 Also run `yarn test --persistent` after a change to the commit, because React Native uses that mode.
 
+### Known failures
+
 These failed locally with Node 26, and aren't caused by this branch as far as we know. `.nvmrc` has Node 24, so use that if you can:
 
 - `ReactClassEquivalence`
@@ -537,6 +539,8 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 - `ReactFlightDOMNode`: `Buffer` pool
 - `ReactFlightAsyncDebugInfo`: file reads
 - `ReactFlightDOMEdge`: large sync components, but only if the path of your checkout is long, about 78 characters. The test counts bytes that include file paths
+
+Seven tests of React DevTools fail because of this branch. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
 ## 🔧 Tooling
 
