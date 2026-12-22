@@ -9,7 +9,7 @@
 // of this checkout stay as they are.
 //
 //   PATCHES=a.patch,b.patch   Apply these first.
-//   DEV=1            Make a development build.
+//   DEV=1            Make a development build, with the runtime of Fast Refresh.
 //   SERVER=1         Also build react-dom/server and Server Components for Node, for
 //                    compare-hydration.js, compare-server.js and compare-flight.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
@@ -34,7 +34,8 @@ const ENTRY_POINTS =
     ? ',react-dom-server.node,react-dom-server-legacy.node,react.react-server,' +
       'jsx-runtime.react-server,react-dom.react-server,' +
       'react-server-dom-webpack-server.node,react-server-dom-webpack-client.node'
-    : '');
+    : '') +
+  (process.env.DEV === '1' ? ',react-refresh/runtime' : '');
 
 // Copying node_modules takes minutes. This only makes a link for each package. The
 // ones of this repository are links already, to the folders next to node_modules, so

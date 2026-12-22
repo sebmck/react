@@ -22,8 +22,10 @@ import {
   updateValueIfChanged,
 } from '../../client/inputValueTracking';
 import {
+  callsOnChangeNow,
   enqueueStateRestore,
   restoreStateIfNeeded,
+  startChange,
 } from '../ReactDOMControlledComponent';
 
 import {detachOutputs} from '../../client/ReactDOMComponent';
@@ -120,14 +122,14 @@ function extractEvents(
     default:
       return;
   }
+  (nativeEvent as any)._reactHandled = true;
   // Handlers for the same event, like onClick of a parent, run before onChange. If they
   // update something, that doesn't know about the change yet.
-  (nativeEvent as any)._reactHandled = false;
-  // Flag this event loop as needing state restore.
-  enqueueStateRestore(nativeEventTarget as any as Node);
+  const field: Node = nativeEventTarget as any;
+  startChange(field);
   const changeIndex = dispatchQueue.length + 1;
   runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
-    (nativeEvent as any)._reactHandled = true;
+    callsOnChangeNow(field);
     if (domEventName === 'click' && nativeEvent.defaultPrevented) {
       // The browser is going to undo the change, so there won't be one. It does
       // that after the event, also if the state is something else by then.
