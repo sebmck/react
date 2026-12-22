@@ -29,7 +29,6 @@ import type {
   SuspenseState,
   SuspenseListRenderState,
 } from './ReactFiberSuspenseComponent';
-import type {SuspenseContext} from './ReactFiberSuspenseContext';
 import type {
   LegacyHiddenProps,
   OffscreenProps,
@@ -38,7 +37,7 @@ import type {
   OffscreenInstance,
   OffscreenVisibility,
 } from './ReactFiberOffscreenComponent';
-import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {RootState} from './ReactFiberRoot';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
@@ -91,7 +90,6 @@ import {
   ChildDeletion,
   ForceUpdateForLegacySuspense,
   StaticMask,
-  ShouldCapture,
   ForceClientRender,
   Passive,
   DidDefer,
@@ -139,9 +137,8 @@ import {
 import {
   processUpdateQueue,
   cloneUpdateQueue,
-  enqueueCapturedUpdate,
-  suspendIfUpdateReadFromEntangledAsyncAction,
 } from './ReactFiberClassUpdateQueue';
+import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {
   NoLane,
   NoLanes,
@@ -200,17 +197,12 @@ import {
   getRootHostContainer,
 } from './ReactFiberHostContext';
 import {
-  suspenseStackCursor,
+  isFallbackForced,
   pushSuspenseListContext,
-  ForceSuspenseFallback,
-  hasSuspenseListContext,
-  setDefaultShallowSuspenseListContext,
-  setShallowSuspenseListContext,
   pushPrimaryTreeSuspenseHandler,
   pushFallbackTreeSuspenseHandler,
   pushDehydratedActivitySuspenseHandler,
   pushOffscreenSuspenseHandler,
-  pushVisibleOffscreenSuspenseHandler,
   pushVisibleLegacyHiddenSuspenseHandler,
   popSuspenseHandler,
 } from './ReactFiberSuspenseContext';
@@ -298,6 +290,7 @@ import {
   OffscreenPassiveEffectsConnected,
 } from './ReactFiberOffscreenComponent';
 import {
+  captureUpdate,
   createClassErrorUpdate,
   initializeClassErrorUpdate,
 } from './ReactFiberThrow';
@@ -929,7 +922,7 @@ function updateOffscreenComponent(
     if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
       pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
     } else {
-      pushVisibleOffscreenSuspenseHandler(workInProgress);
+      pushFallbackTreeSuspenseHandler(workInProgress);
     }
     workInProgress.memoizedState = null;
   }
@@ -1782,11 +1775,8 @@ function updateClassComponent(
       }
       case true: {
         workInProgress.flags |= DidCapture;
-        workInProgress.flags |= ShouldCapture;
         // eslint-disable-next-line react-internal/prod-error-codes
         const error = new Error('Simulated error coming from DevTools');
-        const lane = pickArbitraryLane(renderLanes);
-        workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
         // Schedule the error boundary to re-render using updated state
         const root: FiberRoot | null = getWorkInProgressRoot();
         if (root === null) {
@@ -1794,14 +1784,14 @@ function updateClassComponent(
             'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
           );
         }
-        const update = createClassErrorUpdate(lane);
+        const update = createClassErrorUpdate();
         initializeClassErrorUpdate(
           update,
           root,
           workInProgress,
           createCapturedValueAtFiber(error, workInProgress),
         );
-        enqueueCapturedUpdate(workInProgress, update);
+        captureUpdate(workInProgress, update, renderLanes);
         break;
       }
     }
@@ -1962,7 +1952,9 @@ function callRender(workInProgress: Fiber, instance: any): any {
 
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
-  if (root.pendingContext) {
+  if (disableLegacyContext) {
+    // There's only the host context.
+  } else if (root.pendingContext) {
     pushTopLevelContextObject(
       workInProgress,
       root.pendingContext,
@@ -2041,7 +2033,8 @@ export function updateDehydratedHostRoot(
     element: nextChildren,
     isDehydrated: false,
   };
-  const updateQueue: UpdateQueue<RootState> = workInProgress.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<RootState> =
+    workInProgress.updateQueue as any;
   // `baseState` can always be the last state because the root doesn't
   // have reducer functions so it doesn't need rebasing.
   updateQueue.baseState = overrideState;
@@ -2456,8 +2449,7 @@ function shouldRemainOnFallback(
     const suspenseState: SuspenseState = current.memoizedState;
     // $FlowFixMe[invalid-compare]
     if (suspenseState === null) {
-      // Currently showing content. Don't hide it, even if ForceSuspenseFallback
-      // is true. More precise name might be "ForceRemainSuspenseFallback".
+      // Currently showing content. Don't hide it, even if the fallback is forced. More precise name might be "ForceRemainSuspenseFallback".
       // Note: This is a factoring smell. Can't remain on a fallback if there's
       // no fallback to remain on.
       return false;
@@ -2465,11 +2457,7 @@ function shouldRemainOnFallback(
   }
 
   // Not currently showing content. Consult the Suspense context.
-  const suspenseContext: SuspenseContext = suspenseStackCursor.current;
-  return hasSuspenseListContext(
-    suspenseContext,
-    ForceSuspenseFallback as SuspenseContext,
-  );
+  return isFallbackForced();
 }
 
 function getRemainingWorkInPrimaryTree(
@@ -3516,29 +3504,18 @@ function updateSuspenseListComponent(
   const tailMode: SuspenseListTailMode = nextProps.tail;
   const newChildren = nextProps.children;
 
-  let suspenseContext: SuspenseContext = suspenseStackCursor.current;
+  const shouldForceFallback = isFallbackForced();
+  pushSuspenseListContext(workInProgress, shouldForceFallback);
 
   if (workInProgress.flags & DidCapture) {
     // This is the second pass after having suspended in a row. Proceed directly
     // to the complete phase.
-    pushSuspenseListContext(workInProgress, suspenseContext);
     return null;
   }
 
-  const shouldForceFallback = hasSuspenseListContext(
-    suspenseContext,
-    ForceSuspenseFallback as SuspenseContext,
-  );
   if (shouldForceFallback) {
-    suspenseContext = setShallowSuspenseListContext(
-      suspenseContext,
-      ForceSuspenseFallback,
-    );
     workInProgress.flags |= DidCapture;
-  } else {
-    suspenseContext = setDefaultShallowSuspenseListContext(suspenseContext);
   }
-  pushSuspenseListContext(workInProgress, suspenseContext);
 
   validateRevealOrder(revealOrder);
   validateTailOptions(tailMode, revealOrder);
@@ -4044,7 +4021,7 @@ export function pushResumedWork(
         pushTransition(workInProgress, null);
       }
       reuseHiddenContextOnStack(workInProgress);
-      pushVisibleOffscreenSuspenseHandler(workInProgress);
+      pushFallbackTreeSuspenseHandler(workInProgress);
       break;
     case Profiler:
       if (enableProfilerTimer && enableProfilerCommitHooks) {
@@ -4308,7 +4285,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         renderState.tail = null;
         renderState.lastEffect = null;
       }
-      pushSuspenseListContext(workInProgress, suspenseStackCursor.current);
+      pushSuspenseListContext(workInProgress, isFallbackForced());
 
       if (hasChildWork) {
         break;
