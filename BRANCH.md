@@ -28,7 +28,7 @@ Compared to React today:
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
 - **It needs less memory.** 10,000 rows take 40% less after a few updates.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
-- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 292 of the last 293 were the same. The other one doesn't run an animation that React today runs only because a `ref` changed. That's [on purpose](#-decisions).
+- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 292 of the last 293 were the same, and since then we found [two more that aren't](#known-gaps). The one in those 293 doesn't run an animation that React today runs only because a `ref` changed. That's [on purpose](#-decisions).
 
 ### ⚠️ What doesn't yet
 
@@ -163,6 +163,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
 
+- **Dec 22, 07:19:** Showing the fallbacks of 2,000 `Suspense` boundaries [takes 4.9 ms instead of 9.8](https://github.com/sebmck/react/commit/b0f18ce441), and [typing in a form with 1,000 inputs](https://github.com/sebmck/react/commit/d5260049bb) 0.007 ms instead of 0.064. React today takes 3.9 and 0.134. A memory leak and an error in a `<textarea>` are fixed too.
 - **Dec 22, 06:56:** Pages that were rendered on the server become interactive [exactly like in React today](https://github.com/sebmck/react/commit/dd634f7c14). We checked that with 200 randomly generated apps. Before, a click could make a loading state flash.
 - **Dec 22, 06:56:** Development builds [mount 15% faster](https://github.com/sebmck/react/commit/d9a1e05486), with the same warnings.
 - **Dec 22, 06:27:** `Activity`, `ViewTransition` and `SuspenseList` are [stable on this branch](https://github.com/sebmck/react/commit/1484b9230f). They're exported in every channel and in [our types](#typescript), and their old names with `unstable_` in front still work.
@@ -342,6 +343,7 @@ How well it behaves:
 
 ### Known gaps
 
+- **Two random apps behave differently than with React today,** and we don't know why yet. In one, a component stays after an error that should remove it. In the other, an effect reads an older value of a store. Both need a transition that's interrupted.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
@@ -657,6 +659,7 @@ Crashes and endless work:
 - A paused render updated something that was removed in the meantime, and threw. \*
 - A portal, Profiler or view transition that began again after a pause threw an error. \*
 - An update to something that never mounted made React render forever.
+- If elements inside of a `<textarea>` or `<noscript>` changed, [React added them to the page](https://github.com/sebmck/react/commit/3085976f90). After that, the `<textarea>` could throw. \*
 - Updating a tree with 1,800 nested components overflowed the stack.
 
 Effects and refs:
@@ -689,6 +692,7 @@ Speed and memory:
 - Each update that replaced an interrupted one took more memory, until one of them committed.
 - `SuspenseList` rendered its rows twice in every update where one suspended.
 - Elements kept the previous version of everything in them in memory after an update.
+- If a boundary was removed while it showed its fallback, [what's behind the fallback stayed in memory](https://github.com/sebmck/react/commit/4a30dd22a2).
 - Streaming HTML from the server encoded and copied each small piece by itself.
 - A `Profiler` counted attempts that weren't used.
 
