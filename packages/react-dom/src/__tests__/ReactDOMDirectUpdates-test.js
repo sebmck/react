@@ -1577,36 +1577,37 @@ describe('ReactDOMDirectUpdates', () => {
       [input, [null, input], false],
       [input, [input, null], true],
     ];
-    for (const [first, second, isKept] of cases) {
-      for (const Parent of [
-        'div',
-        ({children}) => <p>{children}</p>,
-        ({children}) => <p>{React.createElement('i', null, children)}</p>,
-      ]) {
-        const toChildren = value => (Array.isArray(value) ? value : [value]);
-        // Children in JSX are arguments, so that they don't need keys.
-        const render = value =>
-          React.createElement(
-            Parent,
-            null,
-            ...(value === first || Array.isArray(value)
-              ? toChildren(value)
-              : [value]),
-          );
-        const App = ({isSecond}) =>
-          isSecond && Array.isArray(second) && second.length === 1 ? (
-            <Parent children={second} />
-          ) : (
-            render(isSecond ? second : first)
-          );
-        await act(() => root.render(<App isSecond={false} />));
-        const before = container.querySelector('input');
-        await act(() => root.render(<App isSecond={true} />));
-        const after = container.querySelector('input');
-        expect(after).not.toBe(null);
-        expect(before === after).toBe(isKept);
-        await act(() => root.render(null));
-      }
+    const parents = [
+      'div',
+      ({children}) => <p>{children}</p>,
+      ({children}) => <p>{React.createElement('i', null, children)}</p>,
+    ];
+    for (let i = 0; i < cases.length * parents.length; i++) {
+      const Parent = parents[i % parents.length];
+      const [first, second, isKept] = cases[Math.floor(i / parents.length)];
+      const toChildren = value => (Array.isArray(value) ? value : [value]);
+      // Children in JSX are arguments, so that they don't need keys.
+      const createParent = value =>
+        React.createElement(
+          Parent,
+          null,
+          ...(value === first || Array.isArray(value)
+            ? toChildren(value)
+            : [value]),
+        );
+      const App = ({isSecond}) =>
+        isSecond && Array.isArray(second) && second.length === 1 ? (
+          <Parent children={second} />
+        ) : (
+          createParent(isSecond ? second : first)
+        );
+      await act(() => root.render(<App isSecond={false} />));
+      const before = container.querySelector('input');
+      await act(() => root.render(<App isSecond={true} />));
+      const after = container.querySelector('input');
+      expect(after).not.toBe(null);
+      expect(before === after).toBe(isKept);
+      await act(() => root.render(null));
     }
   });
 });
