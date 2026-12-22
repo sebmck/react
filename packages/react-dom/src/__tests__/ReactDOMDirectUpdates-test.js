@@ -43,6 +43,33 @@ describe('ReactDOMDirectUpdates', () => {
 
   const render = element => act(() => root.render(element));
 
+  // How often an update looks at where the rows are. Times would depend on the machine.
+  async function countReadsOfRows(App, count) {
+    const list = document.createElement('div');
+    const listRoot = ReactDOMClient.createRoot(list);
+    await act(() => listRoot.render(<App count={count} value={0} />));
+    let reads = 0;
+    list.querySelectorAll('.row').forEach(node => {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      const fiber = node[key];
+      let index = fiber.index;
+      Object.defineProperty(fiber, 'index', {
+        get() {
+          reads++;
+          return index;
+        },
+        set(value) {
+          index = value;
+        },
+      });
+    });
+    await act(() => listRoot.render(<App count={count} value={1} />));
+    expect(reads).toBeGreaterThan(0);
+    return {reads, text: list.textContent};
+  }
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
@@ -574,6 +601,24 @@ describe('ReactDOMDirectUpdates', () => {
       'snapshot c0',
       'snapshot d0',
     ]);
+  });
+
+  it('only goes through a list once if what is in it adds something too', async () => {
+    const App = ({count, value}) => {
+      const rows = Array.from({length: count}, (_, i) =>
+        i % 2 === 0 ? (
+          <li className="row">{value === 1 ? <b>a</b> : null}</li>
+        ) : value === 1 ? (
+          <li>b</li>
+        ) : null,
+      );
+      // Without keys, or adding several goes another way.
+      return <div>{React.createElement('ul', null, ...rows)}</div>;
+    };
+    const {reads} = await countReadsOfRows(App, 40);
+    const twice = await countReadsOfRows(App, 80);
+    expect(twice.text).toBe('ab'.repeat(40));
+    expect(twice.reads).toBeLessThan(reads * 2.5);
   });
 
   it('fails once in each parent if several elements cannot be created', async () => {

@@ -557,7 +557,7 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  previousSibling = null;
+  previousSiblings.clear();
   forgetMounts();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
@@ -576,17 +576,14 @@ function addToTreeDuration(
   }
 }
 
-// A child that's before the last one that was added or removed. They're in order, so a
-// long list isn't searched from the start each time.
-let previousSibling: Fiber | null = null;
+// By parent, the child that's before the last one that was added or removed. They're in
+// order, so a long list isn't searched from the start each time. What's inside of its
+// children is added and removed in between.
+const previousSiblings: Map<Fiber, Fiber | null> = new Map();
 
 function getChildBefore(parent: Fiber, index: number): Fiber | null {
-  let before =
-    previousSibling !== null &&
-    previousSibling.return === parent &&
-    previousSibling.index < index
-      ? previousSibling
-      : null;
+  const previous = previousSiblings.get(parent);
+  let before = previous != null && previous.index < index ? previous : null;
   let child = before !== null ? before.sibling : parent.child;
   while (child !== null && child.index < index) {
     before = child;
@@ -606,7 +603,7 @@ export function commitRemoved(
   } else {
     before.sibling = removed.sibling;
   }
-  previousSibling = before;
+  previousSiblings.set(parent, before);
   if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
     addToTreeDuration(
       parent,
@@ -656,7 +653,7 @@ export function commitAdded(
     added.sibling = before.sibling;
     before.sibling = added;
   }
-  previousSibling = added;
+  previousSiblings.set(parent, added);
   const hostParent: Fiber = getHostParentInList(parent, parentWithFiber) as any;
   insertDirectly(added, parent, hostParent);
 }
