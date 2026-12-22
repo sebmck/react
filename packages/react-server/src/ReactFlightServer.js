@@ -2021,6 +2021,17 @@ function serializeReadableStream(
   return serializeByValueID(streamTask.id);
 }
 
+// Lets an iterator clean up if we don't read it to its end.
+function closeAsyncIterator(iterator: any, reason: mixed): void {
+  // Both are optional. A generator has both, and with throw() it knows why. Other
+  // iterators usually only have return(), which is what a loop calls.
+  if (typeof iterator.throw === 'function') {
+    iterator.throw(reason).then(noop, noop);
+  } else if (typeof iterator.return === 'function') {
+    Promise.resolve(iterator.return()).then(noop, noop);
+  }
+}
+
 function serializeAsyncIterable(
   request: Request,
   task: Task,
@@ -2124,11 +2135,7 @@ function serializeAsyncIterable(
     erroredTask(request, streamTask, reason);
     completeWork(request);
     enqueueFlush(request);
-    if (typeof (iterator as any).throw === 'function') {
-      // The iterator protocol doesn't necessarily include this but a generator do.
-      // $FlowFixMe[prop-missing] should be able to pass mixed
-      iterator.throw(reason).then(noop, noop);
-    }
+    closeAsyncIterator(iterator, reason);
   }
   function abortIterable() {
     if (streamTask.status !== PENDING) {
@@ -2147,13 +2154,7 @@ function serializeAsyncIterable(
       completeWork(request);
       enqueueFlush(request);
     }
-    if (typeof (iterator as any).throw === 'function') {
-      // TODO: Premature exits should call return() on the iterator if it exists
-      // to allow cleanup. See https://tc39.es/ecma262/multipage/control-abstraction-objects.html#table-async-iterator-optional
-      // The iterator protocol doesn't necessarily include this but a generator do.
-      // $FlowFixMe[prop-missing] should be able to pass mixed
-      iterator.throw(reason).then(noop, noop);
-    }
+    closeAsyncIterator(iterator, reason);
   }
   if (request.cacheController.signal.aborted) {
     abortIterable();
