@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/post-dark.png">
-  <img alt="Current status, December 22, 2026, 5:34 AM CST" src="branch-graphs/post-light.png">
+  <img alt="Current status, December 22, 2026, 6:14 AM CST" src="branch-graphs/post-light.png">
 </picture>
 
 <!-- /post -->
@@ -26,7 +26,7 @@ I'm not on the React team, and I don't know if any of this will end up in React.
 Compared to React today:
 
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
-- **It needs less memory.** 10,000 rows take 25% less after a few updates.
+- **It needs less memory.** 10,000 rows take 40% less after a few updates.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** Random apps ran the same in 199 of 200 cases. The last one shows one view transition too many.
 
@@ -120,6 +120,8 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
+- **Dec 22, 06:13:** Updating 10,000 rows leaves [12.8 MB instead of 15.8](https://github.com/sebmck/react/commit/8c7973cb77) in memory, because elements don't keep their previous content. React today needs 21.0.
+- **Dec 22, 06:13:** 11 more of React's open issues are fixed, such as [a page that stays on its fallback](https://github.com/sebmck/react/commit/bb16ee1342) and [state that gets lost](https://github.com/sebmck/react/commit/047cabf1fd) with lazy components.
 - **Dec 22, 05:33:** Actions [don't wait for each other](https://github.com/sebmck/react/commit/6dacda8c08) anymore, so one that's slow no longer holds back saves and navigations, for 0.7 KB more.
 - **Dec 22, 05:33:** Five bugs that React has today are fixed, such as [clicks that got lost](https://github.com/sebmck/react/commit/fc53396526) after the browser translated a page, and [a portal that was empty](https://github.com/sebmck/react/commit/2cbee92c1b) if it should show the number 0.
 - **Dec 22, 05:27:** [About 490 lines less](https://github.com/sebmck/react/commit/d19208329d) bring the bundle from 90.6 to 90.0 KB, and an app that never hydrates is 5 KB smaller with Vite 8 and Rolldown, because [only `hydrateRoot` refers to hydration](https://github.com/sebmck/react/commit/9e98260642).
@@ -239,12 +241,12 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | Unclear |
 | Remove 10,000 rows. After a warm-up | 3.40 ms | 3.30 ms | About the same |
 | Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | Unclear |
-| Memory after an update. 10,000 rows | 21.0 MB | 15.8 MB | 25% less |
+| Memory after an update. 10,000 rows | 21.0 MB | 12.7 MB | 40% less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | About the same |
-| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 22.3 MB | 5% more |
+| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 19.3 MB | 9% less |
 | react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.7 KB | 18% larger |
 
-Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`e82b84b`](https://github.com/sebmck/react/commit/e82b84b3a3).
+Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`e82b84b`](https://github.com/sebmck/react/commit/e82b84b3a3).
 
 <!-- /numbers -->
 
@@ -285,6 +287,7 @@ Don't change these without asking. If one changes, update it here.
 | Lists move the same rows as in React today | Moving fewer is faster, but then other rows move, and that can reset an iframe, a video or the focus |
 | A `ref` that changed doesn't count as a change to the page in a view transition | An inline `ref` is new in every render, so boundaries were animated although they look the same. This differs from React today |
 | If something suspends, what finished next to it doesn't render again | That's the point of keeping unfinished work. Some tests expect fewer renders because of it |
+| If an urgent update fails while a transition waits, the content stays | Rendering again to recover included the transition, which was still waiting for data. So fallbacks replaced what was on the page. This differs from React today |
 | Actions that start in different events don't wait for each other | One slow action held back all others and every navigation, and one that never finished stopped them for good. This differs from React today |
 | After 100 levels, comparing continues from a fiber | It's recursive, and a deep tree would overflow the stack |
 | A render that can pause adds at most 200 elements at once without fibers | They're all created in one go, and that would block the page |
@@ -585,6 +588,7 @@ Speed and memory:
 - A transition that added many elements didn't pause.
 - Each update that replaced an interrupted one took more memory, until one of them committed.
 - `SuspenseList` rendered its rows twice in every update where one suspended.
+- Elements kept the previous version of everything in them in memory after an update.
 - Streaming HTML from the server encoded and copied each small piece by itself.
 - A `Profiler` counted attempts that weren't used.
 
@@ -612,6 +616,16 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#38478](https://github.com/react/react/issues/38478) | Clicks get lost after hydration, for example if the browser translated the page |
 | [#38253](https://github.com/react/react/issues/38253) | A Fragment's ref doesn't know about elements that hydrated later |
 | [#37866](https://github.com/react/react/issues/37866) | A warning about two view transitions with the same name, although one was renamed |
+| [#38732](https://github.com/react/react/issues/38732) | Contexts are wrong for the rest of the page if handling an error throws |
+| [#38031](https://github.com/react/react/issues/38031) | `act` keeps its queue after its callback threw, so later tests fail |
+| [#19848](https://github.com/react/react/issues/19848) | The warning about dependencies that changed size throws if one is a symbol |
+| [#35126](https://github.com/react/react/issues/35126) | In development, getters in props are called to log them |
+| [#37804](https://github.com/react/react/issues/37804) | Fast Refresh keeps roots in memory that never rendered |
+| [#37899](https://github.com/react/react/issues/37899), [#38441](https://github.com/react/react/issues/38441) | A component loses its state if its type changes to or from a lazy one |
+| [#38431](https://github.com/react/react/issues/38431) | A page stays on its fallback if an action completes too early |
+| [#34556](https://github.com/react/react/issues/34556) | An effect with new dependencies doesn't run |
+| [#37652](https://github.com/react/react/issues/37652) | A view transition on streamed content restores the wrong class |
+| [#37765](https://github.com/react/react/issues/37765) | A view transition throws if the root is a ShadowRoot |
 
 ## React's open issues
 
