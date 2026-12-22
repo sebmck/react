@@ -397,7 +397,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => B.resolve());
-    assertLog(['A', 'B', 'Suspend! [C]']);
+    assertLog(['B', 'Suspend! [C]']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -408,7 +408,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(['A', 'B', 'C']);
+    assertLog(['C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -488,7 +488,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(['A', 'B', 'C']);
+    assertLog(['C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -553,7 +553,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(['A', 'B', 'C']);
+    assertLog(['B', 'C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -612,7 +612,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(['A', 'B', 'C']);
+    assertLog(['B', 'C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -674,7 +674,7 @@ describe('ReactSuspenseList', () => {
       </>,
     );
     await act(() => B.resolve());
-    assertLog(['A', 'B']);
+    assertLog(['B']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span>A</span>
@@ -699,7 +699,7 @@ describe('ReactSuspenseList', () => {
       </>,
     );
     await act(() => D.resolve());
-    assertLog(['C', 'D']);
+    assertLog(['D']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <span>C</span>
@@ -767,7 +767,6 @@ describe('ReactSuspenseList', () => {
       'Loading B',
       'Suspend! [C]',
       'Loading C',
-      'A',
       'Loading B',
       'Loading C',
     ]);
@@ -798,7 +797,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(['B', 'C']);
+    assertLog(['C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -860,7 +859,6 @@ describe('ReactSuspenseList', () => {
       // null
       'Suspend! [C]',
       // null
-      'A',
       // null
       // null
     ]);
@@ -879,7 +877,7 @@ describe('ReactSuspenseList', () => {
     expect(ReactNoop).toMatchRenderedOutput(<span>A</span>);
 
     await act(() => C.resolve());
-    assertLog(['B', 'C']);
+    assertLog(['C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -1162,9 +1160,7 @@ describe('ReactSuspenseList', () => {
       'Loading C',
       'D',
       'Loading A',
-      'B',
       'Loading C',
-      'D',
       'Loading E',
       'Loading F',
     ]);
@@ -1198,7 +1194,6 @@ describe('ReactSuspenseList', () => {
 
     await act(() => C.resolve());
     assertLog([
-      'A',
       'C',
       'Suspend! [E]',
       // pre-warming
@@ -1354,19 +1349,9 @@ describe('ReactSuspenseList', () => {
       'E',
       'Suspend! [F]',
       'Loading F',
-      'Suspend! [A]',
-      'Loading A',
-      'Suspend! [B]',
-      'Loading B',
-      'C',
       'Suspend! [D]',
-      'Loading D',
-      'E',
       'Suspend! [F]',
-      'Loading F',
       // pre-warming
-      'Suspend! [D]',
-      'Suspend! [F]',
     ]);
 
     // This will suspend, since the boundaries are avoided. Give them
@@ -1846,10 +1831,8 @@ describe('ReactSuspenseList', () => {
       'Suspend! [C]',
       'Loading C',
       'D',
-      'A',
       'Loading B',
       'Loading C',
-      'D',
       'Loading E',
     ]);
 
@@ -1886,7 +1869,7 @@ describe('ReactSuspenseList', () => {
     await C.resolve();
     await E.resolve();
 
-    await waitForAll(['B', 'C', 'E', 'Suspend! [F]', 'Loading F']);
+    await waitForAll(['C', 'E', 'Suspend! [F]', 'Loading F']);
 
     jest.advanceTimersByTime(500);
 
@@ -1983,10 +1966,8 @@ describe('ReactSuspenseList', () => {
       'Suspend! [E]',
       'Loading E',
       'F',
-      'C',
       'Loading D',
       'Loading E',
-      'F',
       'Loading B',
     ]);
 
@@ -2028,7 +2009,7 @@ describe('ReactSuspenseList', () => {
     await D.resolve();
     await E.resolve();
 
-    await waitForAll(['D', 'E', 'B', 'Suspend! [A]', 'Loading A']);
+    await waitForAll(['E', 'B', 'Suspend! [A]', 'Loading A']);
 
     jest.advanceTimersByTime(500);
 
@@ -2130,11 +2111,8 @@ describe('ReactSuspenseList', () => {
       'Loading C',
       'Suspend! [D]',
       'Loading D',
-      'A',
       'Loading B',
       'Loading C',
-      'Suspend! [D]',
-      'Loading D',
       'Loading E',
       // pre-warming
       'Suspend! [B]',
@@ -2557,7 +2535,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => B.resolve());
-    assertLog(['A', 'B', 'C', 'D']);
+    assertLog(['A', 'B', 'C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -2598,7 +2576,7 @@ describe('ReactSuspenseList', () => {
     expect(ReactNoop).toMatchRenderedOutput(<span>Loading C</span>);
 
     await act(() => B.resolve());
-    assertLog(['A', 'B', 'C']);
+    assertLog(['A', 'B']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -2648,7 +2626,7 @@ describe('ReactSuspenseList', () => {
     // so we're now effectively in "together" mode for the head.
     ReactNoop.render(<Foo showB={true} />);
 
-    await waitForAll(['A', 'Suspend! [B]', 'Loading B', 'C', 'A', 'C']);
+    await waitForAll(['A', 'Suspend! [B]', 'Loading B', 'C', 'A']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
@@ -2857,13 +2835,7 @@ describe('ReactSuspenseList', () => {
       ReactNoop.flushSync(() => updateHighPri(true));
 
       // That will intercept the previous render.
-      assertLog([
-        'Suspend! [A]',
-        'Loading A',
-        // Re-render at forced.
-        'Suspend! [A]',
-        'Loading A',
-      ]);
+      assertLog(['Suspend! [A]', 'Loading A']);
       expect(ReactNoop).toMatchRenderedOutput(<span>Loading A</span>);
 
       // Try again on low-pri.
@@ -3210,12 +3182,8 @@ describe('ReactSuspenseList', () => {
       'B',
       'Suspend! [C]',
       'Fallback',
-      // We rendered in together mode for the head, now we re-render with forced suspense.
-      'A',
-      'B',
-      'Suspend! [C]',
-      'Fallback',
-      // Lastly we render the tail.
+      // We rendered in together mode for the head. What's in it is kept. So next,
+      // we render the tail.
       'Fallback',
       // pre-warming
       'Suspend! [C]',
@@ -3240,12 +3208,12 @@ describe('ReactSuspenseList', () => {
     // The treeBaseDuration should be the time to render the first two
     // children and then two fallbacks.
     // The actualDuration should also include rendering the content of
-    // the first fallback, as well as the second pass to render the head
-    // with force fallback mode.
+    // the first fallback. The head isn't rendered again to keep showing its
+    // fallbacks, only what has to change.
 
     // actualDuration
     expect(onRender.mock.calls[2][2]).toBe(
-      gate('alwaysThrottleRetries') ? (1 + 4 + 5 + 3) * 2 + 3 : 10,
+      gate('alwaysThrottleRetries') ? 1 + 4 + 5 + 3 + 3 : 10,
     );
     // treeBaseDuration
     expect(onRender.mock.calls[2][3]).toBe(
@@ -3451,8 +3419,6 @@ describe('ReactSuspenseList', () => {
         // nearest fallbacks per row should be activated, and only if they
         // haven't already mounted.
         'Loading A...',
-        'B2',
-        'C',
 
         // D is part of the tail, so it should show a fallback.
         'Loading D...',

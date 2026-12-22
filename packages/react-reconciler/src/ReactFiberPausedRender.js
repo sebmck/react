@@ -493,9 +493,9 @@ function isDehydrated(boundary: Fiber | null): boolean {
   );
 }
 
-// Called when a boundary has captured something, before it begins again.
-export function markCaptured(boundary: Fiber): void {
-  const {boundaries, boundariesToRestart, behindFallback} = getAttempt();
+// What was mounting in a boundary doesn't have to do that again once it's shown.
+function keepMountedContent(boundary: Fiber): void {
+  const {behindFallback} = getAttempt();
   const primaryChild = boundary.child;
   if (
     boundary.tag === SuspenseComponent &&
@@ -509,6 +509,15 @@ export function markCaptured(boundary: Fiber): void {
   ) {
     behindFallback.set(boundary, primaryChild.child);
   }
+}
+
+// Called when a boundary has captured something, before it begins again.
+export function markCaptured(boundary: Fiber): void {
+  const {boundaries, boundariesToRestart, incomplete} = getAttempt();
+  const primaryChild = boundary.child;
+  keepMountedContent(boundary);
+  // It completes with its fallback, unless the render is paused before it commits.
+  incomplete.delete(boundary);
   if (
     boundary.tag === SuspenseComponent &&
     primaryChild !== null &&
@@ -1352,6 +1361,40 @@ export function getKeptMemoCache(
     : undefined;
 }
 
+// If a row suspends, a SuspenseList goes through its rows again, so that they don't
+// show any new content. Everything else in them stays the same.
+export function continueWithRows(suspenseList: Fiber): void {
+  resumedRender = getAttempt();
+  let row = suspenseList.child;
+  while (row !== null) {
+    keptFibers.add(row);
+    row = row.sibling;
+  }
+}
+
+// Boundaries inside of other ones don't depend on the list.
+function markBoundariesToHide(fiber: Fiber): void {
+  if (fiber.tag === SuspenseComponent || fiber.tag === SuspenseListComponent) {
+    const current = fiber.alternate;
+    if (fiber.tag === SuspenseComponent) {
+      if (current !== null && current.memoizedState === null) {
+        // It showed its content before, so the list doesn't decide about it.
+        return;
+      }
+      keepMountedContent(fiber);
+    }
+    const {incomplete, notStarted} = getAttempt();
+    notStarted.add(fiber);
+    markParentsIncomplete(incomplete, fiber);
+    return;
+  }
+  let child = fiber.child;
+  while (child !== null && child.renderId === fiber.renderId) {
+    markBoundariesToHide(child);
+    child = child.sibling;
+  }
+}
+
 // What a render worked on can be removed before it continues. Then it would never have
 // looked at the nodes around it.
 function hasNothingLeftToDo(
@@ -1394,17 +1437,21 @@ export function getResumedWorkStatus(
     changedNodes !== null
       ? changedNodes.get(getPermanentFiber(workInProgress))
       : undefined;
+  const parent = workInProgress.return;
+  if (
+    parent !== null &&
+    parent.tag === SuspenseListComponent &&
+    hasSuspenseListContext(suspenseStackCursor.current, ForceSuspenseFallback)
+  ) {
+    // Another row suspends, so this one can't show anything that's new.
+    markBoundariesToHide(workInProgress);
+  }
   const isIncomplete = incomplete.delete(workInProgress);
   const isNotStarted = notStarted.delete(workInProgress);
   const lastRendered = renderedAt.get(workInProgress);
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 
-  if (
-    isNotStarted ||
-    (changes !== undefined && changes.self > since) ||
-    // A row before this one suspends now, so this one has to show its fallback.
-    hasSuspenseListContext(suspenseStackCursor.current, ForceSuspenseFallback)
-  ) {
+  if (isNotStarted || (changes !== undefined && changes.self > since)) {
     if (!isNotStarted) {
       collectChildrenToReuse(workInProgress);
     }

@@ -1156,13 +1156,14 @@ describe('ReactUse', () => {
     await act(() => {
       resolveTextRequests('A');
     });
-    assertLog(['A', '(Loading B...)']);
+    // The other fallbacks were rendered while prewarming.
+    assertLog(['A']);
     expect(root).toMatchRenderedOutput('A(Loading B...)');
 
     await act(() => {
       resolveTextRequests('B');
     });
-    assertLog(['B', '(Loading C...)']);
+    assertLog(['B']);
     expect(root).toMatchRenderedOutput('AB(Loading C...)');
 
     await act(() => {

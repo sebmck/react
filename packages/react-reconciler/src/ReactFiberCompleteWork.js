@@ -78,7 +78,7 @@ import {
   forEachDirectUpdate,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
-import {mayAnimateMoves} from './ReactFiberPausedRender';
+import {continueWithRows, mayAnimateMoves} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
   Placement,
@@ -1917,9 +1917,13 @@ function completeWork(
                 // Rerender the whole list, but this time, we'll force fallbacks
                 // to stay in place.
                 // Reset the effect flags before doing the second pass since that's now invalid.
-                // Reset the child fibers to their original state.
+                // The rows are kept, except for what has to show its fallback.
                 workInProgress.subtreeFlags = NoFlags;
-                resetChildFibers(workInProgress, renderLanes);
+                if (getIsHydrating()) {
+                  resetChildFibers(workInProgress, renderLanes);
+                } else {
+                  continueWithRows(workInProgress);
+                }
 
                 // Set up the Suspense List Context to force suspense and
                 // immediately rerender the children.
