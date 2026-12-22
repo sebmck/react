@@ -2617,6 +2617,44 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
   return textNode.nodeValue;
 }
 
+// Outputs that aren't part of their form during a reset, and their form attribute.
+const detachedOutputs: Map<Element, null | string> = new Map();
+
+/**
+ * A reset replaces everything in an <output> with its text, in Firefox and Safari. React
+ * can't update or remove what was in there anymore, so it leaves the form until the
+ * reset is done. If there's only a text, React finds the new one.
+ */
+export function detachOutputs(form: HTMLFormElement): void {
+  // A field can have the name "elements", and form.elements would be that field.
+  const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
+  Array.from(fields).forEach((field: any) => {
+    if (
+      field.localName === 'output' &&
+      (field.childNodes.length > 1 || field.firstElementChild !== null) &&
+      getFiberCurrentPropsFromNode(field) !== null
+    ) {
+      detachedOutputs.set(field, field.getAttribute('form'));
+      field.setAttribute('form', '');
+    }
+  });
+  if (detachedOutputs.size > 0) {
+    // The browser resets the form after this event, and doesn't tell when it's done.
+    setTimeout(attachOutputs);
+  }
+}
+
+export function attachOutputs(): void {
+  detachedOutputs.forEach((formId, output) => {
+    if (formId === null) {
+      output.removeAttribute('form');
+    } else {
+      output.setAttribute('form', formId);
+    }
+  });
+  detachedOutputs.clear();
+}
+
 /**
  * A reset sets every field to its default, and doesn't tell anyone. So before it
  * happens, the default of a controlled field becomes what it's controlled to,

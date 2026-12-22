@@ -88,6 +88,7 @@ export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
 import type {SingletonType} from './ReactDOMComponent';
 import {
+  attachOutputs,
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
@@ -6750,5 +6751,6 @@ export function resetFormInstance(form: FormInstance): void {
   // A field can have the name "reset", and form.reset would be that field.
   // $FlowFixMe[method-unbinding]
   HTMLFormElement.prototype.reset.call(form);
+  attachOutputs();
   ReactBrowserEventEmitterSetEnabled(false);
 }

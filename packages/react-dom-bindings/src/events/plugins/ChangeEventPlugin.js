@@ -26,6 +26,7 @@ import {
   restoreStateIfNeeded,
 } from '../ReactDOMControlledComponent';
 
+import {detachOutputs} from '../../client/ReactDOMComponent';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
@@ -106,6 +107,7 @@ function extractEvents(
       return;
     case 'reset':
       if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
+        detachOutputs(nativeEventTarget as any);
         // The browser resets the fields after this event, but only if no handler
         // prevents that.
         runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {

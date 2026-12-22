@@ -1226,4 +1226,46 @@ describe('ReactDOMFormFields', () => {
     });
     expect(log).toEqual([]);
   });
+
+  it.each(['an action', 'a button', 'a script'])(
+    'keeps what is in an <output> if %s resets the form',
+    async how => {
+      let setCount;
+      function App() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return (
+          <form id="form" action={how === 'an action' ? () => {} : undefined}>
+            <output id="output" form="form">
+              {count % 2 === 0 ? <b>even</b> : null}
+              {count}/{10}
+            </output>
+            <output id="text">{'text ' + count}</output>
+            <button
+              id="button"
+              type={how === 'an action' ? 'submit' : 'reset'}
+            />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const output = find('output');
+      const nodes = Array.from(output.childNodes);
+      for (let i = 1; i < 4; i++) {
+        await act(() =>
+          how === 'a script' ? find('form').reset() : find('button').click(),
+        );
+        if (how !== 'an action') {
+          jest.runAllTimers();
+        }
+        expect(output.outerHTML).toContain('form="form"');
+        await act(() => setCount(i));
+        expect(output.textContent).toBe(
+          (i % 2 === 0 ? 'even' : '') + i + '/10',
+        );
+        expect(find('text').textContent).toBe('text ' + i);
+        expect(output.lastChild).toBe(nodes[3]);
+      }
+    },
+  );
 });
