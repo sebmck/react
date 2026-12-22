@@ -410,6 +410,7 @@ export function resetAfterCommit(containerInfo: Container): void {
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
+  stylesheetIndexes = null;
 }
 
 export function createHoistableInstance(
@@ -5210,6 +5211,7 @@ function preinitStyle(
 
       state.loading |= Inserted;
       insertStylesheet(instance, precedence, ownerDocument);
+      stylesheetIndexes = null;
     }
 
     // Construct a Resource and cache it
@@ -5560,12 +5562,6 @@ function getStyleKey(href: string) {
   return getAttributeSelector('href', href);
 }
 
-function getStyleTagSelector(href: string) {
-  const limitedEscapedHref =
-    escapeSelectorAttributeValueInsideDoubleQuotes(href);
-  return `style[data-href~="${limitedEscapedHref}"]`;
-}
-
 function getStylesheetSelectorFromKey(key: string) {
   return `link[rel="stylesheet"]${key}`;
 }
@@ -5646,9 +5642,9 @@ export function acquireResource(
     switch (resource.type) {
       case 'style': {
         const qualifiedProps: StyleTagQualifyingProps = props;
-        instance = hoistableRoot.querySelector(
-          getStyleTagSelector(qualifiedProps.href),
-        );
+        instance =
+          getStylesheetIndex(hoistableRoot).styles.get(qualifiedProps.href) ||
+          null;
         if (!instance) {
           instance = ownerDocument.createElement('style');
           setInitialProperties(
@@ -5736,29 +5732,68 @@ export function releaseResource(resource: Resource): void {
   resource.count--;
 }
 
+// The stylesheets that are in a root, so that inserting many of them doesn't have to look
+// through all of the others each time.
+type StylesheetIndex = {
+  last: null | Element,
+  // The last one of the first group with each precedence. New ones go after it.
+  groups: Map<string, Element>,
+  // <style> tags by each of their hrefs.
+  styles: Map<string, Element>,
+};
+
+// It's only right during a commit. Afterwards, anything could change them.
+let stylesheetIndexes: null | Map<HoistableRoot, StylesheetIndex> = null;
+
+function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
+  const indexes =
+    stylesheetIndexes || new Map<HoistableRoot, StylesheetIndex>();
+  stylesheetIndexes = indexes;
+  let index = indexes.get(root);
+  if (index === undefined || (index.last !== null && !index.last.isConnected)) {
+    index = {
+      last: null,
+      groups: new Map(),
+      styles: new Map(),
+    } as StylesheetIndex;
+    indexes.set(root, index);
+    const nodes = root.querySelectorAll(
+      'link[rel="stylesheet"][data-precedence],style[data-precedence]',
+    );
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      // $FlowFixMe[prop-missing]
+      const precedence: string = node.dataset.precedence;
+      const group = index.groups.get(precedence);
+      if (group === undefined || group === index.last) {
+        index.groups.set(precedence, node);
+      }
+      index.last = node;
+      indexStyleTag(index, node);
+    }
+  }
+  return index;
+}
+function indexStyleTag(index: StylesheetIndex, node: Element): void {
+  // $FlowFixMe[prop-missing]
+  const hrefs: void | string = node.dataset.href;
+  if (node.nodeName === 'STYLE' && hrefs !== undefined) {
+    hrefs.split(' ').forEach(href => {
+      if (!index.styles.has(href)) {
+        index.styles.set(href, node);
+      }
+    });
+  }
+}
+
 function insertStylesheet(
   instance: Element,
   precedence: string,
   root: HoistableRoot,
 ): void {
-  const nodes = root.querySelectorAll(
-    'link[rel="stylesheet"][data-precedence],style[data-precedence]',
-  );
-  const last = nodes.length ? nodes[nodes.length - 1] : null;
-  let prior = last;
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    // $FlowFixMe[prop-missing]
-    const nodePrecedence = node.dataset.precedence;
-    if (nodePrecedence === precedence) {
-      prior = node;
-    } else if (prior !== last) {
-      break;
-    }
-  }
-
+  const index = getStylesheetIndex(root);
+  const prior = index.groups.get(precedence) || index.last;
   if (prior) {
-    // We get the prior from the document so we know it is in the tree.
     // We also know that links can't be the topmost Node so the parentNode
     // must exist.
     (prior.parentNode as any as Node).insertBefore(instance, prior.nextSibling);
@@ -5769,6 +5804,11 @@ function insertStylesheet(
         : (root as any as ShadowRoot);
     parent.insertBefore(instance, parent.firstChild);
   }
+  index.groups.set(precedence, instance);
+  if (prior === index.last) {
+    index.last = instance;
+  }
+  indexStyleTag(index, instance);
 }
 
 type KeyedTagCache = Map<string, Array<Element>>;
