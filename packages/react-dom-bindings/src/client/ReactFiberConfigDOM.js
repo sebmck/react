@@ -4806,9 +4806,6 @@ export function releaseSingletonInstance(
   // These properties aren't cleared by updateProperties when their next
   // value is null. Normally that is handled by replacing/removing the host
   // instance, but a singleton cannot be removed.
-  // TODO: HostSingleton updates do not currently schedule ContentReset when
-  // dangerouslySetInnerHTML becomes undefined, so an ordinary update can leave
-  // the previous HTML in place. This only handles the release path.
   if (props.dangerouslySetInnerHTML != null) {
     instance.textContent = '';
   }

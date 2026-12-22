@@ -269,7 +269,6 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.style.backgroundColor).toBe('blue');
   });
 
-  // @gate TODO
   it('clears dangerouslySetInnerHTML when it becomes undefined', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
@@ -297,7 +296,6 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.textContent).toBe('');
   });
 
-  // @gate TODO
   it('clears dangerouslySetInnerHTML when __html becomes undefined', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
@@ -374,7 +372,6 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.innerHTML).toBe('<span>managed HTML</span>');
   });
 
-  // @gate TODO
   it('replaces dangerouslySetInnerHTML with singleton children', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
@@ -401,6 +398,27 @@ describe('ReactDOM HostSingleton', () => {
     await waitForAll([]);
 
     expect(body.innerHTML).toBe('<span>managed child</span>');
+  });
+
+  it('replaces dangerouslySetInnerHTML with text in a singleton', async () => {
+    const root = ReactDOMClient.createRoot(document);
+    const render = body =>
+      root.render(
+        <html>
+          <head />
+          {body}
+        </html>,
+      );
+
+    render(<body dangerouslySetInnerHTML={{__html: '<div>html</div>'}} />);
+    await waitForAll([]);
+    render(<body>text</body>);
+    await waitForAll([]);
+    expect(document.body.innerHTML).toBe('text');
+
+    render(<body dangerouslySetInnerHTML={{__html: '<div>html</div>'}} />);
+    await waitForAll([]);
+    expect(document.body.innerHTML).toBe('<div>html</div>');
   });
 
   // @gate TODO

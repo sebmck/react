@@ -3887,4 +3887,131 @@ describe('ReactFlightDOMBrowser', () => {
     );
     expect(xError).toBe(fooError);
   });
+
+  it('closes an AsyncIterable that is not a generator when we abort', async () => {
+    let isClosed = false;
+    let didYield = false;
+    const source = {
+      [Symbol.asyncIterator]() {
+        return {
+          next() {
+            if (didYield) {
+              return new Promise(() => {});
+            }
+            didYield = true;
+            return Promise.resolve({done: false, value: 'a'});
+          },
+          return() {
+            isClosed = true;
+            return Promise.resolve({done: true, value: undefined});
+          },
+        };
+      },
+    };
+    const errors = [];
+    const abortController = new AbortController();
+    const rscStream = await serverAct(() =>
+      ReactServerDOMServer.renderToReadableStream(
+        source,
+        {},
+        {
+          signal: abortController.signal,
+          onError(x) {
+            errors.push(x);
+          },
+        },
+      ),
+    );
+    const result =
+      await ReactServerDOMClient.createFromReadableStream(rscStream);
+    const iterator = result[Symbol.asyncIterator]();
+    expect(await iterator.next()).toEqual({value: 'a', done: false});
+    expect(isClosed).toBe(false);
+
+    const reason = new Error('aborted');
+    abortController.abort(reason);
+    expect(isClosed).toBe(true);
+    expect(errors).toEqual([reason]);
+    await expect(iterator.next()).rejects.toThrow();
+  });
+
+  // A long row is split. What comes after that is sent separately.
+  it.each([
+    ['a short', 'Loading'],
+    ['a long', 'Loading'.repeat(1000)],
+  ])(
+    'shows both fallbacks if an element suspends in two places with %s fallback',
+    async (name, fallback) => {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      async function Slow() {
+        await promise;
+        return <b>Slow</b>;
+      }
+      const slow = <Slow />;
+      const stream = await serverAct(() =>
+        ReactServerDOMServer.renderToReadableStream(
+          <>
+            <Suspense fallback={fallback}>{slow}</Suspense>
+            <Suspense fallback={fallback}>{slow}</Suspense>
+          </>,
+          webpackMap,
+        ),
+      );
+      const response = ReactServerDOMClient.createFromReadableStream(stream);
+      function ClientRoot() {
+        return use(response);
+      }
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<ClientRoot />));
+      expect(container.innerHTML).toBe(fallback + fallback);
+
+      await serverAct(() => resolve());
+      await act(() => {});
+      expect(container.innerHTML).toBe('<b>Slow</b><b>Slow</b>');
+    },
+  );
+
+  it.each([
+    ['a short', 'text'],
+    ['a long', 'text'.repeat(1000)],
+  ])(
+    'catches the error of an element in two places after %s text',
+    async (name, text) => {
+      const {Boundary} = clientExports({
+        Boundary: class extends React.Component {
+          state = {failed: false};
+          static getDerivedStateFromError() {
+            return {failed: true};
+          }
+          render() {
+            return this.state.failed ? 'Caught' : this.props.children;
+          }
+        },
+      });
+      function Failing() {
+        throw new Error('Failed');
+      }
+      const failing = <Failing />;
+      const stream = await serverAct(() =>
+        ReactServerDOMServer.renderToReadableStream(
+          <>
+            <Boundary title={text}>{failing}</Boundary>
+            <Boundary title={text}>{failing}</Boundary>
+          </>,
+          webpackMap,
+          {onError() {}},
+        ),
+      );
+      const response = ReactServerDOMClient.createFromReadableStream(stream);
+      function ClientRoot() {
+        return use(response);
+      }
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container, {onCaughtError() {}});
+      await act(() => root.render(<ClientRoot />));
+      expect(container.innerHTML).toBe('CaughtCaught');
+    },
+  );
 });

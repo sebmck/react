@@ -177,6 +177,7 @@ import {
 } from 'shared/ReactSerializationErrors';
 
 import ReactSharedInternals from './ReactSharedInternalsServer';
+import {escapeReferenceKey} from 'shared/ReactFlightReferencePath';
 import isArray from 'shared/isArray';
 import getPrototypeOf from 'shared/getPrototypeOf';
 import hasOwnProperty from 'shared/hasOwnProperty';
@@ -648,6 +649,8 @@ interface Reference {}
 type WrittenObjectEntry = {
   id: number,
   reference: string,
+  // The task that writes this object if a lazy reference stands for it.
+  lazyTask: null | Task,
 };
 
 type ReactClientReference = Reference & ReactClientValue;
@@ -2020,6 +2023,17 @@ function serializeReadableStream(
   return serializeByValueID(streamTask.id);
 }
 
+// Lets an iterator clean up if we don't read it to its end.
+function closeAsyncIterator(iterator: any, reason: mixed): void {
+  // Both are optional. A generator has both, and with throw() it knows why. Other
+  // iterators usually only have return(), which is what a loop calls.
+  if (typeof iterator.throw === 'function') {
+    iterator.throw(reason).then(noop, noop);
+  } else if (typeof iterator.return === 'function') {
+    Promise.resolve(iterator.return()).then(noop, noop);
+  }
+}
+
 function serializeAsyncIterable(
   request: Request,
   task: Task,
@@ -2123,11 +2137,7 @@ function serializeAsyncIterable(
     erroredTask(request, streamTask, reason);
     completeWork(request);
     enqueueFlush(request);
-    if (typeof (iterator as any).throw === 'function') {
-      // The iterator protocol doesn't necessarily include this but a generator do.
-      // $FlowFixMe[prop-missing] should be able to pass mixed
-      iterator.throw(reason).then(noop, noop);
-    }
+    closeAsyncIterator(iterator, reason);
   }
   function abortIterable() {
     if (streamTask.status !== PENDING) {
@@ -2146,13 +2156,7 @@ function serializeAsyncIterable(
       completeWork(request);
       enqueueFlush(request);
     }
-    if (typeof (iterator as any).throw === 'function') {
-      // TODO: Premature exits should call return() on the iterator if it exists
-      // to allow cleanup. See https://tc39.es/ecma262/multipage/control-abstraction-objects.html#table-async-iterator-optional
-      // The iterator protocol doesn't necessarily include this but a generator do.
-      // $FlowFixMe[prop-missing] should be able to pass mixed
-      iterator.throw(reason).then(noop, noop);
-    }
+    closeAsyncIterator(iterator, reason);
   }
   if (request.cacheController.signal.aborted) {
     abortIterable();
@@ -2909,7 +2913,21 @@ function deferTask(request: Request, task: Task): ReactJSONValue {
   );
 
   pingTask(request, newTask);
-  return serializeLazyID(newTask.id);
+  return serializeLazyTask(request, task.model, newTask);
+}
+
+// Something else in the same row doesn't have to wait for this task. That's also
+// true for everything that refers to the same element until the task is done.
+function serializeLazyTask(
+  request: Request,
+  model: ReactClientValue,
+  task: Task,
+): string {
+  const entry = request.writtenObjects.get(model as any);
+  if (entry !== undefined && entry.id === task.id) {
+    entry.lazyTask = task;
+  }
+  return serializeLazyID(task.id);
 }
 
 function outlineTask(request: Request, task: Task): ReactJSONValue {
@@ -2934,7 +2952,7 @@ function outlineTask(request: Request, task: Task): ReactJSONValue {
   }
   // This didn't complete synchronously so it wouldn't have even if we didn't
   // outline it, so this would reduce to a lazy reference even in prod.
-  return serializeLazyID(newTask.id);
+  return serializeLazyTask(request, task.model, newTask);
 }
 
 function outlineHaltedTask(
@@ -4038,7 +4056,7 @@ function writeToDedupeMap(
   id: number,
   reference: string,
 ): WrittenObjectEntry {
-  const entry = {id, reference};
+  const entry: WrittenObjectEntry = {id, reference, lazyTask: null};
   request.writtenObjects.set(value, entry);
   return entry;
 }
@@ -4848,19 +4866,20 @@ function renderModelDestructive(
               modelRoot = null;
             } else {
               // We've already emitted this as an outlined object, so we can refer to that by its
-              // existing ID. TODO: We should use a lazy reference since, unlike plain objects,
-              // elements might suspend so it might not have emitted yet even if we have the ID for
-              // it. However, this creates an extra wrapper when it's not needed. We should really
-              // detect whether this already was emitted and synchronously available. In that
-              // case we can refer to it synchronously and only make it lazy otherwise.
-              // We currently don't have a data structure that lets us see that though.
+              // existing ID.
               if (enableFlightLedgers) {
                 recordUnitReference(resolveRunningUnit(), existingEntry.id);
               }
-              return existingEntry.reference;
+              // Unlike plain objects, elements might suspend. Until they have been emitted,
+              // or if they failed, only a lazy reference doesn't affect what's around it.
+              const lazyTask = existingEntry.lazyTask;
+              return lazyTask !== null &&
+                lazyTask.status !== COMPLETED &&
+                lazyTask.status !== RENDERING
+                ? serializeLazyID(existingEntry.id)
+                : existingEntry.reference;
             }
-          } else if (parentPropertyName.indexOf(':') === -1) {
-            // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+          } else {
             const parentEntry = writtenObjects.get(parent);
             if (parentEntry !== undefined) {
               // If the parent has a reference, we can refer to this object indirectly
@@ -4869,7 +4888,9 @@ function renderModelDestructive(
                 request,
                 value,
                 parentEntry.id,
-                parentEntry.reference + ':' + parentPropertyName,
+                parentEntry.reference +
+                  ':' +
+                  escapeReferenceKey(parentPropertyName),
               );
             }
           }
@@ -5125,13 +5146,12 @@ function renderModelDestructive(
         }
         return existingEntry.reference;
       }
-    } else if (parentPropertyName.indexOf(':') === -1) {
-      // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+    } else {
       const parentEntry = writtenObjects.get(parent);
       if (parentEntry !== undefined) {
         // If the parent has a reference, we can refer to this object indirectly
         // through the property name inside that parent.
-        let propertyName = parentPropertyName;
+        let propertyName = escapeReferenceKey(parentPropertyName);
         if (isArray(parent) && parent[0] === REACT_ELEMENT_TYPE) {
           // For elements, we've converted it to an array but we'll have converted
           // it back to an element before we read the references so the property
@@ -5563,8 +5583,12 @@ function serializeErrorValue(request: Request, error: Error): string {
     const errorInfo: ReactErrorInfoDev = {name, message, stack, env};
     if ('cause' in error) {
       const cause: ReactClientValue = error.cause as any;
-      const causeId = outlineModel(request, cause);
-      errorInfo.cause = serializeByValueID(causeId);
+      const existingEntry = request.writtenObjects.get(cause as any);
+      errorInfo.cause =
+        existingEntry !== undefined
+          ? // It can be this Error, or lead back to it.
+            existingEntry.reference
+          : serializeByValueID(outlineModel(request, cause));
     }
     if (
       typeof AggregateError !== 'undefined' &&
@@ -5613,8 +5637,11 @@ function serializeDebugErrorValue(
     if ('cause' in error) {
       counter.objectLimit--;
       const cause: ReactClientValue = error.cause as any;
-      const causeId = outlineDebugModel(request, counter, cause);
-      errorInfo.cause = serializeByValueID(causeId);
+      const existingReference = request.writtenDebugObjects.get(cause as any);
+      errorInfo.cause =
+        existingReference !== undefined
+          ? existingReference
+          : serializeByValueID(outlineDebugModel(request, counter, cause));
     }
     if (
       typeof AggregateError !== 'undefined' &&
@@ -6764,8 +6791,7 @@ function renderDebugModel(
         // We've already emitted this as a debug object. We favor that version if available.
         return existingDebugReference;
       }
-    } else if (parentPropertyName.indexOf(':') === -1) {
-      // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+    } else {
       const parentReference = writtenDebugObjects.get(parent);
       if (parentReference !== undefined) {
         // If the parent has a reference, we can refer to this object indirectly
@@ -6776,7 +6802,7 @@ function renderDebugModel(
           return serializeDeferredObject(request, value);
         }
 
-        let propertyName = parentPropertyName;
+        let propertyName = escapeReferenceKey(parentPropertyName);
         if (isArray(parent) && parent[0] === REACT_ELEMENT_TYPE) {
           // For elements, we've converted it to an array but we'll have converted
           // it back to an element before we read the references so the property
@@ -6796,7 +6822,11 @@ function renderDebugModel(
               break;
           }
         }
-        writtenDebugObjects.set(value, parentReference + ':' + propertyName);
+        if (!request.writtenObjects.has(value)) {
+          // Otherwise that one is used. A path to it through this object would
+          // also wait for everything else in here.
+          writtenDebugObjects.set(value, parentReference + ':' + propertyName);
+        }
       } else if (debugNoOutline !== value) {
         // If this isn't the root object (like meta data) and we don't have an id for it, outline
         // it so that we can dedupe it by reference later.

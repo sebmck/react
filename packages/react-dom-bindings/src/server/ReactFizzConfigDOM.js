@@ -2740,7 +2740,7 @@ function pushStartTextArea(
     value = '' + children;
   }
 
-  if (typeof value === 'string' && value[0] === '\n') {
+  if (startsWithNewline(value)) {
     // text/html ignores the first character in these tags if it's a newline
     // Prefer to break application/xml over text/html (for now) by adding
     // a newline specifically to get eaten by the parser. (Alternately for
@@ -4015,6 +4015,25 @@ function pushStartCustomElement(
 
 const leadingNewline = '\n';
 
+// If a node is an array, this looks for the first text in it. The result is
+// undefined if nothing in the node is visible, so that what follows is first.
+function startsWithNewline(node: ReactNodeList): void | boolean {
+  if (isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const result = startsWithNewline(node[i]);
+      if (result !== undefined) {
+        return result;
+      }
+    }
+    return undefined;
+  }
+  if (node == null || node === '' || typeof node === 'boolean') {
+    return undefined;
+  }
+  // The parser turns a carriage return into a newline before it drops it.
+  return typeof node === 'string' && (node[0] === '\n' || node[0] === '\r');
+}
+
 function pushStartPreformattedElement(
   target: Array<string>,
   props: Object,
@@ -4059,8 +4078,8 @@ function pushStartPreformattedElement(
   // See: <http://www.w3.org/TR/html5/syntax.html#newlines>
   // See: Parsing of "textarea" "listing" and "pre" elements
   //  from <http://www.w3.org/TR/html5/syntax.html#parsing-main-inbody>
-  // TODO: This doesn't deal with the case where the child is an array
-  // or component that returns a string.
+  // TODO: This doesn't deal with the case where the child is a component that
+  // returns a string.
   if (innerHTML != null) {
     if (children != null) {
       throw new Error(
@@ -4078,7 +4097,7 @@ function pushStartPreformattedElement(
 
     const html = innerHTML.__html;
     if (html !== null && html !== undefined) {
-      if (typeof html === 'string' && html.length > 0 && html[0] === '\n') {
+      if (startsWithNewline(html)) {
         target.push(leadingNewline + html);
       } else {
         if (__DEV__) {
@@ -4088,7 +4107,7 @@ function pushStartPreformattedElement(
       }
     }
   }
-  if (typeof children === 'string' && children[0] === '\n') {
+  if (startsWithNewline(children)) {
     target.push(leadingNewline);
   }
   return children;

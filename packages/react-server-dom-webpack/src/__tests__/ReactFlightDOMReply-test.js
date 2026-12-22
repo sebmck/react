@@ -720,6 +720,50 @@ describe('ReactFlightDOMReply', () => {
     expect(root.prop.obj).toBe(root.prop);
   });
 
+  it('can transport the same object under names with a colon', async () => {
+    const shared = {};
+    const model = {'a:b': shared, 'a%3Ab': {'%': shared}, last: shared};
+    shared['https://react.dev'] = model;
+    model['a%3Ab'].itself = model['a%3Ab'];
+
+    const body = await ReactServerDOMClient.encodeReply(model);
+    const root = await ReactServerDOMServer.decodeReply(body, webpackServerMap);
+    expect(Object.keys(root)).toEqual(['a:b', 'a%3Ab', 'last']);
+    expect(root['a:b']['https://react.dev']).toBe(root);
+    expect(root.last).toBe(root['a:b']);
+    expect(root['a%3Ab']['%']).toBe(root['a:b']);
+    expect(root['a%3Ab'].itself).toBe(root['a%3Ab']);
+  });
+
+  it('can pass JSX under a name with a colon using temporary references', async () => {
+    const jsx = <div />;
+    const fn = () => {};
+    const temporaryReferences =
+      ReactServerDOMClient.createTemporaryReferenceSet();
+    const body = await ReactServerDOMClient.encodeReply(
+      {'a:b': jsx, 'c:d': fn},
+      {temporaryReferences},
+    );
+    const temporaryReferencesServer =
+      ReactServerDOMServer.createTemporaryReferenceSet();
+    const payload = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+      {temporaryReferences: temporaryReferencesServer},
+    );
+    const stream = await serverAct(() =>
+      ReactServerDOMServer.renderToReadableStream(payload, null, {
+        temporaryReferences: temporaryReferencesServer,
+      }),
+    );
+    const response = await ReactServerDOMClient.createFromReadableStream(
+      stream,
+      {temporaryReferences},
+    );
+    expect(response['a:b']).toBe(jsx);
+    expect(response['c:d']).toBe(fn);
+  });
+
   it('can transport cyclic arrays', async () => {
     const obj = {};
     const cyclic = [obj];
