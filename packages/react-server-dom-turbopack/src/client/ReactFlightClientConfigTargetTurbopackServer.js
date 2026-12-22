@@ -11,7 +11,7 @@ import {preinitScriptForSSR} from 'react-client/src/ReactFlightClientConfig';
 
 import type {Chunk} from '../shared/ReactFlightImportMetadata';
 
-export type ModuleLoading = null | {
+export type ModuleLoading = void | null | {
   prefix: string,
   crossOrigin?: 'use-credentials' | '',
 };
@@ -21,7 +21,7 @@ export function prepareDestinationWithChunks(
   chunks: Array<Chunk>,
   nonce: ?string,
 ) {
-  if (moduleLoading !== null) {
+  if (moduleLoading != null) {
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       // A merged chunk is `[mergedChunkFilename, ...]`; preinit its own URL.

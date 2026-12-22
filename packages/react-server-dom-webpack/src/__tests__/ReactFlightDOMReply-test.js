@@ -720,6 +720,89 @@ describe('ReactFlightDOMReply', () => {
     expect(root.prop.obj).toBe(root.prop);
   });
 
+  it('can transport the same object under names with a colon', async () => {
+    const shared = {};
+    const model = {'a:b': shared, 'a%3Ab': {'%': shared}, last: shared};
+    shared['https://react.dev'] = model;
+    model['a%3Ab'].itself = model['a%3Ab'];
+
+    const body = await ReactServerDOMClient.encodeReply(model);
+    const root = await ReactServerDOMServer.decodeReply(body, webpackServerMap);
+    expect(Object.keys(root)).toEqual(['a:b', 'a%3Ab', 'last']);
+    expect(root['a:b']['https://react.dev']).toBe(root);
+    expect(root.last).toBe(root['a:b']);
+    expect(root['a%3Ab']['%']).toBe(root['a:b']);
+    expect(root['a%3Ab'].itself).toBe(root['a%3Ab']);
+  });
+
+  it('can pass JSX under a name with a colon using temporary references', async () => {
+    const jsx = <div />;
+    const fn = () => {};
+    const temporaryReferences =
+      ReactServerDOMClient.createTemporaryReferenceSet();
+    const body = await ReactServerDOMClient.encodeReply(
+      {'a:b': jsx, 'c:d': fn},
+      {temporaryReferences},
+    );
+    const temporaryReferencesServer =
+      ReactServerDOMServer.createTemporaryReferenceSet();
+    const payload = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+      {temporaryReferences: temporaryReferencesServer},
+    );
+    const stream = await serverAct(() =>
+      ReactServerDOMServer.renderToReadableStream(payload, null, {
+        temporaryReferences: temporaryReferencesServer,
+      }),
+    );
+    const response = await ReactServerDOMClient.createFromReadableStream(
+      stream,
+      {temporaryReferences},
+    );
+    expect(response['a:b']).toBe(jsx);
+    expect(response['c:d']).toBe(fn);
+  });
+
+  it('can transport a Map or Set with an object that refers back to it', async () => {
+    const map = new Map();
+    map.set('item', {parent: map, list: [map]});
+    const set = new Set();
+    set.add({parent: set});
+
+    const decode = async model =>
+      ReactServerDOMServer.decodeReply(
+        await ReactServerDOMClient.encodeReply(model),
+        webpackServerMap,
+      );
+
+    const root = await decode(map);
+    expect(root.get('item').parent).toBe(root);
+    expect(root.get('item').list[0]).toBe(root);
+
+    const nested = await decode([{map}, set]);
+    expect(nested[0].map.get('item').parent).toBe(nested[0].map);
+    expect(nested[0].map.get('item').list[0]).toBe(nested[0].map);
+    expect(Array.from(nested[1])[0].parent).toBe(nested[1]);
+  });
+
+  it('leaves other references as they are when it fills in a Map', async () => {
+    // A client doesn't send this.
+    const body = new FormData();
+    body.append(
+      '1',
+      '[["item",{"list":"$0:list","map":"$0:map","no":"$0:no"}]]',
+    );
+    body.append('2', '["$0:map"]');
+    body.append('0', '{"map":"$Q1","list":"$2","no":null}');
+    const root = await ReactServerDOMServer.decodeReply(body, webpackServerMap);
+    expect(root.list[0]).toBe(root.map);
+    const item = root.map.get('item');
+    expect(item.map).toBe(root.map);
+    expect(item.list).toBe(null);
+    expect(item.no).toBe(null);
+  });
+
   it('can transport cyclic arrays', async () => {
     const obj = {};
     const cyclic = [obj];
@@ -833,5 +916,25 @@ describe('ReactFlightDOMReply', () => {
     expect(result.a).toBe(undefined);
     expect(0 in result.b).toBe(true);
     expect(Object.keys(result.b[1])).toEqual(['c']);
+  });
+
+  it('limits how large nested arrays can get', async () => {
+    const shared = new Array(20).fill(0);
+    const body = await ReactServerDOMClient.encodeReply([
+      shared,
+      shared,
+      [shared, shared],
+    ]);
+    const result = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+      {arraySizeLimit: 1000},
+    );
+    expect(result[2][1]).toEqual(shared);
+    await expect(async () =>
+      ReactServerDOMServer.decodeReply(body, webpackServerMap, {
+        arraySizeLimit: 50,
+      }),
+    ).rejects.toThrow('Maximum array nesting exceeded.');
   });
 });

@@ -36,6 +36,7 @@ import {writeTemporaryReference} from './ReactFlightTemporaryReferences';
 
 import {getFileURL} from './ReactFlightFileURL';
 
+import {escapeReferenceKey} from 'shared/ReactFlightReferencePath';
 import isArray from 'shared/isArray';
 import getPrototypeOf from 'shared/getPrototypeOf';
 
@@ -303,9 +304,11 @@ export function processReply(
 
     function progress(entry: {done: boolean, value: ReactServerValue, ...}) {
       if (entry.done) {
-        const blobId = nextPartId++;
-        data.append(formFieldPrefix + blobId, new Blob(buffer));
-        data.append(streamPrefix, '"$o' + blobId.toString(16) + '"');
+        if (buffer.length > 0) {
+          const blobId = nextPartId++;
+          data.append(formFieldPrefix + blobId, new Blob(buffer));
+          data.append(streamPrefix, '"$o' + blobId.toString(16) + '"');
+        }
         data.append(streamPrefix, 'C'); // Close signal
         pendingParts--;
         if (pendingParts === 0) {
@@ -523,13 +526,12 @@ export function processReply(
       }
       switch ((value as any).$$typeof) {
         case REACT_ELEMENT_TYPE: {
-          if (temporaryReferences !== undefined && key.indexOf(':') === -1) {
-            // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+          if (temporaryReferences !== undefined) {
             const parentReference = writtenObjects.get(parent);
             if (parentReference !== undefined) {
               // If the parent has a reference, we can refer to this object indirectly
               // through the property name inside that parent.
-              const reference = parentReference + ':' + key;
+              const reference = parentReference + ':' + escapeReferenceKey(key);
               // Store this object so that the server can refer to it later in responses.
               writeTemporaryReference(temporaryReferences, reference, value);
               return serializeTemporaryReferenceMarker();
@@ -674,13 +676,12 @@ export function processReply(
           // just refer to that by its existing ID.
           return existingReference;
         }
-      } else if (key.indexOf(':') === -1) {
-        // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+      } else {
         const parentReference = writtenObjects.get(parent);
         if (parentReference !== undefined) {
           // If the parent has a reference, we can refer to this object indirectly
           // through the property name inside that parent.
-          const reference = parentReference + ':' + key;
+          const reference = parentReference + ':' + escapeReferenceKey(key);
           writtenObjects.set(value, reference);
           if (temporaryReferences !== undefined) {
             // Store this object so that the server can refer to it later in responses.
@@ -938,13 +939,12 @@ export function processReply(
         writtenObjects.set(value, serverReferenceId);
         return serverReferenceId;
       }
-      if (temporaryReferences !== undefined && key.indexOf(':') === -1) {
-        // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+      if (temporaryReferences !== undefined) {
         const parentReference = writtenObjects.get(parent);
         if (parentReference !== undefined) {
           // If the parent has a reference, we can refer to this object indirectly
           // through the property name inside that parent.
-          const reference = parentReference + ':' + key;
+          const reference = parentReference + ':' + escapeReferenceKey(key);
           // Store this object so that the server can refer to it later in responses.
           writeTemporaryReference(temporaryReferences, reference, value);
           return serializeTemporaryReferenceMarker();
@@ -957,13 +957,12 @@ export function processReply(
     }
 
     if (typeof value === 'symbol') {
-      if (temporaryReferences !== undefined && key.indexOf(':') === -1) {
-        // TODO: If the property name contains a colon, we don't dedupe. Escape instead.
+      if (temporaryReferences !== undefined) {
         const parentReference = writtenObjects.get(parent);
         if (parentReference !== undefined) {
           // If the parent has a reference, we can refer to this object indirectly
           // through the property name inside that parent.
-          const reference = parentReference + ':' + key;
+          const reference = parentReference + ':' + escapeReferenceKey(key);
           // Store this object so that the server can refer to it later in responses.
           writeTemporaryReference(temporaryReferences, reference, value);
           return serializeTemporaryReferenceMarker();

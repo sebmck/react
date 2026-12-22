@@ -243,6 +243,40 @@ describe('ReactFlightDOMReplyEdge', () => {
     expect(streamedBuffers.flatMap(t => Array.from(t))).toEqual(expectedBytes);
   });
 
+  it('supports an empty BYOB binary ReadableStream', async () => {
+    // https://github.com/react/react/issues/38482
+    const body = await ReactServerDOMClient.encodeReply(
+      new ReadableStream({
+        type: 'bytes',
+        start(c) {
+          c.close();
+        },
+      }),
+    );
+    const stream = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(
+      await stream.getReader({mode: 'byob'}).read(new Uint8Array(8)),
+    ).toEqual({done: true, value: new Uint8Array(0)});
+
+    // Older versions send an empty Blob.
+    const oldBody = new FormData();
+    oldBody.append('0', '"$r1"');
+    oldBody.append('2', new Blob([]));
+    oldBody.append('S1', '"$o2"');
+    oldBody.append('S1', 'C');
+    const oldStream = await ReactServerDOMServer.decodeReply(
+      oldBody,
+      webpackServerMap,
+    );
+    expect(await oldStream.getReader().read()).toEqual({
+      done: true,
+      value: undefined,
+    });
+  });
+
   it('should cancel the transported ReadableStream when we are cancelled', async () => {
     const s = new ReadableStream({
       start(controller) {
@@ -531,5 +565,38 @@ describe('ReactFlightDOMReplyEdge', () => {
       // eslint-disable-next-line no-eval
       globalThis.eval = previousEval;
     }
+  });
+
+  it('can pass a Map or Set twice if its content arrives later', async () => {
+    const map = new Map([['bytes', new Uint8Array([1, 2])]]);
+    const set = new Set([new Blob(['text'])]);
+    const body = await ReactServerDOMClient.encodeReply({
+      first: {map, set},
+      map,
+      set,
+    });
+    const result = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(result.first.map.get('bytes')).toEqual(new Uint8Array([1, 2]));
+    expect(result.map).toBe(result.first.map);
+    expect(await Array.from(result.set)[0].text()).toBe('text');
+    expect(result.set).toBe(result.first.set);
+  });
+
+  it('can transport a Map with an object that refers back to it before another argument', async () => {
+    const map = new Map();
+    map.set('item', {map});
+    const body = await ReactServerDOMClient.encodeReply([
+      map,
+      new Uint8Array([1]),
+    ]);
+    const [decodedMap, bytes] = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(decodedMap.get('item').map).toBe(decodedMap);
+    expect(bytes).toEqual(new Uint8Array([1]));
   });
 });

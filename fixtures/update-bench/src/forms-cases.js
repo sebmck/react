@@ -187,6 +187,31 @@ export const cases = {
       </form>
     );
   },
+  newDefaults() {
+    const [saved, setSaved] = useState('a');
+    return (
+      <form action={data => setSaved(data.get('text'))}>
+        <input id="text" name="text" defaultValue={saved} />
+        <select id="select" defaultValue={saved}>
+          <option>a</option>
+          <option>b</option>
+          <option>c</option>
+        </select>
+        <select id="multiple" multiple={true} defaultValue={[saved]}>
+          <option>a</option>
+          <option>b</option>
+          <option>c</option>
+        </select>
+        <button id="save">Save</button>
+        <button id="change" type="button" onClick={() => setSaved('c')}>
+          Change
+        </button>
+        <button id="back" type="reset">
+          Reset
+        </button>
+      </form>
+    );
+  },
   resetUncontrolled() {
     const onChange = event =>
       log.push(event.target.id + '=' + (event.target.checked ?? ''));
@@ -303,6 +328,17 @@ export const cases = {
       </div>
     );
   },
+  parentRendersFirst() {
+    const [, setCount] = useState(0);
+    const update = () => flushSync(() => setCount(old => old + 1));
+    return (
+      <div onInput={update} onClick={update}>
+        <Controlled name="text" />
+        <Checkbox name="checkbox" />
+        <Radios />
+      </div>
+    );
+  },
   ignoredRadios: () => <Radios ignore={true} />,
   uppercaseRadios: () => <Radios ignore={true} type="RADIO" />,
   number: () => <Controlled name="number" type="number" />,
@@ -381,6 +417,19 @@ export const cases = {
   compositionReplace: () => (
     <Controlled name="text" change={value => value.replace(/に/g, 'ニ')} />
   ),
+  compositionLater() {
+    const [value, setValue] = useField('text', '');
+    return (
+      <input
+        id="text"
+        value={value}
+        onChange={event => {
+          const next = event.target.value.toUpperCase();
+          setTimeout(() => setValue(next), 20);
+        }}
+      />
+    );
+  },
   compositionIgnored: () => (
     <Controlled name="text" change={(value, old) => old} />
   ),
@@ -485,6 +534,22 @@ export const cases = {
         <button id="toggle" onClick={() => setChecked(!checked)} />
       </>
     );
+  },
+  movedEditor() {
+    const [moved, setMoved] = useState(false);
+    window.move = () => flushSync(() => setMoved(true));
+    const editor = (
+      <p
+        key="editor"
+        id="editor"
+        contentEditable={true}
+        suppressContentEditableWarning={true}>
+        <b>one</b>
+        {moved ? ' tw' : ' two'}
+      </p>
+    );
+    const line = <hr key="line" />;
+    return <div>{moved ? [line, editor] : [editor, line]}</div>;
   },
   hydrated: () => (
     <form>

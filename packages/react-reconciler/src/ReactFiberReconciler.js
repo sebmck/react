@@ -132,6 +132,7 @@ if (__DEV__) {
   didWarnAboutFindNodeInStrictMode = {} as {[string]: boolean};
 }
 
+/** @noinline */
 function findHostInstance(component: Object): PublicInstance | null {
   const fiber = getInstance(component);
   if (fiber === undefined) {
@@ -253,6 +254,7 @@ export function createContainer(
   return root;
 }
 
+/** @noinline */
 export function createHydrationContainer(
   initialChildren: ReactNodeList,
   // TODO: Remove `callback` when we delete legacy mode.
@@ -435,6 +437,7 @@ export function getPublicRootInstance(
   }
 }
 
+/** @noinline */
 export function attemptSynchronousHydration(fiber: Fiber): void {
   switch (fiber.tag) {
     case HostRoot: {
@@ -499,6 +502,7 @@ export function attemptContinuousHydration(fiber: Fiber): void {
   markRetryLaneIfNotHydrated(fiber, lane);
 }
 
+/** @noinline */
 export function attemptHydrationAtCurrentPriority(fiber: Fiber): void {
   if (fiber.tag !== SuspenseComponent && fiber.tag !== ActivityComponent) {
     // We ignore HostRoots here because we can't increase

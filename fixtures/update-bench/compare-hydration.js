@@ -30,12 +30,13 @@
  *
  *   SERVER=<build>  Render the HTML with another build.
  *   SHOW=10         Print the first 10 differences, instead of 3.
- *   VERBOSE=1       Print every step of every app.
+ *   VERBOSE=1       Print every step of every app, and which decision explains a
+ *                   difference.
  *   DECISIONS=<folder>
  *                   Some differences are on purpose, see Decisions in BRANCH.md.
  *                   This has builds of the first version with those changes, made
- *                   by `yarn build-decisions`. If an app is the same with one of
- *                   them, that's what explains it, and it's only counted.
+ *                   by `yarn build-decisions`. If an app is the same with the
+ *                   build that has all of them, it's only counted.
  *
  *   It exits with 1 if anything was different.
  *
@@ -60,6 +61,10 @@
  *
  *   It searches for at most 3 minutes for each app, and says which ones took longer.
  *   If only one build has an uncaught error, it doesn't search.
+ *
+ *   React today sometimes enters an element twice if what the mouse was over is gone.
+ *   So "entered r/2 twice" is only a bug if the second build does it. It also misses
+ *   some elements, and that isn't compared.
  *
  *   What's left can still be fine, for example if one build does in one commit
  *   what the other one does in two. So look at each difference before you call it
@@ -479,16 +484,71 @@ function pickReplayableEvent(session) {
   if (picked === null) {
     return NOTHING;
   }
-  const type = random(2) === 0 ? 'mouseover' : 'focusin';
-  const EventType = type === 'mouseover' ? 'MouseEvent' : 'FocusEvent';
   return {
-    description: `${type} on ${picked.name}`,
+    description: `focusin on ${picked.name}`,
     run() {
       dispatch(
         session,
         picked.element,
-        new window[EventType](type, {bubbles: true, cancelable: true})
+        new window.FocusEvent('focusin', {bubbles: true, cancelable: true})
       );
+    },
+  };
+}
+
+// The same events as in a browser, from the element that the mouse was over last. If that's
+// gone, browsers do different things: there's no out event, or it's from the parent.
+function pickMouseMove(session) {
+  const {window, random} = session;
+  const picked = pickElement(session, '*');
+  if (picked === null) {
+    return NOTHING;
+  }
+  const {element, name} = picked;
+  const isLikeSafari = random(2) === 0;
+  return {
+    description: `move the mouse to ${name}`,
+    run() {
+      const path = session.mousePath;
+      const isGone = path.length > 0 && !path[0].isConnected;
+      const from =
+        (isGone && isLikeSafari ? null : path.find(node => node.isConnected)) ||
+        null;
+      if (from === element) {
+        return;
+      }
+      if (
+        from !== null &&
+        isHydrated(session, from) !== isHydrated(session, element)
+      ) {
+        session.counts.mouseMovesAcross++;
+      }
+      if (isGone) {
+        session.counts.mouseTargetsRemoved++;
+      }
+      for (const kind of ['pointer', 'mouse']) {
+        // jsdom has no PointerEvent.
+        const create = (type, relatedTarget) =>
+          Object.assign(
+            new window.MouseEvent(kind + type, {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              relatedTarget,
+            }),
+            kind === 'pointer' && {pointerId: 1, pointerType: 'mouse'}
+          );
+        if (from !== null) {
+          dispatch(session, from, create('out', element));
+        }
+        if (element.isConnected) {
+          dispatch(session, element, create('over', from));
+        }
+      }
+      session.mousePath = [];
+      for (let node = element; node !== null; node = node.parentElement) {
+        session.mousePath.push(node);
+      }
     },
   };
 }
@@ -544,7 +604,7 @@ function takeNextArrival(session) {
 
 function pickInterruption(session) {
   const {random} = session;
-  const kind = random(13);
+  const kind = random(17);
   if (kind < 4) {
     return pickUrgentUpdate(session);
   }
@@ -562,6 +622,9 @@ function pickInterruption(session) {
   }
   if (kind === 11) {
     return random(3) === 0 ? pickRootUpdate(session) : pickClick(session);
+  }
+  if (kind > 12) {
+    return pickMouseMove(session);
   }
   return takeNextArrival(session) || pickClick(session);
 }
@@ -597,6 +660,8 @@ async function runInterruptedStep(session, starts) {
         throw NOT_AS_EXPECTED;
       }
     }
+    // A browser never sends an event before promises have run.
+    await waitForMicrotasks();
     run();
     descriptions.push(`stop after ${componentCount} components`, description);
     await waitForMicrotasks();
@@ -730,6 +795,8 @@ function createCounts() {
     clientBoundaries: 0,
     earlyEvents: 0,
     eventsThatHydrated: 0,
+    mouseMovesAcross: 0,
+    mouseTargetsRemoved: 0,
     recoverable: new Map(),
   };
 }
@@ -777,6 +844,8 @@ async function runApp(
     laterHTML: [...page.laterHTML],
     lateOnClient: [...page.lateOnClient],
     isLoading: true,
+    // The element that the mouse is over, and its parents.
+    mousePath: [],
     // Elements that came as HTML, to tell which of them React keeps.
     serverElements: new WeakSet(),
     rootValue: 0,
@@ -1018,6 +1087,9 @@ function printSummary(totals, differences) {
     clientBoundaries: 'boundaries rendered by the client instead',
     earlyEvents: 'events on something not hydrated yet',
     eventsThatHydrated: 'events that made React hydrate it right away',
+    mouseMovesAcross:
+      'mouse moves between something hydrated and something that is not',
+    mouseTargetsRemoved: 'mouse moves after the element below it was removed',
     replayedEvents: 'handlers called by events that were replayed',
     renders: 'components rendered',
   };
@@ -1123,12 +1195,22 @@ async function main() {
       totals.appsWithMovedStops++;
     }
     if (difference !== null) {
-      let decision = null;
-      for (const version of decisions) {
+      const isSameWith = async version => {
         const run = await runApp(watcher, version, features, seed, tree, page);
-        if ((await compareWith(version, run)).difference === null) {
-          decision = version.name;
-          break;
+        return (await compareWith(version, run)).difference === null;
+      };
+      let decision = null;
+      // Each of these can search for a minute, so this only tries the one with all
+      // of them. Which one it was only matters to someone who looks at this app.
+      if (decisions.length > 0 && (await isSameWith(decisions.at(-1)))) {
+        decision = 'one or more decisions';
+        if (options.verbose) {
+          for (const version of decisions) {
+            if (await isSameWith(version)) {
+              decision = version.name;
+              break;
+            }
+          }
         }
       }
       if (decision !== null) {

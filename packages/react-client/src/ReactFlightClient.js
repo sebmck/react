@@ -124,6 +124,7 @@ import getComponentNameFromType from 'shared/getComponentNameFromType';
 
 import {getOwnerStackByComponentInfoInDev} from 'shared/ReactComponentInfoStack';
 
+import {parseReferencePath} from 'shared/ReactFlightReferencePath';
 import hasOwnProperty from 'shared/hasOwnProperty';
 
 import getPrototypeOf from 'shared/getPrototypeOf';
@@ -732,7 +733,7 @@ function wakeChunk<T>(
     if (typeof listener === 'function') {
       listener(value);
     } else {
-      fulfillReference(response, listener, value, chunk);
+      fulfillReference(response, listener, value, chunk, null, false);
     }
   }
 
@@ -805,7 +806,14 @@ function wakeChunkIfInitialized<T>(
           if (cyclicHandler !== null) {
             // This reference points back to this chunk. We can resolve the cycle by
             // using the value from that handler.
-            fulfillReference(response, reference, cyclicHandler.value, chunk);
+            fulfillReference(
+              response,
+              reference,
+              cyclicHandler.value,
+              chunk,
+              cyclicHandler,
+              false,
+            );
             resolveListeners.splice(i, 1);
             i--;
             if (rejectListeners !== null) {
@@ -1098,6 +1106,9 @@ type PendingInitializationHandler = {
   reason: null | FlightStreamController,
   deps: number,
   errored: false,
+  // Fulfills references again that point to something in the value that is a
+  // reference itself, and wasn't there yet.
+  unresolved?: Array<() => void>,
 };
 type ErroredInitializationHandler = {
   parent: null | InitializationHandler,
@@ -1107,6 +1118,8 @@ type ErroredInitializationHandler = {
   reason: mixed,
   deps: number,
   errored: true,
+  // It keeps what it had before it failed.
+  unresolved?: Array<() => void>,
 };
 type InitializationHandler =
   | PendingInitializationHandler
@@ -1343,7 +1356,14 @@ function completeChunkInitialization<T>(
     }
     if (cyclic !== null) {
       for (let i = 0; i < cyclic.length; i++) {
-        fulfillReference(response, cyclic[i], value, cyclicChunk);
+        fulfillReference(
+          response,
+          cyclic[i],
+          value,
+          cyclicChunk,
+          handler,
+          false,
+        );
       }
     }
   }
@@ -1362,6 +1382,22 @@ function completeChunkInitialization<T>(
     return;
   }
   initializeBlockedChunk(response, cyclicChunk, value, null);
+}
+
+function errorInitializingChunk(
+  response: Response,
+  chunk: SomeChunk<any>,
+  error: mixed,
+): void {
+  if (chunk.status === BLOCKED) {
+    // Also rejects the references that models inside of this one queued on it.
+    // They can be reached without going through this chunk.
+    triggerErrorOnChunk(response, chunk, error);
+  } else {
+    const erroredChunk: ErroredChunk<any> = chunk as any;
+    erroredChunk.status = ERRORED;
+    erroredChunk.reason = error;
+  }
 }
 
 function initializeModelChunk<T>(chunk: ResolvedModelChunk<T>): void {
@@ -1397,9 +1433,7 @@ function initializeModelChunk<T>(chunk: ResolvedModelChunk<T>): void {
       chunk.reason = resolvedReason;
       throw error;
     }
-    const erroredChunk: ErroredChunk<T> = chunk as any;
-    erroredChunk.status = ERRORED;
-    erroredChunk.reason = error;
+    errorInitializingChunk(response, chunk as any, error);
   } finally {
     isReadingChunk = canReadAgain;
     initializingHandler = prevHandler;
@@ -1497,15 +1531,7 @@ export function endRow(
     }
     completeChunkInitialization(response, chunk, value);
   } catch (error) {
-    if ((chunk as SomeChunk<any>).status === BLOCKED) {
-      // Also rejects the references that rows built inside this one queued
-      // on it. They can be reached without going through this row.
-      triggerErrorOnChunk(response, chunk, error);
-    } else {
-      const erroredChunk: ErroredChunk<any> = chunk as any;
-      erroredChunk.status = ERRORED;
-      erroredChunk.reason = error;
-    }
+    errorInitializingChunk(response, chunk, error);
   } finally {
     initializingHandler = row.prevHandler;
     if ((enableProfilerTimer && enableComponentPerformanceTrack) || __DEV__) {
@@ -2102,6 +2128,14 @@ function initializeChunkIfUnblocked(
   response: Response,
   handler: InitializationHandler,
 ): void {
+  const unresolved = handler.unresolved;
+  if (unresolved !== undefined) {
+    // What was just resolved can be what they refer to.
+    handler.unresolved = undefined;
+    for (let i = 0; i < unresolved.length; i++) {
+      unresolved[i]();
+    }
+  }
   if (handler.deps !== 0 || handler.errored) {
     return;
   }
@@ -2143,11 +2177,18 @@ function isElementFields(parentObject: Object): boolean {
 function fulfillReference(
   response: Response,
   reference: InitializationReference,
-  value: any,
+  model: any,
   fulfilledChunk: SomeChunk<any>,
+  // What still waits for parts of the model, if there is any.
+  modelHandler: null | InitializationHandler,
+  // Whether this was fulfilled before, with null for a part that was missing.
+  isAgain: boolean,
 ): void {
   const {handler, parentObject, key, map, path} = reference;
 
+  // The model itself can be what was missing.
+  let value = isAgain && modelHandler !== null ? modelHandler.value : model;
+  let valueHandler = modelHandler;
   try {
     for (let i = 1; i < path.length; i++) {
       while (
@@ -2163,6 +2204,7 @@ function fulfillReference(
           // This is a reference to the thing we're currently blocking. We can peak
           // inside of it to get the value.
           value = handler.value;
+          valueHandler = handler;
           continue;
         } else {
           switch (referencedChunk.status) {
@@ -2176,6 +2218,7 @@ function fulfillReference(
           switch (referencedChunk.status) {
             case INITIALIZED: {
               value = referencedChunk.value;
+              valueHandler = null;
               continue;
             }
             case BLOCKED: {
@@ -2190,6 +2233,7 @@ function fulfillReference(
                 // This reference points back to this chunk. We can resolve the cycle by
                 // using the value from that handler.
                 value = cyclicHandler.value;
+                valueHandler = cyclicHandler;
                 continue;
               }
               // Fallthrough
@@ -2228,6 +2272,9 @@ function fulfillReference(
           }
         }
       }
+      if (value === null && valueHandler !== null) {
+        break;
+      }
       const name = path[i];
       if (
         typeof value === 'object' &&
@@ -2238,6 +2285,26 @@ function fulfillReference(
       } else {
         throw new Error('Invalid reference.');
       }
+    }
+
+    if (value === null && valueHandler !== null) {
+      // Only objects are referenced, so this is the placeholder of another
+      // reference. That one can be waiting for this one, for example if it's for a
+      // Map with an object in it that refers to the Map. So this can't wait, and is
+      // updated once the other one is there.
+      const unresolved =
+        valueHandler.unresolved || (valueHandler.unresolved = []);
+      unresolved.push(
+        fulfillReference.bind(
+          null,
+          response,
+          reference,
+          model,
+          fulfilledChunk,
+          modelHandler,
+          true,
+        ),
+      );
     }
 
     while (
@@ -2299,7 +2366,7 @@ function fulfillReference(
       const element: any = handler.value;
       switch (key) {
         case '3':
-          if (__DEV__ && !reference.isDebug) {
+          if (__DEV__ && !isAgain && !reference.isDebug) {
             transferReferencedDebugInfo(handler.chunk, fulfilledChunk);
           }
           element.props = mappedValue;
@@ -2317,19 +2384,24 @@ function fulfillReference(
           }
           break;
         default:
-          if (__DEV__ && !reference.isDebug) {
+          if (__DEV__ && !isAgain && !reference.isDebug) {
             transferReferencedDebugInfo(handler.chunk, fulfilledChunk);
           }
           break;
       }
-    } else if (__DEV__ && !reference.isDebug) {
+    } else if (__DEV__ && !isAgain && !reference.isDebug) {
       transferReferencedDebugInfo(handler.chunk, fulfilledChunk);
     }
   } catch (error) {
-    rejectReference(response, reference.handler, error);
+    if (!isAgain) {
+      rejectReference(response, reference.handler, error);
+    }
     return;
   }
 
+  if (isAgain) {
+    return;
+  }
   handler.deps--;
   initializeChunkIfUnblocked(response, handler);
 }
@@ -2587,54 +2659,7 @@ function loadServerReference<A: Iterable<any>, T>(
     initializeChunkIfUnblocked(response, handler);
   }
 
-  function reject(error: mixed): void {
-    if (handler.errored) {
-      // We've already errored. We could instead build up an AggregateError
-      // but if there are multiple errors we just take the first one like
-      // Promise.all.
-      return;
-    }
-    const blockedValue = handler.value;
-    const erroredHandler: ErroredInitializationHandler = handler as any;
-    erroredHandler.errored = true;
-    erroredHandler.value = null;
-    erroredHandler.reason = error;
-    const chunk = handler.chunk;
-    if (chunk === null || chunk.status !== BLOCKED) {
-      return;
-    }
-
-    if (__DEV__) {
-      if (
-        typeof blockedValue === 'object' &&
-        blockedValue !== null &&
-        blockedValue.$$typeof === REACT_ELEMENT_TYPE
-      ) {
-        const element = blockedValue;
-        // Conceptually the error happened inside this Element but right before
-        // it was rendered. We don't have a client side component to render but
-        // we can add some DebugInfo to explain that this was conceptually a
-        // Server side error that errored inside this element. That way any stack
-        // traces will point to the nearest JSX that errored - e.g. during
-        // serialization.
-        const erroredComponent: ReactComponentInfo = {
-          name: getComponentNameFromType(element.type) || '',
-          owner: element._owner,
-        };
-        // $FlowFixMe[cannot-write]
-        erroredComponent.debugStack = element._debugStack;
-        if (supportsCreateTask) {
-          // $FlowFixMe[cannot-write]
-          erroredComponent.debugTask = element._debugTask;
-        }
-        chunk._debugInfo.push(erroredComponent);
-      }
-    }
-
-    triggerErrorOnChunk(response, chunk, error);
-  }
-
-  promise.then(fulfill, reject);
+  promise.then(fulfill, rejectReference.bind(null, response, handler));
 
   // Return a place holder value for now.
   return null as any;
@@ -2731,7 +2756,9 @@ function getOutlinedModel<T>(
   // parseInt stops at the ':' so we only need to split when there's a path.
   const id = parseInt(reference, 16);
   const path =
-    reference.indexOf(':') === -1 ? EMPTY_REFERENCE_PATH : reference.split(':');
+    reference.indexOf(':') === -1
+      ? EMPTY_REFERENCE_PATH
+      : parseReferencePath(reference);
   const chunk = getChunk(response, id);
   if (
     __DEV__ &&
@@ -2948,30 +2975,61 @@ function getOutlinedModel<T>(
   }
 }
 
-function createMap(
-  response: Response,
-  model: Array<[any, any]>,
-): Map<any, any> {
-  return new Map(model);
+function fillMap(map: Map<any, any>, model: Array<[any, any]>): void {
+  for (let i = 0; i < model.length; i++) {
+    map.set(model[i][0], model[i][1]);
+  }
 }
 
-function createSet(response: Response, model: Array<any>): Set<any> {
-  return new Set(model);
+function fillSet(set: Set<any>, model: Array<any>): void {
+  for (let i = 0; i < model.length; i++) {
+    set.add(model[i]);
+  }
+}
+
+function fillFormData(formData: FormData, model: Array<[any, any]>): void {
+  for (let i = 0; i < model.length; i++) {
+    formData.append(model[i][0], model[i][1]);
+  }
+}
+
+// What's in a Map or Set can refer to the Map or Set itself, and something next to it can
+// refer to it before its content has arrived. So it's there right away, like an object
+// or array is, and gets its content once all of that is there.
+function getOutlinedCollection<T: Map<any, any> | Set<any> | FormData>(
+  response: Response,
+  reference: string,
+  parentObject: Object,
+  key: string,
+  collection: T,
+  fill: (collection: T, model: any) => void,
+): T {
+  const chunk = getChunk(response, parseInt(reference, 16));
+  const value: null | T = getOutlinedModel(
+    response,
+    reference,
+    parentObject,
+    key,
+    (_, model) => {
+      if (chunk.status === BLOCKED) {
+        // This is a cycle, so there are still placeholders in the model.
+        const listener = () => fill(collection, model);
+        if (chunk.value === null) {
+          chunk.value = [listener];
+        } else {
+          chunk.value.push(listener);
+        }
+      } else {
+        fill(collection, model);
+      }
+      return collection;
+    },
+  );
+  return value === null ? collection : value;
 }
 
 function createBlob(response: Response, model: Array<any>): Blob {
   return new Blob(model.slice(1), {type: model[0]});
-}
-
-function createFormData(
-  response: Response,
-  model: Array<[any, any]>,
-): FormData {
-  const formData = new FormData();
-  for (let i = 0; i < model.length; i++) {
-    formData.append(model[i][0], model[i][1]);
-  }
-  return formData;
 }
 
 function applyConstructor(
@@ -3237,12 +3295,26 @@ function parseModelString(
       case 'Q': {
         // Map
         const ref = value.slice(2);
-        return getOutlinedModel(response, ref, parentObject, key, createMap);
+        return getOutlinedCollection(
+          response,
+          ref,
+          parentObject,
+          key,
+          new Map(),
+          fillMap,
+        );
       }
       case 'W': {
         // Set
         const ref = value.slice(2);
-        return getOutlinedModel(response, ref, parentObject, key, createSet);
+        return getOutlinedCollection(
+          response,
+          ref,
+          parentObject,
+          key,
+          new Set(),
+          fillSet,
+        );
       }
       case 'B': {
         // Blob
@@ -3252,12 +3324,13 @@ function parseModelString(
       case 'K': {
         // FormData
         const ref = value.slice(2);
-        return getOutlinedModel(
+        return getOutlinedCollection(
           response,
           ref,
           parentObject,
           key,
-          createFormData,
+          new FormData(),
+          fillFormData,
         );
       }
       case 'Z': {
@@ -6259,6 +6332,8 @@ export function processBinaryChunk(
   let rowLength = streamState._rowLength;
   const buffer = streamState._buffer;
   const chunkLength = chunk.length;
+  // Whether a typed array of this chunk can use its memory without a copy.
+  let isShared = false;
   incrementChunkDebugInfo(streamState, chunkLength);
   while (i < chunkLength) {
     let lastIdx = -1;
@@ -6350,11 +6425,12 @@ export function processBinaryChunk(
           // If we're at the end of the RSC chunk, no more parsing will access
           // this buffer and we don't need to copy the chunk to allow detaching
           // the buffer, otherwise we need to copy.
-          lastIdx === chunkLength ? lastChunk : lastChunk.slice(),
+          lastIdx === chunkLength && !isShared ? lastChunk : lastChunk.slice(),
           streamState,
         );
       } else {
         // Process all other row types.
+        isShared = isShared || rowState === ROW_CHUNK_BY_LENGTH;
         processFullBinaryRow(
           response,
           streamState,
@@ -6383,13 +6459,18 @@ export function processBinaryChunk(
 
       // For byte streams, we can enqueue the partial row immediately without
       // copying since we're at the end of the RSC chunk and no more parsing
-      // will access this buffer.
+      // will access this buffer. Unless a typed array before it still does.
       if (rowTag === 98 /* "b" */) {
         // Update how many bytes we're still waiting for. We need to do this
         // before enqueueing, as enqueue will detach the buffer and byteLength
         // will become 0.
         rowLength -= remainingSlice.byteLength;
-        resolveBuffer(response, rowID, remainingSlice, streamState);
+        resolveBuffer(
+          response,
+          rowID,
+          isShared ? remainingSlice.slice() : remainingSlice,
+          streamState,
+        );
       } else {
         // For other row types, stash the rest of the current chunk until we can
         // process the full row.

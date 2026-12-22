@@ -26,11 +26,11 @@ import {
   SyncLane,
   InputContinuousLane,
   DefaultLane,
-  getHighestPriorityLane,
   getNextLanes,
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
+  getLaneOfTask,
   getLanesInSameGroups,
   getRunningActionLaneOfQueue,
   lanesOfRunningActions,
@@ -474,7 +474,10 @@ function scheduleTaskForRootDuringMicrotask(
   } else {
     // We use the highest priority lane to represent the priority of the callback.
     const existingCallbackPriority = root.callbackPriority;
-    const newCallbackPriority = getHighestPriorityLane(nextLanes);
+    const newCallbackPriority = getLaneOfTask(
+      nextLanes,
+      existingCallbackPriority,
+    );
 
     if (
       newCallbackPriority === existingCallbackPriority &&
@@ -856,6 +859,7 @@ export function peekTransitionLane(): Lane {
 
 // Shows the transitions that start in the current event together with the
 // updates in the given lane of this root.
+/** @noinline */
 export function entangleCurrentEvent(root: FiberRoot, lane: Lane): void {
   const existingLane =
     peekUpdatedTransitionLane() || currentEventTransitionLane;

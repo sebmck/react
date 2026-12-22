@@ -68,7 +68,7 @@ export function createDangerousStringForStyles(styles) {
 // In a form, the field with the name "style" is what form.style returns.
 export function getInlineStyle(node) {
   const style = node.style;
-  return style && style.setProperty === undefined
+  return style && style.display === undefined
     ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'style').get.call(
         node,
       )
@@ -113,6 +113,7 @@ export function setValueForStyle(style, styleName, value, isRemoved) {
  * @param {DOMElement} node
  * @param {object} styles
  */
+/** @noinline */
 export function setValueForStyles(node, styles, prevStyles) {
   if (styles != null && typeof styles !== 'object') {
     throw new Error(

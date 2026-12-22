@@ -41,6 +41,7 @@ import {REACT_STRICT_MODE_TYPE} from 'shared/ReactSymbols';
 import type {ReactComponentInfo} from '../../shared/ReactTypes';
 
 // Keep in sync with shared/getComponentNameFromType
+/** @noinline */
 function getWrappedName(
   outerType: mixed,
   innerType: any,

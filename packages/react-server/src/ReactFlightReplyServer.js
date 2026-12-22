@@ -42,6 +42,10 @@ import {
 import {ASYNC_ITERATOR} from 'shared/ReactSymbols';
 import {enableFlightObjectReferences} from 'shared/ReactFeatureFlags';
 
+import {
+  escapeReferenceKey,
+  parseReferencePath,
+} from 'shared/ReactFlightReferencePath';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import getPrototypeOf from 'shared/getPrototypeOf';
 import isArray from 'shared/isArray';
@@ -725,8 +729,8 @@ function reviveModel(
             continue;
           }
           const childRef =
-            reference !== undefined && key.indexOf(':') === -1
-              ? reference + ':' + key
+            reference !== undefined
+              ? reference + ':' + escapeReferenceKey(key)
               : undefined;
           const oldValue = value[key];
           const newValue = reviveModel(
@@ -1118,7 +1122,7 @@ function getOutlinedModel<T>(
   referenceArrayRoot: null | NestedArrayContext,
   map: (response: Response, model: any, parentObject: Object, key: string) => T,
 ): T {
-  const path = reference.split(':');
+  const path = parseReferencePath(reference);
   const id = parseInt(path[0], 16);
   let chunk = getChunk(response, id);
   switch (chunk.status) {
@@ -1259,10 +1263,36 @@ function isServerReferenceObject(response: Response, value: mixed): boolean {
   );
 }
 
-function createMap(
+// Something next to a Map or Set can refer to it before its content has arrived. So an
+// empty one is there right away, and gets its content once all of that is there.
+function getOutlinedCollection<T: Map<any, any> | Set<any>>(
   response: Response,
-  model: Array<[any, any]>,
-): Map<any, any> {
+  reference: string,
+  parentObject: Object,
+  key: string,
+  collection: T,
+  initialize: (response: Response, collection: T, model: Array<any>) => void,
+): T {
+  // It's null while it waits for something.
+  const value: null | T = getOutlinedModel(
+    response,
+    reference,
+    parentObject,
+    key,
+    null,
+    (_, model) => {
+      initialize(response, collection, model);
+      return collection;
+    },
+  );
+  return value === null ? collection : value;
+}
+
+function initializeMap(
+  response: Response,
+  map: Map<any, any>,
+  model: Array<any>,
+): void {
   if (!isArray(model) || isServerReferenceObject(response, model)) {
     throw new Error('Invalid Map initializer.');
   }
@@ -1271,11 +1301,15 @@ function createMap(
   }
   // This needs to come first to prevent the model from being consumed again in case of a cyclic reference.
   (model as any).$$consumed = true;
-  const map = new Map(model);
-  return map;
+  // The constructor checks the entries.
+  new Map(model).forEach((value, key) => map.set(key, value));
 }
 
-function createSet(response: Response, model: Array<any>): Set<any> {
+function initializeSet(
+  response: Response,
+  set: Set<any>,
+  model: Array<any>,
+): void {
   if (!isArray(model) || isServerReferenceObject(response, model)) {
     throw new Error('Invalid Set initializer.');
   }
@@ -1284,8 +1318,9 @@ function createSet(response: Response, model: Array<any>): Set<any> {
   }
   // This needs to come first to prevent the model from being consumed again in case of a cyclic reference.
   (model as any).$$consumed = true;
-  const set = new Set(model);
-  return set;
+  for (let i = 0; i < model.length; i++) {
+    set.add(model[i]);
+  }
 }
 
 function extractIterator(response: Response, model: Array<any>): Iterator<any> {
@@ -1480,9 +1515,15 @@ function parseReadableStream<T>(
   });
   let previousBlockedChunk: SomeChunk<T> | null = null;
   function enqueue(value: T): void {
-    if (type === 'bytes' && !ArrayBuffer.isView(value)) {
-      flightController.error(new Error('Invalid data for bytes stream.'));
-      return;
+    if (type === 'bytes') {
+      if (!ArrayBuffer.isView(value)) {
+        flightController.error(new Error('Invalid data for bytes stream.'));
+        return;
+      }
+      if ((value as any).byteLength === 0) {
+        // An empty stream has this, and a byte stream throws for an empty chunk.
+        return;
+      }
     }
     controller.enqueue(value);
   }
@@ -1756,12 +1797,26 @@ function parseModelString(
       case 'Q': {
         // Map
         const ref = value.slice(2);
-        return getOutlinedModel(response, ref, obj, key, null, createMap);
+        return getOutlinedCollection(
+          response,
+          ref,
+          obj,
+          key,
+          new Map(),
+          initializeMap,
+        );
       }
       case 'W': {
         // Set
         const ref = value.slice(2);
-        return getOutlinedModel(response, ref, obj, key, null, createSet);
+        return getOutlinedCollection(
+          response,
+          ref,
+          obj,
+          key,
+          new Set(),
+          initializeSet,
+        );
       }
       case 'K': {
         // FormData

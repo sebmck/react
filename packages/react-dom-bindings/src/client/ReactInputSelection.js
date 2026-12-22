@@ -8,8 +8,7 @@
 import getActiveElement from './getActiveElement';
 import getNodeName from './getNodeName';
 
-import {getOffsets, setOffsets} from './ReactDOMSelection';
-import {ELEMENT_NODE} from './HTMLNodeType';
+import {ELEMENT_NODE, TEXT_NODE} from './HTMLNodeType';
 
 function isSameOriginFrame(iframe) {
   try {
@@ -106,7 +105,9 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
   if (
     curFocusedElem !== priorFocusedElem &&
     priorFocusedElem &&
-    priorFocusedElem.isConnected
+    priorFocusedElem.isConnected &&
+    // If its iframe was removed, it's still in a document, but that has no window.
+    priorFocusedElem.ownerDocument.defaultView != null
   ) {
     if (
       priorSelectionRange !== null &&
@@ -142,45 +143,46 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
 }
 
 /**
- * @getSelection: Gets the selection bounds of a focused textarea, input or
- * contentEditable node.
- * -@input: Look up selection bounds of this input
- * -@return {start: selectionStart, end: selectionEnd}
+ * Gets the selection of a field, or of an element that can be edited.
  */
 export function getSelection(input) {
-  let selection;
-
   if ('selectionStart' in input) {
-    // Modern browser with input or textarea.
-    selection = {
-      start: input.selectionStart,
-      end: input.selectionEnd,
-    };
-  } else {
-    // Content editable.
-    selection = getOffsets(input);
+    return {start: input.selectionStart, end: input.selectionEnd};
   }
-
-  return selection || {start: 0, end: 0};
+  // An update keeps the nodes that are still needed, so the selection can go back to the
+  // same ones.
+  const selection = input.ownerDocument.getSelection();
+  if (!selection) {
+    // Firefox has none in an iframe that isn't displayed.
+    return null;
+  }
+  const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
+  return {anchorNode, anchorOffset, focusNode, focusOffset};
 }
 
-/**
- * @setSelection: Sets the selection bounds of a textarea or input and focuses
- * the input.
- * -@input     Set selection bounds of this input or textarea
- * -@offsets   Object of same form that is returned from get*
- */
-export function setSelection(input, offsets) {
-  const start = offsets.start;
-  let end = offsets.end;
-  if (end === undefined) {
-    end = start;
-  }
-
+/** @noinline */
+export function setSelection(input, selection) {
   if ('selectionStart' in input) {
-    input.selectionStart = start;
-    input.selectionEnd = Math.min(end, input.value.length);
+    input.selectionStart = selection.start;
+    input.selectionEnd = Math.min(selection.end, input.value.length);
   } else {
-    setOffsets(input, offsets);
+    const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
+    if (input.contains(anchorNode) && input.contains(focusNode)) {
+      input.ownerDocument
+        .getSelection()
+        .setBaseAndExtent(
+          anchorNode,
+          limitOffset(anchorNode, anchorOffset),
+          focusNode,
+          limitOffset(focusNode, focusOffset),
+        );
+    }
   }
+}
+
+function limitOffset(node, offset) {
+  return Math.min(
+    offset,
+    node.nodeType === TEXT_NODE ? node.length : node.childNodes.length,
+  );
 }

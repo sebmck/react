@@ -13,8 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 
 import {isChanging, track, trackHydrated} from './inputValueTracking';
-import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
 let didWarnValDefaultVal = false;
 
@@ -69,12 +68,12 @@ export function updateTextarea(
   const node: HTMLTextAreaElement = element as any;
   const stringValue = value != null ? toString(getToStringValue(value)) : null;
   // To avoid side effects (such as losing text selection), only set value if changed
-  if (stringValue !== null && stringValue !== node.value) {
-    if (isChanging(node, value !== lastProps.value)) {
-      restoreAfterEvent(node);
-    } else {
-      node.value = stringValue;
-    }
+  if (
+    stringValue !== null &&
+    stringValue !== node.value &&
+    !isChanging(node, value !== lastProps.value, value)
+  ) {
+    node.value = stringValue;
   }
   const newDefaultValue =
     defaultValue != null
@@ -85,6 +84,7 @@ export function updateTextarea(
   }
 }
 
+/** @noinline */
 export function initTextarea(element: Element, props: Object): void {
   const node: HTMLTextAreaElement = element as any;
 
@@ -139,6 +139,7 @@ export function initTextarea(element: Element, props: Object): void {
   track(node as any, node.value);
 }
 
+/** @noinline */
 export function hydrateTextarea(
   element: Element,
   value: ?string,
@@ -156,7 +157,7 @@ export function hydrateTextarea(
   // that any change event that fires will trigger onChange on the actual
   // current value.
   const stringValue = toString(getToStringValue(initialValue));
-  if (trackHydrated(node as any, stringValue)) {
+  if (trackHydrated(node as any, stringValue, stringValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);

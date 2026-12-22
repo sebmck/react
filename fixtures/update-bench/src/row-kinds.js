@@ -269,6 +269,17 @@ export const ROW_KINDS = {
       ))}
     </ul>
   ),
+  'number in a text': ({value}) => (
+    <li>
+      Row {value} of <i>all</i>
+    </li>
+  ),
+  'text added': ({value}) => (
+    <li>
+      {value % 2 ? 'text' : null}
+      <i>same</i>
+    </li>
+  ),
 
   // Special props
   innerHTML: ({value}) =>

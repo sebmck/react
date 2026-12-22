@@ -8,7 +8,7 @@
  */
 
 import type {Fiber} from './ReactInternalTypes';
-import type {Container, Instance, SuspenseInstance} from './ReactFiberConfig';
+import type {SuspenseInstance} from './ReactFiberConfig';
 
 import {
   clearSuspenseBoundary,
@@ -27,6 +27,7 @@ import {
   commitHostHydratedContainer,
   commitHostHydratedInstances,
   commitShowHideSuspenseBoundary,
+  isHostContainer,
 } from './ReactFiberCommitHostEffects';
 import {
   commitActivityHydrationCallbacks,
@@ -49,6 +50,7 @@ import {
   tryToClaimNextHydratableTextInstance,
   upgradeHydrationErrorsToRecoverable,
 } from './ReactFiberHydrationContext';
+import {getPermanentFiber} from './ReactFiberPermanentFiber';
 import {throwWhileHydrating} from './ReactFiberThrow';
 import {
   getTreeId,
@@ -58,17 +60,14 @@ import {
 import {retryDehydratedSuspenseBoundary} from './ReactFiberWorkLoop';
 
 function commitDehydratedFragmentDeletion(
-  hostParent: Instance | Container,
-  hostParentIsContainer: boolean,
+  hostParent: Fiber,
   suspenseInstance: SuspenseInstance,
 ): void {
-  if (hostParentIsContainer) {
-    clearSuspenseBoundaryFromContainer(
-      hostParent as any as Container,
-      suspenseInstance,
-    );
+  const parent = hostParent.stateNode;
+  if (isHostContainer(hostParent)) {
+    clearSuspenseBoundaryFromContainer(parent.containerInfo, suspenseInstance);
   } else {
-    clearSuspenseBoundary(hostParent as any as Instance, suspenseInstance);
+    clearSuspenseBoundary(parent, suspenseInstance);
   }
 }
 
@@ -79,7 +78,8 @@ function registerDehydratedSuspenseRetry(
 ): void {
   registerSuspenseInstanceRetry(
     suspenseInstance,
-    retryDehydratedSuspenseBoundary.bind(null, finishedWork),
+    // The other one keeps its state, also once this one shows something else.
+    retryDehydratedSuspenseBoundary.bind(null, getPermanentFiber(finishedWork)),
   );
 }
 
@@ -116,6 +116,7 @@ export type HydrationImplementation = {
 };
 
 // This is a function because these modules import each other.
+/** @noinline */
 function createHydrationImplementation(): HydrationImplementation {
   return {
     claimHydratableSingleton,

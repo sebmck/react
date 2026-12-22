@@ -975,7 +975,27 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'map', other: 'later'},
       }));
 
-    // @gate FIXME
+    it('collections used twice in an object while their module loads', () =>
+      runGraph({
+        nodes: {
+          ready: {module: 'export-0'},
+          set: {set: ['ready']},
+          map: {map: [['ready', 'set']]},
+          object: {object: {first: 'map', second: 'map', third: 'set'}},
+        },
+        roots: {entry: 'object', other: 'map'},
+      }));
+
+    it('Map with an object that refers back to it', () =>
+      runGraph({
+        nodes: {
+          key: {value: 'key'},
+          map: {map: [['key', 'item']]},
+          item: {object: {map: 'map'}},
+        },
+        roots: {entry: 'map', other: 'item'},
+      }));
+
     it('Set containing itself', () =>
       runGraph({
         nodes: {
@@ -985,7 +1005,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'set', other: 'set'},
       }));
 
-    // @gate FIXME
     it('Map containing itself', () =>
       runGraph({
         nodes: {
@@ -1001,7 +1020,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'map', other: 'map'},
       }));
 
-    // @gate FIXME
     it('two collections containing each other', () =>
       runGraph({
         nodes: {
@@ -1262,7 +1280,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'component', other: 'data'},
       }));
 
-    // @gate FIXME || !__DEV__
     it('suspended server component element used twice', () =>
       runGraph({
         nodes: {
@@ -1298,16 +1315,12 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         }
       }));
 
-    // This hangs in DEV until an Error's cause refers to the row it was
-    // written to.
-    // eslint-disable-next-line jest/no-disabled-tests
-    it.skip('an Error that is its own cause', () =>
+    it('an Error that is its own cause', () =>
       runGraph({
         nodes: {error: {error: 'self cause', cause: 'error'}},
         roots: {entry: 'error', other: 'error'},
       }));
 
-    // @gate FIXME || !__DEV__
     it('Error whose cause is still loading', () =>
       runGraph({
         nodes: {
@@ -1330,9 +1343,7 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
   });
 
   describe('other graphs', () => {
-    // This hangs until colons in reference paths are escaped.
-    // eslint-disable-next-line jest/no-disabled-tests
-    it.skip.each([':', '%3A:', ':%25:'])(
+    it.each([':', '%3A:', ':%25:'])(
       'a cycle through the property name %j',
       key =>
         runGraph({
@@ -1367,9 +1378,7 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         afterEof: true,
       }));
 
-    // Node fails this in DEV until debug info reuses a value's reference.
-    // eslint-disable-next-line jest/no-disabled-tests
-    it.skip('a Promise resolves before another value containing it finishes loading', () =>
+    it('a Promise resolves before another value containing it finishes loading', () =>
       runGraph({
         nodes: {
           value: {value: null},
@@ -1422,7 +1431,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
                   'aggregate error',
                   'fragment',
                   'undefined',
-                  'colon',
                 ],
               }),
               seed,

@@ -43,6 +43,13 @@ describe('ReactDOMFormFields', () => {
 
   const find = id => container.querySelector('#' + id);
 
+  // `root` has the other one already.
+  function replaceContainer() {
+    document.body.removeChild(container);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  }
+
   function typeText(node, value) {
     // Like a person, so without the setter that React follows.
     Object.getOwnPropertyDescriptor(
@@ -314,6 +321,40 @@ describe('ReactDOMFormFields', () => {
     });
     await act(() => select.dispatchEvent(new Event('change', {bubbles: true})));
     expect(select.value).toBe('b');
+  });
+
+  // https://github.com/react/react/issues/31358
+  it('does not lose a change if a parent renders before onChange is called', async () => {
+    function App() {
+      const [count, setCount] = React.useState(0);
+      const update = () => ReactDOM.flushSync(() => setCount(n => n + 1));
+      return (
+        <div
+          id="parent"
+          data-count={count}
+          onClick={update}
+          onClickCapture={update}
+          onInput={update}
+          onInputCapture={update}>
+          <Fields />
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    await fillFields();
+    expect(readFields()).toEqual({
+      text: 'hi',
+      number: '12',
+      checkbox: true,
+      radio: 'b',
+      select: 'b',
+      multiple: ['b', 'c'],
+    });
+    expect(log).toEqual(['checkbox true']);
+    expect(find('parent').dataset.count).not.toBe('0');
+    await act(() => find('checkbox').click());
+    expect(log).toEqual(['checkbox true', 'checkbox false']);
+    expect(readFields().checkbox).toBe(false);
   });
 
   it('writes the state that was set for a change right away', async () => {
@@ -800,5 +841,442 @@ describe('ReactDOMFormFields', () => {
     setLater = false;
     expect(await click('controlled')).toBe(false);
     expect(log).toEqual(['uncontrolled']);
+  });
+
+  // Regression tests for #20065. Each browser ends a composition in another order.
+  it.each(['like Chromium', 'like Firefox', 'without the end reaching React'])(
+    'does not write to a field while text is composed, %s',
+    async kind => {
+      let setLater;
+      function App() {
+        const [value, setValue] = React.useState('');
+        setLater = setValue;
+        return (
+          <div id="parent">
+            <input
+              id="text"
+              value={value}
+              onChange={e => {
+                log.push(e.target.value);
+                setValue(e.target.value.toUpperCase());
+              }}
+            />
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      const {get, set} = Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      );
+      const writes = [];
+      const {set: trackedSet} = Object.getOwnPropertyDescriptor(node, 'value');
+      Object.defineProperty(node, 'value', {
+        configurable: true,
+        get,
+        set(value) {
+          writes.push(value);
+          trackedSet.call(this, value);
+        },
+      });
+      const dispatch = event => act(() => void node.dispatchEvent(event));
+      const input = (value, isComposing) => {
+        set.call(node, value);
+        return dispatch(new InputEvent('input', {bubbles: true, isComposing}));
+      };
+      const composition = type =>
+        dispatch(new CompositionEvent('composition' + type, {bubbles: true}));
+      if (kind === 'without the end reaching React') {
+        find('parent').addEventListener('compositionend', e =>
+          e.stopPropagation(),
+        );
+      }
+
+      node.focus();
+      await composition('start');
+      await input('n', true);
+      await input('ni', true);
+      // Not in an event of the field.
+      await act(() => setLater('OTHER'));
+      expect(node.value).toBe('ni');
+      if (kind === 'like Firefox') {
+        set.call(node, 'nihon');
+        // There's nothing between these two.
+        await act(() => {
+          node.dispatchEvent(
+            new CompositionEvent('compositionend', {bubbles: true}),
+          );
+          expect(node.value).toBe('nihon');
+          node.dispatchEvent(new InputEvent('input', {bubbles: true}));
+        });
+      } else {
+        await input('nihon', true);
+        expect(writes).toEqual([]);
+        await composition('end');
+      }
+      expect(log).toEqual(['n', 'ni', 'nihon']);
+      expect(writes).toEqual(['NIHON']);
+      expect(node.value).toBe('NIHON');
+
+      // After that, everything is written right away again.
+      await input('NIHONa', false);
+      expect(node.value).toBe('NIHONA');
+    },
+  );
+
+  it('writes to a field again if it was removed while text was composed', async () => {
+    const render = value =>
+      act(() =>
+        root.render(
+          <div id="parent">
+            <input id="text" value={value} readOnly={true} />
+          </div>,
+        ),
+      );
+    await render('a');
+    const node = find('text');
+    node.focus();
+    node.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true}),
+    );
+    await render('b');
+    expect(node.value).toBe('a');
+    // Firefox and Safari don't fire blur for this.
+    node.addEventListener('blur', e => e.stopImmediatePropagation(), true);
+    const parent = find('parent');
+    parent.removeChild(node);
+    parent.appendChild(node);
+    await render('c');
+    expect(node.value).toBe('c');
+  });
+
+  it('writes to a field again if a composition ends without an event', async () => {
+    const render = value =>
+      act(() =>
+        root.render(<textarea id="text" value={value} readOnly={true} />),
+      );
+    await render('a');
+    const node = find('text');
+    node.focus();
+    node.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true}),
+    );
+    await render('b');
+    expect(node.value).toBe('a');
+    node.dispatchEvent(new Event('blur'));
+    expect(node.value).toBe('b');
+  });
+
+  it.each(['input', 'textarea'])(
+    'clears the %s after its text was sent while it was composed',
+    async Tag => {
+      function App() {
+        const [value, setValue] = React.useState('');
+        return (
+          <>
+            <Tag
+              id="text"
+              value={value}
+              onChange={e => setValue(e.target.value)}
+            />
+            <button id="send" onClick={() => setValue('')} />
+          </>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      node.focus();
+      node.dispatchEvent(
+        new CompositionEvent('compositionstart', {bubbles: true}),
+      );
+      const {set} = Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      );
+      set.call(node, 'hey');
+      await act(
+        () =>
+          void node.dispatchEvent(
+            new InputEvent('input', {bubbles: true, isComposing: true}),
+          ),
+      );
+      // The button doesn't take the focus.
+      await act(() => find('send').click());
+      expect(node.value).toBe('');
+    },
+  );
+
+  it.each(['a script', 'a reset'])(
+    'writes to a field again after %s ended the composition',
+    async how => {
+      let setValue;
+      function App() {
+        const [value, _setValue] = React.useState('');
+        setValue = _setValue;
+        return (
+          <form id="form">
+            <input id="text" value={value} onChange={() => {}} />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      node.focus();
+      node.dispatchEvent(
+        new CompositionEvent('compositionstart', {bubbles: true}),
+      );
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      ).set.call(node, 'hey');
+      await act(() => setValue('other'));
+      expect(node.value).toBe('hey');
+      // Chromium has no event for this.
+      await act(() => {
+        if (how === 'a script') {
+          node.value = '';
+        } else {
+          find('form').reset();
+        }
+      });
+      await act(() => setValue('new'));
+      expect(node.value).toBe('new');
+    },
+  );
+
+  // Regression test for #21801
+  it('updates the state if the browser restores fields after React rendered', async () => {
+    await act(() =>
+      root.render(
+        <>
+          <Fields />
+          <input
+            id="uncontrolled"
+            onChange={e => log.push('uncontrolled ' + e.target.value)}
+          />
+        </>,
+      ),
+    );
+    const restore = (node, name, value) =>
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        name,
+      ).set.call(node, value);
+    restore(find('text'), 'value', 'hi');
+    restore(find('number'), 'value', '12');
+    restore(find('checkbox'), 'checked', true);
+    restore(find('radio-b'), 'checked', true);
+    restore(find('uncontrolled'), 'value', 'x');
+    find('select').value = 'b';
+    find('multiple').options[0].selected = false;
+    find('multiple').options[1].selected = true;
+    find('multiple').options[2].selected = true;
+
+    const show = () =>
+      act(() => {
+        window.dispatchEvent(new Event('pageshow'));
+      });
+    await show();
+    expect(log).toEqual(['checkbox true', 'uncontrolled x']);
+    expect(readFields()).toEqual(filledFields);
+    // It's in the state too, so it stays.
+    await act(() =>
+      root.render(
+        <>
+          <Fields />
+          <input id="uncontrolled" />
+        </>,
+      ),
+    );
+    expect(readFields()).toEqual(filledFields);
+    log = [];
+    await show();
+    expect(log).toEqual([]);
+  });
+
+  it('restores a field again if the app rejects what the browser restored', async () => {
+    let setDialog;
+    function App() {
+      const [dialog, _setDialog] = React.useState(null);
+      setDialog = _setDialog;
+      const reject = e => log.push(e.target.id + ' ' + e.target.value);
+      return (
+        <>
+          <input id="text" value="state" onChange={reject} />
+          <select id="select" value="a" onChange={reject}>
+            <option>a</option>
+            <option>b</option>
+          </select>
+          {['a', 'b'].map(option => (
+            <input
+              key={option}
+              id={'radio-' + option}
+              type="radio"
+              name="radio"
+              value={option}
+              checked={option === 'a'}
+              onChange={reject}
+            />
+          ))}
+          {dialog &&
+            ReactDOM.createPortal(
+              <textarea id="portal" value="state" onChange={reject} />,
+              dialog,
+            )}
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    const dialog = document.createElement('div');
+    document.body.appendChild(dialog);
+    await act(() => setDialog(dialog));
+
+    const restore = (node, name, value) =>
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        name,
+      ).set.call(node, value);
+    const portal = dialog.firstChild;
+    restore(find('text'), 'value', 'hi');
+    restore(find('radio-b'), 'checked', true);
+    restore(portal, 'value', 'hey');
+    find('select').value = 'b';
+    const show = () =>
+      act(() => {
+        window.dispatchEvent(new Event('pageshow'));
+      });
+    await show();
+    // Each once. In which order depends on jsdom.
+    expect(log.sort()).toEqual([
+      'portal hey',
+      'radio-b b',
+      'select b',
+      'text hi',
+    ]);
+    expect(find('text').value).toBe('state');
+    expect(find('select').value).toBe('a');
+    expect(find('radio-a').checked).toBe(true);
+    expect(portal.value).toBe('state');
+
+    log = [];
+    await show();
+    expect(log).toEqual([]);
+    document.body.removeChild(dialog);
+  });
+
+  it('does not call onChange for what the browser made of a value', async () => {
+    let setIsUpdated;
+    function App() {
+      const [isUpdated, _setIsUpdated] = React.useState(false);
+      setIsUpdated = _setIsUpdated;
+      const change = e => log.push(e.target.id);
+      return (
+        <>
+          <input
+            id="range"
+            type="range"
+            max={100}
+            value={isUpdated ? 150 : 50}
+            onChange={change}
+          />
+          <textarea
+            id="textarea"
+            value={isUpdated ? 'one\r\ntwo' : 'one'}
+            onChange={change}
+          />
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => setIsUpdated(true));
+    expect(find('range').value).toBe('100');
+    expect(find('textarea').value).toBe('one\ntwo');
+    // The page has loaded, and nobody changed anything.
+    await act(() => {
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    expect(log).toEqual([]);
+  });
+
+  it('shows the value of the props if the HTML has another one', async () => {
+    const App = ({value}) => (
+      <>
+        <input
+          id="text"
+          value={value}
+          onChange={e => log.push(e.target.value)}
+        />
+        <input id="hidden" type="hidden" value={value} />
+        <input id="uncontrolled" defaultValue={value} />
+        <input id="checkbox" type="checkbox" value={value} />
+        <textarea id="textarea" value={value} onChange={() => {}} />
+        <textarea id="uncontrolled-textarea" defaultValue={value} />
+      </>
+    );
+    replaceContainer();
+    container.innerHTML = ReactDOMServer.renderToString(<App value="server" />);
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App value="client" />);
+    });
+    expect(
+      Array.from(container.children, field => [field.id, field.value]),
+    ).toEqual([
+      ['text', 'client'],
+      ['hidden', 'client'],
+      ['uncontrolled', 'client'],
+      ['checkbox', 'client'],
+      ['textarea', 'client'],
+      ['uncontrolled-textarea', 'client'],
+    ]);
+    expect(find('hidden').getAttribute('value')).toBe('client');
+
+    // Nobody changed anything yet, and what was in the HTML is a change now.
+    expect(log).toEqual([]);
+    await act(() => typeText(find('text'), 'server'));
+    expect(log).toEqual(['server']);
+    expect(find('text').value).toBe('client');
+  });
+
+  it('resets a checkbox to the props if the HTML has something else', async () => {
+    const App = ({checked}) => (
+      <form>
+        <input
+          id="checkbox"
+          type="checkbox"
+          defaultChecked={checked}
+          suppressHydrationWarning={true}
+        />
+      </form>
+    );
+    replaceContainer();
+    container.innerHTML = ReactDOMServer.renderToString(
+      <App checked={false} />,
+    );
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App checked={true} />);
+    });
+    await act(() => container.firstChild.reset());
+    expect(find('checkbox').checked).toBe(true);
+  });
+
+  it('calls the reset function of a form if a library replaced it', async () => {
+    const form = React.createRef();
+    await act(() =>
+      root.render(
+        <form ref={form} action={() => {}}>
+          <input id="text" />
+        </form>,
+      ),
+    );
+    const {reset} = form.current;
+    form.current.reset = function () {
+      log.push('reset');
+      reset.call(this);
+    };
+    find('text').value = 'typed';
+    await act(() => form.current.requestSubmit());
+    expect(log).toEqual(['reset']);
+    expect(find('text').value).toBe('');
   });
 });

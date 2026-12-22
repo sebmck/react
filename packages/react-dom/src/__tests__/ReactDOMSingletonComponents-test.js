@@ -269,7 +269,6 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.style.backgroundColor).toBe('blue');
   });
 
-  // @gate TODO
   it('clears dangerouslySetInnerHTML when it becomes undefined', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
@@ -297,7 +296,62 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.textContent).toBe('');
   });
 
-  // @gate TODO
+  it('keeps what other components have in the head when its dangerouslySetInnerHTML is removed', async () => {
+    const root = ReactDOMClient.createRoot(document);
+    const resources = [
+      <title key="title">Title</title>,
+      <link key="author" rel="author" href="author" />,
+      <link
+        key="stylesheet"
+        rel="stylesheet"
+        href="styles.css"
+        precedence="default"
+      />,
+    ];
+    const render = async (head, children) => {
+      root.render(
+        <html>
+          {head}
+          <body>{children}</body>
+        </html>,
+      );
+      // First a preload can load, and then the stylesheet.
+      for (let i = 0; i < 3; i++) {
+        await waitForAll([]);
+        document
+          .querySelectorAll('link')
+          .forEach(link =>
+            link.dispatchEvent(new document.defaultView.Event('load')),
+          );
+      }
+      return Array.from(
+        document.head.querySelectorAll(':not([rel="preload"])'),
+        node => node.outerHTML,
+      ).sort();
+    };
+    const others = [
+      '<link rel="author" href="author">',
+      '<link rel="stylesheet" href="styles.css" data-precedence="default">',
+      '<title>Title</title>',
+    ];
+    const oldHead = (
+      <head dangerouslySetInnerHTML={{__html: '<meta name="old">'}} />
+    );
+
+    expect(await render(oldHead, null)).toEqual(['<meta name="old">']);
+    expect(await render(oldHead, resources)).toEqual(
+      [...others, '<meta name="old">'].sort(),
+    );
+    const newHead = (
+      <head>
+        <meta name="new" itemProp="new" />
+      </head>
+    );
+    expect(await render(newHead, resources)).toEqual(
+      [...others, '<meta name="new" itemprop="new">'].sort(),
+    );
+  });
+
   it('clears dangerouslySetInnerHTML when __html becomes undefined', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
@@ -374,7 +428,6 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.innerHTML).toBe('<span>managed HTML</span>');
   });
 
-  // @gate TODO
   it('replaces dangerouslySetInnerHTML with singleton children', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
@@ -401,6 +454,27 @@ describe('ReactDOM HostSingleton', () => {
     await waitForAll([]);
 
     expect(body.innerHTML).toBe('<span>managed child</span>');
+  });
+
+  it('replaces dangerouslySetInnerHTML with text in a singleton', async () => {
+    const root = ReactDOMClient.createRoot(document);
+    const render = body =>
+      root.render(
+        <html>
+          <head />
+          {body}
+        </html>,
+      );
+
+    render(<body dangerouslySetInnerHTML={{__html: '<div>html</div>'}} />);
+    await waitForAll([]);
+    render(<body>text</body>);
+    await waitForAll([]);
+    expect(document.body.innerHTML).toBe('text');
+
+    render(<body dangerouslySetInnerHTML={{__html: '<div>html</div>'}} />);
+    await waitForAll([]);
+    expect(document.body.innerHTML).toBe('<div>html</div>');
   });
 
   // @gate TODO
@@ -1379,6 +1453,73 @@ describe('ReactDOM HostSingleton', () => {
     move(document.body, child);
     move(child, document.body);
     expect(log).toEqual([]);
+    await act(() => root.unmount());
+  });
+
+  it('keeps attributes that React did not render if it mounts again', async () => {
+    const {act} = require('internal-test-utils');
+    const root = ReactDOMClient.createRoot(document);
+    const renderPage = language =>
+      act(() =>
+        root.render(
+          <html key={language} lang={language}>
+            <head />
+            <body>{language}</body>
+          </html>,
+        ),
+      );
+    const html = document.documentElement;
+    html.setAttribute('data-stale', 'yes');
+    await renderPage('en');
+    // This was there before React, so it's still replaced.
+    expect(html.hasAttribute('data-stale')).toBe(false);
+
+    html.setAttribute('data-theme', 'dark');
+    await renderPage('de');
+    expect(html.getAttribute('lang')).toBe('de');
+    expect(html.getAttribute('data-theme')).toBe('dark');
+    await act(() => root.unmount());
+    expect(html.hasAttribute('lang')).toBe(false);
+  });
+
+  it('handles events if the container is inside of the body that it renders', async () => {
+    const ReactDOM = require('react-dom');
+    const {act} = require('internal-test-utils');
+    const inner = document.createElement('div');
+    document.body.appendChild(inner);
+    const log = [];
+    const root = ReactDOMClient.createRoot(inner);
+    await act(() =>
+      root.render(
+        <html>
+          <body onMouseEnter={() => log.push('enter body')}>
+            <button onClick={() => log.push('button')} />
+            {ReactDOM.createPortal(
+              <a onClick={() => log.push('portal')} />,
+              document.body,
+            )}
+          </body>
+        </html>,
+      ),
+    );
+    assertConsoleErrorDev([
+      'In HTML, <html> cannot be a child of <div>.\n' +
+        'This will cause a hydration error.\n' +
+        '    in html (at **)',
+    ]);
+    const {MouseEvent} = document.defaultView;
+    const click = selector =>
+      document
+        .querySelector(selector)
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    // Both of these never came back.
+    click('a');
+    click('button');
+    expect(log).toEqual(['portal', 'button']);
+    document
+      .querySelector('a')
+      .dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    expect(log).toEqual(['portal', 'button', 'enter body']);
     await act(() => root.unmount());
   });
 });

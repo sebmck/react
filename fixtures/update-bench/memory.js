@@ -6,6 +6,7 @@
 const {
   findBuilds,
   bundleWithBuild,
+  withBrowser,
   withNewPage,
   getMedian,
   saveRuns,
@@ -71,6 +72,7 @@ function withApp(script, html, callback) {
     if (html !== undefined) {
       await page.evaluate(text => (window.serverHTML = text), html);
     }
+    await page.evaluate(() => memory.fillNumberCache());
     const result = await callback(page);
     if (errors.length > 0) {
       throw errors[0];
@@ -244,4 +246,4 @@ async function main() {
   }
 }
 
-main();
+withBrowser(main);

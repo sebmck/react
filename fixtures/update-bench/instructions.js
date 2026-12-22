@@ -17,6 +17,7 @@ const {
   bundleWithBuild,
   getMedian,
   saveRuns,
+  withBrowser,
   withNewPage,
 } = require('./builds');
 const {startCounters, findRendererProcess, JS_FLAGS} = require('./counters');
@@ -116,4 +117,4 @@ async function main() {
   counters.stop();
 }
 
-main();
+withBrowser(main);

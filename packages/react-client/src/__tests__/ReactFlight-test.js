@@ -4646,4 +4646,18 @@ describe('ReactFlight', () => {
     expect(clientError.stack).toContain('file:///C:/my%20app/index.js');
     expect(clientError.stack).toContain('file:///d:/app/index.js');
   });
+
+  it('can transport a Map with an object that refers back to it', async () => {
+    const map = new Map();
+    map.set('item', {map});
+    const root = await ReactNoopFlightClient.read(
+      ReactNoopFlightServer.render(map),
+    );
+    expect(root.get('item').map).toBe(root);
+
+    const {nested} = await ReactNoopFlightClient.read(
+      ReactNoopFlightServer.render({nested: map}),
+    );
+    expect(nested.get('item').map).toBe(nested);
+  });
 });

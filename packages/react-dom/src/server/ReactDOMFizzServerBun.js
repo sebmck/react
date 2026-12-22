@@ -21,6 +21,7 @@ import {
   createRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -33,6 +34,8 @@ import {
   createRenderState,
   createRootFormatContext,
 } from 'react-dom-bindings/src/server/ReactFizzConfigDOM';
+
+import {defineAllReady} from './ReactDOMFizzAllReady';
 
 import {ensureCorrectIsomorphicReactVersion} from '../shared/ensureCorrectIsomorphicReactVersion';
 ensureCorrectIsomorphicReactVersion();
@@ -73,6 +76,7 @@ function renderToReadableStream(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -83,6 +87,9 @@ function renderToReadableStream(
         {
           type: 'direct',
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             // $FlowFixMe[incompatible-type]
             startFlowing(request, controller);
           },
@@ -95,8 +102,9 @@ function renderToReadableStream(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 2048},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {

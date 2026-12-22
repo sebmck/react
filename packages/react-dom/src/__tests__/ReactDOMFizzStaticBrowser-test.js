@@ -2056,6 +2056,39 @@ describe('ReactDOMFizzStaticBrowser', () => {
       expect(container.querySelector('template')).toBe(null);
     }
 
+    it('adds the styles of a boundary that is only complete later', async () => {
+      const app = (
+        <main>
+          <Suspense fallback="Loading">
+            <Wait readyAt={1}>
+              <link rel="stylesheet" href="sheet" precedence="default" />
+              <style href="style" precedence="default">
+                {'.a{}'}
+              </style>
+              A
+            </Wait>
+            <Wait>B</Wait>
+          </Suspense>
+        </main>
+      );
+      const first = await prerenderAndAbort(app);
+      const second = await prerenderAndAbort(app, first);
+      expect(document.querySelector('link[rel="stylesheet"]')).toBe(null);
+      const stream = await serverAct(() =>
+        ReactDOMFizzServer.resume(app, second),
+      );
+      await readIntoContainer(stream);
+      // It waits for the stylesheet.
+      expect(container.querySelector('main').textContent).toBe('Loading');
+      const link = document.querySelector('link[rel="stylesheet"]');
+      expect(link.getAttribute('href')).toBe('sheet');
+      const style = document.head.querySelector('style[data-href="style"]');
+      expect(style.getAttribute('media')).toBe(null);
+      await serverAct(() => link.dispatchEvent(new window.Event('load')));
+      jest.runAllTimers();
+      expect(container.querySelector('main').textContent).toBe('AB');
+    });
+
     [false, true].forEach(sync => {
       const how = sync ? 'while it renders' : 'while it waits';
 
@@ -2660,94 +2693,100 @@ describe('ReactDOMFizzStaticBrowser', () => {
     );
   });
 
-  it('reveals a resumed boundary even when the shell outlined a completed boundary', async () => {
-    // Regression test for a segment-id collision between the prerendered shell
-    // and the resume. The prelude flush outlines a large *completed* boundary
-    // into the shell, advancing request.nextSegmentId past the value
-    // getPostponedState snapshotted before the flush. If that snapshot isn't
-    // finalized after the flush, the resume re-allocates ids the shell already
-    // used; in the served document $RC (getElementById, first match) then
-    // reveals the wrong element and the resumed boundary stays on its fallback.
-    // Asserts on the rendered output rather than the segment ids.
-    let prerendering = true;
-    const shellText = 'a'.repeat(800); // > 500 bytes => eligible for outlining
-    const resumeText = 'b'.repeat(800);
+  it.each(['before', 'after'])(
+    'reveals a resumed boundary even when the shell outlined a completed boundary, if the state is stored %s the shell is read',
+    async when => {
+      // Regression test for a segment-id collision between the prerendered shell
+      // and the resume. The prelude flush outlines a large *completed* boundary
+      // into the shell, advancing request.nextSegmentId past the value
+      // getPostponedState snapshotted before the flush. If that snapshot isn't
+      // finalized after the flush, the resume re-allocates ids the shell already
+      // used; in the served document $RC (getElementById, first match) then
+      // reveals the wrong element and the resumed boundary stays on its fallback.
+      // Asserts on the rendered output rather than the segment ids.
+      let prerendering = true;
+      const shellText = 'a'.repeat(800); // > 500 bytes => eligible for outlining
+      const resumeText = 'b'.repeat(800);
 
-    // Completes during the prerender; large enough that the prelude flush
-    // outlines it into the shell.
-    function ShellBoundary() {
-      return <div>{shellText}</div>;
-    }
-
-    // Suspends during the prerender so its boundary becomes a hole the resume
-    // fills. On resume it renders a nested large boundary that itself outlines,
-    // so the resume allocates fresh segment ids from the postponed seed.
-    function Hole() {
-      if (prerendering) {
-        return React.use(theInfinitePromise);
+      // Completes during the prerender; large enough that the prelude flush
+      // outlines it into the shell.
+      function ShellBoundary() {
+        return <div>{shellText}</div>;
       }
-      return (
-        <Suspense fallback="LoadingC">
-          <div>{resumeText}</div>
-        </Suspense>
-      );
-    }
 
-    function App() {
-      return (
-        <div>
-          <Suspense fallback="LoadingA">
-            <ShellBoundary />
+      // Suspends during the prerender so its boundary becomes a hole the resume
+      // fills. On resume it renders a nested large boundary that itself outlines,
+      // so the resume allocates fresh segment ids from the postponed seed.
+      function Hole() {
+        if (prerendering) {
+          return React.use(theInfinitePromise);
+        }
+        return (
+          <Suspense fallback="LoadingC">
+            <div>{resumeText}</div>
           </Suspense>
-          <Suspense fallback="LoadingB">
-            <Hole />
-          </Suspense>
-        </div>
-      );
-    }
+        );
+      }
 
-    const controller = new AbortController();
-    let pendingResult;
-    await serverAct(() => {
-      pendingResult = ReactDOMFizzStatic.prerender(<App />, {
-        signal: controller.signal,
-        progressiveChunkSize: 100, // force the completed boundary to outline
-        onError() {},
+      function App() {
+        return (
+          <div>
+            <Suspense fallback="LoadingA">
+              <ShellBoundary />
+            </Suspense>
+            <Suspense fallback="LoadingB">
+              <Hole />
+            </Suspense>
+          </div>
+        );
+      }
+
+      const controller = new AbortController();
+      let pendingResult;
+      await serverAct(() => {
+        pendingResult = ReactDOMFizzStatic.prerender(<App />, {
+          signal: controller.signal,
+          progressiveChunkSize: 100, // force the completed boundary to outline
+          onError() {},
+        });
       });
-    });
-    await serverAct(() => controller.abort());
-    const prerendered = await pendingResult;
-    expect(prerendered.postponed).not.toBe(null);
+      await serverAct(() => controller.abort());
+      const prerendered = await pendingResult;
+      expect(prerendered.postponed).not.toBe(null);
 
-    const shellHTML = await readContent(prerendered.prelude);
+      const storedBefore = JSON.stringify(prerendered.postponed);
+      const shellHTML = await readContent(prerendered.prelude);
+      const storedState =
+        when === 'before'
+          ? storedBefore
+          : JSON.stringify(prerendered.postponed);
 
-    prerendering = false;
-    const resumed = await serverAct(() =>
-      ReactDOMFizzServer.resume(
-        <App />,
-        JSON.parse(JSON.stringify(prerendered.postponed)),
-        {onError() {}},
-      ),
-    );
-    const resumeHTML = await readContent(resumed);
+      prerendering = false;
+      const resumed = await serverAct(() =>
+        ReactDOMFizzServer.resume(<App />, JSON.parse(storedState), {
+          onError() {},
+        }),
+      );
+      const resumeHTML = await readContent(resumed);
 
-    // Run the shell and the resume as one served document so the completion
-    // instructions ($RC) execute against both together, the way a browser does.
-    const temp = document.createElement('div');
-    temp.innerHTML = shellHTML + resumeHTML;
-    await insertNodesAndExecuteScripts(temp, container, null);
-    jest.runAllTimers();
+      // Run the shell and the resume as one served document so the completion
+      // instructions ($RC) execute against both together, the way a browser does.
+      const temp = document.createElement('div');
+      temp.innerHTML = shellHTML + resumeHTML;
+      await insertNodesAndExecuteScripts(temp, container, null);
+      jest.runAllTimers();
 
-    // Both boundaries reveal their own content. Without the fix the resumed
-    // boundary reuses the shell's ids, so its $RC resolves to the shell's
-    // element and it stays on its "LoadingC" fallback.
-    expect(getVisibleChildren(container)).toEqual(
-      <div>
-        <div>{shellText}</div>
-        <div>{resumeText}</div>
-      </div>,
-    );
-  });
+      // Both boundaries reveal their own content. Without the fix the resumed
+      // boundary reuses the shell's ids, so its $RC resolves to the shell's
+      // element and it stays on its "LoadingC" fallback.
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          <div>{shellText}</div>
+          <div>{resumeText}</div>
+        </div>,
+      );
+    },
+  );
 
   it('can omit a preamble with an empty shell if no preamble is ready when prerendering finishes', async () => {
     const errors = [];

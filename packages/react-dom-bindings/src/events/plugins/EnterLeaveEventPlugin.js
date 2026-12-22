@@ -57,6 +57,7 @@ const announcedTargets: WeakMap<AnyNativeEvent, null | EventTarget> =
 // Usually, an over event comes right after an out event for the same movement, and
 // then the out event already did everything. Firefox doesn't send one if the element
 // under the mouse was removed.
+/** @noinline */
 function didHandleOutEvent(
   outEventName: string,
   nativeEvent: AnyNativeEvent,

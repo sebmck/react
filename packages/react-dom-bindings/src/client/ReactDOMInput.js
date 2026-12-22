@@ -26,8 +26,7 @@ import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 
 import type {ToStringValue} from './ToStringValue';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
-import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
 let didWarnValueDefaultValue = false;
 let didWarnCheckedDefaultChecked = false;
@@ -124,25 +123,29 @@ export function updateInput(
   const canWrite = !isChanging(
     node,
     value !== lastProps.value || checked !== lastProps.checked,
+    value,
   );
-  if (!canWrite) {
-    restoreAfterEvent(node);
-  }
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value
   // needs to be atomically applied. We can only ensure that by disconnecting
   // the name while do the mutations and then reapply the name after that's done.
-  if (node.type === 'radio' || node.type !== (type || 'text')) {
+  // Reading a property of an element is slow, so this only does it if it can have changed.
+  let currentType = node.type;
+  const isOtherType = currentType !== (type || 'text');
+  if (currentType === 'radio' || isOtherType) {
     node.name = '';
   }
 
-  setOrRemoveAttribute(node, 'type', type);
+  if (isOtherType || type !== lastProps.type) {
+    setOrRemoveAttribute(node, 'type', type);
+    currentType = node.type;
+  }
 
   if (value != null) {
     if (!canWrite) {
       // It's restored after the event.
-    } else if (node.type === 'number') {
+    } else if (currentType === 'number') {
       if (
         // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
         // $FlowFixMe[incompatible-type]
@@ -160,10 +163,13 @@ export function updateInput(
       ) {
         node.value = toString(getToStringValue(value));
       }
-    } else if (node.value !== toString(getToStringValue(value))) {
-      node.value = toString(getToStringValue(value));
+    } else {
+      const nextValue = toString(getToStringValue(value));
+      if (node.value !== nextValue) {
+        node.value = nextValue;
+      }
     }
-  } else if (node.type === 'submit' || node.type === 'reset') {
+  } else if (currentType === 'submit' || currentType === 'reset') {
     // Submit/reset inputs need the attribute removed completely to avoid
     // blank-text buttons.
     node.removeAttribute('value');
@@ -176,7 +182,7 @@ export function updateInput(
   //  3. Otherwise there should be no change
   if (value != null) {
     if (
-      node.type === 'number' &&
+      currentType === 'number' &&
       // We explicitly want to coerce to number here if possible.
       // eslint-disable-next-line
       node.value == (value as any)
@@ -282,6 +288,7 @@ export function initInput(
   track(node, getTrackedValue(node));
 }
 
+/** @noinline */
 export function hydrateInput(
   element: Element,
   value: ?string,
@@ -310,13 +317,18 @@ export function hydrateInput(
       ? 'true'
       : 'false'
     : initialValue;
-  if (trackHydrated(node, knownValue)) {
+  const changed = trackHydrated(
+    node,
+    knownValue,
+    value != null || defaultValue != null ? initialValue : null,
+  );
+  if (node.defaultChecked !== initialChecked) {
+    node.defaultChecked = initialChecked;
+  }
+  if (changed) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
-    // For radio buttons the change event only fires on the selected one.
-    if (node.type !== 'radio' || node.checked) {
-      queueChangeEvent(node);
-    }
+    queueChangeEvent(node);
   }
 }
 
@@ -373,7 +385,8 @@ export function restoreControlledInputState(element: Element, props: Object) {
 }
 
 function setDefaultValue(node: HTMLInputElement, value: ToStringValue) {
-  if (node.defaultValue !== toString(value)) {
-    node.defaultValue = toString(value);
+  const nextValue = toString(value);
+  if (node.defaultValue !== nextValue) {
+    node.defaultValue = nextValue;
   }
 }

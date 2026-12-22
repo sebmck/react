@@ -13,11 +13,8 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
-import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
-import {
-  waitForQueuedChangeEvent,
-  queueChangeEvent,
-} from '../events/ReactDOMEventReplaying';
+import {isChanging} from './inputValueTracking';
+import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 let didWarnValueDefaultValue;
@@ -113,14 +110,11 @@ const knownOptions: WeakMap<
   Set<HTMLOptionElement>,
 > = new WeakMap();
 
-function updateOptions(
+function selectOptions(
   node: HTMLSelectElement,
-  multiple: boolean,
-  propValue: any,
-  setDefaultSelected: boolean,
+  expected: Set<HTMLOptionElement>,
 ) {
   const options = node.options;
-  const expected = getExpectedOptions(node, multiple, propValue);
   knownOptions.set(node, expected);
   for (let i = 0; i < options.length; i++) {
     const option = options[i];
@@ -128,14 +122,29 @@ function updateOptions(
     if (option.selected !== selected) {
       option.selected = selected;
     }
-    if (
-      setDefaultSelected &&
-      selected &&
-      (multiple || option.value === toString(getToStringValue(propValue)))
-    ) {
-      option.defaultSelected = true;
-    }
   }
+}
+
+function updateDefaultOptions(
+  node: HTMLSelectElement,
+  multiple: boolean,
+  defaultValue: any,
+  keepSelection: boolean,
+) {
+  const options = Array.from(node.options);
+  const expected = getExpectedOptions(node, multiple, defaultValue);
+  const selection = keepSelection
+    ? new Set(options.filter(option => option.selected))
+    : expected;
+  // This comes first, because it can change what's selected.
+  options.forEach(option => {
+    option.defaultSelected =
+      expected.has(option) &&
+      (multiple ||
+        (defaultValue != null &&
+          option.value === toString(getToStringValue(defaultValue))));
+  });
+  selectOptions(node, selection);
 }
 
 /**
@@ -260,13 +269,14 @@ export function initSelect(
   const node: HTMLSelectElement = element as any;
   node.multiple = !!multiple;
   if (value != null) {
-    updateOptions(node, !!multiple, value, false);
+    selectOptions(node, getExpectedOptions(node, !!multiple, value));
     observeOptions(node);
   } else if (defaultValue != null) {
-    updateOptions(node, !!multiple, defaultValue, true);
+    updateDefaultOptions(node, !!multiple, defaultValue, false);
   }
 }
 
+/** @noinline */
 export function hydrateSelect(
   element: Element,
   value: ?string,
@@ -277,46 +287,28 @@ export function hydrateSelect(
   if (value != null) {
     observeOptions(node);
   }
-  const options = node.options;
-  const expected = getExpectedOptions(
+  knownOptions.set(
     node,
-    !!multiple,
-    value != null ? value : defaultValue,
+    getExpectedOptions(node, !!multiple, value != null ? value : defaultValue),
   );
-  knownOptions.set(node, expected);
-  for (let i = 0; i < options.length; i++) {
-    if (
-      options[i].selected !== expected.has(options[i]) &&
-      wasChangedBeforeHydration(node)
-    ) {
-      // If the current selection is different than our initial that suggests that the user
-      // changed it before hydration. Queue a replay of the change event.
-      queueChangeEvent(node);
-      return;
-    }
+  if (hasOtherSelection(node) && wasChangedBeforeHydration(node)) {
+    // If the current selection is different than our initial that suggests that the user
+    // changed it before hydration. Queue a replay of the change event.
+    queueChangeEvent(node);
   }
 }
 
-/**
- * Whether this update comes from an event of the select, but doesn't change its
- * value. Between the first event of a click and the `change` event, browsers show
- * the new option already, and React doesn't know about it yet. Writing the old
- * value again would lose it.
- */
-function isBeingUsed(
-  node: HTMLSelectElement,
-  value: any,
-  lastValue: any,
-): boolean {
-  const event: any = window.event;
-  return (
-    !!event &&
-    !event._reactHandled &&
-    !!event.target &&
-    !!event.target.nodeType &&
-    node.contains(event.target) &&
-    toString(getToStringValue(value)) === toString(getToStringValue(lastValue))
+function hasOtherSelection(node: HTMLSelectElement): boolean {
+  const known: any = knownOptions.get(node);
+  return Array.from(node.options).some(
+    option => option.selected !== known.has(option),
   );
+}
+
+// If it isn't controlled, React doesn't know what a person has selected since then.
+export function isSelectionChanged(node: any): boolean {
+  const props: any = getFiberCurrentPropsFromNode(node);
+  return !!props && props.value != null && hasOtherSelection(node);
 }
 
 export function updateSelect(
@@ -327,21 +319,24 @@ export function updateSelect(
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (!waitForQueuedChangeEvent(node)) {
-      if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
-        updateOptions(node, !!multiple, value, false);
-      } else if (window.event.type === 'change') {
-        restoreAfterEvent(node);
-      }
+    const hasNewValue =
+      lastProps === null ||
+      toString(getToStringValue(value)) !==
+        toString(getToStringValue(lastProps.value));
+    if (!isChanging(node, hasNewValue)) {
+      selectOptions(node, getExpectedOptions(node, !!multiple, value));
     }
     observeOptions(node);
-  } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {
-    // For simplicity, reapply `defaultValue` if `multiple` is toggled.
-    if (defaultValue != null) {
-      updateOptions(node, !!multiple, defaultValue, true);
-    } else {
-      // Revert the select back to its default unselected state.
-      updateOptions(node, !!multiple, multiple ? [] : '', false);
+  } else if (lastProps !== null) {
+    const hasNewMultiple = !!lastProps.multiple !== !!multiple;
+    if (
+      hasNewMultiple ||
+      toString(getToStringValue(defaultValue)) !==
+        toString(getToStringValue(lastProps.defaultValue))
+    ) {
+      // A new default is what a reset of the form gives. It's not selected before
+      // that, unless `multiple` is toggled.
+      updateDefaultOptions(node, !!multiple, defaultValue, !hasNewMultiple);
     }
   }
 }
