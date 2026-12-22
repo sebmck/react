@@ -3027,6 +3027,40 @@ describe('ReactDOMViewTransition', () => {
         expect(container.textContent).toBe('ABC');
       });
 
+      it('goes on if a view transition could not be cleaned up', async () => {
+        const [a, b] = createRoots(2);
+        await render(a, <p>A</p>);
+        await render(b, <p>B</p>);
+        const [first] = transitions;
+        first.start();
+        await flush();
+        // For example, because an animation could not be cancelled.
+        Object.defineProperty(document, '__reactViewTransition', {
+          configurable: true,
+          get: () => first,
+          set() {
+            if (++resets > 1) {
+              delete document.__reactViewTransition;
+            }
+          },
+        });
+        let resets = 0;
+        let checks = 0;
+        const then = first.finished.then;
+        first.finished.then = function (...args) {
+          if (++checks > 10) {
+            throw new Error('It never stops waiting');
+          }
+          return then.apply(this, args);
+        };
+        first.finish();
+        await flush();
+        expect(checks).toBeLessThan(5);
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(container.textContent).toBe('AB');
+      });
+
       it('waits for one that started while a commit waited for an image', async () => {
         let loadImage;
         HTMLImageElement.prototype.decode = function () {

@@ -6521,7 +6521,16 @@ function unsuspendCommit(state: SuspendedState): void {
         ownerDocument.__reactViewTransition;
   if (activeViewTransition != null) {
     // Another root started one while this was waiting. Committing now would skip it.
-    const retry = unsuspendCommit.bind(null, state);
+    const retry = () => {
+      // It's still there if something threw while it was cleaned up. Waiting for it
+      // again would never end.
+      // $FlowFixMe[prop-missing]
+      if (ownerDocument.__reactViewTransition === activeViewTransition) {
+        // $FlowFixMe[prop-missing]
+        ownerDocument.__reactViewTransition = null;
+      }
+      unsuspendCommit(state);
+    };
     activeViewTransition.finished.then(retry, retry);
     return;
   }
