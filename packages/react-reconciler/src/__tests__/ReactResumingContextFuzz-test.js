@@ -1,0 +1,691 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ * @emails react-core
+ */
+
+'use strict';
+
+// Makes up apps that provide and read contexts in every way there is, and updates them
+// while renders are paused, suspended or failing. In between, each app has to look as if
+// it had just been rendered for the first time with the same state. That finds values
+// that are too old, also if React has always kept them.
+//
+//   CONTEXT_FUZZ_SEEDS=5000    runs more apps,
+//   CONTEXT_FUZZ_START=1000    starts from another one,
+//   CONTEXT_FUZZ_BIG=1         makes long lists,
+//   CONTEXT_FUZZ_CASE='{...}'  runs the case that a failure printed.
+
+let React;
+let ReactNoop;
+let Scheduler;
+let act;
+let internalErrors = [];
+
+const SEEDS = +process.env.CONTEXT_FUZZ_SEEDS || 100;
+const START = +process.env.CONTEXT_FUZZ_START || 1;
+const IS_BIG = process.env.CONTEXT_FUZZ_BIG === '1';
+const ROUNDS = 14;
+const ERROR = 'This only happens once.';
+
+const KINDS = [
+  ...['A', 'B', 'fixed', 'div', 'div', 'memo', 'plain'],
+  ...['toggle', 'toggle', 'toggle', 'reader', 'reader', 'reader'],
+  ...['suspense', 'activity', 'fragment', 'profiler', 'list', 'class'],
+  ...['fragment', 'hidden', 'single'],
+];
+
+function createRandom(seed) {
+  let state = (seed * 2654435761) >>> 0;
+  return max => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) % max;
+  };
+}
+
+function createRandomTree(random) {
+  let count = 0;
+  const maxCount = IS_BIG ? 1500 : 60;
+  function getChildCount(kind, depth) {
+    if (kind === 'single') {
+      return 1;
+    }
+    if (kind === 'list' && IS_BIG) {
+      return 40 + random(60);
+    }
+    return 1 + random(depth < 2 ? 4 : 3);
+  }
+  function createNode(depth) {
+    const kind =
+      depth > 6
+        ? 'reader'
+        : depth === 0
+          ? random(2)
+            ? 'A'
+            : 'B'
+          : KINDS[random(KINDS.length)];
+    const node = {id: count++, kind, variant: random(100), children: []};
+    if (kind !== 'reader' && kind !== 'plain' && kind !== 'hidden') {
+      const childCount = getChildCount(kind, depth);
+      const nextDepth =
+        kind === 'list' && IS_BIG ? Math.max(depth + 1, 5) : depth + 1;
+      for (let i = 0; i < childCount && count < maxCount; i++) {
+        node.children.push(createNode(nextDepth));
+      }
+    }
+    return node;
+  }
+  const id = count++;
+  const children = [createNode(0), createNode(0), createNode(1)];
+  return {id, kind: 'fragment', variant: 0, children};
+}
+
+// Each action is a small array, so that a failure can print them.
+//
+//   ['transition' | 'default' | 'sync', [[id, state], ...], tick?]
+//   ['work', n]    Renders n components.
+//   ['load']       Everything that suspended gets its data.
+//   ['throw']      The next component that renders throws once.
+//   ['compare']    Finishes everything, and compares it with a new root.
+async function pickRandomActions(random, getMountedIds, run) {
+  const pickUpdates = () => {
+    const ids = getMountedIds();
+    const count = 1 + random(3);
+    const updates = [];
+    for (let i = 0; i < count && ids.length > 0; i++) {
+      updates.push([ids[random(ids.length)], random(4)]);
+    }
+    return updates;
+  };
+  let tick = 0;
+  for (let round = 0; round < ROUNDS; round++) {
+    const pauses = 1 + random(3);
+    for (let i = 0; i < pauses; i++) {
+      const kind = random(10);
+      if (kind < 7) {
+        const updates = pickUpdates();
+        await run(
+          random(4) ? ['transition', updates, ++tick] : ['transition', updates],
+        );
+      } else if (kind < 8) {
+        await run(['default', pickUpdates()]);
+      }
+      if (random(8) === 0) {
+        await run(['throw']);
+      }
+      await run(['work', 1 + random(8)]);
+      if (random(4) === 0) {
+        await run(['load']);
+      }
+      for (let urgent = random(3); urgent > 0; urgent--) {
+        await run(['sync', pickUpdates()]);
+      }
+    }
+    if (random(2)) {
+      await run(['compare']);
+    }
+  }
+}
+
+function createApp(tree) {
+  const {createElement} = React;
+  const A = React.createContext('a');
+  const B = React.createContext('b');
+  // The state of every component, also of those that aren't mounted now.
+  const states = new Map();
+  const setters = new Map();
+  let promises = new Map();
+  let waiting = [];
+  let setTick = null;
+  let throwsNext = false;
+  let isGone = false;
+  let didThrow = false;
+  // Whether this is the new root that the app is compared with.
+  let isExpected = false;
+
+  function getData(key) {
+    let promise = promises.get(key);
+    if (promise === undefined) {
+      if (isExpected) {
+        promise = {then() {}, status: 'fulfilled', value: key};
+      } else {
+        promise = new Promise(resolve => waiting.push(() => resolve(key)));
+      }
+      promises.set(key, promise);
+    }
+    return promise;
+  }
+
+  function useCounter(id) {
+    const [state, setState] = React.useState(() => states.get(id) || 0);
+    React.useLayoutEffect(() => {
+      if (!isExpected) {
+        setters.set(id, setState);
+        return () => setters.delete(id);
+      }
+    }, [id]);
+    if (!isExpected) {
+      Scheduler.log('render');
+      if (throwsNext) {
+        throwsNext = false;
+        didThrow = true;
+        throw new Error(ERROR);
+      }
+    }
+    return state;
+  }
+
+  const HookReader = () =>
+    'hook ' + React.useContext(A) + React.useContext(B) + ' ';
+  const MemoReader = React.memo(() => {
+    const value = React.useContext(A);
+    React.useEffect(() => {}, [value]);
+    return 'memo ' + value + ' ';
+  });
+  const RefReader = React.memo(
+    React.forwardRef((props, ref) => 'ref ' + React.useContext(B) + ' '),
+  );
+  class ClassReader extends React.Component {
+    static contextType = A;
+    shouldComponentUpdate() {
+      return false;
+    }
+    render() {
+      return createElement('i', null, 'class ' + this.context);
+    }
+  }
+  // It doesn't always read the same ones.
+  function ChangingReader({id}) {
+    const state = useCounter(id);
+    const a = state % 2 ? React.use(A) : '-';
+    const b = state > 1 ? React.use(B) : '-';
+    return 'use ' + a + b + ' ';
+  }
+  function SuspendingReader({id}) {
+    const state = useCounter(id);
+    const data = React.use(getData(id + ':' + state));
+    return 'data ' + data + React.useContext(A) + ' ';
+  }
+
+  function renderReader({id, variant}) {
+    switch (variant % 10) {
+      case 0:
+        return createElement(HookReader);
+      case 1:
+        return createElement(MemoReader);
+      case 2:
+        return createElement(RefReader);
+      case 3:
+        return createElement(ClassReader);
+      case 4:
+      case 5:
+        return createElement(ChangingReader, {id});
+      case 6:
+        return createElement('b', null, A);
+      case 7:
+        return createElement(A.Consumer, null, value => 'consumer ' + value);
+      case 8:
+        return createElement(
+          React.Suspense,
+          {fallback: 'loading'},
+          createElement(SuspendingReader, {id}),
+        );
+      default:
+        return createElement(
+          'u',
+          null,
+          createElement('b', null, B),
+          createElement('i', null, A),
+        );
+    }
+  }
+
+  function renderChildren(node) {
+    return node.children.map((child, i) =>
+      React.cloneElement(renderNode(child), {key: i}),
+    );
+  }
+
+  function Provider({node}) {
+    const state = useCounter(node.id);
+    const sameChildren = React.useMemo(() => renderChildren(node), [node]);
+    return createElement(
+      node.kind === 'A' ? A : B,
+      {value: state},
+      node.variant % 3 ? sameChildren : renderChildren(node),
+    );
+  }
+  const Memo = React.memo(({node}) =>
+    createElement('p', {title: useCounter(node.id)}, renderChildren(node)),
+  );
+  function Toggle({node}) {
+    const {id, variant} = node;
+    const isOdd = useCounter(id) % 2 === 1;
+    if (isOdd !== (variant % 2 === 1)) {
+      return variant % 5 ? null : createElement('hr');
+    }
+    const children = renderChildren(node);
+    return variant % 3 ? createElement('span', null, children) : children;
+  }
+  function Hideable({node}) {
+    const isHidden = useCounter(node.id) % 2 === 1;
+    return createElement(
+      React.Activity,
+      {mode: isHidden ? 'hidden' : 'visible'},
+      renderChildren(node),
+    );
+  }
+  function Boundary({node}) {
+    useCounter(node.id);
+    return createElement(
+      React.Suspense,
+      {fallback: 'loading'},
+      node.variant % 2
+        ? createElement(SuspendingReader, {id: node.id + 'x'})
+        : null,
+      ...renderChildren(node),
+    );
+  }
+  function List({node}) {
+    const state = useCounter(node.id);
+    const children = renderChildren(node);
+    const rows = children.map(
+      (_, i) => children[(i + state) % children.length],
+    );
+    if (state % 3 === 1) {
+      rows.reverse();
+    }
+    if (state % 4 === 3) {
+      rows.pop();
+    }
+    return createElement('ul', null, rows);
+  }
+  class ClassWithChildren extends React.Component {
+    render() {
+      return createElement('em', null, this.props.children);
+    }
+  }
+
+  function renderNode(node) {
+    switch (node.kind) {
+      case 'A':
+      case 'B':
+        return createElement(Provider, {node});
+      case 'fixed':
+        return createElement(
+          node.variant % 2 ? A : B,
+          {value: 'x'},
+          renderChildren(node),
+        );
+      case 'div':
+      case 'single':
+        return createElement('div', null, renderChildren(node));
+      case 'memo':
+        return createElement(Memo, {node});
+      case 'plain':
+        return createElement('s', null, createElement('q'));
+      case 'toggle':
+        return createElement(Toggle, {node});
+      case 'reader':
+        return renderReader(node);
+      case 'suspense':
+        return createElement(Boundary, {node});
+      case 'activity':
+        return createElement(Hideable, {node});
+      case 'fragment':
+        return createElement(React.Fragment, null, renderChildren(node));
+      case 'profiler':
+        return createElement(
+          React.Profiler,
+          {id: 'profiler', onRender() {}},
+          renderChildren(node),
+        );
+      case 'list':
+        return createElement(List, {node});
+      case 'class':
+        return createElement(ClassWithChildren, null, renderChildren(node));
+      case 'hidden':
+        return createElement(
+          React.Activity,
+          {mode: 'hidden'},
+          createElement('b'),
+        );
+      default:
+        throw new Error('Unknown kind: ' + node.kind);
+    }
+  }
+
+  // There's always something left to render after a pause.
+  function Tick() {
+    Scheduler.log('render');
+    return null;
+  }
+  function Ticks() {
+    const [tick, _setTick] = React.useState(0);
+    setTick = _setTick;
+    return [0, 1, 2, 3].map(i => createElement(Tick, {key: i, tick}));
+  }
+
+  const app = renderNode(tree);
+  const root = ReactNoop.createRoot({
+    onRecoverableError() {},
+    onUncaughtError(error) {
+      if (error.message === ERROR) {
+        // React tries again once. If it throws again, the root is empty.
+        isGone = true;
+      } else {
+        internalErrors.push('uncaught: ' + error.message);
+      }
+    },
+  });
+
+  function load() {
+    waiting.splice(0).forEach(resolve => resolve());
+  }
+
+  function update(updates) {
+    updates.forEach(([id, state]) => {
+      states.set(id, state);
+      const setState = setters.get(id);
+      if (setState !== undefined) {
+        setState(state);
+      }
+    });
+  }
+
+  async function finish(callback) {
+    Scheduler.unstable_clearLog();
+    await act(callback);
+    Scheduler.unstable_clearLog();
+  }
+
+  function print(someRoot) {
+    return JSON.stringify(someRoot.getChildrenAsJSX(), (name, value) => {
+      if (name === 'key' || /^[$_]/.test(name)) {
+        return undefined;
+      }
+      // React only tries once to render what's hidden. If that threw an error, it's
+      // still missing, or as it was before. Hidden text is empty.
+      const isHidden =
+        value === '' || (value && value.props && value.props.hidden === true);
+      if (didThrow && isHidden) {
+        return undefined;
+      }
+      return value;
+    });
+  }
+
+  async function renderExpected() {
+    const previousPromises = promises;
+    const previousWaiting = waiting;
+    promises = new Map();
+    waiting = [];
+    isExpected = true;
+    const expectedRoot = ReactNoop.createRoot();
+    await finish(() =>
+      expectedRoot.render(createElement(React.Fragment, null, app, null)),
+    );
+    const expected = print(expectedRoot);
+    await finish(() => expectedRoot.render(null));
+    isExpected = false;
+    promises = previousPromises;
+    waiting = previousWaiting;
+    return expected;
+  }
+
+  return {
+    isGone: () => isGone,
+    getMountedIds: () => Array.from(setters.keys()),
+    async mount() {
+      await finish(() =>
+        root.render(
+          createElement(React.Fragment, null, app, createElement(Ticks)),
+        ),
+      );
+      await finish(load);
+      await finish(load);
+    },
+    // Returns what was different, or null.
+    async run([kind, value, tick]) {
+      switch (kind) {
+        case 'transition':
+          React.startTransition(() => {
+            update(value);
+            if (tick !== undefined) {
+              setTick(tick);
+            }
+          });
+          return null;
+        case 'default':
+          update(value);
+          return null;
+        case 'sync':
+          ReactNoop.flushSync(() => update(value));
+          Scheduler.unstable_clearLog();
+          return null;
+        case 'work':
+          await null;
+          await null;
+          Scheduler.unstable_clearLog();
+          Scheduler.unstable_flushNumberOfYields(value);
+          Scheduler.unstable_clearLog();
+          return null;
+        case 'load':
+          load();
+          await null;
+          await null;
+          return null;
+        case 'throw':
+          throwsNext = true;
+          return null;
+        case 'compare': {
+          throwsNext = false;
+          for (let i = 0; i < 6; i++) {
+            await finish(load);
+          }
+          const actual = print(root);
+          const expected = await renderExpected();
+          return actual === expected ? null : {actual, expected};
+        }
+        default:
+          throw new Error('Unknown action: ' + kind);
+      }
+    },
+    unmount: () => finish(() => root.render(null)),
+  };
+}
+
+describe('ReactResumingContextFuzz', () => {
+  let consoleError;
+
+  function reset() {
+    jest.resetModules();
+    React = require('react');
+    ReactNoop = require('react-noop-renderer');
+    Scheduler = require('scheduler');
+    act = require('internal-test-utils').act;
+  }
+
+  beforeEach(() => {
+    reset();
+    internalErrors = [];
+    consoleError = console.error;
+    // Other tests check the warnings.
+    console.error = (...args) => {
+      const message = args.map(String).join(' ');
+      if (message.includes('Internal React error')) {
+        internalErrors.push(message);
+      }
+    };
+  });
+
+  afterEach(() => {
+    console.error = consoleError;
+  });
+
+  // Returns why it failed, or null. `actions` is null for random ones.
+  async function runCase(tree, actions, random) {
+    const done = [];
+    let failure = null;
+    let isDone = false;
+    const STOP = {};
+    try {
+      const app = createApp(tree);
+      await app.mount();
+      const run = async action => {
+        done.push(action);
+        const difference = await app.run(action);
+        if (app.isGone()) {
+          throw STOP;
+        }
+        if (difference !== null) {
+          failure = {reason: 'different', ...difference};
+        } else if (internalErrors.length > 0) {
+          failure = {reason: internalErrors[0]};
+        }
+        if (failure !== null) {
+          throw STOP;
+        }
+      };
+      if (actions === null) {
+        await pickRandomActions(random, app.getMountedIds, run);
+      } else {
+        for (let i = 0; i < actions.length; i++) {
+          await run(actions[i]);
+        }
+      }
+      await app.unmount();
+      isDone = true;
+    } catch (error) {
+      if (error !== STOP) {
+        failure = {reason: 'error', message: error.message};
+      }
+    }
+    internalErrors = [];
+    if (!isDone) {
+      // The root is still there, and may have work left.
+      reset();
+    }
+    return failure === null ? null : {...failure, actions: done};
+  }
+
+  // Leaves out parts of the app and the actions as long as it still fails.
+  async function shrinkCase(tree, failure) {
+    let smallest = {tree, actions: failure.actions};
+    const stillFails = async next => {
+      const nextFailure = await runCase(next.tree, next.actions, null);
+      if (nextFailure === null || nextFailure.reason !== failure.reason) {
+        return false;
+      }
+      smallest = {tree: next.tree, actions: nextFailure.actions};
+      return true;
+    };
+    const getPaths = (node, path = []) =>
+      node.children.flatMap((child, i) => [
+        [...path, i],
+        ...getPaths(child, [...path, i]),
+      ]);
+    const replaceAt = (node, [index, ...rest], replacement) => ({
+      ...node,
+      children: node.children.flatMap((child, i) =>
+        i !== index
+          ? [child]
+          : rest.length > 0
+            ? [replaceAt(child, rest, replacement)]
+            : replacement(child),
+      ),
+    });
+    let didShrink = true;
+    while (didShrink) {
+      didShrink = false;
+      for (let size = smallest.actions.length; size >= 1; size >>= 1) {
+        for (let i = 0; i < smallest.actions.length; ) {
+          const actions = smallest.actions.slice();
+          actions.splice(i, size);
+          if (await stillFails({tree: smallest.tree, actions})) {
+            didShrink = true;
+          } else {
+            i += size;
+          }
+        }
+      }
+      for (let i = 0; i < smallest.actions.length; i++) {
+        const [kind, value, tick] = smallest.actions[i];
+        for (let j = 0; Array.isArray(value) && j < value.length; j++) {
+          const actions = smallest.actions.slice();
+          const updates = value.filter((_, k) => k !== j);
+          actions[i] =
+            tick === undefined ? [kind, updates] : [kind, updates, tick];
+          if (await stillFails({tree: smallest.tree, actions})) {
+            didShrink = true;
+            break;
+          }
+        }
+      }
+      // Removes a node, or only what's around its children.
+      const replacements = [() => [], node => node.children];
+      for (let r = 0; r < replacements.length; r++) {
+        const replacement = replacements[r];
+        for (let i = 0; i < getPaths(smallest.tree).length; ) {
+          const path = getPaths(smallest.tree)[i];
+          const nextTree = replaceAt(smallest.tree, path, replacement);
+          if (
+            getPaths(nextTree).length < getPaths(smallest.tree).length &&
+            (await stillFails({tree: nextTree, actions: smallest.actions}))
+          ) {
+            didShrink = true;
+          } else {
+            i++;
+          }
+        }
+      }
+    }
+    return smallest;
+  }
+
+  async function check(name, tree, actions, random) {
+    const failure = await runCase(tree, actions, random);
+    if (failure === null) {
+      return;
+    }
+    const smallest = await shrinkCase(tree, failure);
+    const {reason, message, actual, expected} =
+      (await runCase(smallest.tree, smallest.actions, null)) || failure;
+    throw new Error(
+      `${name}: ${reason} ${message || ''}\n` +
+        (actual === undefined
+          ? ''
+          : `\nActual:   ${actual}\nExpected: ${expected}\n`) +
+        `\nRun it again with CONTEXT_FUZZ_CASE='${JSON.stringify(smallest)}'`,
+    );
+  }
+
+  if (process.env.CONTEXT_FUZZ_CASE) {
+    it('runs one case', async () => {
+      const {tree, actions} = JSON.parse(process.env.CONTEXT_FUZZ_CASE);
+      await check('This case', tree, actions, null);
+    });
+    return;
+  }
+
+  it('shows the same as a new root', async () => {
+    const failures = [];
+    for (let seed = START; seed < START + SEEDS; seed++) {
+      const random = createRandom(seed);
+      const tree = createRandomTree(random);
+      try {
+        await check('Seed ' + seed, tree, null, random);
+      } catch (error) {
+        failures.push(error.message);
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(failures.join('\n\n'));
+    }
+  }, 1000000);
+});
