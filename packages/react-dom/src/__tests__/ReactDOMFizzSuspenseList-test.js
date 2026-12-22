@@ -1514,6 +1514,27 @@ describe('ReactDOMFizzSuspenseList', () => {
       });
 
       // @gate enableSuspenseList
+      it(`can prerender nothing in a boundary at the root (${revealOrder})`, async () => {
+        const app = (
+          <Suspense fallback={<i title="Loading" />}>
+            <div>
+              {list([row('A'), row('B'), <Row key="C" name="C" readyAt={1} />])}
+            </div>
+          </Suspense>
+        );
+        // The boundary could contain the <html>, so nothing can be written yet.
+        const postponed = await prerender(app, null, true);
+        expect(postponed).not.toBe(null);
+        expect(getShown()).toEqual([]);
+
+        stage = 1;
+        errors = [];
+        expect(await prerender(app, postponed)).toBe(null);
+        expect(errors).toEqual([]);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+      });
+
+      // @gate enableSuspenseList
       it(`can resume an aborted prerender (${revealOrder})`, async () => {
         const app = (
           <div>{list([row('A'), row('B', 1), row('C'), row('D')])}</div>

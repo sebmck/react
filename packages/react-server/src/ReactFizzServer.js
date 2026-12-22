@@ -6888,11 +6888,12 @@ function flushCompletedQueues(
       postponedState.nextSegmentId = request.nextSegmentId;
     }
     // Boundaries that wait until an earlier row is written wait forever if that's in
-    // something that is never written, like a boundary that failed or a root that was
-    // postponed. So they don't count once there's nothing left to write.
-    const rootSegment = request.completedRootSegment;
+    // something that is never written, like a boundary that failed. So they don't count
+    // once there's nothing left to write. A prerender only gets here when it's done. If
+    // its root is still there, that was postponed, or its <html> could be in a boundary
+    // that was.
     const pendingTasks =
-      rootSegment === null || rootSegment.status === POSTPONED
+      request.completedRootSegment === null || request.trackedPostpones !== null
         ? request.allPendingTasks - request.blockedByRows
         : request.allPendingTasks;
     if (
