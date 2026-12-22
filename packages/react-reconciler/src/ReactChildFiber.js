@@ -465,7 +465,7 @@ function createOrTakeFiber(
   );
 }
 
-function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
   return (
     getEarlyRenderedWork(current, pendingProps) ||
     reuseChild(current, pendingProps) ||

@@ -132,6 +132,7 @@ import {
   cloneChildFibers,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
+  reuseOrCreateWork,
 } from './ReactChildFiber';
 import {
   processUpdateQueue,
@@ -583,7 +584,8 @@ function updateMemoComponent(
   }
   // React DevTools reads this flag.
   workInProgress.flags |= PerformedWork;
-  const newChild = createWorkInProgress(currentChild, nextProps);
+  // It may have rendered already, before something in it needed a fiber.
+  const newChild = reuseOrCreateWork(currentChild, nextProps);
   newChild.ref = workInProgress.ref;
   newChild.return = workInProgress;
   workInProgress.child = newChild;

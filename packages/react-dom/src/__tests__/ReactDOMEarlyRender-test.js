@@ -115,6 +115,37 @@ describe('ReactDOMEarlyRender', () => {
     expect(await addRows(100)).toBeLessThan(entries * 2.5 + 1);
   });
 
+  it('renders a memo component once if something in it needs a fiber', async () => {
+    // Every other update is ignored.
+    const compare = (prev, next) => next.value % 2 === 1;
+    const Parent = React.memo(({value, children}) => {
+      Scheduler.log('Parent ' + value);
+      return children;
+    }, compare);
+    const Child = React.memo(({value}) => value, compare);
+    await mount(
+      value => (
+        <div>
+          <Parent value={value}>
+            <React.Suspense>
+              <i>{value}</i>
+            </React.Suspense>
+            <Child value={value} />
+          </Parent>
+        </div>
+      ),
+      0,
+    );
+    assertLog(['Parent 0']);
+    await act(() => setApp(1));
+    assertLog([]);
+    await act(() => setApp(2));
+    assertLog(['Parent 2']);
+    expect(container.innerHTML).toBe('<div><i>2</i>2</div>');
+  });
+
+
+
   it('updates elements inside of nested components', async () => {
     const Inner = ({value}) => (
       <b title={value}>
