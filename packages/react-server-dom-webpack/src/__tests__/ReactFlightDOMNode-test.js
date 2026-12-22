@@ -3461,4 +3461,32 @@ describe('ReactFlightDOMNode', () => {
       expect(html).toContain('>' + (count - 1));
     },
   );
+
+  it('can load a Client Component without moduleLoading', async () => {
+    // https://github.com/react/react/issues/28658
+    const ClientComponent = clientExports(
+      () => 'client',
+      'chunk',
+      'chunk.js',
+      Promise.resolve(),
+    );
+    const stream = await serverAct(() =>
+      ReactServerDOMServer.renderToPipeableStream(
+        ReactServer.createElement(ClientComponent),
+        webpackMap,
+      ),
+    );
+    const readable = new Stream.PassThrough(streamOptions);
+    stream.pipe(readable);
+    const element = await ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+    });
+    const {prelude} = await serverAct(() =>
+      ReactDOMFizzStatic.prerenderToNodeStream(element),
+    );
+    let html = '';
+    prelude.on('data', chunk => (html += chunk));
+    await new Promise(resolve => prelude.on('end', resolve));
+    expect(html).toBe('client');
+  });
 });
