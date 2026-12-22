@@ -68,11 +68,13 @@ export {
 export {
   Children,
   REACT_ACTIVITY_TYPE as Activity,
+  REACT_ACTIVITY_TYPE as unstable_Activity,
   REACT_FRAGMENT_TYPE as Fragment,
   REACT_PROFILER_TYPE as Profiler,
   REACT_STRICT_MODE_TYPE as StrictMode,
   REACT_SUSPENSE_TYPE as Suspense,
   REACT_VIEW_TRANSITION_TYPE as ViewTransition,
+  REACT_VIEW_TRANSITION_TYPE as unstable_ViewTransition,
   cloneElement,
   createElement,
   createRef,

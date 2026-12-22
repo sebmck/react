@@ -115,6 +115,7 @@ export {
   REACT_SUSPENSE_LIST_TYPE as unstable_SuspenseList,
   REACT_LEGACY_HIDDEN_TYPE as unstable_LegacyHidden,
   REACT_ACTIVITY_TYPE as Activity,
+  REACT_ACTIVITY_TYPE as unstable_Activity,
   use,
   // enableScopeAPI
   REACT_SCOPE_TYPE as unstable_Scope,
@@ -122,6 +123,7 @@ export {
   REACT_TRACING_MARKER_TYPE as unstable_TracingMarker,
   // enableViewTransition
   REACT_VIEW_TRANSITION_TYPE as ViewTransition,
+  REACT_VIEW_TRANSITION_TYPE as unstable_ViewTransition,
   addTransitionType as addTransitionType,
   // enableGestureTransition
   startGestureTransition as unstable_startGestureTransition,

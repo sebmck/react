@@ -94,7 +94,7 @@ They're the stable channel of React 19.3.0. Always use both from the same [relea
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
-`SuspenseList` is exported too, without `unstable_` in front. It decides in which order the `Suspense` boundaries in it appear.
+`Activity`, `ViewTransition` and `SuspenseList` are stable here. React only exports `SuspenseList` in its experimental channel, as `unstable_SuspenseList`. It decides in which order the `Suspense` boundaries in it appear. The old names with `unstable_` in front still work for all three.
 
 ### TypeScript
 
@@ -104,7 +104,9 @@ Keep `@types/react` and `@types/react-dom`, version 19.3 or later. They have eve
 import type {} from 'react/types';
 ```
 
-This works from the release after `one-update-path-e9f3e9fd74`.
+It works with TypeScript 5.0 to 7.1. We tested 5.0, 5.4, 5.7, 5.9 and 7.1.
+
+This needs a release after `one-update-path-e9f3e9fd74`.
 
 Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
@@ -136,7 +138,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
-- **Dec 22, 06:27:** `SuspenseList` is [exported in every channel](https://github.com/sebmck/react/commit/1484b9230f), with types.
+- **Dec 22, 06:27:** `Activity`, `ViewTransition` and `SuspenseList` are [stable on this branch](https://github.com/sebmck/react/commit/1484b9230f). They're exported in every channel with TypeScript types, and their old names with `unstable_` in front still work.
 - **Dec 22, 06:27:** Deep chains of components [aren't compared twice](https://github.com/sebmck/react/commit/fa21c4ba3a) anymore, so updating 100 chains of 300 takes 3.2 ms instead of 4.7. React today takes 2.9.
 - **Dec 22, 06:13:** Updating 10,000 rows leaves [12.8 MB instead of 15.8](https://github.com/sebmck/react/commit/8c7973cb77) in memory, because elements don't keep their previous content. React today needs 21.0.
 - **Dec 22, 06:13:** 11 more of React's open issues are fixed, such as [a page that stays on its fallback](https://github.com/sebmck/react/commit/bb16ee1342) and [state that gets lost](https://github.com/sebmck/react/commit/047cabf1fd) with lazy components.

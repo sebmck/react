@@ -49,6 +49,7 @@ if (__DEV__) {
 export {
   Children,
   REACT_ACTIVITY_TYPE as Activity,
+  REACT_ACTIVITY_TYPE as unstable_Activity,
   REACT_FRAGMENT_TYPE as Fragment,
   REACT_PROFILER_TYPE as Profiler,
   REACT_STRICT_MODE_TYPE as StrictMode,
