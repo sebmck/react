@@ -1317,6 +1317,17 @@ export function performWorkOnRoot(
             lanesThatJustErrored,
             errorRetryLanes,
           );
+          if (
+            exitStatus === RootSuspendedWithDelay &&
+            errorRetryLanes !== lanesThatJustErrored
+          ) {
+            // Another update may have suspended, so it can't fix the error. If
+            // that's a transition, it has to wait, and not show fallbacks only
+            // because it rendered together with something urgent. So leave out
+            // everything that didn't error.
+            lanes = lanesThatJustErrored;
+            exitStatus = recoverFromConcurrentError(root, lanes, lanes);
+          }
           renderWasConcurrent = false;
           // Need to check the exit status again.
           if (exitStatus !== RootErrored) {

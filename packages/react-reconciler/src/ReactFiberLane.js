@@ -664,16 +664,10 @@ export function getLanesToRetrySynchronouslyOnError(
 
   // Lanes that wait for an async action would only suspend the retry, and then
   // the error isn't shown until the action finishes.
-  const everythingButOffscreen =
+  return (
     (root.pendingLanes & ~OffscreenLane & ~lanesOfRunningActions) |
-    originallyAttemptedLanes;
-  if (everythingButOffscreen !== NoLanes) {
-    return everythingButOffscreen;
-  }
-  if (everythingButOffscreen & OffscreenLane) {
-    return OffscreenLane;
-  }
-  return NoLanes;
+    originallyAttemptedLanes
+  );
 }
 
 export function includesSyncLane(lanes: Lanes): boolean {
