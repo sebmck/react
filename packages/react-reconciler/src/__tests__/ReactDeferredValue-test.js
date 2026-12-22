@@ -1290,8 +1290,9 @@ describe('ReactDeferredValue', () => {
     if (gate(flags => flags.alwaysThrottleRetries)) {
       assertLog(['B', 'Final']);
     } else {
-      // The deferred task is the render waiting for B, with the final value.
-      assertLog(['Final', 'B']);
+      // The deferred task is the render waiting for B, with the final value. That was
+      // rendered already.
+      assertLog(['B']);
     }
     expect(root).toMatchRenderedOutput('FinalB');
   });
