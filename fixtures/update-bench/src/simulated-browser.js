@@ -268,6 +268,11 @@ window.simulatedBrowser = {
       });
       inputs = [];
     }
-    return {interactions, totalTime, activity: window.activity};
+    return {
+      interactions,
+      totalTime,
+      activity: window.activity,
+      milestones: window.milestones,
+    };
   },
 };

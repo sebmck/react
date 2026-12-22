@@ -309,6 +309,142 @@ async function hydrate(hasBoundaries) {
   );
 }
 
+// How long it took until something showed: [label, ms].
+const milestones = [];
+
+async function measureUntil(label, isShown) {
+  const start = performance.now();
+  while (!isShown()) {
+    await wait(4);
+  }
+  milestones.push([label, performance.now() - start]);
+}
+
+const countParts = id => document.querySelectorAll(`#${id} .part`).length;
+
+// 7 seconds of work.
+function LongPage({id, version: number}) {
+  return (
+    <main id={id}>
+      {Array.from({length: 1500}, (_, i) => (
+        <Part key={i} ms={i % 10 === 0 ? 20 : 3} version={number} />
+      ))}
+    </main>
+  );
+}
+
+function ShortPage({id, version: number}) {
+  return (
+    <main id={id}>
+      {Array.from({length: 100}, (_, i) => (
+        <Part key={i} ms={5} version={number} />
+      ))}
+    </main>
+  );
+}
+
+let setTick;
+let setSide;
+
+function Ticker() {
+  const [tick, set] = useState(0);
+  setTick = set;
+  spend(0.1, 'reaction');
+  return <i>{tick}</i>;
+}
+
+function Side() {
+  const [side, set] = useState(null);
+  setSide = set;
+  return side;
+}
+
+// Each tick renders the page again too, because nothing in it has memo.
+function TickerAbovePage({getKept}) {
+  const [tick, set] = useState(0);
+  const [isOpen, setIsOpen] = useState(false);
+  setTick = set;
+  setMain = setIsOpen;
+  return (
+    <>
+      <Counter id="counter" />
+      <SearchField />
+      <i>{tick}</i>
+      <main id="long">
+        {isOpen
+          ? Array.from({length: 1500}, (_, i) => {
+              const ms = i % 10 === 0 ? 20 : 3;
+              return getKept === undefined ? (
+                <PartWithoutMemo key={i} ms={ms} />
+              ) : (
+                // Only the first ones stay the same with the next tick.
+                <Part key={i} ms={ms} version={i < getKept(tick) ? 0 : tick} />
+              );
+            })
+          : null}
+      </main>
+    </>
+  );
+}
+
+// Opens a page with 7 seconds of work while something runs in each frame.
+async function openWithAnimation(
+  onFrame,
+  app = (
+    <>
+      <Ticker />
+      <Shell initial={null} />
+    </>
+  )
+) {
+  mount();
+  root.render(app);
+  await wait(50);
+  let isRunning = true;
+  let frames = 0;
+  const animate = () => {
+    // An update of the open page would take seconds in each frame.
+    if (isRunning && countParts('long') === 0) {
+      frames++;
+      onFrame(frames);
+      requestAnimationFrame(animate);
+    }
+  };
+  requestAnimationFrame(animate);
+  version++;
+  const number = version;
+  startTransition(() => setMain(<LongPage id="long" version={number} />));
+  await measureUntil('the page', () => countParts('long') === 1500);
+  milestones.push(['frames', frames]);
+  isRunning = false;
+}
+
+// Opens it, and starts something else after a while.
+async function openTwo(delays, startOther, areShown) {
+  mount();
+  root.render(
+    <>
+      <Shell initial={null} />
+      <Side />
+    </>
+  );
+  await wait(50);
+  version++;
+  const number = version;
+  startTransition(() => setMain(<LongPage id="long" version={number} />));
+  const waiting = areShown.map(([label, isShown]) =>
+    measureUntil(label, isShown)
+  );
+  for (const delay of delays) {
+    await wait(delay);
+    version++;
+    startOther(version);
+  }
+  await Promise.all(waiting);
+}
+
+const LONG_SHOWN = ['the first page', () => countParts('long') === 1500];
+
 // Each keeps React busy once.
 const scenarios = {
   async open() {
@@ -388,6 +524,78 @@ const scenarios = {
     startTransition(() => setMain(false));
     await waitUntil(() => document.querySelector('.part') === null);
   },
+  'animation-sync': () =>
+    openWithAnimation(tick => flushSync(() => setTick(tick))),
+  'animation-above': () =>
+    openWithAnimation(
+      tick => flushSync(() => setTick(tick)),
+      <TickerAbovePage />
+    ),
+  // Each frame undoes everything but one part more than the last.
+  'animation-slow': () =>
+    openWithAnimation(
+      tick => flushSync(() => setTick(tick)),
+      <TickerAbovePage getKept={tick => tick} />
+    ),
+  // The work that stays goes up and down.
+  'animation-back': () =>
+    openWithAnimation(
+      tick => flushSync(() => setTick(tick)),
+      <TickerAbovePage getKept={tick => 100 + (tick % 7) * 20} />
+    ),
+  'animation-state': () => openWithAnimation(tick => setTick(tick)),
+  // It isn't React's, and takes most of each frame.
+  'animation-other': () => openWithAnimation(() => spend(10, 'animation')),
+  // Something next to it, from another transition.
+  'compete-other': () =>
+    openTwo(
+      [3000],
+      number =>
+        startTransition(() =>
+          setSide(<ShortPage id="short" version={number} />)
+        ),
+      [LONG_SHOWN, ['the other one', () => countParts('short') === 100]]
+    ),
+  // The same after it expired.
+  'compete-late': () =>
+    openTwo(
+      [6000],
+      number =>
+        startTransition(() =>
+          setSide(<ShortPage id="short" version={number} />)
+        ),
+      [LONG_SHOWN, ['the other one', () => countParts('short') === 100]]
+    ),
+  // Someone goes to another page instead.
+  'compete-replace': () =>
+    openTwo(
+      [6000],
+      number =>
+        startTransition(() =>
+          setMain(<ShortPage id="short" version={number} />)
+        ),
+      [['the newer page', () => countParts('short') === 100]]
+    ),
+  // Something new each second.
+  'compete-many': () =>
+    openTwo(
+      Array.from({length: 12}, () => 1000),
+      number =>
+        startTransition(() =>
+          setSide(<ShortPage id="short" version={number} />)
+        ),
+      [LONG_SHOWN, ['the other one', () => countParts('short') === 100]]
+    ),
+  // More than React can keep up with: 500 ms of work every 400 ms, for 30 seconds.
+  'compete-always': () =>
+    openTwo(
+      Array.from({length: 75}, () => 400),
+      number =>
+        startTransition(() =>
+          setSide(<ShortPage id="short" version={number} />)
+        ),
+      [LONG_SHOWN]
+    ),
   // On a slow phone, a large page needs more than 5 seconds.
   async long() {
     await openPage(
@@ -404,6 +612,7 @@ const scenarios = {
 };
 
 window.activity = activity;
+window.milestones = milestones;
 window.isBusy = false;
 
 window.prepareScenario = name => {

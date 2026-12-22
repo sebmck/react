@@ -25,10 +25,21 @@ const SCENARIOS = {
   socket: 'Small updates from a socket',
   restarts: 'Open a page that starts over with each letter',
   long: 'Open a page that takes 7 seconds',
+  'animation-sync': 'The same, with flushSync in each frame',
+  'animation-above': 'The same, but each frame undoes the work',
+  'animation-slow': 'The same, but each frame undoes nearly all of it',
+  'animation-back': 'The same, but it goes back and forth',
+  'animation-state': 'The same, with setState in each frame',
+  'animation-other': 'The same, with an animation of 10 ms in each frame',
+  'compete-other': 'The same, and another transition after 3 seconds',
+  'compete-late': 'The same, and another transition after 6 seconds',
+  'compete-replace': 'The same, and another page instead after 6 seconds',
+  'compete-many': 'The same, and another transition each second',
+  'compete-always': 'The same, and more transitions than it can keep up with',
 };
 
 // These take seconds.
-const isLong = name => name === 'long' || name === 'restarts';
+const isLong = name => /^(long|restarts|animation|compete)/.test(name);
 
 function getTargets(name) {
   return name.startsWith('hydrate')
@@ -62,11 +73,12 @@ async function measureRealInput(page, name) {
   }
   await running;
   await wait(100);
-  const {interactions, activity} = await page.evaluate(() => ({
+  const {interactions, activity, milestones} = await page.evaluate(() => ({
+    milestones: window.milestones,
     interactions: window.interactions,
     activity: window.activity,
   }));
-  return {interactions, activity, totalTime};
+  return {interactions, activity, milestones, totalTime};
 }
 
 async function measure(build, script, name, round) {
@@ -144,6 +156,16 @@ function printResult(build, results) {
   console.log(
     `  ${build.name}: ${interactions.length} inputs, ${(totalTime / 1000).toFixed(2)} s of work`
   );
+  const milestones = new Map();
+  for (const [label, value] of results.flatMap(result => result.milestones)) {
+    milestones.set(label, [...(milestones.get(label) ?? []), value]);
+  }
+  for (const [label, values] of milestones) {
+    const sorted = values.sort((a, b) => a - b);
+    console.log(
+      `    ${label}: ${[0, 0.5, 1].map(it => getPercentile(sorted, it).toFixed(0)).join(' / ')}`
+    );
+  }
   for (const [label, getDuration] of PHASES) {
     const sorted = interactions
       .map(it => getDuration(it))
