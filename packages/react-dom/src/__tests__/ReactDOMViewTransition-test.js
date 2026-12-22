@@ -2778,7 +2778,6 @@ describe('ReactDOMViewTransition', () => {
         });
       }
 
-      // @gate enableViewTransition
       it('measures all of them before it writes to them', async () => {
         await moveOneItem(10);
         // Only the start of each group of the same entries.
@@ -2793,7 +2792,6 @@ describe('ReactDOMViewTransition', () => {
         expect(phases).toContain('getAnimations');
       });
 
-      // @gate enableViewTransition
       it('does not read all of the animations in Chrome', async () => {
         await moveOneItem(100);
         expect(log).not.toContain('getAnimations');
