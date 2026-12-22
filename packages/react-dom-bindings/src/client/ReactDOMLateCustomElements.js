@@ -10,7 +10,7 @@
 import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
 
-import {registrationNameDependencies} from '../events/EventRegistry';
+import {registrationNames} from '../events/EventRegistry';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 
 type WaitingElements = {
@@ -90,7 +90,7 @@ function setLateProperties(element: any): void {
       !(propKey in element) ||
       // Every element has these, so they're set already.
       propKey in HTMLElement.prototype ||
-      registrationNameDependencies.hasOwnProperty(propKey) ||
+      registrationNames.hasOwnProperty(propKey) ||
       // This is a listener.
       (typeof value === 'function' && propKey.startsWith('on'))
     ) {
