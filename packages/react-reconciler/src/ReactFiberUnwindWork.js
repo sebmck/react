@@ -42,7 +42,6 @@ import {
 
 import {popHostContainer, popHostContext} from './ReactFiberHostContext';
 import {
-  popSuspenseListContext,
   popSuspenseHandler,
   getSuspenseHandler,
 } from './ReactFiberSuspenseContext';
@@ -199,7 +198,7 @@ function unwindInterruptedWork(
       popSuspenseHandler(interruptedWork);
       break;
     case SuspenseListComponent:
-      popSuspenseListContext(interruptedWork);
+      popSuspenseHandler(interruptedWork);
       break;
     case ContextProvider:
       const context: ReactContext<any> = interruptedWork.type;

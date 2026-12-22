@@ -30,7 +30,6 @@ import type {
   SuspenseState,
   SuspenseListRenderState,
 } from './ReactFiberSuspenseComponent';
-import type {SuspenseContext} from './ReactFiberSuspenseContext';
 import type {
   LegacyHiddenProps,
   OffscreenProps,
@@ -189,17 +188,12 @@ import {
   getRootHostContainer,
 } from './ReactFiberHostContext';
 import {
-  suspenseStackCursor,
+  isFallbackForced,
   pushSuspenseListContext,
-  ForceSuspenseFallback,
-  hasSuspenseListContext,
-  setDefaultShallowSuspenseListContext,
-  setShallowSuspenseListContext,
   pushPrimaryTreeSuspenseHandler,
   pushFallbackTreeSuspenseHandler,
   pushDehydratedActivitySuspenseHandler,
   pushOffscreenSuspenseHandler,
-  pushVisibleOffscreenSuspenseHandler,
   pushVisibleLegacyHiddenSuspenseHandler,
   popSuspenseHandler,
 } from './ReactFiberSuspenseContext';
@@ -933,7 +927,7 @@ function updateOffscreenComponent(
     if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
       pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
     } else {
-      pushVisibleOffscreenSuspenseHandler(workInProgress);
+      pushFallbackTreeSuspenseHandler(workInProgress);
     }
     workInProgress.memoizedState = null;
   }
@@ -2465,8 +2459,7 @@ function shouldRemainOnFallback(
     const suspenseState: SuspenseState = current.memoizedState;
     // $FlowFixMe[invalid-compare]
     if (suspenseState === null) {
-      // Currently showing content. Don't hide it, even if ForceSuspenseFallback
-      // is true. More precise name might be "ForceRemainSuspenseFallback".
+      // Currently showing content. Don't hide it, even if the fallback is forced. More precise name might be "ForceRemainSuspenseFallback".
       // Note: This is a factoring smell. Can't remain on a fallback if there's
       // no fallback to remain on.
       return false;
@@ -2474,11 +2467,7 @@ function shouldRemainOnFallback(
   }
 
   // Not currently showing content. Consult the Suspense context.
-  const suspenseContext: SuspenseContext = suspenseStackCursor.current;
-  return hasSuspenseListContext(
-    suspenseContext,
-    ForceSuspenseFallback as SuspenseContext,
-  );
+  return isFallbackForced();
 }
 
 function getRemainingWorkInPrimaryTree(
@@ -3518,29 +3507,18 @@ function updateSuspenseListComponent(
   const tailMode: SuspenseListTailMode = nextProps.tail;
   const newChildren = nextProps.children;
 
-  let suspenseContext: SuspenseContext = suspenseStackCursor.current;
+  const shouldForceFallback = isFallbackForced();
+  pushSuspenseListContext(workInProgress, shouldForceFallback);
 
   if (workInProgress.flags & DidCapture) {
     // This is the second pass after having suspended in a row. Proceed directly
     // to the complete phase.
-    pushSuspenseListContext(workInProgress, suspenseContext);
     return null;
   }
 
-  const shouldForceFallback = hasSuspenseListContext(
-    suspenseContext,
-    ForceSuspenseFallback as SuspenseContext,
-  );
   if (shouldForceFallback) {
-    suspenseContext = setShallowSuspenseListContext(
-      suspenseContext,
-      ForceSuspenseFallback,
-    );
     workInProgress.flags |= DidCapture;
-  } else {
-    suspenseContext = setDefaultShallowSuspenseListContext(suspenseContext);
   }
-  pushSuspenseListContext(workInProgress, suspenseContext);
 
   validateRevealOrder(revealOrder);
   validateTailOptions(tailMode, revealOrder);
@@ -4054,7 +4032,7 @@ export function pushResumedWork(
         pushTransition(workInProgress, null);
       }
       reuseHiddenContextOnStack(workInProgress);
-      pushVisibleOffscreenSuspenseHandler(workInProgress);
+      pushFallbackTreeSuspenseHandler(workInProgress);
       break;
     case Profiler:
       if (enableProfilerTimer && enableProfilerCommitHooks) {
@@ -4282,7 +4260,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         renderState.tail = null;
         renderState.lastEffect = null;
       }
-      pushSuspenseListContext(workInProgress, suspenseStackCursor.current);
+      pushSuspenseListContext(workInProgress, isFallbackForced());
 
       if (hasChildWork) {
         break;
