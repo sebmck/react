@@ -521,6 +521,27 @@ function canHaveKey(child: Fiber, key: ReactKey): boolean {
   return true;
 }
 
+// An iterator, like a generator or map.values(), can only be read once. But a render
+// that continues can need the children again, because it doesn't call the component
+// that returned them a second time.
+const childrenOfIterators: WeakMap<
+  Iterable<mixed>,
+  Array<mixed>,
+> = new WeakMap();
+
+function readChildrenOfIterator(iterator: ?Iterator<mixed>): Array<mixed> {
+  if (iterator == null) {
+    throw new Error('An iterable object provided no iterator.');
+  }
+  const children: Array<mixed> = [];
+  let step = iterator.next();
+  while (!step.done) {
+    children.push(step.value);
+    step = iterator.next();
+  }
+  return children;
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -896,7 +917,7 @@ function createChildReconciler(
         const context: ReactContext<mixed> = newChild as any;
         return createChild(
           returnFiber,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1039,7 +1060,7 @@ function createChildReconciler(
         return updateSlot(
           returnFiber,
           oldFiber,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1173,7 +1194,7 @@ function createChildReconciler(
           existingChildren,
           returnFiber,
           newIdx,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
@@ -1457,6 +1478,16 @@ function createChildReconciler(
       );
     }
 
+    const itemsOfIterator = childrenOfIterators.get(newChildrenIterable);
+    if (itemsOfIterator !== undefined) {
+      return reconcileChildrenArray(
+        returnFiber,
+        currentFirstChild,
+        itemsOfIterator,
+        lanes,
+      );
+    }
+
     const newChildren = iteratorFn.call(newChildrenIterable);
 
     if (__DEV__) {
@@ -1497,12 +1528,11 @@ function createChildReconciler(
       }
     }
 
-    return reconcileChildrenIterator(
-      returnFiber,
-      currentFirstChild,
-      newChildren,
-      lanes,
-    );
+    const items = readChildrenOfIterator(newChildren);
+    if (newChildren === newChildrenIterable) {
+      childrenOfIterators.set(newChildrenIterable, items);
+    }
+    return reconcileChildrenArray(returnFiber, currentFirstChild, items, lanes);
   }
 
   function reconcileChildrenAsyncIteratable(
@@ -1553,31 +1583,12 @@ function createChildReconciler(
       },
     } as any;
 
-    return reconcileChildrenIterator(
+    return reconcileChildrenArray(
       returnFiber,
       currentFirstChild,
-      iterator,
+      readChildrenOfIterator(iterator),
       lanes,
     );
-  }
-
-  function reconcileChildrenIterator(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChildren: ?Iterator<mixed>,
-    lanes: Lanes,
-  ): Fiber | null {
-    if (newChildren == null) {
-      throw new Error('An iterable object provided no iterator.');
-    }
-
-    const array: Array<mixed> = [];
-    let step = newChildren.next();
-    while (!step.done) {
-      array.push(step.value);
-      step = newChildren.next();
-    }
-    return reconcileChildrenArray(returnFiber, currentFirstChild, array, lanes);
   }
 
   function reconcileSingleTextNode(
@@ -1886,7 +1897,7 @@ function createChildReconciler(
         return reconcileChildFibersImpl(
           returnFiber,
           currentFirstChild,
-          readContextDuringReconciliation(returnFiber, context, lanes),
+          readContextDuringReconciliation(returnFiber, context),
           lanes,
         );
       }
