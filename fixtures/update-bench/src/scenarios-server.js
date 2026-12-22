@@ -1,7 +1,6 @@
 // Renders the ordinary page to a stream, like a server does for each request. The
 // process of scenarios.js that starts this gets the times as JSON.
 
-import {createHash} from 'crypto';
 import {Writable} from 'stream';
 import {renderToPipeableStream} from 'react-dom/server.node';
 import {App, createDataCache} from './realistic-app';
@@ -61,7 +60,7 @@ async function main() {
         'Server: each page after that, first byte':
           firstBytes[firstBytes.length >> 1],
       },
-      html: createHash('sha1').update(first.html).digest('hex'),
+      html: first.html.toString(),
     })
   );
 }

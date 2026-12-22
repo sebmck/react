@@ -19,7 +19,6 @@
 // server. Opening a page from the server needs the first build to have SERVER=1.
 
 const {execFileSync} = require('child_process');
-const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -204,12 +203,18 @@ function printResults(builds, runs) {
   }
 }
 
-const hash = text => crypto.createHash('sha1').update(text).digest('hex');
+// Without the scripts of a server, which can be another version. And without what useId
+// returns, because that depends on how often a render started over.
+function getContent(html) {
+  return html
+    .replace(/<script>.*?<\/script>/gs, '')
+    .replace(/_r_[0-9a-z]+_/g, '');
+}
 
 // Every build has to show the same in the end. How often components render is allowed
 // to be different, but it explains a lot.
 function compareRuns(name, builds, runs) {
-  if (new Set(runs.flat().map(({html}) => hash(html))).size !== 1) {
+  if (new Set(runs.flat().map(({html}) => getContent(html))).size !== 1) {
     console.log(`  ${name}: the pages were different.`);
     process.exitCode = 1;
   }
