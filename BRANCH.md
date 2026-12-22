@@ -190,6 +190,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 13:59:** [Changing a few rows of a long list](https://github.com/sebmck/react/commit/a621f1ebf3) is faster than with React today. In a list of 2,000, adding or removing one takes 29% fewer instructions, and 9% fewer the first time. A review of it found that new components could [get each other's state](https://github.com/sebmck/react/commit/e29d1ea2f3), an older bug of ours. That's fixed too.
 - **Dec 22, 13:54:** Typing next to a page that opens [doesn't start it over anymore](https://github.com/sebmck/react/commit/7d6b376a70) if the text is in the same component. A page with 240 rows with `memo` renders 240 of them instead of 1,414.
 - **Dec 22, 13:54:** 2 more of React's open issues are fixed, 131 in total. A page from a server [isn't thrown away](https://github.com/sebmck/react/commit/ad8d992ec4) anymore because React hydrates faster than the HTML arrives, and a `<title>` with several parts [shows all of them](https://github.com/sebmck/react/commit/57bcdce389). Also 4 that React had closed without a fix, for example an error that [stopped the whole page for good](https://github.com/sebmck/react/commit/b69e96e66f).
 - **Dec 22, 13:54:** Packing the packages for npm [takes 0.06 s instead of 8.6](https://github.com/sebmck/react/commit/10ae391b78). [Sam Saccone](https://github.com/samccone) found that, together with other ways to make our tools faster.
@@ -320,7 +321,6 @@ How well it behaves:
 
 | Work | State |
 | --- | --- |
-| Change a few rows of a long list without fibers | 🧪 Reviewed and tested, and about to be merged. In a list of 2,000, removing or adding one takes 29% fewer instructions than with React today, and 9% fewer the first time. Removing or adding every other row, again and again, still takes 14% more |
 | Need less memory on ordinary pages too, not only in long lists | 🔨 Works, and an ordinary page takes 2.66 MB instead of 2.75 after 200 updates. React today takes 2.62. But it adds 0.55 KB to the bundle, so we're keeping only the parts that save the most |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
@@ -337,12 +337,10 @@ How well it behaves:
 - **Without `memo`, an interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [What we tried against that](#-lessons-and-dead-ends) had worse problems.
 - **The first time something happens, React needs more time here.** In a realistic app on a fast laptop, opening a page takes 13.3 ms instead of 12.3, the first click while it opens 13.4 instead of 11.9, and going to another page about 4.6 instead of 3.8. We measured that before the faster small updates, and changing the theme was slower then too. It takes about 5% fewer instructions than with React today now. Until it's on the screen, the difference is about 10%. After a warm-up it's gone, so most of our benchmarks didn't show it. Hydrating a page takes 12.4 ms instead of 11.6. Sorting a table takes 7% less, and checking a box in one 10% less.
 - **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
-- **New components can get each other's state.** If an update adds the same element several times and one of them needs a fiber, for example for a Suspense boundary, a number that each creates in `useState` can show up in another order. The fix is reviewed.
-- **A transition can finish twice** in a `SuspenseList` that reveals its rows together, and the second time starts a view transition with nothing in it. It's rare, and we're looking for the cause.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - Two loops compare children in nearly the same way, and the list has its own code for the commit. [One loop for both](#-ideas) made deep trees slower.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50.
+- **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50. Removing and adding every other row of a long list, again and again, takes 14% more instructions.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. Updates are [slower in Firefox](#known-gaps). Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
