@@ -74,6 +74,12 @@ async function checkBuild(build) {
         await measureRuns(page, 'measureMovesPastEmptyCells', cells)
       );
     }
+    for (const rows of [4000, 8000, 16000]) {
+      printMedian(
+        `Move the selection 200 times in ${rows} rows`,
+        await measureRuns(page, 'measureSelection', rows)
+      );
+    }
     for (const mode of ['end', 'holes', 'alternate']) {
       for (const rows of [8000, 16000]) {
         printMedian(

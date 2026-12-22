@@ -225,6 +225,45 @@ window.measureRevealingCells = (count, local, pair = false) => {
   return duration;
 };
 
+// Moving a selection updates the old and new row, not their parent.
+// Time a batch because one update can be shorter than the timer resolution.
+window.measureSelection = count => {
+  const setters = [];
+  function Option({index}) {
+    const [selected, setSelected] = useState(index === 0);
+    setters[index] = setSelected;
+    return <li aria-selected={selected}>{index}</li>;
+  }
+  const app = mount(
+    () => (
+      <ol>
+        {Array.from({length: count}, (_, i) => (
+          <Option key={i} index={i} />
+        ))}
+      </ol>
+    ),
+    null
+  );
+  let current = 0;
+  const start = performance.now();
+  for (let i = 1; i <= 200; i++) {
+    // Visit distant rows in both directions, including the start of the list.
+    const next = (i * 7919) % count;
+    flushSync(() => {
+      setters[current](false);
+      setters[next](true);
+    });
+    current = next;
+  }
+  const duration = performance.now() - start;
+  const selected = app.container.querySelectorAll('[aria-selected="true"]');
+  if (selected.length !== 1 || selected[0].textContent !== String(current)) {
+    throw new Error('Wrong selection after moving through the list.');
+  }
+  app.unmount();
+  return duration;
+};
+
 // Empty components between moves prevent the adjacent placements from
 // sharing an insertion point unless the search remembers what it skipped.
 window.measureMovesPastEmptyCells = count => {
