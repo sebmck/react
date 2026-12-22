@@ -3252,6 +3252,60 @@ describe('ReactFlightDOMNode', () => {
     }
   });
 
+  it.each(['pipe', 'cancel', 'abort'])(
+    'releases the queue for tainted values when a render ends early: %s',
+    async how => {
+      if (gate(flags => !flags.enableTaint)) {
+        return;
+      }
+      const pendingRequests =
+        ReactServer
+          .__SERVER_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+          .TaintRegistryPendingRequests;
+      const sizeBefore = pendingRequests.size;
+      const model = ['shell', new Promise(() => {})];
+      const errors = [];
+      const options = {
+        onError(error) {
+          errors.push(error);
+        },
+      };
+      if (how === 'pipe') {
+        const {pipe} = await serverAct(() =>
+          ReactServerDOMServer.renderToPipeableStream(
+            model,
+            webpackMap,
+            options,
+          ),
+        );
+        const writable = new Stream.PassThrough();
+        await serverAct(() => pipe(writable));
+        expect(pendingRequests.size).toBe(sizeBefore + 1);
+        await serverAct(() => writable.destroy());
+      } else {
+        const controller = new AbortController();
+        const stream = await serverAct(() =>
+          ReactServerDOMServer.renderToReadableStream(model, webpackMap, {
+            ...options,
+            signal: controller.signal,
+          }),
+        );
+        expect(pendingRequests.size).toBe(sizeBefore + 1);
+        await serverAct(async () => {
+          if (how === 'cancel') {
+            const reader = stream.getReader();
+            await reader.read();
+            await reader.cancel();
+          } else {
+            controller.abort();
+          }
+        });
+      }
+      expect(errors.length).toBe(1);
+      expect(pendingRequests.size).toBe(sizeBefore);
+    },
+  );
+
   it('does not keep the callbacks of a finished render while async work from it is pending', async () => {
     const {AsyncResource} = require('async_hooks');
     let resource;

@@ -809,6 +809,26 @@ function releaseRequest(request: Request): void {
     request.writtenDebugObjects = new WeakMap();
   }
 }
+
+// Once an aborted render is done nothing else is serialized. We can't wait until
+// everything is written like for other renders, because that never happens if
+// the stream was cancelled.
+function cleanupTaintQueueAfterAbort(request: Request): void {
+  if (enableTaint) {
+    if (__DEV__) {
+      const deferredDebugObjects = request.deferredDebugObjects;
+      if (
+        deferredDebugObjects !== null &&
+        deferredDebugObjects.retained.size > 0
+      ) {
+        // The client can still ask for these through the debug channel.
+        return;
+      }
+    }
+    cleanupTaintQueue(request);
+  }
+}
+
 export type RequestContext = <R>(
   callback: (request: Request) => R,
   request: Request,
@@ -8473,6 +8493,7 @@ function finishHalt(request: Request, abortedTasks: Set<Task>): void {
     const onAllReady = request.onAllReady;
     onAllReady();
     flushCompletedChunks(request);
+    cleanupTaintQueueAfterAbort(request);
   } catch (error) {
     logRecoverableError(request, error, null);
     fatalError(request, error);
@@ -8490,6 +8511,7 @@ function finishAbort(
     const onAllReady = request.onAllReady;
     onAllReady();
     flushCompletedChunks(request);
+    cleanupTaintQueueAfterAbort(request);
   } catch (error) {
     logRecoverableError(request, error, null);
     fatalError(request, error);
@@ -8576,6 +8598,7 @@ export function abort(request: Request, reason: mixed): void {
       const onAllReady = request.onAllReady;
       onAllReady();
       flushCompletedChunks(request);
+      cleanupTaintQueueAfterAbort(request);
     }
   } catch (error) {
     logRecoverableError(request, error, null);
@@ -8688,4 +8711,7 @@ export function closeDebugChannel(request: Request): void {
   });
   completeWork(request);
   enqueueFlush(request);
+  if (request.status === ABORTING && request.destination === null) {
+    cleanupTaintQueueAfterAbort(request);
+  }
 }
