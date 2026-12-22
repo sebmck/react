@@ -414,13 +414,12 @@ function warnIfAsyncClientComponent(Component: Function) {
     // async client components from crashing the app; the prod one works even
     // for transpiled async functions. Neither mechanism is completely
     // bulletproof but together they cover the most common cases.
-    const isAsyncFunction =
-      // $FlowFixMe[method-unbinding]
-      Object.prototype.toString.call(Component) === '[object AsyncFunction]' ||
-      // $FlowFixMe[method-unbinding]
-      Object.prototype.toString.call(Component) ===
-        '[object AsyncGeneratorFunction]';
-    if (isAsyncFunction) {
+    // $FlowFixMe[method-unbinding]
+    const kind = Object.prototype.toString.call(Component);
+    if (
+      kind === '[object AsyncFunction]' ||
+      kind === '[object AsyncGeneratorFunction]'
+    ) {
       // Encountered an async Client Component. This is not yet supported.
       const componentName = getComponentNameFromFiber(currentlyRenderingFiber);
       if (!didWarnAboutAsyncClientComponent.has(componentName)) {
@@ -521,7 +520,9 @@ export function renderWithHooks<Props, SecondArg>(
     ignorePreviousDependencies =
       current !== null && current.type !== workInProgress.type;
 
-    warnIfAsyncClientComponent(Component);
+    if (current === null || ignorePreviousDependencies) {
+      warnIfAsyncClientComponent(Component);
+    }
   }
 
   workInProgress.memoizedState = null;
