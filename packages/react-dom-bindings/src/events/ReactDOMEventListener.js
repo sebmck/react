@@ -90,7 +90,7 @@ export function isEnabled(): boolean {
 }
 
 export function createEventListenerWrapperWithPriority(
-  targetContainer: EventTarget,
+  targetContainer: null | EventTarget,
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
 ): Function {

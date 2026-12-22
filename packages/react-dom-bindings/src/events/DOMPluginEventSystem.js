@@ -340,6 +340,8 @@ function dispatchEventsForPlugins(
   processDispatchQueue(dispatchQueue);
 }
 
+const nonDelegatedListeners: Map<DOMEventName, Function> = new Map();
+
 export function listenToNonDelegatedEvent(
   domEventName: DOMEventName,
   targetElement: Element,
@@ -353,21 +355,19 @@ export function listenToNonDelegatedEvent(
       );
     }
   }
-  const isCapturePhaseListener = false;
-  const listenerSet = getEventListenerSet(targetElement);
-  const listenerSetKey = getListenerSetKey(
-    domEventName,
-    isCapturePhaseListener,
-  );
-  if (!listenerSet.has(listenerSetKey)) {
-    addTrappedEventListener(
-      targetElement,
+  // Every element has the same listener for an event, so the browser ignores it if
+  // the element has it already.
+  let listener = nonDelegatedListeners.get(domEventName);
+  if (listener === undefined) {
+    listener = createEventListenerWrapperWithPriority(
+      // Only delegated events need to know where they were caught.
+      null,
       domEventName,
       IS_NON_DELEGATED,
-      isCapturePhaseListener,
     );
-    listenerSet.add(listenerSetKey);
+    nonDelegatedListeners.set(domEventName, listener);
   }
+  addEventListener(targetElement, domEventName, listener, false);
 }
 
 export function listenToNativeEvent(

@@ -17,7 +17,7 @@ export function addEventListener(
   eventType: string,
   listener: Function,
   capture: boolean,
-  passive: void | boolean,
+  passive?: boolean,
 ): mixed {
   if (passive === undefined) {
     return capture

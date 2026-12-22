@@ -12,7 +12,7 @@ export function addEventListener(
   eventType: string,
   listener: Function,
   capture: boolean,
-  passive: void | boolean,
+  passive?: boolean,
 ): Function {
   target.addEventListener(
     eventType,
