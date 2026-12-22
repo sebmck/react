@@ -90,9 +90,11 @@ import {
   rendersNothing,
   markStructureChanged,
   getChildrenOfFragment,
+  getChildrenOfPortal,
   hasAddedElements,
   resetAddedElements,
   isSameFragment,
+  isSamePortal,
   unwrapTopLevelFragment,
   updateDirectly,
 } from './ReactFiberDirectUpdates';
@@ -2600,6 +2602,9 @@ export function reconcileChildrenInPlace(
             : NeedsWork;
         isUnchanged = comparison === Unchanged;
         didCompareProps = comparison === HasDifferentProps;
+      } else if (isSamePortal(child, nextChild)) {
+        nextProps = getChildrenOfPortal(nextChild);
+        isUnchanged = false;
       } else {
         break;
       }

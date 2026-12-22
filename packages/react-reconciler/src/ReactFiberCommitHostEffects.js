@@ -41,6 +41,7 @@ import {
   PassiveStatic,
   Placement,
   Ref,
+  Snapshot,
   Update,
 } from './ReactFiberFlags';
 import {
@@ -74,6 +75,8 @@ import {
 } from './ReactFiberConfig';
 import {
   Added,
+  Reindexed,
+  Removed,
   DirectUpdateLength,
   getAddedStaticFlags,
   getChildOfUpdate,
@@ -89,6 +92,7 @@ import {
 import {commitPassiveEffectsOfDirectDeletion} from './ReactFiberCommitWork';
 import {
   commitClassLayoutLifecycles,
+  commitClassSnapshot,
   commitHookEffectListMount,
   commitHookEffectListUnmount,
   commitHookLayoutEffects,
@@ -410,6 +414,8 @@ export function commitDirectUpdates(
     if (updates[i + 3] !== null) {
       if (updates[i + 3] === Added) {
         commitAdded(updates[i], updates[i + 1], permanentParent);
+      } else if (updates[i + 3] === Reindexed) {
+        updates[i].index = updates[i + 4];
       } else {
         commitRemoved(updates[i], updates[i + 1], permanentParent);
       }
@@ -729,6 +735,32 @@ function commitPassiveEffectsOfMount(fiber: Fiber): void {
   commitEffects(fiber, null, commitPassiveMountEffects);
 }
 
+// Calls getSnapshotBeforeUpdate for everything in the list that's in between two
+// children.
+export function commitDirectSnapshots(
+  finishedWork: Fiber,
+  afterIndex: number,
+  beforeIndex: number,
+): void {
+  if (
+    (finishedWork.subtreeFlags & Snapshot) === NoFlags ||
+    !hasDirectUpdates(finishedWork)
+  ) {
+    return;
+  }
+  const updates = getDirectUpdates(finishedWork);
+  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
+    const work: Fiber | null = updates[i + 2];
+    if (work !== null && (work.flags & Snapshot) !== NoFlags) {
+      const {index} = getChildOfUpdate(finishedWork.alternate, updates, i);
+      if (index > afterIndex && index < beforeIndex) {
+        work.memoizedProps = updates[i + 1];
+        commitClassSnapshot(work, updates[i]);
+      }
+    }
+  }
+}
+
 // Attaches the refs and runs the layout effects of everything in the list that comes
 // before a child.
 export function commitDirectLayoutEffects(
@@ -791,6 +823,7 @@ export function commitDirectPassiveEffects(
         }
       } else if (
         isUnmount &&
+        updates[i + 3] === Removed &&
         (getFlagsOfTree(leaf) & PassiveStatic) !== NoFlags
       ) {
         commitPassiveEffectsOfDirectDeletion(leaf, updates[i + 1]);

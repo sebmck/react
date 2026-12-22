@@ -29,6 +29,7 @@ import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 import {
   ClassDidBailOut,
   renderClassComponent,
+  renderContextConsumer,
   renderForwardRef,
   renderFunctionComponent,
 } from './ReactFiberBeginWork';
@@ -37,6 +38,7 @@ import {
   NoFlags,
   Passive,
   PerformedWork,
+  Snapshot,
   StaticMask,
   Update,
 } from './ReactFiberFlags';
@@ -62,6 +64,7 @@ import {excludeFromProfilerTimer, getProfilerTime} from './ReactProfilerTimer';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
   ClassComponent,
+  ContextConsumer,
   ForwardRef,
   Fragment,
   FunctionComponent,
@@ -105,6 +108,7 @@ export function isEarlyRenderedType(fiber: Fiber): boolean {
     case SimpleMemoComponent:
     case ForwardRef:
     case ClassComponent:
+    case ContextConsumer:
       return true;
     default:
       return false;
@@ -231,7 +235,9 @@ function renderWork(
       ? renderClassComponent
       : work.tag === ForwardRef
         ? renderForwardRef
-        : renderFunctionComponent;
+        : work.tag === ContextConsumer
+          ? renderContextConsumer
+          : renderFunctionComponent;
   try {
     const children = __DEV__
       ? runWithFiberInDEV(
@@ -502,7 +508,7 @@ export function needsFiberForEffects(work: Fiber): boolean {
   if (flags === NoFlags) {
     return false;
   }
-  return (flags & ~(Update | Passive)) !== NoFlags;
+  return (flags & ~(Update | Passive | Snapshot)) !== NoFlags;
 }
 
 // Whether there's more to do than to move its state.

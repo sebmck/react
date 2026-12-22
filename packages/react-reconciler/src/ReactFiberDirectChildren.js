@@ -70,6 +70,7 @@ import {NoMode, ProfileMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
+  ContextConsumer,
   ContextProvider,
   ForwardRef,
   Fragment,
@@ -77,6 +78,7 @@ import {
   HostComponent,
   HostText,
   MemoComponent,
+  Mode,
   OffscreenComponent,
   SimpleMemoComponent,
   SuspenseComponent,
@@ -107,6 +109,8 @@ export function getHostParentInList(
       case ClassComponent:
       case Fragment:
       case ContextProvider:
+      case ContextConsumer:
+      case Mode:
       case SuspenseComponent:
       case ActivityComponent:
       case OffscreenComponent:
@@ -145,6 +149,8 @@ export function getRemovalKind(fiber: Fiber): RemovalKind {
     case HostText:
     case MemoComponent:
     case ContextProvider:
+    case ContextConsumer:
+    case Mode:
       break;
     case Fragment:
       if (fiber.ref !== null) {
@@ -281,6 +287,7 @@ function mountNode(
     case FunctionComponent:
     case ForwardRef:
     case SimpleMemoComponent:
+    case ContextConsumer:
     case MemoComponent: {
       const render = mountEarly(fiber, renderLanes);
       if (fiber.ref !== null) {

@@ -247,6 +247,7 @@ import {
   commitHostUpdate,
   commitDirectEffectEvents,
   commitDirectLayoutEffects,
+  commitDirectSnapshots,
   commitDirectPassiveEffects,
   commitEffectEvents,
   commitDirectUpdates,
@@ -475,10 +476,17 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
     }
 
     const child = fiber.child;
-    if ((fiber.subtreeFlags & subtreeMask) !== NoFlags && child !== null) {
+    if (
+      (fiber.subtreeFlags & subtreeMask) !== NoFlags &&
+      child !== null &&
+      // If it shares its children with the permanent fiber, it's only about its list.
+      child.renderId === fiber.renderId
+    ) {
+      commitDirectSnapshots(fiber, -1, child.index);
       child.return = fiber;
       nextEffect = child;
     } else {
+      commitDirectSnapshots(fiber, -1, Infinity);
       if (isViewTransitionEligible) {
         // We are inside an updated subtree. Any mutations that affected the
         // parent HostInstance's layout or set of children (such as reorders)
@@ -499,6 +507,13 @@ function commitBeforeMutationEffects_complete(
     commitBeforeMutationEffectsOnFiber(fiber, isViewTransitionEligible);
 
     const sibling = fiber.sibling;
+    if (fiber.return !== null) {
+      commitDirectSnapshots(
+        fiber.return,
+        fiber.index,
+        sibling !== null ? sibling.index : Infinity,
+      );
+    }
     if (sibling !== null) {
       sibling.return = fiber.return;
       nextEffect = sibling;
@@ -2123,6 +2138,10 @@ function recursivelyTraverseMutationEffects(
   let committed = 0;
   if (parentFiber.subtreeFlags & (MutationMask | Cloned)) {
     let child = parentFiber.child;
+    if (child !== null && child.renderId !== parentFiber.renderId) {
+      // These are the permanent fibers. The flags are for what's in the list.
+      child = null;
+    }
     while (child !== null) {
       if ((child.flags | child.subtreeFlags) & MutationMask) {
         committed = commitDirectUpdates(

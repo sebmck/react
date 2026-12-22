@@ -3796,14 +3796,14 @@ function updateContextProvider(
   return workInProgress.child;
 }
 
-function updateContextConsumer(
+export function renderContextConsumer(
   current: Fiber | null,
   workInProgress: Fiber,
+  consumerType: ReactConsumerType<any>,
+  newProps: any,
   renderLanes: Lanes,
-) {
-  const consumerType: ReactConsumerType<any> = workInProgress.type;
+): any {
   const context: ReactContext<any> = consumerType._context;
-  const newProps = workInProgress.pendingProps;
   const render = newProps.children;
 
   if (__DEV__) {
@@ -3831,6 +3831,22 @@ function updateContextConsumer(
   if (enableSchedulingProfiler) {
     markComponentRenderStopped();
   }
+  return newChildren;
+}
+
+function updateContextConsumer(
+  current: Fiber | null,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+) {
+  const newChildren = renderOrTakeEarly(
+    current,
+    workInProgress,
+    workInProgress.type,
+    workInProgress.pendingProps,
+    renderLanes,
+    renderContextConsumer,
+  );
 
   // React DevTools reads this flag.
   workInProgress.flags |= PerformedWork;

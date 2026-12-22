@@ -375,6 +375,207 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.querySelectorAll('li').length).toBe(1000);
   });
 
+  it('updates through portals, consumers, StrictMode and HTML', async () => {
+    const Context = React.createContext('none');
+    const target = document.createElement('div');
+    const App = ({value}) => (
+      <Context value={value}>
+        <div>
+          <React.StrictMode>
+            <b title={value}>{value}</b>
+          </React.StrictMode>
+          <Context.Consumer>{context => <i>{context}</i>}</Context.Consumer>
+          <p dangerouslySetInnerHTML={{__html: `<u>${value}</u>`}} />
+          {ReactDOM.createPortal(
+            <section title={value}>
+              {value > 1 ? <em>{value}</em> : null}
+            </section>,
+            target,
+          )}
+        </div>
+      </Context>
+    );
+    await render(<App value={0} />);
+    const getNodes = () =>
+      Array.from(container.querySelectorAll('b, i, p')).concat(
+        target.firstChild,
+      );
+    const nodes = getNodes();
+    const values = [1, 2, 3, 1];
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      await render(<App value={value} />);
+      expect(container.innerHTML).toBe(
+        `<div><b title="${value}">${value}</b><i>${value}</i>` +
+          `<p><u>${value}</u></p></div>`,
+      );
+      expect(target.innerHTML).toBe(
+        `<section title="${value}">` +
+          (value > 1 ? `<em>${value}</em>` : '') +
+          '</section>',
+      );
+    }
+    const nextNodes = getNodes();
+    expect(nextNodes.length).toBe(4);
+    nextNodes.forEach((node, i) => expect(node).toBe(nodes[i]));
+  });
+
+  it('only renders what reads a context that changed below a memoized component', async () => {
+    const Context = React.createContext(0);
+    const Other = React.createContext(0);
+    const log = [];
+    const Reader = ({context, name}) => {
+      const value = React.useContext(context);
+      log.push(name + value);
+      return <b>{value}</b>;
+    };
+    const Memoized = React.memo(({context, name}) => {
+      log.push(name);
+      return (
+        <p>
+          <Reader context={context} name={name} />
+        </p>
+      );
+    });
+    // It reads the value of the provider that's inside.
+    const Inside = React.memo(() => (
+      <Context value={5}>
+        <Reader context={Context} name="inside" />
+      </Context>
+    ));
+    const App = ({value}) => (
+      <Context value={value}>
+        <div>
+          <Memoized context={Context} name="reads" />
+          <Memoized context={Other} name="other" />
+          <Inside />
+        </div>
+      </Context>
+    );
+    await render(<App value={0} />);
+    log.length = 0;
+    await render(<App value={1} />);
+    expect(log).toEqual(['reads1']);
+    expect(container.textContent).toBe('105');
+  });
+
+  it('keeps the nodes with the same key in lists that change', async () => {
+    let mounts = 0;
+    const Item = ({name, value}) => {
+      const [mount] = React.useState(() => ++mounts);
+      return (
+        <i id={name} title={mount}>
+          {value}
+        </i>
+      );
+    };
+    const App = ({names, value}) => (
+      <div>
+        <p>
+          <b>{value}</b>
+          {names.map(name =>
+            name === null ? null : name === 'text' ? (
+              value
+            ) : name[0] === 'x' ? (
+              <Item key={name} name={name} value={value} />
+            ) : (
+              <u key={name} id={name}>
+                {value}
+              </u>
+            ),
+          )}
+          <s key={'last' + (value % 3)}>{value}</s>
+        </p>
+      </div>
+    );
+    const lists = [
+      ['a', 'x1', 'b'],
+      ['x1', 'b', 'c'],
+      ['x1', 'c'],
+      ['x0', 'x1', 'x2', 'c'],
+      [],
+      ['text', 'a', null, 'x1'],
+      [null, 'a', 'text', 'x1'],
+      ['x1', 'a'],
+      ['a', 'x3', 'x1'],
+      ['b', 'x4'],
+    ];
+    let previous = [];
+    for (let i = 0; i < 50; i++) {
+      const names = lists[(i * 7 + (i >> 3)) % lists.length];
+      const nodes = new Map();
+      previous.forEach(name => {
+        const node = container.querySelector('#' + name);
+        nodes.set(name, node);
+        // It keeps its state.
+        nodes.set(name + ' mount', node.title);
+      });
+      await render(<App names={names} value={i} />);
+      const present = names.filter(name => name !== null && name !== 'text');
+      const elements = Array.from(container.querySelectorAll('i, u'));
+      expect(elements.map(element => element.id)).toEqual(present);
+      present.forEach((name, j) => {
+        if (nodes.has(name)) {
+          expect(elements[j]).toBe(nodes.get(name));
+          expect(elements[j].title).toBe(nodes.get(name + ' mount'));
+        }
+        expect(elements[j].textContent).toBe('' + i);
+      });
+      const count = names.filter(name => name !== null).length;
+      expect(container.textContent).toBe(('' + i).repeat(count + 2));
+      previous = present;
+    }
+  });
+
+  it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
+    const log = [];
+    class Snapshot extends React.Component {
+      getSnapshotBeforeUpdate(prevProps) {
+        log.push(
+          `${this.props.name}: ${prevProps.value} -> ${this.props.value}, ` +
+            container.textContent,
+        );
+        return this.props.name + prevProps.value;
+      }
+      componentDidUpdate(_, __, snapshot) {
+        log.push('snapshot ' + snapshot);
+      }
+      render() {
+        return (
+          <b>
+            {this.props.value}
+            {this.props.children}
+          </b>
+        );
+      }
+    }
+    const App = ({value}) => (
+      <div>
+        <Snapshot name="a" value={value}>
+          <Snapshot name="b" value={value} />
+        </Snapshot>
+        <React.Profiler id="needs a fiber" onRender={() => {}}>
+          <Snapshot name="c" value={value} />
+        </React.Profiler>
+        <p>
+          <Snapshot name="d" value={value} />
+        </p>
+      </div>
+    );
+    await render(<App value={0} />);
+    await render(<App value={1} />);
+    expect(log).toEqual([
+      'b: 0 -> 1, 0000',
+      'a: 0 -> 1, 0000',
+      'c: 0 -> 1, 0000',
+      'd: 0 -> 1, 0000',
+      'snapshot b0',
+      'snapshot a0',
+      'snapshot c0',
+      'snapshot d0',
+    ]);
+  });
+
   it('ignores functions and symbols that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({replaced, added}) => (
@@ -585,8 +786,10 @@ describe('ReactDOMDirectUpdates', () => {
         <div>
           <section>
             {counted}
-            {/* With a key, it needs a fiber. */}
-            {isOpen ? <b key="open">open</b> : null}
+            {/* To move something, it needs a fiber. */}
+            {isOpen
+              ? [<b key="open">open</b>, <u key="other" />]
+              : [<u key="other" />, <b key="open" />]}
             {text}
           </section>
         </div>
