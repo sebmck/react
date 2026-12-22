@@ -1085,13 +1085,18 @@ function getNextHook(): Hook {
   return hook;
 }
 
-function createFunctionComponentUpdateQueue(): FunctionComponentUpdateQueue {
-  return {
-    lastEffect: null,
-    events: null,
-    stores: null,
-    memoCache: null,
-  };
+function getComponentUpdateQueue(): FunctionComponentUpdateQueue {
+  let updateQueue: FunctionComponentUpdateQueue | null =
+    currentlyRenderingFiber.updateQueue as any;
+  if (updateQueue === null) {
+    updateQueue = currentlyRenderingFiber.updateQueue = {
+      lastEffect: null,
+      events: null,
+      stores: null,
+      memoCache: null,
+    };
+  }
+  return updateQueue;
 }
 
 function resetFunctionComponentUpdateQueue(
@@ -1165,74 +1170,51 @@ function useMemoCache(size: number): Array<any> {
     warnIfInsideOfHookInDEV();
   }
   checkIsRendering();
-  let memoCache = null;
-  // Fast-path, load memo cache from wip fiber if already prepared
-  let updateQueue: FunctionComponentUpdateQueue | null =
-    currentlyRenderingFiber.updateQueue as any;
-  if (updateQueue !== null) {
-    memoCache = updateQueue.memoCache;
-  }
-  // Or what it had memoized before this render was interrupted.
-  if (memoCache == null) {
-    const data = getKeptMemoCache(currentlyRenderingFiber);
-    if (data !== undefined) {
-      memoCache = {data, index: 0 as number};
-    }
-  }
-  // Otherwise clone from the current fiber
-  if (memoCache == null) {
-    const current: Fiber | null = currentlyRenderingFiber.alternate;
-    if (current !== null) {
+  const updateQueue = getComponentUpdateQueue();
+  let memoCache = updateQueue.memoCache;
+  if (memoCache === null) {
+    // It's what it had memoized before this render was interrupted.
+    let data = getKeptMemoCache(currentlyRenderingFiber);
+    if (data === undefined) {
+      // Otherwise clone from the current fiber
+      const current: Fiber | null = currentlyRenderingFiber.alternate;
       const currentUpdateQueue: FunctionComponentUpdateQueue | null =
-        current.updateQueue as any;
-      if (currentUpdateQueue !== null) {
-        const currentMemoCache: ?MemoCache = currentUpdateQueue.memoCache;
-        if (currentMemoCache != null) {
-          memoCache = {
-            // When enableNoCloningMemoCache is enabled, instead of treating the
-            // cache as copy-on-write, like we do with fibers, we share the same
-            // cache instance across all render attempts, even if the component
-            // is interrupted before it commits.
-            //
-            // If an update is interrupted, either because it suspended or
-            // because of another update, we can reuse the memoized computations
-            // from the previous attempt. We can do this because the React
-            // Compiler performs atomic writes to the memo cache, i.e. it will
-            // not record the inputs to a memoization without also recording its
-            // output.
-            //
-            // This gives us a form of "resuming" within components and hooks.
-            //
-            // This only works when updating a component that already mounted.
-            // It has no impact during initial render, because the memo cache is
-            // stored on the fiber, and since we have not implemented resuming
-            // for fibers, it's always a fresh memo cache, anyway.
-            //
-            // However, this alone is pretty useful — it happens whenever you
-            // update the UI with fresh data after a mutation/action, which is
-            // extremely common in a Suspense-driven (e.g. RSC or Relay) app.
-            data: enableNoCloningMemoCache
-              ? currentMemoCache.data
-              : // Clone the memo cache before each render (copy-on-write)
-                currentMemoCache.data.map(array => array.slice()),
-            index: 0 as number,
-          };
-        }
+        current !== null ? (current.updateQueue as any) : null;
+      const currentMemoCache =
+        currentUpdateQueue !== null ? currentUpdateQueue.memoCache : null;
+      if (currentMemoCache === null) {
+        data = [];
+      } else if (enableNoCloningMemoCache) {
+        // When enableNoCloningMemoCache is enabled, instead of treating the
+        // cache as copy-on-write, like we do with fibers, we share the same
+        // cache instance across all render attempts, even if the component
+        // is interrupted before it commits.
+        //
+        // If an update is interrupted, either because it suspended or
+        // because of another update, we can reuse the memoized computations
+        // from the previous attempt. We can do this because the React
+        // Compiler performs atomic writes to the memo cache, i.e. it will
+        // not record the inputs to a memoization without also recording its
+        // output.
+        //
+        // This gives us a form of "resuming" within components and hooks.
+        //
+        // This only works when updating a component that already mounted.
+        // It has no impact during initial render, because the memo cache is
+        // stored on the fiber, and since we have not implemented resuming
+        // for fibers, it's always a fresh memo cache, anyway.
+        //
+        // However, this alone is pretty useful — it happens whenever you
+        // update the UI with fresh data after a mutation/action, which is
+        // extremely common in a Suspense-driven (e.g. RSC or Relay) app.
+        data = currentMemoCache.data;
+      } else {
+        // Clone the memo cache before each render (copy-on-write)
+        data = currentMemoCache.data.map(array => array.slice());
       }
     }
+    memoCache = updateQueue.memoCache = {data, index: 0 as number};
   }
-  // Finally fall back to allocating a fresh instance of the cache
-  if (memoCache == null) {
-    memoCache = {
-      data: [],
-      index: 0 as number,
-    };
-  }
-  if (updateQueue === null) {
-    updateQueue = createFunctionComponentUpdateQueue();
-    currentlyRenderingFiber.updateQueue = updateQueue;
-  }
-  updateQueue.memoCache = memoCache;
 
   let data = memoCache.data[memoCache.index];
   if (data === undefined || (__DEV__ && ignorePreviousDependencies)) {
@@ -1510,19 +1492,11 @@ function pushStoreConsistencyCheck<T>(
     getSnapshot,
     value: renderedSnapshot,
   };
-  let componentUpdateQueue: null | FunctionComponentUpdateQueue =
-    currentlyRenderingFiber.updateQueue as any;
-  if (componentUpdateQueue === null) {
-    componentUpdateQueue = createFunctionComponentUpdateQueue();
-    currentlyRenderingFiber.updateQueue = componentUpdateQueue as any;
-    componentUpdateQueue.stores = [check];
+  const updateQueue = getComponentUpdateQueue();
+  if (updateQueue.stores === null) {
+    updateQueue.stores = [check];
   } else {
-    const stores = componentUpdateQueue.stores;
-    if (stores === null) {
-      componentUpdateQueue.stores = [check];
-    } else {
-      stores.push(check);
-    }
+    updateQueue.stores.push(check);
   }
 }
 
@@ -2151,25 +2125,15 @@ function pushSimpleEffect(
     // Circular
     next: null as any,
   };
-  return pushEffectImpl(effect);
-}
-
-function pushEffectImpl(effect: Effect): Effect {
-  let componentUpdateQueue: null | FunctionComponentUpdateQueue =
-    currentlyRenderingFiber.updateQueue as any;
-  if (componentUpdateQueue === null) {
-    componentUpdateQueue = createFunctionComponentUpdateQueue();
-    currentlyRenderingFiber.updateQueue = componentUpdateQueue as any;
-  }
-  const lastEffect = componentUpdateQueue.lastEffect;
+  const updateQueue = getComponentUpdateQueue();
+  const lastEffect = updateQueue.lastEffect;
   if (lastEffect === null) {
-    componentUpdateQueue.lastEffect = effect.next = effect;
+    effect.next = effect;
   } else {
-    const firstEffect = lastEffect.next;
+    effect.next = lastEffect.next;
     lastEffect.next = effect;
-    effect.next = firstEffect;
-    componentUpdateQueue.lastEffect = effect;
   }
+  updateQueue.lastEffect = effect;
   return effect;
 }
 
@@ -2246,26 +2210,6 @@ function useEffect(
   pushPassiveEffect(create, deps);
 }
 
-function useEffectEventImpl<Args, Return, F: (...Array<Args>) => Return>(
-  payload: EventFunctionPayload<Args, Return, F>,
-) {
-  currentlyRenderingFiber.flags |= UpdateEffect;
-  let componentUpdateQueue: null | FunctionComponentUpdateQueue =
-    currentlyRenderingFiber.updateQueue as any;
-  if (componentUpdateQueue === null) {
-    componentUpdateQueue = createFunctionComponentUpdateQueue();
-    currentlyRenderingFiber.updateQueue = componentUpdateQueue as any;
-    componentUpdateQueue.events = [payload];
-  } else {
-    const events = componentUpdateQueue.events;
-    if (events === null) {
-      componentUpdateQueue.events = [payload];
-    } else {
-      events.push(payload);
-    }
-  }
-}
-
 function useEffectEvent<Args, Return, F: (...Array<Args>) => Return>(
   callback: F,
 ): F {
@@ -2276,7 +2220,15 @@ function useEffectEvent<Args, Return, F: (...Array<Args>) => Return>(
   if (isNewHook) {
     hook.memoizedState = {impl: callback};
   } else {
-    useEffectEventImpl({ref: hook.memoizedState, nextImpl: callback});
+    // The commit phase changes it.
+    currentlyRenderingFiber.flags |= UpdateEffect;
+    const payload = {ref: hook.memoizedState, nextImpl: callback};
+    const updateQueue = getComponentUpdateQueue();
+    if (updateQueue.events === null) {
+      updateQueue.events = [payload];
+    } else {
+      updateQueue.events.push(payload);
+    }
   }
   const ref = hook.memoizedState;
   // $FlowFixMe[incompatible-type]
