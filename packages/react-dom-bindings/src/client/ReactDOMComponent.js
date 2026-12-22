@@ -47,6 +47,7 @@ import {
 } from './ReactDOMTextarea';
 import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
+import {isTranslation} from './ReactDOMChangedOutside';
 import {waitForDefinition} from './ReactDOMLateCustomElements';
 import setTextContent, {setScriptText} from './setTextContent';
 import {
@@ -1718,7 +1719,10 @@ function diffHydratedCustomComponent(
     // Validate that the properties correspond to their expected values.
     switch (propKey) {
       case 'children': {
-        if (typeof value === 'string' || typeof value === 'number') {
+        if (
+          (typeof value === 'string' || typeof value === 'number') &&
+          !isTranslation(domElement.firstChild)
+        ) {
           warnForPropDifference(
             'children',
             domElement.textContent,
@@ -1853,7 +1857,8 @@ function diffHydratedGenericElement(
       case 'children': {
         if (
           tag !== 'noscript' &&
-          (typeof value === 'string' || typeof value === 'number')
+          (typeof value === 'string' || typeof value === 'number') &&
+          !isTranslation(domElement.firstChild)
         ) {
           warnForPropDifference(
             'children',
@@ -2424,7 +2429,8 @@ export function hydrateProperties(
       // A browser that runs scripts doesn't parse what's in here. So a character
       // that the server escaped stays escaped, and nobody sees it.
       tag !== 'noscript' &&
-      !checkForUnmatchedText(domElement.textContent, children)
+      !checkForUnmatchedText(domElement.textContent, children) &&
+      !isTranslation(domElement.firstChild)
     ) {
       return false;
     }

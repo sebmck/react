@@ -43,57 +43,38 @@ export function commitNewChildToFragmentInstances(
   }
 }
 
-export function commitFragmentInstanceInsertionEffects(fiber: Fiber): void {
+function forEachParentFragmentInstance(
+  fiber: Fiber,
+  callback: (instance: any, fragmentInstance: FragmentInstanceType) => void,
+): void {
   let parent = fiber.return;
   while (parent !== null) {
     if (isFragmentInstanceParent(parent)) {
-      const fragmentInstance: FragmentInstanceType = parent.stateNode;
-      commitNewChildToFragmentInstance(fiber.stateNode, fragmentInstance);
+      callback(fiber.stateNode, parent.stateNode);
     }
-
     if (isFragmentInstanceHostBoundary(parent)) {
       return;
     }
-
     parent = parent.return;
   }
 }
 
+export function commitFragmentInstanceInsertionEffects(fiber: Fiber): void {
+  forEachParentFragmentInstance(fiber, commitNewChildToFragmentInstance);
+}
+
 export function commitFragmentInstanceDeletionEffects(fiber: Fiber): void {
-  let parent = fiber.return;
-  while (parent !== null) {
-    if (isFragmentInstanceParent(parent)) {
-      const fragmentInstance: FragmentInstanceType = parent.stateNode;
-      deleteChildFromFragmentInstance(fiber.stateNode, fragmentInstance);
-    }
-
-    if (isFragmentInstanceHostBoundary(parent)) {
-      return;
-    }
-
-    parent = parent.return;
-  }
+  forEachParentFragmentInstance(fiber, deleteChildFromFragmentInstance);
 }
 
 export function getParentFragmentInstances(
   fiber: Fiber,
 ): null | Array<FragmentInstanceType> {
-  let parentFragmentInstances = null;
-  let parent = fiber.return;
-  while (parent !== null) {
-    if (isFragmentInstanceParent(parent)) {
-      const fragmentInstance: FragmentInstanceType = parent.stateNode;
-      if (parentFragmentInstances === null) {
-        parentFragmentInstances = [fragmentInstance];
-      } else {
-        parentFragmentInstances.push(fragmentInstance);
-      }
-    }
-    if (isFragmentInstanceHostBoundary(parent)) {
-      break;
-    }
-    parent = parent.return;
-  }
+  let parentFragmentInstances: null | Array<FragmentInstanceType> = null;
+  forEachParentFragmentInstance(fiber, (child, fragmentInstance) => {
+    parentFragmentInstances = parentFragmentInstances || [];
+    parentFragmentInstances.push(fragmentInstance);
+  });
   return parentFragmentInstances;
 }
 

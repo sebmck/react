@@ -107,7 +107,7 @@ import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
 import joinTitleChildren from '../shared/joinTitleChildren';
-import setTextContent, {setScriptText} from './setTextContent';
+import {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
 import {
@@ -146,6 +146,13 @@ import {
   HostText,
   HostSingleton,
 } from 'react-reconciler/src/ReactWorkTags';
+import {
+  checkText,
+  checkTextInPage,
+  isTranslation,
+  lookForTranslator,
+  markChangedOutside,
+} from './ReactDOMChangedOutside';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
 import hyphenateStyleName from '../shared/hyphenateStyleName';
@@ -403,6 +410,7 @@ export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   selectionInformation = getSelectionInformation(containerInfo);
   ReactBrowserEventEmitterSetEnabled(false);
+  lookForTranslator(getOwnerDocumentFromRootContainer(containerInfo));
   return null;
 }
 
@@ -994,11 +1002,8 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  if (domElement.nodeName === 'SCRIPT') {
-    setScriptText(domElement, '');
-  } else {
-    setTextContent(domElement, '');
-  }
+  // Unlike setting its textContent, this also works for a script.
+  setScriptText(domElement, '');
 }
 
 export function commitTextUpdate(
@@ -1006,6 +1011,7 @@ export function commitTextUpdate(
   oldText: string,
   newText: string,
 ): void {
+  checkText(textInstance, oldText);
   textInstance.nodeValue = newText;
 }
 
@@ -1066,7 +1072,7 @@ function warnForReactChildrenConflict(container: Container): void {
 }
 
 // The node that has the children of a root or portal.
-function getParentNodeInContainer(
+export function getParentNodeInContainer(
   container: Container,
 ): DocumentFragment | Element {
   if (container.nodeType === DOCUMENT_NODE) {
@@ -1112,11 +1118,17 @@ export function insertBefore(
   child: Instance | TextInstance,
   beforeChild: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
-    parentInstance.moveBefore(child, beforeChild);
-  } else {
-    parentInstance.insertBefore(child, beforeChild);
+  checkTextInPage(beforeChild);
+  try {
+    if (supportsMoveBefore && child.parentNode !== null) {
+      // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+      parentInstance.moveBefore(child, beforeChild);
+    } else {
+      parentInstance.insertBefore(child, beforeChild);
+    }
+  } catch (error) {
+    // It's inserted once we know where.
+    markChangedOutside(parentInstance, beforeChild, error);
   }
 }
 
@@ -1139,20 +1151,26 @@ export function removeChild(
   parentInstance: Instance,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  parentInstance.removeChild(child);
+  checkTextInPage(child);
+  try {
+    parentInstance.removeChild(child);
+  } catch (error) {
+    markChangedOutside(parentInstance, child, error);
+    (child as any).remove();
+  }
 }
 
 export function removeChildFromContainer(
   container: Container,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  getParentNodeInContainer(container).removeChild(child);
+  removeChild(getParentNodeInContainer(container) as any, child);
 }
 
 // Skips past all nodes within a boundary. There might be nested boundaries, so
 // this keeps track of how deep it is. The first node is the start of the boundary,
 // and the last one is its end if there is one.
-function getNodesOfHydrationBoundary(
+export function getNodesOfHydrationBoundary(
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): Array<Node> {
   const nodes: Array<Node> = [];
@@ -1309,6 +1327,7 @@ export function hideInstance(instance: Instance): void {
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
+  checkText(textInstance, textInstance.nodeValue as any);
   textInstance.nodeValue = '';
 }
 
@@ -1342,6 +1361,7 @@ export function unhideTextInstance(
   textInstance: TextInstance,
   text: string,
 ): void {
+  checkText(textInstance, textInstance.nodeValue as any);
   textInstance.nodeValue = text;
 }
 
@@ -4036,7 +4056,9 @@ function findHydratableNode(
   canSkipHiddenInputs: boolean,
 ): null | HydratableInstance {
   while (instance.nodeType !== nodeType) {
-    if (
+    if (nodeType === TEXT_NODE && isTranslation(instance)) {
+      return instance;
+    } else if (
       canSkipHiddenInputs &&
       instance.nodeName === 'INPUT' &&
       (instance as any).type === 'hidden'
@@ -4062,12 +4084,24 @@ export function canHydrateTextInstance(
 ): null | TextInstance {
   // Empty strings are not parsed by HTML so there won't be a correct match here.
   if (text === '') return null;
-  return findHydratableNode(
+  const node: any = findHydratableNode(
     instance,
     TEXT_NODE,
     inRootOrSingleton,
     true,
-  ) as any;
+  );
+  if (node !== null && node.nodeType !== TEXT_NODE) {
+    // Leave the translation in the page. This is the text that was there before, so it's
+    // the same as if the page was translated after it was hydrated.
+    let last = node;
+    while (isTranslation(last.nextSibling)) {
+      last = last.nextSibling;
+    }
+    const original: any = node.ownerDocument.createTextNode(text);
+    original._translation = last;
+    return original;
+  }
+  return node;
 }
 
 export function canHydrateActivityInstance(
@@ -4337,7 +4371,9 @@ export function waitForHTML(
 export function getNextHydratableSibling(
   instance: HydratableInstance,
 ): null | HydratableInstance {
-  return getNextHydratable(instance.nextSibling);
+  // See canHydrateTextInstance.
+  const node: Node = (instance as any)._translation || instance;
+  return getNextHydratable(node.nextSibling);
 }
 
 export function getFirstHydratableChild(

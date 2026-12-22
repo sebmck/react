@@ -499,6 +499,22 @@ export const cases = {
       </>
     );
   },
+  movedEditor() {
+    const [moved, setMoved] = useState(false);
+    window.move = () => flushSync(() => setMoved(true));
+    const editor = (
+      <p
+        key="editor"
+        id="editor"
+        contentEditable={true}
+        suppressContentEditableWarning={true}>
+        <b>one</b>
+        {moved ? ' tw' : ' two'}
+      </p>
+    );
+    const line = <hr key="line" />;
+    return <div>{moved ? [line, editor] : [editor, line]}</div>;
+  },
   hydrated: () => (
     <form>
       <AllFields />
