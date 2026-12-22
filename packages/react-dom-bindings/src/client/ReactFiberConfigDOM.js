@@ -1156,7 +1156,7 @@ export function removeChildFromContainer(
 // Skips past all nodes within a boundary. There might be nested boundaries, so
 // this keeps track of how deep it is. The first node is the start of the boundary,
 // and the last one is its end if there is one.
-function getNodesOfHydrationBoundary(
+export function getNodesOfHydrationBoundary(
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): Array<Node> {
   const nodes: Array<Node> = [];

@@ -285,6 +285,109 @@ describe('ReactDOMChangedOutside', () => {
     expect(errors).toEqual([]);
   });
 
+  it('does not move the nodes of another portal into the same container', async () => {
+    const target = document.createElement('div');
+    const App = ({shown}) => (
+      <>
+        {ReactDOM.createPortal(
+          [<b key="a">a</b>, shown && 'text', <b key="b">b</b>],
+          target,
+        )}
+        {ReactDOM.createPortal(<i>c</i>, target)}
+      </>
+    );
+    await render(<App shown={true} />);
+    const [a, , b, c] = target.childNodes;
+    target.childNodes[1].remove();
+    const observer = new MutationObserver(() => {});
+    observer.observe(target, {childList: true});
+    await render(<App shown={false} />);
+    expect(Array.from(target.childNodes)).toEqual([a, b, c]);
+    expect(observer.takeRecords()).toEqual([]);
+  });
+
+  it('keeps a boundary together that is not hydrated yet', async () => {
+    let isLoading = false;
+    const never = new Promise(() => {});
+    const Loads = () => (isLoading ? React.use(never) : <i>content</i>);
+    const boundary = (
+      <Suspense fallback="Loading">
+        {'Some '}
+        <Loads />
+      </Suspense>
+    );
+    const App = ({text}) => (
+      <div>
+        {text}
+        <b>bold</b>
+        {boundary}
+      </div>
+    );
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(<App text="one" />);
+    isLoading = true;
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <App text="one" />);
+    });
+    const html = container.innerHTML;
+    container.firstChild.firstChild.remove();
+    await render(<App text="two" />);
+    expect(container.innerHTML).toBe(html.replace('one', 'two'));
+  });
+
+  it('leaves an element alone whose content something else replaced', async () => {
+    const App = ({progress}) => <div>Loading {progress}%</div>;
+    await render(<App progress={1} />);
+    container.firstChild.innerHTML = '<canvas></canvas>';
+    await render(<App progress={2} />);
+    expect(container.innerHTML).toBe('<div><canvas></canvas></div>');
+    expect(errors).toEqual([]);
+  });
+
+  it('keeps the focus of a field that an extension wrapped', async () => {
+    const onBlur = jest.fn();
+    const App = ({shown}) => (
+      <div>
+        {shown && <b>label</b>}
+        <input onBlur={onBlur} />
+      </div>
+    );
+    await render(<App shown={true} />);
+    const input = container.querySelector('input');
+    wrapInExtension(input);
+    input.focus();
+    container.querySelector('b').remove();
+    await render(<App shown={false} />);
+    expect(container.firstChild.lastChild).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(onBlur).not.toHaveBeenCalled();
+  });
+
+  it('goes on if a parent cannot be repaired', async () => {
+    const App = ({shown, text}) => (
+      <section>
+        <div>
+          {shown && <b>x</b>}
+          <p />
+        </div>
+        {text}
+        <i />
+      </section>
+    );
+    await render(<App shown={true} text="one" />);
+    const section = container.firstChild;
+    const p = container.querySelector('p');
+    container.querySelector('b').remove();
+    // Something put the parent into its own child.
+    section.append(p);
+    p.append(container.querySelector('div'));
+    await render(<App shown={false} text="two" />);
+    expect(errors.length).toBe(1);
+    expect(section.textContent).toBe('two');
+    await render(null);
+    expect(container.innerHTML).toBe('');
+  });
+
   it('unmounts a translated root', async () => {
     await render('Hello');
     translators.Chrome(container);

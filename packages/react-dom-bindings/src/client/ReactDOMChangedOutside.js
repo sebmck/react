@@ -31,12 +31,15 @@ import {
 
 import {canUseDOM} from 'shared/ExecutionEnvironment';
 
+import {isEnabled, setEnabled} from '../events/ReactDOMEventListener';
 import {TEXT_NODE} from './HTMLNodeType';
 import {getInstanceFromNode, isOwnedInstance} from './ReactDOMComponentTree';
 import {
+  getNodesOfHydrationBoundary,
   getParentNodeInContainer,
   shouldSetTextContent,
 } from './ReactFiberConfigDOM';
+import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 
 // Translators and extensions change the page too. They replace a text by a <font> with
 // the translation, merge several texts into one, or wrap and move elements. We still have
@@ -132,57 +135,107 @@ export function isTranslation(node: any): boolean {
   );
 }
 
+function repairParent(key: Fiber, hasFailed: boolean): boolean {
+  // An element that has no fiber only gets the current props if we ask for it again.
+  const fiber = getCurrentFiber(getInstanceFromNode(key.stateNode) || key);
+  const isContainer = isHostContainer(fiber);
+  const parent: Element = isContainer
+    ? (getParentNodeInContainer(fiber.stateNode.containerInfo) as any)
+    : fiber.stateNode;
+  if (!isContainer && shouldSetTextContent(fiber.type, fiber.memoizedProps)) {
+    // Its only text isn't a node of ours, and is already right.
+    return false;
+  }
+  const children: Array<Fiber> = [];
+  // Otherwise, a portal is gone.
+  if (fiber.return !== null || fiber.tag === HostRoot) {
+    collectChildren(fiber, children);
+  }
+  // Something else can also have children in here, for example another portal.
+  const nodes: Map<Node, Fiber> = new Map();
+  children.forEach(child => {
+    if (child.tag === DehydratedFragment) {
+      getNodesOfHydrationBoundary(child.stateNode).forEach(node =>
+        nodes.set(node, child),
+      );
+    } else {
+      nodes.set(child.stateNode, child);
+    }
+  });
+  const others: Array<any> = Array.from(parent.childNodes).filter(
+    node => !nodes.has(node) && !isOwnedInstance(node),
+  );
+  const fonts = others.filter(node => node.nodeName === 'FONT');
+  // This forgets that a text was missing.
+  lookForTranslator(parent.ownerDocument);
+  if (
+    !hasFailed &&
+    !isTranslated &&
+    others.length > 0 &&
+    others.length === parent.childNodes.length &&
+    others.every(
+      node => node.nodeType !== TEXT_NODE && node.nodeName !== 'FONT',
+    )
+  ) {
+    // This isn't a translation, because that leaves a text. Something else has replaced all of our children by its
+    // own, for example a chart. Like the app, we leave that alone.
+    return false;
+  }
+  others.forEach(node => {
+    if (
+      node.nodeName === 'FONT' ||
+      (!isContainer && node.nodeType === TEXT_NODE)
+    ) {
+      node.remove();
+    }
+  });
+  let next: Node | null = null;
+  Array.from(nodes)
+    .reverse()
+    .forEach(([node, child]) => {
+      let sibling = node.nextSibling;
+      while (sibling !== null && !nodes.has(sibling)) {
+        sibling = sibling.nextSibling;
+      }
+      if (node.parentNode !== parent || sibling !== next) {
+        parent.insertBefore(node, next);
+      }
+      // It's empty while it's hidden.
+      if (child.tag === HostText && node.nodeValue) {
+        node.nodeValue = child.memoizedProps;
+      }
+      next = node;
+    });
+  return fonts.length > 0;
+}
+
 setRepairPage(previousErrors => {
+  if (changedParents.size === 0) {
+    return previousErrors;
+  }
   let errors = previousErrors;
+  // If something moves, it must not lose the focus.
+  const wasEnabled = isEnabled();
+  const selection = getSelectionInformation(null);
+  setEnabled(false);
   changedParents.forEach((error, key) => {
-    // An element that has no fiber only gets the current props if we ask for it again.
-    const fiber = getCurrentFiber(getInstanceFromNode(key.stateNode) || key);
-    const isContainer = isHostContainer(fiber);
-    const parent: Element = isContainer
-      ? (getParentNodeInContainer(fiber.stateNode.containerInfo) as any)
-      : fiber.stateNode;
-    // Otherwise, its only text isn't a node of ours, and is already right.
-    if (isContainer || !shouldSetTextContent(fiber.type, fiber.memoizedProps)) {
-      Array.from(parent.childNodes).forEach((node: any) => {
-        if (!isOwnedInstance(node)) {
-          if (node.nodeName === 'FONT') {
-            error = null;
-            node.remove();
-          } else if (!isContainer && node.nodeType === TEXT_NODE) {
-            node.remove();
-          }
-        }
-      });
-      const children: Array<Fiber> = [];
-      // Otherwise, a portal is gone.
-      if (fiber.return !== null || fiber.tag === HostRoot) {
-        collectChildren(fiber, children);
+    try {
+      if (repairParent(key, !!error)) {
+        error = null;
       }
-      let next: Node | null = null;
-      while (children.length > 0) {
-        const child: Fiber = children.pop() as any;
-        const node = child.stateNode;
-        let sibling = node.nextSibling;
-        while (sibling !== null && !isOwnedInstance(sibling)) {
-          sibling = sibling.nextSibling;
-        }
-        if (node.parentNode !== parent || sibling !== next) {
-          parent.insertBefore(node, next);
-        }
-        // It's empty while it's hidden.
-        if (child.tag === HostText && node.nodeValue) {
-          node.nodeValue = child.memoizedProps;
-        }
-        next = node;
-      }
+    } catch (repairError) {
+      // An element can also move others when it's inserted.
+      error = error || repairError;
     }
     // We can't tell apart a bug in the app from an extension, or from a translator that
     // leaves no trace. So this is still reported, but it doesn't take down the app.
     if (error) {
       errors = errors || [];
-      errors.push(createCapturedValueAtFiber(error, fiber));
+      errors.push(createCapturedValueAtFiber(error, key));
     }
   });
   changedParents.clear();
+  restoreSelection(selection, null);
+  setEnabled(wasEnabled);
   return errors;
 }, checkText);
