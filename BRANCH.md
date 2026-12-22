@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 5:43 PM CST. React issues fixed: 135, +25 unreported, bugs that we found. Bundle size: 1.11× larger (React today 68.8 KB, This branch 76.5 KB). With hydration: 1.19× larger (React today 68.8 KB, This branch 81.7 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Change an unread context, 2× slower; An error in a transition, 2× slower; Hide and show an Activity, 1.8× slower; Change a title, first times, 1.7× slower; Update 100 rows, 1.7× slower; Update in a transition, first times, 1.6× slower; Move the last of 3 rows, 1.6× slower; Render a parent again, first times, 1.6× slower; Change a text, first times, 1.6× slower; Swap two of 3 rows, 1.6× slower; Set a state, first times, 1.5× slower; Change an unread context above rows, 1.5× slower; Suspense waits for new data, 1.5× slower; Change a title, later, 1.5× slower; Update 10 nested components, 1.5× slower; Choose another option, 1.4× slower; Add or remove a row in a portal, 1.4× slower; Update 40 nested components, 1.4× slower. Working on: A smaller core, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Many updates at once, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Short names for the fields that React uses internally, being built; Less code for effects, being built; Make the bundle smaller, being built; A build without concurrent rendering, being built; Measure more than instructions in real apps, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 5:52 PM CST. React issues fixed: 135, +25 unreported, bugs that we found. Bundle size: 1.11× larger (React today 68.8 KB, This branch 76.5 KB). With hydration: 1.19× larger (React today 68.8 KB, This branch 81.7 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Change an unread context, 2× slower; An error in a transition, 2× slower; Hide and show an Activity, 1.8× slower; Change a title, first times, 1.7× slower; Update 100 rows, 1.7× slower; Update in a transition, first times, 1.6× slower; Move the last of 3 rows, 1.6× slower; Render a parent again, first times, 1.6× slower; Change a text, first times, 1.6× slower; Swap two of 3 rows, 1.6× slower; Set a state, first times, 1.5× slower; Change an unread context above rows, 1.5× slower; Suspense waits for new data, 1.5× slower; Change a title, later, 1.5× slower; Update 10 nested components, 1.5× slower; Choose another option, 1.4× slower; Add or remove a row in a portal, 1.4× slower; Update 40 nested components, 1.4× slower. Working on: A smaller core, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Many updates at once, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Short names for the fields that React uses internally, being built; Less code for effects, being built; Make the bundle smaller, being built; A build without concurrent rendering, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -41,7 +41,7 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **Small updates take up to twice as long.** For example, a title that changes takes 10.6 µs instead of 6.2 the first 500 times. It's what most apps do all the time, so it's what we work on most. [All of them](#whats-slower) are in Status.
+- **Small updates take up to twice as long.** For example, a title that changes takes 10.6 µs instead of 6.2 the first 500 times. In [four real apps](#real-apps) nobody would notice it so far, but it's what most apps do all the time, so it's what we work on most. [All of them](#whats-slower) are in Status.
 - **Without `memo`, an interrupted page can still start over,** like in React today. That happens if the text that someone types is in the same component as the page. [Rows with `memo`](#known-gaps) keep what they have.
 - **It's larger.** `react-dom/client` is 76.5 KB in an app that only uses `createRoot`, and 81.7 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.2 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
@@ -360,6 +360,23 @@ Thousands of rows or components, after a warm-up. That’s where this branch sta
 
 <!-- /graphs -->
 
+### Real apps
+
+Most of what's slower above takes microseconds, so we also measured four apps: react-admin, antd, tldraw and [our own](fixtures/update-bench/src/realistic-app.js), with 14 actions like opening a page, typing and changing the theme. That was with [`dff0c46`](https://github.com/sebmck/react/commit/dff0c46727), on a fast Mac.
+
+**No action takes clearly longer or shorter than with React today,** from the click or key to the next paint, neither the first two times nor later. react-admin only ran half as often as it should, so its times are unclear, and two actions in tldraw have none. On a [slow processor](#an-ordinary-app), going to another page does take longer. These are the clear differences that people don't see directly:
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Memory that stays in antd and react-admin | 15 to 21 MB | 12 to 16 MB | 🟢 14 to 27% less |
+| Memory that stays in tldraw | 13 to 14 MB | 11 to 12 MB | 🟢 11 to 12% less |
+| Memory that stays in our own app | 3.3 to 3.9 MB | 3.4 to 3.9 MB | ⚪ 4% less to 6% more |
+| Memory that opening needs, in all four | 2.6 to 42 MB | 2.3 to 37 MB | 🟢 10 to 16% less |
+| Our own app: change the theme once, all threads | 16.6 ms | 11.3 ms | 🟢 32% less |
+| antd: the first two letters, all threads | 32.4 ms | 37.4 ms | 🔴 15% more |
+
+"All threads" is what the processor does in total, so it's about battery and not about waiting.
+
 <details>
 <summary>What happens on servers and while developing</summary>
 
@@ -610,7 +627,6 @@ Nothing should be slower than in React today, so this comes before everything el
 | A build without concurrent rendering | 🔨 Every render would run to its end, with the same API. We want to know how small React gets then |
 | An API for DevTools, so that they don't read or change fibers | 🧪 Works, and all of their 614 tests pass. With DevTools open, mounting takes 8% more instructions than before, and updating all rows 39% fewer. The next releases should come with a DevTools extension to install |
 | Element templates: with a compiler, React only compares values | 🧪 Finished and reviewed, also with components and lists inside. Compared to the same compiler without templates, rows take 16 to 28% fewer instructions to mount, and 34 to 44% fewer to update, but only 11% if there's a component inside. Hydrating those takes 5.6% more. It costs every app 0.5 to 0.6 KB, also those without a compiler, so we may wait with it until one can be used |
-| Measure more than instructions in real apps, and profile every batch | 🔨 Time from a click to the next paint, battery, garbage collection, compiling, and what the processor waits for. Instructions alone have misled us before |
 | More realistic benchmarks | 🔨 Being built |
 
 ### Known gaps
