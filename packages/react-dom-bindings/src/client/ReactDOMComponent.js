@@ -36,7 +36,6 @@ import {
   restoreControlledInputState,
   toChecked,
 } from './ReactDOMInput';
-import {getToStringValue, toString} from './ToStringValue';
 import {isCheckable, resetTrackedValue} from './inputValueTracking';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {validateOptionProps} from './ReactDOMOption';
@@ -67,7 +66,6 @@ import noop from 'shared/noop';
 import {trackHostMutation} from 'react-reconciler/src/ReactFiberMutationTracking';
 
 import {
-  disableInputAttributeSyncing,
   enableHydrationChangeEvent,
   enableScrollEndPolyfill,
   enableSrcObject,
@@ -2530,11 +2528,6 @@ function prepareFormReset(form: HTMLFormElement): void {
         const option = field.options[j];
         option.defaultSelected = option.selected;
       }
-    } else if (disableInputAttributeSyncing && props.value != null) {
-      // $FlowFixMe[incompatible-type]
-      field.defaultValue = field.value = toString(
-        getToStringValue(props.value),
-      );
     }
     resetTrackedValue(field);
   }

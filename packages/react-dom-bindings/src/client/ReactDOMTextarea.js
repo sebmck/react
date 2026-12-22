@@ -70,7 +70,6 @@ export function updateTextarea(
   if (stringValue !== null && stringValue !== node.value && !isChanging(node)) {
     node.value = stringValue;
   }
-  // TOOO: This should respect disableInputAttributeSyncing flag.
   const newDefaultValue =
     defaultValue != null
       ? toString(getToStringValue(defaultValue))

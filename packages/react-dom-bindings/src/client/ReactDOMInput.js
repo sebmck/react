@@ -21,10 +21,7 @@ import {
   trackHydrated,
   updateValueIfChanged,
 } from './inputValueTracking';
-import {
-  disableInputAttributeSyncing,
-  enableHydrationChangeEvent,
-} from 'shared/ReactFeatureFlags';
+import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 
 import type {ToStringValue} from './ToStringValue';
@@ -165,62 +162,40 @@ export function updateInput(
     node.removeAttribute('value');
   }
 
-  if (disableInputAttributeSyncing) {
-    // When not syncing the value attribute, React only assigns a new value
-    // whenever the defaultValue React prop has changed. When not present,
-    // React does nothing
-    if (defaultValue != null) {
-      setDefaultValue(node, getToStringValue(defaultValue));
-    } else if (lastDefaultValue != null) {
-      node.removeAttribute('value');
+  // The value attribute is synced with the property. It comes from a cascade of
+  // properties:
+  //  1. The value React property
+  //  2. The defaultValue React property
+  //  3. Otherwise there should be no change
+  if (value != null) {
+    if (
+      node.type === 'number' &&
+      // We explicitly want to coerce to number here if possible.
+      // eslint-disable-next-line
+      node.value == (value as any)
+    ) {
+      // node.value may be a different spelling of the same number (e.g.
+      // "0.0" for 0). Mirror what's displayed, like the value setter does.
+      // Not redundant with the assignment above: browsers sanitize invalid
+      // assigned values to "", in which case we sync the React value below.
+      setDefaultValue(node, getToStringValue(node.value));
+    } else {
+      setDefaultValue(node, getToStringValue(value));
     }
-  } else {
-    // When syncing the value attribute, the value comes from a cascade of
-    // properties:
-    //  1. The value React property
-    //  2. The defaultValue React property
-    //  3. Otherwise there should be no change
-    if (value != null) {
-      if (
-        node.type === 'number' &&
-        // We explicitly want to coerce to number here if possible.
-        // eslint-disable-next-line
-        node.value == (value as any)
-      ) {
-        // node.value may be a different spelling of the same number (e.g.
-        // "0.0" for 0). Mirror what's displayed, like the value setter does.
-        // Not redundant with the assignment above: browsers sanitize invalid
-        // assigned values to "", in which case we sync the React value below.
-        setDefaultValue(node, getToStringValue(node.value));
-      } else {
-        setDefaultValue(node, getToStringValue(value));
-      }
-    } else if (defaultValue != null) {
-      setDefaultValue(node, getToStringValue(defaultValue));
-    } else if (lastDefaultValue != null) {
-      node.removeAttribute('value');
-    }
+  } else if (defaultValue != null) {
+    setDefaultValue(node, getToStringValue(defaultValue));
+  } else if (lastDefaultValue != null) {
+    node.removeAttribute('value');
   }
 
-  if (disableInputAttributeSyncing) {
-    // When not syncing the checked attribute, the attribute is directly
-    // controllable from the defaultValue React property. It needs to be
-    // updated as new props come in.
-    if (defaultChecked == null) {
-      node.removeAttribute('checked');
-    } else if (node.defaultChecked !== !!defaultChecked) {
-      node.defaultChecked = !!defaultChecked;
-    }
-  } else {
-    // When syncing the checked attribute, it only changes when it needs
-    // to be removed, such as transitioning from a checkbox into a text input
-    if (
-      checked == null &&
-      defaultChecked != null &&
-      node.defaultChecked !== !!defaultChecked
-    ) {
-      node.defaultChecked = !!defaultChecked;
-    }
+  // The checked attribute only changes when it needs
+  // to be removed, such as transitioning from a checkbox into a text input
+  if (
+    checked == null &&
+    defaultChecked != null &&
+    node.defaultChecked !== !!defaultChecked
+  ) {
+    node.defaultChecked = !!defaultChecked;
   }
 
   if (checked != null && canWrite) {
@@ -252,51 +227,21 @@ export function initInput(
     // Do not assign value if it is already set. This prevents user text input
     // from being lost during SSR hydration.
     if (!isHydrating || enableHydrationChangeEvent) {
-      if (disableInputAttributeSyncing) {
-        // When not syncing the value attribute, the value property points
-        // directly to the React prop. Only assign it if it exists.
-        if (value != null) {
-          // Always assign on buttons so that it is possible to assign an
-          // empty string to clear button text.
-          //
-          // Otherwise, do not re-assign the value property if is empty. This
-          // potentially avoids a DOM write and prevents Firefox (~60.0.1) from
-          // prematurely marking required inputs as invalid. Equality is compared
-          // to the current value in case the browser provided value is not an
-          // empty string.
-          if (
-            node.type === 'submit' ||
-            node.type === 'reset' ||
-            toString(getToStringValue(value)) !== node.value
-          ) {
-            node.value = toString(getToStringValue(value));
-          }
-        }
-      } else {
-        // When syncing the value attribute, the value property should use
-        // the wrapperState._initialValue property. This uses:
-        //
-        //   1. The value React property when present
-        //   2. The defaultValue React property when present
-        //   3. An empty string
-        if (initialValue !== node.value) {
-          node.value = initialValue;
-        }
+      // The value property should use
+      // the wrapperState._initialValue property. This uses:
+      //
+      //   1. The value React property when present
+      //   2. The defaultValue React property when present
+      //   3. An empty string
+      if (initialValue !== node.value) {
+        node.value = initialValue;
       }
     }
 
-    if (disableInputAttributeSyncing) {
-      // When not syncing the value attribute, assign the value attribute
-      // directly from the defaultValue React property (when present)
-      if (defaultValue != null) {
-        node.defaultValue = defaultValueStr;
-      }
-    } else {
-      // Otherwise, the value attribute is synchronized to the property,
-      // so we assign defaultValue to the same thing as the value property
-      // assignment step above.
-      node.defaultValue = initialValue;
-    }
+    // The value attribute is synchronized to the property,
+    // so we assign defaultValue to the same thing as the value property
+    // assignment step above.
+    node.defaultValue = initialValue;
   }
 
   // Normally, we'd just do `node.checked = node.checked` upon initial mount, less this bug
@@ -317,24 +262,13 @@ export function initInput(
     node.checked = initialChecked;
   }
 
-  if (disableInputAttributeSyncing) {
-    // Only assign the checked attribute if it is defined. This saves
-    // a DOM write when controlling the checked attribute isn't needed
-    // (text inputs, submit/reset)
-    if (defaultChecked != null) {
-      node.defaultChecked = !node.defaultChecked;
-      node.defaultChecked = !!defaultChecked;
-    }
-  } else {
-    // When syncing the checked attribute, both the checked property and
-    // attribute are assigned at the same time using defaultChecked. This uses:
-    //
-    //   1. The checked React property when present
-    //   2. The defaultChecked React property when present
-    //   3. Otherwise, false
-    node.defaultChecked = !node.defaultChecked;
-    node.defaultChecked = initialChecked;
-  }
+  // Both the checked property and attribute are assigned at the same time using defaultChecked. This uses:
+  //
+  //   1. The checked React property when present
+  //   2. The defaultChecked React property when present
+  //   3. Otherwise, false
+  node.defaultChecked = !node.defaultChecked;
+  node.defaultChecked = initialChecked;
 
   // Name needs to be set at the end so that it applies atomically to connected radio buttons.
   setOrRemoveAttribute(node, 'name', name);
