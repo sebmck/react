@@ -133,49 +133,14 @@ export function describeNativeComponentFrame(
                 throw Error();
               },
             });
-            if (typeof Reflect === 'object' && Reflect.construct) {
-              // We construct a different control for this case to include any extra
-              // frames added by the construct call.
-              try {
-                Reflect.construct(Fake, []);
-              } catch (x) {
-                control = x;
-              }
-              Reflect.construct(fn, [], Fake);
-            } else {
-              try {
-                Fake.call();
-              } catch (x) {
-                control = x;
-              }
-
-              let prototypeModified = false;
-              let prevProps;
-              try {
-                prevProps = Object.getOwnPropertyDescriptor(
-                  fn.prototype,
-                  'props',
-                );
-                Object.defineProperty(fn.prototype, 'props', {
-                  configurable: true,
-                  set() {
-                    throw Error();
-                  },
-                });
-                prototypeModified = true;
-
-                // eslint-disable-next-line no-new
-                new fn();
-              } finally {
-                if (prototypeModified) {
-                  if (prevProps !== undefined) {
-                    Object.defineProperty(fn.prototype, 'props', prevProps);
-                  } else {
-                    delete fn.prototype.props;
-                  }
-                }
-              }
+            // We construct a different control for this case to include any extra
+            // frames added by the construct call.
+            try {
+              Reflect.construct(Fake, []);
+            } catch (x) {
+              control = x;
             }
+            Reflect.construct(fn, [], Fake);
           } else {
             try {
               throw Error();
