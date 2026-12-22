@@ -13,6 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
+import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
 import {
   waitForQueuedChangeEvent,
   queueChangeEvent,
@@ -106,6 +107,12 @@ function getExpectedOptions(
   return expected;
 }
 
+// The options that React selected last, or found in the HTML.
+const knownOptions: WeakMap<
+  HTMLSelectElement,
+  Set<HTMLOptionElement>,
+> = new WeakMap();
+
 function updateOptions(
   node: HTMLSelectElement,
   multiple: boolean,
@@ -114,6 +121,7 @@ function updateOptions(
 ) {
   const options = node.options;
   const expected = getExpectedOptions(node, multiple, propValue);
+  knownOptions.set(node, expected);
   for (let i = 0; i < options.length; i++) {
     const option = options[i];
     const selected = expected.has(option);
@@ -130,6 +138,38 @@ function updateOptions(
   }
 }
 
+/**
+ * Whether a person or a script selected something else than React did. If the options
+ * that React selected were removed or moved, the browser did that.
+ */
+function hasOtherChoice(
+  node: HTMLSelectElement,
+  addedNodes: Set<Node>,
+): boolean {
+  const known = knownOptions.get(node);
+  if (known === undefined) {
+    return false;
+  }
+  const wasAdded = (option: HTMLOptionElement) => {
+    // It can also be in something that was added, such as an <optgroup>.
+    let parent: ?Node = option;
+    while (parent && parent !== node) {
+      if (addedNodes.has(parent)) {
+        return true;
+      }
+      parent = parent.parentNode;
+    }
+    // Or it was removed.
+    return !parent;
+  };
+  return (
+    !Array.from(known).some(wasAdded) &&
+    Array.from(node.options).some(
+      option => option.selected !== known.has(option) && !wasAdded(option),
+    )
+  );
+}
+
 let optionObserver: any = null;
 
 /**
@@ -139,18 +179,31 @@ let optionObserver: any = null;
  */
 function observeOptions(node: HTMLSelectElement) {
   if (optionObserver === null) {
-    // If only the window is a global, as in some setups with JSDOM, this isn't one.
-    const view: any = node.ownerDocument.defaultView || window;
-    optionObserver = new view.MutationObserver(records => {
-      const selects: Set<any> = new Set();
-      records.forEach(({target}: any) => {
-        selects.add(
-          (target.closest ? target : target.parentNode).closest('select'),
-        );
+    // All selects share this, so it can't come from the window of the select. That one
+    // could be an iframe, and then it stops when the iframe is removed. If only the
+    // window is a global, as in some setups with JSDOM, there's no global one.
+    const Observer =
+      typeof MutationObserver === 'function'
+        ? MutationObserver
+        : (node.ownerDocument.defaultView as any).MutationObserver;
+    optionObserver = new Observer(records => {
+      const changedSelects: Map<any, Set<Node>> = new Map();
+      records.forEach(({target, addedNodes}: any) => {
+        // It's null for a text that was removed after it changed.
+        const element = target.closest ? target : target.parentNode;
+        const select = element && element.closest('select');
+        if (select) {
+          const allAddedNodes = changedSelects.get(select) || new Set();
+          addedNodes.forEach(addedNode => allAddedNodes.add(addedNode));
+          changedSelects.set(select, allAddedNodes);
+        }
       });
-      selects.forEach(select => {
-        const props = select && getFiberCurrentPropsFromNode(select);
-        if (props) {
+      changedSelects.forEach((addedNodes, select) => {
+        const props = getFiberCurrentPropsFromNode(select);
+        // React doesn't know yet what a person chose before the `change` event, but the
+        // options can change by then. In Chrome they always do if the select has a
+        // <selectedcontent>, because it copies the option into that.
+        if (props && !hasOtherChoice(select, addedNodes)) {
           updateSelect(select, props, null);
         }
       });
@@ -230,6 +283,7 @@ export function hydrateSelect(
     !!multiple,
     value != null ? value : defaultValue,
   );
+  knownOptions.set(node, expected);
   for (let i = 0; i < options.length; i++) {
     if (
       options[i].selected !== expected.has(options[i]) &&
@@ -273,11 +327,12 @@ export function updateSelect(
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (
-      !waitForQueuedChangeEvent(node) &&
-      (lastProps === null || !isBeingUsed(node, value, lastProps.value))
-    ) {
-      updateOptions(node, !!multiple, value, false);
+    if (!waitForQueuedChangeEvent(node)) {
+      if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
+        updateOptions(node, !!multiple, value, false);
+      } else if (window.event.type === 'change') {
+        restoreAfterEvent(node);
+      }
     }
     observeOptions(node);
   } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {

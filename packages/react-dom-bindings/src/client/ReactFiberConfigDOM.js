@@ -92,7 +92,7 @@ import {
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
-  listenToCustomEvents,
+  hydrateCustomElement,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -552,14 +552,15 @@ export function createInstance(
         ? ownerDocument.createElement(type, {is: props.is})
         : ownerDocument.createElement(type);
     if (type === 'select') {
+      const select: HTMLSelectElement = domElement as any;
       if (props.multiple) {
-        domElement.multiple = true;
+        select.multiple = true;
       } else if (props.size) {
         // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
         // it is possible that no option is selected.
         //
         // This is only necessary when a select in "single selection mode".
-        domElement.size = props.size;
+        select.size = props.size;
       }
     }
 
@@ -794,7 +795,7 @@ export function canSkipUpdate(type: string): boolean {
   }
 }
 
-export const supportsElementsWithoutFibers = true;
+export const supportsElementsWithoutFibers: boolean = true;
 
 // Whether an element only has to be created and get its attributes. The others do more
 // once they're on the page, are found or placed in another way, or run code of the app.
@@ -839,6 +840,12 @@ const localRequestAnimationFrame =
   typeof requestAnimationFrame === 'function'
     ? requestAnimationFrame
     : scheduleTimeout;
+
+// Null if there's nothing to paint, such as in some tests.
+export const scheduleBeforePaint: null | ((callback: () => void) => mixed) =
+  typeof requestAnimationFrame === 'function'
+    ? callback => localRequestAnimationFrame(callback)
+    : null;
 
 export {getClosestInstanceFromNode as getInstanceFromNode};
 
@@ -950,10 +957,10 @@ export function commitHydratedInstance(
   if (!enableHydrationChangeEvent) {
     return;
   }
-  // This fires in the commit phase if a hydrated instance needs to do further
-  // work in the commit phase. Similar to commitMount. However, this should not
-  // do things that would've already happened such as set auto focus since that
-  // would steal focus. It's only scheduled if finalizeHydratedChildren returns
+  // This fires at the start of the commit phase if a hydrated instance needs to do
+  // further work, before all refs and effects. Similar to commitMount. However, this
+  // should not do things that would've already happened such as set auto focus since
+  // that would steal focus. It's only scheduled if finalizeHydratedChildren returns
   // true.
   switch (type) {
     case 'input': {
@@ -983,7 +990,7 @@ export function commitHydratedInstance(
       break;
     default:
       if (isCustomElement(type, props)) {
-        listenToCustomEvents(domElement, props);
+        hydrateCustomElement(domElement, type, props);
       }
   }
 }
@@ -1117,7 +1124,7 @@ export function appendChildToContainer(
   if (
     // $FlowFixMe[invalid-compare]
     (reactRootContainer === null || reactRootContainer === undefined) &&
-    parentNode.onclick === null
+    (parentNode as any).onclick === null
   ) {
     // TODO: This cast may not be sound for SVG, MathML or custom elements.
     trapClickOnNonInteractiveElement(parentNode as any as HTMLElement);
@@ -1530,7 +1537,7 @@ export function restoreViewTransitionName(
 ): void {
   const element: HTMLElement = instance as any;
   const style: any = element.style;
-  const styleProp = props[STYLE];
+  const styleProp: any = props[STYLE];
   pendingViewTransitionNames.delete(element);
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
@@ -1766,7 +1773,8 @@ export function cloneRootViewTransitionContainer(
     rootContainer,
   ) as any;
 
-  const containerParent = containerInstance.parentNode;
+  const containerParent: null | HTMLElement =
+    containerInstance.parentNode as any;
   if (containerParent === null) {
     throw new Error(
       'Cannot use a startGestureTransition() on a detached root.',
@@ -1836,10 +1844,7 @@ export function cloneRootViewTransitionContainer(
   // as the next sibling of an existing body. document.body will still point to the
   // first one and any id selectors will still find the first one. That's why it's
   // important that it's after the existing node.
-  containerInstance.parentNode.insertBefore(
-    clone,
-    containerInstance.nextSibling,
-  );
+  containerParent.insertBefore(clone, containerInstance.nextSibling);
 
   return clone;
 }
@@ -1848,10 +1853,11 @@ export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
 ): void {
-  const containerInstance: Instance = getParentNodeInContainer(
+  const containerInstance: HTMLElement = getParentNodeInContainer(
     rootContainer,
   ) as any;
-  const containerParent = containerInstance.parentNode;
+  const containerParent: null | HTMLElement =
+    containerInstance.parentNode as any;
   if (containerParent === null) {
     throw new Error(
       'Cannot use a startGestureTransition() on a detached root.',
@@ -1861,7 +1867,8 @@ export function removeRootViewTransitionClone(
   containerParent.removeChild(clone);
 
   // Now the root is on the containerInstance itself until we call restoreRootViewTransitionName.
-  containerInstance.style.viewTransitionName = 'root';
+  const containerStyle: any = containerInstance.style;
+  containerStyle.viewTransitionName = 'root';
 }
 
 export type InstanceMeasurement = {
@@ -5217,7 +5224,7 @@ function preinitStyle(
       return;
     }
 
-    const state = {
+    const state: StylesheetState = {
       loading: NotLoaded,
       preload: null,
     };
@@ -6701,6 +6708,7 @@ export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
   // A field can have the name "reset", and form.reset would be that field.
+  // $FlowFixMe[method-unbinding]
   HTMLFormElement.prototype.reset.call(form);
   ReactBrowserEventEmitterSetEnabled(false);
 }

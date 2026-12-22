@@ -11,8 +11,6 @@ const path = require('path');
 const {parse} = require('@babel/parser');
 const removedExports = require('./removedExports.json');
 
-const CLIENT_FILE = 'react-dom-client.production.js';
-
 // The file in the package that has the CommonJS version of each entry.
 const ENTRIES = {
   react: 'index.js',
@@ -24,6 +22,18 @@ const ENTRIES = {
 
 function isESModuleOfApp(bundle) {
   return Object.hasOwn(ENTRIES, bundle.entry);
+}
+
+// For these, the default export is the module itself. So bundlers also remove what
+// isn't used from `import React from 'react'`. It can't be changed, so assigning to
+// `React.createElement` throws in production. In development, and with CommonJS, it's
+// an object that can be changed.
+function exportsItselfAsDefault(entry) {
+  return entry === 'react' || entry === 'react-dom/client';
+}
+
+function getProductionFile(entry) {
+  return `${entry.replace('/', '-')}.production.js`;
 }
 
 // All names that any channel exports, in development or production.
@@ -89,11 +99,8 @@ function addExports(code, entry) {
     'import $1 from $2;'
   );
 
-  if (entry === 'react-dom/client') {
-    // Nothing replaces functions of this one. So the default export can be the
-    // module itself, and then bundlers also remove what isn't used from
-    // `import ReactDOM from 'react-dom/client'`.
-    code += `export * as default from './${CLIENT_FILE}';\n`;
+  if (exportsItselfAsDefault(entry)) {
+    code += `export * as default from './${getProductionFile(entry)}';\n`;
   } else {
     const properties = own.map(({local, exported}) =>
       local === exported ? local : `${exported}: ${local}`
@@ -137,19 +144,23 @@ function getEntryWithoutMode(productionFile, entry) {
 
 // What require() returns in a bundler. It has to lead to the ES module, because
 // there would be two copies of React otherwise. But an ES module can't be changed,
-// and some libraries replace functions of React. So this returns an object, like
-// in Node.
-function getEntryForRequire(productionFile) {
+// and some libraries replace functions of React. So this returns an object with the
+// same names as in Node. A module also has `default`, and names that are undefined.
+function getEntryForRequire(productionFile, entry) {
   const production = path.basename(productionFile);
   const development = production.replace('.production.', '.development.');
-  let result = `require('../esm/${production}').default`;
-  if (production === CLIENT_FILE) {
-    result = `Object.assign({}, ${result})`;
-  }
+  const getObject = exportsItselfAsDefault(entry)
+    ? `var all = require('../esm/${production}');
+  for (var name in all) {
+    if (name !== 'default' && all[name] !== undefined) {
+      exports[name] = all[name];
+    }
+  }`
+    : `module.exports = require('../esm/${production}').default;`;
   return `'use strict';
 
 if (process.env.NODE_ENV === 'production') {
-  module.exports = ${result};
+  ${getObject}
 } else {
   module.exports = require('./${development}');
 }
@@ -166,7 +177,7 @@ function writeESModuleEntries(productionFile, entry) {
   fs.mkdirSync(folder, {recursive: true});
   fs.writeFileSync(
     path.join(folder, file.replace('.production.', '.bundler.')),
-    getEntryForRequire(productionFile)
+    getEntryForRequire(productionFile, entry)
   );
 }
 

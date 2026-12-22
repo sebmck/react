@@ -12,7 +12,7 @@ import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
-import {registerTwoPhaseEvent} from '../EventRegistry';
+import {allNativeEvents, registerTwoPhaseEvent} from '../EventRegistry';
 import {SyntheticUIEvent} from '../SyntheticEvent';
 
 import {canUseDOM} from 'shared/ExecutionEnvironment';
@@ -43,16 +43,8 @@ let isTouchStarted = false;
 let isMouseDown = false;
 
 function registerEvents() {
-  registerTwoPhaseEvent('onScrollEnd', [
-    'scroll',
-    'scrollend',
-    'touchstart',
-    'touchcancel',
-    'touchend',
-    'mousedown',
-    'mouseup',
-    'dragend',
-  ]);
+  allNativeEvents.add('scrollend');
+  registerTwoPhaseEvent('onScrollEnd');
 }
 
 function manualDispatchScrollEndEvent(

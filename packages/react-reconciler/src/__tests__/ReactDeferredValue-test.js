@@ -1435,4 +1435,126 @@ describe('ReactDeferredValue', () => {
     });
     expect(root).toMatchRenderedOutput('Deferred: 2A3B2');
   });
+
+  it('defers a value that comes from the parent', async () => {
+    let setQuery;
+    function App() {
+      const [query, _setQuery] = useState('a');
+      setQuery = _setQuery;
+      return (
+        <div>
+          <Results query={query} />
+        </div>
+      );
+    }
+    function Results({query}) {
+      return <Text text={useDeferredValue(query)} />;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    assertLog(['a']);
+    await act(() => setQuery('b'));
+    assertLog(['a', 'b']);
+    expect(root).toMatchRenderedOutput(<div>b</div>);
+    await act(() => setQuery('c'));
+    assertLog(['b', 'c']);
+    expect(root).toMatchRenderedOutput(<div>c</div>);
+  });
+
+  it('does not render forever while an update with an initial value waits for data', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Waiting({value}) {
+      return value > 0 ? React.use(data) : null;
+    }
+    function Deferred({value}) {
+      const text = useDeferredValue(value, 'initial');
+      Scheduler.log(text);
+      return text;
+    }
+    let setValue;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <>
+          {value > 0 && (
+            <Suspense fallback="new">
+              <Waiting value={value} />
+            </Suspense>
+          )}
+          {value > 0 && <Deferred value={value} />}
+          <Suspense fallback="A">
+            <Waiting value={value} />
+          </Suspense>
+          <Suspense fallback="B">
+            <Waiting value={value} />
+          </Suspense>
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+
+    // Without `act`, the render can switch to the deferred one whenever something suspends.
+    startTransition(() => setValue(1));
+    await waitForAll(['initial', 1, 'initial', 1]);
+
+    await act(() => resolve('data '));
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('data 1data data ');
+  });
+
+  it('shows the deferred value after a render that failed', async () => {
+    let setValue;
+    let setOther;
+    let shouldThrow = false;
+    const data = new Promise(() => {});
+    function Deferred({value}) {
+      return <b>{useDeferredValue(value)}</b>;
+    }
+    function Parent() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return <Deferred value={value} />;
+    }
+    function Other() {
+      const [other, _setOther] = useState(0);
+      setOther = _setOther;
+      if (shouldThrow) {
+        shouldThrow = false;
+        throw new Error('Only once');
+      }
+      return other ? (
+        <Suspense fallback="Loading">
+          <Waiting />
+        </Suspense>
+      ) : null;
+    }
+    function Waiting() {
+      return React.use(data);
+    }
+    const root = ReactNoop.createRoot({onRecoverableError() {}});
+    await act(() =>
+      root.render(
+        <>
+          <Parent />
+          <Other />
+        </>,
+      ),
+    );
+    await act(() => {
+      ReactNoop.flushSync(() => setValue(1));
+      expect(root).toMatchRenderedOutput(<b>0</b>);
+      // React tries this again together with the deferred value. That has to wait for
+      // data, so it isn't committed either.
+      shouldThrow = true;
+      setOther(1);
+    });
+    expect(root).toMatchRenderedOutput(
+      <>
+        <b>1</b>Loading
+      </>,
+    );
+  });
 });

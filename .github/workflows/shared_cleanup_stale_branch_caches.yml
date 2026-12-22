@@ -21,7 +21,8 @@ jobs:
       - name: Cleanup
         run: |
           echo "Fetching list of cache keys"
-          cacheKeysForPR=$(gh cache list --limit 100 --json id,ref --jq '.[] | select(.ref != "refs/heads/main") | .id')
+          defaultBranch=$(gh api "repos/$GH_REPO" --jq .default_branch)
+          cacheKeysForPR=$(gh cache list --limit 100 --json id,ref --jq ".[] | select(.ref != \"refs/heads/$defaultBranch\") | .id")
 
           ## Setting this to not fail the workflow while deleting cache keys.
           set +e

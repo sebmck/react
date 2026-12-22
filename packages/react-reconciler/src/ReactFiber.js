@@ -248,6 +248,16 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
 // Creates a temporary fiber for a render to work on. Its result moves into the permanent
 // one when it commits.
 export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
+  const workInProgress = createUnconnectedWork(current, pendingProps);
+  current.alternate = workInProgress;
+  return workInProgress;
+}
+
+// The same, but the permanent fiber doesn't know about it.
+export function createUnconnectedWork(
+  current: Fiber,
+  pendingProps: any,
+): Fiber {
   const workInProgress = createFiber(
     current.tag,
     pendingProps,
@@ -266,8 +276,6 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
   }
 
   workInProgress.alternate = current;
-  current.alternate = workInProgress;
-
   markFiberOwner(current, workInProgress);
 
   // A new fiber only has the modes that are for everything below it.

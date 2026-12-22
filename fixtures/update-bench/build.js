@@ -78,6 +78,18 @@ function copySource(folder, commit) {
   }
 }
 
+// The build of older commits requires these, but only calls them for packages in
+// TypeScript. Those aren't built here, so the packages can be empty.
+function addMissingPackages(folder) {
+  for (const name of ['rollup-plugin-dts', '@rollup/plugin-typescript']) {
+    const target = path.join(folder, 'node_modules', name);
+    if (!fs.existsSync(target)) {
+      fs.mkdirSync(target, {recursive: true});
+      fs.writeFileSync(path.join(target, 'index.js'), '');
+    }
+  }
+}
+
 // On a Mac without Java, there's a `java` command that only says so.
 function hasJava() {
   return spawnSync('java', ['-version']).status === 0;
@@ -98,6 +110,7 @@ function withCopy(commit, callback) {
       path.join(REPOSITORY, 'node_modules'),
       path.join(folder, 'node_modules')
     );
+    addMissingPackages(folder);
     return callback(folder);
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});

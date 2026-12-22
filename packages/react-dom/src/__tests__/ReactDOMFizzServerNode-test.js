@@ -1287,4 +1287,23 @@ describe('ReactDOMFizzServerNode', () => {
     expect(getIds(/<i>(\d+)/g)).toEqual(ids);
     expect(getIds(/<b>(\d+)/g)).toEqual(ids.reverse());
   });
+
+  it('calls onAllReady if onShellReady sends a page that is already complete', async () => {
+    const calls = [];
+    const {writable, output, completed} = getTestWritable();
+    await act(() => {
+      const {pipe} = ReactDOMFizzServer.renderToPipeableStream(<div>hi</div>, {
+        onShellReady() {
+          calls.push('onShellReady');
+          pipe(writable);
+        },
+        onAllReady() {
+          calls.push('onAllReady');
+        },
+      });
+    });
+    await completed;
+    expect(output.result).toBe('<div>hi</div>');
+    expect(calls).toEqual(['onShellReady', 'onAllReady']);
+  });
 });

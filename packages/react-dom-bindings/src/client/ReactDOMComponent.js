@@ -12,7 +12,7 @@ import type {HostContext, HostContextDev} from './ReactFiberConfigDOM';
 import {isHTMLContext} from './ReactFiberConfigDOM';
 
 import {
-  registrationNameDependencies,
+  registrationNames,
   possibleRegistrationNames,
 } from '../events/EventRegistry';
 
@@ -53,6 +53,7 @@ import {
   setValueForStyles,
 } from './CSSPropertyOperations';
 import {SVG_NAMESPACE, MATH_NAMESPACE} from './DOMNamespaces';
+import isAttributeNameSafe from '../shared/isAttributeNameSafe';
 import isCustomElement from '../shared/isCustomElement';
 import getAttributeAlias from '../shared/getAttributeAlias';
 import possibleStandardNames from '../shared/possibleStandardNames';
@@ -93,7 +94,7 @@ function validatePropertiesInDevelopment(type: string, props: any) {
     validateARIAProperties(type, props);
     validateInputProperties(type, props);
     validateUnknownProperties(type, props, {
-      registrationNameDependencies,
+      registrationNames,
       possibleRegistrationNames,
     });
     if (
@@ -501,7 +502,7 @@ function setProp(
     // Fallthrough
     default: {
       if (isCustom) {
-        if (!registrationNameDependencies.hasOwnProperty(key)) {
+        if (!registrationNames.hasOwnProperty(key)) {
           setValueForPropertyOnCustomComponent(domElement, key, value);
           // We track mutations inside this call.
         } else if (__DEV__ && value != null && typeof value !== 'function') {
@@ -516,7 +517,7 @@ function setProp(
       ) {
         if (
           __DEV__ &&
-          registrationNameDependencies.hasOwnProperty(key) &&
+          registrationNames.hasOwnProperty(key) &&
           value != null &&
           typeof value !== 'function'
         ) {
@@ -1212,7 +1213,7 @@ export function updateProperties(
       // Update the wrapper around inputs *after* updating props. This has to
       // happen after updating the rest of props. Otherwise HTML5 input validations
       // raise warnings and prevent the new value from being assigned.
-      updateInput(domElement, nextProps, lastProps.defaultValue);
+      updateInput(domElement, nextProps, lastProps);
       break;
     case 'select':
       // <select> value update needs to occur after <option> children
@@ -1220,7 +1221,7 @@ export function updateProperties(
       updateSelect(domElement, nextProps, lastProps);
       break;
     case 'textarea':
-      updateTextarea(domElement, nextProps);
+      updateTextarea(domElement, nextProps, lastProps);
       break;
   }
 }
@@ -1700,7 +1701,7 @@ function diffHydratedCustomComponent(
     if (value == null) {
       continue;
     }
-    if (registrationNameDependencies.hasOwnProperty(propKey)) {
+    if (registrationNames.hasOwnProperty(propKey)) {
       if (typeof value !== 'function') {
         warnForInvalidEventListener(propKey, value);
       }
@@ -1829,7 +1830,7 @@ function diffHydratedGenericElement(
     if (value == null) {
       continue;
     }
-    if (registrationNameDependencies.hasOwnProperty(propKey)) {
+    if (registrationNames.hasOwnProperty(propKey)) {
       if (typeof value !== 'function') {
         warnForInvalidEventListener(propKey, value);
       }
@@ -2431,18 +2432,53 @@ export function hydrateProperties(
   return true;
 }
 
-// Adds the listeners for a custom element's own events. React doesn't listen to these at
-// the root, because it only knows their names once an element uses them.
-export function listenToCustomEvents(domElement: Element, props: Object): void {
+// Sets what isn't in the HTML of a custom element: the listeners for its own events, and
+// the properties that can't be sent as an attribute, or that are a string there. This
+// happens in the same order as when it mounts.
+export function hydrateCustomElement(
+  domElement: Element,
+  tag: string,
+  props: Object,
+): void {
+  const element: any = domElement;
   for (const propKey in props) {
+    const value = props[propKey];
     if (
-      propKey.startsWith('on') &&
-      typeof props[propKey] === 'function' &&
-      props.hasOwnProperty(propKey) &&
-      !registrationNameDependencies.hasOwnProperty(propKey)
+      value === undefined ||
+      propKey === 'children' ||
+      propKey === 'dangerouslySetInnerHTML' ||
+      propKey === 'style' ||
+      !props.hasOwnProperty(propKey) ||
+      registrationNames.hasOwnProperty(propKey) ||
+      (typeof value === 'string' && isAttributeNameSafe(propKey))
     ) {
-      setValueForPropertyOnCustomComponent(domElement, propKey, props[propKey]);
+      continue;
     }
+    if (typeof value !== 'function' || !propKey.startsWith('on')) {
+      if (!(propKey in element)) {
+        // It would become an attribute, and the server has already sent those.
+        continue;
+      }
+      if (
+        (value === null ||
+          (value === false && typeof element[propKey] !== 'boolean')) &&
+        propKey in HTMLElement.prototype
+      ) {
+        // Every element has this property, and the missing attribute already says it.
+        // Setting it could turn this into text, such as slot="null" or title="false".
+        continue;
+      }
+      if (
+        (value === true ||
+          typeof value === 'number' ||
+          typeof value === 'bigint') &&
+        Object.is(element[propKey], value)
+      ) {
+        // The element has read it from the attribute.
+        continue;
+      }
+    }
+    setProp(domElement, tag, propKey, value, props, undefined, true);
   }
 }
 
@@ -2554,7 +2590,8 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
  * runs. That's why it also sets the value itself.
  */
 function prepareFormReset(form: HTMLFormElement): void {
-  const fields: any = form.elements;
+  // A field can have the name "elements", and form.elements would be that field.
+  const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i];
     const props: any = getFiberCurrentPropsFromNode(field);
@@ -2586,7 +2623,7 @@ export function restoreControlledState(
       restoreControlledInputState(domElement, props);
       return;
     case 'textarea':
-      updateTextarea(domElement, props);
+      updateTextarea(domElement, props, props);
       return;
     case 'select':
       updateSelect(domElement, props, null);

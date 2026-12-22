@@ -86,9 +86,8 @@ describe('ReactFlightDOMReply', () => {
     expect(object.array[1]).toBe(null);
     expect(object.array[3]).toBe(undefined);
     expect(object.prop).toBe(undefined);
-    // These should really be true but our deserialization doesn't currently deal with it.
-    expect('3' in object.array).toBe(false);
-    expect('prop' in object).toBe(false);
+    expect('2' in object.array).toBe(true);
+    expect('prop' in object).toBe(true);
   });
 
   it('can pass an iterable as a reply', async () => {
@@ -819,5 +818,20 @@ describe('ReactFlightDOMReply', () => {
     expect(result.map(formData => Array.from(formData.entries()))).toEqual(
       list.map((_, i) => [['key' + i, 'value' + i]]),
     );
+  });
+
+  it('keeps properties that are undefined', async () => {
+    const body = await ReactServerDOMClient.encodeReply({
+      a: undefined,
+      b: [undefined, {c: undefined}],
+    });
+    const result = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(Object.keys(result)).toEqual(['a', 'b']);
+    expect(result.a).toBe(undefined);
+    expect(0 in result.b).toBe(true);
+    expect(Object.keys(result.b[1])).toEqual(['c']);
   });
 });

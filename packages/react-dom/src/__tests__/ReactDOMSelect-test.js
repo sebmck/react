@@ -18,6 +18,7 @@ Element.prototype.setAttribute = function (name, value) {
 
 describe('ReactDOMSelect', () => {
   let React;
+  let ReactDOM;
   let ReactDOMClient;
   let ReactDOMServer;
   let act;
@@ -28,6 +29,7 @@ describe('ReactDOMSelect', () => {
   beforeEach(() => {
     jest.resetModules();
     React = require('react');
+    ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     ReactDOMServer = require('react-dom/server');
     act = require('internal-test-utils').act;
@@ -1902,5 +1904,194 @@ describe('ReactDOMSelect', () => {
     expect(
       Array.from(container.firstChild.selectedOptions, it => it.value),
     ).toEqual(['b', 'd']);
+  });
+
+  describe('when the content of a select changes', () => {
+    let container;
+    let root;
+    let onChange;
+    beforeEach(() => {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = ReactDOMClient.createRoot(container);
+      onChange = jest.fn(event => event.target.value);
+    });
+    afterEach(() => {
+      container.remove();
+    });
+
+    it('does not lose what a person chose if the browser copies it to <selectedcontent>', async () => {
+      function App() {
+        const [value, setValue] = React.useState('a');
+        return (
+          <select value={value} onChange={e => setValue(onChange(e))}>
+            <button />
+            <option value="a">A</option>
+            <option value="b">B</option>
+          </select>
+        );
+      }
+      await act(() => root.render(<App />));
+      const select = container.firstChild;
+      const content = document.createElement('selectedcontent');
+      await act(() => select.firstChild.appendChild(content));
+      // Like Chrome, which does this before the events.
+      select.lastChild.selected = true;
+      content.textContent = 'B';
+      await null;
+      await act(() =>
+        select.dispatchEvent(new Event('change', {bubbles: true})),
+      );
+      expect(onChange).toHaveReturnedWith('b');
+      expect(select.value).toBe('b');
+    });
+
+    it('does not lose what a person chose if onInput changes the options', async () => {
+      let setMarked;
+      function Options() {
+        const [marked, _setMarked] = React.useState(null);
+        setMarked = _setMarked;
+        return ['a', 'b'].map(value => (
+          <option key={value} value={value}>
+            {value === marked ? 'marked' : value}
+          </option>
+        ));
+      }
+      function App() {
+        const [value, setValue] = React.useState('a');
+        return (
+          <select
+            value={value}
+            onInput={e => ReactDOM.flushSync(() => setMarked(e.target.value))}
+            onChange={e => setValue(onChange(e))}>
+            <Options />
+          </select>
+        );
+      }
+      await act(() => root.render(<App />));
+      const select = container.firstChild;
+      select.lastChild.selected = true;
+      // In a shadow root, window.event is undefined when the observer runs.
+      select.dispatchEvent(new Event('input', {bubbles: true}));
+      await null;
+      await act(() =>
+        select.dispatchEvent(new Event('change', {bubbles: true})),
+      );
+      expect(select.lastChild.textContent).toBe('marked');
+      expect(select.value).toBe('b');
+    });
+
+    it('does not lose what a person chose if focusing the select adds options', async () => {
+      let setOptions;
+      function Options() {
+        const [options, _setOptions] = React.useState(['a', 'b']);
+        setOptions = _setOptions;
+        return options.map(value => <option key={value}>{value}</option>);
+      }
+      function App() {
+        const [value, setValue] = React.useState(['a']);
+        return (
+          <select
+            multiple={true}
+            value={value}
+            onFocus={() => setOptions(['a', 'b', 'c'])}
+            onChange={e =>
+              setValue(Array.from(e.target.selectedOptions, it => it.value))
+            }>
+            <Options />
+          </select>
+        );
+      }
+      await act(() => root.render(<App />));
+      const select = container.firstChild;
+      // Firefox selects the option before the focus event.
+      select.options[1].selected = true;
+      await act(() =>
+        select.dispatchEvent(new Event('focusin', {bubbles: true})),
+      );
+      await act(() =>
+        select.dispatchEvent(new Event('change', {bubbles: true})),
+      );
+      expect(select.options.length).toBe(3);
+      expect(Array.from(select.selectedOptions, it => it.value)).toEqual([
+        'a',
+        'b',
+      ]);
+    });
+
+    it('selects the option again if it was removed or moved', async () => {
+      let setOptions;
+      function Options() {
+        const [options, _setOptions] = React.useState(['a', 'b', 'c']);
+        setOptions = _setOptions;
+        return options.map(value => <option key={value}>{value}</option>);
+      }
+      await act(() =>
+        root.render(
+          <select value="b" onChange={onChange}>
+            <Options />
+          </select>,
+        ),
+      );
+      const select = container.firstChild;
+      const expectAfter = async (options, value) => {
+        await act(() => setOptions(options));
+        expect(select.value).toBe(value);
+      };
+      await expectAfter(['b', 'a', 'c'], 'b');
+      await expectAfter(['c', 'a', 'b'], 'b');
+      await expectAfter(['a', 'c'], 'a');
+      await expectAfter(['a', 'c', 'b'], 'b');
+      await expectAfter([], '');
+      await expectAfter(['c', 'b'], 'b');
+    });
+
+    it('does not throw if a text changes and is removed right after', async () => {
+      const errors = [];
+      const onError = event => {
+        event.preventDefault();
+        errors.push(event.message);
+      };
+      window.addEventListener('error', onError);
+      const render = text =>
+        ReactDOM.flushSync(() =>
+          root.render(
+            <select value="a" onChange={onChange}>
+              <option value="a">{text}</option>
+            </select>,
+          ),
+        );
+      try {
+        await act(() => render('1'));
+        await act(() => {
+          render('2');
+          render('');
+        });
+        expect(errors).toEqual([]);
+      } finally {
+        window.removeEventListener('error', onError);
+      }
+    });
+
+    it('does not depend on the window of the first select', async () => {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      const Observer = frame.contentWindow.MutationObserver;
+      frame.contentWindow.MutationObserver = jest.fn(
+        callback => new Observer(callback),
+      );
+      const frameContainer = frame.contentDocument.createElement('div');
+      const frameRoot = ReactDOMClient.createRoot(frameContainer);
+      await act(() =>
+        frameRoot.render(
+          <select value="a" onChange={onChange}>
+            <option>a</option>
+          </select>,
+        ),
+      );
+      expect(frame.contentWindow.MutationObserver).toHaveBeenCalledTimes(0);
+      await act(() => frameRoot.unmount());
+      frame.remove();
+    });
   });
 });
