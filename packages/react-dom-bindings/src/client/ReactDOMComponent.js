@@ -65,6 +65,7 @@ import {validateProperties as validateInputProperties} from '../shared/ReactDOMN
 import {validateProperties as validateUnknownProperties} from '../shared/ReactDOMUnknownPropertyHook';
 import sanitizeURL from '../shared/sanitizeURL';
 
+import hasOwnProperty from 'shared/hasOwnProperty';
 import noop from 'shared/noop';
 
 import {trackHostMutation} from 'react-reconciler/src/ReactFiberMutationTracking';
@@ -987,11 +988,14 @@ function setChangedProps(
 ): void {
   const isCustom = isCustomElement(tag, nextProps);
   for (const propKey in lastProps) {
+    // Most props are still there. Read their values only in the loop below.
+    if (hasOwnProperty.call(nextProps, propKey)) {
+      continue;
+    }
     const lastProp = lastProps[propKey];
     if (
       (isCustom ? lastProp !== undefined : lastProp != null) &&
-      lastProps.hasOwnProperty(propKey) &&
-      !nextProps.hasOwnProperty(propKey)
+      hasOwnProperty.call(lastProps, propKey)
     ) {
       setProp(
         domElement,
@@ -1011,7 +1015,7 @@ function setChangedProps(
     if (
       nextProp !== lastProp &&
       (isCustom || nextProp != null || lastProp != null) &&
-      nextProps.hasOwnProperty(propKey)
+      hasOwnProperty.call(nextProps, propKey)
     ) {
       setProp(
         domElement,
