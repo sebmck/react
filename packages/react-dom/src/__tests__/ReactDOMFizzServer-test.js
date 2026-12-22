@@ -6784,11 +6784,62 @@ describe('ReactDOMFizzServer', () => {
       expect(getVisibleChildren(document.head)).toEqual(<title>hello</title>);
     });
 
-    it('should warn in dev when given an array of length 2 or more', async () => {
+    it('should join text and values', async () => {
+      function App({name}) {
+        return (
+          <head>
+            <title>
+              {name} | {4}
+              {null}
+              {false}
+            </title>
+          </head>
+        );
+      }
+
+      await act(() => {
+        const {pipe} = renderToPipeableStream(<App name="a & b" />);
+        pipe(writable);
+      });
+      expect(getVisibleChildren(document.head)).toEqual(
+        <title>{'a & b | 4'}</title>,
+      );
+      const title = document.querySelector('title');
+
+      const errors = [];
+      const root = ReactDOMClient.hydrateRoot(
+        document.head,
+        <App name="a & b" />,
+        {
+          onRecoverableError(error) {
+            errors.push(error.message);
+          },
+        },
+      );
+      await waitForAll([]);
+      expect(errors).toEqual([]);
+      expect(document.querySelector('title')).toBe(title);
+      expect(title.textContent).toBe('a & b | 4');
+
+      root.render(<App name="c" />);
+      await waitForAll([]);
+      expect(document.querySelector('title')).toBe(title);
+      expect(title.textContent).toBe('c | 4');
+
+      root.render(null);
+      await waitForAll([]);
+      ReactDOMClient.createRoot(container).render(<title>d | {4}</title>);
+      await waitForAll([]);
+      expect(document.querySelector('title').textContent).toBe('d | 4');
+    });
+
+    it('should warn in dev when given an array with an element', async () => {
       function App() {
         return (
           <head>
-            <title>{['hello1', 'hello2']}</title>
+            <title>
+              hello <b>there</b>
+            </title>
           </head>
         );
       }
@@ -6802,26 +6853,10 @@ describe('ReactDOMFizzServer', () => {
           'or object with a novel `toString` method but found an Array with length 2 instead. ' +
           'Browsers treat all child Nodes of <title> tags as Text content and React expects ' +
           'to be able to convert `children` of <title> tags to a single string value which is why ' +
-          'Arrays of length greater than 1 are not supported. ' +
-          'When using JSX it can be common to combine text nodes and value nodes. ' +
-          'For example: <title>hello {nameOfUser}</title>. ' +
-          'While not immediately apparent, `children` in this case is an Array with length 2. ' +
-          'If your `children` prop is using this form try rewriting it using a template string: ' +
-          '<title>{`hello ${nameOfUser}`}</title>.\n' +
+          'Arrays are only supported if they contain nothing but text.\n' +
           '    in title (at **)\n' +
           '    in App (at **)',
       ]);
-
-      expect(getVisibleChildren(document.head)).toEqual(<title />);
-      const errors = [];
-      ReactDOMClient.hydrateRoot(document.head, <App />, {
-        onRecoverableError(error) {
-          errors.push(error.message);
-        },
-      });
-      await waitForAll([]);
-      expect(errors).toEqual([]);
-      // with float, the title doesn't render on the client or on the server
       expect(getVisibleChildren(document.head)).toEqual(<title />);
     });
 
