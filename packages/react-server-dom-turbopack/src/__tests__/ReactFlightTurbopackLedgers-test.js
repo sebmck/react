@@ -56,6 +56,35 @@ describe('ReactFlightTurbopackLedgers', () => {
     });
   }
 
+  it('reads ledgers, or says that the versions do not match', async () => {
+    // What a server of the experimental channel sends.
+    const payload =
+      '1:K4\n2:Y1\n0:Q[null,[]]\n3:Q["0",["2"]]\n' +
+      '0:{"tags":"$y2","page":"$L3"}\n3:Z["1",["tag"]]\n3:"page"\n';
+    const {Readable} = require('stream');
+    const responses = [
+      ReactServerDOMClient.createFromReadableStream(
+        new Blob([payload]).stream(),
+        {serverConsumerManifest},
+      ),
+      ReactServerDOMClient.createFromNodeStream(
+        Readable.from([Buffer.from(payload)]),
+        serverConsumerManifest,
+      ),
+    ];
+    for (let i = 0; i < responses.length; i++) {
+      if (gate(flags => flags.enableFlightLedgers)) {
+        const {tags} = await responses[i];
+        expect(Array.from(await tags)).toEqual(['tag']);
+      } else {
+        await expect(responses[i]).rejects.toThrow(
+          'Failed to read a RSC payload created by an experimental version of React ' +
+            'on the server while using a stable version on the client.',
+        );
+      }
+    }
+  });
+
   // @gate enableFlightLedgers
   it('creates a capture before rendering and serializes its total before its data', async () => {
     const Tags = ReactServer.createSetLedger();
