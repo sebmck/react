@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 12:57 PM CST. 129 of React's open issues are fixed, and 17 bugs in it that nobody had reported. React in a small app: 73.4 KB, 1.07× larger. If it hydrates: 78.6 KB, 1.14× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Continue also; Need less memory on ordinary pages too; Send complete HTML; Hydrate while the HTML is still arriving; Be as fast as today the first time something happens; Be as fast as today in Firefox and Safari too; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 12:58 PM CST. 129 of React's open issues are fixed, and 17 bugs in it that nobody had reported. React in a small app: 73.4 KB, 1.07× larger. If it hydrates: 78.6 KB, 1.14× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Keep a page that's opening; Need less memory on ordinary pages too; Send complete HTML; Hydrate while the HTML is still arriving; Be as fast as today the first time something happens; Be as fast as today in Firefox and Safari too; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -313,8 +313,8 @@ How well it behaves:
 
 | Work | State |
 | --- | --- |
-| Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
-| Continue also if the text that someone types is in the same component as the page | 🧪 Works if the page's rows are memoized: it opens in 1.05 s instead of 5.99. It's being reviewed. Without `memo`, each key still renders every finished row again, like in React today |
+| Small updates deep in a page, without a fiber for each level above them | 🧪 Up to 3.7x faster than now, but a check found components that keep an old context value. We're fixing that first |
+| Keep a page that's opening if the text that someone types is in the same component | 🧪 Works if the page's rows are memoized: it opens in 1.05 s instead of 5.99. It's being reviewed. Without `memo`, each key still renders every finished row again, like in React today |
 | Need less memory on ordinary pages too, not only in long lists | 🧪 An ordinary page takes the same as with React today now, 2.70 MB after 200 updates. It's being reviewed |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
