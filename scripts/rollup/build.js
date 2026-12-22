@@ -19,6 +19,7 @@ const Stats = require('./stats');
 const sizes = require('./plugins/sizes-plugin');
 const useForks = require('./plugins/use-forks-plugin');
 const cachedTransforms = require('./plugins/cached-transforms-plugin');
+const fastStrip = require('./plugins/fast-strip-plugin');
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
 const dynamicImports = require('./plugins/dynamic-imports');
 const externalRuntime = require('./plugins/external-runtime-plugin');
@@ -339,21 +340,38 @@ function getPlugins(
     const needsCompression =
       !IS_FAST_BUILD && isBundleOfESModules(bundle, bundleType);
 
+    const getReplacePlugin = () =>
+      replace({
+        preventAssignment: true,
+        values: {
+          __DEV__: isProduction ? 'false' : 'true',
+          __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
+          'process.env.NODE_ENV': isProduction
+            ? "'production'"
+            : "'development'",
+          __EXPERIMENTAL__,
+        },
+      });
+
     const getFileTransforms = () => {
       const babel = require('@rollup/plugin-babel').babel;
-      const flowRemoveTypes = require('flow-remove-types');
       const stripBanner = require('rollup-plugin-strip-banner');
-      return [
-        {
-          name: 'rollup-plugin-flow-remove-types',
-          transform(code) {
-            const transformed = flowRemoveTypes(code);
-            return {
-              code: transformed.toString(),
-              map: null,
+      const flowPlugin =
+        !isWatchMode && fastStrip.isAvailable()
+          ? fastStrip.createFastFlowPlugin()
+          : {
+              name: 'rollup-plugin-flow-remove-types',
+              transform(code) {
+                const flowRemoveTypes = require('flow-remove-types');
+                const transformed = flowRemoveTypes(code);
+                return {
+                  code: transformed.toString(),
+                  map: null,
+                };
+              },
             };
-          },
-        },
+      return [
+        flowPlugin,
         // Remove license headers from individual modules
         stripBanner({
           exclude: 'node_modules/**/*',
@@ -376,19 +394,15 @@ function getPlugins(
           },
         },
         // Turn __DEV__ and process.env checks into constants.
-        replace({
-          preventAssignment: true,
-          values: {
-            __DEV__: isProduction ? 'false' : 'true',
-            __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
-            'process.env.NODE_ENV': isProduction
-              ? "'production'"
-              : "'development'",
-            __EXPERIMENTAL__,
-          },
-        }),
+        getReplacePlugin(),
       ];
     };
+
+    const useRustFastTransforms =
+      IS_FAST_BUILD &&
+      !isWatchMode &&
+      !updateBabelOptions &&
+      fastStrip.isAvailable();
 
     return [
       // Keep dynamic imports as externals
@@ -419,20 +433,27 @@ function getPlugins(
           // `external` rollup config takes care of marking builtins as externals
           preferBuiltins: false,
         }),
-      ...(IS_FAST_BUILD
+      ...(useRustFastTransforms
         ? [
-            cachedTransforms(
-              {
-                isProduction,
-                isProfiling,
-                __EXPERIMENTAL__,
-                minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
-                updateBabelOptions: String(updateBabelOptions),
-              },
-              getFileTransforms
-            ),
+            fastStrip.createFastTransformPlugin({
+              minifyErrorCodes:
+                isProduction && bundle.minifyWithProdErrorCodes !== false,
+            }),
           ]
-        : getFileTransforms()),
+        : IS_FAST_BUILD
+          ? [
+              cachedTransforms(
+                {
+                  isProduction,
+                  isProfiling,
+                  __EXPERIMENTAL__,
+                  minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
+                  updateBabelOptions: String(updateBabelOptions),
+                },
+                getFileTransforms
+              ),
+            ]
+          : getFileTransforms()),
       needsCompression && shortenHydrationNames(),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),
@@ -726,7 +747,24 @@ async function createBundle(bundle, bundleType) {
     console.log(`${chalk.bgYellow.black(' BUILDING ')} ${logKey}`);
     try {
       if (usesRolldown(bundle, bundleType)) {
-        await buildWithRolldown(rollupConfig, mainOutputPath, format);
+        const useRustDefine =
+          IS_FAST_BUILD &&
+          !isWatchMode &&
+          !bundle.babel &&
+          fastStrip.isAvailable();
+        const isProduction = isProductionBundleType(bundleType);
+        const isProfiling = isProfilingBundleType(bundleType);
+        const define = useRustDefine
+          ? {
+              __DEV__: isProduction ? 'false' : 'true',
+              __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
+              'process.env.NODE_ENV': isProduction
+                ? '"production"'
+                : '"development"',
+              __EXPERIMENTAL__: String(__EXPERIMENTAL__),
+            }
+          : undefined;
+        await buildWithRolldown(rollupConfig, mainOutputPath, format, define);
       } else {
         const result = await require('rollup').rollup(rollupConfig);
         await result.write(rollupOutputOptions);
@@ -746,7 +784,7 @@ async function createBundle(bundle, bundleType) {
   }
 }
 
-async function buildWithRolldown(rollupConfig, outputPath, format) {
+async function buildWithRolldown(rollupConfig, outputPath, format, define) {
   const {rolldown} = await import('rolldown');
   const result = await rolldown({
     input: rollupConfig.input,
@@ -754,6 +792,7 @@ async function buildWithRolldown(rollupConfig, outputPath, format) {
     external: rollupConfig.external,
     onwarn: rollupConfig.onwarn,
     plugins: rollupConfig.plugins,
+    ...(define ? {transform: {define}} : null),
     // Rolldown can resolve and replace without plugins. But the bundles that
     // still use Rollup need the plugins, and both should do the same.
     checks: {preferBuiltinFeature: false, bundlerTimings: false},
