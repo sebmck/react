@@ -2408,10 +2408,17 @@ function handleThrow(root: FiberRoot, thrownValue: any): void {
     workInProgressSuspendedReason = SuspendedOnHydration;
   } else {
     // This is a regular error.
-    const isWakeable =
-      thrownValue !== null &&
-      typeof thrownValue === 'object' &&
-      typeof thrownValue.then === 'function';
+    let isWakeable = false;
+    try {
+      isWakeable =
+        thrownValue !== null &&
+        typeof thrownValue === 'object' &&
+        typeof thrownValue.then === 'function';
+    } catch (error) {
+      // Reading from it can throw, for example if it's a proxy that was revoked. Then
+      // that's the error, because everything that handles it would fail as well.
+      thrownValue = error;
+    }
 
     workInProgressSuspendedReason = isWakeable
       ? // A wakeable object was thrown by a legacy Suspense implementation.

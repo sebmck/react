@@ -495,4 +495,47 @@ describe('ReactDOMResumingIssues', () => {
       expect(Array.from(cache.keys())).toEqual(['a', 'b', 'c']);
     });
   });
+
+  it('#29235, #27573: nested lazy components render once', async () => {
+    const renders = [];
+    const loads = [];
+    function createLazy(depth) {
+      const Child = depth > 0 ? createLazy(depth - 1) : null;
+      const Component = () => {
+        renders.push(depth);
+        return (
+          <div>
+            {depth}
+            {Child !== null ? (
+              <Suspense fallback="Loading">
+                <Child />
+              </Suspense>
+            ) : null}
+          </div>
+        );
+      };
+      return React.lazy(
+        () =>
+          new Promise(resolve =>
+            loads.push(() => resolve({default: Component})),
+          ),
+      );
+    }
+    const Lazy = createLazy(3);
+    const root = ReactDOMClient.createRoot(container);
+    root.render(
+      <Suspense fallback="Loading">
+        <Lazy />
+      </Suspense>,
+    );
+    await settle();
+    while (loads.length > 0) {
+      // The next one loads before this one is shown, because React waits a bit.
+      loads.shift()();
+      await settle(1);
+    }
+    await settle();
+    expect(container.textContent).toBe('3210');
+    expect(renders).toEqual([3, 2, 1, 0]);
+  });
 });
