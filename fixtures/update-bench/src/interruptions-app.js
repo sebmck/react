@@ -1,4 +1,11 @@
-import {memo, startTransition, useState} from 'react';
+import {
+  createContext,
+  memo,
+  startTransition,
+  useContext,
+  useMemo,
+  useState,
+} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
@@ -10,11 +17,11 @@ let renderedMessages = 0;
 
 // Stands for a component that takes a while to render. It's memoized, so it
 // doesn't have to render again if React kept it.
-const Message = memo(function Message({number}) {
+const Message = memo(function Message({message}) {
   renderedMessages++;
   const end = performance.now() + MS_PER_MESSAGE;
   while (performance.now() < end) {}
-  return <li>Message {number}</li>;
+  return <li>Message {message.number}</li>;
 });
 
 function Input() {
@@ -30,31 +37,78 @@ function Input() {
 
 let setIsPageOpen;
 
-function Page() {
-  const [isOpen, setIsOpen] = useState(false);
-  setIsPageOpen = setIsOpen;
-  if (!isOpen) {
-    return null;
-  }
+// If this mounts again, it has other messages, so all of them render again.
+function Messages() {
+  const [messages] = useState(() =>
+    Array.from({length: MESSAGE_COUNT}, (_, number) => ({number}))
+  );
   return (
     <ul id="page">
-      {Array.from({length: MESSAGE_COUNT}, (_, i) => (
-        <Message key={i} number={i} />
+      {messages.map(message => (
+        <Message key={message.number} message={message} />
       ))}
     </ul>
   );
 }
 
-window.mountApp = () => {
+function App() {
+  const [isOpen, setIsOpen] = useState(false);
+  setIsPageOpen = setIsOpen;
+  return (
+    <>
+      <Input />
+      {isOpen ? <Messages /> : null}
+    </>
+  );
+}
+
+// Every router has a context like this, which changes in the transition that opens
+// the page.
+const Navigation = createContext(null);
+
+function Link({to}) {
+  const {path} = useContext(Navigation);
+  return <a className={path === to ? 'current' : ''}>{to}</a>;
+}
+
+function Route() {
+  const {path} = useContext(Navigation);
+  return path === '/messages' ? <Messages /> : <p>Home</p>;
+}
+
+function Layout() {
+  return (
+    <>
+      <header>
+        <nav>
+          <Link to="/" />
+          <Link to="/messages" />
+        </nav>
+        <Input />
+      </header>
+      <main>
+        <Route />
+      </main>
+    </>
+  );
+}
+
+function AppWithRouter() {
+  const [path, setPath] = useState('/');
+  setIsPageOpen = () => setPath('/messages');
+  const navigation = useMemo(() => ({path, goTo: setPath}), [path]);
+  return (
+    <Navigation value={navigation}>
+      <Layout />
+    </Navigation>
+  );
+}
+
+window.mountApp = hasRouter => {
   const container = document.createElement('div');
   document.body.append(container);
   flushSync(() =>
-    createRoot(container).render(
-      <>
-        <Input />
-        <Page />
-      </>
-    )
+    createRoot(container).render(hasRouter ? <AppWithRouter /> : <App />)
   );
 };
 

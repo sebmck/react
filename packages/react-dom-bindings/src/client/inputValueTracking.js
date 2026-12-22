@@ -124,14 +124,17 @@ export function isSameField(target: any, node: any): boolean {
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. React restores the field after the event anyway.
+ * or the change is lost. Call restoreAfterEvent then.
+ *
+ * An update with another value than before does know what it wants, unless the event
+ * is from before hydration.
  */
-export function isChanging(node: any): boolean {
+export function isChanging(node: any, hasNewValue: boolean): boolean {
   if (waitForQueuedChangeEvent(node)) {
     return true;
   }
   const event: any = window.event;
-  if (!event || event._reactHandled) {
+  if (hasNewValue || !event || event._reactHandled) {
     return false;
   }
   switch (event.type) {

@@ -705,44 +705,129 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><b>nonenone</b></div>');
   });
 
-  it('uses the right context if the same element is in more than one provider', async () => {
-    const Context = React.createContext(0);
-    function Reader() {
-      const value = React.useContext(Context);
-      const [first] = React.useState(value);
-      return (
-        <i>
-          {value} since {first}
-        </i>
-      );
-    }
-    const reader = <Reader />;
+  // The same element is added in three places. The last one needs a fiber, so all of
+  // them are added again in another way, but what already rendered doesn't render again.
+  describe('if the same element is added more than once', () => {
+    let nextNumber;
+    let effects;
     let show;
-    function App() {
-      const [isShown, setIsShown] = React.useState(false);
-      show = () => setIsShown(true);
-      return (
-        <div>
-          <main>
-            {isShown ? (
-              <Context.Provider value={1}>{reader}</Context.Provider>
-            ) : null}
-            {isShown ? (
-              // The boundary needs a fiber, so both are added in another way.
-              <Context.Provider value={2}>
-                {reader}
-                <React.Suspense />
-              </Context.Provider>
-            ) : null}
-          </main>
-        </div>
+
+    async function addThreeTimes(reader, Parent) {
+      function App() {
+        const [isShown, setIsShown] = React.useState(false);
+        show = () => setIsShown(true);
+        return (
+          <div>
+            <main>
+              {isShown ? <Parent value={1}>{reader}</Parent> : null}
+              {isShown ? <Parent value={2}>{reader}</Parent> : null}
+              {isShown ? (
+                <Parent value={3}>
+                  {reader}
+                  <React.Suspense />
+                </Parent>
+              ) : null}
+            </main>
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(() => show());
+      return Array.from(container.querySelectorAll('i')).map(
+        node => node.textContent,
       );
     }
-    await act(() => root.render(<App />));
-    await act(() => show());
-    expect(container.querySelector('main').innerHTML).toBe(
-      '<i>1 since 1</i><i>2 since 2</i>',
-    );
+
+    beforeEach(() => {
+      nextNumber = 1;
+      effects = [];
+    });
+
+    it('each shows the context of its own provider', async () => {
+      const Context = React.createContext(0);
+      function Reader() {
+        const value = React.useContext(Context);
+        const [first] = React.useState(value);
+        return <i>{value + ' since ' + first}</i>;
+      }
+      expect(await addThreeTimes(<Reader />, Context.Provider)).toEqual([
+        '1 since 1',
+        '2 since 2',
+        '3 since 3',
+      ]);
+    });
+
+    it('each keeps what it created when it rendered', async () => {
+      function Numbered() {
+        const [number] = React.useState(() => nextNumber++);
+        const id = React.useId();
+        React.useLayoutEffect(() => {
+          effects.push(number);
+        }, [number]);
+        return <i title={id}>{number}</i>;
+      }
+      const Parent = ({children}) => <p>{children}</p>;
+      expect(await addThreeTimes(<Numbered />, Parent)).toEqual([
+        '1',
+        '2',
+        '3',
+      ]);
+      expect(effects).toEqual([1, 2, 3]);
+      const ids = Array.from(container.querySelectorAll('i')).map(
+        node => node.title,
+      );
+      expect(ids).toEqual(ids.slice().sort());
+    });
+
+    it('each reads a context that changed while the render was paused', async () => {
+      const Outer = React.createContext('a');
+      const Inner = React.createContext(0);
+      let setOuter;
+      let add;
+      function Reader() {
+        const text = React.useContext(Outer) + React.useContext(Inner);
+        Scheduler.log(text);
+        return <i>{text}</i>;
+      }
+      const reader = <Reader />;
+      const List = React.memo(() => {
+        const [isShown, setIsShown] = React.useState(false);
+        add = () => setIsShown(true);
+        return (
+          <main>
+            {isShown
+              ? [1, 2, 3, 4].map(value => (
+                  <Inner.Provider key={value} value={value}>
+                    {reader}
+                    {value === 4 ? <React.Suspense /> : null}
+                  </Inner.Provider>
+                ))
+              : null}
+          </main>
+        );
+      });
+      function App() {
+        const [value, setValue] = React.useState('a');
+        setOuter = setValue;
+        return (
+          <Outer.Provider value={value}>
+            <List />
+          </Outer.Provider>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(async () => {
+        React.startTransition(() => add());
+        await waitFor(['a1', 'a2']);
+        ReactDOM.flushSync(() => setOuter('b'));
+      });
+      Scheduler.unstable_clearLog();
+      expect(
+        Array.from(container.querySelectorAll('i')).map(
+          node => node.textContent,
+        ),
+      ).toEqual(['b1', 'b2', 'b3', 'b4']);
+    });
   });
 
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
@@ -944,6 +1029,76 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>a</p><i>a</i>a</div>');
     await render(<App value="b" />);
     expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
+  });
+
+  it('remembers what a component reads if it also has a context as a child', async () => {
+    const Context = React.createContext('none');
+    const Child = React.createContext('none');
+    const Other = ({count}) => <i>{count}</i>;
+    let setCount;
+    const Counter = React.memo(() => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <div>
+          <Reader count={count} />
+        </div>
+      );
+    });
+    function Reader({count}) {
+      const value = React.useContext(Context);
+      return (
+        <>
+          <Other count={count} />
+          {value}
+          {Child}
+        </>
+      );
+    }
+    const App = ({value, child}) => (
+      <Context value={value}>
+        <Child value={child}>
+          <Counter />
+        </Child>
+      </Context>
+    );
+    await render(<App value="a" child="x" />);
+    expect(container.innerHTML).toBe('<div><i>0</i>ax</div>');
+    await act(() => setCount(1));
+    expect(container.innerHTML).toBe('<div><i>1</i>ax</div>');
+    await render(<App value="b" child="x" />);
+    expect(container.innerHTML).toBe('<div><i>1</i>bx</div>');
+    await render(<App value="b" child="y" />);
+    expect(container.innerHTML).toBe('<div><i>1</i>by</div>');
+  });
+
+  it('updates what is next to a context that did not change in there', async () => {
+    const Context = React.createContext('none');
+    const Shadowed = React.createContext('none');
+    const Reader = React.memo(() => React.useContext(Context));
+    const Both = () => (
+      <>
+        {Shadowed}
+        <b>{Context}</b>
+        <Reader />
+      </>
+    );
+    const Inner = React.memo(() => (
+      <Shadowed value="same">
+        <Both />
+      </Shadowed>
+    ));
+    const App = ({value}) => (
+      <Context value={value}>
+        <Shadowed value={value}>
+          <Inner />
+        </Shadowed>
+      </Context>
+    );
+    await render(<App value="1" />);
+    expect(container.innerHTML).toBe('same<b>1</b>1');
+    await render(<App value="2" />);
+    expect(container.innerHTML).toBe('same<b>2</b>2');
   });
 
   it('attaches the refs of added elements twice in StrictMode', async () => {

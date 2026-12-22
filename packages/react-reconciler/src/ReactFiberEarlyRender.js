@@ -13,7 +13,8 @@ import type {Lanes} from './ReactFiberLane';
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Hook} from './ReactFiberHooks';
-import {NoLanes} from './ReactFiberLane';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
+import {NoLanes, removeLanes} from './ReactFiberLane';
 
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 
@@ -30,6 +31,7 @@ import {
   renderFunctionComponent,
 } from './ReactFiberBeginWork';
 import {canPassThrough} from './ReactFiberDirectUpdates';
+import {checkIfContextChanged} from './ReactFiberNewContext';
 import {
   NeedsPropagation,
   NoFlags,
@@ -48,10 +50,10 @@ import {
 import {
   currentRenderId,
   hasChildToReuse,
+  isMountOutdated,
   isRenderOutdated,
   lastChange,
 } from './ReactFiberPausedRender';
-import {checkIfContextChanged} from './ReactFiberNewContext';
 import {
   SuspenseActionException,
   SuspenseException,
@@ -93,9 +95,11 @@ export type EarlyRender = {
   ownLanes: Lanes,
   // The number of the last change to anything when it rendered.
   change: number,
+  // How many components mounted before it. They render in the order of the page.
+  order: number,
   // A class only has one place for this, so it says which fiber it belongs to.
   work: Fiber,
-  // Whether it's in mountedEarly.
+  // Whether it's in mountedEarly or updatedEarly.
   isKept: boolean,
 };
 
@@ -193,6 +197,8 @@ export function getEarlyRenderedProps(current: Fiber): any {
   return work.pendingProps;
 }
 
+let mountCount = 0;
+
 function renderWork(
   // It's null for a component that's added.
   current: Fiber | null,
@@ -208,6 +214,7 @@ function renderWork(
     lanes: 0,
     ownLanes: 0,
     change: lastChange,
+    order: current === null ? mountCount++ : 0,
     work,
     isKept: false,
   };
@@ -337,25 +344,109 @@ function needsMountWarning(type: any): boolean {
 
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once. Then each place takes the first one that read the
-// same contexts as it would.
-const mountedEarly: Map<any, Array<Fiber>> = new Map();
-let mountedEarlyId = 0;
+// but it can be used more than once. Then they're in the order of the page, and each place
+// takes the first one that read the same contexts as it would. What created the element
+// can render again before that, so nothing in here keeps these in memory.
+type EarlyMounts = WeakMap<any, Array<EarlyRender>>;
+let mountedEarly: EarlyMounts | null = null;
+// The same for components that were there already. Their permanent fibers point to these,
+// until another render works on them.
+let updatedEarly: Array<Fiber> = [];
+let keptEarlyId = 0;
+
+export type KeptEarlyRenders = {
+  mounts: EarlyMounts | null,
+  updates: Array<Fiber>,
+};
+
+function startKeeping(): void {
+  if (keptEarlyId !== currentRenderId) {
+    forgetKeptEarlyRenders();
+    keptEarlyId = currentRenderId;
+  }
+}
+
+export function keepUpdate(work: Fiber): void {
+  startKeeping();
+  const render = getEarlyRender(work);
+  if (render !== null && !render.isKept) {
+    render.isKept = true;
+    updatedEarly.push(work);
+  }
+}
+
+// Called when it doesn't need a fiber after all.
+export function forgetUpdate(work: Fiber): void {
+  const render = getEarlyRender(work);
+  if (render !== null) {
+    render.isKept = false;
+  }
+}
+
+// Called when a render is done, or gives up.
+export function forgetKeptEarlyRenders(): void {
+  mountedEarly = null;
+  updatedEarly.length = 0;
+}
+
+// Called when a render is paused. Other renders come before it continues.
+export function takeKeptEarlyRenders(id: number): KeptEarlyRenders | null {
+  if (keptEarlyId !== id) {
+    return null;
+  }
+  const kept = {
+    mounts: mountedEarly,
+    // Without those that began, or that rendered again since.
+    updates: updatedEarly.filter(work => {
+      const render = getEarlyRender(work);
+      return (
+        render !== null &&
+        render.isKept &&
+        work.alternate !== null &&
+        work.alternate.alternate === work
+      );
+    }),
+  };
+  forgetKeptEarlyRenders();
+  return kept;
+}
+
+// Called when it continues, after the fibers in its tree are connected.
+export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
+  mountedEarly = kept.mounts;
+  updatedEarly = kept.updates;
+  keptEarlyId = currentRenderId;
+  for (let i = 0; i < updatedEarly.length; i++) {
+    const work = updatedEarly[i];
+    const permanent = work.alternate;
+    if (
+      permanent !== null &&
+      (permanent.alternate === null ||
+        permanent.alternate.renderId !== currentRenderId)
+    ) {
+      permanent.alternate = work;
+      work.childLanes = permanent.childLanes;
+    }
+  }
+}
 
 export function keepMounts(fiber: Fiber): void {
-  if (mountedEarlyId !== currentRenderId) {
-    mountedEarly.clear();
-    mountedEarlyId = currentRenderId;
-  }
+  startKeeping();
   const render = getEarlyRender(fiber);
   if (render !== null && !render.isKept) {
     render.isKept = true;
     const props = fiber.pendingProps;
+    mountedEarly = mountedEarly || new WeakMap();
     const mounts = mountedEarly.get(props);
     if (mounts === undefined) {
-      mountedEarly.set(props, [fiber]);
+      mountedEarly.set(props, [render]);
     } else {
-      mounts.push(fiber);
+      // The one that needs a fiber is kept before those that were added in front of it.
+      let index = mounts.length;
+      while (index > 0 && mounts[index - 1].order > render.order) {
+        index--;
+      }
+      mounts.splice(index, 0, render);
     }
   }
   let child = fiber.child;
@@ -372,16 +463,12 @@ export function finishEarlyMount(fiber: Fiber): void {
   }
 }
 
-export function forgetMounts(): void {
-  mountedEarly.clear();
-}
-
 export function takeMount(
   element: ReactElement,
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber | null {
-  if (mountedEarly.size === 0 || mountedEarlyId !== currentRenderId) {
+  if (mountedEarly === null || keptEarlyId !== currentRenderId) {
     return null;
   }
   const mounts = mountedEarly.get(element.props);
@@ -389,22 +476,21 @@ export function takeMount(
     return null;
   }
   const index = mounts.findIndex(
-    ({dependencies}) =>
-      dependencies === null || !checkIfContextChanged(dependencies),
+    render =>
+      getEarlyRender(render.work) === render &&
+      (render.work.dependencies === null ||
+        !checkIfContextChanged(render.work.dependencies)),
   );
   if (index === -1) {
     return null;
   }
-  const fiber = mounts[index];
+  const render = mounts[index];
+  const fiber = render.work;
   mounts.splice(index, 1);
-  const render = getEarlyRender(fiber);
-  if (render === null) {
-    return null;
-  }
   render.isKept = false;
   if (
     fiber.elementType !== element.type ||
-    render.change !== lastChange ||
+    isMountOutdated(fiber, render.change) ||
     fiber.key !== element.key
   ) {
     return null;
@@ -497,14 +583,24 @@ export function needsFiberForEffects(work: Fiber): boolean {
 // Whether there's more to do than to move its state.
 export function needsFiberAfterRender(work: Fiber): boolean {
   const render: EarlyRender = getEarlyRender(work) as any;
+  const current: Fiber = work.alternate as any;
   return (
-    render.didThrow || render.thenables !== null || needsFiberForEffects(work)
+    render.didThrow ||
+    render.thenables !== null ||
+    // useDeferredValue scheduled another render. The lane has to get to the parents.
+    // They know about the updates that it skipped already.
+    removeLanes(render.lanes, current.lanes) !== NoLanes ||
+    needsFiberForEffects(work)
   );
 }
 
 // Another update can have arrived since, with the same lanes.
-function hasPendingUpdate(firstHook: Hook | null): boolean {
-  let hook = firstHook;
+function hasPendingUpdate(fiber: Fiber): boolean {
+  if (fiber.tag === ClassComponent) {
+    const updateQueue: ClassUpdateQueue<any> = fiber.updateQueue as any;
+    return updateQueue.queue.pending !== null;
+  }
+  let hook: Hook | null = fiber.memoizedState;
   while (hook !== null) {
     if (hook.queue != null && hook.queue.pending != null) {
       return true;
@@ -536,7 +632,7 @@ export function commitEarlyRender(
   }
   if (permanent.lanes !== NoLanes) {
     const ownLanes = (getEarlyRender(work) as any).ownLanes;
-    if (ownLanes !== NoLanes && !hasPendingUpdate(permanent.memoizedState)) {
+    if (ownLanes !== NoLanes && !hasPendingUpdate(permanent)) {
       permanent.lanes &= ~ownLanes;
     }
   }

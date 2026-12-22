@@ -968,4 +968,44 @@ describe('StrictEffectsMode', () => {
       'Child dep create',
     ]);
   });
+
+  it('runs effects twice in a new boundary that suspended first', async () => {
+    const log = [];
+    let resolve;
+    const promise = new Promise(_resolve => (resolve = _resolve));
+    let resolveOther;
+    const otherPromise = new Promise(_resolve => (resolveOther = _resolve));
+    function Child() {
+      const text = React.use(promise);
+      React.useEffect(() => {
+        log.push('mount');
+        return () => log.push('unmount');
+      }, []);
+      return text;
+    }
+    function Other({isOpen}) {
+      return isOpen ? React.use(otherPromise) : null;
+    }
+    const App = ({isOpen}) => (
+      <React.StrictMode>
+        {isOpen ? (
+          <React.Suspense>
+            <Child />
+          </React.Suspense>
+        ) : null}
+        <React.Suspense>
+          <Other isOpen={isOpen} />
+        </React.Suspense>
+      </React.StrictMode>
+    );
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App isOpen={false} />));
+    await act(() =>
+      React.startTransition(() => root.render(<App isOpen={true} />)),
+    );
+    await act(() => resolve('Child'));
+    await act(() => resolveOther('Other'));
+    expect(root).toMatchRenderedOutput('ChildOther');
+    expect(log).toEqual(__DEV__ ? ['mount', 'unmount', 'mount'] : ['mount']);
+  });
 });

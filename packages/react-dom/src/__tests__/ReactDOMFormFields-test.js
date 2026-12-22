@@ -543,6 +543,7 @@ describe('ReactDOMFormFields', () => {
     await act(() => {
       root = ReactDOMClient.hydrateRoot(container, <App />);
     });
+    jest.runAllTimers();
     expect(state).toEqual(changed);
     expect({
       text: find('text').value,
@@ -552,6 +553,70 @@ describe('ReactDOMFormFields', () => {
       select: find('select').value,
     }).toEqual(changed);
   });
+
+  it.each(['input', 'checkbox', 'textarea', 'select'])(
+    'keeps a change of a %s from before hydration if another field sets its state',
+    async kind => {
+      function App() {
+        const [text, setText] = React.useState('');
+        const [value, setValue] = React.useState('');
+        const onChange = event => {
+          const {checked, value: newValue} = event.target;
+          log.push(kind === 'checkbox' ? checked : newValue);
+          setValue(kind === 'checkbox' ? String(checked) : newValue);
+        };
+        return (
+          <>
+            <input
+              id="first"
+              value={text}
+              onChange={event => {
+                setText(event.target.value);
+                setValue(kind === 'checkbox' ? '' : 'from first');
+              }}
+            />
+            {kind === 'input' ? (
+              <input id="second" value={value} onChange={onChange} />
+            ) : kind === 'checkbox' ? (
+              <input
+                id="second"
+                type="checkbox"
+                checked={value === 'true'}
+                title={text}
+                onChange={onChange}
+              />
+            ) : kind === 'textarea' ? (
+              <textarea id="second" value={value} onChange={onChange} />
+            ) : (
+              <select id="second" value={value} onChange={onChange}>
+                <option value="" />
+                <option>from first</option>
+                <option>two</option>
+              </select>
+            )}
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('first').value = 'one';
+      if (kind === 'checkbox') {
+        find('second').checked = true;
+      } else {
+        find('second').value = 'two';
+      }
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      jest.runAllTimers();
+      const expected = kind === 'checkbox' ? true : 'two';
+      expect(log).toEqual([expected]);
+      expect(find('first').value).toBe('one');
+      expect(find('second')[kind === 'checkbox' ? 'checked' : 'value']).toBe(
+        expected,
+      );
+    },
+  );
 
   it.each(['in another form', 'removed', 'disabled', 'not reaching React'])(
     'writes a field that waited for a change from before hydration that is %s',
@@ -629,4 +694,111 @@ describe('ReactDOMFormFields', () => {
       }
     },
   );
+
+  it('shows the state if another listener stops the event', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      const [count, setCount] = React.useState(0);
+      const ref = React.useRef(null);
+      React.useEffect(() => {
+        ref.current.addEventListener('input', event => {
+          event.stopPropagation();
+          ReactDOM.flushSync(() => {
+            if (event.target.value === 'reject') {
+              setCount(n => n + 1);
+            } else {
+              setValue(event.target.value.toUpperCase());
+            }
+          });
+          log.push(event.target.value);
+        });
+      }, []);
+      return (
+        <input
+          id="text"
+          ref={ref}
+          value={value}
+          data-count={count}
+          onChange={() => log.push('onChange')}
+        />
+      );
+    }
+    await act(() => root.render(<App />));
+    const node = find('text');
+    await act(() => typeText(node, 'a'));
+    expect(log).toEqual(['A']);
+    expect(node.value).toBe('A');
+    await act(() => typeText(node, 'reject'));
+    jest.runAllTimers();
+    expect(node.value).toBe('A');
+    expect(log).not.toContain('onChange');
+  });
+
+  it('keeps controlled fields if one has the name "elements"', async () => {
+    await act(() =>
+      root.render(
+        <form id="form">
+          <input id="elements" name="elements" />
+          <Fields />
+          <button id="reset" type="reset" />
+        </form>,
+      ),
+    );
+    // JSDOM doesn't do this by itself.
+    Object.defineProperty(find('form'), 'elements', {value: find('elements')});
+    await fillFields();
+    await act(() => find('reset').click());
+    expect(readFields()).toEqual(filledFields);
+  });
+
+  // Regression tests for #9023 and #27128
+  it('follows the state if a click is prevented', async () => {
+    let setLater = null;
+    function App() {
+      const [checked, setChecked] = React.useState(false);
+      return (
+        <>
+          <input
+            id="controlled"
+            type="checkbox"
+            checked={checked}
+            onClick={e => {
+              e.preventDefault();
+              if (setLater !== null) {
+                setChecked(setLater);
+              }
+            }}
+            onChange={() => log.push('controlled')}
+          />
+          <input
+            id="uncontrolled"
+            type="checkbox"
+            onClick={e => {
+              if (setLater === null) {
+                e.preventDefault();
+              }
+            }}
+            onChange={() => log.push('uncontrolled')}
+          />
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    const click = async id => {
+      await act(() => find(id).click());
+      jest.runAllTimers();
+      return find(id).checked;
+    };
+    jest.useFakeTimers();
+    expect(await click('controlled')).toBe(false);
+    expect(await click('uncontrolled')).toBe(false);
+    expect(log).toEqual([]);
+
+    setLater = true;
+    expect(await click('controlled')).toBe(true);
+    expect(await click('uncontrolled')).toBe(true);
+    setLater = false;
+    expect(await click('controlled')).toBe(false);
+    expect(log).toEqual(['uncontrolled']);
+  });
 });

@@ -60,7 +60,6 @@ import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
-  forgetMounts,
   isEarlyRenderedType,
   keepMounts,
   mountEarly,
@@ -512,7 +511,6 @@ const removedTrees: Array<Fiber> = [];
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
   previousSiblings.clear();
-  forgetMounts();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }
