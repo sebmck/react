@@ -2,6 +2,133 @@
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
 
+// Ultra-fast native Rust + Rolldown path (zero heavy requires, never dirties ReactVersion.js).
+// Supports react, react-dom, and scheduler builds; falls through to the standard Rollup build
+// for --ci or requests targeting other packages (e.g. react-test-renderer, react-reconciler).
+if (
+  (process.argv.includes('--fast') || process.env.FAST_BUILD === '1') &&
+  !process.argv.includes('--ci')
+) {
+  const fs = require('fs');
+  const path = require('path');
+  const cliArgs = process.argv.slice(2);
+  const readFlag = (...names) => {
+    for (let i = 0; i < cliArgs.length; i++) {
+      const arg = cliArgs[i];
+      for (const name of names) {
+        if (arg.startsWith(name + '=')) return arg.slice(name.length + 1);
+        if (arg === name && cliArgs[i + 1] && !cliArgs[i + 1].startsWith('-')) {
+          return cliArgs[i + 1];
+        }
+      }
+    }
+    return null;
+  };
+  const positional = [];
+  for (let i = 0; i < cliArgs.length; i++) {
+    const arg = cliArgs[i];
+    if (
+      arg === '-r' ||
+      arg === '--release-channel' ||
+      arg === '--releaseChannel' ||
+      arg === '--type' ||
+      arg === '-i' ||
+      arg === '--index' ||
+      arg === '-t' ||
+      arg === '--total'
+    ) {
+      i++;
+      continue;
+    }
+    if (!arg.startsWith('-')) {
+      positional.push(...arg.split(',').filter(Boolean));
+    }
+  }
+  const supported = positional.every(p =>
+    /^(react(\/|$)|react-dom(\/|$|-server)|scheduler(\/|$))/.test(
+      p.toLowerCase()
+    )
+  );
+  const releaseChannel = readFlag(
+    '--release-channel',
+    '--releaseChannel',
+    '-r'
+  );
+  if (
+    releaseChannel !== null &&
+    releaseChannel !== 'stable' &&
+    releaseChannel !== 'experimental'
+  ) {
+    console.error(`Unknown release channel "${releaseChannel}".`);
+    process.exit(1);
+  }
+  const reqTypes = (readFlag('--type') || '').toUpperCase();
+  const wantsUnsupportedType =
+    reqTypes !== '' &&
+    reqTypes
+      .split(',')
+      .some(
+        t => !['ESM', 'ESM_PROD', 'NODE', 'NODE_DEV', 'NODE_PROD'].includes(t)
+      );
+
+  if (supported && !wantsUnsupportedType) {
+    const {fastBuildReact} = require('./fast-build');
+    const channels = releaseChannel
+      ? [releaseChannel]
+      : ['stable', 'experimental'];
+    const typeList = reqTypes ? reqTypes.split(',') : [];
+    const wantsDev =
+      typeList.length === 0 ||
+      typeList.includes('NODE') ||
+      typeList.includes('NODE_DEV');
+    const wantsProd =
+      typeList.length === 0 ||
+      typeList.includes('NODE') ||
+      typeList.includes('NODE_PROD') ||
+      typeList.includes('ESM') ||
+      typeList.includes('ESM_PROD');
+    const devOnly = wantsDev && !wantsProd;
+    const includeBothModes = wantsDev && wantsProd;
+    const includeServer =
+      positional.length === 0 ||
+      positional.some(p => p.toLowerCase().includes('server'));
+
+    const jobs = [];
+    for (const channel of channels) {
+      const outDir = path.resolve(`./build/oss-${channel}`);
+      fs.rmSync(outDir, {recursive: true, force: true});
+      jobs.push(
+        fastBuildReact({
+          resultFolder: outDir,
+          channel,
+          dev: devOnly,
+          includeBothModes,
+          server: includeServer,
+        })
+      );
+      if (channel === 'stable') {
+        const semverDir = path.resolve('./build/oss-stable-semver');
+        fs.rmSync(semverDir, {recursive: true, force: true});
+        jobs.push(
+          fastBuildReact({
+            resultFolder: semverDir,
+            channel: 'stable',
+            dev: devOnly,
+            includeBothModes,
+            server: includeServer,
+            semverMode: true,
+          })
+        );
+      }
+    }
+    Promise.all(jobs).catch(err => {
+      console.error(err);
+      process.exit(1);
+    });
+    return;
+  }
+}
+
 const fs = require('fs');
 const fse = require('fs-extra');
 const {spawnSync} = require('child_process');
@@ -95,6 +222,12 @@ const argv = yargs.wrap(yargs.terminalWidth()).options({
     describe: 'Do not clean ./build first.',
     requiresArg: false,
     type: 'boolean',
+  },
+  fast: {
+    describe: 'Use the native Rust + Rolldown fast build engine.',
+    requiresArg: false,
+    type: 'boolean',
+    default: false,
   },
 }).argv;
 
@@ -382,28 +515,24 @@ function updatePlaceholderReactVersionInCompiledArtifacts(
   artifactsDirectory,
   newVersion
 ) {
-  // Update the version of React in the compiled artifacts by searching for
-  // the placeholder string and replacing it with a new one.
-  const artifactFilenames = String(
-    spawnSync('grep', [
-      '-lr',
-      PLACEHOLDER_REACT_VERSION,
-      '--',
-      artifactsDirectory,
-    ]).stdout
-  )
-    .trim()
-    .split('\n')
-    .filter(filename => filename.endsWith('.js'));
-
-  for (const artifactFilename of artifactFilenames) {
-    const originalText = fs.readFileSync(artifactFilename, 'utf8');
-    const replacedText = originalText.replaceAll(
-      PLACEHOLDER_REACT_VERSION,
-      newVersion
-    );
-    fs.writeFileSync(artifactFilename, replacedText);
+  // Fast in-process walk instead of spawning `grep -lr`
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith('.js')) {
+        const originalText = fs.readFileSync(full, 'utf8');
+        if (originalText.includes(PLACEHOLDER_REACT_VERSION)) {
+          fs.writeFileSync(
+            full,
+            originalText.replaceAll(PLACEHOLDER_REACT_VERSION, newVersion)
+          );
+        }
+      }
+    }
   }
+  walk(artifactsDirectory);
 }
 
 /**

@@ -133,7 +133,7 @@ function buildInCopy(commit, options, env, callback) {
   });
 }
 
-function main() {
+async function main() {
   const [result, commit] = process.argv.slice(2);
   if (result === undefined) {
     console.error('Usage: yarn build-react <result folder> [commit]');
@@ -143,6 +143,23 @@ function main() {
   if (fs.existsSync(resultFolder)) {
     console.error(`${resultFolder} exists already.`);
     process.exit(2);
+  }
+  if (process.env.LEGACY_BUILD !== '1') {
+    const {fastBuildReact, ensureFastStripBinary} = require(
+      path.join(REPOSITORY, 'scripts/rollup/fast-build')
+    );
+    if (ensureFastStripBinary() !== null) {
+      const patches = (process.env.PATCHES || '').split(',').filter(Boolean);
+      await fastBuildReact({
+        resultFolder,
+        commit,
+        patches,
+        channel: CHANNEL,
+        dev: process.env.DEV === '1',
+        server: process.env.SERVER === '1',
+      });
+      return;
+    }
   }
   buildInCopy(
     commit,
@@ -160,7 +177,10 @@ function main() {
 }
 
 if (require.main === module) {
-  main();
+  main().catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
 }
 
 module.exports = {REPOSITORY, withCopy, buildInCopy};
