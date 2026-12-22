@@ -20,11 +20,11 @@ import shallowEqual from 'shared/shallowEqual';
 import {
   REACT_ELEMENT_TYPE,
   REACT_FRAGMENT_TYPE,
-  REACT_LAZY_TYPE,
   REACT_OPTIMISTIC_KEY,
   REACT_PORTAL_TYPE,
 } from 'shared/ReactSymbols';
 
+import {isLazyType} from './ReactFiberThenable';
 import {
   canSkipUpdate,
   maySuspendCommit,
@@ -933,7 +933,8 @@ function isReplaced(child: Fiber, nextChild: any): boolean {
         child.elementType !== nextChild.type &&
         nextChild.type !== REACT_FRAGMENT_TYPE &&
         // It can be the same once it's loaded.
-        nextChild.type.$$typeof !== REACT_LAZY_TYPE &&
+        !isLazyType(nextChild.type) &&
+        !isLazyType(child.elementType) &&
         (!__DEV__ || !isCompatibleFamilyForHotReloading(child, nextChild));
 }
 

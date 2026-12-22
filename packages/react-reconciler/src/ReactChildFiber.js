@@ -116,6 +116,7 @@ import {
   createThenableState,
   trackUsedThenable,
   resolveLazy,
+  isLazyType,
 } from './ReactFiberThenable';
 import {readContextDuringReconciliation} from './ReactFiberNewContext';
 
@@ -479,6 +480,30 @@ export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
 // to be able to optimize each path individually by branching early. This needs
 // a compiler or we can do it manually. Helpers that don't need this branching
 // live outside of this function.
+// A lazy type is the same as what it resolves to.
+function resolveType(type: any): any {
+  return isLazyType(type) ? resolveLazy(type) : type;
+}
+
+function isSameType(fiber: Fiber, element: ReactElement): boolean {
+  const {elementType} = fiber;
+  const {type} = element;
+  return (
+    elementType === type ||
+    (__DEV__ ? isCompatibleFamilyForHotReloading(fiber, element) : false) ||
+    // This has to come after the Hot Reloading check above, because hot reloading
+    // has different semantics than prod because it doesn't resuspend. So we can't
+    // let the call below suspend.
+    //
+    // It compares the types of both elements, and not the type of the fiber,
+    // because that can be the function in a memo.
+    ((isLazyType(type) || isLazyType(elementType)) &&
+      // It has no type until it's loaded, and then it can't be the same.
+      fiber.type !== null &&
+      resolveType(type) === resolveType(elementType))
+  );
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -648,21 +673,7 @@ function createChildReconciler(
       return updated;
     }
     if (current !== null) {
-      if (
-        current.elementType === elementType ||
-        // Keep this check inline so it only runs on the false path:
-        (__DEV__
-          ? isCompatibleFamilyForHotReloading(current, element)
-          : false) ||
-        // Lazy types should reconcile their resolved type.
-        // We need to do this after the Hot Reloading check above,
-        // because hot reloading has different semantics than prod because
-        // it doesn't resuspend. So we can't let the call below suspend.
-        (typeof elementType === 'object' &&
-          elementType !== null &&
-          elementType.$$typeof === REACT_LAZY_TYPE &&
-          resolveLazy(elementType) === current.type)
-      ) {
+      if (isSameType(current, element)) {
         // Move based on index
         const existing = useFiber(current, element.props);
         if (enableOptimisticKey) {
@@ -1783,21 +1794,7 @@ function createChildReconciler(
             return existing;
           }
         } else {
-          if (
-            child.elementType === elementType ||
-            // Keep this check inline so it only runs on the false path:
-            (__DEV__
-              ? isCompatibleFamilyForHotReloading(child, element)
-              : false) ||
-            // Lazy types should reconcile their resolved type.
-            // We need to do this after the Hot Reloading check above,
-            // because hot reloading has different semantics than prod because
-            // it doesn't resuspend. So we can't let the call below suspend.
-            (typeof elementType === 'object' &&
-              elementType !== null &&
-              elementType.$$typeof === REACT_LAZY_TYPE &&
-              resolveLazy(elementType) === child.type)
-          ) {
+          if (isSameType(child, element)) {
             deleteRemainingChildren(returnFiber, child.sibling);
             const existing = useFiber(child, element.props);
             if (enableOptimisticKey) {
