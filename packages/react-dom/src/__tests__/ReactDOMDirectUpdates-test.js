@@ -779,6 +779,47 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
   });
 
+  it('remembers what a component reads if it also has a context as a child', async () => {
+    const Context = React.createContext('none');
+    const Child = React.createContext('none');
+    const Other = ({count}) => <i>{count}</i>;
+    let setCount;
+    const Counter = React.memo(() => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <div>
+          <Reader count={count} />
+        </div>
+      );
+    });
+    function Reader({count}) {
+      const value = React.useContext(Context);
+      return (
+        <>
+          <Other count={count} />
+          {value}
+          {Child}
+        </>
+      );
+    }
+    const App = ({value, child}) => (
+      <Context value={value}>
+        <Child value={child}>
+          <Counter />
+        </Child>
+      </Context>
+    );
+    await render(<App value="a" child="x" />);
+    expect(container.innerHTML).toBe('<div><i>0</i>ax</div>');
+    await act(() => setCount(1));
+    expect(container.innerHTML).toBe('<div><i>1</i>ax</div>');
+    await render(<App value="b" child="x" />);
+    expect(container.innerHTML).toBe('<div><i>1</i>bx</div>');
+    await render(<App value="b" child="y" />);
+    expect(container.innerHTML).toBe('<div><i>1</i>by</div>');
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
