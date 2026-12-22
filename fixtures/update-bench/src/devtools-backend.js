@@ -84,12 +84,13 @@ function installDevTools(window, file) {
       }
     };
   }
+  // Messages to the window wait for a microtask, but checkWindow can't.
+  hook.sub('operations', operations => devTools.window.update(operations));
   connectWithCustomMessagingProtocol({
     onSubscribe() {},
     onUnsubscribe() {},
-    onMessage(event, payload) {
+    onMessage(event) {
       if (event === 'operations') {
-        devTools.window.update(payload);
         devTools.updateCount++;
       }
     },
