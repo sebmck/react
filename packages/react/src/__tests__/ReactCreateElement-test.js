@@ -454,4 +454,27 @@ describe('ReactCreateElement', () => {
       });
     }
   });
+
+  it('warns about reading a key that is an empty string', () => {
+    [
+      () => require('react').createElement('div', {key: ''}),
+      () => require('react/jsx-runtime').jsx('div', {}, ''),
+      () => require('react/jsx-dev-runtime').jsxDEV?.('div', {}, ''),
+    ].forEach(create => {
+      // It only warns once.
+      jest.resetModules();
+      const element = create();
+      if (element === undefined) {
+        // There's no jsxDEV in production.
+        return;
+      }
+      void element.props.key;
+      assertConsoleErrorDev([
+        'div: `key` is not a prop. Trying to access it will result ' +
+          'in `undefined` being returned. If you need to access the same ' +
+          'value within the child component, you should pass it as a different ' +
+          'prop. (https://react.dev/link/special-props)',
+      ]);
+    });
+  });
 });
