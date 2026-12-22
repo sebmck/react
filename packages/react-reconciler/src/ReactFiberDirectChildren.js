@@ -378,16 +378,6 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
   return didCreateAll;
 }
 
-// What a component that's a generator returns can only be read once. If something next to
-// it needs a fiber, the result is used again, so only its fiber can read it.
-function isIterator(children: any): boolean {
-  return (
-    typeof children === 'object' &&
-    children !== null &&
-    typeof children.next === 'function'
-  );
-}
-
 function mountChildren(
   fiber: Fiber,
   children: any,
@@ -395,9 +385,6 @@ function mountChildren(
   container: Container,
   renderLanes: Lanes,
 ): boolean {
-  if (isIterator(children)) {
-    return false;
-  }
   let child = mountChildFibers(fiber, null, children, NoLanes);
   fiber.child = child;
   while (child !== null) {
