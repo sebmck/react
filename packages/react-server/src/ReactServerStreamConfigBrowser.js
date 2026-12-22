@@ -15,12 +15,21 @@ export opaque type Chunk = Uint8Array;
 export type BinaryChunk = Uint8Array;
 
 const channel = new MessageChannel();
-const taskQueue = [];
+// Removing the first of many tasks moves all others. So this goes through one list, and
+// new tasks go to the next one.
+let taskQueue: Array<() => void> = [];
+let nextTaskIndex = 0;
+let nextTaskQueue: Array<() => void> = [];
 channel.port1.onmessage = () => {
-  const task = taskQueue.shift();
-  if (task) {
-    task();
+  if (nextTaskIndex === taskQueue.length) {
+    taskQueue = nextTaskQueue;
+    nextTaskIndex = 0;
+    nextTaskQueue = [];
   }
+  const task = taskQueue[nextTaskIndex];
+  // $FlowFixMe[incompatible-type] A finished task shouldn't stay in memory.
+  taskQueue[nextTaskIndex++] = null;
+  task();
 };
 
 const supportsArrayBufferDetached = hasOwnProperty.call(
@@ -30,7 +39,7 @@ const supportsArrayBufferDetached = hasOwnProperty.call(
 let didWarnAboutMissingArrayBufferDetached = false;
 
 export function scheduleWork(callback: () => void) {
-  taskQueue.push(callback);
+  nextTaskQueue.push(callback);
   channel.port2.postMessage(null);
 }
 

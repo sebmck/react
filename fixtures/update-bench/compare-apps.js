@@ -22,7 +22,7 @@
  *   default is seeds 1 to 70. By default, the apps have function components,
  *   memo, classes, PureComponent, lists that change their order, fragments,
  *   context, inputs and refs. `features` adds more, either `all`, or some of
- *   these with commas in between. `all` doesn't have the last two:
+ *   these with commas in between. `all` doesn't have the last three:
  *
  *     portal, suspense, store, activity, error, deferred
  *     toggle          Components that are added and removed.
@@ -32,6 +32,7 @@
  *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
  *     lateeffect      Suspense and Activity without passive effects at first.
  *     memorows        Lists of memoized rows, where only some change.
+ *     longrows        More than 32 rows of all kinds, where a few come and go.
  *     single          Elements that have one child, or the same one next to others.
  *     children        Everything that can be a child in JSX, as the only one, without
  *                     a key next to others, and as what a component returns. It
@@ -46,6 +47,11 @@
  *                     and data that doesn't load, effects, refs, and cleanups.
  *     inputs          Each hook with a value from each place that it can come from: own
  *                     state, props, contexts, stores, promises and others.
+ *     deep            Components inside of up to 150 levels that stay the same: elements,
+ *                     memo, classes, providers, boundaries, and others. Also updates in
+ *                     the middle of a render, from effects, and with other priorities.
+ *                     Those depend a lot on when a render is done, so this isn't in `all`,
+ *                     and it says more about two builds that are almost the same.
  *     time            Components take time, and time passes between steps. So
  *                     transitions expire, lists stop, and data arrives late. This
  *                     only compares the page, the inputs and the errors once
@@ -158,16 +164,20 @@ const EXTRA_FEATURES = [
   'lateeffect',
   'single',
   'memorows',
+  'longrows',
   'children',
   'editable',
   'forms',
   'throws',
   'inputs',
+  'deep',
   'time',
   'roots',
 ];
-// These aren't components, and `all` doesn't have them, because `time` compares less.
+// These aren't components.
 const APP_FEATURES = ['time', 'roots'];
+// See above. With `time`, it compares less.
+const NOT_IN_ALL = ['deep', ...APP_FEATURES];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
 
@@ -214,11 +224,13 @@ function getComponentKinds(features) {
         feature === 'lateeffect' ||
         feature === 'single' ||
         feature === 'memorows' ||
+        feature === 'longrows' ||
         feature === 'children' ||
         feature === 'editable' ||
         feature === 'forms' ||
         feature === 'throws' ||
-        feature === 'inputs'
+        feature === 'inputs' ||
+        feature === 'deep'
       ) {
         kinds.push(feature, feature);
       }
@@ -358,6 +370,9 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   // Makes it possible to update a component from outside, while it's mounted.
   function useSetter(id, setState) {
     React.useInsertionEffect(() => {
+      if (id === null) {
+        return undefined;
+      }
       app.setters.set(id, setState);
       return () => {
         if (app.setters.get(id) === setState) {
@@ -1048,6 +1063,219 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     return createElement('li', {title}, title, children);
   }
 
+  // More rows than what's searched one by one. A few of them come and go in each update,
+  // next to others that change on their own.
+  const contextReader = createElement(ReadsContext);
+
+  function ReadsContext() {
+    const theme = React.useContext(ThemeContext);
+    const [first] = React.useState(theme);
+    React.useLayoutEffect(() => {
+      log(`reads ${theme} since ${first}`);
+      return () => log(`read ${theme}`);
+    }, [theme, first]);
+    return createElement('var', null, theme, ' ', first);
+  }
+
+  function LongRow({id, value, isEmpty}) {
+    trackRender(id);
+    // If every row could be updated on its own, the lists themselves would hardly be.
+    const [state, setState] = React.useState(0);
+    useSetter(id.endsWith('~20') || id.endsWith('~33') ? id : null, setState);
+    const first = React.useRef(value);
+    React.useLayoutEffect(() => {
+      log(`long row ${id} ${value} ${state} since ${first.current}`);
+      return () => log(`long row cleanup ${id} ${value} ${state}`);
+    }, [id, value, state]);
+    React.useEffect(() => {
+      log(`long row effect ${id}`);
+      return () => log(`long row effect cleanup ${id}`);
+    }, [id]);
+    return isEmpty === state % 2
+      ? null
+      : createElement('li', {title: state}, id, value, first.current);
+  }
+
+  const MemoLongRow = React.memo(LongRow);
+
+  class LongClassRow extends React.Component {
+    componentDidMount() {
+      log(`long class mount ${this.props.id}`);
+    }
+    componentDidUpdate(prevProps) {
+      log(`long class ${this.props.id} ${prevProps.value} ${this.props.value}`);
+    }
+    componentWillUnmount() {
+      log(`long class unmount ${this.props.id}`);
+    }
+    render() {
+      trackRender(this.props.id);
+      return createElement('li', null, this.props.value, contextReader);
+    }
+  }
+
+  function createLongRow(node, id, i, state) {
+    const key = 'r' + i;
+    const rowId = id + '~' + i;
+    let kind = (i * 5 + node.id) % 16;
+    if (node.id % 4 !== 0 && kind >= 8 && kind <= 12) {
+      // If one of these comes or goes, the whole list is updated in another way. So most
+      // lists only have one of them, which stays.
+      kind = i === 20 && node.id % 4 === 1 ? 8 + (node.id % 3) : 13;
+    }
+    // The same if something in a row changes that can't be updated without a fiber.
+    const isSimple = node.id % 4 > 1;
+    switch (kind) {
+      case 0:
+        return createElement('li', {key, ref: getStableRef(rowId)}, i);
+      case 1:
+        return createElement(LongRow, {key, id: rowId, value: state});
+      case 2:
+        return createElement(MemoLongRow, {key, id: rowId, value: state >> 2});
+      case 3:
+        return createElement(LongRow, {
+          key,
+          id: rowId,
+          value: state >> 1,
+          isEmpty: 0,
+        });
+      case 4:
+        return createElement(
+          React.Fragment,
+          {key},
+          createElement('li', null, i),
+          state % 3 === 0 ? createElement('li', null, state) : null,
+          createElement(LongRow, {id: rowId, value: 0, isEmpty: 1})
+        );
+      case 5:
+        return createElement(
+          ThemeContext.Provider,
+          {key, value: isSimple ? i : state + i},
+          contextReader,
+          createElement('li', null, contextReader)
+        );
+      case 6:
+        return createElement(isSimple && i % 3 > 0 ? LongRow : LongClassRow, {
+          key,
+          id: rowId,
+          value: state,
+          ref:
+            node.variant === 0 && !isSimple ? getStableRef(rowId) : undefined,
+        });
+      case 7:
+        return createElement('li', {key}, createElement('input', {title: i}));
+      case 8:
+        return createElement(
+          node.passesValue ? React.Suspense : React.Fragment,
+          {key},
+          createElement(MemoLongRow, {id: rowId, value: state >> 1})
+        );
+      case 9:
+        return createElement(
+          React.Activity || React.Fragment,
+          {key, mode: (state + i) % 5 === 0 ? 'hidden' : 'visible'},
+          createElement(LongRow, {id: rowId, value: state >> 1})
+        );
+      case 10:
+        return createElement(
+          'li',
+          {key},
+          ReactDOM.createPortal(
+            createElement(LongRow, {id: rowId, value: state}),
+            getPortalOf(id)
+          ),
+          i
+        );
+      case 11:
+        return node.variant === 2
+          ? ReactDOM.createPortal(
+              createElement(LongRow, {id: rowId, value: state}),
+              getPortalOf(id),
+              key
+            )
+          : createElement('li', {key}, [
+              createElement('i', {key: 'a'}, state),
+              state % 2 === 0 ? createElement('i', {key: 'b'}, i) : null,
+            ]);
+      case 12:
+        return createElement(
+          state % 7 === 3 ? 'div' : 'li',
+          {key, id: rowId},
+          i
+        );
+      default:
+        return createElement('li', {key, className: 'c' + (state >> 2)}, i);
+    }
+  }
+
+  const portalsOfLists = new Map();
+  function getPortalOf(id) {
+    let element = portalsOfLists.get(id);
+    if (element === undefined) {
+      element = document.createElement('aside');
+      document.body.appendChild(element);
+      portalsOfLists.set(id, element);
+    }
+    return element;
+  }
+
+  function LongList({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const items = [];
+    const count = 36 + node.id;
+    for (let i = 0; i < count; i++) {
+      const isShown =
+        i === 20 ||
+        (node.passesValue && state % 5 === 4
+          ? i % 2 === 0
+          : (i * 13 + state * 17) % 23 > 2 || (i + state) % 4 === 0);
+      if (isShown) {
+        items.push(createLongRow(node, id, i, state));
+      } else if (i % 5 === 0) {
+        items.push(null);
+      }
+      if (node.variant === 1 && i % 9 === 0) {
+        // They have no key, so they stay in their place.
+        items.push(state % 3 === 0 ? 'text' : state % 3 === 1 ? null : i);
+      }
+    }
+    if (state % 9 === 7) {
+      items.push(items.shift());
+    }
+    const list = node.variant === 2 ? [items] : items;
+    return createElement(
+      'section',
+      // A list that has changed once is updated in another way for a while.
+      {key: state >> 1, title: node.passesValue ? value : 0},
+      createElement(
+        'ul',
+        null,
+        list,
+        node.passesValue ? renderChildren(node, id, value) : null
+      ),
+      createElement(
+        'ol',
+        null,
+        ...items.slice(0, 40).map((_, i) =>
+          (i + state) % 6 === 0
+            ? null
+            : createElement(
+                'u',
+                {
+                  key:
+                    (i * 7 + state) % 3 === 0
+                      ? undefined
+                      : 'u' + (i - (state % 3)),
+                },
+                i
+              )
+        )
+      ),
+      state % 2 === 0 ? createElement('b', null, state) : null
+    );
+  }
+
   const MemoWithoutContext = React.memo(function MemoWithoutContext({
     node,
     id,
@@ -1118,6 +1346,74 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   const shared = createSharedComponents(React, tools);
   const inputs = createInputComponents(React, tools);
 
+  // None of these levels has anything to do for an update of what's inside.
+  const MemoLevel = React.memo(({children}) =>
+    createElement('u', null, children)
+  );
+  const ForwardedLevel = React.forwardRef(({children}, ref) =>
+    createElement('i', {ref}, children)
+  );
+  class ClassLevel extends React.Component {
+    static contextType = ThemeContext;
+    render() {
+      return createElement('b', {lang: this.context}, this.props.children);
+    }
+  }
+  const OtherContext = React.createContext(0);
+  const levels = [
+    child => createElement('div', null, child, 'after'),
+    child => createElement(MemoLevel, null, child),
+    child => [createElement(React.Fragment, {key: 'a'}, child), null],
+    child => createElement(OtherContext, {value: 'same'}, child),
+    child => createElement(ForwardedLevel, null, child),
+    child => createElement(ClassLevel, null, child),
+    child => createElement(React.Suspense, {fallback: 'waiting'}, child),
+    child => createElement('p', null, 'before', child),
+    child => createElement(React.Activity, null, child),
+    child => createElement(React.StrictMode, null, child),
+    child => createElement(ThemeContext.Consumer, null, () => child),
+    child => createElement(React.Profiler, {id: 'p', onRender() {}}, child),
+  ];
+
+  // Memoized, so that only updates of what's inside get there.
+  const Deep = React.memo(function Deep({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const count = [3, 12, 40, 97, 103, 150][node.id % 6];
+    // Most apps don't have a boundary or a profiler around everything.
+    const kindCount = node.passesValue ? levels.length : 8;
+    let child = createElement(DeepContent, {node, id, value: state});
+    for (let i = 0; i < count; i++) {
+      child = levels[(node.id + i * (1 + node.variant)) % kindCount](child);
+    }
+    return child;
+  });
+
+  const DeepContent = React.memo(function DeepContent({node, id, value}) {
+    trackRender(id + '/content');
+    const state = useCounter(id + '/content');
+    const theme = React.useContext(ThemeContext);
+    useLoggedEffects(node, id + '/content', state);
+    React.useLayoutEffect(() => {
+      // An update from an effect, of something above or next to it.
+      if (state % 4 === 3) {
+        const ids = [...app.setters.keys()].sort();
+        const other = ids[(node.id * 31 + state) % ids.length];
+        log(`effect of ${id} updates ${other}`);
+        app.setters.get(other)(count => count + 1);
+      }
+    }, [state]);
+    return createElement(
+      React.Fragment,
+      null,
+      createElement('em', {title: theme}, value, ' ', state),
+      state % 3 === 1
+        ? createElement(shared.Leaf, {id: id + '/leaf', value: 0})
+        : null,
+      renderChildren(node, id, node.passesValue ? state : 0)
+    );
+  });
+
   // Components that don't use `value` don't get it, so that memo can skip them.
   // Some get only two different values, for the same reason.
   function Node({node, id, value}) {
@@ -1135,7 +1431,11 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       case 'class':
         return createElement(ClassComponent, {node, id, value});
       case 'pure':
-        return createElement(PureClassComponent, {node, id, value: value % 2});
+        return createElement(PureClassComponent, {
+          node,
+          id,
+          value: value % 2,
+        });
       case 'list':
         return createElement(List, {node, id});
       case 'fragment':
@@ -1173,6 +1473,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(Toggle, {node, id, value});
       case 'memorows':
         return createElement(MemoRows, {node, id});
+      case 'longrows':
+        return createElement(LongList, {node, id, value});
       case 'single':
         return createElement(OneOrMoreChildren, {node, id, value});
       case 'children':
@@ -1209,6 +1511,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(Animated, {node, id, value});
       case 'suspenselist':
         return createElement(RevealTogether, {node, id});
+      case 'deep':
+        return createElement(Deep, {node, id});
       default:
         throw new Error('Unknown kind: ' + node.kind);
     }
@@ -1246,7 +1550,9 @@ async function loadVersion(name, folder) {
       'react-dom': path.join(folder, 'react-dom'),
       scheduler: path.join(folder, 'scheduler/unstable_mock.js'),
     },
-    define: {'process.env.NODE_ENV': IS_DEV ? '"development"' : '"production"'},
+    define: {
+      'process.env.NODE_ENV': IS_DEV ? '"development"' : '"production"',
+    },
     bundle: true,
     write: false,
     format: 'iife',
@@ -1424,6 +1730,13 @@ function doRandomStep(session) {
     return doSeveralThings(session, pickIds, update);
   }
   const kind = random(10);
+  if (
+    app.time === null &&
+    session.options.features.includes('deep') &&
+    random(2) === 0
+  ) {
+    return mixUpdates(session, pickIds, update);
+  }
   if (kind < 2) {
     return updateSynchronously(session, pickIds, update);
   }
@@ -1587,6 +1900,38 @@ async function doSeveralThings(session, pickIds, update) {
     parts.push(`stop after ${componentCount} components`, `wait ${delay} ms`);
   }
   return finishStep(session, parts.join(', '));
+}
+
+// Several updates with different priorities. Some come in the middle of a render, for what
+// has rendered already and for what hasn't.
+async function mixUpdates(session, pickIds, update) {
+  const {random, React, ReactDOM, Scheduler} = session;
+  const descriptions = [];
+  const count = 2 + random(3);
+  for (let i = 0; i < count; i++) {
+    const ids = pickIds(1 + random(3));
+    const kind = random(4);
+    if (kind === 0) {
+      ReactDOM.flushSync(() => update(ids));
+    } else if (kind === 1) {
+      update(ids);
+    } else {
+      React.startTransition(() => {
+        update(ids);
+        session.updateTail();
+      });
+    }
+    const name = ['urgently', 'normally', 'in a transition'][Math.min(kind, 2)];
+    descriptions.push(`${name} update ${ids.join(', ')}`);
+    if (random(2) === 0) {
+      const componentCount = 1 + random(10);
+      await waitForMicrotasks();
+      Scheduler.unstable_clearLog();
+      Scheduler.unstable_flushNumberOfYields(componentCount);
+      descriptions.push(`stop after ${componentCount} components`);
+    }
+  }
+  return finishStep(session, descriptions.join(', '));
 }
 
 function clickRandomElement(session) {
@@ -1908,7 +2253,11 @@ function compareStep(a, b) {
     };
   }
   if (a.html !== b.html) {
-    return {kind: 'different DOM', a: splitHTML(a.html), b: splitHTML(b.html)};
+    return {
+      kind: 'different DOM',
+      a: splitHTML(a.html),
+      b: splitHTML(b.html),
+    };
   }
   if (!areListsEqual(a.inputs, b.inputs)) {
     return {kind: 'different inputs', a: a.inputs, b: b.inputs};
@@ -2055,7 +2404,7 @@ function parseFeatures(text) {
     return [];
   }
   if (text === 'all') {
-    return EXTRA_FEATURES.filter(name => !APP_FEATURES.includes(name));
+    return EXTRA_FEATURES.filter(name => !NOT_IN_ALL.includes(name));
   }
   const features = text.split(',');
   for (const feature of features) {
@@ -2072,7 +2421,9 @@ function parseArguments() {
   if (folderA === undefined || folderB === undefined) {
     exitWithUsage('It needs the folders of two builds.');
   }
-  const folders = findBuilds([folderA, folderB]).map(build => build.root);
+  const folders = findBuilds([folderA, folderB], {allowFastBuilds: true}).map(
+    build => build.root
+  );
   const firstSeed = Number(first);
   const lastSeed = Number(last);
   if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {

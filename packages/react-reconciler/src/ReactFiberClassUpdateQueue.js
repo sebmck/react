@@ -162,7 +162,7 @@ export function enqueueUpdate(
     // this fiber. This is for backwards compatibility in the case where you
     // update a different component during render phase than the one that is
     // currently renderings (a pattern that is accompanied by a warning).
-    return unsafe_markUpdateLaneFromFiberToRoot(fiber, lane);
+    return unsafe_markUpdateLaneFromFiberToRoot(fiber, queue, lane);
   } else {
     return enqueueConcurrentUpdate(fiber, queue, stateUpdate, lane);
   }

@@ -8,7 +8,7 @@
  */
 
 import type {Fiber} from './ReactInternalTypes';
-import type {Container, Instance, SuspenseInstance} from './ReactFiberConfig';
+import type {SuspenseInstance} from './ReactFiberConfig';
 
 import {
   clearSuspenseBoundary,
@@ -25,8 +25,9 @@ import {
 } from './ReactFiberBeginWork';
 import {
   commitHostHydratedContainer,
-  commitHostHydratedInstance,
+  commitHostHydratedInstances,
   commitShowHideSuspenseBoundary,
+  isHostContainer,
 } from './ReactFiberCommitHostEffects';
 import {
   commitActivityHydrationCallbacks,
@@ -49,6 +50,7 @@ import {
   tryToClaimNextHydratableTextInstance,
   upgradeHydrationErrorsToRecoverable,
 } from './ReactFiberHydrationContext';
+import {getPermanentFiber} from './ReactFiberPermanentFiber';
 import {throwWhileHydrating} from './ReactFiberThrow';
 import {
   getTreeId,
@@ -58,17 +60,14 @@ import {
 import {retryDehydratedSuspenseBoundary} from './ReactFiberWorkLoop';
 
 function commitDehydratedFragmentDeletion(
-  hostParent: Instance | Container,
-  hostParentIsContainer: boolean,
+  hostParent: Fiber,
   suspenseInstance: SuspenseInstance,
 ): void {
-  if (hostParentIsContainer) {
-    clearSuspenseBoundaryFromContainer(
-      hostParent as any as Container,
-      suspenseInstance,
-    );
+  const parent = hostParent.stateNode;
+  if (isHostContainer(hostParent)) {
+    clearSuspenseBoundaryFromContainer(parent.containerInfo, suspenseInstance);
   } else {
-    clearSuspenseBoundary(hostParent as any as Instance, suspenseInstance);
+    clearSuspenseBoundary(parent, suspenseInstance);
   }
 }
 
@@ -79,18 +78,51 @@ function registerDehydratedSuspenseRetry(
 ): void {
   registerSuspenseInstanceRetry(
     suspenseInstance,
-    retryDehydratedSuspenseBoundary.bind(null, finishedWork),
+    // The other one keeps its state, also once this one shows something else.
+    retryDehydratedSuspenseBoundary.bind(null, getPermanentFiber(finishedWork)),
   );
 }
 
+export type HydrationImplementation = {
+  claimHydratableSingleton: typeof claimHydratableSingleton,
+  commitActivityHydrationCallbacks: typeof commitActivityHydrationCallbacks,
+  commitDehydratedFragmentDeletion: typeof commitDehydratedFragmentDeletion,
+  commitHostHydratedContainer: typeof commitHostHydratedContainer,
+  commitHostHydratedInstances: typeof commitHostHydratedInstances,
+  commitShowHideSuspenseBoundary: typeof commitShowHideSuspenseBoundary,
+  commitSuspenseHydrationCallbacks: typeof commitSuspenseHydrationCallbacks,
+  completeDehydratedActivityBoundary: typeof completeDehydratedActivityBoundary,
+  completeDehydratedSuspenseBoundary: typeof completeDehydratedSuspenseBoundary,
+  flushHydrationEvents: typeof flushHydrationEvents,
+  getTreeId: typeof getTreeId,
+  hydratePlainChildren: typeof hydratePlainChildren,
+  mountHydratingActivityComponent: typeof mountHydratingActivityComponent,
+  mountHydratingSuspenseComponent: typeof mountHydratingSuspenseComponent,
+  popHydrationParent: typeof popHydrationParent,
+  popHydrationParentOnInterruptedWork: typeof popHydrationParentOnInterruptedWork,
+  prepareToHydrateHostInstance: typeof prepareToHydrateHostInstance,
+  prepareToHydrateHostTextInstance: typeof prepareToHydrateHostTextInstance,
+  pushMaterializedTreeId: typeof pushMaterializedTreeId,
+  pushTreeId: typeof pushTreeId,
+  registerDehydratedSuspenseRetry: typeof registerDehydratedSuspenseRetry,
+  throwWhileHydrating: typeof throwWhileHydrating,
+  tryToClaimNextHydratableFormMarkerInstance: typeof tryToClaimNextHydratableFormMarkerInstance,
+  tryToClaimNextHydratableInstance: typeof tryToClaimNextHydratableInstance,
+  tryToClaimNextHydratableTextInstance: typeof tryToClaimNextHydratableTextInstance,
+  updateDehydratedActivityComponent: typeof updateDehydratedActivityComponent,
+  updateDehydratedHostRoot: typeof updateDehydratedHostRoot,
+  updateDehydratedSuspenseComponent: typeof updateDehydratedSuspenseComponent,
+  upgradeHydrationErrorsToRecoverable: typeof upgradeHydrationErrorsToRecoverable,
+};
+
 // This is a function because these modules import each other.
-function createHydrationImplementation() {
+function createHydrationImplementation(): HydrationImplementation {
   return {
     claimHydratableSingleton,
     commitActivityHydrationCallbacks,
     commitDehydratedFragmentDeletion,
     commitHostHydratedContainer,
-    commitHostHydratedInstance,
+    commitHostHydratedInstances,
     commitShowHideSuspenseBoundary,
     commitSuspenseHydrationCallbacks,
     completeDehydratedActivityBoundary,
@@ -117,10 +149,6 @@ function createHydrationImplementation() {
     upgradeHydrationErrorsToRecoverable,
   };
 }
-
-export type HydrationImplementation = ReturnType<
-  typeof createHydrationImplementation,
->;
 
 // Called before the first root that hydrates is created. It must be the only
 // place that refers to the implementation, so that a bundler can remove it from

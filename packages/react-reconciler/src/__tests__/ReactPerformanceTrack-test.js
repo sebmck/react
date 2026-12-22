@@ -190,6 +190,30 @@ describe('ReactPerformanceTracks', () => {
   });
 
   // @gate __DEV__ && enableComponentPerformanceTrack
+  it('shows a component whose parents have nothing to do', async () => {
+    let setCount;
+    function Counter() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      Scheduler.unstable_advanceTime(10);
+      return <b>{count}</b>;
+    }
+    const Page = React.memo(() => (
+      <div>
+        <p>
+          <Counter />
+        </p>
+      </div>
+    ));
+    await act(() => ReactNoop.render(<Page />));
+    getConsoleTimestampEntries();
+    await act(() => setCount(1));
+    expect(
+      getConsoleTimestampEntries().filter(([name]) => name.includes('Counter')),
+    ).toHaveLength(1);
+  });
+
+  // @gate __DEV__ && enableComponentPerformanceTrack
   it('bails out of diffing wide arrays', async () => {
     const App = function App({items}) {
       Scheduler.unstable_advanceTime(10);

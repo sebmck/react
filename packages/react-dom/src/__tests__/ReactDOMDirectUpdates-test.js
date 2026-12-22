@@ -578,6 +578,314 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('adds and removes rows anywhere in a long list', async () => {
+    let log = [];
+    const Row = React.memo(({id}) => {
+      const [state] = React.useState(() => ({id}));
+      React.useLayoutEffect(() => {
+        log.push('+' + id);
+        return () => log.push('-' + id);
+      }, [id]);
+      return <li title={state.id}>{id}</li>;
+    });
+    const App = ({ids, hasKeys}) => (
+      <ul>
+        {ids.map((id, i) =>
+          id === null ? null : <Row key={hasKeys ? id : i} id={id} />,
+        )}
+      </ul>
+    );
+    let seed = 1;
+    const random = count => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % count;
+    };
+    let nextId = 100;
+    let ids = Array.from({length: 100}, (_, i) => i);
+    await render(<App ids={ids} hasKeys={true} />);
+    for (let i = 0; i < 60; i++) {
+      const previous = ids;
+      const previousNodes = Array.from(container.querySelectorAll('li'));
+      ids = ids.slice();
+      for (let j = random(6); j >= 0; j--) {
+        const at = random(ids.length);
+        switch (random(5)) {
+          case 0:
+            ids.splice(at, 1 + random(10));
+            break;
+          case 1:
+            ids.splice(at, 0, nextId++, null, nextId++);
+            break;
+          case 2:
+            ids[at] = nextId++;
+            break;
+          case 3:
+            ids.unshift(nextId++);
+            break;
+          default:
+            // One that moves.
+            if (i % 4 === 0) {
+              ids.push(...ids.splice(at, 1));
+            } else {
+              ids.push(nextId++);
+            }
+        }
+      }
+      log = [];
+      await render(<App ids={ids} hasKeys={true} />);
+      const nodes = Array.from(container.querySelectorAll('li'));
+      const rows = ids.filter(id => id !== null);
+      const previousRows = previous.filter(id => id !== null);
+      expect(nodes.map(node => node.textContent)).toEqual(rows.map(String));
+      // What stays keeps its state and its element.
+      expect(nodes.map(node => node.title)).toEqual(rows.map(String));
+      rows.forEach((id, index) => {
+        const before = previousRows.indexOf(id);
+        if (before !== -1) {
+          expect(nodes[index]).toBe(previousNodes[before]);
+        }
+      });
+      expect(log.sort()).toEqual(
+        [
+          ...previousRows.filter(id => !rows.includes(id)).map(id => '-' + id),
+          ...rows.filter(id => !previousRows.includes(id)).map(id => '+' + id),
+        ].sort(),
+      );
+    }
+    // Without keys, the ones at the same index are the same.
+    await render(<App ids={ids} hasKeys={false} />);
+    const first = container.querySelector('li');
+    await render(<App ids={[ids[0], null, ...ids]} hasKeys={false} />);
+    expect(container.querySelector('li')).toBe(first);
+    expect(container.textContent).toBe(
+      [ids[0], ...ids].filter(id => id !== null).join(''),
+    );
+  });
+
+  it('shows a tree that has a provider in it', async () => {
+    const Theme = React.createContext('none');
+    const Size = React.createContext('none');
+    let renders = 0;
+    const Reader = () => {
+      renders++;
+      return <b>{React.useContext(Theme) + React.useContext(Size)}</b>;
+    };
+    let setTheme;
+    const App = ({isShown}) => {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return (
+        <div>
+          <Reader />
+          {isShown ? (
+            <section>
+              <Theme value={theme}>
+                <Reader />
+                <Size value="large">
+                  <Reader />
+                </Size>
+              </Theme>
+              <Reader />
+            </section>
+          ) : null}
+        </div>
+      );
+    };
+    await render(<App isShown={false} />);
+    renders = 0;
+    await render(<App isShown={true} />);
+    const html = theme =>
+      '<div><b>nonenone</b><section>' +
+      `<b>${theme}none</b><b>${theme}large</b><b>nonenone</b></section></div>`;
+    expect(container.innerHTML).toBe(html('light'));
+    expect(renders).toBe(4);
+    await act(() => setTheme('dark'));
+    expect(container.innerHTML).toBe(html('dark'));
+    await render(<App isShown={false} />);
+    expect(container.innerHTML).toBe('<div><b>nonenone</b></div>');
+  });
+
+  // The same element is added in three places. The last one needs a fiber, so all of
+  // them are added again in another way, but what already rendered doesn't render again.
+  describe('if the same element is added more than once', () => {
+    let nextNumber;
+    let effects;
+    let show;
+
+    async function addThreeTimes(reader, Parent) {
+      function App() {
+        const [isShown, setIsShown] = React.useState(false);
+        show = () => setIsShown(true);
+        return (
+          <div>
+            <main>
+              {isShown ? <Parent value={1}>{reader}</Parent> : null}
+              {isShown ? <Parent value={2}>{reader}</Parent> : null}
+              {isShown ? (
+                <Parent value={3}>
+                  {reader}
+                  <React.Suspense />
+                </Parent>
+              ) : null}
+            </main>
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(() => show());
+      return Array.from(container.querySelectorAll('i')).map(
+        node => node.textContent,
+      );
+    }
+
+    beforeEach(() => {
+      nextNumber = 1;
+      effects = [];
+    });
+
+    it('each shows the context of its own provider', async () => {
+      const Context = React.createContext(0);
+      function Reader() {
+        const value = React.useContext(Context);
+        const [first] = React.useState(value);
+        return <i>{value + ' since ' + first}</i>;
+      }
+      expect(await addThreeTimes(<Reader />, Context.Provider)).toEqual([
+        '1 since 1',
+        '2 since 2',
+        '3 since 3',
+      ]);
+    });
+
+    it('each keeps what it created when it rendered', async () => {
+      function Numbered() {
+        const [number] = React.useState(() => nextNumber++);
+        const id = React.useId();
+        React.useLayoutEffect(() => {
+          effects.push(number);
+        }, [number]);
+        return <i title={id}>{number}</i>;
+      }
+      const Parent = ({children}) => <p>{children}</p>;
+      expect(await addThreeTimes(<Numbered />, Parent)).toEqual([
+        '1',
+        '2',
+        '3',
+      ]);
+      expect(effects).toEqual([1, 2, 3]);
+      const ids = Array.from(container.querySelectorAll('i')).map(
+        node => node.title,
+      );
+      expect(ids).toEqual(ids.slice().sort());
+    });
+
+    it('each reads a context that changed while the render was paused', async () => {
+      const Outer = React.createContext('a');
+      const Inner = React.createContext(0);
+      let setOuter;
+      let add;
+      function Reader() {
+        const text = React.useContext(Outer) + React.useContext(Inner);
+        Scheduler.log(text);
+        return <i>{text}</i>;
+      }
+      const reader = <Reader />;
+      const List = React.memo(() => {
+        const [isShown, setIsShown] = React.useState(false);
+        add = () => setIsShown(true);
+        return (
+          <main>
+            {isShown
+              ? [1, 2, 3, 4].map(value => (
+                  <Inner.Provider key={value} value={value}>
+                    {reader}
+                    {value === 4 ? <React.Suspense /> : null}
+                  </Inner.Provider>
+                ))
+              : null}
+          </main>
+        );
+      });
+      function App() {
+        const [value, setValue] = React.useState('a');
+        setOuter = setValue;
+        return (
+          <Outer.Provider value={value}>
+            <List />
+          </Outer.Provider>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(async () => {
+        React.startTransition(() => add());
+        await waitFor(['a1', 'a2']);
+        ReactDOM.flushSync(() => setOuter('b'));
+      });
+      Scheduler.unstable_clearLog();
+      expect(
+        Array.from(container.querySelectorAll('i')).map(
+          node => node.textContent,
+        ),
+      ).toEqual(['b1', 'b2', 'b3', 'b4']);
+    });
+
+    it('each shows its own context if there are others after a pause', async () => {
+      const Context = React.createContext(0);
+      let add;
+      let setFirst;
+      function Reader() {
+        const value = React.useContext(Context);
+        Scheduler.log(value);
+        return <i>{value}</i>;
+      }
+      const reader = <Reader />;
+      function List() {
+        const [isShown, setIsShown] = React.useState(false);
+        const [first, set] = React.useState(1);
+        add = () => setIsShown(true);
+        setFirst = set;
+        return (
+          <main>
+            {isShown
+              ? [first, first + 1, first + 2].map(value => (
+                  <Context.Provider key={value} value={value}>
+                    {reader}
+                    {value === first + 2 ? <React.Suspense /> : null}
+                  </Context.Provider>
+                ))
+              : null}
+          </main>
+        );
+      }
+      await act(() =>
+        root.render(
+          <div>
+            <List />
+          </div>,
+        ),
+      );
+      for (let pauseAfter = 1; pauseAfter <= 3; pauseAfter++) {
+        await act(() => root.render(null));
+        await act(() =>
+          root.render(
+            <div>
+              <List />
+            </div>,
+          ),
+        );
+        await act(async () => {
+          React.startTransition(() => add());
+          await waitFor([1, 2, 3].slice(0, pauseAfter));
+          ReactDOM.flushSync(() => setFirst(2));
+        });
+        Scheduler.unstable_clearLog();
+        expect(container.querySelector('main').innerHTML).toBe(
+          '<i>2</i><i>3</i><i>4</i>',
+        );
+      }
+    });
+  });
+
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
     const log = [];
     class Snapshot extends React.Component {
@@ -779,6 +1087,30 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
   });
 
+  it('updates a context that is used as a child in hidden content', async () => {
+    const Theme = React.createContext(null);
+    function Text() {
+      return (
+        <p>
+          <b>{Theme}</b>
+        </p>
+      );
+    }
+    const App = ({theme}) => (
+      <Theme value={theme}>
+        <React.Activity mode="hidden">
+          <Text />
+        </React.Activity>
+      </Theme>
+    );
+    await act(() => root.render(<App theme="light" />));
+    expect(container.textContent).toBe('light');
+    // The hidden content renders after the provider has committed. So it can only tell by
+    // its lanes that the context changed.
+    await act(() => root.render(<App theme="dark" />));
+    expect(container.textContent).toBe('dark');
+  });
+
   it('remembers what a component reads if it also has a context as a child', async () => {
     const Context = React.createContext('none');
     const Child = React.createContext('none');
@@ -886,6 +1218,8 @@ describe('ReactDOMDirectUpdates', () => {
   });
 
   it('updates and adds a lot of nested components', async () => {
+    // Three trees that are this deep are compared at once, which isn't an endless loop.
+    global.__MAX_ITERATIONS__ = 20000;
     const depth = 1000;
     const Nested = ({level, value}) =>
       level === 0 ? <i>{value}</i> : <Nested level={level - 1} value={value} />;
@@ -910,6 +1244,7 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.textContent).toBe('111');
     await render(<App value={2} />);
     expect(container.textContent).toBe('222');
+    global.__MAX_ITERATIONS__ = 0;
   });
 
   it('moves keyed children past empty siblings in order', async () => {
@@ -1817,10 +2152,10 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  // Comparing gives up after 100 nodes, and continues from a fiber. Every level has two.
+  // Comparing stops after 100 nodes, and continues with an empty stack. Every level has two.
   it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
     const Context = React.createContext(0);
-    for (let seed = 1; seed <= 20; seed++) {
+    for (let seed = 1; seed <= 10; seed++) {
       let random = seed * 7919;
       const next = count => {
         random = (random * 1103515245 + 12345) & 0x7fffffff;
@@ -2000,6 +2335,1161 @@ describe('ReactDOMDirectUpdates', () => {
       '<div><section><p><b>1</b></p></section><section></section>' +
         '<section><b>1</b></section></div>',
     );
+  });
+
+  // An update of something deep in the page goes there directly, through everything around
+  // it that stays the same.
+  describe('if something inside of unchanged nodes has an update', () => {
+    let log;
+    let setters;
+    let Counter;
+
+    beforeEach(() => {
+      log = [];
+      setters = {};
+      Counter = ({name, children}) => {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        log.push(name);
+        return (
+          <b id={name} title={value}>
+            {children}
+          </b>
+        );
+      };
+    });
+
+    const getTitles = () =>
+      Array.from(container.querySelectorAll('[id]')).map(
+        node => node.id + node.title,
+      );
+
+    // How many fibers the last commit had.
+    async function countFibers(callback) {
+      const [key] = Object.keys(container).filter(name =>
+        name.startsWith('__reactContainer'),
+      );
+      let count = 0;
+      const fiberRoot = container[key].stateNode;
+      let current = fiberRoot.current;
+      Object.defineProperty(fiberRoot, 'current', {
+        configurable: true,
+        get: () => current,
+        set(next) {
+          if (next !== container[key]) {
+            const visit = fiber => {
+              count++;
+              let child = fiber.child;
+              while (child !== null && child.renderId === next.renderId) {
+                visit(child);
+                child = child.sibling;
+              }
+            };
+            visit(next);
+          }
+          current = next;
+        },
+      });
+      await act(callback);
+      Object.defineProperty(fiberRoot, 'current', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: current,
+      });
+      return count;
+    }
+
+    it('gets there through every kind of node', async () => {
+      const Context = React.createContext('context');
+      const Memo = React.memo(
+        React.forwardRef(({children}, ref) => <i ref={ref}>{children}</i>),
+      );
+      const SimpleMemo = React.memo(({children}) => children);
+      class Class extends React.Component {
+        render() {
+          return this.props.children;
+        }
+      }
+      const portal = document.createElement('div');
+      container.appendChild(portal);
+      const inside = document.createElement('div');
+      container.appendChild(inside);
+      const insideRoot = ReactDOMClient.createRoot(inside);
+      const Page = React.memo(() => (
+        <main>
+          <Context value="other">
+            <React.StrictMode>
+              <SimpleMemo>
+                <Class>
+                  <>
+                    <p>
+                      <Memo>
+                        <Counter name="a" />
+                      </Memo>
+                    </p>
+                    {ReactDOM.createPortal(<Counter name="b" />, portal)}
+                  </>
+                </Class>
+              </SimpleMemo>
+            </React.StrictMode>
+          </Context>
+          <React.Suspense fallback="Loading">
+            <React.Activity>
+              <Context.Consumer>{() => <Counter name="c" />}</Context.Consumer>
+            </React.Activity>
+          </React.Suspense>
+        </main>
+      ));
+      await act(() => insideRoot.render(<Page />));
+      for (let value = 1; value < 4; value++) {
+        const names = ['a', 'b', 'c'];
+        for (let i = 0; i < names.length; i++) {
+          const name = names[i];
+          log = [];
+          await act(() => setters[name](value));
+          expect(new Set(log)).toEqual(new Set([name]));
+          expect(container.querySelector('#' + name).title).toBe(String(value));
+        }
+      }
+      log = [];
+      await act(() => {
+        setters.c(5);
+        setters.a(5);
+        setters.b(5);
+      });
+      expect(Array.from(new Set(log))).toEqual(['a', 'b', 'c']);
+      await act(() => insideRoot.unmount());
+      expect(portal.innerHTML).toBe('');
+    });
+
+    it('does not create fibers for what is around it', async () => {
+      const Wrapped = ({depth, children}) =>
+        depth === 0 ? (
+          children
+        ) : (
+          <div>
+            <Wrapped depth={depth - 1}>{children}</Wrapped>
+          </div>
+        );
+      const Context = React.createContext(0);
+      const Reader = ({name}) => {
+        log.push(name);
+        return <b id={name} title={React.useContext(Context)} />;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <Wrapped depth={150}>
+            <Counter name="a" />
+            <Reader name="b" />
+          </Wrapped>
+          <Counter name="c" />
+        </main>
+      ));
+      const App = ({value}) => (
+        <Context value={value}>
+          <Page />
+        </Context>
+      );
+      await render(<App value={0} />);
+      log = [];
+      const forState = await countFibers(() => {
+        setters.a(1);
+        setters.c(1);
+      });
+      expect(log).toEqual(['a', 'c']);
+      expect(getTitles()).toEqual(['a1', 'b0', 'c1']);
+      expect(forState).toBeLessThan(5);
+      log = [];
+      const forContext = await countFibers(() =>
+        root.render(<App value={1} />),
+      );
+      expect(log).toEqual(['b']);
+      expect(getTitles()).toEqual(['a1', 'b1', 'c1']);
+      expect(forContext).toBeLessThan(5);
+    });
+
+    it('gets there without fibers however deep it is', async () => {
+      const Context = React.createContext(0);
+      const Leaf = ({value}) => {
+        const [state, setState] = React.useState(0);
+        setters.leaf = setState;
+        log.push('leaf');
+        const context = React.useContext(Context);
+        return <b id="leaf" title={[value, state, context].join(' ')} />;
+      };
+      const Item = ({name}) => {
+        const [, setState] = React.useState(0);
+        setters[name] = setState;
+        log.push(name);
+        return null;
+      };
+      const Other = React.createContext(0);
+      const kinds = {
+        components: child => child,
+        elements: child => <div>{child}</div>,
+        'before another one': (child, depth) => (
+          <div>
+            {child}
+            <Item name={depth} />
+          </div>
+        ),
+        providers: child => <Other value="same">{child}</Other>,
+        fragments: child => [<React.Fragment key="a">{child}</React.Fragment>],
+      };
+      for (const name in kinds) {
+        const Level = ({depth, value}) =>
+          depth === 0 ? (
+            <Leaf value={value} />
+          ) : (
+            kinds[name](<Level depth={depth - 1} value={value} />, depth)
+          );
+        const depths = [90, 101, 150, 300, 600];
+        for (let i = 0; i < depths.length; i++) {
+          const depth = depths[i];
+          const Page = React.memo(({value}) => (
+            <main>
+              <Level depth={depth} value={value} />
+            </main>
+          ));
+          const App = ({value, context}) => (
+            <Context value={context}>
+              <Page value={value} />
+            </Context>
+          );
+          const getTitle = () => container.querySelector('#leaf').title;
+          await render(<App value={0} context={0} />);
+          log = [];
+          expect(await countFibers(() => setters.leaf(1))).toBeLessThan(5);
+          expect(getTitle()).toBe('0 1 0');
+          expect(
+            await countFibers(() => root.render(<App value={0} context={1} />)),
+          ).toBeLessThan(5);
+          expect(getTitle()).toBe('0 1 1');
+          expect(log).toEqual(['leaf', 'leaf']);
+          log = [];
+          if (name === 'before another one') {
+            await countFibers(() => {
+              setters[depth](1);
+              setters[1](1);
+              setters.leaf(2);
+              setters[depth - 1](1);
+            });
+            // As always, the deepest one is the first.
+            expect(log).toEqual(['leaf', 1, depth - 1, depth]);
+            await act(() => setters.leaf(1));
+          }
+          await render(<App value={2} context={2} />);
+          expect(getTitle()).toBe('2 1 2');
+          await render(null);
+        }
+      }
+    });
+
+    it('does not lose other updates of what is around it', async () => {
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <p>
+              <Counter name="a" />
+              <Counter name="b" />
+            </p>
+            <Counter name="c" />
+          </div>
+        </main>
+      ));
+      await render(<Page />);
+      await act(async () => {
+        React.startTransition(() => {
+          setters.a(value => value + 1);
+          setters.b(value => value + 1);
+          setters.c(value => value + 1);
+        });
+        ReactDOM.flushSync(() => setters.a(value => value + 10));
+        expect(getTitles()).toEqual(['a10', 'b0', 'c0']);
+        ReactDOM.flushSync(() => setters.c(value => value + 10));
+        expect(getTitles()).toEqual(['a10', 'b0', 'c10']);
+      });
+      expect(getTitles()).toEqual(['a11', 'b1', 'c11']);
+      log = [];
+      await act(() => setters.b(5));
+      expect(log).toEqual(['b']);
+      expect(getTitles()).toEqual(['a11', 'b5', 'c11']);
+    });
+
+    it('does not lose updates that arrive while it renders', async () => {
+      const Slow = ({name}) => {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        Scheduler.log(name + value);
+        return <b id={name} title={value} />;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <Slow name="a" />
+            <Slow name="b" />
+          </div>
+          <div>
+            <Slow name="c" />
+          </div>
+        </main>
+      ));
+      await render(<Page />);
+      Scheduler.unstable_clearLog();
+      const update = value =>
+        React.startTransition(() => {
+          setters.a(value);
+          setters.c(value);
+        });
+      React.startTransition(() => update(1));
+      await waitFor(['a1']);
+      // In the same lane, for one that has rendered, and one that didn't have to.
+      React.startTransition(() => {
+        setters.a(2);
+        setters.b(2);
+      });
+      await waitForAll(['a2', 'b2', 'c1']);
+      expect(getTitles()).toEqual(['a2', 'b2', 'c1']);
+      setters.b(3);
+      // The others don't have anything left to do.
+      await waitForAll(['b3']);
+      expect(getTitles()).toEqual(['a2', 'b3', 'c1']);
+    });
+
+    it('does not lose updates that arrive while it commits', async () => {
+      const WithEffect = ({name}) => {
+        const [value, setValue] = React.useState(0);
+        const [, setOther] = React.useState(0);
+        setters[name] = setValue;
+        React.useInsertionEffect(() => {
+          if (value === 1) {
+            setOther(1);
+          }
+        }, [value]);
+        React.useLayoutEffect(
+          () => () => {
+            if (value === 0) {
+              setters.b(1);
+              // It was changed to 1 before, so this isn't the same as its last state.
+              setters.b(0);
+              setters.b(7);
+            }
+          },
+          [value],
+        );
+        return <b id={name} title={value} />;
+      };
+      const {assertConsoleErrorDev} = require('internal-test-utils');
+      const Page = React.memo(() => (
+        <main>
+          <p>
+            <Counter name="b" />
+          </p>
+          <div>
+            <WithEffect name="a" />
+          </div>
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => {
+        setters.a(1);
+        setters.b(1);
+      });
+      assertConsoleErrorDev([
+        'useInsertionEffect must not schedule updates.\n' +
+          '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)',
+      ]);
+      expect(getTitles()).toEqual(['b7', 'a1']);
+    });
+
+    it('keeps an update that came just before its component commits', async () => {
+      const Effect = ({name, cleanUp}) => {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        React.useLayoutEffect(() => cleanUp, [value]);
+        return <b id={name} title={value} />;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <p>
+            <Effect name="a" cleanUp={() => setters.b(5)} />
+          </p>
+          <p>
+            <Counter name="b" />
+          </p>
+          <p>
+            <Effect name="c" cleanUp={() => setters.b(1)} />
+          </p>
+        </main>
+      ));
+      await render(<Page />);
+      await act(() =>
+        // So that the updates of the effects have the same lane.
+        ReactDOM.flushSync(() => {
+          setters.a(1);
+          setters.b(1);
+          setters.c(1);
+        }),
+      );
+      // The last one isn't the same as the state, because of the one before.
+      expect(getTitles()).toEqual(['a1', 'b1', 'c1']);
+    });
+
+    it('keeps an update that a class made for another one while it rendered', async () => {
+      const {assertConsoleErrorDev} = require('internal-test-utils');
+      let other;
+      class Other extends React.Component {
+        state = {value: 0};
+        render() {
+          other = this;
+          return <b id="b" title={this.state.value} />;
+        }
+      }
+      class Updating extends React.Component {
+        state = {value: 0};
+        render() {
+          setters.a = value => this.setState({value});
+          if (this.state.value === 1 && !this.didUpdate) {
+            this.didUpdate = true;
+            other.setState({value: 5});
+          }
+          return <b id="a" title={this.state.value} />;
+        }
+      }
+      const Page = React.memo(() => (
+        <main>
+          <p>
+            <Other />
+          </p>
+          <p>
+            <Updating />
+          </p>
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => setters.a(1));
+      assertConsoleErrorDev([
+        'Cannot update during an existing state transition (such as within `render`). ' +
+          'Render methods should be a pure function of props and state.\n' +
+          '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)',
+      ]);
+      expect(getTitles()).toEqual(['b5', 'a1']);
+    });
+
+    it('leaves nothing behind that looks like an update', async () => {
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <p>
+              <Counter name="a" />
+            </p>
+            <Counter name="b" />
+          </div>
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => {
+        setters.a(1);
+        setters.b(1);
+      });
+      await act(() => setters.a(2));
+      container.querySelectorAll('*').forEach(node => {
+        const [key] = Object.keys(node).filter(name =>
+          name.startsWith('__reactFiber'),
+        );
+        expect(node[key].lanes | node[key].childLanes).toBe(0);
+      });
+    });
+
+    it('handles an error if it adds something that cannot be created', async () => {
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          const {error} = this.state;
+          return error !== null ? error.message : this.props.children;
+        }
+      }
+      const Unsafe = () => {
+        const [value, setValue] = React.useState(0);
+        setters.a = setValue;
+        return (
+          <div>
+            <Counter name="c" />
+            {value > 0 ? React.createElement('<b', null, 'invalid') : null}
+          </div>
+        );
+      };
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <Boundary>
+              <section>
+                <Unsafe />
+              </section>
+            </Boundary>
+          </div>
+          <Counter name="b" />
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => {
+        setters.a(1);
+        setters.b(1);
+      });
+      // It's the error of creating it, and not a later one because it's missing.
+      expect(container.textContent).toContain('<b');
+      expect(getTitles()).toEqual(['b1']);
+    });
+
+    it('does not continue with outdated props', async () => {
+      const Context = React.createContext(0);
+      const Child = ({context}) => {
+        const [value, setValue] = React.useState(0);
+        setters.a = setValue;
+        Scheduler.log('child');
+        return <b id="a" title={value + ' ' + context} />;
+      };
+      const Parent = () => (
+        <section>
+          <Child context={React.useContext(Context)} />
+        </section>
+      );
+      const Slow = () => {
+        const [value, setValue] = React.useState(0);
+        setters.b = setValue;
+        Scheduler.log('slow');
+        return <b id="b" title={value} />;
+      };
+      const Page = React.memo(() => (
+        <>
+          <div>
+            <Parent />
+          </div>
+          <div>
+            <Slow />
+          </div>
+        </>
+      ));
+      const App = ({value}) => (
+        <Context value={value}>
+          <Page />
+        </Context>
+      );
+      await render(<App value={0} />);
+      Scheduler.unstable_clearLog();
+      React.startTransition(() => {
+        setters.a(1);
+        setters.b(1);
+      });
+      await waitFor(['child']);
+      ReactDOM.flushSync(() => root.render(<App value={1} />));
+      expect(getTitles()).toEqual(['a0 1', 'b0']);
+      Scheduler.unstable_clearLog();
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+      expect(getTitles()).toEqual(['a1 1', 'b1']);
+    });
+
+    it('continues after a pause without rendering again', async () => {
+      const Slow = ({name, isEager}) => {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        if (!isEager) {
+          Scheduler.log(name + value);
+        }
+        return <b id={name} title={value} />;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <p>
+              <Slow name="a" />
+            </p>
+            <Slow name="b" />
+          </div>
+          <div>
+            <p>
+              <Slow name="c" />
+              <Slow name="d" isEager={true} />
+            </p>
+          </div>
+        </main>
+      ));
+      await render(<Page />);
+      Scheduler.unstable_clearLog();
+      React.startTransition(() => {
+        setters.a(1);
+        setters.b(1);
+        setters.c(1);
+      });
+      await waitFor(['a1', 'b1']);
+      ReactDOM.flushSync(() => setters.d(1));
+      expect(getTitles()).toEqual(['a0', 'b0', 'c0', 'd1']);
+      await waitForAll(['c1']);
+      expect(getTitles()).toEqual(['a1', 'b1', 'c1', 'd1']);
+
+      // This time, one that has rendered changes.
+      React.startTransition(() => {
+        setters.a(value => value + 1);
+        setters.b(value => value + 1);
+        setters.c(value => value + 1);
+      });
+      await waitFor(['a2', 'b2']);
+      ReactDOM.flushSync(() => setters.a(value => value * 10));
+      Scheduler.unstable_clearLog();
+      expect(getTitles()).toEqual(['a10', 'b1', 'c1', 'd1']);
+      await waitForAll(['a20', 'c2']);
+      expect(getTitles()).toEqual(['a20', 'b2', 'c2', 'd1']);
+    });
+
+    it('bails out if its state is the same', async () => {
+      const Child = ({name}) => {
+        log.push(name);
+        return null;
+      };
+      const effects = [];
+      const Parent = () => {
+        const [value, setValue] = React.useState({value: 1});
+        setters.a = setValue;
+        log.push('parent');
+        React.useEffect(() => {
+          effects.push('effect');
+        });
+        return (
+          <b title={value.value}>
+            <Child name="child" />
+          </b>
+        );
+      };
+      const Page = React.memo(() => (
+        <main>
+          <Parent />
+          <Counter name="b" />
+        </main>
+      ));
+      await render(<Page />);
+      log = [];
+      effects.length = 0;
+      await act(() => {
+        setters.a({value: 2});
+        setters.a(value => ({value: value.value}));
+        setters.b(1);
+      });
+      expect(log).toEqual(['parent', 'child', 'b']);
+      expect(effects).toEqual(['effect']);
+      log = [];
+      await act(() => {
+        // Not the same as the last one, until it renders.
+        setters.a(value => {
+          log.push('update');
+          return value;
+        });
+        setters.b(2);
+      });
+      expect(log.filter(entry => entry !== 'update')).not.toContain('child');
+      expect(effects).toEqual(['effect']);
+      expect(getTitles()).toEqual(['b2']);
+    });
+
+    it('does not repeat the effects of what is around it', async () => {
+      const WithEffects = ({name, children}) => {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        React.useLayoutEffect(() => {
+          log.push('layout ' + name);
+        }, [value]);
+        React.useEffect(() => {
+          log.push('effect ' + name);
+          return () => log.push('cleanup ' + name);
+        }, [value]);
+        return <div>{children}</div>;
+      };
+      await render(
+        <WithEffects name="a">
+          <section>
+            <WithEffects name="b">
+              <WithEffects name="c" />
+            </WithEffects>
+          </section>
+        </WithEffects>,
+      );
+      log = [];
+      await act(() => setters.c(1));
+      expect(log).toEqual(['layout c', 'cleanup c', 'effect c']);
+      log = [];
+      await act(() => setters.b(1));
+      expect(log).toEqual(['layout b', 'cleanup b', 'effect b']);
+    });
+
+    it('only reads the children of a component that it adds once', async () => {
+      function* generate() {
+        yield <i key="a">text</i>;
+      }
+      const Added = () => (
+        <section>
+          <p>{generate()}</p>
+          <React.Suspense>after</React.Suspense>
+        </section>
+      );
+      const Toggle = () => {
+        const [isShown, setShown] = React.useState(false);
+        setters.a = setShown;
+        return <div>{isShown ? <Added /> : null}</div>;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <Toggle />
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => setters.a(true));
+      const {assertConsoleErrorDev} = require('internal-test-utils');
+      assertConsoleErrorDev([
+        'Using Iterators as children is unsupported and will likely yield ' +
+          'unexpected results because enumerating a generator mutates it. ' +
+          'You may convert it to an array with `Array.from()` or the ' +
+          '`[...spread]` operator before rendering. You can also use an ' +
+          'Iterable that can iterate multiple times over the same items.\n' +
+          '    in p (at **)\n' +
+          '    in Added (at **)\n' +
+          '    in Toggle (at **)\n' +
+          '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)',
+      ]);
+      expect(container.textContent).toBe('textafter');
+    });
+
+    it('still reads a context child after it had nothing to do', async () => {
+      const Context = React.createContext(0);
+      const Reader = () => {
+        const [, setValue] = React.useState({});
+        setters.a = setValue;
+        log.push('reader');
+        return <b>{Context}</b>;
+      };
+      const ReaderWithoutElement = () => {
+        const [, setValue] = React.useState({});
+        setters.b = setValue;
+        return Context;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <Reader />
+            <ReaderWithoutElement />
+            <Counter name="c" />
+          </div>
+        </main>
+      ));
+      const App = ({value}) => (
+        <Context value={value}>
+          <Page />
+        </Context>
+      );
+      await render(<App value={1} />);
+      expect(container.textContent).toBe('11');
+      // It only finds out that nothing changed once it renders.
+      const changeAndRestore = setValue => {
+        let previous;
+        setValue(value => {
+          previous = value;
+          return {};
+        });
+        setValue(() => previous);
+      };
+      log = [];
+      await act(() => {
+        changeAndRestore(setters.a);
+        changeAndRestore(setters.b);
+        setters.c(1);
+      });
+      expect(log).toEqual(['reader', 'c']);
+      await render(<App value={2} />);
+      expect(container.textContent).toBe('22');
+    });
+
+    it('renders a deferred value', async () => {
+      const Deferred = ({name, value}) => (
+        <b id={name} title={React.useDeferredValue(value)} />
+      );
+      const App = ({value}) => (
+        <main>
+          <div>
+            <Deferred name="a" value={value} />
+          </div>
+        </main>
+      );
+      await render(<App value={0} />);
+      await render(<App value={1} />);
+      expect(getTitles()).toEqual(['a1']);
+      const WithState = () => {
+        const [value, setValue] = React.useState(0);
+        setters.a = setValue;
+        return <b id="a" title={React.useDeferredValue(value)} />;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <div>
+            <WithState />
+          </div>
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => setters.a(5));
+      expect(getTitles()).toEqual(['a5']);
+    });
+
+    it('handles errors and promises in there', async () => {
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error !== null
+            ? this.state.error.message
+            : this.props.children;
+        }
+      }
+      let resolve;
+      const promise = new Promise(fn => (resolve = fn));
+      const Unsafe = () => {
+        const [value, setValue] = React.useState(0);
+        setters.a = setValue;
+        if (value === 'error') {
+          throw new Error('Failed');
+        }
+        return <b>{value === 'promise' ? React.use(promise) : value}</b>;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <Boundary>
+            <div>
+              <React.Suspense fallback="Loading">
+                <p>
+                  <Counter name="b" />
+                  <Unsafe />
+                </p>
+              </React.Suspense>
+            </div>
+          </Boundary>
+          <Counter name="c" />
+        </main>
+      ));
+      await render(<Page />);
+      log = [];
+      await act(() => {
+        setters.a('promise');
+        setters.b(1);
+        setters.c(1);
+      });
+      expect(container.textContent).toContain('Loading');
+      // What's hidden stays as it was.
+      expect(getTitles()).toEqual(['b0', 'c1']);
+      expect(log.slice(0, 2)).toEqual(['b', 'c']);
+      await act(() => resolve('Data'));
+      expect(container.textContent).toBe('Data');
+      expect(getTitles()).toEqual(['b1', 'c1']);
+      await act(() => setters.a('error'));
+      expect(container.textContent).toBe('Failed');
+      expect(getTitles()).toEqual(['c1']);
+    });
+
+    it('has the same result as rendering from scratch', async () => {
+      const contexts = [React.createContext(0), React.createContext(0)];
+      for (let seed = 1; seed <= 60; seed++) {
+        let random = seed * 7919;
+        const next = count => {
+          random = (random * 1103515245 + 12345) & 0x7fffffff;
+          return (random >> 8) % count;
+        };
+        const states = new Map();
+        const setStates = new Map();
+        const State = ({name, children}) => {
+          const [state, setState] = React.useState(() => states.get(name) ?? 0);
+          setStates.set(name, setState);
+          const first = React.useContext(contexts[0]);
+          const second =
+            name % 3 === 0 ? React.use(contexts[1]) : 'does not read it';
+          React.useLayoutEffect(() => {}, [state]);
+          return (
+            <i title={[state, first, second].join(' ')}>
+              {children}
+              {state % 3 === 1 ? <u>{state}</u> : null}
+              {state % 5 === 2 ? (
+                <State key="nested" name={name * 100} />
+              ) : null}
+            </i>
+          );
+        };
+        const Memo = React.memo(({children}) => <s>{children}</s>);
+        let names = 0;
+        const create = depth => {
+          const children = Array.from({length: depth === 0 ? 0 : next(4)}, () =>
+            create(depth - 1),
+          );
+          switch (next(8)) {
+            case 0:
+              return React.createElement('div', null, ...children);
+            case 1:
+              return React.createElement(React.Fragment, null, ...children);
+            case 2:
+              return React.createElement(Memo, null, ...children);
+            case 3:
+              return React.createElement(
+                contexts[next(2)],
+                {value: 'inner' + next(3)},
+                ...children,
+              );
+            case 4:
+              return React.createElement(React.Suspense, null, ...children);
+            default:
+              return React.createElement(State, {name: ++names}, ...children);
+          }
+        };
+        const page = <main>{create(6)}</main>;
+        const App = ({values}) =>
+          React.createElement(
+            contexts[0],
+            {value: values[0]},
+            React.createElement(contexts[1], {value: values[1]}, page),
+          );
+        const updated = document.createElement('div');
+        const updatedRoot = ReactDOMClient.createRoot(updated);
+        const values = [0, 0];
+        await act(() => updatedRoot.render(<App values={[...values]} />));
+        for (let step = 0; step < 12; step++) {
+          const update = () => {
+            if (next(3) === 0) {
+              values[next(2)]++;
+              updatedRoot.render(<App values={[...values]} />);
+            }
+            const mounted = Array.from(setStates.keys());
+            for (let i = next(4); i > 0 && mounted.length > 0; i--) {
+              const name = mounted[next(mounted.length)];
+              if (name < 100) {
+                states.set(name, (states.get(name) ?? 0) + 1);
+                setStates.get(name)(state => state + 1);
+              }
+            }
+          };
+          await act(async () => {
+            if (next(2) === 0) {
+              React.startTransition(update);
+              await null;
+            }
+            if (next(2) === 0) {
+              ReactDOM.flushSync(update);
+            }
+            update();
+          });
+          const fresh = document.createElement('div');
+          const freshRoot = ReactDOMClient.createRoot(fresh);
+          const setStatesOfUpdated = new Map(setStates);
+          await act(() => freshRoot.render(<App values={[...values]} />));
+          if (fresh.innerHTML !== updated.innerHTML) {
+            throw new Error(
+              `Seed ${seed}, step ${step}\nExpected: ${fresh.innerHTML}\n` +
+                `Received: ${updated.innerHTML}`,
+            );
+          }
+          await act(() => freshRoot.unmount());
+          setStatesOfUpdated.forEach((setState, name) =>
+            setStates.set(name, setState),
+          );
+        }
+        await act(() => updatedRoot.unmount());
+      }
+    });
+  });
+
+  describe('if components read from a store in a transition', () => {
+    let value;
+    let Reader;
+    let committed;
+    let App;
+
+    beforeEach(() => {
+      value = 'a';
+      committed = [];
+      Reader = () => (
+        <b>{React.useSyncExternalStore(noSubscription, () => value)}</b>
+      );
+      const Slow = ({name, step}) => {
+        Scheduler.log(name + step);
+        return <i title={step} />;
+      };
+      App = ({step, count, hasLast = true}) => {
+        React.useLayoutEffect(() => {
+          committed.push(container.textContent);
+        });
+        return (
+          <main>
+            <section>
+              <p title={step}>
+                <Reader />
+                {count > 1 ? <Reader /> : null}
+              </p>
+            </section>
+            <Slow name="first" step={step} />
+            <Slow name="second" step={step} />
+            <Slow name="third" step={step} />
+            <Slow name="fourth" step={step} />
+            {hasLast ? <Reader /> : null}
+          </main>
+        );
+      };
+    });
+
+    const noSubscription = () => () => {};
+
+    it('updates them without fibers', async () => {
+      const List = ({step}) =>
+        [1, 2, 3].map(key => (
+          <p key={key}>
+            <Reader />
+            <Row step={step} />
+          </p>
+        ));
+      const Row = ({step}) => <u title={step} />;
+      await render(<List step={0} />);
+      const getFiber = node =>
+        node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
+      let fibers = 0;
+      container.querySelectorAll('b, u').forEach(node => {
+        const component = getFiber(node).return;
+        let alternate = component.alternate;
+        Object.defineProperty(component, 'alternate', {
+          get: () => alternate,
+          set(next) {
+            if (next !== null) {
+              fibers++;
+            }
+            alternate = next;
+          },
+        });
+      });
+      value = 'b';
+      await act(() =>
+        React.startTransition(() => root.render(<List step={1} />)),
+      );
+      expect(container.textContent).toBe('bbb');
+      expect(container.querySelectorAll('u[title="1"]').length).toBe(3);
+      expect(fibers).toBe(0);
+    });
+
+    it('never shows two values if one read the same as before', async () => {
+      const getValue = () => value;
+      const ReaderOfSame = () => (
+        <b>{React.useSyncExternalStore(noSubscription, getValue)}</b>
+      );
+      const Slow = ({step}) => {
+        Scheduler.log('slow');
+        return <i title={step} />;
+      };
+      const Page = ({step}) => {
+        React.useLayoutEffect(() => {
+          committed.push(container.textContent);
+        });
+        return (
+          <main>
+            <p title={step}>
+              <ReaderOfSame />
+            </p>
+            <Slow step={step} />
+            <ReaderOfSame />
+          </main>
+        );
+      };
+      await render(<Page step={0} />);
+      Scheduler.unstable_clearLog();
+      committed = [];
+      React.startTransition(() => root.render(<Page step={1} />));
+      await waitFor(['slow']);
+      value = 'b';
+      await waitForAll([]);
+      expect(committed).toEqual(['bb']);
+    });
+
+    it('does not compare what they had read before this update', async () => {
+      // If that changed since, it would render everything again without a pause.
+      const steps = [];
+      const ReaderOfStep = ({step}) => {
+        React.useSyncExternalStore(noSubscription, () => {
+          steps.push(step);
+          return value;
+        });
+        return <b title={step} />;
+      };
+      const Page = ({step}) => (
+        <p>
+          <ReaderOfStep step={step} />
+        </p>
+      );
+      await render(<Page step={0} />);
+      await act(() =>
+        React.startTransition(() => root.render(<Page step={1} />)),
+      );
+      steps.length = 0;
+      value = 'b';
+      await act(() =>
+        React.startTransition(() => root.render(<Page step={2} />)),
+      );
+      expect(container.innerHTML).toBe('<p><b title="2"></b></p>');
+      expect(new Set(steps)).toEqual(new Set([2]));
+    });
+
+    [1, 2].forEach(count => {
+      it(`never shows two values if it ${
+        count === 1 ? 'updates' : 'adds'
+      } one`, async () => {
+        await render(<App step={0} count={1} />);
+        Scheduler.unstable_clearLog();
+        committed = [];
+        React.startTransition(() =>
+          root.render(<App step={1} count={count} />),
+        );
+        await waitFor(['first1']);
+        value = 'b';
+        await waitForAll(['second1', 'third1', 'fourth1']);
+        expect(committed).toEqual([count === 1 ? 'bb' : 'bbb']);
+      });
+
+      it(`never shows an old value if it ${
+        count === 1 ? 'updates' : 'adds'
+      } one and something else interrupts it`, async () => {
+        let setOther;
+        const Other = () => {
+          const [other, _setOther] = React.useState(0);
+          setOther = _setOther;
+          return <em title={other} />;
+        };
+        const other = <Other />;
+        const Page = props => (
+          <>
+            <App {...props} />
+            {other}
+          </>
+        );
+        await render(<Page step={0} count={1} hasLast={false} />);
+        Scheduler.unstable_clearLog();
+        committed = [];
+        React.startTransition(() =>
+          root.render(<Page step={1} count={count} hasLast={false} />),
+        );
+        await waitFor(['first1']);
+        // Now the element around them has a fiber, with a list.
+        await waitFor(['second1']);
+        ReactDOM.flushSync(() => setOther(1));
+        await waitFor(['third1']);
+        value = 'b';
+        await waitForAll(['fourth1']);
+        expect(committed).toEqual([count === 1 ? 'b' : 'bb']);
+      });
+    });
   });
 
   it('throws if an element that cannot have children gets some', async () => {

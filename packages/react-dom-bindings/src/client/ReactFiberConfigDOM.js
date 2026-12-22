@@ -13,7 +13,7 @@ import type {
   IntersectionObserverOptions,
   ObserveVisibleRectsCallback,
 } from 'react-reconciler/src/ReactTestSelectors';
-import type {ReactContext} from 'shared/ReactTypes';
+import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 import type {
@@ -88,10 +88,11 @@ export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
 import type {SingletonType} from './ReactDOMComponent';
 import {
+  setInitialImageSource,
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
-  listenToCustomEvents,
+  hydrateCustomElement,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -106,7 +107,8 @@ import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
-import setTextContent, {setScriptText} from './setTextContent';
+import joinTitleChildren from '../shared/joinTitleChildren';
+import {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
 import {
@@ -145,6 +147,14 @@ import {
   HostText,
   HostSingleton,
 } from 'react-reconciler/src/ReactWorkTags';
+import {
+  checkText,
+  checkTextInPage,
+  isTranslation,
+  lookForTranslator,
+  markChangedOutside,
+} from './ReactDOMChangedOutside';
+import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
 import hyphenateStyleName from '../shared/hyphenateStyleName';
@@ -402,6 +412,7 @@ export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   selectionInformation = getSelectionInformation(containerInfo);
   ReactBrowserEventEmitterSetEnabled(false);
+  lookForTranslator(getOwnerDocumentFromRootContainer(containerInfo));
   return null;
 }
 
@@ -410,6 +421,24 @@ export function resetAfterCommit(containerInfo: Container): void {
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
+  stylesheetIndexes = null;
+}
+
+// The reconciler doesn't create anything for the children of a hoistable.
+function getHoistableProps(type: string, props: any): any {
+  return type === 'title' && Array.isArray(props.children)
+    ? {...props, children: joinTitleChildren(props.children)}
+    : props;
+}
+
+// If there's no text anymore, the previous one has to go. Without a child, the
+// reconciler doesn't do that for a hoistable either.
+function getTitlePropsForUpdate(props: any): any {
+  const text = joinTitleChildren(props.children);
+  return props.dangerouslySetInnerHTML == null &&
+    (text == null || typeof text === 'boolean' || Array.isArray(text))
+    ? {...props, children: ''}
+    : getHoistableProps('title', props);
 }
 
 export function createHoistableInstance(
@@ -425,7 +454,7 @@ export function createHoistableInstance(
   const domElement: Instance = ownerDocument.createElement(type);
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
-  setInitialProperties(domElement, type, props);
+  setInitialProperties(domElement, type, getHoistableProps(type, props));
   markNodeAsHoistable(domElement);
   return domElement;
 }
@@ -541,14 +570,15 @@ export function createInstance(
         ? ownerDocument.createElement(type, {is: props.is})
         : ownerDocument.createElement(type);
     if (type === 'select') {
+      const select: HTMLSelectElement = domElement as any;
       if (props.multiple) {
-        domElement.multiple = true;
+        select.multiple = true;
       } else if (props.size) {
         // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
         // it is possible that no option is selected.
         //
         // This is only necessary when a select in "single selection mode".
-        domElement.size = props.size;
+        select.size = props.size;
       }
     }
 
@@ -631,8 +661,31 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'img':
+    case 'img': {
+      let parent = (getInstanceFromNode(domElement) as any).return;
+      while (!isHostParent(parent)) {
+        parent = parent.return;
+      }
+      // A <picture> that isn't created yet sets the source itself.
+      if (parent.type !== 'picture' || parent.stateNode !== null) {
+        setInitialImageSource(domElement, props);
+      }
       return true;
+    }
+    case 'picture':
+      // Safari starts to load an image as soon as it has a source. If that's before it's
+      // in its <picture>, it also loads the one for browsers that support none of the
+      // others.
+      for (let i = 0; i < domElement.children.length; i++) {
+        const child: Instance = domElement.children[i] as any;
+        if (child.nodeName === 'IMG') {
+          setInitialImageSource(
+            child,
+            getFiberCurrentPropsFromNode(child) as any,
+          );
+        }
+      }
+      return !!props.autoFocus;
     default:
       return !!props.autoFocus;
   }
@@ -756,13 +809,14 @@ export function canSkipUpdate(type: string): boolean {
     case 'select':
     case 'option':
     case 'form':
+    case 'title': // Its children are its text.
       return false;
     default:
       return true;
   }
 }
 
-export const supportsElementsWithoutFibers = true;
+export const supportsElementsWithoutFibers: boolean = true;
 
 // Whether an element only has to be created and get its attributes. The others do more
 // once they're on the page, are found or placed in another way, or run code of the app.
@@ -856,22 +910,12 @@ export function commitMount(
   // up text content during hydration mismatch). So we'll check this again.
   if (newProps.autoFocus) {
     updateAutoFocusAttribute(domElement, true);
+    // Any element can have it, but some, such as those in MathML, have no focus().
+    if (typeof (domElement as any).focus === 'function') {
+      (domElement as any).focus();
+    }
   }
   switch (type) {
-    case 'button':
-    case 'input':
-    case 'select':
-    case 'textarea':
-      if (newProps.autoFocus) {
-        (
-          domElement as any as
-            | HTMLButtonElement
-            | HTMLInputElement
-            | HTMLSelectElement
-            | HTMLTextAreaElement
-        ).focus();
-      }
-      return;
     case 'img': {
       // The technique here is to assign the src or srcSet property to cause the browser
       // to issue a new load event. If it hasn't loaded yet it'll fire whenever the load actually completes.
@@ -919,10 +963,10 @@ export function commitHydratedInstance(
   if (!enableHydrationChangeEvent) {
     return;
   }
-  // This fires in the commit phase if a hydrated instance needs to do further
-  // work in the commit phase. Similar to commitMount. However, this should not
-  // do things that would've already happened such as set auto focus since that
-  // would steal focus. It's only scheduled if finalizeHydratedChildren returns
+  // This fires at the start of the commit phase if a hydrated instance needs to do
+  // further work, before all refs and effects. Similar to commitMount. However, this
+  // should not do things that would've already happened such as set auto focus since
+  // that would steal focus. It's only scheduled if finalizeHydratedChildren returns
   // true.
   switch (type) {
     case 'input': {
@@ -952,7 +996,7 @@ export function commitHydratedInstance(
       break;
     default:
       if (isCustomElement(type, props)) {
-        listenToCustomEvents(domElement, props);
+        hydrateCustomElement(domElement, type, props);
       }
   }
 }
@@ -971,6 +1015,10 @@ export function commitUpdate(
       newProps = {...newProps, type: currentType};
     }
   }
+  if (type === 'title' && isMarkedHoistable(domElement)) {
+    oldProps = getTitlePropsForUpdate(oldProps);
+    newProps = getTitlePropsForUpdate(newProps);
+  }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
 
@@ -980,11 +1028,8 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  if (domElement.nodeName === 'SCRIPT') {
-    setScriptText(domElement, '');
-  } else {
-    setTextContent(domElement, '');
-  }
+  // Unlike setting its textContent, this also works for a script.
+  setScriptText(domElement, '');
 }
 
 export function commitTextUpdate(
@@ -992,6 +1037,7 @@ export function commitTextUpdate(
   oldText: string,
   newText: string,
 ): void {
+  checkText(textInstance, oldText);
   textInstance.nodeValue = newText;
 }
 
@@ -1052,7 +1098,7 @@ function warnForReactChildrenConflict(container: Container): void {
 }
 
 // The node that has the children of a root or portal.
-function getParentNodeInContainer(
+export function getParentNodeInContainer(
   container: Container,
 ): DocumentFragment | Element {
   if (container.nodeType === DOCUMENT_NODE) {
@@ -1086,7 +1132,7 @@ export function appendChildToContainer(
   if (
     // $FlowFixMe[invalid-compare]
     (reactRootContainer === null || reactRootContainer === undefined) &&
-    parentNode.onclick === null
+    (parentNode as any).onclick === null
   ) {
     // TODO: This cast may not be sound for SVG, MathML or custom elements.
     trapClickOnNonInteractiveElement(parentNode as any as HTMLElement);
@@ -1098,11 +1144,17 @@ export function insertBefore(
   child: Instance | TextInstance,
   beforeChild: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
-    parentInstance.moveBefore(child, beforeChild);
-  } else {
-    parentInstance.insertBefore(child, beforeChild);
+  checkTextInPage(beforeChild);
+  try {
+    if (supportsMoveBefore && child.parentNode !== null) {
+      // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+      parentInstance.moveBefore(child, beforeChild);
+    } else {
+      parentInstance.insertBefore(child, beforeChild);
+    }
+  } catch (error) {
+    // It's inserted once we know where.
+    markChangedOutside(parentInstance, beforeChild, error);
   }
 }
 
@@ -1125,20 +1177,26 @@ export function removeChild(
   parentInstance: Instance,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  parentInstance.removeChild(child);
+  checkTextInPage(child);
+  try {
+    parentInstance.removeChild(child);
+  } catch (error) {
+    markChangedOutside(parentInstance, child, error);
+    (child as any).remove();
+  }
 }
 
 export function removeChildFromContainer(
   container: Container,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  getParentNodeInContainer(container).removeChild(child);
+  removeChild(getParentNodeInContainer(container) as any, child);
 }
 
 // Skips past all nodes within a boundary. There might be nested boundaries, so
 // this keeps track of how deep it is. The first node is the start of the boundary,
 // and the last one is its end if there is one.
-function getNodesOfHydrationBoundary(
+export function getNodesOfHydrationBoundary(
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): Array<Node> {
   const nodes: Array<Node> = [];
@@ -1295,6 +1353,7 @@ export function hideInstance(instance: Instance): void {
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
+  checkText(textInstance, textInstance.nodeValue as any);
   textInstance.nodeValue = '';
 }
 
@@ -1328,6 +1387,7 @@ export function unhideTextInstance(
   textInstance: TextInstance,
   text: string,
 ): void {
+  checkText(textInstance, textInstance.nodeValue as any);
   textInstance.nodeValue = text;
 }
 
@@ -1499,7 +1559,7 @@ export function restoreViewTransitionName(
 ): void {
   const element: HTMLElement = instance as any;
   const style: any = element.style;
-  const styleProp = props[STYLE];
+  const styleProp: any = props[STYLE];
   pendingViewTransitionNames.delete(element);
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
@@ -1581,10 +1641,14 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
     // so that the transition doesn't capture any clicks. We don't set pointer-events
     // on this one as that would apply to all running transitions. This lets animations
     // that are running to block clicks so that they don't end up incorrectly hitting
-    // whatever is below the animation.
+    // whatever is below the animation. By default, it's attached to all four sides. If
+    // the text goes from right to left, the size would apply from the right, and
+    // everything that animates would move out of the page with it.
     setDuringViewTransition(documentElement, '::view-transition', {
       width: [0, 0],
       height: [0, 0],
+      right: ['auto', 'auto'],
+      bottom: ['auto', 'auto'],
     });
   }
 }
@@ -1731,7 +1795,8 @@ export function cloneRootViewTransitionContainer(
     rootContainer,
   ) as any;
 
-  const containerParent = containerInstance.parentNode;
+  const containerParent: null | HTMLElement =
+    containerInstance.parentNode as any;
   if (containerParent === null) {
     throw new Error(
       'Cannot use a startGestureTransition() on a detached root.',
@@ -1801,10 +1866,7 @@ export function cloneRootViewTransitionContainer(
   // as the next sibling of an existing body. document.body will still point to the
   // first one and any id selectors will still find the first one. That's why it's
   // important that it's after the existing node.
-  containerInstance.parentNode.insertBefore(
-    clone,
-    containerInstance.nextSibling,
-  );
+  containerParent.insertBefore(clone, containerInstance.nextSibling);
 
   return clone;
 }
@@ -1813,10 +1875,11 @@ export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
 ): void {
-  const containerInstance: Instance = getParentNodeInContainer(
+  const containerInstance: HTMLElement = getParentNodeInContainer(
     rootContainer,
   ) as any;
-  const containerParent = containerInstance.parentNode;
+  const containerParent: null | HTMLElement =
+    containerInstance.parentNode as any;
   if (containerParent === null) {
     throw new Error(
       'Cannot use a startGestureTransition() on a detached root.',
@@ -1826,7 +1889,8 @@ export function removeRootViewTransitionClone(
   containerParent.removeChild(clone);
 
   // Now the root is on the containerInstance itself until we call restoreRootViewTransitionName.
-  containerInstance.style.viewTransitionName = 'root';
+  const containerStyle: any = containerInstance.style;
+  containerStyle.viewTransitionName = 'root';
 }
 
 export type InstanceMeasurement = {
@@ -2880,10 +2944,12 @@ export function getCurrentGestureOffset(timeline: GestureTimeline): number {
 type StoredEventListener = {
   type: string,
   listener: EventListener,
-  optionsOrUseCapture: void | EventListenerOptionsOrUseCapture,
+  capture: boolean,
   // When once:true, a wrapper that removes the fragment listener after the
   // first fire. Otherwise the same as listener.
   attachedListener: EventListener,
+  // For the host children. The fragment itself takes care of once and signal.
+  attachOptions: void | EventListenerOptionsOrUseCapture,
   cleanup: null | (() => void),
 };
 
@@ -2955,12 +3021,8 @@ function toggleFragmentListeners(
   const eventListeners = fragmentInstance._eventListeners;
   if (eventListeners !== null) {
     for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      node[method](
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
+      const {type, attachedListener, attachOptions} = eventListeners[i];
+      node[method](type, attachedListener, attachOptions);
     }
   }
 }
@@ -2972,9 +3034,19 @@ FragmentInstance.prototype.addEventListener = function (
   listener: EventListener,
   optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
 ): void {
+  // Options are only read once, like in the DOM. The caller could change them later.
+  const capture = isCaptureOption(optionsOrUseCapture);
+  let attachOptions = optionsOrUseCapture;
+  let isOnce = false;
   let signal: null | AbortSignal = null;
   let cleanup: null | (() => void) = null;
   if (optionsOrUseCapture != null && typeof optionsOrUseCapture !== 'boolean') {
+    // The fragment takes care of once and signal.
+    attachOptions = {
+      capture: optionsOrUseCapture.capture,
+      passive: optionsOrUseCapture.passive,
+    };
+    isOnce = optionsOrUseCapture.once === true;
     signal = optionsOrUseCapture.signal || null;
     if (signal !== null && signal.aborted) {
       return;
@@ -2987,27 +3059,18 @@ FragmentInstance.prototype.addEventListener = function (
 
   const listeners = this._eventListeners;
   // Element.addEventListener will only apply uniquely new event listeners by default. Since we
-  // need to collect the listeners to apply to appended children, we track them ourselves and use
-  // custom equality check for the options.
+  // need to collect the listeners to apply to appended children, we track them ourselves.
   const isNewEventListener =
-    indexOfEventListener(listeners, type, listener, optionsOrUseCapture) === -1;
+    indexOfEventListener(listeners, type, listener, capture) === -1;
   if (isNewEventListener) {
     const fragmentInstance = this;
     let attachedListener = listener;
-    if (isOnceOption(optionsOrUseCapture)) {
+    if (isOnce) {
       // once is fragment-scoped: the first fire on any child removes this
       // listener from the fragment and every host child.
       attachedListener = function (this: EventTarget, event: Event) {
-        fragmentInstance.removeEventListener(
-          type,
-          listener,
-          optionsOrUseCapture,
-        );
-        if (typeof listener === 'function') {
-          listener.call(this, event);
-        } else {
-          listener.handleEvent(event);
-        }
+        fragmentInstance.removeEventListener(type, listener, capture);
+        callEventListener(listener, this, event);
       };
     }
     if (signal !== null) {
@@ -3015,18 +3078,18 @@ FragmentInstance.prototype.addEventListener = function (
         fragmentInstance,
         type,
         listener,
-        optionsOrUseCapture,
+        capture,
       );
       signal.addEventListener('abort', onAbort, {once: true});
       // $FlowFixMe[method-unbinding]
       cleanup = signal.removeEventListener.bind(signal, 'abort', onAbort);
     }
-    const attachOptions = getAttachOptions(optionsOrUseCapture);
     listeners.push({
       type,
       listener,
-      optionsOrUseCapture,
+      capture,
       attachedListener,
+      attachOptions,
       cleanup,
     });
     forEachFragmentChild(this, instance => {
@@ -3050,17 +3113,12 @@ FragmentInstance.prototype.removeEventListener = function (
     listeners,
     type,
     listener,
-    optionsOrUseCapture,
+    isCaptureOption(optionsOrUseCapture),
   );
   if (index === -1) {
     return;
   }
-  const {
-    attachedListener,
-    optionsOrUseCapture: storedOptions,
-    cleanup,
-  } = listeners[index];
-  const attachOptions = getAttachOptions(storedOptions);
+  const {attachedListener, attachOptions, cleanup} = listeners[index];
   forEachFragmentChild(this, instance => {
     instance.removeEventListener(type, attachedListener, attachOptions);
   });
@@ -3069,54 +3127,34 @@ FragmentInstance.prototype.removeEventListener = function (
     cleanup();
   }
 };
-function isOnceOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
-  return opts != null && typeof opts !== 'boolean' && opts.once === true;
+function callEventListener(
+  listener: EventListener,
+  target: EventTarget,
+  event: Event,
+): void {
+  if (typeof listener === 'function') {
+    listener.call(target, event);
+  } else {
+    listener.handleEvent(event);
+  }
 }
-function getAttachOptions(
-  opts: void | EventListenerOptionsOrUseCapture,
-): void | EventListenerOptionsOrUseCapture {
-  // Strip once and signal when attaching to host children; Fragment owns once and signal semantics.
-  if (
-    opts == null ||
-    typeof opts === 'boolean' ||
-    (opts.once !== true && !(opts.signal instanceof AbortSignal))
-  ) {
-    return opts;
-  }
-  return {
-    capture: opts.capture,
-    passive: opts.passive,
-  };
-}
-function normalizeListenerOptions(
-  opts: ?EventListenerOptionsOrUseCapture,
-): string {
-  if (opts == null) {
-    return 'c=0';
-  }
-
-  if (typeof opts === 'boolean') {
-    return `c=${opts ? '1' : '0'}`;
-  }
-
-  return `c=${opts.capture ? '1' : '0'}`;
+function isCaptureOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
+  return opts != null && typeof opts !== 'boolean'
+    ? !!opts.capture
+    : opts === true;
 }
 function indexOfEventListener(
   eventListeners: Array<StoredEventListener>,
   type: string,
   listener: EventListener,
-  optionsOrUseCapture: void | EventListenerOptionsOrUseCapture,
+  capture: boolean,
 ): number {
-  if (eventListeners.length === 0) {
-    return -1;
-  }
-  const normalizedOptions = normalizeListenerOptions(optionsOrUseCapture);
   for (let i = 0; i < eventListeners.length; i++) {
     const item = eventListeners[i];
     if (
       item.type === type &&
       item.listener === listener &&
-      normalizeListenerOptions(item.optionsOrUseCapture) === normalizedOptions
+      item.capture === capture
     ) {
       return i;
     }
@@ -3150,12 +3188,26 @@ FragmentInstance.prototype.dispatchEvent = function (
       parentHostInstance.nodeType === DOCUMENT_NODE
         ? (parentHostInstance as any as Document).createComment('')
         : document.createTextNode('');
-    toggleFragmentListeners(this, temp, 'addEventListener');
+    if (eventListeners !== null) {
+      eventListeners.forEach(item => {
+        temp.addEventListener(
+          item.type,
+          function (this: EventTarget, dispatchedEvent: Event) {
+            // One that ran before could have removed this one.
+            if (eventListeners.includes(item)) {
+              callEventListener(item.attachedListener, this, dispatchedEvent);
+            }
+          },
+          item.attachOptions,
+        );
+      });
+    }
     parentHostInstance.appendChild(temp);
-    const cancelable = temp.dispatchEvent(event);
-    toggleFragmentListeners(this, temp, 'removeEventListener');
-    parentHostInstance.removeChild(temp);
-    return cancelable;
+    try {
+      return temp.dispatchEvent(event);
+    } finally {
+      temp.remove();
+    }
   } else {
     return parentHostInstance.dispatchEvent(event);
   }
@@ -3468,7 +3520,7 @@ FragmentInstance.prototype.compareDocumentPosition = function (
   // our best guess is to use the parent of the child instance, rather than
   // the fiber tree host parent.
   const parentHostInstanceFromDOM = fiberIsPortaledIntoHost(this._fragmentFiber)
-    ? (firstNode.parentElement as ?Instance)
+    ? (firstNode.parentNode as any as ?Instance)
     : parentHostInstance;
 
   if (parentHostInstanceFromDOM == null) {
@@ -4022,7 +4074,9 @@ function findHydratableNode(
   canSkipHiddenInputs: boolean,
 ): null | HydratableInstance {
   while (instance.nodeType !== nodeType) {
-    if (
+    if (nodeType === TEXT_NODE && isTranslation(instance)) {
+      return instance;
+    } else if (
       canSkipHiddenInputs &&
       instance.nodeName === 'INPUT' &&
       (instance as any).type === 'hidden'
@@ -4048,12 +4102,24 @@ export function canHydrateTextInstance(
 ): null | TextInstance {
   // Empty strings are not parsed by HTML so there won't be a correct match here.
   if (text === '') return null;
-  return findHydratableNode(
+  const node: any = findHydratableNode(
     instance,
     TEXT_NODE,
     inRootOrSingleton,
     true,
-  ) as any;
+  );
+  if (node !== null && node.nodeType !== TEXT_NODE) {
+    // Leave the translation in the page. This is the text that was there before, so it's
+    // the same as if the page was translated after it was hydrated.
+    let last = node;
+    while (isTranslation(last.nextSibling)) {
+      last = last.nextSibling;
+    }
+    const original: any = node.ownerDocument.createTextNode(text);
+    original._translation = last;
+    return original;
+  }
+  return node;
 }
 
 export function canHydrateActivityInstance(
@@ -4229,10 +4295,103 @@ function getNextHydratable(node: ?Node) {
   return node as any;
 }
 
+// How often to look for more HTML before it's as if the page had loaded, so 3 seconds or
+// more. The connection can be gone, or the server has nothing to send for now. This isn't
+// a time, because on a busy page the parser also takes longer.
+const CHECK_INTERVAL = 10;
+const MAX_CHECKS_WITHOUT_HTML = 300;
+// Something can also be really missing on a page that keeps growing, for example while it
+// streams an answer. Until React reports that, nobody can use the page.
+const MAX_WAIT_FOR_HTML = 10000;
+// When hydration began to wait, and when it last did.
+let waitingSince = -Infinity;
+let waitedUntil = -Infinity;
+// Where the HTML ended when it had stopped arriving, with the text of that node.
+const stoppedAt: WeakMap<Node, null | string> = new WeakMap();
+
+// The last node that has arrived, or null if nothing more is expected.
+export function getEndOfLoadingHTML(
+  instance: Container | HydratableInstance,
+): null | Node {
+  let end: Node = getOwnerDocumentFromRootContainer(instance as any);
+  if (
+    (end as any as Document).readyState !== DOCUMENT_READY_STATE_LOADING ||
+    // A document can also say that without a parser, for example after
+    // document.open(), or in a test. Then nothing more may come.
+    // $FlowFixMe[method-unbinding]
+    typeof performance.getEntriesByType !== 'function'
+  ) {
+    return null;
+  }
+  const navigation: any = performance.getEntriesByType('navigation')[0];
+  if (!navigation || navigation.domInteractive !== 0) {
+    return null;
+  }
+  while (end.lastChild) {
+    end = end.lastChild;
+  }
+  return stoppedAt.get(end) === end.nodeValue ? null : end;
+}
+
+// Something is missing at the end of this instance, in a render that began when the
+// HTML ended with the given node. Returns something that resolves when it makes sense
+// to try again, or null if it's really missing.
+export function waitForHTML(
+  instance: Container | HydratableInstance,
+  end: Node,
+): null | Wakeable {
+  if (
+    getEndOfLoadingHTML(instance) === end &&
+    // What's in a boundary is next to the comment that it starts with.
+    !(
+      (instance.nodeType === COMMENT_NODE
+        ? instance.parentNode
+        : instance) as any
+    ).contains(end)
+  ) {
+    // The parser is already past it.
+    return null;
+  }
+  const start = performance.now();
+  if (start - waitedUntil > 1000) {
+    // The last time was about something else.
+    waitingSince = start;
+  }
+  waitedUntil = start;
+  if (start - waitingSince > MAX_WAIT_FOR_HTML) {
+    return null;
+  }
+  const text = end.nodeValue;
+  // Each attempt renders everything again that has arrived. So the longer this takes, the
+  // more has to arrive before the next one.
+  const pause = (start - waitingSince) / 4;
+  let checks = 0;
+  return new Promise(resolve => {
+    const check = () => {
+      const now = (waitedUntil = performance.now());
+      const newEnd = getEndOfLoadingHTML(instance);
+      if (newEnd !== null) {
+        // The parser also adds to a text that it has already inserted.
+        const hasGrown = newEnd !== end || newEnd.nodeValue !== text;
+        if (!hasGrown && checks++ === MAX_CHECKS_WITHOUT_HTML) {
+          stoppedAt.set(end, text);
+        } else if (!hasGrown || now - start < pause) {
+          setTimeout(check, CHECK_INTERVAL);
+          return;
+        }
+      }
+      resolve();
+    };
+    check();
+  });
+}
+
 export function getNextHydratableSibling(
   instance: HydratableInstance,
 ): null | HydratableInstance {
-  return getNextHydratable(instance.nextSibling);
+  // See canHydrateTextInstance.
+  const node: Node = (instance as any)._translation || instance;
+  return getNextHydratable(node.nextSibling);
 }
 
 export function getFirstHydratableChild(
@@ -4244,9 +4403,9 @@ export function getFirstHydratableChild(
 export function getFirstHydratableChildWithinContainer(
   parentContainer: Container,
 ): null | HydratableInstance {
-  return getNextHydratable(
-    getParentNodeInContainer(parentContainer).firstChild,
-  );
+  // The <body> may not have arrived.
+  const parentNode: null | Node = getParentNodeInContainer(parentContainer);
+  return parentNode !== null ? getNextHydratable(parentNode.firstChild) : null;
 }
 
 export function getFirstHydratableChildWithinActivityInstance(
@@ -4356,6 +4515,13 @@ export function diffHydratedPropsForDevWarnings(
   props: Props,
   hostContext: HostContext,
 ): null | $ReadOnly<Props> {
+  if (__DEV__ && props.dangerouslySetInnerHTML != null) {
+    const end = getEndOfLoadingHTML(instance);
+    if (end !== null && instance.contains(end)) {
+      // The rest of its content hasn't arrived.
+      return null;
+    }
+  }
   return diffHydratedProperties(instance, type, props, hostContext);
 }
 
@@ -4750,6 +4916,8 @@ export function resolveSingletonInstance(
   }
 }
 
+const releasedSingletons: WeakSet<Instance> = new WeakSet();
+
 export function acquireSingletonInstance(
   type: string,
   props: Props,
@@ -4791,9 +4959,13 @@ export function acquireSingletonInstance(
     }
   }
 
-  const attributes = instance.attributes;
-  while (attributes.length) {
-    instance.removeAttributeNode(attributes[0]);
+  // If React rendered it before, its attributes were removed when that unmounted. What's
+  // left comes from others, such as a script that sets the theme.
+  if (!releasedSingletons.has(instance)) {
+    const attributes = instance.attributes;
+    while (attributes.length) {
+      instance.removeAttributeNode(attributes[0]);
+    }
   }
 
   setInitialProperties(instance, type, props);
@@ -4822,6 +4994,7 @@ export function releaseSingletonInstance(
 
   // Only remove state that was represented by this Fiber's props. Attributes
   // added imperatively while React owned the singleton must be preserved.
+  releasedSingletons.add(instance);
   detachDeletedInstance(instance);
 }
 
@@ -5188,7 +5361,7 @@ function preinitStyle(
       return;
     }
 
-    const state = {
+    const state: StylesheetState = {
       loading: NotLoaded,
       preload: null,
     };
@@ -5218,6 +5391,7 @@ function preinitStyle(
 
       state.loading |= Inserted;
       insertStylesheet(instance, precedence, ownerDocument);
+      stylesheetIndexes = null;
     }
 
     // Construct a Resource and cache it
@@ -5568,12 +5742,6 @@ function getStyleKey(href: string) {
   return getAttributeSelector('href', href);
 }
 
-function getStyleTagSelector(href: string) {
-  const limitedEscapedHref =
-    escapeSelectorAttributeValueInsideDoubleQuotes(href);
-  return `style[data-href~="${limitedEscapedHref}"]`;
-}
-
 function getStylesheetSelectorFromKey(key: string) {
   return `link[rel="stylesheet"]${key}`;
 }
@@ -5654,9 +5822,9 @@ export function acquireResource(
     switch (resource.type) {
       case 'style': {
         const qualifiedProps: StyleTagQualifyingProps = props;
-        instance = hoistableRoot.querySelector(
-          getStyleTagSelector(qualifiedProps.href),
-        );
+        instance =
+          getStylesheetIndex(hoistableRoot).styles.get(qualifiedProps.href) ||
+          null;
         if (!instance) {
           instance = ownerDocument.createElement('style');
           setInitialProperties(
@@ -5744,29 +5912,70 @@ export function releaseResource(resource: Resource): void {
   resource.count--;
 }
 
+// The stylesheets that are in a root, so that inserting many of them doesn't have to look
+// through all of the others each time.
+type StylesheetIndex = {
+  last: null | Element,
+  // The last one of the first group with each precedence. New ones go after it.
+  groups: Map<string, Element>,
+  // <style> tags by each of their hrefs.
+  styles: Map<string, Element>,
+};
+
+// It's only right during a commit. Afterwards, anything could change them.
+let stylesheetIndexes: null | Map<HoistableRoot, StylesheetIndex> = null;
+
+function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
+  const indexes =
+    stylesheetIndexes || new Map<HoistableRoot, StylesheetIndex>();
+  stylesheetIndexes = indexes;
+  let index = indexes.get(root);
+  if (index === undefined || (index.last !== null && !index.last.isConnected)) {
+    index = {
+      last: null,
+      groups: new Map(),
+      styles: new Map(),
+    } as StylesheetIndex;
+    indexes.set(root, index);
+    const nodes = root.querySelectorAll(
+      'link[rel="stylesheet"][data-precedence],style[data-precedence]',
+    );
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      // $FlowFixMe[prop-missing]
+      const precedence: string = node.dataset.precedence;
+      const group = index.groups.get(precedence);
+      if (group === undefined || group === index.last) {
+        index.groups.set(precedence, node);
+      }
+      index.last = node;
+      indexStyleTag(index, node);
+    }
+  }
+  return index;
+}
+function indexStyleTag(index: StylesheetIndex, node: Element): void {
+  // $FlowFixMe[prop-missing]
+  const hrefs: void | string = node.dataset.href;
+  if (node.nodeName === 'STYLE' && hrefs !== undefined) {
+    hrefs.split(' ').forEach(href => {
+      if (!index.styles.has(href)) {
+        index.styles.set(href, node);
+      }
+    });
+  }
+}
+
 function insertStylesheet(
   instance: Element,
   precedence: string,
   root: HoistableRoot,
 ): void {
-  const nodes = root.querySelectorAll(
-    'link[rel="stylesheet"][data-precedence],style[data-precedence]',
-  );
-  const last = nodes.length ? nodes[nodes.length - 1] : null;
-  let prior = last;
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    // $FlowFixMe[prop-missing]
-    const nodePrecedence = node.dataset.precedence;
-    if (nodePrecedence === precedence) {
-      prior = node;
-    } else if (prior !== last) {
-      break;
-    }
-  }
-
+  const index = getStylesheetIndex(root);
+  const group = index.groups.get(precedence);
+  // An element that was inserted before can have removed it.
+  const prior = group && group.isConnected ? group : index.last;
   if (prior) {
-    // We get the prior from the document so we know it is in the tree.
     // We also know that links can't be the topmost Node so the parentNode
     // must exist.
     (prior.parentNode as any as Node).insertBefore(instance, prior.nextSibling);
@@ -5777,6 +5986,11 @@ function insertStylesheet(
         : (root as any as ShadowRoot);
     parent.insertBefore(instance, parent.firstChild);
   }
+  index.groups.set(precedence, instance);
+  if (prior === index.last) {
+    index.last = instance;
+  }
+  indexStyleTag(index, instance);
 }
 
 type KeyedTagCache = Map<string, Array<Element>>;
@@ -5809,7 +6023,7 @@ export function hydrateHoistable(
       } else {
         moveIntoHead(ownerDocument, instance);
       }
-      setInitialProperties(instance, type, props);
+      setInitialProperties(instance, type, getHoistableProps(type, props));
       precacheFiberNode(internalInstanceHandle, instance);
       markNodeAsHoistable(instance);
       return instance;
@@ -6633,6 +6847,7 @@ export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
   // A field can have the name "reset", and form.reset would be that field.
+  // $FlowFixMe[method-unbinding]
   HTMLFormElement.prototype.reset.call(form);
   ReactBrowserEventEmitterSetEnabled(false);
 }

@@ -61,6 +61,10 @@
  *   It searches for at most 3 minutes for each app, and says which ones took longer.
  *   If only one build has an uncaught error, it doesn't search.
  *
+ *   React today sometimes enters an element twice if what the mouse was over is gone.
+ *   So "entered r/2 twice" is only a bug if the second build does it. It also misses
+ *   some elements, and that isn't compared.
+ *
  *   What's left can still be fine, for example if one build does in one commit
  *   what the other one does in two. So look at each difference before you call it
  *   a bug.
@@ -479,16 +483,71 @@ function pickReplayableEvent(session) {
   if (picked === null) {
     return NOTHING;
   }
-  const type = random(2) === 0 ? 'mouseover' : 'focusin';
-  const EventType = type === 'mouseover' ? 'MouseEvent' : 'FocusEvent';
   return {
-    description: `${type} on ${picked.name}`,
+    description: `focusin on ${picked.name}`,
     run() {
       dispatch(
         session,
         picked.element,
-        new window[EventType](type, {bubbles: true, cancelable: true})
+        new window.FocusEvent('focusin', {bubbles: true, cancelable: true})
       );
+    },
+  };
+}
+
+// The same events as in a browser, from the element that the mouse was over last. If that's
+// gone, browsers do different things: there's no out event, or it's from the parent.
+function pickMouseMove(session) {
+  const {window, random} = session;
+  const picked = pickElement(session, '*');
+  if (picked === null) {
+    return NOTHING;
+  }
+  const {element, name} = picked;
+  const isLikeSafari = random(2) === 0;
+  return {
+    description: `move the mouse to ${name}`,
+    run() {
+      const path = session.mousePath;
+      const isGone = path.length > 0 && !path[0].isConnected;
+      const from =
+        (isGone && isLikeSafari ? null : path.find(node => node.isConnected)) ||
+        null;
+      if (from === element) {
+        return;
+      }
+      if (
+        from !== null &&
+        isHydrated(session, from) !== isHydrated(session, element)
+      ) {
+        session.counts.mouseMovesAcross++;
+      }
+      if (isGone) {
+        session.counts.mouseTargetsRemoved++;
+      }
+      for (const kind of ['pointer', 'mouse']) {
+        // jsdom has no PointerEvent.
+        const create = (type, relatedTarget) =>
+          Object.assign(
+            new window.MouseEvent(kind + type, {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              relatedTarget,
+            }),
+            kind === 'pointer' && {pointerId: 1, pointerType: 'mouse'}
+          );
+        if (from !== null) {
+          dispatch(session, from, create('out', element));
+        }
+        if (element.isConnected) {
+          dispatch(session, element, create('over', from));
+        }
+      }
+      session.mousePath = [];
+      for (let node = element; node !== null; node = node.parentElement) {
+        session.mousePath.push(node);
+      }
     },
   };
 }
@@ -544,7 +603,7 @@ function takeNextArrival(session) {
 
 function pickInterruption(session) {
   const {random} = session;
-  const kind = random(13);
+  const kind = random(17);
   if (kind < 4) {
     return pickUrgentUpdate(session);
   }
@@ -562,6 +621,9 @@ function pickInterruption(session) {
   }
   if (kind === 11) {
     return random(3) === 0 ? pickRootUpdate(session) : pickClick(session);
+  }
+  if (kind > 12) {
+    return pickMouseMove(session);
   }
   return takeNextArrival(session) || pickClick(session);
 }
@@ -597,6 +659,8 @@ async function runInterruptedStep(session, starts) {
         throw NOT_AS_EXPECTED;
       }
     }
+    // A browser never sends an event before promises have run.
+    await waitForMicrotasks();
     run();
     descriptions.push(`stop after ${componentCount} components`, description);
     await waitForMicrotasks();
@@ -730,6 +794,8 @@ function createCounts() {
     clientBoundaries: 0,
     earlyEvents: 0,
     eventsThatHydrated: 0,
+    mouseMovesAcross: 0,
+    mouseTargetsRemoved: 0,
     recoverable: new Map(),
   };
 }
@@ -777,6 +843,8 @@ async function runApp(
     laterHTML: [...page.laterHTML],
     lateOnClient: [...page.lateOnClient],
     isLoading: true,
+    // The element that the mouse is over, and its parents.
+    mousePath: [],
     // Elements that came as HTML, to tell which of them React keeps.
     serverElements: new WeakSet(),
     rootValue: 0,
@@ -936,7 +1004,7 @@ function hasServer(folder) {
 
 function findServer(folders) {
   if (process.env.SERVER) {
-    const [{root}] = findBuilds([process.env.SERVER]);
+    const [{root}] = findBuilds([process.env.SERVER], {allowFastBuilds: true});
     return hasServer(root)
       ? root
       : exitWithUsage(`${root} has no react-dom/server.`);
@@ -956,7 +1024,9 @@ function parseArguments() {
   if (folderA === undefined || folderB === undefined) {
     exitWithUsage('It needs the folders of two builds.');
   }
-  const folders = findBuilds([folderA, folderB]).map(build => build.root);
+  const folders = findBuilds([folderA, folderB], {allowFastBuilds: true}).map(
+    build => build.root
+  );
   const firstSeed = Number(first);
   const lastSeed = Number(last);
   if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {
@@ -1016,6 +1086,9 @@ function printSummary(totals, differences) {
     clientBoundaries: 'boundaries rendered by the client instead',
     earlyEvents: 'events on something not hydrated yet',
     eventsThatHydrated: 'events that made React hydrate it right away',
+    mouseMovesAcross:
+      'mouse moves between something hydrated and something that is not',
+    mouseTargetsRemoved: 'mouse moves after the element below it was removed',
     replayedEvents: 'handlers called by events that were replayed',
     renders: 'components rendered',
   };

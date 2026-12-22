@@ -1,19 +1,11 @@
 'use strict';
 
-const {
-  existsSync,
-  readdirSync,
-  unlinkSync,
-  readFileSync,
-  writeFileSync,
-} = require('fs');
+const fs = require('fs');
+const path = require('path');
+const {existsSync, readdirSync, unlinkSync, readFileSync, writeFileSync} = fs;
+const minimatch = require('minimatch');
 const Bundles = require('./bundles');
-const {
-  asyncCopyTo,
-  asyncExecuteCommand,
-  asyncExtractTar,
-  asyncRimRaf,
-} = require('./utils');
+const {asyncCopyTo} = require('./utils');
 
 const {
   NODE_ES2015,
@@ -91,25 +83,6 @@ async function copyRNShims() {
     require.resolve('react-native-renderer/src/ReactNativeTypes.js'),
     'build/react-native/shims/ReactNativeTypes.js'
   );
-}
-
-function getTarOptions(tgzName, packageName) {
-  // Files inside the `npm pack`ed archive start
-  // with "package/" in their paths. We'll undo
-  // this during extraction.
-  const CONTENTS_FOLDER = 'package';
-  return {
-    src: tgzName,
-    dest: `build/node_modules/${packageName}`,
-    tar: {
-      entries: [CONTENTS_FOLDER],
-      map(header) {
-        if (header.name.indexOf(CONTENTS_FOLDER + '/') === 0) {
-          header.name = header.name.slice(CONTENTS_FOLDER.length + 1);
-        }
-      },
-    },
-  };
 }
 
 let entryPointsToHasBundle = new Map();
@@ -211,7 +184,10 @@ const SIDE_EFFECTS = {
   'react-dom': ['./unstable_server-external-runtime.js'],
 };
 
-// Lets bundlers use the ES modules, if this build has them.
+// Lets bundlers use the ES modules, if this build has them. In CI, each job builds a
+// part of everything, and then all parts are merged. So a part always assumes that
+// another one has them. With different manifests, only the last one would stay, or a
+// mix of several that isn't valid JSON, because they're extracted at the same time.
 function prepareESModules(name) {
   if (!(name in SIDE_EFFECTS)) {
     return;
@@ -224,7 +200,10 @@ function prepareESModules(name) {
     if (target.module === undefined) {
       return;
     }
-    if (existsSync(`${folder}/${target.module.production}`)) {
+    if (
+      process.env.CI_TOTAL ||
+      existsSync(`${folder}/${target.module.production}`)
+    ) {
       hasESModules = true;
     } else {
       delete target.module;
@@ -236,27 +215,53 @@ function prepareESModules(name) {
   writeFileSync(manifestPath, JSON.stringify(manifest, null, '  '));
 }
 
+// npm publishes these, also if the `files` of package.json don't have them.
+const ALWAYS_PUBLISHED = new Set(['package.json', 'LICENSE', 'README.md']);
+
+// Removes what npm wouldn't publish.
+function removeUnpublishedFiles(folder) {
+  const {files} = JSON.parse(readFileSync(`${folder}/package.json`, 'utf8'));
+  const rules = files.map(file => {
+    const name = file.replace(/^!?(\.\/)?/, '').replace(/\/+$/, '');
+    return {
+      isPublished: !file.startsWith('!'),
+      pattern: `{${name},${name}/**}`,
+    };
+  });
+  // The last one that matches decides.
+  const isPublished = file =>
+    ALWAYS_PUBLISHED.has(file) ||
+    rules.findLast(({pattern}) => minimatch(file, pattern, {dot: true}))
+      ?.isPublished === true;
+
+  // Deeper ones are first, so that a folder can be empty when it's its turn.
+  const entries = readdirSync(folder, {recursive: true}).sort().reverse();
+  entries.forEach(entry => {
+    const file = path.join(folder, entry);
+    if (fs.statSync(file).isDirectory()) {
+      if (readdirSync(file).length === 0) {
+        fs.rmdirSync(file);
+      }
+    } else if (
+      path.basename(file) === '.DS_Store' ||
+      !isPublished(entry.split(path.sep).join('/'))
+    ) {
+      unlinkSync(file);
+    }
+  });
+}
+
 async function prepareNpmPackage(name) {
-  await Promise.all([
-    asyncCopyTo('LICENSE', `build/node_modules/${name}/LICENSE`),
-    asyncCopyTo(
-      `packages/${name}/package.json`,
-      `build/node_modules/${name}/package.json`
-    ),
-    asyncCopyTo(
-      `packages/${name}/README.md`,
-      `build/node_modules/${name}/README.md`
-    ),
-    asyncCopyTo(`packages/${name}/npm`, `build/node_modules/${name}`),
-  ]);
+  const source = `packages/${name}`;
+  const folder = `build/node_modules/${name}`;
+  fs.mkdirSync(folder, {recursive: true});
+  fs.copyFileSync('LICENSE', `${folder}/LICENSE`);
+  fs.copyFileSync(`${source}/package.json`, `${folder}/package.json`);
+  fs.copyFileSync(`${source}/README.md`, `${folder}/README.md`);
+  fs.cpSync(`${source}/npm`, folder, {recursive: true});
   filterOutEntrypoints(name);
   prepareESModules(name);
-  const tgzName = (
-    await asyncExecuteCommand(`npm pack build/node_modules/${name}`)
-  ).trim();
-  await asyncRimRaf(`build/node_modules/${name}`);
-  await asyncExtractTar(getTarOptions(tgzName, name));
-  unlinkSync(tgzName);
+  removeUnpublishedFiles(folder);
 }
 
 async function prepareNpmPackages() {

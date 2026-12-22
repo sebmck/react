@@ -335,8 +335,9 @@ function createSharedComponents(React, tools) {
         'send'
       ),
       createElement(FormStatus),
-      // Not an <output>, because a reset of the form replaces what's in that.
-      createElement('b', null, result, '/', optimistic, '/', state),
+      // Only one text, because a reset of the form replaces what's in here. The last
+      // release then keeps old texts in the page.
+      createElement('output', null, `${result}/${optimistic}/${state}`),
       isPending ? createElement('em', null, 'sending') : null,
       renderChildren(node, id, value)
     );
@@ -486,6 +487,7 @@ function createSharedComponents(React, tools) {
   }
 
   return {
+    Leaf,
     AllKindsOfChildren,
     EditableText,
     FormWithAction: SafeForm,

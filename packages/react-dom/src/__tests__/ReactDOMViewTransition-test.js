@@ -970,6 +970,35 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    it('keeps the overlay of a transition in the top left corner of the page', async () => {
+      const keyframesOf = {};
+      const mockAnimate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        keyframesOf[options.pseudoElement] = keyframes;
+        return mockAnimate.call(this, keyframes, options);
+      };
+      try {
+        const App = ({text}) => (
+          <ViewTransition>
+            <div>{text}</div>
+          </ViewTransition>
+        );
+        const root = ReactDOMClient.createRoot(container);
+        await act(() => startTransition(() => root.render(<App text="a" />)));
+        await act(() => startTransition(() => root.render(<App text="b" />)));
+        // It has no size, but would still be attached to all sides. From right to left,
+        // that moves it, and everything in it, to the right side of the page.
+        expect(keyframesOf['::view-transition']).toEqual({
+          width: [0, 0],
+          height: [0, 0],
+          right: ['auto', 'auto'],
+          bottom: ['auto', 'auto'],
+        });
+      } finally {
+        Element.prototype.animate = mockAnimate;
+      }
+    });
+
     it('fires onShare for paired named transitions instead of onEnter/onExit', async () => {
       const onShareA = jest.fn();
       const onExitA = jest.fn();
@@ -2015,6 +2044,65 @@ describe('ReactDOMViewTransition', () => {
       await expectSiblingsToAnimate('a deferred value');
     });
 
+    it('animates siblings that did not change, because they may move, after a pause', async () => {
+      const names = [];
+      const startViewTransition = document.startViewTransition;
+      document.startViewTransition = function (options) {
+        names.push(
+          Array.from(
+            container.querySelectorAll('i'),
+            element => !!element.style.viewTransitionName,
+          ),
+        );
+        return startViewTransition(options);
+      };
+      const setters = {};
+      // It has new elements each time, but they're the same as before.
+      function Child({name}) {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        return <u title={name === 'other' ? value : 'same'} />;
+      }
+      function Data() {
+        const [promise, setPromise] = React.useState(null);
+        setters.data = setPromise;
+        return promise !== null ? React.use(promise) : null;
+      }
+      const Content = React.memo(() => (
+        <section>
+          <p>
+            <Child name="same" />
+          </p>
+          <p>
+            <Child name="other" />
+          </p>
+        </section>
+      ));
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <div>
+            <ViewTransition>
+              <i>sibling</i>
+            </ViewTransition>
+            <Content />
+            <Data />
+          </div>,
+        ),
+      );
+      let resolve;
+      await act(() =>
+        startTransition(() => {
+          setters.same(1);
+          setters.data(new Promise(fn => (resolve = fn)));
+        }),
+      );
+      await act(() => ReactDOM.flushSync(() => setters.other(1)));
+      expect(names).toEqual([]);
+      await act(() => resolve(null));
+      expect(names).toEqual([[true]]);
+    });
+
     // In jsdom, these are empty. Then every element looks like it clips its content, and
     // that's always animated.
     function mockStyles() {
@@ -2502,7 +2590,9 @@ describe('ReactDOMViewTransition', () => {
         }
 
         const onRecoverableError = jest.fn();
-        const root = ReactDOMClient.createRoot(container, {onRecoverableError});
+        const root = ReactDOMClient.createRoot(container, {
+          onRecoverableError,
+        });
         await act(() => {
           root.render(<App show={false} />);
         });

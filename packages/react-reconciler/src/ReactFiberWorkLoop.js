@@ -403,6 +403,7 @@ import {
   scheduleGestureCommit,
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
+import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
@@ -430,8 +431,13 @@ import {
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
+  rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
-import {discardDirectUpdates} from './ReactFiberDirectUpdates';
+import {
+  Added,
+  discardDirectUpdates,
+  getFirstUpdate,
+} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
@@ -1676,6 +1682,21 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
       // Found an inconsistent store.
       return false;
     }
+    if ((node.flags & StoreConsistency) !== NoFlags) {
+      // What was updated without a fiber. That isn't in subtreeFlags, because the children
+      // can still be what's on the page, with the values from before.
+      let update = getFirstUpdate(node);
+      for (; update !== null; update = update.next) {
+        const {fiber, change, work} = update;
+        if (
+          change === Added
+            ? !isRenderConsistentWithExternalStores(fiber)
+            : work !== null && readsChangedStore(work)
+        ) {
+          return false;
+        }
+      }
+    }
     const child = node.child;
     if (node.subtreeFlags & StoreConsistency && child !== null) {
       const childrenParent = getParentOfChildren(node);
@@ -1947,7 +1968,6 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     includesBlockingLane(entangledLanes) ||
     isGestureRender(lanes) ||
     workInProgressSuspendedReason === SuspendedOnError ||
-    workInProgressRootConcurrentErrors !== null ||
     workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
     // Some boundaries wait for the next retry, and that has to look at all of them.
@@ -1977,7 +1997,11 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // The render got to the end. It may still not commit, for example because
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
-  root.finishedRender = getPausableRender(root, lanes);
+  root.finishedRender =
+    // After an error, all of it renders again.
+    workInProgressRootConcurrentErrors === null
+      ? getPausableRender(root, lanes)
+      : null;
 }
 
 // Called when a render got to something that has to hydrate first. It can continue
@@ -2404,10 +2428,17 @@ function handleThrow(root: FiberRoot, thrownValue: any): void {
     workInProgressSuspendedReason = SuspendedOnHydration;
   } else {
     // This is a regular error.
-    const isWakeable =
-      thrownValue !== null &&
-      typeof thrownValue === 'object' &&
-      typeof thrownValue.then === 'function';
+    let isWakeable = false;
+    try {
+      isWakeable =
+        thrownValue !== null &&
+        typeof thrownValue === 'object' &&
+        typeof thrownValue.then === 'function';
+    } catch (error) {
+      // Reading from it can throw, for example if it's a proxy that was revoked. Then
+      // that's the error, because everything that handles it would fail as well.
+      thrownValue = error;
+    }
 
     workInProgressSuspendedReason = isWakeable
       ? // A wakeable object was thrown by a legacy Suspense implementation.
@@ -3170,7 +3201,7 @@ function throwAndUnwindWorkLoop(
   // Return to the normal work loop. This will unwind the stack, and potentially
   // result in showing a fallback.
   resetSuspendedWorkLoopOnUnwind(unitOfWork);
-  markThrew(unitOfWork, suspendedReason !== SuspendedOnError);
+  markThrew(unitOfWork);
 
   const returnFiber = unitOfWork.return;
   try {
@@ -3318,10 +3349,14 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags} = unitOfWork;
+  const {flags, memoizedState, updateQueue} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
+  if (rendersWithKeptHooks(unitOfWork)) {
+    unitOfWork.memoizedState = memoizedState;
+    unitOfWork.updateQueue = updateQueue;
+  }
   // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
 }
@@ -4069,6 +4104,9 @@ function flushMutationEffects(): void {
   // work is current during componentDidMount/Update.
   root.current = finishedWork;
   markTreeUnsettled(finishedWork);
+  if (repairPage !== null) {
+    pendingRecoverableErrors = repairPage(pendingRecoverableErrors);
+  }
   if (__DEV__) {
     warnIfPermanentFibersPointElsewhereInDEV(finishedWork);
   }
@@ -4398,7 +4436,7 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (hydration !== null) {
+  if ((hydration as any) !== null) {
     hydration.flushHydrationEvents();
   }
 
@@ -5316,10 +5354,17 @@ function commitDoubleInvokeEffectsInDEV(root: FiberRoot) {
 }
 
 let didWarnStateUpdateForNotYetMountedComponent: Set<string> | null = null;
-export function warnAboutUpdateOnNotYetMountedFiberInDEV(fiber: Fiber) {
+export function warnAboutUpdateOnNotYetMountedFiberInDEV(
+  fiber: Fiber,
+  isHydrating: boolean,
+) {
   if (__DEV__) {
     if ((executionContext & RenderContext) !== NoContext) {
       // We let the other warning about render phase updates deal with this one.
+      return;
+    }
+    if (isHydrating && (executionContext & CommitContext) !== NoContext) {
+      // A custom element that got its properties can fire an event, or throw an error.
       return;
     }
 

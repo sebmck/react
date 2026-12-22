@@ -43,6 +43,8 @@ import {
   supportsHydration,
   supportsSingletons,
   getNextHydratableSibling,
+  getEndOfLoadingHTML,
+  waitForHTML,
   getNextHydratableSiblingAfterSingleton,
   getFirstHydratableChild,
   getFirstHydratableChildWithinContainer,
@@ -108,6 +110,9 @@ let hydrationDiffRootDEV: null | HydrationDiffNode = null;
 let hydrationErrors: Array<CapturedValue<mixed>> | null = null;
 
 let rootOrSingletonContext = false;
+
+// Where the HTML ended when this began to hydrate, if the browser was still parsing it.
+let endOfLoadingHTML: null | interface {} = null;
 
 // Builds a common ancestor tree from the root down for collecting diffs.
 function buildHydrationDiffNode(
@@ -183,6 +188,7 @@ function enterHydrationState(fiber: Fiber): boolean {
   const parentInstance: Container = fiber.stateNode.containerInfo;
   nextHydratableInstance =
     getFirstHydratableChildWithinContainer(parentInstance);
+  endOfLoadingHTML = getEndOfLoadingHTML(parentInstance);
   hydrationParentFiber = fiber;
   isHydrating = true;
   hydrationErrors = null;
@@ -203,6 +209,7 @@ function reenterHydrationStateFromDehydratedActivityInstance(
   }
   nextHydratableInstance =
     getFirstHydratableChildWithinActivityInstance(activityInstance);
+  endOfLoadingHTML = getEndOfLoadingHTML(activityInstance);
   hydrationParentFiber = fiber;
   isHydrating = true;
   hydrationErrors = null;
@@ -225,6 +232,7 @@ function reenterHydrationStateFromDehydratedSuspenseInstance(
   }
   nextHydratableInstance =
     getFirstHydratableChildWithinSuspenseInstance(suspenseInstance);
+  endOfLoadingHTML = getEndOfLoadingHTML(suspenseInstance);
   hydrationParentFiber = fiber;
   isHydrating = true;
   hydrationErrors = null;
@@ -404,7 +412,39 @@ export const HydrationMismatchException: mixed = new Error(
     "userspace. If you're seeing this, it's likely a bug in React.",
 );
 
+// Hydration can be faster than the HTML arrives. What's missing at the end of it isn't
+// a mismatch yet, so this suspends until there's more.
+function suspendIfHTMLIsLoading(fiber: Fiber, fromText: boolean): void {
+  if (endOfLoadingHTML === null) {
+    return;
+  }
+  let instance: null | Container | HydratableInstance = null;
+  if (fromText) {
+    instance = fiber.stateNode;
+  } else if (
+    hydrationParentFiber !== null &&
+    // Otherwise something else is there.
+    (nextHydratableInstance === null || rootOrSingletonContext)
+  ) {
+    const {tag, stateNode, memoizedState} = hydrationParentFiber;
+    instance =
+      tag === HostRoot
+        ? stateNode.containerInfo
+        : tag === SuspenseComponent || tag === ActivityComponent
+          ? memoizedState.dehydrated
+          : stateNode;
+  }
+  if (instance !== null) {
+    const wakeable = waitForHTML(instance, endOfLoadingHTML as any);
+    if (wakeable !== null) {
+      throw wakeable;
+    }
+  }
+}
+
 function throwOnHydrationMismatch(fiber: Fiber, fromText: boolean = false) {
+  suspendIfHTMLIsLoading(fiber, fromText);
+
   let diff = '';
   if (__DEV__) {
     // Consume the diff root for this mismatch.
@@ -438,13 +478,20 @@ function claimHydratableSingleton(fiber: Fiber): void {
   if (supportsSingletons) {
     const currentRootContainer = getRootHostContainer();
     const currentHostContext = getHostContext();
-    const instance = (fiber.stateNode = resolveSingletonInstance(
-      fiber.type,
-      fiber.pendingProps,
-      currentRootContainer,
-      currentHostContext,
-      false,
-    ));
+    let instance;
+    try {
+      instance = fiber.stateNode = resolveSingletonInstance(
+        fiber.type,
+        fiber.pendingProps,
+        currentRootContainer,
+        currentHostContext,
+        false,
+      );
+    } catch (error) {
+      // The <body> may not have arrived.
+      suspendIfHTMLIsLoading(fiber, false);
+      throw error;
+    }
 
     if (__DEV__) {
       if (!didSuspendOrErrorDEV) {
@@ -521,26 +568,38 @@ const serverNodes: ServerNodes = {
     if (typeof child !== 'object') {
       // eslint-disable-next-line react-internal/safe-string-coercion
       const text = '' + child;
-      const textInstance = canHydrateTextInstance(next, text, false);
+      const textInstance: null | TextInstance = canHydrateTextInstance(
+        next,
+        text,
+        false,
+      );
       return textInstance !== null &&
         (!__DEV__ ||
-          diffHydratedTextForDevWarnings(textInstance, text, parentProps) ===
-            null) &&
+          (diffHydratedTextForDevWarnings(
+            textInstance,
+            text,
+            parentProps,
+          ) as mixed) === null) &&
         hydrateTextInstance(textInstance, text, fiber, parentProps)
         ? textInstance
         : null;
     }
     const {type, props} = child;
-    const instance = canHydrateInstance(next, type, props, false);
+    const instance: null | Instance = canHydrateInstance(
+      next,
+      type,
+      props,
+      false,
+    );
     return instance !== null &&
       (!__DEV__ ||
         (validateHydratableInstance(type, props, hostContext) &&
-          diffHydratedPropsForDevWarnings(
+          (diffHydratedPropsForDevWarnings(
             instance,
             type,
             props,
             hostContext,
-          ) === null)) &&
+          ) as mixed) === null)) &&
       hydrateInstance(instance, type, props, hostContext, fiber)
       ? instance
       : null;

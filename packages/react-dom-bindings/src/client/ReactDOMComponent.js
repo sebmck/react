@@ -47,12 +47,15 @@ import {
 } from './ReactDOMTextarea';
 import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
+import {isTranslation} from './ReactDOMChangedOutside';
+import {waitForDefinition} from './ReactDOMLateCustomElements';
 import setTextContent, {setScriptText} from './setTextContent';
 import {
   createDangerousStringForStyles,
   setValueForStyles,
 } from './CSSPropertyOperations';
 import {SVG_NAMESPACE, MATH_NAMESPACE} from './DOMNamespaces';
+import isAttributeNameSafe from '../shared/isAttributeNameSafe';
 import isCustomElement from '../shared/isCustomElement';
 import getAttributeAlias from '../shared/getAttributeAlias';
 import possibleStandardNames from '../shared/possibleStandardNames';
@@ -1026,7 +1029,7 @@ function setChangedProps(
   const isNewImage = lastProps === null && tag === 'img';
   for (const propKey in nextProps) {
     if (isNewImage && (propKey === 'src' || propKey === 'srcSet')) {
-      // setInitialProperties sets these last.
+      // setInitialImageSource sets these last.
       continue;
     }
     const nextProp = nextProps[propKey];
@@ -1046,6 +1049,9 @@ function setChangedProps(
         isCustom,
       );
     }
+  }
+  if (isCustom && lastProps === null) {
+    waitForDefinition(domElement);
   }
 }
 
@@ -1117,19 +1123,19 @@ export function setInitialProperties(
     case 'textarea':
       initTextarea(domElement, props);
       break;
-    case 'img':
-      // Safari (and possibly Firefox) begin fetching the image as soon as the
-      // `src` or `srcSet` property is set. If we set these before other
-      // properties that can modify the request (such as crossorigin) or the
-      // resource fetch (such as sizes) then the browser will load the wrong
-      // thing or load more than one thing. So setChangedProps leaves these for last.
-      if (props.srcSet != null) {
-        setBuiltInProp(domElement, tag, 'srcSet', props.srcSet, props, null);
-      }
-      if (props.src != null) {
-        setBuiltInProp(domElement, tag, 'src', props.src, props, null);
-      }
-      break;
+  }
+}
+
+// The caller decides when an image can start to load. Safari (and possibly Firefox) begin
+// fetching it as soon as the `src` or `srcSet` property is set. If we set these before
+// other properties that can modify the request (such as crossorigin) or the resource fetch
+// (such as sizes) then the browser will load the wrong thing or load more than one thing.
+export function setInitialImageSource(domElement: Element, props: Object) {
+  if (props.srcSet != null) {
+    setBuiltInProp(domElement, 'img', 'srcSet', props.srcSet, props, null);
+  }
+  if (props.src != null) {
+    setBuiltInProp(domElement, 'img', 'src', props.src, props, null);
   }
 }
 
@@ -1713,7 +1719,10 @@ function diffHydratedCustomComponent(
     // Validate that the properties correspond to their expected values.
     switch (propKey) {
       case 'children': {
-        if (typeof value === 'string' || typeof value === 'number') {
+        if (
+          (typeof value === 'string' || typeof value === 'number') &&
+          !isTranslation(domElement.firstChild)
+        ) {
           warnForPropDifference(
             'children',
             domElement.textContent,
@@ -1846,7 +1855,11 @@ function diffHydratedGenericElement(
     // Validate that the properties correspond to their expected values.
     switch (propKey) {
       case 'children': {
-        if (typeof value === 'string' || typeof value === 'number') {
+        if (
+          tag !== 'noscript' &&
+          (typeof value === 'string' || typeof value === 'number') &&
+          !isTranslation(domElement.firstChild)
+        ) {
           warnForPropDifference(
             'children',
             domElement.textContent,
@@ -1933,7 +1946,7 @@ function diffHydratedGenericElement(
       }
       case 'autoFocus': {
         extraAttributes.delete('autofocus');
-        const serverValue = (domElement as any).autofocus;
+        const serverValue = domElement.hasAttribute('autofocus');
         warnForPropDifference(propKey, serverValue, value, serverDifferences);
         continue;
       }
@@ -2413,7 +2426,11 @@ export function hydrateProperties(
       // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
       domElement.textContent !== '' + children &&
       props.suppressHydrationWarning !== true &&
-      !checkForUnmatchedText(domElement.textContent, children)
+      // A browser that runs scripts doesn't parse what's in here. So a character
+      // that the server escaped stays escaped, and nobody sees it.
+      tag !== 'noscript' &&
+      !checkForUnmatchedText(domElement.textContent, children) &&
+      !isTranslation(domElement.firstChild)
     ) {
       return false;
     }
@@ -2439,19 +2456,55 @@ export function hydrateProperties(
   return true;
 }
 
-// Adds the listeners for a custom element's own events. React doesn't listen to these at
-// the root, because it only knows their names once an element uses them.
-export function listenToCustomEvents(domElement: Element, props: Object): void {
+// Sets what isn't in the HTML of a custom element: the listeners for its own events, and
+// the properties that can't be sent as an attribute, or that are a string there. This
+// happens in the same order as when it mounts.
+export function hydrateCustomElement(
+  domElement: Element,
+  tag: string,
+  props: Object,
+): void {
+  const element: any = domElement;
   for (const propKey in props) {
+    const value = props[propKey];
     if (
-      propKey.startsWith('on') &&
-      typeof props[propKey] === 'function' &&
-      props.hasOwnProperty(propKey) &&
-      !registrationNames.hasOwnProperty(propKey)
+      value === undefined ||
+      propKey === 'children' ||
+      propKey === 'dangerouslySetInnerHTML' ||
+      propKey === 'style' ||
+      !props.hasOwnProperty(propKey) ||
+      registrationNames.hasOwnProperty(propKey) ||
+      (typeof value === 'string' && isAttributeNameSafe(propKey))
     ) {
-      setValueForPropertyOnCustomComponent(domElement, propKey, props[propKey]);
+      continue;
     }
+    if (typeof value !== 'function' || !propKey.startsWith('on')) {
+      if (!(propKey in element)) {
+        // It would become an attribute, and the server has already sent those.
+        continue;
+      }
+      if (
+        (value === null ||
+          (value === false && typeof element[propKey] !== 'boolean')) &&
+        propKey in HTMLElement.prototype
+      ) {
+        // Every element has this property, and the missing attribute already says it.
+        // Setting it could turn this into text, such as slot="null" or title="false".
+        continue;
+      }
+      if (
+        (value === true ||
+          typeof value === 'number' ||
+          typeof value === 'bigint') &&
+        Object.is(element[propKey], value)
+      ) {
+        // The element has read it from the attribute.
+        continue;
+      }
+    }
+    setProp(domElement, tag, propKey, value, props, undefined, true);
   }
+  waitForDefinition(domElement);
 }
 
 export function diffHydratedProperties(

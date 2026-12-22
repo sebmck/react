@@ -105,6 +105,18 @@ function getParentOfRemoved(
   return parent ? getClosestInstanceFromNode(parent) : null;
 }
 
+// What isn't hydrated yet has no element that could be entered or left. Its closest
+// instance is a boundary or the root.
+function getMountedElement(inst: null | Fiber): null | Fiber {
+  return inst !== null &&
+    inst === getNearestMountedFiber(inst) &&
+    (inst.tag === HostComponent ||
+      inst.tag === HostSingleton ||
+      inst.tag === HostText)
+    ? inst
+    : null;
+}
+
 /**
  * For almost every interaction we care about, there will be both a top-level
  * `mouseover` and `mouseout` event that occurs. Only use `mouseout` so that
@@ -178,26 +190,18 @@ function extractEvents(
   let from;
   let to;
   if (isOutEvent) {
-    const related = nativeEvent.relatedTarget;
+    const related = (nativeEvent as any).relatedTarget;
     nextTargets[domEventName] = related;
     // It left the element. React may not hear about what the mouse is over next.
     lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];
     from = targetInst;
-    to = related ? getClosestInstanceFromNode(related as any) : null;
-    if (to !== null) {
-      const nearestMounted = getNearestMountedFiber(to);
-      const tag = to.tag;
-      if (
-        to !== nearestMounted ||
-        (tag !== HostComponent && tag !== HostSingleton && tag !== HostText)
-      ) {
-        to = null;
-      }
-    }
+    to = related
+      ? getMountedElement(getClosestInstanceFromNode(related as any))
+      : null;
   } else {
     // Moving to a node from outside the window, or from what's below something that
     // was removed.
-    from = overFrom;
+    from = getMountedElement(overFrom);
     to = targetInst;
   }
 

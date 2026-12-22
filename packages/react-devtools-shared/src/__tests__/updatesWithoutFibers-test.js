@@ -372,4 +372,54 @@ describe('updates without fibers', () => {
     utils.act(() => render(null));
     expect(store.roots).toHaveLength(0);
   });
+
+  // @reactVersion >= 18.0
+  it('records an update inside of components that have nothing to do', () => {
+    const Added = () => {
+      Scheduler.unstable_advanceTime(2);
+      return <i />;
+    };
+    const Counter = () => {
+      const [value, setValue] = React.useState(0);
+      set = set || setValue;
+      Scheduler.unstable_advanceTime(1);
+      return <b title={value}>{value % 2 === 1 ? <Added /> : null}</b>;
+    };
+    const Unchanged = ({children}) => {
+      Scheduler.unstable_advanceTime(10);
+      return <p>{children}</p>;
+    };
+    set = null;
+    utils.act(() =>
+      render(
+        <section>
+          <Unchanged>
+            <div>
+              <Unchanged>
+                <Counter />
+              </Unchanged>
+            </div>
+            <Unchanged />
+          </Unchanged>
+        </section>,
+      ),
+    );
+    const before = printStore(store);
+    expect(before).not.toContain('<Added>');
+    for (let value = 1; value < 5; value++) {
+      const rendered = profile(() => set(value));
+      const isAdded = value % 2 === 1;
+      expect(Object.keys(rendered).sort()).toEqual(
+        isAdded ? ['Added', 'Counter'] : ['Counter'],
+      );
+      expect(rendered.Counter.didHooksChange).toBe(true);
+      expect(rendered.Counter.self).toBe(1);
+      expect(rendered.Counter.actual).toBe(isAdded ? 3 : 1);
+      if (isAdded) {
+        expect(printStore(store)).toContain('<Added>');
+      } else {
+        expect(printStore(store)).toBe(before);
+      }
+    }
+  });
 });

@@ -136,6 +136,7 @@ import {
   getKeptMemoCache,
   currentRenderId,
   lastUncommittedRenderId,
+  takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
   getThenablesFromState,
@@ -166,6 +167,7 @@ import {requestCurrentTransition} from './ReactFiberTransition';
 import {callComponentInDEV} from './ReactFiberCallUserSpace';
 
 import {scheduleGesture} from './ReactFiberGestureScheduler';
+import hasOwnProperty from 'shared/hasOwnProperty';
 
 export type HookQueue<S, A> = {
   pending: Array<StateUpdate<S, A>> | null,
@@ -235,6 +237,8 @@ export type FunctionComponentUpdateQueue = {
   events: Array<EventFunctionPayload<any, any, any>> | null,
   stores: Array<StoreSnapshot<any>> | null,
   memoCache: MemoCache | null,
+  // What a component that uses forwardRef got, if its ref had to be left out.
+  propsWithoutRef: {[string]: any} | null,
 };
 
 type Dispatch<A> = A => void;
@@ -313,17 +317,18 @@ function checkHookInDEV(hookName: HookType, deps: mixed): void {
     currentHookNameInDev = hookName;
 
     hookTypesUpdateIndexDev++;
-    if (hookTypesDev === null) {
+    const hookTypes = hookTypesDev;
+    if (hookTypes === null) {
       if (isRecordingHookTypesDev && isMounting()) {
         hookTypesDev = [hookName];
       }
     } else if (
       isRecordingHookTypesDev &&
       isMounting() &&
-      hookTypesUpdateIndexDev === hookTypesDev.length
+      hookTypesUpdateIndexDev === hookTypes.length
     ) {
-      hookTypesDev.push(hookName);
-    } else if (hookTypesDev[hookTypesUpdateIndexDev] !== hookName) {
+      hookTypes.push(hookName);
+    } else if (hookTypes[hookTypesUpdateIndexDev] !== hookName) {
       warnOnHookMismatchInDev(hookName);
     }
 
@@ -556,8 +561,16 @@ export function renderWithHooks<Props, SecondArg>(
     }
   }
 
-  workInProgress.memoizedState = null;
-  workInProgress.updateQueue = null;
+  const hasKeptHooks =
+    current === null &&
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    workInProgress.memoizedState = null;
+    workInProgress.updateQueue = null;
+  } else if (workInProgress.updateQueue !== null) {
+    resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+  }
   workInProgress.lanes = NoLanes;
 
   // The following should have already been reset
@@ -603,6 +616,16 @@ export function renderWithHooks<Props, SecondArg>(
     ? callComponentInDEV(Component, props, secondArg)
     : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
+
+  if (hasKeptHooks) {
+    // It's still mounting, so it doesn't need to have the same number of hooks as
+    // before. If there are fewer, the others are gone.
+    if (workInProgressHook === null) {
+      workInProgress.memoizedState = null;
+    } else {
+      workInProgressHook.next = null;
+    }
+  }
 
   // Check if there was a render phase update
   if (didScheduleRenderPhaseUpdateDuringThisPass) {
@@ -1085,18 +1108,59 @@ function getNextHook(): Hook {
   return hook;
 }
 
-function getComponentUpdateQueue(): FunctionComponentUpdateQueue {
+function getComponentUpdateQueue(
+  workInProgress: Fiber,
+): FunctionComponentUpdateQueue {
   let updateQueue: FunctionComponentUpdateQueue | null =
-    currentlyRenderingFiber.updateQueue as any;
+    workInProgress.updateQueue as any;
   if (updateQueue === null) {
-    updateQueue = currentlyRenderingFiber.updateQueue = {
+    updateQueue = workInProgress.updateQueue = {
       lastEffect: null,
       events: null,
       stores: null,
       memoCache: null,
+      propsWithoutRef: null,
     };
   }
   return updateQueue;
+}
+
+// Like every other component, one that uses forwardRef gets the same props object if
+// only its state or a context changes. This is where the copy without the ref is kept.
+export function getPropsWithoutRef(
+  current: Fiber | null,
+  props: any,
+): {[string]: any} {
+  if (current !== null && current.memoizedProps === props) {
+    const updateQueue: FunctionComponentUpdateQueue | null =
+      current.updateQueue as any;
+    if (updateQueue !== null && updateQueue.propsWithoutRef !== null) {
+      return updateQueue.propsWithoutRef;
+    }
+  }
+  const propsWithoutRef: {[string]: any} = {};
+  for (const key in props) {
+    // Since `ref` should only appear in props via the JSX transform, we can
+    // assume that this is a plain object. So we don't need a
+    // hasOwnProperty check.
+    if (key !== 'ref') {
+      propsWithoutRef[key] = props[key];
+    }
+  }
+  return propsWithoutRef;
+}
+
+export function keepPropsWithoutRef(
+  workInProgress: Fiber,
+  propsWithoutRef: {[string]: any},
+): void {
+  // Without these, it only renders again if it gets other props.
+  if (
+    workInProgress.memoizedState !== null ||
+    workInProgress.dependencies !== null
+  ) {
+    getComponentUpdateQueue(workInProgress).propsWithoutRef = propsWithoutRef;
+  }
 }
 
 function resetFunctionComponentUpdateQueue(
@@ -1170,7 +1234,7 @@ function useMemoCache(size: number): Array<any> {
     warnIfInsideOfHookInDEV();
   }
   checkIsRendering();
-  const updateQueue = getComponentUpdateQueue();
+  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   let memoCache = updateQueue.memoCache;
   if (memoCache === null) {
     // It's what it had memoized before this render was interrupted.
@@ -1431,26 +1495,29 @@ function useSyncExternalStore<T>(
 
   if (storeChanged) {
     fiber.flags |= PassiveEffect;
+  }
 
-    // Unless we're rendering a blocking lane, schedule a consistency check.
-    // Right before committing, we will walk the tree and check if any of the
-    // stores were mutated.
-    const root: FiberRoot | null = getWorkInProgressRoot();
+  // Unless we're rendering a blocking lane, schedule a consistency check.
+  // Right before committing, we will walk the tree and check if any of the
+  // stores were mutated. That's also for a component that read the same as before: this
+  // render can be paused and continue after the store changed.
+  const root: FiberRoot | null = getWorkInProgressRoot();
 
-    if (root === null) {
-      throw new Error(
-        'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
-      );
-    }
+  if (root === null) {
+    throw new Error(
+      'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
+    );
+  }
 
-    if (
-      !isHydrating &&
-      // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused.
-      (isNew || !includesBlockingLane(getWorkInProgressRootRenderLanes()))
-    ) {
-      pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
-    }
+  if (
+    !isHydrating &&
+    // If a hidden tree appears, its lanes include the ones that it skipped before. Those
+    // can be blocking, but this render can still be paused. And what mounts next to
+    // something that suspends is kept until later, also if it's called again before that.
+    (currentHook === null ||
+      !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+  ) {
+    pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
   }
 
   return nextSnapshot;
@@ -1467,7 +1534,7 @@ function pushStoreConsistencyCheck<T>(
     getSnapshot,
     value: renderedSnapshot,
   };
-  const updateQueue = getComponentUpdateQueue();
+  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   if (updateQueue.stores === null) {
     updateQueue.stores = [check];
   } else {
@@ -2042,6 +2109,7 @@ function useActionStateImpl<S, P>(
     // to detect when the action function changes so we can update it in
     // an effect. If this is a rerender, it may have changed since the last one.
     actionQueueHook.memoizedState = action;
+    actionQueue.action = action;
   } else if (action !== actionQueueHook.memoizedState) {
     // A new action was passed. Update it in an effect.
     fiber.flags |= PassiveEffect;
@@ -2077,7 +2145,7 @@ function pushSimpleEffect(
     // Circular
     next: null as any,
   };
-  const updateQueue = getComponentUpdateQueue();
+  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   const lastEffect = updateQueue.lastEffect;
   if (lastEffect === null) {
     effect.next = effect;
@@ -2175,7 +2243,7 @@ function useEffectEvent<Args, Return, F: (...Array<Args>) => Return>(
     // The commit phase changes it.
     currentlyRenderingFiber.flags |= UpdateEffect;
     const payload = {ref: hook.memoizedState, nextImpl: callback};
-    const updateQueue = getComponentUpdateQueue();
+    const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
     if (updateQueue.events === null) {
       updateQueue.events = [payload];
     } else {
@@ -2246,7 +2314,7 @@ function imperativeHandleEffect<T>(
   } else if (ref !== null && ref !== undefined) {
     const refObject = ref;
     if (__DEV__) {
-      if (!refObject.hasOwnProperty('current')) {
+      if (!hasOwnProperty.call(refObject, 'current')) {
         console.error(
           'Expected useImperativeHandle() first argument to either be a ' +
             'ref callback or React.createRef() object. Instead received: %s.',
@@ -2273,6 +2341,7 @@ function useImperativeHandle<T>(
       console.error(
         'Expected useImperativeHandle() second argument to be a function ' +
           'that creates a handle. Instead received: %s.',
+        // $FlowFixMe[invalid-compare]
         create !== null ? typeof create : 'null',
       );
     }

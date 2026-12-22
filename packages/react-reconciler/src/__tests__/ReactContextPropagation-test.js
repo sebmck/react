@@ -1275,4 +1275,55 @@ describe('ReactLazyContextPropagation', () => {
       </div>,
     );
   });
+
+  // Persistent mode doesn't go straight to what reads a context.
+  // @gate !persistent
+  it('does not render what is below another provider with the same value', async () => {
+    const root = ReactNoop.createRoot();
+    const Context = React.createContext(0);
+
+    const Hook = React.memo(() => {
+      Scheduler.log('Hook ' + React.useContext(Context));
+      return null;
+    });
+    const HookWithEffect = React.memo(() => {
+      React.useEffect(() => {});
+      Scheduler.log('HookWithEffect ' + React.useContext(Context));
+      return null;
+    });
+    const Consumer = React.memo(() => (
+      <Context.Consumer>
+        {value => {
+          Scheduler.log('Consumer ' + value);
+          return null;
+        }}
+      </Context.Consumer>
+    ));
+    const Inner = React.memo(() => (
+      <Context.Provider value={-1}>
+        <Hook />
+        <HookWithEffect />
+        <Consumer />
+      </Context.Provider>
+    ));
+    const Outer = React.memo(() => {
+      Scheduler.log('Outer ' + React.useContext(Context));
+      return <Inner />;
+    });
+
+    const render = value =>
+      root.render(
+        <Context.Provider value={value}>
+          <Outer />
+          <Inner />
+        </Context.Provider>,
+      );
+    await act(() => render(1));
+    Scheduler.unstable_clearLog();
+
+    await act(() => render(2));
+    assertLog(['Outer 2']);
+    await act(() => React.startTransition(() => render(3)));
+    assertLog(['Outer 3']);
+  });
 });

@@ -9,6 +9,8 @@
 
 'use strict';
 
+import {patchMessageChannel} from '../../../../scripts/jest/patchMessageChannel';
+
 let React;
 let ReactDOMClient;
 let ReactDOM;
@@ -3979,6 +3981,7 @@ describe('FragmentRefs', () => {
     async kind => {
       const {TextEncoder} = require('util');
       global.TextEncoder ??= TextEncoder;
+      patchMessageChannel();
       const ReactDOMServer = require('react-dom/server.browser');
       const Boundary = kind === 'Suspense' ? React.Suspense : Activity;
       const logs = [];
@@ -4024,4 +4027,112 @@ describe('FragmentRefs', () => {
       expect(observed).toEqual(['outer', 'nested']);
     },
   );
+
+  describe('listeners of a Fragment', () => {
+    let ref;
+    beforeEach(async () => {
+      ref = React.createRef();
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <Fragment ref={ref}>
+            <b />
+          </Fragment>,
+        ),
+      );
+    });
+
+    it('reads the options only once', () => {
+      const removed = jest.fn();
+      const once = jest.fn();
+      const aborted = jest.fn();
+      const options = {capture: false};
+      ref.current.addEventListener('click', removed, options);
+      options.capture = true;
+      ref.current.removeEventListener('click', removed);
+
+      const onceOptions = {once: true};
+      ref.current.addEventListener('click', once, onceOptions);
+      onceOptions.capture = true;
+
+      const controller = new AbortController();
+      const signalOptions = {signal: controller.signal};
+      ref.current.addEventListener('click', aborted, signalOptions);
+      signalOptions.capture = true;
+      controller.abort();
+
+      container.firstChild.click();
+      container.firstChild.click();
+      expect(removed).toHaveBeenCalledTimes(0);
+      expect(once).toHaveBeenCalledTimes(1);
+      expect(aborted).toHaveBeenCalledTimes(0);
+    });
+
+    it('reads inherited options', async () => {
+      const phases = [];
+      const listener = event => phases.push(event.eventPhase);
+      container.firstChild.appendChild(document.createElement('i'));
+      const options = Object.create({capture: true});
+      ref.current.addEventListener('click', listener, options);
+      container.querySelector('i').click();
+      expect(phases).toEqual([Event.CAPTURING_PHASE]);
+      ref.current.removeEventListener('click', listener, true);
+      container.querySelector('i').click();
+      expect(phases.length).toBe(1);
+    });
+
+    it('does not call one that was removed while the event is dispatched', () => {
+      const controller = new AbortController();
+      const removed = jest.fn();
+      const aborted = jest.fn();
+      const kept = jest.fn();
+      ref.current.addEventListener('ping', () => {
+        ref.current.removeEventListener('ping', removed);
+        controller.abort();
+      });
+      ref.current.addEventListener('ping', removed);
+      ref.current.addEventListener('ping', aborted, {
+        signal: controller.signal,
+      });
+      ref.current.addEventListener('ping', {handleEvent: kept});
+      ref.current.dispatchEvent(new Event('ping'));
+      expect(removed).toHaveBeenCalledTimes(0);
+      expect(aborted).toHaveBeenCalledTimes(0);
+      expect(kept).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves nothing on the page after an event', () => {
+      ref.current.addEventListener('ping', event => event.target.remove());
+      ref.current.dispatchEvent(new Event('ping'));
+      expect(container.childNodes.length).toBe(1);
+
+      ref.current.addEventListener('pong', event => {
+        // It throws, because it's being dispatched already.
+        expect(() => ref.current.dispatchEvent(event)).toThrow();
+      });
+      ref.current.dispatchEvent(new Event('pong'));
+      expect(container.childNodes.length).toBe(1);
+    });
+  });
+
+  it('finds the position of children in a portal in a shadow root', async () => {
+    const ref = React.createRef();
+    const shadowRoot = document
+      .createElement('div')
+      .attachShadow({mode: 'open'});
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        createPortal(
+          <Fragment ref={ref}>
+            <b />
+          </Fragment>,
+          shadowRoot,
+        ),
+      ),
+    );
+    expect(ref.current.compareDocumentPosition(shadowRoot.firstChild)).toBe(
+      Node.DOCUMENT_POSITION_CONTAINED_BY,
+    );
+  });
 });

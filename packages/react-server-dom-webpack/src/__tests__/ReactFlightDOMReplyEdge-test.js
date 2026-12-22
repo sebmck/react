@@ -243,6 +243,40 @@ describe('ReactFlightDOMReplyEdge', () => {
     expect(streamedBuffers.flatMap(t => Array.from(t))).toEqual(expectedBytes);
   });
 
+  it('supports an empty BYOB binary ReadableStream', async () => {
+    // https://github.com/react/react/issues/38482
+    const body = await ReactServerDOMClient.encodeReply(
+      new ReadableStream({
+        type: 'bytes',
+        start(c) {
+          c.close();
+        },
+      }),
+    );
+    const stream = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(
+      await stream.getReader({mode: 'byob'}).read(new Uint8Array(8)),
+    ).toEqual({done: true, value: new Uint8Array(0)});
+
+    // Older versions send an empty Blob.
+    const oldBody = new FormData();
+    oldBody.append('0', '"$r1"');
+    oldBody.append('2', new Blob([]));
+    oldBody.append('S1', '"$o2"');
+    oldBody.append('S1', 'C');
+    const oldStream = await ReactServerDOMServer.decodeReply(
+      oldBody,
+      webpackServerMap,
+    );
+    expect(await oldStream.getReader().read()).toEqual({
+      done: true,
+      value: undefined,
+    });
+  });
+
   it('should cancel the transported ReadableStream when we are cancelled', async () => {
     const s = new ReadableStream({
       start(controller) {
