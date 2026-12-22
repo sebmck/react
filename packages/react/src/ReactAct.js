@@ -26,6 +26,12 @@ function aggregateErrors(errors: Array<mixed>): mixed {
   return errors[0];
 }
 
+function takeThrownErrors(): mixed {
+  const thrownError = aggregateErrors(ReactSharedInternals.thrownErrors);
+  ReactSharedInternals.thrownErrors.length = 0;
+  return thrownError;
+}
+
 export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
   if (__DEV__) {
     // When ReactSharedInternals.actQueue is not null, it signals to React that
@@ -53,9 +59,23 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
       ReactSharedInternals.thrownErrors.push(error);
     }
     if (ReactSharedInternals.thrownErrors.length > 0) {
+      const thrownError = takeThrownErrors();
       popActScope(prevActQueue, prevActScopeDepth);
-      const thrownError = aggregateErrors(ReactSharedInternals.thrownErrors);
-      ReactSharedInternals.thrownErrors.length = 0;
+      if (prevActScopeDepth === 0) {
+        // We're exiting the outermost `act` scope. React counts on the tasks in
+        // the queue, so flush them like we do if nothing throws.
+        flushActQueue(queue);
+        if (queue.length === 0) {
+          // Later updates aren't in this scope anymore.
+          ReactSharedInternals.actQueue = null;
+        } else {
+          // Something suspended. We can't wait for it, because we have to throw,
+          // so the next `act` scope continues with it.
+        }
+        if (ReactSharedInternals.thrownErrors.length > 0) {
+          throw aggregateErrors([thrownError, takeThrownErrors()]);
+        }
+      }
       throw thrownError;
     }
 
@@ -110,26 +130,33 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
                   ReactSharedInternals.thrownErrors.push(error);
                 }
                 if (ReactSharedInternals.thrownErrors.length > 0) {
-                  const thrownError = aggregateErrors(
-                    ReactSharedInternals.thrownErrors,
-                  );
-                  ReactSharedInternals.thrownErrors.length = 0;
-                  reject(thrownError);
+                  reject(takeThrownErrors());
                 }
               } else {
                 resolve(returnValue);
               }
             },
             error => {
+              const thrownError =
+                ReactSharedInternals.thrownErrors.length > 0
+                  ? takeThrownErrors()
+                  : error;
               popActScope(prevActQueue, prevActScopeDepth);
-              if (ReactSharedInternals.thrownErrors.length > 0) {
-                const thrownError = aggregateErrors(
-                  ReactSharedInternals.thrownErrors,
+              if (prevActScopeDepth === 0) {
+                // We're exiting the outermost `act` scope. React counts on the
+                // tasks in the queue, so flush them like we do if nothing
+                // throws.
+                flushActQueue(queue);
+                queueMacrotask(() =>
+                  recursivelyFlushAsyncActWork(
+                    undefined,
+                    () => reject(thrownError),
+                    otherError =>
+                      reject(aggregateErrors([thrownError, otherError])),
+                  ),
                 );
-                ReactSharedInternals.thrownErrors.length = 0;
-                reject(thrownError);
               } else {
-                reject(error);
+                reject(thrownError);
               }
             },
           );
@@ -184,9 +211,7 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
       }
 
       if (ReactSharedInternals.thrownErrors.length > 0) {
-        const thrownError = aggregateErrors(ReactSharedInternals.thrownErrors);
-        ReactSharedInternals.thrownErrors.length = 0;
-        throw thrownError;
+        throw takeThrownErrors();
       }
 
       return {
@@ -256,9 +281,7 @@ function recursivelyFlushAsyncActWork<T>(
       }
     }
     if (ReactSharedInternals.thrownErrors.length > 0) {
-      const thrownError = aggregateErrors(ReactSharedInternals.thrownErrors);
-      ReactSharedInternals.thrownErrors.length = 0;
-      reject(thrownError);
+      reject(takeThrownErrors());
     } else {
       resolve(returnValue);
     }
