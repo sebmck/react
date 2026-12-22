@@ -279,6 +279,51 @@ describe('ReactPartialChildren', () => {
     );
   });
 
+  it('rebases each sibling updated while a render was paused', async () => {
+    const {waitFor} = require('internal-test-utils');
+    function Row({name}) {
+      const [value, update] = useState('');
+      set[name] = update;
+      Scheduler.log(name + value);
+      return <span prop={name + value} />;
+    }
+    const root = await render(
+      <div>
+        <Row name="a" />
+        <Row name="b" />
+        <Row name="c" />
+      </div>,
+    );
+    assertLog(['a', 'b', 'c']);
+    React.startTransition(() => {
+      set.a(value => value + '1');
+      set.b(value => value + '1');
+      set.c(value => value + '1');
+    });
+    await waitFor(['a1', 'b1']);
+    ReactNoop.flushSync(() => {
+      set.a(value => value + '2');
+      set.b(value => value + '3');
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="a2" />
+        <span prop="b3" />
+        <span prop="c" />
+      </div>,
+    );
+    await act(() => {});
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="a12" />
+        <span prop="b13" />
+        <span prop="c1" />
+      </div>,
+    );
+  });
+
   it('settles if data arrives for a boundary that was deleted', async () => {
     let resolve;
     const data = new Promise(r => (resolve = r));

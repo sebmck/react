@@ -364,13 +364,20 @@ function markChanged(root: FiberRoot, fiber: Fiber, change: number): void {
 }
 
 // Called when an update was added to the queue of a node.
-export function markUpdatedWhilePaused(root: FiberRoot, fiber: Fiber): void {
+export function markUpdatedWhilePaused(
+  root: FiberRoot,
+  fiber: Fiber,
+  sharesParent: boolean,
+): void {
   if (
     root.pausedRenders !== null ||
     // Not paused anymore, but we haven't looked at it yet.
     (resumedRender !== null && currentRoot === root)
   ) {
-    markChanged(root, fiber, ++lastChange);
+    // No render can observe the queue halfway through a batch. By sharing
+    // the previous sibling's change number, markChanged can stop at their
+    // parent instead of walking all the way to the root again.
+    markChanged(root, fiber, sharesParent ? lastChange : ++lastChange);
   }
 }
 

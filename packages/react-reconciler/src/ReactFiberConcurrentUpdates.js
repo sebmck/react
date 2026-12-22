@@ -13,6 +13,7 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 
 import {
+  isAlreadyRendering,
   warnAboutUpdateOnNotYetMountedFiberInDEV,
   throwIfInfiniteUpdateLoopDetected,
 } from './ReactFiberWorkLoop';
@@ -122,7 +123,7 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
         if (source.return === previousParent) {
           addLanesToNode(source, lane);
           markChildWithWork(getPermanentFiber(previousParent), source);
-          markUpdatedWhilePaused(root, source);
+          markUpdatedWhilePaused(root, source, true);
           continue;
         }
       }
@@ -192,6 +193,7 @@ export function enqueueConcurrentUpdate(
     root: null,
     next: null,
   };
+  const previous = lastWaitingUpdate;
   addWaitingUpdate(waitingUpdate);
 
   // The fiber's `lane` field is used in some places to check if any work is
@@ -201,7 +203,7 @@ export function enqueueConcurrentUpdate(
 
   // Remember the root that the update is for, so that we add it to its queue
   // with the other updates of that root. This throws if there are too many updates.
-  return (waitingUpdate.root = getRootForUpdatedFiber(fiber));
+  return (waitingUpdate.root = getRootForUpdatedFiber(fiber, previous));
 }
 
 export function enqueueConcurrentRenderForLane(
@@ -223,7 +225,7 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
   // undefined behavior and we can change it if we need to; it just so happens
   // that, at the time of this writing, there's an internal product test that
   // happens to rely on this.
-  const root = getRootForUpdatedFiber(sourceFiber);
+  const root = getRootForUpdatedFiber(sourceFiber, null);
   markUpdateLaneFromFiberToRoot(sourceFiber, null, lane, null);
   // This render may still clear those lanes when it commits.
   const fiber = getPermanentFiber(sourceFiber);
@@ -312,7 +314,7 @@ function markUpdateLaneFromFiberToRoot(
     root = node.tag === HostRoot ? (node.stateNode as FiberRoot) : null;
   }
   if (root !== null) {
-    markUpdatedWhilePaused(root, sourceFiber);
+    markUpdatedWhilePaused(root, sourceFiber, false);
     if (isHidden && update !== null) {
       markHiddenUpdate(root, update, lane);
     }
@@ -321,7 +323,10 @@ function markUpdateLaneFromFiberToRoot(
   return isHidden || parentOrPausedParent !== null ? null : root;
 }
 
-function getRootForUpdatedFiber(updatedFiber: Fiber): FiberRoot | null {
+function getRootForUpdatedFiber(
+  updatedFiber: Fiber,
+  previous: WaitingUpdate | null,
+): FiberRoot | null {
   const sourceFiber = getPermanentFiber(updatedFiber);
   // TODO: We will detect and infinite update loop and throw even if this fiber
   // has already unmounted. This isn't really necessary but it happens to be the
@@ -329,6 +334,20 @@ function getRootForUpdatedFiber(updatedFiber: Fiber): FiberRoot | null {
   // performing this check if the updated fiber already unmounted, since it's
   // not possible for that to cause an infinite update loop.
   throwIfInfiniteUpdateLoopDetected();
+
+  // Between renders, siblings share the path that the preceding update
+  // just walked. A render or commit drains this root's updates. While
+  // either is in progress the tree can be changing, and in development
+  // the walk also checks each ancestor for warnings.
+  if (!__DEV__ && previous !== null && !isAlreadyRendering()) {
+    if (
+      previous.root !== null &&
+      sourceFiber.return !== null &&
+      sourceFiber.return === previous.fiber.return
+    ) {
+      return previous.root;
+    }
+  }
 
   // When a setState happens, we must ensure the root is scheduled. Because
   // update queues do not have a backpointer to the root, the only way to do
