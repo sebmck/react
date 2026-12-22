@@ -603,7 +603,7 @@ Nothing should be slower than in React today, so this comes before everything el
 | Rows with their own comparison, and a context that nothing reads | 🧪 Faster than today with the fixes, which aren't merged yet |
 | Clicks in long lists, keys, scrolling, nested components | 🧪 [Fixes are merged](https://github.com/sebmck/react/commit/8b7fe2f48c), and being timed |
 | Rows in a portal | 🧪 19% fewer instructions than today with the fix, which isn't merged yet |
-| Another option of a `<select>` | 🔨 A first fix took it from 58 to 41% more instructions |
+| Another option of a `<select>` | 🧪 2% fewer instructions than today with the fix, which isn't merged yet |
 | `Activity`, `Suspense`, and errors in transitions | 🔨 Without what a render needs to pause, `Suspense` and errors take about half as long. So that should only be created when a render really pauses |
 | Swap or move one of a few rows | 🔨 Moving rows without fibers works. Swapping two of 3 takes 11.2 µs instead of 11.8, and React today takes 10.6. With 100 rows it's 36 µs, and React today takes 44. Those have 8 µs of the benchmark itself in them |
 | `useTransition`, form actions and `startTransition` | 🔨 Just started |
