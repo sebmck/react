@@ -431,6 +431,10 @@ function forceUnmountCurrentAndReconcile(
   );
 }
 
+// Like every other component, one that uses forwardRef gets the same props object
+// if only its state changes. So the copies without the ref are kept.
+const propsWithoutRefs: WeakMap<interface {}, {[string]: any}> = new WeakMap();
+
 export function renderForwardRef(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -459,14 +463,18 @@ export function renderForwardRef(
     // `ref` is just a prop now, but `forwardRef` expects it to not appear in
     // the props object. This used to happen in the JSX runtime, but now we do
     // it here.
-    propsWithoutRef = {} as {[string]: any};
-    for (const key in nextProps) {
-      // Since `ref` should only appear in props via the JSX transform, we can
-      // assume that this is a plain object. So we don't need a
-      // hasOwnProperty check.
-      if (key !== 'ref') {
-        propsWithoutRef[key] = nextProps[key];
+    propsWithoutRef = propsWithoutRefs.get(nextProps);
+    if (propsWithoutRef === undefined) {
+      propsWithoutRef = {} as {[string]: any};
+      for (const key in nextProps) {
+        // Since `ref` should only appear in props via the JSX transform, we can
+        // assume that this is a plain object. So we don't need a
+        // hasOwnProperty check.
+        if (key !== 'ref') {
+          propsWithoutRef[key] = nextProps[key];
+        }
       }
+      propsWithoutRefs.set(nextProps, propsWithoutRef);
     }
   } else {
     propsWithoutRef = nextProps;
