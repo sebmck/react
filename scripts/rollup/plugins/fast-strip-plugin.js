@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const {execFileSync} = require('child_process');
+const {execFileSync, spawn} = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -17,6 +17,7 @@ const CODES_JSON = path.resolve(__dirname, '../../error-codes/codes.json');
 
 let cachedBinPath;
 const strippedCaches = new Map();
+const pendingWarmUps = new Map();
 
 // Compiles scripts/rollup/fast-strip/main.rs once (atomically) into a content-hashed
 // binary in os.tmpdir() so temp checkouts (e.g. buildInCopy) reuse the compiled binary
@@ -59,7 +60,7 @@ function ensureBinary() {
   return cachedBinPath;
 }
 
-function walkPackageJsFiles(rootDir, out) {
+function walkPackageJsFiles(rootDir, out, isTopLevel) {
   const entries = fs.readdirSync(rootDir, {withFileTypes: true});
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -68,61 +69,56 @@ function walkPackageJsFiles(rootDir, out) {
       name === '__tests__' ||
       name === 'npm' ||
       name === 'node_modules' ||
-      name === '.git'
+      name === '.git' ||
+      (isTopLevel && name.startsWith('react-devtools'))
     ) {
       continue;
     }
     const full = path.join(rootDir, name);
     if (entry.isDirectory()) {
-      walkPackageJsFiles(full, out);
+      walkPackageJsFiles(full, out, false);
     } else if (name.endsWith('.js')) {
       out.push(full);
     }
   }
 }
 
-// Strips all packages/**/*.js files once per process in parallel via Rust, returning
-// an in-memory Map<absPath, {plain, prodErr}> with zero temp files on disk.
-function getStrippedMap(options) {
-  const {stripUseStrict, includeErrorCodes} = options;
-  const cacheKey = `${process.cwd()}|${stripUseStrict ? 1 : 0}|${includeErrorCodes ? 1 : 0}`;
-  let map = strippedCaches.get(cacheKey);
-  if (map !== undefined) {
-    return map;
-  }
+function getCacheKey(options) {
+  return `${process.cwd()}|${options.stripUseStrict ? 1 : 0}|${options.includeErrorCodes ? 1 : 0}`;
+}
+
+function getStripInvocation(options) {
   const bin = ensureBinary();
   if (bin === null) {
     return null;
   }
-
   const packagesDir = path.resolve(process.cwd(), 'packages');
   if (!fs.existsSync(packagesDir)) {
     return null;
   }
   const files = [];
-  walkPackageJsFiles(packagesDir, files);
+  walkPackageJsFiles(packagesDir, files, true);
   if (files.length === 0) {
     return null;
   }
-
   const args = ['--stdout-bundle'];
-  if (stripUseStrict) {
+  if (options.stripUseStrict) {
     args.push('--strip-use-strict');
   }
-  if (includeErrorCodes) {
+  if (options.includeErrorCodes) {
     const localCodes = path.resolve(
       process.cwd(),
       'scripts/error-codes/codes.json'
     );
     args.push('--codes', fs.existsSync(localCodes) ? localCodes : CODES_JSON);
   }
+  return {bin, args, packagesDir, stdinText: files.join('\n')};
+}
 
-  const buf = execFileSync(bin, args, {
-    input: files.join('\n'),
-    maxBuffer: 256 * 1024 * 1024,
-  });
-
-  map = new Map();
+// Indexes binary stdout frames into lightweight buffer-slice descriptors; UTF-8 strings
+// are decoded lazily on first transform() hit so unused files cost zero allocations.
+function indexStdoutBuffer(buf, packagesDir) {
+  const map = new Map();
   let offset = 0;
   const realRoot = fs.realpathSync(packagesDir);
   const needsRealAlias = realRoot !== packagesDir;
@@ -134,22 +130,107 @@ function getStrippedMap(options) {
 
     const plainLen = buf.readUInt32LE(offset);
     offset += 4;
-    const plain = buf.toString('utf8', offset, offset + plainLen);
+    const plainOff = offset;
     offset += plainLen;
 
     const errLen = buf.readUInt32LE(offset);
     offset += 4;
-    const prodErr =
-      errLen > 0 ? buf.toString('utf8', offset, offset + errLen) : plain;
+    const errOff = offset;
     offset += errLen;
 
-    const entry = {plain, prodErr};
+    const entry = {
+      buf,
+      plainOff,
+      plainLen,
+      errOff,
+      errLen,
+      plain: undefined,
+      prodErr: undefined,
+    };
     map.set(filePath, entry);
     if (needsRealAlias && filePath.startsWith(packagesDir)) {
       map.set(realRoot + filePath.slice(packagesDir.length), entry);
     }
   }
+  return map;
+}
 
+function readEntry(entry, minifyErrorCodes) {
+  if (minifyErrorCodes && entry.errLen > 0) {
+    if (entry.prodErr === undefined) {
+      entry.prodErr = entry.buf.toString(
+        'utf8',
+        entry.errOff,
+        entry.errOff + entry.errLen
+      );
+    }
+    return entry.prodErr;
+  }
+  if (entry.plain === undefined) {
+    entry.plain = entry.buf.toString(
+      'utf8',
+      entry.plainOff,
+      entry.plainOff + entry.plainLen
+    );
+  }
+  return entry.plain;
+}
+
+// Starts Rust stripping asynchronously so it overlaps with asyncRimRaf + import('rolldown').
+function warmUp(options) {
+  const cacheKey = getCacheKey(options);
+  if (strippedCaches.has(cacheKey)) {
+    return Promise.resolve(strippedCaches.get(cacheKey));
+  }
+  if (pendingWarmUps.has(cacheKey)) {
+    return pendingWarmUps.get(cacheKey);
+  }
+  const inv = getStripInvocation(options);
+  if (inv === null) {
+    return Promise.resolve(null);
+  }
+  const promise = new Promise((resolve, reject) => {
+    const child = spawn(inv.bin, inv.args, {stdio: ['pipe', 'pipe', 'pipe']});
+    const chunks = [];
+    const errChunks = [];
+    child.stdout.on('data', c => chunks.push(c));
+    child.stderr.on('data', c => errChunks.push(c));
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code !== 0) {
+        reject(
+          new Error(
+            `fast-strip exited with code ${code}: ${Buffer.concat(errChunks).toString('utf8')}`
+          )
+        );
+        return;
+      }
+      const map = indexStdoutBuffer(Buffer.concat(chunks), inv.packagesDir);
+      strippedCaches.set(cacheKey, map);
+      pendingWarmUps.delete(cacheKey);
+      resolve(map);
+    });
+    child.stdin.end(inv.stdinText);
+  });
+  pendingWarmUps.set(cacheKey, promise);
+  return promise;
+}
+
+function getStrippedMapSync(options) {
+  const cacheKey = getCacheKey(options);
+  let map = strippedCaches.get(cacheKey);
+  if (map !== undefined) {
+    return map;
+  }
+  const inv = getStripInvocation(options);
+  if (inv === null) {
+    return null;
+  }
+  const buf = execFileSync(inv.bin, inv.args, {
+    input: inv.stdinText,
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  map = indexStdoutBuffer(buf, inv.packagesDir);
   strippedCaches.set(cacheKey, map);
   return map;
 }
@@ -160,14 +241,21 @@ function isAvailable() {
 
 // Drop-in replacement for rollup-plugin-flow-remove-types in the real build.
 function createFastFlowPlugin() {
-  const map = getStrippedMap({stripUseStrict: false, includeErrorCodes: false});
+  const opts = {stripUseStrict: false, includeErrorCodes: false};
+  const cacheKey = getCacheKey(opts);
+  let map = strippedCaches.get(cacheKey);
   let fallbackFlowRemoveTypes = null;
   return {
     name: 'rollup-plugin-fast-strip-flow',
-    transform(code, id) {
+    async transform(code, id) {
+      if (map === undefined) {
+        map = pendingWarmUps.has(cacheKey)
+          ? await pendingWarmUps.get(cacheKey)
+          : getStrippedMapSync(opts);
+      }
       const entry = map && map.get(id);
       if (entry !== undefined) {
-        return {code: entry.plain, map: null};
+        return {code: readEntry(entry, false), map: null};
       }
       fallbackFlowRemoveTypes ??= require('flow-remove-types');
       return {code: fallbackFlowRemoveTypes(code).toString(), map: null};
@@ -178,20 +266,21 @@ function createFastFlowPlugin() {
 // Fast transform plugin for FAST_BUILD=1: strips Flow, removes 'use strict', and
 // optionally minifies production error codes in one pre-computed Rust pass.
 function createFastTransformPlugin({minifyErrorCodes}) {
-  const map = getStrippedMap({
-    stripUseStrict: true,
-    includeErrorCodes: true,
-  });
+  const opts = {stripUseStrict: true, includeErrorCodes: true};
+  const cacheKey = getCacheKey(opts);
+  let map = strippedCaches.get(cacheKey);
   let fallbackFlowRemoveTypes = null;
   return {
     name: 'rollup-plugin-fast-strip',
-    transform(code, id) {
+    async transform(code, id) {
+      if (map === undefined) {
+        map = pendingWarmUps.has(cacheKey)
+          ? await pendingWarmUps.get(cacheKey)
+          : getStrippedMapSync(opts);
+      }
       const entry = map && map.get(id);
       if (entry !== undefined) {
-        return {
-          code: minifyErrorCodes ? entry.prodErr : entry.plain,
-          map: null,
-        };
+        return {code: readEntry(entry, minifyErrorCodes), map: null};
       }
       if (code.includes('@flow')) {
         fallbackFlowRemoveTypes ??= require('flow-remove-types');
@@ -209,6 +298,7 @@ function createFastTransformPlugin({minifyErrorCodes}) {
 
 module.exports = {
   isAvailable,
+  warmUp,
   createFastFlowPlugin,
   createFastTransformPlugin,
 };

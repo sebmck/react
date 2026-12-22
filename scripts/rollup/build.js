@@ -1,22 +1,13 @@
 'use strict';
 
-const closure = require('./plugins/closure-plugin');
 const shortenHydrationNames = require('./plugins/hydration-names-plugin');
-const {
-  groupFunctions,
-  simplify,
-  declareVariablesOnce,
-} = require('./plugins/compression-plugins');
-const replace = require('@rollup/plugin-replace');
 const chalk = require('chalk');
-const resolve = require('@rollup/plugin-node-resolve').nodeResolve;
 const fs = require('fs');
+const os = require('os');
 const {performance} = require('perf_hooks');
 const argv = require('minimist')(process.argv.slice(2));
 const Modules = require('./modules');
 const Bundles = require('./bundles');
-const Stats = require('./stats');
-const sizes = require('./plugins/sizes-plugin');
 const useForks = require('./plugins/use-forks-plugin');
 const cachedTransforms = require('./plugins/cached-transforms-plugin');
 const fastStrip = require('./plugins/fast-strip-plugin');
@@ -26,7 +17,6 @@ const externalRuntime = require('./plugins/external-runtime-plugin');
 const Packaging = require('./packaging');
 const {selectShard, writeShardTimings} = require('./sharding');
 const {asyncRimRaf} = require('./utils');
-const codeFrame = require('@babel/code-frame').default;
 const Wrappers = require('./wrappers');
 const {
   isESModuleOfApp,
@@ -34,6 +24,27 @@ const {
   writeESModuleEntries,
   checkWhatBundlersLeaveOut,
 } = require('./es-modules');
+
+// Lazy-loaded heavy modules not needed by FAST_BUILD=1 (saves ~175 ms startup).
+let _closure;
+const getClosure = () => (_closure ??= require('./plugins/closure-plugin'));
+let _compression;
+const getCompression = () =>
+  (_compression ??= require('./plugins/compression-plugins'));
+let _replace;
+const getReplace = () => (_replace ??= require('@rollup/plugin-replace'));
+let _nodeResolve;
+const getNodeResolve = () =>
+  (_nodeResolve ??= require('@rollup/plugin-node-resolve').nodeResolve);
+let _Stats;
+const getStats = () => (_Stats ??= require('./stats'));
+let _sizes;
+const getSizes = () => (_sizes ??= require('./plugins/sizes-plugin'));
+let _codeFrame;
+const getCodeFrame = () =>
+  (_codeFrame ??= require('@babel/code-frame').default);
+let rolldownPromise = null;
+const getRolldown = () => (rolldownPromise ??= import('rolldown'));
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
 
@@ -113,28 +124,38 @@ const requestedBundleNames = parseRequestedNames(
 const forcePrettyOutput = argv.pretty;
 const isWatchMode = argv.watch;
 
-// Non-ES2015 stuff applied before closure compiler.
-const babelPlugins = [
-  // These plugins filter out non-ES2015.
-  ['@babel/plugin-proposal-class-properties', {loose: true}],
-  'syntax-trailing-function-commas',
-  // These use loose mode which avoids embedding a runtime.
-  // TODO: Remove object spread from the source. Prefer Object.assign instead.
-  [
-    '@babel/plugin-proposal-object-rest-spread',
-    {loose: true, useBuiltIns: true},
-  ],
-  ['@babel/plugin-transform-template-literals', {loose: true}],
-  // TODO: Remove for...of from the source. It requires a runtime to be embedded.
-  '@babel/plugin-transform-for-of',
-  // TODO: Remove array spread from the source. Prefer .apply instead.
-  ['@babel/plugin-transform-spread', {loose: true, useBuiltIns: true}],
-  '@babel/plugin-transform-parameters',
-  // TODO: Remove array destructuring from the source. Requires runtime.
-  ['@babel/plugin-transform-destructuring', {loose: true, useBuiltIns: true}],
-  // Transform Object spread to shared/assign
-  require('../babel/transform-object-assign'),
-];
+// Non-ES2015 stuff applied before closure compiler (lazy-loaded so FAST_BUILD=1
+// skips loading @babel/types + @babel/helper-module-imports, saving ~24 ms).
+let _babelPlugins;
+function getBabelPlugins() {
+  if (_babelPlugins === undefined) {
+    _babelPlugins = [
+      // These plugins filter out non-ES2015.
+      ['@babel/plugin-proposal-class-properties', {loose: true}],
+      'syntax-trailing-function-commas',
+      // These use loose mode which avoids embedding a runtime.
+      // TODO: Remove object spread from the source. Prefer Object.assign instead.
+      [
+        '@babel/plugin-proposal-object-rest-spread',
+        {loose: true, useBuiltIns: true},
+      ],
+      ['@babel/plugin-transform-template-literals', {loose: true}],
+      // TODO: Remove for...of from the source. It requires a runtime to be embedded.
+      '@babel/plugin-transform-for-of',
+      // TODO: Remove array spread from the source. Prefer .apply instead.
+      ['@babel/plugin-transform-spread', {loose: true, useBuiltIns: true}],
+      '@babel/plugin-transform-parameters',
+      // TODO: Remove array destructuring from the source. Requires runtime.
+      [
+        '@babel/plugin-transform-destructuring',
+        {loose: true, useBuiltIns: true},
+      ],
+      // Transform Object spread to shared/assign
+      require('../babel/transform-object-assign'),
+    ];
+  }
+  return _babelPlugins;
+}
 
 const babelToES5Plugins = [
   // These plugins transform DEV mode. Closure compiler deals with these in PROD.
@@ -157,7 +178,7 @@ function getBabelConfig(
     babelrc: false,
     configFile: false,
     presets: [],
-    plugins: [...babelPlugins],
+    plugins: [...getBabelPlugins()],
     babelHelpers: 'bundled',
     sourcemap: false,
   };
@@ -292,28 +313,31 @@ function isProfilingBundleType(bundleType) {
 
 // Resolves imports of React's own packages like Node does. Otherwise they lead to
 // the ES modules for apps, which only exist after a build.
-function resolveOwnPackages() {
+function resolveOwnPackages(withFilter) {
+  const handler = (importee, importer) =>
+    importer && /^react(-dom)?(\/|$)/.test(importee)
+      ? require.resolve(importee)
+      : null;
   return {
     name: 'resolve-own-packages',
-    resolveId(importee, importer) {
-      return importer && /^react(-dom)?(\/|$)/.test(importee)
-        ? require.resolve(importee)
-        : null;
-    },
+    resolveId: withFilter
+      ? {filter: {id: /^react(-dom)?(\/|$)/}, handler}
+      : handler,
   };
 }
 
-function forbidFBJSImports() {
+function forbidFBJSImports(withFilter) {
+  const handler = (importee, importer) => {
+    if (/^fbjs\//.test(importee)) {
+      throw new Error(
+        `Don't import ${importee} (found in ${importer}). ` +
+          `Use the utilities in packages/shared/ instead.`
+      );
+    }
+  };
   return {
     name: 'forbidFBJSImports',
-    resolveId(importee, importer) {
-      if (/^fbjs\//.test(importee)) {
-        throw new Error(
-          `Don't import ${importee} (found in ${importer}). ` +
-            `Use the utilities in packages/shared/ instead.`
-        );
-      }
-    },
+    resolveId: withFilter ? {filter: {id: /^fbjs\//}, handler} : handler,
   };
 }
 
@@ -341,7 +365,7 @@ function getPlugins(
       !IS_FAST_BUILD && isBundleOfESModules(bundle, bundleType);
 
     const getReplacePlugin = () =>
-      replace({
+      getReplace()({
         preventAssignment: true,
         values: {
           __DEV__: isProduction ? 'false' : 'true',
@@ -404,6 +428,10 @@ function getPlugins(
       !updateBabelOptions &&
       fastStrip.isAvailable();
 
+    const isRolldown = usesRolldown(bundle, bundleType);
+    const dynamicFeatureFlagsHandler = id =>
+      id === 'ReactFeatureFlagsDynamic' ? resolveDynamicFeatureFlags() : null;
+
     return [
       // Keep dynamic imports as externals
       dynamicImports(),
@@ -415,21 +443,22 @@ function getPlugins(
         },
       },
       // Shim any modules that need forking in this environment.
-      useForks(forks),
+      useForks(forks, isRolldown),
       {
         name: 'experimental-feature-flags',
-        resolveId(id) {
-          return id === 'ReactFeatureFlagsDynamic'
-            ? resolveDynamicFeatureFlags()
-            : null;
-        },
+        resolveId: isRolldown
+          ? {
+              filter: {id: /^ReactFeatureFlagsDynamic$/},
+              handler: dynamicFeatureFlagsHandler,
+            }
+          : dynamicFeatureFlagsHandler,
       },
       // Ensure we don't try to bundle any fbjs modules.
-      forbidFBJSImports(),
-      resolveOwnPackages(),
+      forbidFBJSImports(isRolldown),
+      resolveOwnPackages(isRolldown),
       // Use Node resolution mechanism. Rolldown can do this itself, and faster.
       !IS_FAST_BUILD &&
-        resolve({
+        getNodeResolve()({
           // `external` rollup config takes care of marking builtins as externals
           preferBuiltins: false,
         }),
@@ -470,7 +499,7 @@ function getPlugins(
           );
         },
       },
-      needsCompression && groupFunctions(),
+      needsCompression && getCompression().groupFunctions(),
       // For production builds, compile with Closure. We do this even for the
       // "non-minified" production builds because Closure is much better at
       // minification than what most applications use. During this step, we do
@@ -483,7 +512,7 @@ function getPlugins(
       // are only for whitespace and symbol renaming; they don't map back to
       // before Closure was applied.
       needsMinifiedByClosure &&
-        closure({
+        getClosure()({
           compilation_level: 'SIMPLE',
           language_in: 'ECMASCRIPT_2020',
           language_out:
@@ -516,8 +545,8 @@ function getPlugins(
           // takes care of it.
           renaming: false,
         }),
-      needsCompression && simplify(),
-      needsCompression && declareVariablesOnce(),
+      needsCompression && getCompression().simplify(),
+      needsCompression && getCompression().declareVariablesOnce(),
       needsMinifiedByClosure &&
         // Add the whitespace back
         require('rollup-plugin-prettier')({
@@ -546,9 +575,9 @@ function getPlugins(
       },
       // Record bundle size.
       !IS_FAST_BUILD &&
-        sizes({
+        getSizes()({
           getSize: (size, gzip) => {
-            const currentSizes = Stats.currentBuildResults.bundleSizes;
+            const currentSizes = getStats().currentBuildResults.bundleSizes;
             const recordIndex = currentSizes.findIndex(
               record =>
                 record.filename === filename && record.bundleType === bundleType
@@ -785,7 +814,7 @@ async function createBundle(bundle, bundleType) {
 }
 
 async function buildWithRolldown(rollupConfig, outputPath, format, define) {
-  const {rolldown} = await import('rolldown');
+  const {rolldown} = await getRolldown();
   const result = await rolldown({
     input: rollupConfig.input,
     treeshake: rollupConfig.treeshake,
@@ -870,7 +899,7 @@ function handleRollupError(error) {
     const rawLines = fs.readFileSync(file, 'utf-8');
     // column + 1 is required due to rollup counting column start position from 0
     // whereas babel-code-frame counts from 1
-    const frame = codeFrame(rawLines, line, column + 1, {
+    const frame = getCodeFrame()(rawLines, line, column + 1, {
       highlightCode: true,
     });
     console.error(frame);
@@ -884,12 +913,28 @@ function handleRollupError(error) {
 
 // Most of the time, a build waits for Closure, which is another process. CI splits the
 // bundles by how long each one takes, so there they have to run one at a time.
-const CONCURRENT_BUNDLES = process.env.CI ? 1 : 4;
+const CONCURRENT_BUNDLES = process.env.CI
+  ? 1
+  : IS_FAST_BUILD
+    ? Math.max(4, os.cpus().length)
+    : 4;
 
 async function buildEverything() {
+  // Start Rust pre-strip and Rolldown ESM import in parallel with cleaning build/.
+  const warmUpPromise =
+    !isWatchMode && fastStrip.isAvailable()
+      ? fastStrip.warmUp({
+          stripUseStrict: IS_FAST_BUILD,
+          includeErrorCodes: IS_FAST_BUILD,
+        })
+      : Promise.resolve();
+  if (IS_FAST_BUILD) {
+    getRolldown();
+  }
   if (!argv['unsafe-partial']) {
     await asyncRimRaf('build');
   }
+  await warmUpPromise;
 
   let bundles = [];
   // eslint-disable-next-line no-for-of-loops/no-for-of-loops
@@ -954,6 +999,7 @@ async function buildEverything() {
   if (IS_FAST_BUILD) {
     return;
   }
+  const Stats = getStats();
   console.log(Stats.printResults());
   if (!forcePrettyOutput) {
     Stats.saveResults();

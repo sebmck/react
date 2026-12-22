@@ -2122,7 +2122,13 @@ fn main() {
                         if do_strip_strict {
                             plain = strip_use_strict(&plain);
                         }
-                        let minified = err_map_ref.as_ref().map(|map| minify_error_codes(&plain, map));
+                        let minified = err_map_ref.as_ref().and_then(|map| {
+                            if !plain.contains("Error(") {
+                                return None;
+                            }
+                            let m = minify_error_codes(&plain, map);
+                            if m == plain { None } else { Some(m) }
+                        });
                         out.push((src_path.clone(), plain, minified));
                     }
                     out
