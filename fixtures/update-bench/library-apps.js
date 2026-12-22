@@ -46,7 +46,7 @@ const LAST_BATCHES = 6;
 
 // It goes on until both halves of the rounds agree about each build, as if there were two
 // copies of it. If they don't after this many, the result is unclear.
-const MIN_ROUNDS = 4;
+const ROUNDS_AT_ONCE = 4;
 const MAX_ROUNDS = 20;
 const MAX_NOISE = 0.01;
 
@@ -164,13 +164,14 @@ const measure = {
 
 // Uses the app in a new browser, so that nothing is compiled yet.
 // `seed` changes how V8 lays out its tables, so a round isn't just a copy of another.
-function countInstructions(script, css, name, counters, seed) {
+function countInstructions(script, css, name, seed) {
   const flags = `--random-seed=${seed} --hash-seed=${seed}`;
   return withApp(
     script,
     css,
     async (page, browser) => {
       const processId = await findRendererProcess(browser);
+      const counters = startCounters();
       const batches = [];
       for (let i = 0; i < BATCHES; i++) {
         const before = await counters.read(processId);
@@ -179,6 +180,7 @@ function countInstructions(script, css, name, counters, seed) {
           ((await counters.read(processId)) - before) / MEASURED / 1e6
         );
       }
+      counters.stop();
       const last = batches.slice(-LAST_BATCHES).sort((a, b) => a - b);
       return {
         first:
@@ -265,35 +267,29 @@ function checkPages(pages) {
   }
 }
 
-async function compareInstructions(
-  builds,
-  scripts,
-  css,
-  label,
-  action,
-  counters
-) {
+async function compareInstructions(builds, scripts, css, label, action) {
   const runs = builds.map(() => []);
   const getValues = key => runs.map(rounds => rounds.map(run => run[key]));
   const isUnclear = key => getNoise(getValues(key)) > MAX_NOISE;
-  for (
-    let round = 0;
-    round < MIN_ROUNDS ||
-    (round < MAX_ROUNDS && (isUnclear('first') || isUnclear('last')));
-    round++
-  ) {
-    for (let i = 0; i < builds.length; i++) {
-      runs[i].push(
-        await countInstructions(
-          scripts[i].normal,
-          css,
-          action,
-          counters,
-          round + 1
-        )
-      );
-    }
-  }
+  do {
+    const next = runs[0].length + 1;
+    // Other work on the machine doesn't change these counts, so they can run together.
+    await Promise.all(
+      Array.from({length: ROUNDS_AT_ONCE}, async (_, i) => {
+        for (let build = 0; build < builds.length; build++) {
+          runs[build][next - 1 + i] = await countInstructions(
+            scripts[build].normal,
+            css,
+            action,
+            next + i
+          );
+        }
+      })
+    );
+  } while (
+    runs[0].length < MAX_ROUNDS &&
+    (isUnclear('first') || isUnclear('last'))
+  );
   for (const [key, when] of [
     ['first', 'the first times'],
     ['last', 'after many times'],
@@ -338,60 +334,54 @@ async function main() {
   const metrics = process.env.METRIC
     ? [process.env.METRIC]
     : Object.keys(METRICS);
-  const counters = metrics.includes('instructions') ? startCounters() : null;
-  try {
-    for (const metric of metrics) {
-      console.log(
-        METRICS[metric].padEnd(48) +
-          builds.map(({name}) => name.padStart(20)).join('')
-      );
-      for (const name of names) {
-        const scripts = [];
-        for (const build of builds) {
-          scripts.push({
-            normal: (await bundleApp(build, name)).text,
-            counted: (await bundleApp(build, name, [countRenders])).text,
-          });
-        }
-        const css = getCSS(name);
-        let actions = selected.get(name);
-        if (actions.length === 0) {
-          actions = await withApp(scripts[0].normal, css, page =>
-            page.evaluate(() => window.actionNames)
+  for (const metric of metrics) {
+    console.log(
+      METRICS[metric].padEnd(48) +
+        builds.map(({name}) => name.padStart(20)).join('')
+    );
+    for (const name of names) {
+      const scripts = [];
+      for (const build of builds) {
+        scripts.push({
+          normal: (await bundleApp(build, name)).text,
+          counted: (await bundleApp(build, name, [countRenders])).text,
+        });
+      }
+      const css = getCSS(name);
+      let actions = selected.get(name);
+      if (actions.length === 0) {
+        actions = await withApp(scripts[0].normal, css, page =>
+          page.evaluate(() => window.actionNames)
+        );
+      }
+      if (metric === 'instructions') {
+        for (const action of actions) {
+          await compareInstructions(
+            builds,
+            scripts,
+            css,
+            `${name}, ${action}`,
+            action
           );
         }
-        if (metric === 'instructions') {
-          for (const action of actions) {
-            await compareInstructions(
-              builds,
-              scripts,
-              css,
-              `${name}, ${action}`,
-              action,
-              counters
-            );
-          }
-          continue;
-        }
-        const runs = builds.map(() => []);
-        // How often components render is the same each time.
-        const rounds = metric === 'renders' ? 1 : 3;
-        for (let round = 0; round < rounds; round++) {
-          for (let i = 0; i < builds.length; i++) {
-            runs[i].push(await measure[metric](scripts[i], css, actions));
-          }
-        }
-        for (const action of actions) {
-          const values = runs.map(all => all.map(run => run[action].value));
-          saveRuns(`${METRICS[metric]}: ${name}, ${action}`, builds, values);
-          printRow(`${name}, ${action}`, values.map(getMedian), 0);
-          checkPages(runs.flat().map(run => run[action].page));
+        continue;
+      }
+      const runs = builds.map(() => []);
+      // How often components render is the same each time.
+      const rounds = metric === 'renders' ? 1 : 3;
+      for (let round = 0; round < rounds; round++) {
+        for (let i = 0; i < builds.length; i++) {
+          runs[i].push(await measure[metric](scripts[i], css, actions));
         }
       }
-      console.log();
+      for (const action of actions) {
+        const values = runs.map(all => all.map(run => run[action].value));
+        saveRuns(`${METRICS[metric]}: ${name}, ${action}`, builds, values);
+        printRow(`${name}, ${action}`, values.map(getMedian), 0);
+        checkPages(runs.flat().map(run => run[action].page));
+      }
     }
-  } finally {
-    counters?.stop();
+    console.log();
   }
 }
 
