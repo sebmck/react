@@ -9,7 +9,7 @@
 // of this checkout stay as they are.
 //
 //   PATCHES=a.patch,b.patch   Apply these first.
-//   DEV=1            Make a development build.
+//   DEV=1            Make a development build, with the runtime of Fast Refresh.
 //   SERVER=1         Also build react-dom/server and Server Components for Node, for
 //                    compare-hydration.js, compare-server.js and compare-flight.js.
 //   COMPLETE=1       Make both, with everything that an app or its tests could use, for
@@ -38,6 +38,7 @@ const ENTRY_POINTS =
       'jsx-runtime.react-server,react-dom.react-server,' +
       'react-server-dom-webpack-server.node,react-server-dom-webpack-client.node'
     : '') +
+  (process.env.DEV === '1' ? ',react-refresh/runtime' : '') +
   (IS_COMPLETE
     ? ',react.react-server,react-jsx,react-compiler-runtime,react-dom.react-server,' +
       'react-dom-server,react-dom/test-utils,react-dom/profiling,react-is,' +

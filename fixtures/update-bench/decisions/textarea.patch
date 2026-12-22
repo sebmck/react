@@ -1,0 +1,64 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMComponent.js b/packages/react-dom-bindings/src/client/ReactDOMComponent.js
+index ca24916..e0aff35 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMComponent.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMComponent.js
+@@ -1762,6 +1762,7 @@ export function updateProperties(
+     case 'textarea': {
+       let value = null;
+       let defaultValue = null;
++      let children = null;
+       for (const propKey in lastProps) {
+         const lastProp = lastProps[propKey];
+         if (
+@@ -1775,7 +1776,7 @@ export function updateProperties(
+               break;
+             }
+             case 'children': {
+-              // TODO: This doesn't actually do anything if it updates.
++              children = nextProp;
+               break;
+             }
+             // defaultValue is ignored by setProp
+@@ -1809,7 +1810,7 @@ export function updateProperties(
+               break;
+             }
+             case 'children': {
+-              // TODO: This doesn't actually do anything if it updates.
++              children = nextProp;
+               break;
+             }
+             case 'dangerouslySetInnerHTML': {
+@@ -1835,7 +1836,7 @@ export function updateProperties(
+           }
+         }
+       }
+-      updateTextarea(domElement, value, defaultValue);
++      updateTextarea(domElement, value, defaultValue, children);
+       return;
+     }
+     case 'option': {
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMTextarea.js b/packages/react-dom-bindings/src/client/ReactDOMTextarea.js
+index be6b208..6d58191 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMTextarea.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMTextarea.js
+@@ -65,8 +65,13 @@ export function updateTextarea(
+   element: Element,
+   value: ?string,
+   defaultValue: ?string,
++  children: ?string,
+ ) {
+   const node: HTMLTextAreaElement = element as any;
++  if (value == null && defaultValue == null) {
++    // Children are like a default value, also when it updates.
++    defaultValue = isArray(children) ? children[0] : children;
++  }
+   if (value != null) {
+     // Cast `value` to a string to ensure the value is set correctly. While
+     // browsers typically do this as necessary, jsdom doesn't.
+@@ -179,5 +184,5 @@ export function restoreControlledTextareaState(
+   props: Object,
+ ) {
+   // DOM component is still mounted; update
+-  updateTextarea(element, props.value, props.defaultValue);
++  updateTextarea(element, props.value, props.defaultValue, props.children);
+ }
