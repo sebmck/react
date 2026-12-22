@@ -1,10 +1,11 @@
 'use strict';
 
 // Counts the instructions that one update of 4,000 rows takes, for each kind of
-// row in src/row-kinds.js. Other work on the machine doesn't change that, so it
-// doesn't have to be quiet, unlike for `yarn rows`. It works on a Mac, and on Linux
-// with what process-counters.py says. Never compare counts from different kinds of
-// processors, not even as a percentage: each has its own instructions.
+// row in src/row-kinds.js. With --updates, it does that for the cases of updates.js
+// instead. Other work on the machine doesn't change that, so it doesn't have to be
+// quiet, unlike for `yarn rows`. It works on a Mac, and on Linux with what
+// process-counters.py says. Never compare counts from different kinds of processors,
+// not even as a percentage: each has its own instructions.
 //
 // It isn't time: waiting for memory takes long, but no instructions. So use this to
 // find out whether something changed, and `yarn rows` for how much faster it is.
@@ -22,7 +23,7 @@ const {
   withNewPage,
 } = require('./builds');
 
-const UPDATES_PER_ROUND = 60;
+const UPDATES_PER_ROUND = Number(process.env.UPDATES || 60);
 const ROUNDS = Number(process.env.ROUNDS || 3);
 
 // V8 decides when to compile and to collect garbage on other threads, which is
@@ -62,18 +63,31 @@ async function findRendererProcess(browser) {
   return renderers[0].id;
 }
 
-async function countRound(counters, script, kind) {
-  const browser = await chromium.launch({args: [`--js-flags=${JS_FLAGS}`]});
+async function countRound(counters, script, kind, isUpdate) {
+  const browser = await chromium.launch({
+    args: [`--js-flags=${JS_FLAGS} --expose-gc`],
+  });
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
+    await page.evaluate(() => {
+      window.collectRecentGarbage = () =>
+        window.gc({type: 'minor', execution: 'sync'});
+    });
     await page.addScriptTag({content: script});
-    await page.evaluate(name => window.mountRows(name), kind);
+    await page.evaluate(
+      ([name, updates]) =>
+        updates ? window.mountCase(name, 20) : window.mountRows(name),
+      [kind, isUpdate]
+    );
     const processId = await findRendererProcess(browser);
     const before = await counters.read(processId);
     await page.evaluate(
-      ([name, count]) => window.measureUpdates(name, count),
-      [kind, UPDATES_PER_ROUND]
+      ([name, count, updates]) =>
+        updates
+          ? window.measureUpdates(count).then(() => {})
+          : window.measureUpdates(name, count),
+      [kind, UPDATES_PER_ROUND, isUpdate]
     );
     const after = await counters.read(processId);
     return (after - before) / UPDATES_PER_ROUND / 1e6;
@@ -83,30 +97,40 @@ async function countRound(counters, script, kind) {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
+  const isUpdate = process.argv.includes('--updates');
+  const args = process.argv.slice(2).filter(arg => arg !== '--updates');
   const separator = args.indexOf('--only');
   const builds = findBuilds(separator === -1 ? args : args.slice(0, separator));
   if (builds.length === 0) {
-    console.error('Usage: yarn instructions <build> [more] [--only <kinds>]');
+    console.error(
+      'Usage: yarn instructions <build> [more] [--updates] [--only <kinds>]'
+    );
     process.exit(2);
   }
   const scripts = [];
   for (const build of builds) {
-    scripts.push((await bundleWithBuild(build, 'src/rows-app.js')).text);
+    const file = isUpdate ? 'src/updates-app.js' : 'src/rows-app.js';
+    scripts.push((await bundleWithBuild(build, file)).text);
   }
-  const kinds =
-    separator === -1
-      ? await withNewPage(scripts[0], page => page.evaluate(() => window.kinds))
-      : args.slice(separator + 1);
+  let kinds = args.slice(separator + 1);
+  if (separator === -1 || isUpdate) {
+    const allKinds = await withNewPage(scripts[0], page =>
+      page.evaluate(() => window.caseNames ?? window.kinds)
+    );
+    // Their names are long, so part of one is enough.
+    kinds = allKinds.filter(
+      kind => separator === -1 || kinds.some(part => kind.includes(part))
+    );
+  }
 
   const names = builds.map(build => build.name.padStart(18)).join('');
-  console.log(`${'million instructions'.padEnd(40)}${names}`);
+  console.log(`${'million instructions'.padEnd(50)}${names}`);
   const counters = startCounters();
   for (const kind of kinds) {
     const runs = builds.map(() => []);
     for (let round = 0; round < ROUNDS; round++) {
       for (let i = 0; i < builds.length; i++) {
-        runs[i].push(await countRound(counters, scripts[i], kind));
+        runs[i].push(await countRound(counters, scripts[i], kind, isUpdate));
       }
     }
     saveRuns(kind, builds, runs);
@@ -125,7 +149,7 @@ async function main() {
       ...runs.map(run => (Math.max(...run) / Math.min(...run) - 1) * 100)
     );
     console.log(
-      kind.padEnd(40) + counts.join('') + `   ±${spread.toFixed(1)}%`
+      kind.padEnd(50) + counts.join('') + `   ±${spread.toFixed(1)}%`
     );
   }
   counters.stop();

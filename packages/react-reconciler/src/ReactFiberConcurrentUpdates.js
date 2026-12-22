@@ -53,6 +53,8 @@ type WaitingUpdate = {
 let waitingUpdates: Array<WaitingUpdate> = [];
 
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
+  queuedFibers.clear();
+  queuedFibersIndex = 0;
   const updates = waitingUpdates;
   waitingUpdates = [];
   for (let i = 0; i < updates.length; i++) {
@@ -69,6 +71,22 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
       markUpdateLaneFromFiberToRoot(fiber, update, lane);
     }
   }
+}
+
+// The fibers of the updates up to an index, so that looking for one doesn't go through all
+// of them each time. Usually there are none.
+const queuedFibers: Set<Fiber> = new Set();
+let queuedFibersIndex = 0;
+
+// Whether an update of this node waits to be added to its queue.
+export function isUpdateQueued(fiber: Fiber): boolean {
+  if (waitingUpdates.length === 0) {
+    return false;
+  }
+  for (; queuedFibersIndex < waitingUpdates.length; queuedFibersIndex++) {
+    queuedFibers.add(waitingUpdates[queuedFibersIndex].fiber);
+  }
+  return queuedFibers.has(fiber);
 }
 
 // The lanes of the updates of this root that are waiting to be added to their
