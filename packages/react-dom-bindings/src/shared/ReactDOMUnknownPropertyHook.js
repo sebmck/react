@@ -94,7 +94,10 @@ function validateProperty(tagName, name, value, eventRegistry) {
     }
 
     // Let the ARIA attribute hook validate ARIA attributes
-    if (rARIA.test(name) || rARIACamel.test(name)) {
+    if (
+      name.startsWith('aria') &&
+      (rARIA.test(name) || rARIACamel.test(name))
+    ) {
       return true;
     }
 
@@ -344,6 +347,9 @@ function warnUnknownProperties(type, props, eventRegistry) {
         unknownProps.push(key);
       }
     }
+    if (unknownProps.length === 0) {
+      return;
+    }
 
     const unknownPropString = unknownProps
       .map(prop => '`' + prop + '`')
@@ -356,7 +362,7 @@ function warnUnknownProperties(type, props, eventRegistry) {
         unknownPropString,
         type,
       );
-    } else if (unknownProps.length > 1) {
+    } else {
       console.error(
         'Invalid values for props %s on <%s> tag. Either remove them from the element, ' +
           'or pass a string or number value to keep them in the DOM. ' +

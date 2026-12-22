@@ -80,10 +80,12 @@ export function validateProperties(type, props) {
     const invalidProps = [];
 
     for (const key in props) {
-      const isValid = validateProperty(type, key);
-      if (!isValid) {
+      if (key.startsWith('aria') && !validateProperty(type, key)) {
         invalidProps.push(key);
       }
+    }
+    if (invalidProps.length === 0) {
+      return;
     }
 
     const unknownPropString = invalidProps
@@ -97,7 +99,7 @@ export function validateProperties(type, props) {
         unknownPropString,
         type,
       );
-    } else if (invalidProps.length > 1) {
+    } else {
       console.error(
         'Invalid aria props %s on <%s> tag. ' +
           'For details, see https://react.dev/link/invalid-aria-props',
