@@ -118,23 +118,23 @@ These are the ways to get there. The first started this branch, and the others b
 
 ## Milestones
 
-When the branch got somewhere, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
+When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
-- **Dec 19, 00:55:** An interrupted render [continues instead of starting over](https://github.com/sebmck/react/commit/31ed0e357c), so 2,000 rows that are interrupted 8 times take 2,000 component calls instead of 9,992.
-- **Dec 19, 05:22:** Every node has [one permanent fiber](https://github.com/sebmck/react/commit/a8e0fa0016), which makes updating one of 10,000 rows take 0.02 ms instead of 0.48 and needs 42% less memory after updating all of them, although that update got slower at first.
-- **Dec 19, 08:25:** Both of these [work together](https://github.com/sebmck/react/commit/1792105749).
-- **Dec 19, 16:19:** Plain elements [update without a temporary fiber](https://github.com/sebmck/react/commit/adcb51928d), and updating all 10,000 rows is faster than in React today for the first time, by 9%.
-- **Dec 20, 05:05:** An update [goes straight to the only child with work](https://github.com/sebmck/react/commit/ccd916da07), so updating one of 10,000 rows takes 0.004 ms instead of 0.03.
-- **Dec 20, 14:33:** Content that waits for data [no longer renders over and over](https://github.com/sebmck/react/commit/66804d5937), which had kept the main thread 96% busy on a page that looked done.
-- **Dec 21, 03:58:** Components render [while their parent's children are compared](https://github.com/sebmck/react/commit/9140a8c73d), and 4,000 rows that are split into components update in 22 to 44% less time than in React today.
-- **Dec 21, 21:52:** The [flags are gone](https://github.com/sebmck/react/commit/08d4df26e1), so there's only one way to update.
-- **Dec 22, 01:51:** Interruptions [don't add up in memory](https://github.com/sebmck/react/commit/c1b94d35b5), so 10,000 rows need 22 MB after 10 of them instead of 73.
-- **Dec 22, 03:10:** What T3 Code found [is fixed](https://github.com/sebmck/react/commit/4864af3ae7), for example `setState` in a component with 1,200 hooks, which takes 58 ns instead of 2,382.
-- **Dec 22, 03:40:** The [first packages](https://github.com/sebmck/react/releases/tag/one-update-path-e9f3e9fd74) that an app can install are out, with `react-dom/client` at 90.5 KB instead of today's 77.0.
-- **Dec 22, 03:52:** The [first pull request from someone else](https://github.com/sebmck/react/commit/dcb2d48ec2) is merged, by Suvesh Moza.
-- **Dec 22, 04:49:** Released React DevTools [don't attach anymore](https://github.com/sebmck/react/commit/fa97c0c5f6), because they could break the page.
-- **Dec 22, 05:25:** [Streaming HTML from the server](https://github.com/sebmck/react/commit/5d56a26208) is about 1.2 to 1.6x faster, because it's encoded in large parts.
 - **Dec 22, 05:35:** [About 490 lines less](https://github.com/sebmck/react/commit/d19208329d) bring the bundle from 90.6 to 90.0 KB, and an app that never hydrates is 5 KB smaller with Vite 8 and Rolldown, because [only `hydrateRoot` refers to hydration](https://github.com/sebmck/react/commit/9e98260642).
+- **Dec 22, 05:25:** [Streaming HTML from the server](https://github.com/sebmck/react/commit/5d56a26208) is about 1.2 to 1.6x faster, because it's encoded in large parts.
+- **Dec 22, 04:49:** Released React DevTools [don't attach anymore](https://github.com/sebmck/react/commit/fa97c0c5f6), because they could break the page.
+- **Dec 22, 03:52:** The [first pull request from someone else](https://github.com/sebmck/react/commit/dcb2d48ec2) is merged, by Suvesh Moza.
+- **Dec 22, 03:40:** The [first packages](https://github.com/sebmck/react/releases/tag/one-update-path-e9f3e9fd74) that an app can install are out, with `react-dom/client` at 90.5 KB instead of today's 77.0.
+- **Dec 22, 03:10:** What T3 Code found [is fixed](https://github.com/sebmck/react/commit/4864af3ae7), for example `setState` in a component with 1,200 hooks, which takes 58 ns instead of 2,382.
+- **Dec 22, 01:51:** Interruptions [don't add up in memory](https://github.com/sebmck/react/commit/c1b94d35b5), so 10,000 rows need 22 MB after 10 of them instead of 73.
+- **Dec 21, 21:52:** The [flags are gone](https://github.com/sebmck/react/commit/08d4df26e1), so there's only one way to update.
+- **Dec 21, 03:58:** Components render [while their parent's children are compared](https://github.com/sebmck/react/commit/9140a8c73d), and 4,000 rows that are split into components update in 22 to 44% less time than in React today.
+- **Dec 20, 14:33:** Content that waits for data [no longer renders over and over](https://github.com/sebmck/react/commit/66804d5937), which had kept the main thread 96% busy on a page that looked done.
+- **Dec 20, 05:05:** An update [goes straight to the only child with work](https://github.com/sebmck/react/commit/ccd916da07), so updating one of 10,000 rows takes 0.004 ms instead of 0.03.
+- **Dec 19, 16:19:** Plain elements [update without a temporary fiber](https://github.com/sebmck/react/commit/adcb51928d), and updating all 10,000 rows is faster than in React today for the first time, by 9%.
+- **Dec 19, 08:25:** Both of these [work together](https://github.com/sebmck/react/commit/1792105749).
+- **Dec 19, 05:22:** Every node has [one permanent fiber](https://github.com/sebmck/react/commit/a8e0fa0016), which makes updating one of 10,000 rows take 0.02 ms instead of 0.48 and needs 42% less memory after updating all of them, although that update got slower at first.
+- **Dec 19, 00:55:** An interrupted render [continues instead of starting over](https://github.com/sebmck/react/commit/31ed0e357c), so 2,000 rows that are interrupted 8 times take 2,000 component calls instead of 9,992.
 
 ## Not in scope
 
