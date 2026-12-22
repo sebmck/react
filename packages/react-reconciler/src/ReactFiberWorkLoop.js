@@ -32,7 +32,6 @@ import {
 } from 'shared/ReactSuspenseThrottle';
 import type {
   Resource,
-  ViewTransitionInstance,
   RunningViewTransition,
   GestureTimeline,
   SuspendedState,
@@ -991,13 +990,24 @@ export function requestDeferredLane(): Lane {
 
 export function scheduleViewTransitionEvent(
   fiber: Fiber,
-  callback: ?(
-    instance: ViewTransitionInstance,
-    types: Array<string>,
-  ) => void | (() => void),
+  // If it's for a gesture, it gets the timeline and options first.
+  callback: any,
+  gesture: boolean,
 ): void {
   if (enableViewTransition) {
     if (callback != null) {
+      if (enableGestureTransition && gesture) {
+        const applyingGesture = pendingEffectsRoot.pendingGestures;
+        if (applyingGesture === null) {
+          return;
+        }
+        const timeline: GestureTimeline = applyingGesture.provider;
+        const options: GestureOptionsRequired = {
+          rangeStart: applyingGesture.rangeStart,
+          rangeEnd: applyingGesture.rangeEnd,
+        };
+        callback = callback.bind(null, timeline, options);
+      }
       const state: ViewTransitionState = fiber.stateNode;
       let instance = state.ref;
       if (instance === null) {
@@ -1009,42 +1019,6 @@ export function scheduleViewTransitionEvent(
         pendingViewTransitionEvents = [];
       }
       pendingViewTransitionEvents.push(callback.bind(null, instance));
-    }
-  }
-}
-
-export function scheduleGestureTransitionEvent(
-  fiber: Fiber,
-  callback: ?(
-    timeline: GestureTimeline,
-    options: GestureOptionsRequired,
-    instance: ViewTransitionInstance,
-    types: Array<string>,
-  ) => void | (() => void),
-): void {
-  if (enableGestureTransition) {
-    if (callback != null) {
-      const applyingGesture = pendingEffectsRoot.pendingGestures;
-      if (applyingGesture !== null) {
-        const state: ViewTransitionState = fiber.stateNode;
-        let instance = state.ref;
-        if (instance === null) {
-          instance = state.ref = createViewTransitionInstance(
-            getViewTransitionName(fiber.memoizedProps, state),
-          );
-        }
-        const timeline = applyingGesture.provider;
-        const options = {
-          rangeStart: applyingGesture.rangeStart,
-          rangeEnd: applyingGesture.rangeEnd,
-        };
-        if (pendingViewTransitionEvents === null) {
-          pendingViewTransitionEvents = [];
-        }
-        pendingViewTransitionEvents.push(
-          callback.bind(null, timeline, options, instance),
-        );
-      }
     }
   }
 }
