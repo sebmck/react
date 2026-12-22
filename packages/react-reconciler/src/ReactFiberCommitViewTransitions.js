@@ -577,6 +577,7 @@ export function commitExitViewTransitions(deletion: Fiber): void {
   );
 }
 
+/** @noinline */
 export function commitBeforeUpdateViewTransition(
   current: Fiber,
   finishedWork: Fiber,
@@ -687,6 +688,7 @@ export function restoreEnterOrExitViewTransitions(fiber: Fiber): void {
   );
 }
 
+/** @noinline */
 export function restoreUpdateViewTransition(
   current: Fiber,
   finishedWork: Fiber,
@@ -716,6 +718,7 @@ export function restoreNestedViewTransitions(changedParent: Fiber): void {
   }
 }
 
+/** @noinline */
 export function measureViewTransitionHostInstances(
   parentViewTransition: Fiber,
   child: null | Fiber,

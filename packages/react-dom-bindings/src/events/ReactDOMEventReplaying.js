@@ -186,6 +186,7 @@ function attemptExplicitHydrationTarget(
   }
 }
 
+/** @noinline */
 export function queueExplicitHydrationTarget(target: Node): void {
   const updatePriority = resolveUpdatePriority();
   const queuedTarget: QueuedHydrationTarget = {
@@ -211,6 +212,7 @@ export function queueExplicitHydrationTarget(target: Node): void {
   }
 }
 
+/** @noinline */
 function attemptReplayContinuousQueuedEvent(
   queuedEvent: QueuedReplayableEvent,
 ): boolean {
@@ -291,6 +293,7 @@ type FormReplayingQueue = Array<any>; // [form, submitter or action, formData...
 
 let lastScheduledReplayQueue: null | FormReplayingQueue = null;
 
+/** @noinline */
 function replayUnblockedFormActions(formReplayingQueue: FormReplayingQueue) {
   if (lastScheduledReplayQueue === formReplayingQueue) {
     lastScheduledReplayQueue = null;

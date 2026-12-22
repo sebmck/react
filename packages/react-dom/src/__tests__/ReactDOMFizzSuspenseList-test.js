@@ -392,7 +392,8 @@ describe('ReactDOMFizzSuspenseList', () => {
     const bufferedContent = buffer;
     buffer = '';
 
-    assertLog(['A', 'B', 'C', 'Loading A', 'Loading B', 'Loading C']);
+    // All of it is ready right away, so no fallback is rendered.
+    assertLog(['A', 'B', 'C']);
 
     expect(bufferedContent).toMatchInlineSnapshot(
       `"<div><!--$--><span>A</span><!--/$--><!--$--><span>B</span><!--/$--><!--$--><span>C</span><!--/$--></div>"`,
@@ -1537,6 +1538,35 @@ describe('ReactDOMFizzSuspenseList', () => {
       });
 
       // @gate enableSuspenseList
+      it(`doesn't wait for a boundary in a fallback that isn't used (${revealOrder})`, async () => {
+        const app = (
+          <div>
+            {list([
+              <Suspense key="A" fallback={row('Loading A')}>
+                <p title="A" />
+              </Suspense>,
+              row('B'),
+              row('C', 1),
+            ])}
+          </div>
+        );
+        const postponed = await prerender(app, null, true);
+        expect(postponed).not.toBe(null);
+        stage = 1;
+        expect(await prerender(app, postponed)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+
+        container.innerHTML = '';
+        expect(await prerender(app, null)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+
+        container.innerHTML = '';
+        restartStream();
+        await renderAll(app);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+      });
+
+      // @gate enableSuspenseList
       it(`can prerender nothing in a boundary at the root (${revealOrder})`, async () => {
         const app = (
           <Suspense fallback={<i title="Loading" />}>
@@ -1556,6 +1586,95 @@ describe('ReactDOMFizzSuspenseList', () => {
         expect(errors).toEqual([]);
         expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
       });
+
+      // @gate enableSuspenseList
+      it(`isn't complete if only the list in it is (${revealOrder})`, async () => {
+        const small = name => (
+          <Suspense key={name} fallback={<i title={'Loading ' + name} />}>
+            <p title={name} />
+          </Suspense>
+        );
+        let resolve;
+        const promise = new Promise(r => (resolve = r));
+        function Data() {
+          React.use(promise);
+          return <p title="C" />;
+        }
+        const Outer = () => (
+          <Suspense fallback={<i title="Loading" />}>
+            {list([small('A'), small('B')])}
+            <Data />
+          </Suspense>
+        );
+        const app = (
+          <div>
+            <Outer />
+          </div>
+        );
+        await serverAct(async () => {
+          ReactDOMFizzServer.renderToPipeableStream(app).pipe(writable);
+        });
+        expect(getShown()).toEqual(['Loading']);
+        await serverAct(async () => {
+          resolve();
+          await waitForEnd();
+        });
+        expect(getShown()).toEqual([...sort(revealOrder, ['A', 'B']), 'C']);
+      });
+
+      // @gate enableSuspenseList
+      it.each(['right away', 'later', 'in a component'])(
+        `shows the next rows if one fails %s when it resumes (${revealOrder})`,
+        async when => {
+          let reject;
+          const promise = new Promise((_, rej) => (reject = rej));
+          promise.catch(() => {});
+          function Fails() {
+            if (stage === 0) {
+              React.use(never);
+            }
+            if (when === 'later') {
+              React.use(promise);
+            }
+            throw new Error('failed');
+          }
+          function Component() {
+            return <Fails />;
+          }
+          const app = (
+            <div>
+              {list([
+                <Suspense key="A" fallback={<i title="Loading A" />}>
+                  {when === 'in a component' ? <Component /> : <Fails />}
+                </Suspense>,
+                <Suspense key="B" fallback={<i title="Loading B" />}>
+                  <p title="B" />
+                </Suspense>,
+                row('C'),
+              ])}
+            </div>
+          );
+          const postponed = await prerender(app, null, true);
+          expect(postponed).not.toBe(null);
+          stage = 1;
+          errors = [];
+          restartStream();
+          await serverAct(async () => {
+            ReactDOMFizzServer.resumeToPipeableStream(app, postponed, {
+              onError(error) {
+                errors.push(error.message);
+              },
+            }).pipe(writable);
+            await new Promise(resolve => setImmediate(resolve));
+            reject(new Error('failed'));
+            await waitForEnd();
+          });
+          expect(errors).toEqual(['failed']);
+          expect(getShown()).toEqual(
+            sort(revealOrder, ['Loading A', 'B', 'C']),
+          );
+        },
+      );
 
       // @gate enableSuspenseList
       it(`can resume an aborted prerender (${revealOrder})`, async () => {

@@ -43,6 +43,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn lists /tmp/before /tmp/after` | Whether something gets slow with more elements: each time for one, two and four times as many. It exits with 1 if one grows much faster than the number of elements. Also how many elements are created, and updates of deep trees. |
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
 | `PACKAGES=/tmp/packages node library-apps.js /tmp/before /tmp/after` | How many components render, how much is allocated and how many instructions it takes to use apps made with react-admin (MUI), antd and tldraw, and a realistic one of our own. It also checks that the pages are the same. The packages aren't a part of this repository. The top of [library-apps.js](library-apps.js) says which ones to install in another folder, and `PACKAGES` is that folder. `--only realistic` needs none. `METRIC` is `renders`, `kilobytes`, `unoptimized` or `instructions`, for only one of them. `unoptimized` is without V8's optimizing compilers, and hardly changes from one run to the next. `instructions` is after many runs, and up to 5% different between two runs of the same build. |
+| `PACKAGES=/tmp/packages node profile-apps /tmp/before /tmp/after` | Where the time of those apps goes: [Profiling whole apps](#profiling-whole-apps). |
 | `yarn memory /tmp/before /tmp/after` | How much memory React needs: for a list of 10,000 rows, and for an app that someone uses for a while, see [src/memory-app.js](src/memory-app.js). It shows what stays after collecting garbage, how much each update allocates, and how many elements exist. `--only table feed` runs the scenarios with that in their name, and `ROUNDS=9` more rounds than 5. The page from the server needs a build with `SERVER=1`. |
 | `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, also in an app with a router and in one that has the text in the same component as the page, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn responsiveness /tmp/before /tmp/after` | How long someone waits for a click or a letter while React is busy, and what the slowest 2% wait for: opening and updating a page in a transition, hydrating, data in many pieces, a socket, a page that takes 7 seconds, and one that starts over with each letter. It also opens the long page during animations, some of which undo its work, and while other transitions start. It runs in a real page, but with a simulated clock, so other work on the machine makes no difference. `OTHER_BROWSER=1` lets tasks run between an input and the next paint, which Chromium often avoids. `REAL=1` uses real input and real time instead, and needs a quiet machine. `--only open long` runs some of them, and `TIMES=50` each of them less often than 200 times. |
@@ -55,6 +56,9 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn check-forms /tmp/before /tmp/after` | Types, clicks, composes text and resets forms, and checks if the fields and the state are right. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
 | `BROWSER=chromium,firefox,webkit yarn check-loading /tmp/before /tmp/after` | Loads pages from a server that stops in the middle of the HTML until React has started, and checks that React keeps every element once the rest is there. Make the first build with `SERVER=1`. The top of [check-loading.js](check-loading.js) has its options. |
+| `BROWSER=chromium,firefox,webkit yarn check-early-use /tmp/before /tmp/after` | Uses pages with a real mouse and keyboard while they load and hydrate, and compares which handlers are called and in which order, what's in the fields, and what has the focus. It also checks that nothing is called twice and nothing that someone typed is lost. Make the first build with `SERVER=1`. The top of [check-early-use.js](check-early-use.js) has its options. |
+| `yarn compare-server /tmp/before /tmp/after` | Renders random apps on the server in all ways that React has for it, with slow readers, aborts and data in a random order. Checks that each render ends, and that the finished page is what the client renders from scratch. Make both builds with `SERVER=1`. The top of [compare-server.js](compare-server.js) has its options. |
+| `yarn compare-flight /tmp/before /tmp/after` | Sends random Server Components and arguments of Server Functions, cut into random pieces, and checks that they arrive as they were. Make both builds with `SERVER=1`. The top of [compare-flight.js](compare-flight.js) has its options. |
 | `yarn compare-props /tmp/before /tmp/after` | Updates random elements with random props, sends them events, and compares the page, the state of form controls, the listeners and errors. `DEV=1` also compares the warnings of development builds. The top of [compare-props.js](compare-props.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |
@@ -70,6 +74,28 @@ Each takes the folders of the builds. The first is what the others are compared 
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
+## Profiling whole apps
+
+`profile-apps` says how much of an action is React, the app, the browser's style, layout and paint, garbage collection and compiling. Look at that first: if React is 5% of an action, making it faster changes nothing there. Then it splits React by part and function, for opening the app, the first two times of an action, and later ones.
+
+```sh
+PACKAGES=/tmp/packages node profile-apps /tmp/before /tmp/after --only antd/theme
+```
+
+It only works on Linux, with `perf` and `sudo` without a password, and needs a few minutes for each action. Everything is saved in `/tmp/profile-apps`, or in `OUTPUT`, and what's there already isn't measured again. With the same folder, these print more:
+
+```sh
+node profile-apps/report.js /tmp/profile-apps first antd/theme
+node profile-apps/calls.js /tmp/profile-apps antd/theme
+node profile-apps/allocations.js /tmp/profile-apps antd/theme
+node profile-apps/engine-log.js /tmp/profile-apps/raw/engine-antd-theme-b-0 first
+```
+
+- The first build is measured twice. A smaller difference than between those two means nothing. Cycles need an idle machine, instructions hardly do.
+- The numbers are millions for one action, on the main thread. `ONE_THREAD=1` also counts what V8 does on others, such as optimizing.
+- If it says that samples are missing, the kernel left some out, and not at random. Set a higher `PERIOD`.
+- Recording makes everything slower. The totals are from runs without it, and only the shares are from the samples.
+
 ## Reading the results
 
 - Times are in ms, so lower is better. `1.20x` is how many times faster a build is than the first one.
@@ -78,9 +104,10 @@ Each takes the folders of the builds. The first is what the others are compared 
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
 - A seed is only the same app with the same version of `compare-apps` and the same features. `all` got more features on December 22, 2026: `children`, and later `editable`, `forms`, `throws`, `inputs` and `longlists`. So an older seed with `all` is another app now. To run one again, list the features from before: `portal,suspense,store,activity,error,deferred,toggle,suspenselist,viewtransition,kinds,lateeffect,single,memorows`, with `children` at the end if it had that.
+- `compare-apps` with the feature `time` lets time pass, so transitions expire, lists stop early and data arrives late. Add `suspense,suspenselist`, because most of what depends on the time happens there. It found lists that never showed their content, and lists that rendered forever. If an app runs forever, the command doesn't end, so put `timeout 1000` in front.
 - When you add a hook or a feature to React, add it to [random-inputs.js](src/random-inputs.js) too. It uses each hook with values from every place that they can come from. A test that only uses own state missed that `useDeferredValue` never showed a new value from props.
-- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps` or `compare-hydration`, they only report what none of these explains:
-  - `actions`: actions that start in different events don't wait for each other.
+- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps` or `compare-hydration`, they only report what these don't explain. `compare-hydration` only tries all of them together, and with `VERBOSE=1` it says which one it was:
+  - `actions`: actions that start in different events don't wait for each other, and errors don't wait for them.
   - `contexts`: a context that's a child of an element, like `<b>{Theme}</b>`, always shows its latest value. That's a bug in React today.
   - `fields`: if someone changed several fields of a component before it hydrated, the app hears about all of them.
   - `resets`: a reset, also after an action, sets controlled fields to their state.

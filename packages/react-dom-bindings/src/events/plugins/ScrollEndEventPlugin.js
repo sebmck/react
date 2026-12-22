@@ -47,6 +47,7 @@ function registerEvents() {
   registerTwoPhaseEvent('onScrollEnd');
 }
 
+/** @noinline */
 function manualDispatchScrollEndEvent(
   inst: Fiber,
   nativeEvent: AnyNativeEvent,
