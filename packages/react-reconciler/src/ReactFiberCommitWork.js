@@ -160,11 +160,8 @@ import {deferHiddenCallbacks} from './ReactFiberClassUpdateQueue';
 import {
   supportsMutation,
   supportsPersistence,
-  supportsHydration,
   supportsResources,
   supportsSingletons,
-  clearSuspenseBoundary,
-  clearSuspenseBoundaryFromContainer,
   createContainerChildSet,
   clearContainer,
   prepareScopeUpdate,
@@ -183,13 +180,13 @@ import {
   suspendInstance,
   suspendResource,
   resetFormInstance,
-  registerSuspenseInstanceRetry,
   cancelViewTransitionName,
   cancelRootViewTransitionName,
   restoreRootViewTransitionName,
   isSingletonScope,
   updateFragmentInstanceFiber,
 } from './ReactFiberConfig';
+import {hydration} from './ReactFiberHydrationContext';
 import {
   captureCommitPhaseError,
   resolveRetryWakeable,
@@ -203,7 +200,6 @@ import {
   addMarkerProgressCallbackToPendingTransition,
   addMarkerIncompleteCallbackToPendingTransition,
   addMarkerCompleteCallbackToPendingTransition,
-  retryDehydratedSuspenseBoundary,
   scheduleViewTransitionEvent,
 } from './ReactFiberWorkLoop';
 import {
@@ -244,7 +240,6 @@ import {
 } from './ReactFiberCommitEffects';
 import {
   commitHostMount,
-  commitHostHydratedInstance,
   commitHostUpdate,
   commitDirectEffectEvents,
   commitDirectSnapshots,
@@ -255,13 +250,11 @@ import {
   commitHookMutationEffects,
   commitHostTextUpdate,
   commitHostResetTextContent,
-  commitShowHideSuspenseBoundary,
   commitShowHideHostInstance,
   commitShowHideHostTextInstance,
   commitHostPlacement,
   commitHostRootContainerChildren,
   commitHostPortalContainerChildren,
-  commitHostHydratedContainer,
   commitHostHydratedActivity,
   commitHostHydratedSuspense,
   commitHostRemoveChildFromContainer,
@@ -760,7 +753,7 @@ function commitLayoutEffectOnFiber(
         if (flags & Update) {
           commitHostMount(finishedWork);
         } else if (flags & Hydrate) {
-          commitHostHydratedInstance(finishedWork);
+          hydration.commitHostHydratedInstance(finishedWork);
         }
       }
 
@@ -813,7 +806,12 @@ function commitLayoutEffectOnFiber(
         committedLanes,
       );
       if (flags & Update) {
-        commitActivityHydrationCallbacks(finishedRoot, finishedWork);
+        if (hydration !== null) {
+          hydration.commitActivityHydrationCallbacks(
+            finishedRoot,
+            finishedWork,
+          );
+        }
       }
       break;
     }
@@ -824,7 +822,12 @@ function commitLayoutEffectOnFiber(
         committedLanes,
       );
       if (flags & Update) {
-        commitSuspenseHydrationCallbacks(finishedRoot, finishedWork);
+        if (hydration !== null) {
+          hydration.commitSuspenseHydrationCallbacks(
+            finishedRoot,
+            finishedWork,
+          );
+        }
       }
       if (flags & Callback) {
         // This Boundary is in fallback and has a dehydrated Suspense instance.
@@ -835,11 +838,7 @@ function commitLayoutEffectOnFiber(
           const dehydrated = finishedState.dehydrated;
           if (dehydrated !== null) {
             // Register a callback to retry this boundary once the server has sent the result.
-            const retry = retryDehydratedSuspenseBoundary.bind(
-              null,
-              finishedWork,
-            );
-            registerSuspenseInstanceRetry(dehydrated, retry);
+            hydration.registerDehydratedSuspenseRetry(finishedWork, dehydrated);
           }
         }
       }
@@ -1291,7 +1290,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       return;
     }
     case DehydratedFragment: {
-      commitShowHideSuspenseBoundary(fiber, isHidden);
+      hydration.commitShowHideSuspenseBoundary(fiber, isHidden);
       return;
     }
     case OffscreenComponent:
@@ -1739,17 +1738,11 @@ function commitDeletionEffectsOnFiber(
       // Delete the dehydrated suspense boundary and all of its content.
       if (supportsMutation) {
         if (hostParent !== null) {
-          if (hostParentIsContainer) {
-            clearSuspenseBoundaryFromContainer(
-              hostParent as any as Container,
-              deletedFiber.stateNode as SuspenseInstance,
-            );
-          } else {
-            clearSuspenseBoundary(
-              hostParent as any as Instance,
-              deletedFiber.stateNode as SuspenseInstance,
-            );
-          }
+          hydration.commitDehydratedFragmentDeletion(
+            hostParent,
+            hostParentIsContainer,
+            deletedFiber.stateNode as SuspenseInstance,
+          );
         }
       }
       break;
@@ -1943,13 +1936,10 @@ function commitSuspenseCallback(finishedWork: Fiber) {
   }
 }
 
-function commitActivityHydrationCallbacks(
+export function commitActivityHydrationCallbacks(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
 ) {
-  if (!supportsHydration) {
-    return;
-  }
   const newState: ActivityState | null = finishedWork.memoizedState;
   if (newState === null) {
     const current = finishedWork.alternate;
@@ -1977,13 +1967,10 @@ function commitActivityHydrationCallbacks(
   }
 }
 
-function commitSuspenseHydrationCallbacks(
+export function commitSuspenseHydrationCallbacks(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
 ) {
-  if (!supportsHydration) {
-    return;
-  }
   const newState: SuspenseState | null = finishedWork.memoizedState;
   if (newState === null) {
     const current = finishedWork.alternate;
@@ -2483,11 +2470,11 @@ function commitMutationEffectsOnFiber(
       }
 
       if (flags & Update) {
-        if (supportsMutation && supportsHydration) {
+        if (supportsMutation) {
           if (current !== null) {
             const prevRootState: RootState = current.memoizedState;
             if (prevRootState.isDehydrated) {
-              commitHostHydratedContainer(root, finishedWork);
+              hydration.commitHostHydratedContainer(root, finishedWork);
             }
           }
         }
@@ -3632,7 +3619,12 @@ function reappearLayoutEffects(
 
       if (includeWorkInProgressEffects && flags & Update) {
         // TODO: Delete this feature.
-        commitActivityHydrationCallbacks(finishedRoot, finishedWork);
+        if (hydration !== null) {
+          hydration.commitActivityHydrationCallbacks(
+            finishedRoot,
+            finishedWork,
+          );
+        }
       }
       break;
     }
@@ -3645,7 +3637,12 @@ function reappearLayoutEffects(
 
       if (includeWorkInProgressEffects && flags & Update) {
         // TODO: Delete this feature.
-        commitSuspenseHydrationCallbacks(finishedRoot, finishedWork);
+        if (hydration !== null) {
+          hydration.commitSuspenseHydrationCallbacks(
+            finishedRoot,
+            finishedWork,
+          );
+        }
       }
       break;
     }

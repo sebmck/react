@@ -129,7 +129,6 @@ import {
   stopViewTransition,
   addViewTransitionFinishedListener,
   createViewTransitionInstance,
-  flushHydrationEvents,
 } from './ReactFiberConfig';
 
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
@@ -137,6 +136,7 @@ import {isRootDehydrated} from './ReactFiberShellHydration';
 import {
   getIsHydrating,
   popHydrationStateOnInterruptedWork,
+  hydration,
 } from './ReactFiberHydrationContext';
 import {
   NoMode,
@@ -4772,8 +4772,8 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (supportsHydration) {
-    flushHydrationEvents();
+  if (hydration !== null) {
+    hydration.flushHydrationEvents();
   }
 
   // If layout work was scheduled, flush it now.
