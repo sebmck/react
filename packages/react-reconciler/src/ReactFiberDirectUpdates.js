@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {HostContext} from './ReactFiberConfig';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
@@ -35,6 +36,7 @@ import {
   createAddedInstances,
   createDirectly,
   getFlagsOfTree,
+  getHostContextInside,
 } from './ReactFiberDirectChildren';
 import {
   canRenderEarly,
@@ -76,8 +78,11 @@ import {
 } from './ReactFiberFlags';
 import {
   PlainNeedsFibers,
+  PlainNeedsOwnFiber,
   PlainUpdated,
   comparePlainChildren,
+  nextPlainNodes,
+  releasePlainNodes,
 } from './ReactFiberPlainElements';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
@@ -106,13 +111,14 @@ import {
 // rendered on the way, see ReactFiberEarlyRender.
 
 // The permanent fiber, its next props, the fiber that it was rendered with if it's a
-// component, null, and its next ref, or undefined if that's the same.
+// component, null, its next ref, or undefined if that's the same, and the next nodes of an
+// element that has no fibers for what's in it, or null.
 //
 // Something that's added, removed or only at another index has an entry too: its fiber,
 // its parent, null, and which of them it is. They're in the order in which React visits the tree: a parent
 // comes after its children, but what it removes comes before all of them.
 type DirectUpdates = Array<any>;
-export const DirectUpdateLength = 5;
+export const DirectUpdateLength = 6;
 export const Added = 1;
 export const Removed = 2;
 // It has another index now, which is in the place of the ref.
@@ -472,6 +478,7 @@ function pushUpdate(
   } else {
     comparedUpdates[endOfUpdates++] = undefined;
   }
+  comparedUpdates[endOfUpdates++] = null;
   if (work !== null) {
     const flags = work.flags;
     if ((flags & Update) !== NoFlags) {
@@ -505,6 +512,7 @@ function pushChangedChild(child: Fiber, parent: Fiber, change: 1 | 2): void {
   comparedUpdates[endOfUpdates++] = null;
   comparedUpdates[endOfUpdates++] = change;
   comparedUpdates[endOfUpdates++] = undefined;
+  comparedUpdates[endOfUpdates++] = null;
 }
 
 // Something that's added runs its effects between those of its siblings.
@@ -543,10 +551,17 @@ function addChangedChildren(updates: DirectUpdates): DirectUpdates {
       result.push(updates[next++]);
     }
     for (let j = 0; j < removed.length; j++) {
-      result.push(removed[j], parent, null, Removed, undefined);
+      result.push(removed[j], parent, null, Removed, undefined, null);
     }
     for (let j = 0; j < reindexed.length; j += 2) {
-      result.push(reindexed[j], parent, null, Reindexed, reindexed[j + 1]);
+      result.push(
+        reindexed[j],
+        parent,
+        null,
+        Reindexed,
+        reindexed[j + 1],
+        null,
+      );
     }
   }
   while (next < updates.length) {
@@ -572,6 +587,12 @@ export function shouldPauseComparing(): boolean {
   return false;
 }
 
+function getContextToAdd(fiber: Fiber, count: number): HostContext | null {
+  return count === 0 || canAddElement(count)
+    ? getHostContextInside(fiber, ownerOfList)
+    : null;
+}
+
 function updateChangedElement(
   fiber: Fiber,
   prevProps: any,
@@ -594,6 +615,7 @@ function updateChangedElement(
   }
 
   let didChildrenChange = false;
+  let plainNodes = null;
   const hasTextContent = shouldSetTextContent(fiber.type, nextProps);
   if (
     isText(prevChildren) !== isText(nextChildren) ||
@@ -606,7 +628,23 @@ function updateChangedElement(
     // or <noscript> never has other children, also if they aren't text.
     didChildrenChange = prevChildren !== nextChildren;
   } else if (prevChildren !== nextChildren) {
-    const plainStatus = comparePlainChildren(fiber, nextChildren, true);
+    let plainStatus;
+    try {
+      plainStatus = comparePlainChildren(
+        fiber,
+        nextChildren,
+        true,
+        !isInPortal,
+        getContextToAdd,
+      );
+    } catch {
+      // Something that it adds can't be created. It throws again when this element renders
+      // with a fiber, so that the right boundary handles it.
+      return NeedsFiber;
+    }
+    if (plainStatus === PlainNeedsOwnFiber) {
+      return NeedsFiber;
+    }
     if (plainStatus === PlainNeedsFibers) {
       const status = updateChildren(fiber, nextChildren);
       if (status > UpdatedDirectly) {
@@ -616,6 +654,7 @@ function updateChangedElement(
     } else if (plainStatus === PlainUpdated) {
       flagsOfUpdates |= HostUpdate;
       didChildrenChange = true;
+      plainNodes = nextPlainNodes;
     }
   } else if (getStatusOfUnchangedChildren(fiber) !== Unchanged) {
     return NeedsFiber;
@@ -633,6 +672,7 @@ function updateChangedElement(
       return AlwaysNeedsFiber;
     }
     pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef);
+    comparedUpdates[endOfUpdates - 1] = plainNodes;
     if (
       (flagsOfUpdates & HostUpdate) === NoFlags &&
       (mayAnimateMoves || needsHostUpdate(fiber.type, prevProps, nextProps))
@@ -668,6 +708,7 @@ function updateComponent(
   if (fiber.tag === SimpleMemoComponent && shallowEqual(prevProps, nextProps)) {
     return getStatusOfUnchanged(fiber);
   }
+  const previousWork = fiber.alternate;
   const work = renderEarly(
     fiber,
     nextProps,
@@ -687,8 +728,12 @@ function updateComponent(
       ? getStatusOfUnchangedChildren(fiber)
       : updateChildren(fiber, children);
   if (status <= UpdatedDirectly) {
-    // It isn't a part of the tree.
-    fiber.alternate = null;
+    // It isn't a part of the tree. If a paused render worked on this node, that one
+    // still is, and has to find it when it continues. See connectToPermanent.
+    fiber.alternate =
+      previousWork !== null && isPausedRenderId(previousWork.renderId)
+        ? previousWork
+        : null;
   }
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
@@ -891,7 +936,7 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
 }
 
 // The normal way to add a child warns if it has no key.
-function needsKeyWarning(child: any): boolean {
+export function needsKeyWarning(child: any): boolean {
   return (
     typeof child === 'object' &&
     child !== null &&
@@ -1245,6 +1290,7 @@ export function releaseComparedFibers(): void {
     comparedUpdates = [];
   }
   changedChildren.length = 0;
+  releasePlainNodes();
   ownerOfList = null as any;
 }
 

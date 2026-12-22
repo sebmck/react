@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {PlainNodes} from './ReactFiberPlainElements';
 import type {
   Instance,
   TextInstance,
@@ -126,7 +127,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {trackHostMutation} from './ReactFiberMutationTracking';
-import {commitPlainChildren} from './ReactFiberPlainElements';
+import {commitPlainChildren, getPlainNodes} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
@@ -182,10 +183,19 @@ export function commitHostUpdate(
   finishedWork: Fiber,
   newProps: any,
   oldProps: any,
+  // The nodes of what has no fibers, before and after.
+  prevNodes: PlainNodes | null,
+  nextNodes: PlainNodes | null,
 ): void {
   const {type, stateNode: instance} = finishedWork;
   try {
-    commitPlainChildren(finishedWork, oldProps.children, newProps.children);
+    commitPlainChildren(
+      finishedWork,
+      oldProps.children,
+      newProps.children,
+      prevNodes,
+      nextNodes,
+    );
     if (!needsHostUpdate(type, oldProps, newProps)) {
       // Only something inside of it changed.
       setInstanceProps(instance, newProps);
@@ -215,6 +225,7 @@ function commitDirectUpdate(
   nextRef: any,
   isHidden: boolean,
   permanentParent: Fiber | null,
+  plainNodes: PlainNodes | null,
 ): void {
   const addedFlags =
     work !== null || nextRef !== undefined
@@ -234,7 +245,16 @@ function commitDirectUpdate(
     if (nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
     }
-    commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
+    commitHostUpdate(
+      leaf,
+      nextProps,
+      leaf.memoizedProps,
+      getPlainNodes(leaf),
+      plainNodes,
+    );
+    if (plainNodes !== null) {
+      leaf.updateQueue = plainNodes;
+    }
   } else if (work !== null) {
     if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
@@ -390,6 +410,7 @@ export function commitDirectUpdates(
       updates[i + 4],
       isHidden,
       permanentParent,
+      updates[i + 5],
     );
     // Its next props are in the fiber now. DevTools compares them with these.
     updates[i + 1] = previousProps;

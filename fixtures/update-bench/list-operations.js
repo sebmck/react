@@ -20,14 +20,13 @@ const RUNS_PER_ROUND = 7;
 
 function measureRound(script, operation) {
   return withNewPage(script, async page => {
-    const session = await page.context().newCDPSession(page);
     await page.evaluate(() => window.mountList());
     const runs = [];
     for (let i = 0; i < WARM_UP_RUNS + RUNS_PER_ROUND; i++) {
       await page.evaluate(name => window.prepareOperation(name), operation);
       // Otherwise the garbage of the preparation could be collected while the
       // operation runs.
-      await session.send('HeapProfiler.collectGarbage');
+      await page.evaluate(() => window.collectRecentGarbage());
       const durations = await page.evaluate(
         name => window.measureOperation(name),
         operation

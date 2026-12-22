@@ -25,8 +25,9 @@ const PermanentFiberId = 0;
 const PartialChildrenMode = 0b1000000;
 // This is the same as in ReactFiberDirectUpdates.
 const Added = 1;
-// This is the same as in ReactWorkTags.
+// These are the same as in ReactWorkTags.
 const SuspenseComponent = 13;
+const ActivityComponent = 31;
 
 // Returns the fiber of a node that stays. That's the only one to remember, or to
 // compare with.
@@ -97,6 +98,10 @@ export type CommittedTree = {
   didChildrenChange: (previousFiber: Fiber, fiber: Fiber) => boolean,
   getActualDuration: (fiber: Fiber) => number | null,
   getFirstChild: (fiber: Fiber) => Fiber | null,
+  // The same for what was there before the last commit. The `child` of a previous fiber
+  // can't be used, because it may have the new children, or none if those have no fibers.
+  // Returns null if it isn't known. Then every child is compared.
+  getPreviousFirstChild: (previousFiber: Fiber, fiber: Fiber) => Fiber | null,
   getSibling: (fiber: Fiber) => Fiber | null,
 };
 
@@ -109,10 +114,16 @@ export function createCommittedTree(
 ): CommittedTree {
   let committedId: number | null = null;
   const directUpdates: Map<Fiber, DirectUpdate> = new Map();
+  // What trackDirectUpdates returned for the fibers of this commit.
+  const trackedFibers: Map<Fiber, boolean> = new Map();
+  // Fibers that had children added or removed without a fiber.
+  const fibersWithOtherChildren: Set<Fiber> = new Set();
 
   function markCommitted(root: Fiber): void {
     committedId = typeof root.renderId === 'number' ? root.renderId : null;
     directUpdates.clear();
+    trackedFibers.clear();
+    fibersWithOtherChildren.clear();
   }
 
   function wasWorkedOn(fiber: Fiber): boolean {
@@ -155,6 +166,10 @@ export function createCommittedTree(
     ) {
       return false;
     }
+    const trackedResult = trackedFibers.get(fiber);
+    if (trackedResult !== undefined) {
+      return trackedResult;
+    }
     const parent = getPermanentFiber(fiber);
     // What's inside of something comes first, so this has the sum when we get to it.
     const durations: Map<Fiber, number> = new Map();
@@ -171,6 +186,9 @@ export function createCommittedTree(
       didUpdate = true;
       if (change !== null) {
         const changedParent: Fiber = previousProps;
+        if (changedParent === parent) {
+          fibersWithOtherChildren.add(fiber);
+        }
         addDuration(
           changedParent,
           change === Added ? permanent.actualDuration || 0 : 0,
@@ -178,7 +196,6 @@ export function createCommittedTree(
         return;
       }
       const durationInside = durations.get(permanent);
-      const didChildrenChangeInside = durationInside !== undefined;
       const actualDuration =
         (durationInside || 0) +
         (previous !== null ? previous.actualDuration || 0 : 0);
@@ -189,20 +206,15 @@ export function createCommittedTree(
         previousFiber.memoizedProps = previousProps;
         // This isn't known, so that it's always sent.
         previousFiber.treeBaseDuration = -1;
-        if (didChildrenChangeInside && permanent.tag !== SuspenseComponent) {
-          // Which children it had isn't known anymore, because the permanent fiber has the
-          // new ones. A boundary always has the same one, with its content in it. If it
-          // shows or hides its fallback, it has a fiber.
-          previousFiber.child = null;
-        }
       }
       directUpdates.set(permanent, {
         previousFiber,
-        didChildrenChange: didChildrenChangeInside,
+        didChildrenChange: durationInside !== undefined,
         actualDuration,
       });
       addDuration(permanent.return, actualDuration);
     });
+    trackedFibers.set(fiber, didUpdate);
     return didUpdate;
   }
 
@@ -262,6 +274,23 @@ export function createCommittedTree(
       : parent.child;
   }
 
+  function getPreviousFirstChild(
+    previousFiber: Fiber,
+    fiber: Fiber,
+  ): Fiber | null {
+    if (!didChildrenChange(previousFiber, fiber)) {
+      return getFirstChild(fiber);
+    }
+    if (directUpdates.has(fiber)) {
+      // The permanent fiber has the new ones. A boundary always has the same one, with its
+      // content in it. If it shows or hides that, it has a fiber.
+      return fiber.tag === SuspenseComponent || fiber.tag === ActivityComponent
+        ? fiber.child
+        : null;
+    }
+    return fibersWithOtherChildren.has(fiber) ? null : previousFiber.child;
+  }
+
   function getSibling(fiber: Fiber): Fiber | null {
     if (committedId !== null && fiber.return !== null) {
       const parent = getLatestFiber(fiber.return);
@@ -283,6 +312,7 @@ export function createCommittedTree(
     didChildrenChange,
     getActualDuration,
     getFirstChild,
+    getPreviousFirstChild,
     getSibling,
   };
 }

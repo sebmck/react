@@ -18,7 +18,6 @@ const argv = require('minimist')(process.argv.slice(2));
 const Modules = require('./modules');
 const Bundles = require('./bundles');
 const Stats = require('./stats');
-const Sync = require('./sync');
 const sizes = require('./plugins/sizes-plugin');
 const useForks = require('./plugins/use-forks-plugin');
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
@@ -68,15 +67,9 @@ const {
   NODE_PROFILING,
   BUN_DEV,
   BUN_PROD,
-  FB_WWW_DEV,
-  FB_WWW_PROD,
-  FB_WWW_PROFILING,
   RN_OSS_DEV,
   RN_OSS_PROD,
   RN_OSS_PROFILING,
-  RN_FB_DEV,
-  RN_FB_PROD,
-  RN_FB_PROFILING,
   BROWSER_SCRIPT,
   CJS_DTS,
   ESM_DTS,
@@ -116,8 +109,6 @@ const requestedBundleNames = parseRequestedNames(
 );
 const forcePrettyOutput = argv.pretty;
 const isWatchMode = argv.watch;
-const syncFBSourcePath = argv['sync-fbsource'];
-const syncWWWPath = argv['sync-www'];
 
 // Non-ES2015 stuff applied before closure compiler.
 const babelPlugins = [
@@ -241,15 +232,9 @@ function getFormat(bundleType) {
     case NODE_PROFILING:
     case BUN_DEV:
     case BUN_PROD:
-    case FB_WWW_DEV:
-    case FB_WWW_PROD:
-    case FB_WWW_PROFILING:
     case RN_OSS_DEV:
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
-    case RN_FB_DEV:
-    case RN_FB_PROD:
-    case RN_FB_PROFILING:
     case CJS_DTS:
       return `cjs`;
     case ESM_DEV:
@@ -268,20 +253,14 @@ function isProductionBundleType(bundleType) {
     case ESM_DEV:
     case NODE_DEV:
     case BUN_DEV:
-    case FB_WWW_DEV:
     case RN_OSS_DEV:
-    case RN_FB_DEV:
       return false;
     case ESM_PROD:
     case NODE_PROD:
     case BUN_PROD:
     case NODE_PROFILING:
-    case FB_WWW_PROD:
-    case FB_WWW_PROFILING:
     case RN_OSS_PROD:
     case RN_OSS_PROFILING:
-    case RN_FB_PROD:
-    case RN_FB_PROFILING:
     case BROWSER_SCRIPT:
     case CJS_DTS:
     case ESM_DTS:
@@ -294,14 +273,10 @@ function isProductionBundleType(bundleType) {
 function isProfilingBundleType(bundleType) {
   switch (bundleType) {
     case NODE_ES2015:
-    case FB_WWW_DEV:
-    case FB_WWW_PROD:
     case NODE_DEV:
     case NODE_PROD:
     case BUN_DEV:
     case BUN_PROD:
-    case RN_FB_DEV:
-    case RN_FB_PROD:
     case RN_OSS_DEV:
     case RN_OSS_PROD:
     case ESM_DEV:
@@ -310,42 +285,12 @@ function isProfilingBundleType(bundleType) {
     case CJS_DTS:
     case ESM_DTS:
       return false;
-    case FB_WWW_PROFILING:
     case NODE_PROFILING:
-    case RN_FB_PROFILING:
     case RN_OSS_PROFILING:
       return true;
     default:
       throw new Error(`Unknown type: ${bundleType}`);
   }
-}
-
-function getBundleTypeFlags(bundleType) {
-  const isFBWWWBundle =
-    bundleType === FB_WWW_DEV ||
-    bundleType === FB_WWW_PROD ||
-    bundleType === FB_WWW_PROFILING;
-  const isRNBundle =
-    bundleType === RN_OSS_DEV ||
-    bundleType === RN_OSS_PROD ||
-    bundleType === RN_OSS_PROFILING ||
-    bundleType === RN_FB_DEV ||
-    bundleType === RN_FB_PROD ||
-    bundleType === RN_FB_PROFILING;
-
-  const isFBRNBundle =
-    bundleType === RN_FB_DEV ||
-    bundleType === RN_FB_PROD ||
-    bundleType === RN_FB_PROFILING;
-
-  const shouldStayReadable = isFBWWWBundle || isRNBundle || forcePrettyOutput;
-
-  return {
-    isFBWWWBundle,
-    isRNBundle,
-    isFBRNBundle,
-    shouldStayReadable,
-  };
 }
 
 // Resolves imports of React's own packages like Node does. Otherwise they lead to
@@ -486,8 +431,7 @@ function getPlugins(
             globalName,
             filename,
             moduleType,
-            bundle.wrapWithModuleBoundaries,
-            bundle.wrapWithNodeDevGuard
+            bundle.wrapWithModuleBoundaries
           );
         },
       },
@@ -626,41 +570,13 @@ function shouldSkipBundle(bundle, bundleType) {
   return false;
 }
 
-function resolveEntryFork(resolvedEntry, isFBBundle, isDev) {
+function resolveEntryFork(resolvedEntry, isDev) {
   // Pick which entry point fork to use:
-  // .modern.fb.js
-  // .classic.fb.js
-  // .fb.js
   // .stable.js
   // .experimental.js
   // .js
   // or any of those plus .development.js
 
-  if (isFBBundle) {
-    const resolvedFBEntry = resolvedEntry.replace(
-      '.js',
-      __EXPERIMENTAL__ ? '.modern.fb.js' : '.classic.fb.js'
-    );
-    const devFBEntry = resolvedFBEntry.replace('.js', '.development.js');
-    if (isDev && fs.existsSync(devFBEntry)) {
-      return devFBEntry;
-    }
-    if (fs.existsSync(resolvedFBEntry)) {
-      return resolvedFBEntry;
-    }
-    const resolvedGenericFBEntry = resolvedEntry.replace('.js', '.fb.js');
-    const devGenericFBEntry = resolvedGenericFBEntry.replace(
-      '.js',
-      '.development.js'
-    );
-    if (isDev && fs.existsSync(devGenericFBEntry)) {
-      return devGenericFBEntry;
-    }
-    if (fs.existsSync(resolvedGenericFBEntry)) {
-      return resolvedGenericFBEntry;
-    }
-    // Even if it's a FB bundle we fallthrough to pick stable or experimental if we don't have an FB fork.
-  }
   const resolvedForkedEntry = resolvedEntry.replace(
     '.js',
     __EXPERIMENTAL__ ? '.experimental.js' : '.stable.js'
@@ -689,11 +605,8 @@ async function createBundle(bundle, bundleType) {
   const format = getFormat(bundleType);
   const packageName = Packaging.getPackageName(bundle.entry);
 
-  const {isFBWWWBundle, isFBRNBundle} = getBundleTypeFlags(bundleType);
-
   const resolvedEntry = resolveEntryFork(
     require.resolve(bundle.entry),
-    isFBWWWBundle || isFBRNBundle,
     !isProductionBundleType(bundleType)
   );
 
@@ -922,15 +835,9 @@ async function buildEverything() {
       [bundle, NODE_PROFILING],
       [bundle, BUN_DEV],
       [bundle, BUN_PROD],
-      [bundle, FB_WWW_DEV],
-      [bundle, FB_WWW_PROD],
-      [bundle, FB_WWW_PROFILING],
       [bundle, RN_OSS_DEV],
       [bundle, RN_OSS_PROD],
       [bundle, RN_OSS_PROFILING],
-      [bundle, RN_FB_DEV],
-      [bundle, RN_FB_PROD],
-      [bundle, RN_FB_PROFILING],
       [bundle, BROWSER_SCRIPT],
       [bundle, CJS_DTS],
       [bundle, ESM_DTS]
@@ -978,14 +885,8 @@ async function buildEverything() {
   );
   writeShardTimings(shardTimings);
 
-  await Packaging.copyAllShims();
+  await Packaging.copyRNShims();
   await Packaging.prepareNpmPackages();
-
-  if (syncFBSourcePath) {
-    await Sync.syncReactNative(syncFBSourcePath);
-  } else if (syncWWWPath) {
-    await Sync.syncReactDom('build/facebook-www', syncWWWPath);
-  }
 
   console.log(Stats.printResults());
   if (!forcePrettyOutput) {

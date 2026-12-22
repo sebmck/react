@@ -19,13 +19,12 @@ Arguments:
 
 ## Channels
 
-- `www`, `www-modern` - Meta internal
 - `canary`, `next`, `experimental` - OSS channels
-- `rn`, `rn-fb`, `rn-next` - React Native
+- `rn`, `rn-next` - React Native
 
 ## Legend
 
-✅ enabled, ❌ disabled, 🧪 `__VARIANT__`, 📊 profiling-only
+✅ enabled, ❌ disabled, 📊 profiling-only
 
 ## Instructions
 
@@ -35,5 +34,4 @@ Arguments:
 
 ## Common Mistakes
 
-- **Forgetting `__VARIANT__` flags** - These are tested both ways in www; check both variants
 - **Comparing wrong channels** - Use `--diff` to see exact differences

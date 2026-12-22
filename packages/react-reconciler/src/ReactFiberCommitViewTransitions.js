@@ -36,10 +36,7 @@ import {
   hasInstanceAffectedParent,
   wasInstanceInViewport,
 } from './ReactFiberConfig';
-import {
-  scheduleViewTransitionEvent,
-  scheduleGestureTransitionEvent,
-} from './ReactFiberWorkLoop';
+import {scheduleViewTransitionEvent} from './ReactFiberWorkLoop';
 import {
   getViewTransitionName,
   getViewTransitionClassName,
@@ -50,6 +47,11 @@ import {
   enableProfilerTimer,
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
+
+// These aren't on the screen, or won't be after the commit.
+function isHiddenOffscreen(fiber: Fiber): boolean {
+  return fiber.tag === OffscreenComponent && fiber.memoizedState !== null;
+}
 
 export let shouldStartViewTransition: boolean = false;
 
@@ -157,10 +159,7 @@ function applyViewTransitionToHostInstancesRecursive(
             className,
           );
           viewTransitionHostInstanceIdx++;
-        } else if (
-          child.tag === OffscreenComponent &&
-          child.memoizedState !== null
-        ) {
+        } else if (isHiddenOffscreen(child)) {
           // Skip any hidden subtrees. They were or are effectively not there.
         } else if (
           child.tag === ViewTransitionComponent &&
@@ -210,10 +209,7 @@ function applyViewTransitionToHostInstancesRecursive(
         className,
       );
       viewTransitionHostInstanceIdx++;
-    } else if (
-      child.tag === OffscreenComponent &&
-      child.memoizedState !== null
-    ) {
+    } else if (isHiddenOffscreen(child)) {
       // Skip any hidden subtrees. They were or are effectively not there.
     } else if (
       child.tag === ViewTransitionComponent &&
@@ -254,10 +250,7 @@ function restoreViewTransitionOnHostInstances(
       if (instance !== null) {
         restoreViewTransitionName(instance, child.memoizedProps);
       }
-    } else if (
-      child.tag === OffscreenComponent &&
-      child.memoizedState !== null
-    ) {
+    } else if (isHiddenOffscreen(child)) {
       // Skip any hidden subtrees. They were or are effectively not there.
     } else if (
       child.tag === ViewTransitionComponent &&
@@ -275,180 +268,133 @@ function restoreViewTransitionOnHostInstances(
   }
 }
 
-function commitAppearingPairViewTransitions(placement: Fiber): void {
-  if ((placement.subtreeFlags & ViewTransitionNamedStatic) === NoFlags) {
+// Gives a boundary its name for the animation. If it's not in the viewport, we don't
+// bother animating it, so its name is reverted.
+function animateIfInViewport(
+  fiber: Fiber,
+  name: string,
+  className: ?string,
+): boolean {
+  const inViewport = applyViewTransitionToHostInstances(
+    fiber,
+    name,
+    className,
+    null,
+    false,
+  );
+  if (!inViewport) {
+    // TODO: Should we still visit the children in case a named one was in the viewport?
+    restoreViewTransitionOnHostInstances(fiber.child, false);
+  }
+  return inViewport;
+}
+
+// Calls visit for everything with a name in a tree. A name can be somewhere else in the
+// tree before and after an update.
+export function visitNamedViewTransitions(
+  parent: Fiber,
+  visit: (fiber: Fiber) => void,
+  visitInnerFirst: boolean,
+): void {
+  if ((parent.subtreeFlags & ViewTransitionNamedStatic) === NoFlags) {
     // This has no named view transitions in its subtree.
     return;
   }
-  let child = placement.child;
+  let child = parent.child;
   while (child !== null) {
-    if (child.tag === OffscreenComponent && child.memoizedState !== null) {
-      // This tree was already hidden so we skip it.
-    } else {
-      commitAppearingPairViewTransitions(child);
+    // If this tree was already hidden we skip it.
+    if (!isHiddenOffscreen(child)) {
+      if (visitInnerFirst) {
+        visitNamedViewTransitions(child, visit, visitInnerFirst);
+      }
       if (
         child.tag === ViewTransitionComponent &&
         (child.flags & ViewTransitionNamedStatic) !== NoFlags
       ) {
-        const instance: ViewTransitionState = child.stateNode;
-        if (instance.paired) {
-          const props: ViewTransitionProps = child.memoizedProps;
-          if (props.name == null || props.name === 'auto') {
-            throw new Error(
-              'Found a pair with an auto name. This is a bug in React.',
-            );
-          }
-          const name = props.name;
-          const className: ?string = getViewTransitionClassName(
-            props.default,
-            props.share,
-          );
-          if (className !== 'none') {
-            // We found a new appearing view transition with the same name as this deletion.
-            // We'll transition between them.
-            const inViewport = applyViewTransitionToHostInstances(
-              child,
-              name,
-              className,
-              null,
-              false,
-            );
-            if (!inViewport) {
-              // This boundary is exiting within the viewport but is going to leave the viewport.
-              // Instead, we treat this as an exit of the previous entry by reverting the new name.
-              // Ideally we could undo the old transition but it's now too late. It's also on its
-              // on snapshot. We have know was for it to paint onto the original group.
-              // TODO: This will lead to things unexpectedly having exit animations that normally
-              // wouldn't happen. Consider if we should just let this fly off the screen instead.
-              restoreViewTransitionOnHostInstances(child.child, false);
-            }
-          }
-        }
+        visit(child);
+      }
+      if (!visitInnerFirst) {
+        visitNamedViewTransitions(child, visit, visitInnerFirst);
       }
     }
     child = child.sibling;
   }
 }
 
-export function commitParentEnterViewTransitions(
-  parent: Fiber,
-  gesture: boolean,
-): void {
-  let child = parent.child;
-  while (child !== null) {
-    if (child.tag === OffscreenComponent && child.memoizedState !== null) {
-      // Skip hidden subtrees.
-    } else if (child.tag === ViewTransitionComponent) {
-      const props: ViewTransitionProps = child.memoizedProps;
-      const hasParentClass = props.parentEnter !== undefined;
-      const hasParentHandler = gesture
-        ? props.onGestureParentEnter != null
-        : props.onParentEnter != null;
-      if (hasParentClass || hasParentHandler) {
-        let relay = true;
-        if (hasParentClass) {
-          const state: ViewTransitionState = child.stateNode;
-          const name = getViewTransitionName(props, state);
-          const className: ?string = getViewTransitionClassName(
-            props.default,
-            props.parentEnter,
-          );
-          if (className === 'none') {
-            relay = false;
-          } else {
-            applyViewTransitionToHostInstances(
-              child,
-              name,
-              className,
-              null,
-              false,
-            );
-            if (hasParentHandler) {
-              if (gesture) {
-                scheduleGestureTransitionEvent(
-                  child,
-                  props.onGestureParentEnter,
-                );
-              } else {
-                scheduleViewTransitionEvent(child, props.onParentEnter);
-              }
-            }
-          }
-        } else {
-          if (gesture) {
-            scheduleGestureTransitionEvent(child, props.onGestureParentEnter);
-          } else {
-            scheduleViewTransitionEvent(child, props.onParentEnter);
-          }
-        }
-        if (relay) {
-          commitParentEnterViewTransitions(child, gesture);
-        }
-      }
-    } else if ((child.subtreeFlags & ViewTransitionStaticParent) !== NoFlags) {
-      commitParentEnterViewTransitions(child, gesture);
+function commitAppearingPairViewTransition(fiber: Fiber): void {
+  const instance: ViewTransitionState = fiber.stateNode;
+  if (instance.paired) {
+    const props: ViewTransitionProps = fiber.memoizedProps;
+    if (props.name == null || props.name === 'auto') {
+      throw new Error(
+        'Found a pair with an auto name. This is a bug in React.',
+      );
     }
-    child = child.sibling;
+    const className: ?string = getViewTransitionClassName(
+      props.default,
+      props.share,
+    );
+    if (className !== 'none') {
+      // We found a new appearing view transition with the same name as this deletion.
+      // We'll transition between them.
+      //
+      // If this boundary is exiting within the viewport but is going to leave the viewport,
+      // we treat this as an exit of the previous entry by reverting the new name.
+      // Ideally we could undo the old transition but it's now too late. It's also on its
+      // on snapshot. We have know was for it to paint onto the original group.
+      // TODO: This will lead to things unexpectedly having exit animations that normally
+      // wouldn't happen. Consider if we should just let this fly off the screen instead.
+      animateIfInViewport(fiber, props.name, className);
+    }
   }
 }
 
-export function commitParentExitViewTransitions(
+function commitAppearingPairViewTransitions(placement: Fiber): void {
+  visitNamedViewTransitions(placement, commitAppearingPairViewTransition, true);
+}
+
+// Animates the boundaries in one that enters or exits, if they ask for it.
+export function commitParentViewTransitions(
   parent: Fiber,
+  isEntering: boolean,
   gesture: boolean,
 ): void {
   let child = parent.child;
   while (child !== null) {
-    if (child.tag === OffscreenComponent && child.memoizedState !== null) {
+    if (isHiddenOffscreen(child)) {
       // Skip hidden subtrees.
     } else if (child.tag === ViewTransitionComponent) {
       const props: ViewTransitionProps = child.memoizedProps;
-      const hasParentClass = props.parentExit !== undefined;
-      const hasParentHandler = gesture
-        ? props.onGestureParentExit != null
-        : props.onParentExit != null;
-      if (hasParentClass || hasParentHandler) {
-        let relay = true;
-        if (hasParentClass) {
-          const state: ViewTransitionState = child.stateNode;
-          const name = getViewTransitionName(props, state);
-          const className: ?string = getViewTransitionClassName(
-            props.default,
-            props.parentExit,
+      const parentClass = isEntering ? props.parentEnter : props.parentExit;
+      const onParentEvent = gesture
+        ? isEntering
+          ? props.onGestureParentEnter
+          : props.onGestureParentExit
+        : isEntering
+          ? props.onParentEnter
+          : props.onParentExit;
+      const className: ?string =
+        parentClass !== undefined
+          ? getViewTransitionClassName(props.default, parentClass)
+          : undefined;
+      if (
+        className !== 'none' &&
+        (parentClass !== undefined || onParentEvent != null)
+      ) {
+        if (parentClass !== undefined) {
+          applyViewTransitionToHostInstances(
+            child,
+            getViewTransitionName(props, child.stateNode),
+            className,
+            null,
+            false,
           );
-          if (className === 'none') {
-            relay = false;
-          } else {
-            applyViewTransitionToHostInstances(
-              child,
-              name,
-              className,
-              null,
-              false,
-            );
-            if (hasParentHandler) {
-              if (gesture) {
-                scheduleGestureTransitionEvent(
-                  child,
-                  props.onGestureParentExit,
-                );
-              } else {
-                scheduleViewTransitionEvent(child, props.onParentExit);
-              }
-            }
-          }
-        } else {
-          if (gesture) {
-            scheduleGestureTransitionEvent(child, props.onGestureParentExit);
-          } else {
-            scheduleViewTransitionEvent(child, props.onParentExit);
-          }
         }
-        if (relay) {
-          commitParentExitViewTransitions(child, gesture);
-        }
+        scheduleViewTransitionEvent(child, onParentEvent, gesture);
+        commitParentViewTransitions(child, isEntering, gesture);
       }
     } else if ((child.subtreeFlags & ViewTransitionStaticParent) !== NoFlags) {
-      commitParentExitViewTransitions(child, gesture);
+      commitParentViewTransitions(child, isEntering, gesture);
     }
     child = child.sibling;
   }
@@ -457,7 +403,7 @@ export function commitParentExitViewTransitions(
 function restoreParentEnterOrExitViewTransitions(parent: Fiber): void {
   let child = parent.child;
   while (child !== null) {
-    if (child.tag === OffscreenComponent && child.memoizedState !== null) {
+    if (isHiddenOffscreen(child)) {
       // Skip hidden subtrees.
     } else if (child.tag === ViewTransitionComponent) {
       const props: ViewTransitionProps = child.memoizedProps;
@@ -481,201 +427,152 @@ function restoreParentEnterOrExitViewTransitions(parent: Fiber): void {
   }
 }
 
+// Something was added, removed, hidden or shown. This calls visit for the outermost
+// boundaries in it, which enter or exit. In everything else, only those with a name can
+// be animated, if there's one with the same name on the other side.
+export function visitOutermostViewTransitions(
+  fiber: Fiber,
+  visit: (fiber: Fiber) => void,
+  visitNamed: (parent: Fiber) => void,
+): void {
+  if (isHiddenOffscreen(fiber)) {
+    // Skip hidden subtrees. A boundary that is hidden is not on the screen,
+    // so it does not enter or exit.
+  } else if (fiber.tag === ViewTransitionComponent) {
+    visit(fiber);
+  } else if ((fiber.subtreeFlags & ViewTransitionStatic) !== NoFlags) {
+    let child = fiber.child;
+    while (child !== null) {
+      visitOutermostViewTransitions(child, visit, visitNamed);
+      child = child.sibling;
+    }
+  } else {
+    visitNamed(fiber);
+  }
+}
+
 export function commitEnterViewTransitions(
   placement: Fiber,
   gesture: boolean,
 ): void {
-  if (
-    placement.tag === OffscreenComponent &&
-    placement.memoizedState !== null
-  ) {
-    // Skip hidden subtrees. A boundary that is hidden is not on the screen,
-    // so it does not enter or exit.
-  } else if (placement.tag === ViewTransitionComponent) {
-    const state: ViewTransitionState = placement.stateNode;
-    const props: ViewTransitionProps = placement.memoizedProps;
-    const name = getViewTransitionName(props, state);
-    const className: ?string = getViewTransitionClassName(
-      props.default,
-      state.paired ? props.share : props.enter,
-    );
-    if (className !== 'none') {
-      const inViewport = applyViewTransitionToHostInstances(
-        placement,
-        name,
-        className,
-        null,
-        false,
+  visitOutermostViewTransitions(
+    placement,
+    fiber => {
+      const state: ViewTransitionState = fiber.stateNode;
+      const props: ViewTransitionProps = fiber.memoizedProps;
+      const className: ?string = getViewTransitionClassName(
+        props.default,
+        state.paired ? props.share : props.enter,
       );
-      if (!inViewport) {
+      if (className === 'none') {
+        commitAppearingPairViewTransitions(fiber);
+      } else if (
         // TODO: If this was part of a pair we will still run the onShare callback.
-        // Revert the transition names. This boundary is not in the viewport
-        // so we won't bother animating it.
-        restoreViewTransitionOnHostInstances(placement.child, false);
-        // TODO: Should we still visit the children in case a named one was in the viewport?
-      } else {
-        commitAppearingPairViewTransitions(placement);
-
+        animateIfInViewport(
+          fiber,
+          getViewTransitionName(props, state),
+          className,
+        )
+      ) {
+        commitAppearingPairViewTransitions(fiber);
         if (!state.paired) {
-          if (gesture) {
-            scheduleGestureTransitionEvent(placement, props.onGestureEnter);
-          } else {
-            scheduleViewTransitionEvent(placement, props.onEnter);
-          }
+          scheduleViewTransitionEvent(
+            fiber,
+            gesture ? props.onGestureEnter : props.onEnter,
+            gesture,
+          );
           if (enableViewTransitionParentEnterExit) {
-            commitParentEnterViewTransitions(placement, gesture);
+            commitParentViewTransitions(fiber, true, gesture);
           }
         }
       }
-    } else {
-      commitAppearingPairViewTransitions(placement);
-    }
-  } else if ((placement.subtreeFlags & ViewTransitionStatic) !== NoFlags) {
-    let child = placement.child;
-    while (child !== null) {
-      commitEnterViewTransitions(child, gesture);
-      child = child.sibling;
-    }
-  } else {
-    commitAppearingPairViewTransitions(placement);
+    },
+    commitAppearingPairViewTransitions,
+  );
+}
+
+// If something with the same name appears, the two are a pair. Then there's one
+// animation between them, instead of an exit and an enter.
+export function takeAppearingViewTransition(
+  name: string,
+): ViewTransitionState | void {
+  if (appearingViewTransitions !== null) {
+    const pair = appearingViewTransitions.get(name);
+    appearingViewTransitions.delete(name);
+    return pair;
   }
+}
+
+function commitDeletedPairViewTransition(fiber: Fiber): void {
+  const props: ViewTransitionProps = fiber.memoizedProps;
+  const name = props.name;
+  if (name != null && name !== 'auto') {
+    const pair = takeAppearingViewTransition(name);
+    if (pair !== undefined) {
+      const className: ?string = getViewTransitionClassName(
+        props.default,
+        props.share,
+      );
+      // If this boundary is not in the viewport we won't treat it as a matched pair.
+      // This avoids it flying onto the screen which can be disruptive and doesn't
+      // really preserve any continuity anyway.
+      if (className !== 'none' && animateIfInViewport(fiber, name, className)) {
+        shareViewTransition(fiber, pair);
+      }
+    }
+  }
+}
+
+function shareViewTransition(deletion: Fiber, pair: ViewTransitionState): void {
+  const oldInstance: ViewTransitionState = deletion.stateNode;
+  pair.paired = oldInstance;
+  oldInstance.paired = pair;
+  // Note: If the other side ends up outside the viewport, we'll still run this.
+  // Therefore it's possible for onShare to be called with only an old snapshot.
+  const props: ViewTransitionProps = deletion.memoizedProps;
+  scheduleViewTransitionEvent(deletion, props.onShare, false);
 }
 
 function commitDeletedPairViewTransitions(deletion: Fiber): void {
-  if (
-    appearingViewTransitions === null ||
-    appearingViewTransitions.size === 0
-  ) {
-    // We've found all.
-    return;
-  }
-  const pairs = appearingViewTransitions;
-  if ((deletion.subtreeFlags & ViewTransitionNamedStatic) === NoFlags) {
-    // This has no named view transitions in its subtree.
-    return;
-  }
-  let child = deletion.child;
-  while (child !== null) {
-    if (child.tag === OffscreenComponent && child.memoizedState !== null) {
-      // This tree was already hidden so we skip it.
-    } else {
-      if (
-        child.tag === ViewTransitionComponent &&
-        (child.flags & ViewTransitionNamedStatic) !== NoFlags
-      ) {
-        const props: ViewTransitionProps = child.memoizedProps;
-        const name = props.name;
-        if (name != null && name !== 'auto') {
-          const pair = pairs.get(name);
-          if (pair !== undefined) {
-            const className: ?string = getViewTransitionClassName(
-              props.default,
-              props.share,
-            );
-            if (className !== 'none') {
-              // We found a new appearing view transition with the same name as this deletion.
-              const inViewport = applyViewTransitionToHostInstances(
-                child,
-                name,
-                className,
-                null,
-                false,
-              );
-              if (!inViewport) {
-                // This boundary is not in the viewport so we won't treat it as a matched pair.
-                // Revert the transition names. This avoids it flying onto the screen which can
-                // be disruptive and doesn't really preserve any continuity anyway.
-                restoreViewTransitionOnHostInstances(child.child, false);
-              } else {
-                // We'll transition between them.
-                const oldInstance: ViewTransitionState = child.stateNode;
-                const newInstance: ViewTransitionState = pair;
-                newInstance.paired = oldInstance;
-                oldInstance.paired = newInstance;
-                // Note: If the other side ends up outside the viewport, we'll still run this.
-                // Therefore it's possible for onShare to be called with only an old snapshot.
-                scheduleViewTransitionEvent(child, props.onShare);
-              }
-            }
-            // Delete the entry so that we know when we've found all of them
-            // and can stop searching (size reaches zero).
-            pairs.delete(name);
-            if (pairs.size === 0) {
-              break;
-            }
-          }
-        }
-      }
-      commitDeletedPairViewTransitions(child);
-    }
-    child = child.sibling;
+  if (appearingViewTransitions !== null && appearingViewTransitions.size > 0) {
+    visitNamedViewTransitions(deletion, commitDeletedPairViewTransition, false);
   }
 }
 
-export function commitExitViewTransitions(deletion: Fiber): void {
-  if (deletion.tag === OffscreenComponent && deletion.memoizedState !== null) {
-    // Skip hidden subtrees. A boundary that is hidden is not on the screen,
-    // so it does not enter or exit.
-  } else if (deletion.tag === ViewTransitionComponent) {
-    const props: ViewTransitionProps = deletion.memoizedProps;
-    const name = getViewTransitionName(props, deletion.stateNode);
-    const pair =
-      appearingViewTransitions !== null
-        ? appearingViewTransitions.get(name)
-        : undefined;
-    const className: ?string = getViewTransitionClassName(
-      props.default,
-      pair !== undefined ? props.share : props.exit,
-    );
-    if (className !== 'none') {
-      const inViewport = applyViewTransitionToHostInstances(
-        deletion,
-        name,
-        className,
-        null,
-        false,
-      );
-      if (!inViewport) {
-        // Revert the transition names. This boundary is not in the viewport
-        // so we won't bother animating it.
-        restoreViewTransitionOnHostInstances(deletion.child, false);
-        // TODO: Should we still visit the children in case a named one was in the viewport?
-      } else if (pair !== undefined) {
-        // We found a new appearing view transition with the same name as this deletion.
-        // We'll transition between them instead of running the normal exit.
-        const oldInstance: ViewTransitionState = deletion.stateNode;
-        const newInstance: ViewTransitionState = pair;
-        newInstance.paired = oldInstance;
-        oldInstance.paired = newInstance;
-        // Delete the entry so that we know when we've found all of them
-        // and can stop searching (size reaches zero).
-        // $FlowFixMe[incompatible-use]: Refined by the pair.
-        appearingViewTransitions.delete(name);
-        // Note: If the other side ends up outside the viewport, we'll still run this.
-        // Therefore it's possible for onShare to be called with only an old snapshot.
-        scheduleViewTransitionEvent(deletion, props.onShare);
-      } else {
-        scheduleViewTransitionEvent(deletion, props.onExit);
-        if (enableViewTransitionParentEnterExit) {
-          commitParentExitViewTransitions(deletion, false);
-        }
+function commitExitViewTransition(fiber: Fiber): void {
+  const props: ViewTransitionProps = fiber.memoizedProps;
+  const name = getViewTransitionName(props, fiber.stateNode);
+  const pair =
+    appearingViewTransitions !== null
+      ? appearingViewTransitions.get(name)
+      : undefined;
+  const className: ?string = getViewTransitionClassName(
+    props.default,
+    pair !== undefined ? props.share : props.exit,
+  );
+  if (className !== 'none' && animateIfInViewport(fiber, name, className)) {
+    if (pair !== undefined) {
+      // We found a new appearing view transition with the same name as this deletion.
+      // We'll transition between them instead of running the normal exit.
+      takeAppearingViewTransition(name);
+      shareViewTransition(fiber, pair);
+    } else {
+      scheduleViewTransitionEvent(fiber, props.onExit, false);
+      if (enableViewTransitionParentEnterExit) {
+        commitParentViewTransitions(fiber, false, false);
       }
     }
-    if (appearingViewTransitions !== null) {
-      // Look for more pairs deeper in the tree.
-      commitDeletedPairViewTransitions(deletion);
-    }
-  } else if ((deletion.subtreeFlags & ViewTransitionStatic) !== NoFlags) {
-    let child = deletion.child;
-    while (child !== null) {
-      commitExitViewTransitions(child);
-      child = child.sibling;
-    }
-  } else {
-    if (appearingViewTransitions !== null) {
-      commitDeletedPairViewTransitions(deletion);
-    }
   }
+  // Look for more pairs deeper in the tree.
+  commitDeletedPairViewTransitions(fiber);
+}
+
+export function commitExitViewTransitions(deletion: Fiber): void {
+  visitOutermostViewTransitions(
+    deletion,
+    commitExitViewTransition,
+    commitDeletedPairViewTransitions,
+  );
 }
 
 export function commitBeforeUpdateViewTransition(
@@ -758,53 +655,34 @@ export function commitNestedViewTransitions(changedParent: Fiber): void {
   }
 }
 
-function restorePairedViewTransitions(parent: Fiber): void {
-  if ((parent.subtreeFlags & ViewTransitionNamedStatic) === NoFlags) {
-    // This has no named view transitions in its subtree.
-    return;
-  }
-  let child = parent.child;
-  while (child !== null) {
-    if (child.tag === OffscreenComponent && child.memoizedState !== null) {
-      // This tree was already hidden so we skip it.
-    } else {
-      if (
-        child.tag === ViewTransitionComponent &&
-        (child.flags & ViewTransitionNamedStatic) !== NoFlags
-      ) {
-        const instance: ViewTransitionState = child.stateNode;
-        if (instance.paired !== null) {
-          instance.paired = null;
-          restoreViewTransitionOnHostInstances(child.child, false);
-        }
-      }
-      restorePairedViewTransitions(child);
-    }
-    child = child.sibling;
+function restorePairedViewTransition(fiber: Fiber): void {
+  const instance: ViewTransitionState = fiber.stateNode;
+  if (instance.paired !== null) {
+    instance.paired = null;
+    restoreViewTransitionOnHostInstances(fiber.child, false);
   }
 }
 
-export function restoreEnterOrExitViewTransitions(fiber: Fiber): void {
-  if (fiber.tag === OffscreenComponent && fiber.memoizedState !== null) {
-    // Skip hidden subtrees. A boundary that is hidden is not on the screen,
-    // so it does not enter or exit.
-  } else if (fiber.tag === ViewTransitionComponent) {
-    const instance: ViewTransitionState = fiber.stateNode;
-    instance.paired = null;
-    restoreViewTransitionOnHostInstances(fiber.child, false);
-    if (enableViewTransitionParentEnterExit) {
-      restoreParentEnterOrExitViewTransitions(fiber);
-    }
-    restorePairedViewTransitions(fiber);
-  } else if ((fiber.subtreeFlags & ViewTransitionStatic) !== NoFlags) {
-    let child = fiber.child;
-    while (child !== null) {
-      restoreEnterOrExitViewTransitions(child);
-      child = child.sibling;
-    }
-  } else {
-    restorePairedViewTransitions(fiber);
+function restorePairedViewTransitions(parent: Fiber): void {
+  visitNamedViewTransitions(parent, restorePairedViewTransition, false);
+}
+
+function restoreEnterOrExitViewTransition(fiber: Fiber): void {
+  const instance: ViewTransitionState = fiber.stateNode;
+  instance.paired = null;
+  restoreViewTransitionOnHostInstances(fiber.child, false);
+  if (enableViewTransitionParentEnterExit) {
+    restoreParentEnterOrExitViewTransitions(fiber);
   }
+  restorePairedViewTransitions(fiber);
+}
+
+export function restoreEnterOrExitViewTransitions(fiber: Fiber): void {
+  visitOutermostViewTransitions(
+    fiber,
+    restoreEnterOrExitViewTransition,
+    restorePairedViewTransitions,
+  );
 }
 
 export function restoreUpdateViewTransition(
@@ -891,10 +769,7 @@ function measureViewTransitionHostInstancesRecursive(
           }
           // TODO: cancel transition by pushing into viewTransitionCancelableChildren
           viewTransitionHostInstanceIdx++;
-        } else if (
-          child.tag === OffscreenComponent &&
-          child.memoizedState !== null
-        ) {
+        } else if (isHiddenOffscreen(child)) {
           // Skip any hidden subtrees. They were or are effectively not there.
         } else if (
           child.tag === ViewTransitionComponent &&
@@ -994,10 +869,7 @@ function measureViewTransitionHostInstancesRecursive(
         );
       }
       viewTransitionHostInstanceIdx++;
-    } else if (
-      child.tag === OffscreenComponent &&
-      child.memoizedState !== null
-    ) {
+    } else if (isHiddenOffscreen(child)) {
       // Skip any hidden subtrees. They were or are effectively not there.
     } else if (
       child.tag === ViewTransitionComponent &&
@@ -1027,6 +899,20 @@ function measureViewTransitionHostInstancesRecursive(
   return inViewport;
 }
 
+function takePreviousMeasurements(
+  fiber: Fiber,
+  gesture: boolean,
+): null | Array<InstanceMeasurement> {
+  if (gesture) {
+    const state: ViewTransitionState = fiber.stateNode;
+    const clones = state.clones;
+    return clones === null ? null : clones.map(measureClonedInstance);
+  }
+  const measurements = fiber.memoizedState;
+  fiber.memoizedState = null; // Clear it. We won't need it anymore.
+  return measurements;
+}
+
 export function measureUpdateViewTransition(
   current: Fiber,
   finishedWork: Fiber,
@@ -1051,18 +937,7 @@ export function measureUpdateViewTransition(
   }
   // If nothing changed due to a mutation, or children changing size
   // and the measurements end up unchanged, we should restore it to not animate.
-  let previousMeasurements: null | Array<InstanceMeasurement>;
-  if (gesture) {
-    const clones = state.clones;
-    if (clones === null) {
-      previousMeasurements = null;
-    } else {
-      previousMeasurements = clones.map(measureClonedInstance);
-    }
-  } else {
-    previousMeasurements = oldFiber.memoizedState;
-    oldFiber.memoizedState = null; // Clear it. We won't need it anymore.
-  }
+  const previousMeasurements = takePreviousMeasurements(oldFiber, gesture);
   const inViewport = measureViewTransitionHostInstances(
     finishedWork, // This is always finishedWork since it's used to assign flags.
     newFiber.child, // This either current or finishedWork depending on if was a gesture.
@@ -1097,18 +972,7 @@ export function measureNestedViewTransitions(
         props.default,
         props.update,
       );
-      let previousMeasurements: null | Array<InstanceMeasurement>;
-      if (gesture) {
-        const clones = state.clones;
-        if (clones === null) {
-          previousMeasurements = null;
-        } else {
-          previousMeasurements = clones.map(measureClonedInstance);
-        }
-      } else {
-        previousMeasurements = child.memoizedState;
-        child.memoizedState = null; // Clear it. We won't need it anymore.
-      }
+      const previousMeasurements = takePreviousMeasurements(child, gesture);
       const inViewport = measureViewTransitionHostInstances(
         child,
         child.child,
@@ -1121,11 +985,11 @@ export function measureNestedViewTransitions(
       if ((child.flags & Update) === NoFlags || !inViewport) {
         // Nothing changed.
       } else {
-        if (gesture) {
-          scheduleGestureTransitionEvent(child, props.onGestureUpdate);
-        } else {
-          scheduleViewTransitionEvent(child, props.onUpdate);
-        }
+        scheduleViewTransitionEvent(
+          child,
+          gesture ? props.onGestureUpdate : props.onUpdate,
+          gesture,
+        );
       }
     } else if ((child.subtreeFlags & ViewTransitionStatic) !== NoFlags) {
       measureNestedViewTransitions(child, gesture);

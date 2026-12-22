@@ -10,7 +10,7 @@
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {CapturedValue} from './ReactCapturedValue';
-import type {Update} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdate} from './ReactFiberClassUpdateQueue';
 import type {Wakeable} from 'shared/ReactTypes';
 import type {
   OffscreenQueue,
@@ -22,8 +22,6 @@ import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFrom
 import {
   ClassComponent,
   HostRoot,
-  ActivityComponent,
-  SuspenseComponent,
   OffscreenComponent,
   SuspenseListComponent,
 } from './ReactWorkTags';
@@ -79,9 +77,8 @@ import {callComponentDidCatchInDEV} from './ReactFiberCallUserSpace';
 function createRootErrorUpdate(
   root: FiberRoot,
   errorInfo: CapturedValue<mixed>,
-  lane: Lane,
-): Update<mixed> {
-  const update = createUpdate(lane);
+): ClassUpdate {
+  const update = createUpdate();
   // Unmount the root by rendering null.
   update.tag = CaptureUpdate;
   // Caution: React DevTools currently depends on this property
@@ -97,14 +94,14 @@ function createRootErrorUpdate(
   return update;
 }
 
-function createClassErrorUpdate(lane: Lane): Update<mixed> {
-  const update = createUpdate(lane);
+function createClassErrorUpdate(): ClassUpdate {
+  const update = createUpdate();
   update.tag = CaptureUpdate;
   return update;
 }
 
 function initializeClassErrorUpdate(
-  update: Update<mixed>,
+  update: ClassUpdate,
   root: FiberRoot,
   fiber: Fiber,
   errorInfo: CapturedValue<mixed>,
@@ -237,6 +234,40 @@ function markSuspenseBoundaryShouldCapture(
   suspenseBoundary.lanes = rootRenderLanes;
 }
 
+// What a boundary waits for. It's created when something suspends in there.
+export function getRetryQueueOfBoundary(boundary: Fiber): RetryQueue {
+  if (boundary.tag === OffscreenComponent) {
+    let offscreenQueue: OffscreenQueue | null = boundary.updateQueue as any;
+    if (offscreenQueue === null) {
+      offscreenQueue = boundary.updateQueue = {
+        transitions: null,
+        markerInstances: null,
+        retryQueue: null,
+      };
+    }
+    if (offscreenQueue.retryQueue === null) {
+      offscreenQueue.retryQueue = new Set();
+    }
+    return offscreenQueue.retryQueue;
+  }
+  if (boundary.updateQueue === null) {
+    boundary.updateQueue = new Set() as RetryQueue;
+  }
+  return boundary.updateQueue as any;
+}
+
+// Renders a boundary, or the root, again with an update for what it caught.
+export function captureUpdate(
+  workInProgress: Fiber,
+  update: ClassUpdate,
+  renderLanes: Lanes,
+): void {
+  workInProgress.flags |= ShouldCapture;
+  const lane = pickArbitraryLane(renderLanes);
+  workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
+  enqueueCapturedUpdate(workInProgress, update, lane);
+}
+
 export function throwWhileHydrating(
   root: FiberRoot,
   sourceFiber: Fiber,
@@ -290,16 +321,15 @@ export function throwWhileHydrating(
     const workInProgress: Fiber = (root.current as any).alternate;
     // Schedule an update at the root to log the error but this shouldn't
     // actually happen because we should recover.
-    workInProgress.flags |= ShouldCapture;
-    const lane = pickArbitraryLane(rootRenderLanes);
-    workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
-    const rootErrorInfo = createCapturedValueAtFiber(value, sourceFiber);
-    const update = createRootErrorUpdate(
-      workInProgress.stateNode,
-      rootErrorInfo, // This should never actually get logged due to the recovery.
-      lane,
+    captureUpdate(
+      workInProgress,
+      // This should never actually get logged due to the recovery.
+      createRootErrorUpdate(
+        workInProgress.stateNode,
+        createCapturedValueAtFiber(value, sourceFiber),
+      ),
+      rootRenderLanes,
     );
-    enqueueCapturedUpdate(workInProgress, update);
     renderDidError();
   }
 }
@@ -334,118 +364,71 @@ function throwException(
       // Mark the nearest Suspense boundary to switch to rendering a fallback.
       const suspenseBoundary = getSuspenseHandler();
       if (suspenseBoundary !== null) {
-        switch (suspenseBoundary.tag) {
-          case ActivityComponent:
-          case SuspenseComponent:
-          case SuspenseListComponent: {
-            // If this suspense/activity boundary is not already showing a fallback, mark
-            // the in-progress render as suspended. We try to perform this logic
-            // as soon as soon as possible during the render phase, so the work
-            // loop can know things like whether it's OK to switch to other tasks,
-            // or whether it can wait for data to resolve before continuing.
-            // TODO: Most of these checks are already performed when entering a
-            // Suspense boundary. We should track the information on the stack so
-            // we don't have to recompute it on demand. This would also allow us
-            // to unify with `use` which needs to perform this logic even sooner,
-            // before `throwException` is called.
-            if (getShellBoundary() === null) {
-              // Suspended in the "shell" of the app. This is an undesirable
-              // loading state. We should avoid committing this tree.
-              renderDidSuspendDelayIfPossible();
-            } else {
-              // If we suspended deeper than the shell, we don't need to delay
-              // the commmit. However, we still call renderDidSuspend if this is
-              // a new boundary, to tell the work loop that a new fallback has
-              // appeared during this render.
-              // TODO: Theoretically we should be able to delete this branch.
-              // It's currently used for two things: 1) to throttle the
-              // appearance of successive loading states, and 2) in
-              // SuspenseList, to determine whether the children include any
-              // pending fallbacks. For 1, we should apply throttling to all
-              // retries, not just ones that render an additional fallback. For
-              // 2, we should check subtreeFlags instead. Then we can delete
-              // this branch.
-              const current = suspenseBoundary.alternate;
-              if (current === null) {
-                renderDidSuspend();
-              }
+        if (suspenseBoundary.tag === OffscreenComponent) {
+          suspenseBoundary.flags |= ShouldCapture;
+        } else {
+          // If this suspense/activity boundary is not already showing a fallback, mark
+          // the in-progress render as suspended. We try to perform this logic
+          // as soon as soon as possible during the render phase, so the work
+          // loop can know things like whether it's OK to switch to other tasks,
+          // or whether it can wait for data to resolve before continuing.
+          // TODO: Most of these checks are already performed when entering a
+          // Suspense boundary. We should track the information on the stack so
+          // we don't have to recompute it on demand. This would also allow us
+          // to unify with `use` which needs to perform this logic even sooner,
+          // before `throwException` is called.
+          if (getShellBoundary() === null) {
+            // Suspended in the "shell" of the app. This is an undesirable
+            // loading state. We should avoid committing this tree.
+            renderDidSuspendDelayIfPossible();
+          } else {
+            // If we suspended deeper than the shell, we don't need to delay
+            // the commmit. However, we still call renderDidSuspend if this is
+            // a new boundary, to tell the work loop that a new fallback has
+            // appeared during this render.
+            // TODO: Theoretically we should be able to delete this branch.
+            // It's currently used for two things: 1) to throttle the
+            // appearance of successive loading states, and 2) in
+            // SuspenseList, to determine whether the children include any
+            // pending fallbacks. For 1, we should apply throttling to all
+            // retries, not just ones that render an additional fallback. For
+            // 2, we should check subtreeFlags instead. Then we can delete
+            // this branch.
+            const current = suspenseBoundary.alternate;
+            if (current === null) {
+              renderDidSuspend();
             }
-
-            suspenseBoundary.flags &= ~ForceClientRender;
-            markSuspenseBoundaryShouldCapture(
-              suspenseBoundary,
-              rootRenderLanes,
-            );
-            // Retry listener
-            //
-            // If the fallback does commit, we need to attach a different type of
-            // listener. This one schedules an update on the Suspense boundary to
-            // turn the fallback state off.
-            //
-            // Stash the wakeable on the boundary fiber so we can access it in the
-            // commit phase.
-            //
-            // When the wakeable resolves, we'll attempt to render the boundary
-            // again ("retry").
-
-            // Check if this is a Suspensey resource. We do not attach retry
-            // listeners to these, because we don't actually need them for
-            // rendering. Only for committing. Instead, if a fallback commits
-            // and the only thing that suspended was a Suspensey resource, we
-            // retry immediately.
-            // TODO: Refactor throwException so that we don't have to do this type
-            // check. The caller already knows what the cause was.
-            const isSuspenseyResource =
-              wakeable === noopSuspenseyCommitThenable;
-            if (isSuspenseyResource) {
-              suspenseBoundary.flags |= ScheduleRetry;
-            } else {
-              const retryQueue: RetryQueue | null =
-                suspenseBoundary.updateQueue as any;
-              if (retryQueue === null) {
-                suspenseBoundary.updateQueue = new Set([wakeable]);
-              } else {
-                retryQueue.add(wakeable);
-              }
-
-              attachPingListener(root, wakeable, rootRenderLanes);
-            }
-            return false;
           }
-          case OffscreenComponent: {
-            suspenseBoundary.flags |= ShouldCapture;
-            const isSuspenseyResource =
-              wakeable === noopSuspenseyCommitThenable;
-            if (isSuspenseyResource) {
-              suspenseBoundary.flags |= ScheduleRetry;
-            } else {
-              const offscreenQueue: OffscreenQueue | null =
-                suspenseBoundary.updateQueue as any;
-              if (offscreenQueue === null) {
-                const newOffscreenQueue: OffscreenQueue = {
-                  transitions: null,
-                  markerInstances: null,
-                  retryQueue: new Set([wakeable]),
-                };
-                suspenseBoundary.updateQueue = newOffscreenQueue;
-              } else {
-                const retryQueue = offscreenQueue.retryQueue;
-                if (retryQueue === null) {
-                  offscreenQueue.retryQueue = new Set([wakeable]);
-                } else {
-                  retryQueue.add(wakeable);
-                }
-              }
 
-              attachPingListener(root, wakeable, rootRenderLanes);
-            }
-            return false;
-          }
+          suspenseBoundary.flags &= ~ForceClientRender;
+          markSuspenseBoundaryShouldCapture(suspenseBoundary, rootRenderLanes);
         }
-        throw new Error(
-          `Unexpected Suspense handler tag (${suspenseBoundary.tag}). This ` +
-            'is a bug in React.',
-        );
+        // Retry listener
+        //
+        // If the fallback does commit, we need to attach a different type of
+        // listener. This one schedules an update on the Suspense boundary to
+        // turn the fallback state off.
+        //
+        // Stash the wakeable on the boundary fiber so we can access it in the
+        // commit phase.
+        //
+        // When the wakeable resolves, we'll attempt to render the boundary
+        // again ("retry").
+
+        // Check if this is a Suspensey resource. We do not attach retry
+        // listeners to these, because we don't actually need them for
+        // rendering. Only for committing. Instead, if a fallback commits
+        // and the only thing that suspended was a Suspensey resource, we
+        // retry immediately.
+        // TODO: Refactor throwException so that we don't have to do this type
+        // check. The caller already knows what the cause was.
+        if (wakeable === noopSuspenseyCommitThenable) {
+          suspenseBoundary.flags |= ScheduleRetry;
+        } else {
+          getRetryQueueOfBoundary(suspenseBoundary).add(wakeable);
+          attachPingListener(root, wakeable, rootRenderLanes);
+        }
+        return false;
       } else {
         // No boundary was found. Unless this is a sync update, this is OK.
         // We can suspend and wait for more data to arrive.
@@ -494,15 +477,11 @@ function throwException(
   do {
     switch (workInProgress.tag) {
       case HostRoot: {
-        workInProgress.flags |= ShouldCapture;
-        const lane = pickArbitraryLane(rootRenderLanes);
-        workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
-        const update = createRootErrorUpdate(
-          workInProgress.stateNode,
-          errorInfo,
-          lane,
+        captureUpdate(
+          workInProgress,
+          createRootErrorUpdate(workInProgress.stateNode, errorInfo),
+          rootRenderLanes,
         );
-        enqueueCapturedUpdate(workInProgress, update);
         return false;
       }
       case ClassComponent:
@@ -516,13 +495,10 @@ function throwException(
               typeof instance.componentDidCatch === 'function' &&
               !isAlreadyFailedLegacyErrorBoundary(instance)))
         ) {
-          workInProgress.flags |= ShouldCapture;
-          const lane = pickArbitraryLane(rootRenderLanes);
-          workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
           // Schedule the error boundary to re-render using updated state
-          const update = createClassErrorUpdate(lane);
+          const update = createClassErrorUpdate();
           initializeClassErrorUpdate(update, root, workInProgress, errorInfo);
-          enqueueCapturedUpdate(workInProgress, update);
+          captureUpdate(workInProgress, update, rootRenderLanes);
           return false;
         }
         break;

@@ -448,15 +448,7 @@ describe('ReactCache', () => {
     expect(calls).toBe(2);
   });
 
-  it('introspection of returned wrapper function is same on client and server', async () => {
-    // When the variant flag is true, test the client version of `cache`.
-    if (gate(flags => flags.variant)) {
-      jest.resetModules();
-      jest.mock('react', () => jest.requireActual('react'));
-      const ClientReact = require('react');
-      cache = ClientReact.cache;
-    }
-
+  function testIntrospection() {
     function foo(a, b, c) {
       return a + b + c;
     }
@@ -466,6 +458,17 @@ describe('ReactCache', () => {
     expect(cachedFoo).not.toBe(foo);
     expect(cachedFoo.length).toBe(0);
     expect(cachedFoo.displayName).toBe(undefined);
+  }
+
+  it('introspection of returned wrapper function on the server', () => {
+    testIntrospection();
+  });
+
+  it('introspection of returned wrapper function is the same on the client', () => {
+    jest.resetModules();
+    jest.mock('react', () => jest.requireActual('react'));
+    cache = require('react').cache;
+    testIntrospection();
   });
 
   it('cacheSignal() returns null outside a render', async () => {

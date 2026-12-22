@@ -65,7 +65,7 @@ export function createDangerousStringForStyles(styles) {
   }
 }
 
-function setValueForStyle(style, styleName, value, isRemoved) {
+export function setValueForStyle(style, styleName, value, isRemoved) {
   const isCustomProperty = styleName.indexOf('--') === 0;
   if (__DEV__) {
     if (!isCustomProperty && !isRemoved) {
