@@ -24,12 +24,13 @@ import {
   NoLane,
   NoLanes,
   SyncLane,
+  InputContinuousLane,
   DefaultLane,
-  getHighestPriorityLane,
   getNextLanes,
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
+  getLaneOfTask,
   getLanesInSameGroups,
   getRunningActionLaneOfQueue,
   lanesOfRunningActions,
@@ -75,6 +76,7 @@ import {
   scheduleMicrotask,
   shouldAttemptEagerTransition,
   trackSchedulerEvent,
+  scheduleBeforePaint,
   noTimeout,
 } from './ReactFiberConfig';
 
@@ -113,6 +115,8 @@ let didScheduleMicrotask_act: boolean = false;
 let mightHavePendingSyncWork: boolean = false;
 
 let isFlushingWork: boolean = false;
+
+let didScheduleBeforePaint: boolean = false;
 
 // Whether a task did nothing because it ran in the middle of a render or commit.
 let didSkipTask: boolean = false;
@@ -470,7 +474,10 @@ function scheduleTaskForRootDuringMicrotask(
   } else {
     // We use the highest priority lane to represent the priority of the callback.
     const existingCallbackPriority = root.callbackPriority;
-    const newCallbackPriority = getHighestPriorityLane(nextLanes);
+    const newCallbackPriority = getLaneOfTask(
+      nextLanes,
+      existingCallbackPriority,
+    );
 
     if (
       newCallbackPriority === existingCallbackPriority &&
@@ -517,7 +524,37 @@ function scheduleTaskForRootDuringMicrotask(
 
     root.callbackPriority = newCallbackPriority;
     root.callbackNode = newCallbackNode;
+    if (
+      newCallbackPriority === InputContinuousLane &&
+      scheduleBeforePaint != null &&
+      !didScheduleBeforePaint &&
+      newCallbackNode !== fakeActCallbackNode
+    ) {
+      didScheduleBeforePaint = true;
+      scheduleBeforePaint(renderContinuousUpdatesBeforePaint);
+    }
     return newCallbackPriority;
+  }
+}
+
+// Browsers send scroll and resize events right before they paint, so a task for such an
+// update always comes too late, and the page shows the old content for one more frame.
+// This runs after those events and before the paint. If the task comes first, for
+// example because the page is hidden, there's nothing left to do here.
+function renderContinuousUpdatesBeforePaint(): void {
+  didScheduleBeforePaint = false;
+  let root = firstScheduledRoot;
+  while (root !== null) {
+    const next = root.next;
+    if (
+      root.callbackPriority === InputContinuousLane &&
+      root.callbackNode !== null &&
+      // An update inside of `act` waits for the end of it.
+      !(__DEV__ && root.callbackNode === fakeActCallbackNode)
+    ) {
+      performWorkOnRootViaSchedulerTask(root, false);
+    }
+    root = next;
   }
 }
 

@@ -79,6 +79,9 @@ type DirectUpdate = {
   didChildrenChange: boolean,
   // With what's inside of it, like for other fibers.
   actualDuration: number,
+  // Whether only something inside of it changed. Then React went through it without
+  // rendering it, and didn't call back with it.
+  isUnchanged: boolean,
 };
 
 export type CommittedTree = {
@@ -96,6 +99,9 @@ export type CommittedTree = {
   getPreviousVersion: (previousFiber: Fiber, fiber: Fiber) => Fiber,
   // Whether anything below a fiber may be different from before.
   didChildrenChange: (previousFiber: Fiber, fiber: Fiber) => boolean,
+  // Whether only something inside of a fiber changed. It keeps the flags of its last render,
+  // so they don't tell whether it rendered in this commit.
+  isUnchanged: (fiber: Fiber) => boolean,
   getActualDuration: (fiber: Fiber) => number | null,
   getFirstChild: (fiber: Fiber) => Fiber | null,
   // The same for what was there before the last commit. The `child` of a previous fiber
@@ -171,14 +177,32 @@ export function createCommittedTree(
       return trackedResult;
     }
     const parent = getPermanentFiber(fiber);
+    const updated: Set<Fiber> = new Set();
+    forEachDirectUpdate(fiber, (permanent, _, __, change) => {
+      if (change === null) {
+        updated.add(permanent);
+      }
+    });
     // What's inside of something comes first, so this has the sum when we get to it.
     const durations: Map<Fiber, number> = new Map();
     const addDuration = (returnFiber: Fiber | null, duration: number) => {
-      if (returnFiber !== null && returnFiber !== parent) {
-        durations.set(
-          returnFiber,
-          (durations.get(returnFiber) || 0) + duration,
-        );
+      let node = returnFiber;
+      while (node !== null && node !== parent) {
+        const sum = (durations.get(node) || 0) + duration;
+        durations.set(node, sum);
+        if (updated.has(node)) {
+          // It adds this to its own parent.
+          return;
+        }
+        const previousFiber: Fiber = Object.create(node) as any;
+        previousFiber.treeBaseDuration = -1;
+        directUpdates.set(node, {
+          previousFiber,
+          didChildrenChange: true,
+          actualDuration: sum,
+          isUnchanged: true,
+        });
+        node = node.return;
       }
     };
     let didUpdate = false;
@@ -211,6 +235,7 @@ export function createCommittedTree(
         previousFiber,
         didChildrenChange: durationInside !== undefined,
         actualDuration,
+        isUnchanged: false,
       });
       addDuration(permanent.return, actualDuration);
     });
@@ -246,6 +271,11 @@ export function createCommittedTree(
       fiber.child !== previousFiber.child ||
       didStandInsChange(previousFiber, fiber)
     );
+  }
+
+  function isUnchanged(fiber: Fiber): boolean {
+    const update = directUpdates.get(fiber);
+    return update !== undefined && update.isUnchanged;
   }
 
   function getActualDuration(fiber: Fiber): number | null {
@@ -310,6 +340,7 @@ export function createCommittedTree(
     getPreviousFiber,
     getPreviousVersion,
     didChildrenChange,
+    isUnchanged,
     getActualDuration,
     getFirstChild,
     getPreviousFirstChild,

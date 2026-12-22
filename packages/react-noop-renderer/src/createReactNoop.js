@@ -116,22 +116,25 @@ function createReactNoop(
   let hostUpdateCounter = 0;
   let hostCloneCounter = 0;
 
+  // What's on the screen never moves to another parent. If it isn't there yet, it can come
+  // from a parent that was created in an earlier attempt, see canMoveInitialChildren.
+  function checkParent(child: Instance | TextInstance, parentId: number): void {
+    if (
+      child.parent !== -1 &&
+      child.parent !== parentId &&
+      isInContainer(child)
+    ) {
+      throw new Error('Reparenting is not allowed');
+    }
+  }
+
   function appendChildToContainerOrInstance(
     parentInstance: Container | Instance,
     child: Instance | TextInstance,
   ): void {
-    const prevParent = child.parent;
-
-    if (
-      prevParent !== -1 &&
-      prevParent !==
-        // $FlowFixMe[prop-missing]
-        // $FlowFixMe[incompatible-type]
-        (parentInstance as Instance).id
-    ) {
-      throw new Error('Reparenting is not allowed');
-    }
-
+    // $FlowFixMe[prop-missing]
+    // $FlowFixMe[incompatible-type]
+    checkParent(child, (parentInstance as Instance).id);
     child.parent =
       // $FlowFixMe[prop-missing]
       // $FlowFixMe[incompatible-type]
@@ -493,14 +496,7 @@ function createReactNoop(
       parentInstance: Instance,
       child: Instance | TextInstance,
     ): void {
-      const prevParent = child.parent;
-      if (
-        prevParent !== -1 &&
-        prevParent !== parentInstance.id &&
-        isInContainer(child)
-      ) {
-        throw new Error('Reparenting is not allowed');
-      }
+      checkParent(child, parentInstance.id);
       child.parent = parentInstance.id;
       parentInstance.children.push(child);
     },
@@ -596,6 +592,8 @@ function createReactNoop(
     },
 
     trackSchedulerEvent(): void {},
+
+    scheduleBeforePaint: null,
 
     resolveEventType(): null | string {
       return null;

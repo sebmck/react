@@ -307,15 +307,25 @@ function mapIntoArray(
       let ii = 0;
       // $FlowFixMe[incompatible-use] `iteratorFn` might return null according to typing.
       while (!(step = iterator.next()).done) {
-        child = step.value;
-        nextName = nextNamePrefix + getElementKey(child, ii++);
-        subtreeCount += mapIntoArray(
-          child,
-          array,
-          escapedPrefix,
-          nextName,
-          callback,
-        );
+        try {
+          child = step.value;
+          nextName = nextNamePrefix + getElementKey(child, ii++);
+          subtreeCount += mapIntoArray(
+            child,
+            array,
+            escapedPrefix,
+            nextName,
+            callback,
+          );
+        } catch (error) {
+          try {
+            // Like for...of, this lets a generator clean up.
+            (iterator as any).return();
+          } catch (x) {
+            // It has none, or it failed too. The first error matters more.
+          }
+          throw error;
+        }
       }
     } else if (type === 'object') {
       if (typeof (children as any).then === 'function') {

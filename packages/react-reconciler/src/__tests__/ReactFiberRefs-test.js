@@ -159,4 +159,17 @@ describe('ReactFiberRefs', () => {
     const refsInstance = Array.from(refsCollection)[0];
     expect(Object.isFrozen(refsInstance)).toBe(__DEV__);
   });
+
+  it('accepts a ref object without a prototype', async () => {
+    const ref = Object.assign(Object.create(null), {current: null});
+    function Handle() {
+      React.useImperativeHandle(ref, () => 'handle');
+      return null;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<div ref={ref} />));
+    expect(ref.current).not.toBe(null);
+    await act(() => root.render(<Handle />));
+    expect(ref.current).toBe('handle');
+  });
 });

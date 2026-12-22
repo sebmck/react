@@ -59,7 +59,13 @@ const lazy = load => {
   return () => (result === undefined ? (result = load()) : result);
 };
 const getBabel = lazy(() => require('@babel/core'));
-const getCoffee = lazy(() => require('coffee-script'));
+const getCoffee = lazy(() => {
+  // It replaces this. For files that it didn't compile, stacks have wrong lines then.
+  const {prepareStackTrace} = Error;
+  const coffee = require('coffee-script');
+  Error.prepareStackTrace = prepareStackTrace;
+  return coffee;
+});
 const getHermesParser = lazy(() => require('hermes-parser'));
 const getTSPreprocessor = lazy(() => require('./typescript/preprocessor'));
 

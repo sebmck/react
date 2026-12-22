@@ -81,6 +81,8 @@ export const setCurrentUpdatePriority = $$$config.setCurrentUpdatePriority;
 export const getCurrentUpdatePriority = $$$config.getCurrentUpdatePriority;
 export const resolveUpdatePriority = $$$config.resolveUpdatePriority;
 export const trackSchedulerEvent = $$$config.trackSchedulerEvent;
+// Optional.
+export const scheduleBeforePaint = $$$config.scheduleBeforePaint;
 export const resolveEventType = $$$config.resolveEventType;
 export const resolveEventTimeStamp = $$$config.resolveEventTimeStamp;
 export const shouldAttemptEagerTransition =
@@ -192,6 +194,8 @@ export const cloneHiddenTextInstance = $$$config.cloneHiddenTextInstance;
 //     (optional)
 // -------------------
 export const isSuspenseInstancePending = $$$config.isSuspenseInstancePending;
+export const getEndOfLoadingHTML = $$$config.getEndOfLoadingHTML;
+export const waitForHTML = $$$config.waitForHTML;
 export const isSuspenseInstanceFallback = $$$config.isSuspenseInstanceFallback;
 export const getSuspenseInstanceFallbackErrorDetails =
   $$$config.getSuspenseInstanceFallbackErrorDetails;

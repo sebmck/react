@@ -11,8 +11,6 @@ const path = require('path');
 const {parse} = require('@babel/parser');
 const removedExports = require('./removedExports.json');
 
-const CLIENT_FILE = 'react-dom-client.production.js';
-
 // The file in the package that has the CommonJS version of each entry.
 const ENTRIES = {
   react: 'index.js',
@@ -24,6 +22,18 @@ const ENTRIES = {
 
 function isESModuleOfApp(bundle) {
   return Object.hasOwn(ENTRIES, bundle.entry);
+}
+
+// For these, the default export is the module itself. So bundlers also remove what
+// isn't used from `import React from 'react'`. It can't be changed, so assigning to
+// `React.createElement` throws in production. In development, and with CommonJS, it's
+// an object that can be changed.
+function exportsItselfAsDefault(entry) {
+  return entry === 'react' || entry === 'react-dom/client';
+}
+
+function getProductionFile(entry) {
+  return `${entry.replace('/', '-')}.production.js`;
 }
 
 // All names that any channel exports, in development or production.
@@ -72,6 +82,13 @@ function getExports(code) {
     .map(([local, exported = local]) => ({local, exported}));
 }
 
+// Makes a module its own default export. terser can't read the shorter
+// `export * as default`. With `export default self`, some bundlers would keep what
+// isn't used.
+function exportItselfAsDefault(file) {
+  return `import * as self from './${file}';\nexport { self as default };\n`;
+}
+
 // Makes `import React from 'react'` work, and imports of names that this build
 // doesn't have. They're undefined, like with CommonJS. Otherwise, one old library
 // would be enough that an app doesn't build anymore.
@@ -89,11 +106,8 @@ function addExports(code, entry) {
     'import $1 from $2;'
   );
 
-  if (entry === 'react-dom/client') {
-    // Nothing replaces functions of this one. So the default export can be the
-    // module itself, and then bundlers also remove what isn't used from
-    // `import ReactDOM from 'react-dom/client'`.
-    code += `export * as default from './${CLIENT_FILE}';\n`;
+  if (exportsItselfAsDefault(entry)) {
+    code += exportItselfAsDefault(getProductionFile(entry));
   } else {
     const properties = own.map(({local, exported}) =>
       local === exported ? local : `${exported}: ${local}`
@@ -116,7 +130,8 @@ function getEntryWithoutMode(productionFile, entry) {
   const code = fs.readFileSync(productionFile, 'utf8');
   const names = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
     .flatMap(([block]) => getExports(block))
-    .map(({exported}) => exported);
+    .map(({exported}) => exported)
+    .filter(name => name !== 'default');
   return (
     `import * as production from './${production}';\n` +
     `import development from '../${ENTRIES[entry]}';\n` +
@@ -128,7 +143,7 @@ function getEntryWithoutMode(productionFile, entry) {
       )
       .join('') +
     (entry === 'react-dom/client'
-      ? `export * as default from './${file}';\n`
+      ? exportItselfAsDefault(file)
       : `var all = process.env.NODE_ENV === 'production' ` +
         `? production.default : development;\n` +
         `export { all as default };\n`)
@@ -137,23 +152,79 @@ function getEntryWithoutMode(productionFile, entry) {
 
 // What require() returns in a bundler. It has to lead to the ES module, because
 // there would be two copies of React otherwise. But an ES module can't be changed,
-// and some libraries replace functions of React. So this returns an object, like
-// in Node.
-function getEntryForRequire(productionFile) {
+// and some libraries replace functions of React. So this returns an object with the
+// same names as in Node. A module also has `default`, and names that are undefined.
+function getEntryForRequire(productionFile, entry) {
   const production = path.basename(productionFile);
   const development = production.replace('.production.', '.development.');
-  let result = `require('../esm/${production}').default`;
-  if (production === CLIENT_FILE) {
-    result = `Object.assign({}, ${result})`;
-  }
+  const getObject = exportsItselfAsDefault(entry)
+    ? `var all = require('../esm/${production}');
+  for (var name in all) {
+    if (name !== 'default' && all[name] !== undefined) {
+      exports[name] = all[name];
+    }
+  }`
+    : `module.exports = require('../esm/${production}').default;`;
   return `'use strict';
 
 if (process.env.NODE_ENV === 'production') {
-  module.exports = ${result};
+  ${getObject}
 } else {
   module.exports = require('./${development}');
 }
 `;
+}
+
+// What an app gets if it only uses a part of React. `rest` is only in the code for what
+// it doesn't use.
+const APPS_WITH_PART_OF_REACT = {
+  react: {
+    code: file => `import React from ${file}; console.log(React.useState);`,
+    codeWithRest: file =>
+      `import React from ${file}; console.log(React.cloneElement);`,
+    rest: 'The argument must be a React element',
+  },
+  'react-dom/client': {
+    code: file => `export {createRoot} from ${file};`,
+    codeWithRest: file => `export {hydrateRoot} from ${file};`,
+    rest: '$$reactFormReplay',
+  },
+};
+
+// Any step of the build could change what a bundler can leave out, and nothing else
+// would notice. So this bundles a small app with the finished file.
+async function checkWhatBundlersLeaveOut(productionFile, entry) {
+  const app = APPS_WITH_PART_OF_REACT[entry];
+  if (app === undefined) {
+    return;
+  }
+  const {rolldown} = await import('rolldown');
+  const file = JSON.stringify(path.resolve(productionFile));
+  const hasRest = async code => {
+    const bundle = await rolldown({
+      input: 'app',
+      external: ['react', 'react-dom', 'scheduler'],
+      plugins: [
+        {
+          name: 'app',
+          resolveId: id => (id === 'app' ? id : null),
+          load: id => (id === 'app' ? code : null),
+        },
+      ],
+    });
+    const {output} = await bundle.generate({format: 'es'});
+    await bundle.close();
+    return output[0].code.includes(app.rest);
+  };
+  if (!(await hasRest(app.codeWithRest(file)))) {
+    throw new Error(`"${app.rest}" isn't in ${entry} anymore.`);
+  }
+  if (await hasRest(app.code(file))) {
+    throw new Error(
+      `A bundler can't leave out what an app doesn't use of ${entry} anymore. ` +
+        `This app has "${app.rest}" in it: ${app.code(file)}`
+    );
+  }
 }
 
 function writeESModuleEntries(productionFile, entry) {
@@ -166,7 +237,7 @@ function writeESModuleEntries(productionFile, entry) {
   fs.mkdirSync(folder, {recursive: true});
   fs.writeFileSync(
     path.join(folder, file.replace('.production.', '.bundler.')),
-    getEntryForRequire(productionFile)
+    getEntryForRequire(productionFile, entry)
   );
 }
 
@@ -175,4 +246,5 @@ module.exports = {
   getNamesInSource,
   addExports,
   writeESModuleEntries,
+  checkWhatBundlersLeaveOut,
 };

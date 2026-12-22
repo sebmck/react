@@ -9,7 +9,13 @@
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
-import {waitForQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
+import {
+  enqueueStateRestore,
+  restoreAfterEvent,
+} from '../events/ReactDOMControlledComponent';
+import {waitForQueuedChangeEvent} from '../events/ReactDOMMissedChanges';
+import {batchedUpdates} from '../events/ReactDOMUpdateBatching';
+import {isSelectionChanged} from './ReactDOMSelect';
 
 type ValueTracker = {
   getValue(): string,
@@ -66,7 +72,13 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
       setValue(value);
+      if (this === composingField && this.value !== knownValue) {
+        // This ends the composition, and Chromium doesn't have an event for that.
+        composingField = null;
+      }
       set.call(this, value);
+      // The browser may have changed it, for example because a number is too high.
+      setValue(get.call(this));
     },
   });
   node._valueTracker = {
@@ -120,16 +132,59 @@ export function isSameField(target: any, node: any): boolean {
   );
 }
 
+// Whether something else is in the field than what React knows about.
+export function wasChanged(node: any): boolean {
+  const tracker = node._valueTracker;
+  return tracker
+    ? tracker.getValue() !== getTrackedValue(node)
+    : node.options !== undefined && isSelectionChanged(node);
+}
+
+// The field in which an input method composes text, for example Japanese, before it's
+// final. Writing to the field would end that, and the input method would then add what
+// it had so far once more.
+let composingField: any = null;
+
+export function startComposition(node: any): void {
+  composingField = node;
+  // On the field itself, so that nothing can keep these events from getting here.
+  node.addEventListener('compositionend', endComposition, {once: true});
+  node.addEventListener('blur', endComposition, {once: true});
+}
+
+function endComposition(): void {
+  if (composingField !== null) {
+    const node = composingField;
+    composingField = null;
+    batchedUpdates(enqueueStateRestore, node);
+  }
+}
+
 /**
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. Call restoreAfterEvent then.
+ * or the change is lost. It's restored after the event.
  *
- * An update with another value than before does know what it wants, unless the event
- * is from before hydration.
+ * An update with another value than before does know what it wants, unless the app
+ * still has to hear about a change that had no event.
  */
-export function isChanging(node: any, hasNewValue: boolean): boolean {
+export function isChanging(
+  node: any,
+  hasNewValue: boolean,
+  nextValue: mixed,
+): boolean {
+  // An app clears a field when it's done with the text, for example after it sent a
+  // message. If that stayed in the field, it would be a part of the next one.
+  const isCleared = hasNewValue && nextValue === '';
+  if (node === composingField) {
+    if (node.getRootNode().activeElement !== node) {
+      // Someone removed or moved it. Only Chromium has an event for that.
+      composingField = null;
+    } else if (!isCleared) {
+      return true;
+    }
+  }
   if (waitForQueuedChangeEvent(node)) {
     return true;
   }
@@ -137,24 +192,35 @@ export function isChanging(node: any, hasNewValue: boolean): boolean {
   if (hasNewValue || !event || event._reactHandled) {
     return false;
   }
-  switch (event.type) {
-    case 'click':
-    case 'input':
-    case 'change':
-      const target = event.target;
-      const tracker = node._valueTracker;
-      return (
-        isSameField(target, node) &&
-        !!tracker &&
-        tracker.getValue() !== getTrackedValue(node)
-      );
-    default:
+  // Which event it is doesn't matter. In Firefox for example, it can also be
+  // compositionend, because the last input event comes after that.
+  const {target, type} = event;
+  if (node.options !== undefined) {
+    // Between the first event of a click on a select and its `change` event, browsers
+    // show the new option already.
+    if (!target || !target.nodeType || !node.contains(target)) {
       return false;
+    }
+    if (type !== 'change') {
+      return true;
+    }
+  } else if (
+    !target ||
+    !isSameField(target, node) ||
+    // It's false once React has heard the event, but hasn't called onChange yet.
+    (event._reactHandled !== false && !wasChanged(node))
+  ) {
+    return false;
   }
+  restoreAfterEvent(node, event);
+  return true;
 }
 
 // Before a form is reset, because that changes the values without the setter.
 export function resetTrackedValue(node: ElementWithValueTracker): void {
+  if (node === composingField && node.value !== node.defaultValue) {
+    composingField = null;
+  }
   const tracker = node._valueTracker;
   if (tracker) {
     tracker.setValue(

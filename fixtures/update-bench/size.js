@@ -2,6 +2,13 @@
 
 // Prints how large React is in small apps: all the JavaScript of an app that does
 // nothing else, minified and gzipped, from two bundlers.
+//
+// With PACKAGES, it also bundles the apps of library-apps.js, which are made with
+// libraries that many people use. See there for what PACKAGES has to have. Only
+// compare builds in those, because nearly all of their size is the libraries.
+//
+// These matter more than the small ones. Many libraries write {...React} or
+// React[name] to find newer hooks, and then a bundler can't leave out any part of it.
 
 const path = require('path');
 const zlib = require('zlib');
@@ -36,12 +43,36 @@ const APPS = [
   },
 ];
 
+const PACKAGES = process.env.PACKAGES;
+if (PACKAGES) {
+  APPS.push(
+    ...['realistic', 'react-admin', 'antd', 'tldraw'].map(name => ({
+      name: `the app made with ${name}`,
+      file: `src/library-apps/${name}.js`,
+      label: `bytes of the ${name} app`,
+    }))
+  );
+}
+const PACKAGE_FOLDERS = PACKAGES
+  ? [path.resolve(PACKAGES, 'node_modules')]
+  : [];
+const DEFINE = {
+  'process.env.NODE_ENV': '"production"',
+  'process.env': '{}',
+  global: 'window',
+};
+
 const BUNDLERS = [
   {
     name: 'esbuild',
     suffix: '',
     async bundle(build, file) {
-      return (await bundleWithBuild(build, file, {minify: true})).contents;
+      const {contents} = await bundleWithBuild(build, file, {
+        minify: true,
+        nodePaths: PACKAGE_FOLDERS,
+        define: DEFINE,
+      });
+      return contents;
     },
   },
   {
@@ -53,7 +84,10 @@ const BUNDLERS = [
       const bundle = await rolldown({
         input: path.join(__dirname, file),
         platform: 'browser',
-        transform: {define: {'process.env.NODE_ENV': '"production"'}},
+        moduleTypes: {'.js': 'jsx'},
+        resolve: {modules: ['node_modules', ...PACKAGE_FOLDERS]},
+        transform: {define: DEFINE},
+        logLevel: 'silent',
         plugins: [
           {
             name: 'react-from-build',

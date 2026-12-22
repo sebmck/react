@@ -2709,6 +2709,10 @@ describe('ReactHooksWithNoopRenderer', () => {
           '    in App (at **)',
       ]);
 
+      // It's treated as if it returned nothing.
+      await act(() => root2.render(null));
+      expect(root2).toMatchRenderedOutput(null);
+
       const root3 = ReactNoop.createRoot();
       await act(() => {
         root3.render(<App return={Promise.resolve()} />);

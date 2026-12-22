@@ -323,7 +323,7 @@ describe('ReactDOMPlainElements', () => {
     expect(log).toEqual(['mouseleave p to li', 'mouseenter ul to b']);
   });
 
-  it('leaves what something else replaced, and updates the rest', async () => {
+  it('puts back a text that something else replaced, and updates the rest', async () => {
     // This is what translating a page does.
     const App = ({n}) => (
       <p>
@@ -337,8 +337,7 @@ describe('ReactDOMPlainElements', () => {
     translated.textContent = 'texto 1';
     p.replaceChild(translated, p.firstChild);
     await act(() => root.render(<App n={2} />));
-    expect(p.querySelector('b').textContent).toBe('2');
-    expect(translated.parentNode).toBe(p);
+    expect(p.innerHTML).toBe('text 2 <b>2</b>');
     await act(() => root.unmount());
     expect(container.innerHTML).toBe('');
   });

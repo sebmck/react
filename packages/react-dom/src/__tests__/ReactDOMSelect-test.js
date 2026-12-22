@@ -1971,21 +1971,79 @@ describe('ReactDOMSelect', () => {
       await act(() => root.render(<App />));
       const select = container.firstChild;
       select.lastChild.selected = true;
-      const input = new Event('input', {bubbles: true});
-      select.dispatchEvent(input);
-      // In a browser, the observer already runs between two listeners.
-      const descriptor = Object.getOwnPropertyDescriptor(window, 'event');
-      Object.defineProperty(window, 'event', {
-        configurable: true,
-        value: input,
-      });
+      // In a shadow root, window.event is undefined when the observer runs.
+      select.dispatchEvent(new Event('input', {bubbles: true}));
       await null;
-      Object.defineProperty(window, 'event', descriptor);
       await act(() =>
         select.dispatchEvent(new Event('change', {bubbles: true})),
       );
       expect(select.lastChild.textContent).toBe('marked');
       expect(select.value).toBe('b');
+    });
+
+    it('does not lose what a person chose if focusing the select adds options', async () => {
+      let setOptions;
+      function Options() {
+        const [options, _setOptions] = React.useState(['a', 'b']);
+        setOptions = _setOptions;
+        return options.map(value => <option key={value}>{value}</option>);
+      }
+      function App() {
+        const [value, setValue] = React.useState(['a']);
+        return (
+          <select
+            multiple={true}
+            value={value}
+            onFocus={() => setOptions(['a', 'b', 'c'])}
+            onChange={e =>
+              setValue(Array.from(e.target.selectedOptions, it => it.value))
+            }>
+            <Options />
+          </select>
+        );
+      }
+      await act(() => root.render(<App />));
+      const select = container.firstChild;
+      // Firefox selects the option before the focus event.
+      select.options[1].selected = true;
+      await act(() =>
+        select.dispatchEvent(new Event('focusin', {bubbles: true})),
+      );
+      await act(() =>
+        select.dispatchEvent(new Event('change', {bubbles: true})),
+      );
+      expect(select.options.length).toBe(3);
+      expect(Array.from(select.selectedOptions, it => it.value)).toEqual([
+        'a',
+        'b',
+      ]);
+    });
+
+    it('selects the option again if it was removed or moved', async () => {
+      let setOptions;
+      function Options() {
+        const [options, _setOptions] = React.useState(['a', 'b', 'c']);
+        setOptions = _setOptions;
+        return options.map(value => <option key={value}>{value}</option>);
+      }
+      await act(() =>
+        root.render(
+          <select value="b" onChange={onChange}>
+            <Options />
+          </select>,
+        ),
+      );
+      const select = container.firstChild;
+      const expectAfter = async (options, value) => {
+        await act(() => setOptions(options));
+        expect(select.value).toBe(value);
+      };
+      await expectAfter(['b', 'a', 'c'], 'b');
+      await expectAfter(['c', 'a', 'b'], 'b');
+      await expectAfter(['a', 'c'], 'a');
+      await expectAfter(['a', 'c', 'b'], 'b');
+      await expectAfter([], '');
+      await expectAfter(['c', 'b'], 'b');
     });
 
     it('does not throw if a text changes and is removed right after', async () => {

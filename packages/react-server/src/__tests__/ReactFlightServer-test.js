@@ -65,7 +65,8 @@ describe('ReactFlight', () => {
     jest.restoreAllMocks();
   });
 
-  // @gate __DEV__
+  // Builds call the owner of what's cut off something else.
+  // @gate __DEV__ && source
   it('resets the owner stack limit periodically', async () => {
     function App({siblingsBeforeStackOne, timeout}) {
       if (siblingsBeforeStackOne > 0) {

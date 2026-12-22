@@ -59,11 +59,9 @@ import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 
 import {enableGestureTransition} from 'shared/ReactFeatureFlags';
 import assign from 'shared/assign';
-import is from 'shared/objectIs';
 
 import {
   NoLane,
-  NoLanes,
   SyncLane,
   OffscreenLane,
   GestureLane,
@@ -78,7 +76,6 @@ import {
   isHiddenUpdateInRender,
   markSkippedUpdateLanes,
 } from './ReactFiberWorkLoop';
-import {getConcurrentlyUpdatedLanesForRoot} from './ReactFiberConcurrentUpdates';
 
 export type StateUpdate<S, A> = {
   lane: Lane,
@@ -149,25 +146,10 @@ export function hasUpdates(state: QueuedState<any, any>): boolean {
   return state.baseQueue !== null || state.queue.pending !== null;
 }
 
-// The lanes of the updates that were dispatched to this root during this
-// render. They are waiting to be added to their queues.
-export function getLanesUpdatedDuringRender(): Lanes {
-  const root = getWorkInProgressRoot();
-  return root !== null ? getConcurrentlyUpdatedLanesForRoot(root) : NoLanes;
-}
-
 // The lane of the update that a reducer is called for. It's NoLane if an earlier
 // render already showed it, and has the OffscreenLane if it was made while the tree
 // was hidden.
 export let laneOfAppliedUpdate: Lane = NoLane;
-
-// Whether the component being rendered skipped an update, or applied one that
-// changed the state. Used by bailoutHooks.
-export let didSkipUpdateOrChangeState: boolean = false;
-
-export function resetDidSkipUpdateOrChangeState(): void {
-  didSkipUpdateOrChangeState = false;
-}
 
 // The async action that is still running, if we applied one of its updates.
 let pendingActionThenable: Thenable<void> | null = null;
@@ -223,8 +205,6 @@ export function applyUpdates<S, A>(
 
   let newBaseState = newState;
   let newBaseQueue: Array<StateUpdate<S, A>> | null = null;
-  // Whether we applied every update, and none of them changed the state.
-  let didNothing = true;
   for (let i = 0; i < updates.length; i++) {
     const update = updates[i];
     // An extra OffscreenLane bit is added to updates that were made to
@@ -251,7 +231,6 @@ export function applyUpdates<S, A>(
       if (scheduledGesture !== null) {
         if (scheduledGesture.count === 0 && !scheduledGesture.committing) {
           // This gesture has already been cancelled. We can clean up this update.
-          didNothing = false;
           continue;
         } else if (!isGestureRender(renderLanes)) {
           shouldSkipUpdate = true;
@@ -287,7 +266,6 @@ export function applyUpdates<S, A>(
       if (actionThenable !== null) {
         throw actionThenable;
       }
-      didNothing = false;
       continue;
     }
 
@@ -324,7 +302,6 @@ export function applyUpdates<S, A>(
       );
     }
     if (shouldSkipUpdate) {
-      didNothing = false;
       continue;
     }
 
@@ -339,7 +316,6 @@ export function applyUpdates<S, A>(
     }
 
     // Process this update.
-    const prevState = newState;
     laneOfAppliedUpdate = update.lane;
     if (__DEV__ && shouldDoubleInvokeInDEV) {
       reducer(newState, update.action);
@@ -349,29 +325,6 @@ export function applyUpdates<S, A>(
         // we can use the eagerly computed state
         (update.eagerState as any as S)
       : reducer(newState, update.action);
-    // Track whether this update changed the state. An action for a
-    // reducer that can change between renders always counts as a change:
-    // a later render may apply it with a different reducer. So does an
-    // optimistic update: it stays in the queue until it is reverted, and
-    // a later render may apply it to a different state.
-    if (
-      revertLane !== NoLane ||
-      queue.lastRenderedReducer !== basicStateReducer ||
-      !is(prevState, newState)
-    ) {
-      didNothing = false;
-    }
-  }
-
-  if (!didNothing) {
-    didSkipUpdateOrChangeState = true;
-  } else if (current !== null) {
-    // These updates are done, even if this render is thrown away: whenever a later
-    // render applied them, it would apply them to the same state, and they would
-    // do nothing again. Remove them from the current hook now, so that
-    // bailoutHooks can remove their lanes from the current fiber. A lane
-    // leaves a fiber only together with its updates.
-    current.baseQueue = null;
   }
 
   state.baseState = newBaseQueue === null ? newState : newBaseState;

@@ -49,6 +49,7 @@ import {
   SimpleMemoComponent,
   ViewTransitionComponent,
 } from './ReactWorkTags';
+import {DirectUpdate, NoFlags} from './ReactFiberFlags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
 import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
@@ -175,7 +176,9 @@ const MAX_DEPTH = 500;
 function settle(work: Fiber, permanent: Fiber, depth: number): void {
   const firstChild = work.child;
   const isShared = firstChild === permanent.child;
-  clearDirectUpdates(work);
+  if ((work.flags & DirectUpdate) !== NoFlags) {
+    clearDirectUpdates(work);
+  }
   moveContent(work, permanent);
   if (permanent.tag === Fragment && permanent.stateNode !== null) {
     updateFragmentInstanceFiber(permanent, permanent.stateNode);
