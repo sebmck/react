@@ -509,7 +509,7 @@ Everything that an app could notice when it changes from React today to this bra
 
 | Here | React today | What to do |
 | --- | --- | --- |
-| `onClose` and `onCancel` of a dialog aren't called on the elements around it. Browsers don't do that either, but [React's docs](https://react.dev/reference/react-dom/components/common#common-props) say that they bubble, so [we may take this back](https://github.com/sebmck/react/issues/12) | They are | Use `onCloseCapture`, or move the handler to the dialog |
+| `onClose` and `onCancel` of a dialog aren't called on the elements around it. Browsers don't do that either, but [React's docs](https://react.dev/reference/react-dom/components/common#common-props) say that they bubble, so [they will again soon](https://github.com/sebmck/react/issues/12) | They are | Use `onCloseCapture`, or move the handler to the dialog |
 | If a click on a checkbox or radio button is prevented, `onChange` isn't called. The browser undoes the change, so the app would have the wrong state | It's called | Nothing, or use `onClick` |
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
