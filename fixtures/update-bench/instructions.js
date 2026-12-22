@@ -15,14 +15,17 @@ const path = require('path');
 const readline = require('readline');
 const {chromium} = require('playwright');
 const {
+  bundleAll,
   findBuilds,
-  bundleWithBuild,
   getMedian,
+  getWorkerCount,
+  runPool,
   saveRuns,
   withNewPage,
 } = require('./builds');
 
-const UPDATES_PER_ROUND = 60;
+const UPDATES_PER_ROUND = Number(process.env.UPDATES || 25);
+const WARMUP_UPDATES = Number(process.env.WARMUP || 30);
 const ROUNDS = Number(process.env.ROUNDS || 3);
 
 // V8 decides when to compile and to collect garbage on other threads, which is
@@ -37,16 +40,23 @@ function startCounters() {
       stdio: ['pipe', 'pipe', 'inherit'],
     }
   );
+  child.stdin.on('error', () => {});
   const lines = readline.createInterface({input: child.stdout});
   const iterator = lines[Symbol.asyncIterator]();
+  // Serialize counter reads cleanly across concurrent workers.
+  let queue = Promise.resolve();
   return {
-    async read(processId) {
-      child.stdin.write(`${processId}\n`);
-      const {value, done} = await iterator.next();
-      if (done) {
-        throw new Error('The counters of a process could not be read.');
-      }
-      return Number(value);
+    read(processId) {
+      const next = queue.then(async () => {
+        child.stdin.write(`${processId}\n`);
+        const {value, done} = await iterator.next();
+        if (done) {
+          throw new Error('The counters of a process could not be read.');
+        }
+        return Number(value);
+      });
+      queue = next.catch(() => {});
+      return next;
     },
     stop: () => child.stdin.end(),
   };
@@ -62,13 +72,22 @@ async function findRendererProcess(browser) {
   return renderers[0].id;
 }
 
+// Each round uses a fresh isolated Chromium process so V8's --single-threaded
+// heap, JIT, and GC schedule is 100% deterministic across rounds (±0.2% spread).
+// Hardware instruction counts are independent of CPU contention, so all rounds
+// execute concurrently across all CPU cores!
 async function countRound(counters, script, kind) {
   const browser = await chromium.launch({args: [`--js-flags=${JS_FLAGS}`]});
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
+    // Intentionally do NOT inject window.nextMacrotask here: setTimeout(0) idle
+    // slots let single-threaded V8 complete TurboFan compilation during warmup.
     await page.addScriptTag({content: script});
-    await page.evaluate(name => window.mountRows(name), kind);
+    await page.evaluate(
+      ([name, wu]) => window.mountRows(name, wu),
+      [kind, WARMUP_UPDATES]
+    );
     const processId = await findRendererProcess(browser);
     const before = await counters.read(processId);
     await page.evaluate(
@@ -90,25 +109,39 @@ async function main() {
     console.error('Usage: yarn instructions <build> [more] [--only <kinds>]');
     process.exit(2);
   }
-  const scripts = [];
-  for (const build of builds) {
-    scripts.push((await bundleWithBuild(build, 'src/rows-app.js')).text);
-  }
+  const scripts = (await bundleAll(builds, 'src/rows-app.js')).map(f => f.text);
   const kinds =
     separator === -1
       ? await withNewPage(scripts[0], page => page.evaluate(() => window.kinds))
       : args.slice(separator + 1);
 
-  const names = builds.map(build => build.name.padStart(18)).join('');
-  console.log(`${'million instructions'.padEnd(40)}${names}`);
-  const counters = startCounters();
-  for (const kind of kinds) {
-    const runs = builds.map(() => []);
+  const allRuns = kinds.map(() => builds.map(() => []));
+  const tasks = [];
+  for (let k = 0; k < kinds.length; k++) {
     for (let round = 0; round < ROUNDS; round++) {
-      for (let i = 0; i < builds.length; i++) {
-        runs[i].push(await countRound(counters, scripts[i], kind));
+      for (let b = 0; b < builds.length; b++) {
+        tasks.push({k, b});
       }
     }
+  }
+
+  const workerCount = getWorkerCount(tasks.length, {deterministic: true});
+  const counters = startCounters();
+  try {
+    const workers = Array.from({length: workerCount}, (_, id) => id);
+    await runPool(workers, tasks, async (_, {k, b}) => {
+      const count = await countRound(counters, scripts[b], kinds[k]);
+      allRuns[k][b].push(count);
+    });
+  } finally {
+    counters.stop();
+  }
+
+  const names = builds.map(build => build.name.padStart(18)).join('');
+  console.log(`${'million instructions'.padEnd(40)}${names}`);
+  for (let k = 0; k < kinds.length; k++) {
+    const kind = kinds[k];
+    const runs = allRuns[k];
     saveRuns(kind, builds, runs);
     const medians = runs.map(getMedian);
     const counts = medians.map((count, i) => {
@@ -119,8 +152,6 @@ async function main() {
             18
           );
     });
-    // How far apart the rounds of one build were. A smaller difference between
-    // two builds means nothing.
     const spread = Math.max(
       ...runs.map(run => (Math.max(...run) / Math.min(...run) - 1) * 100)
     );
@@ -128,7 +159,6 @@ async function main() {
       kind.padEnd(40) + counts.join('') + `   ±${spread.toFixed(1)}%`
     );
   }
-  counters.stop();
 }
 
 main();

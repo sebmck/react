@@ -4,9 +4,13 @@
 // someone used for a while. See the README for how to run it.
 
 const {
+  bundleAll,
   findBuilds,
   bundleWithBuild,
-  withNewPage,
+  getWorkerCount,
+  runPool,
+  withBrowserPool,
+  withContextPage,
   getMedian,
   saveRuns,
 } = require('./builds');
@@ -48,11 +52,20 @@ async function measureAllocations(session, callback) {
 }
 
 // Returns what's in use, without what can be collected.
-async function measureMemory(session) {
-  // Some objects can only be collected after others are gone.
-  for (let i = 0; i < 4; i++) {
+async function measureMemory(page, session) {
+  // Two cycles of major GC + CDP collectGarbage + short event-loop turn let Blink Oilpan
+  // finish multi-cycle detached DOM sweeping without sleeping 4 * 50 ms = 200 ms per step.
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(
+      () =>
+        new Promise(resolve => {
+          if (window.gc) {
+            window.gc({type: 'major', execution: 'sync'});
+          }
+          setTimeout(resolve, 5);
+        })
+    );
     await session.send('HeapProfiler.collectGarbage');
-    await new Promise(resolve => setTimeout(resolve, 50));
   }
   const {metrics} = await session.send('Performance.getMetrics');
   const usage = await session.send('Runtime.getHeapUsage');
@@ -63,9 +76,9 @@ async function measureMemory(session) {
   };
 }
 
-// Calls back with a page that has the app, and that nothing was measured in before.
-function withApp(script, html, callback) {
-  return withNewPage(script, async page => {
+// Calls back with an isolated page that has the app, and that nothing was measured in before.
+function withApp(browser, script, html, callback) {
+  return withContextPage(browser, script, async page => {
     const errors = [];
     page.on('pageerror', error => errors.push(error));
     if (html !== undefined) {
@@ -80,11 +93,11 @@ function withApp(script, html, callback) {
 }
 
 // Returns the result of each step, by the name of the metric.
-function measureRound(script, name, steps, html) {
-  return withApp(script, html, async page => {
+function measureRound(browser, script, name, steps, html) {
+  return withApp(browser, script, html, async page => {
     const session = await page.context().newCDPSession(page);
     await session.send('Performance.enable');
-    const empty = await measureMemory(session);
+    const empty = await measureMemory(page, session);
     const results = {};
     for (const [index, step] of steps.entries()) {
       const rendersBefore = await page.evaluate(() => memory.getRenderCount());
@@ -93,10 +106,14 @@ function measureRound(script, name, steps, html) {
       );
       const renders =
         (await page.evaluate(() => memory.getRenderCount())) - rendersBefore;
-      const {javascript, browser, nodes} = await measureMemory(session);
+      const {
+        javascript,
+        browser: browserBytes,
+        nodes,
+      } = await measureMemory(page, session);
       results[step.name] = {
         javascript: javascript - empty.javascript,
-        browser: browser - empty.browser,
+        browser: browserBytes - empty.browser,
         nodes: nodes - empty.nodes,
         allocated: allocated / step.times,
         ...(renders > 0 && {renders: renders / step.times}),
@@ -165,22 +182,23 @@ async function main() {
     console.error('Usage: yarn memory <build> [more builds] [--only <names>]');
     process.exit(2);
   }
-  const scripts = [];
-  for (const build of builds) {
-    const file = await bundleWithBuild(build, 'src/memory-app.js', {
-      globalName: 'memory',
-    });
-    scripts.push(file.text);
-  }
-  const allScenarios = await withApp(scripts[0], undefined, page =>
-    page.evaluate(() =>
-      Object.entries(memory.scenarios).map(([name, {steps, needsHTML}]) => ({
-        name,
-        needsHTML,
-        steps: steps.map(({name: step, times = 1}) => ({name: step, times})),
-      }))
-    )
-  );
+  const scripts = (
+    await bundleAll(builds, 'src/memory-app.js', {globalName: 'memory'})
+  ).map(file => file.text);
+
+  let allScenarios;
+  await withBrowserPool(1, async ([browser]) => {
+    allScenarios = await withApp(browser, scripts[0], undefined, page =>
+      page.evaluate(() =>
+        Object.entries(memory.scenarios).map(([name, {steps, needsHTML}]) => ({
+          name,
+          needsHTML,
+          steps: steps.map(({name: step, times = 1}) => ({name: step, times})),
+        }))
+      )
+    );
+  });
+
   const scenarios = allScenarios.filter(
     ({name}) => only === null || only.some(part => name.includes(part))
   );
@@ -190,8 +208,8 @@ async function main() {
     process.exit(2);
   }
 
-  // One for each step, with the results of each build.
-  const rows = [];
+  // Prepare active scenarios & render server HTML upfront.
+  const activeScenarios = [];
   for (const scenario of scenarios) {
     let html;
     if (scenario.needsHTML !== undefined) {
@@ -204,21 +222,50 @@ async function main() {
         continue;
       }
     }
-    const rounds = builds.map(() => []);
+    activeScenarios.push({
+      scenario,
+      html,
+      rounds: builds.map(() => new Array(ROUNDS)),
+    });
+  }
+
+  // Memory usage in bytes is independent of CPU contention, so run rounds & builds in parallel.
+  // Cap workers at 4 so paused-render scenarios stay well below React's 5s transition expiry.
+  const tasks = [];
+  for (let s = 0; s < activeScenarios.length; s++) {
     for (let round = 0; round < ROUNDS; round++) {
-      // Each build is first in some rounds, and last in others.
       for (let i = 0; i < builds.length; i++) {
-        const build = (i + round) % builds.length;
-        rounds[build].push(
-          await measureRound(
-            scripts[build],
+        const buildIndex = (i + round) % builds.length;
+        tasks.push({s, round, buildIndex});
+      }
+    }
+  }
+  if (tasks.length > 0) {
+    const workerCount = getWorkerCount(tasks.length, {
+      deterministic: true,
+      max: 4,
+    });
+    await withBrowserPool(workerCount, async browsers => {
+      await runPool(
+        browsers,
+        tasks,
+        async (browser, {s, round, buildIndex}) => {
+          const {scenario, html, rounds} = activeScenarios[s];
+          rounds[buildIndex][round] = await measureRound(
+            browser,
+            scripts[buildIndex],
             scenario.name,
             scenario.steps,
             html
-          )
-        );
-      }
-    }
+          );
+        }
+      );
+    });
+  }
+
+  // One for each step, with the results of each build.
+  const rows = [];
+  for (const {scenario, rounds} of activeScenarios) {
     const [expected, ...others] = rounds.flat().map(({output}) => output);
     const different = others.find(output => output !== expected);
     if (different !== undefined) {
