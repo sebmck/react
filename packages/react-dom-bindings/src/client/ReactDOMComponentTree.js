@@ -36,9 +36,11 @@ import {
 
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
-import {enableScopeAPI} from 'shared/ReactFeatureFlags';
-
-import {enableInternalInstanceMap} from 'shared/ReactFeatureFlags';
+import {
+  enableCreateEventHandleAPI,
+  enableInternalInstanceMap,
+  enableScopeAPI,
+} from 'shared/ReactFeatureFlags';
 
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
@@ -72,8 +74,10 @@ export function detachDeletedInstance(node: Instance): void {
   if (enableInternalInstanceMap) {
     internalInstanceMap.delete(node);
     internalPropsMap.delete(node);
-    delete (node as any)[internalEventHandlerListenersKey];
-    delete (node as any)[internalEventHandlesSetKey];
+    if (enableCreateEventHandleAPI) {
+      delete (node as any)[internalEventHandlerListenersKey];
+      delete (node as any)[internalEventHandlesSetKey];
+    }
     delete (node as any)[internalRootNodeResourcesKey];
     if (__DEV__) {
       delete (node as any)[internalInstanceKey];
@@ -84,8 +88,10 @@ export function detachDeletedInstance(node: Instance): void {
   // these fields are relevant.
   delete (node as any)[internalInstanceKey];
   delete (node as any)[internalPropsKey];
-  delete (node as any)[internalEventHandlerListenersKey];
-  delete (node as any)[internalEventHandlesSetKey];
+  if (enableCreateEventHandleAPI) {
+    delete (node as any)[internalEventHandlerListenersKey];
+    delete (node as any)[internalEventHandlesSetKey];
+  }
 }
 
 export function precacheFiberNode(
