@@ -318,7 +318,7 @@ How well it behaves:
 | Work | State |
 | --- | --- |
 | Don't start a page over while someone types in the same component | 🧪 Reviewed, and in its last test. A page with 240 rows with `memo` renders 240 of them instead of 1,414 until it's open. Without `memo`, each key still renders every finished row again, like in React today |
-| Change a few rows of a long list without fibers | 🧪 Reviewed. Removing 1 of 2,000 rows takes 26% less work than with React today, and 31% less the first time. Until now it was more |
+| Change a few rows of a long list without fibers | 🧪 Reviewed and tested, and about to be merged. In a list of 2,000, removing or adding one takes 29% fewer instructions than with React today, and 9% fewer the first time. Removing or adding every other row, again and again, still takes 14% more |
 | Need less memory on ordinary pages too, not only in long lists | 🔨 Works, and an ordinary page takes 2.66 MB instead of 2.75 after 200 updates. React today takes 2.62. But it adds 0.55 KB to the bundle, so we're keeping only the parts that save the most |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
