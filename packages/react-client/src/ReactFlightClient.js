@@ -124,6 +124,7 @@ import getComponentNameFromType from 'shared/getComponentNameFromType';
 
 import {getOwnerStackByComponentInfoInDev} from 'shared/ReactComponentInfoStack';
 
+import {parseReferencePath} from 'shared/ReactFlightReferencePath';
 import hasOwnProperty from 'shared/hasOwnProperty';
 
 import getPrototypeOf from 'shared/getPrototypeOf';
@@ -2731,7 +2732,9 @@ function getOutlinedModel<T>(
   // parseInt stops at the ':' so we only need to split when there's a path.
   const id = parseInt(reference, 16);
   const path =
-    reference.indexOf(':') === -1 ? EMPTY_REFERENCE_PATH : reference.split(':');
+    reference.indexOf(':') === -1
+      ? EMPTY_REFERENCE_PATH
+      : parseReferencePath(reference);
   const chunk = getChunk(response, id);
   if (
     __DEV__ &&

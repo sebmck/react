@@ -1330,9 +1330,7 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
   });
 
   describe('other graphs', () => {
-    // This hangs until colons in reference paths are escaped.
-    // eslint-disable-next-line jest/no-disabled-tests
-    it.skip.each([':', '%3A:', ':%25:'])(
+    it.each([':', '%3A:', ':%25:'])(
       'a cycle through the property name %j',
       key =>
         runGraph({

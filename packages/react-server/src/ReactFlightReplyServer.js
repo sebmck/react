@@ -42,6 +42,10 @@ import {
 import {ASYNC_ITERATOR} from 'shared/ReactSymbols';
 import {enableFlightObjectReferences} from 'shared/ReactFeatureFlags';
 
+import {
+  escapeReferenceKey,
+  parseReferencePath,
+} from 'shared/ReactFlightReferencePath';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import getPrototypeOf from 'shared/getPrototypeOf';
 import isArray from 'shared/isArray';
@@ -725,8 +729,8 @@ function reviveModel(
             continue;
           }
           const childRef =
-            reference !== undefined && key.indexOf(':') === -1
-              ? reference + ':' + key
+            reference !== undefined
+              ? reference + ':' + escapeReferenceKey(key)
               : undefined;
           const oldValue = value[key];
           const newValue = reviveModel(
@@ -1118,7 +1122,7 @@ function getOutlinedModel<T>(
   referenceArrayRoot: null | NestedArrayContext,
   map: (response: Response, model: any, parentObject: Object, key: string) => T,
 ): T {
-  const path = reference.split(':');
+  const path = parseReferencePath(reference);
   const id = parseInt(path[0], 16);
   let chunk = getChunk(response, id);
   switch (chunk.status) {
