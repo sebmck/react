@@ -60,7 +60,13 @@ function main() {
         fs.mkdirSync(packed, {recursive: true});
         fs.renameSync(folder, path.join(packed, 'package'));
         const archive = path.join(resultFolder, `${name}-${hash}.tgz`);
-        execFileSync('tar', ['-czf', archive, '-C', packed, 'package']);
+        execFileSync(
+          'tar',
+          // On a Mac, tar also adds attributes of the files. Yarn stops forever when
+          // it unpacks those.
+          ['--format=ustar', '-czf', archive, '-C', packed, 'package'],
+          {env: {...process.env, COPYFILE_DISABLE: '1'}}
+        );
         console.log(archive);
       }
     }
