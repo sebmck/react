@@ -507,7 +507,7 @@ These have nothing to do with async rendering:
 | Can server rendering take less time and send less HTML? | [`sebmck/wip-faster-server`](https://github.com/sebmck/react/tree/sebmck/wip-faster-server) | Less time, yes, and it's merged. Half of a streamed render was measuring, encoding and copying thousands of small pieces of HTML. Now a whole segment is encoded at once, so streams are about 1.2 to 1.6x faster, and the server files are 3% smaller. Those timings were noisy. Less HTML isn't worth it: what's only there for React is small once it's compressed |
 | Can React keep working if a translator or an extension changed the page? Today, that's one of the most common crashes. | Not public yet | Running |
 | Can hooks take less memory and time? Their shape comes from when React copied them on every render. | Not public yet | Running |
-| How much of React's event system can the browser do today? | Not public yet | Running |
+| How much of React's event system can the browser do today? | Not public yet | **Little, without apps noticing.** Sharing the listeners between roots saves 19% of the work for a new root, and 90 bytes. Everything larger changes behavior. For example, the browser's own `beforeinput` would break fields that only let some letters through, and listening only to the events that are used lost events in portals before React 17 |
 | If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | Running |
 
 ## 🎲 Fuzzing
