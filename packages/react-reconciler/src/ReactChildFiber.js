@@ -521,6 +521,24 @@ function canHaveKey(child: Fiber, key: ReactKey): boolean {
   return true;
 }
 
+// An iterator, like a generator or map.values(), can only be read once. But a render
+// that continues can need the children again, because it doesn't call the component
+// that returned them a second time.
+const childrenOfIterators: WeakMap<
+  Iterable<mixed>,
+  Array<mixed>,
+> = new WeakMap();
+
+function readChildrenOfIterator(iterator: Iterator<mixed>): Array<mixed> {
+  const children: Array<mixed> = [];
+  let step = iterator.next();
+  while (!step.done) {
+    children.push(step.value);
+    step = iterator.next();
+  }
+  return children;
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -1463,6 +1481,16 @@ function createChildReconciler(
       );
     }
 
+    const itemsOfIterator = childrenOfIterators.get(newChildrenIterable);
+    if (itemsOfIterator !== undefined) {
+      return reconcileChildrenArray(
+        returnFiber,
+        currentFirstChild,
+        itemsOfIterator,
+        lanes,
+      );
+    }
+
     const newChildren = iteratorFn.call(newChildrenIterable);
 
     if (__DEV__) {
@@ -1501,6 +1529,17 @@ function createChildReconciler(
           didWarnAboutMaps = true;
         }
       }
+    }
+
+    if (newChildren === newChildrenIterable) {
+      const items = readChildrenOfIterator(newChildren);
+      childrenOfIterators.set(newChildrenIterable, items);
+      return reconcileChildrenArray(
+        returnFiber,
+        currentFirstChild,
+        items,
+        lanes,
+      );
     }
 
     return reconcileChildrenIterator(
