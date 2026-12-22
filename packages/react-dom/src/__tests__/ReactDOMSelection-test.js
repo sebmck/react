@@ -99,4 +99,47 @@ describe('ReactDOMSelection', () => {
       });
     });
   });
+
+  it('does not restore a selection in an iframe that was removed', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<iframe tabIndex={0} />));
+    const iframe = container.firstChild;
+
+    // jsdom also clears the page of an iframe that's removed. In a browser, only its
+    // window is gone.
+    const page = document.implementation.createHTMLDocument('');
+    page.body.textContent = 'lorem ipsum';
+    page.body.contentEditable = 'true';
+    const text = page.body.firstChild;
+    const pageWindow = {
+      document: page,
+      location: {href: 'about:srcdoc'},
+      HTMLIFrameElement,
+      getSelection: () => ({
+        rangeCount: 1,
+        anchorNode: text,
+        anchorOffset: 8,
+        focusNode: text,
+        focusOffset: 2,
+      }),
+    };
+    page.getSelection = pageWindow.getSelection;
+    Object.defineProperty(iframe, 'contentWindow', {value: pageWindow});
+    Object.defineProperty(page, 'defaultView', {
+      get: () => (iframe.isConnected ? pageWindow : null),
+    });
+    iframe.focus();
+    expect(document.activeElement).toBe(iframe);
+    const selection = document.getSelection();
+    selection.selectAllChildren(document.body);
+
+    // Browsers throw if this uses the selection of the outer page instead. jsdom only
+    // loses that selection.
+    await act(() => root.render(<p>removed</p>));
+    expect(container.innerHTML).toBe('<p>removed</p>');
+    expect(selection.rangeCount).toBe(1);
+    document.body.removeChild(container);
+  });
 });

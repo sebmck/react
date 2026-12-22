@@ -105,7 +105,9 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
   if (
     curFocusedElem !== priorFocusedElem &&
     priorFocusedElem &&
-    priorFocusedElem.isConnected
+    priorFocusedElem.isConnected &&
+    // If its iframe was removed, it's still in a document, but that has no window.
+    priorFocusedElem.ownerDocument.defaultView != null
   ) {
     if (
       priorSelectionRange !== null &&
@@ -149,8 +151,12 @@ export function getSelection(input) {
   }
   // An update keeps the nodes that are still needed, so the selection can go back to the
   // same ones.
-  const {anchorNode, anchorOffset, focusNode, focusOffset} =
-    input.ownerDocument.getSelection();
+  const selection = input.ownerDocument.getSelection();
+  if (!selection) {
+    // Firefox has none in an iframe that isn't displayed.
+    return null;
+  }
+  const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
   return {anchorNode, anchorOffset, focusNode, focusOffset};
 }
 

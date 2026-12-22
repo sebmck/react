@@ -88,6 +88,7 @@ export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
 import type {SingletonType} from './ReactDOMComponent';
 import {
+  setInitialImageSource,
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
@@ -153,6 +154,7 @@ import {
   lookForTranslator,
   markChangedOutside,
 } from './ReactDOMChangedOutside';
+import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
 import hyphenateStyleName from '../shared/hyphenateStyleName';
@@ -419,6 +421,7 @@ export function resetAfterCommit(containerInfo: Container): void {
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
+  stylesheetIndexes = null;
 }
 
 // The reconciler doesn't create anything for the children of a hoistable.
@@ -658,8 +661,31 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'img':
+    case 'img': {
+      let parent = (getInstanceFromNode(domElement) as any).return;
+      while (!isHostParent(parent)) {
+        parent = parent.return;
+      }
+      // A <picture> that isn't created yet sets the source itself.
+      if (parent.type !== 'picture' || parent.stateNode !== null) {
+        setInitialImageSource(domElement, props);
+      }
       return true;
+    }
+    case 'picture':
+      // Safari starts to load an image as soon as it has a source. If that's before it's
+      // in its <picture>, it also loads the one for browsers that support none of the
+      // others.
+      for (let i = 0; i < domElement.children.length; i++) {
+        const child: Instance = domElement.children[i] as any;
+        if (child.nodeName === 'IMG') {
+          setInitialImageSource(
+            child,
+            getFiberCurrentPropsFromNode(child) as any,
+          );
+        }
+      }
+      return !!props.autoFocus;
     default:
       return !!props.autoFocus;
   }
@@ -1615,10 +1641,14 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
     // so that the transition doesn't capture any clicks. We don't set pointer-events
     // on this one as that would apply to all running transitions. This lets animations
     // that are running to block clicks so that they don't end up incorrectly hitting
-    // whatever is below the animation.
+    // whatever is below the animation. By default, it's attached to all four sides. If
+    // the text goes from right to left, the size would apply from the right, and
+    // everything that animates would move out of the page with it.
     setDuringViewTransition(documentElement, '::view-transition', {
       width: [0, 0],
       height: [0, 0],
+      right: ['auto', 'auto'],
+      bottom: ['auto', 'auto'],
     });
   }
 }
@@ -2914,10 +2944,12 @@ export function getCurrentGestureOffset(timeline: GestureTimeline): number {
 type StoredEventListener = {
   type: string,
   listener: EventListener,
-  optionsOrUseCapture: void | EventListenerOptionsOrUseCapture,
+  capture: boolean,
   // When once:true, a wrapper that removes the fragment listener after the
   // first fire. Otherwise the same as listener.
   attachedListener: EventListener,
+  // For the host children. The fragment itself takes care of once and signal.
+  attachOptions: void | EventListenerOptionsOrUseCapture,
   cleanup: null | (() => void),
 };
 
@@ -2989,12 +3021,8 @@ function toggleFragmentListeners(
   const eventListeners = fragmentInstance._eventListeners;
   if (eventListeners !== null) {
     for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      node[method](
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
+      const {type, attachedListener, attachOptions} = eventListeners[i];
+      node[method](type, attachedListener, attachOptions);
     }
   }
 }
@@ -3006,9 +3034,19 @@ FragmentInstance.prototype.addEventListener = function (
   listener: EventListener,
   optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
 ): void {
+  // Options are only read once, like in the DOM. The caller could change them later.
+  const capture = isCaptureOption(optionsOrUseCapture);
+  let attachOptions = optionsOrUseCapture;
+  let isOnce = false;
   let signal: null | AbortSignal = null;
   let cleanup: null | (() => void) = null;
   if (optionsOrUseCapture != null && typeof optionsOrUseCapture !== 'boolean') {
+    // The fragment takes care of once and signal.
+    attachOptions = {
+      capture: optionsOrUseCapture.capture,
+      passive: optionsOrUseCapture.passive,
+    };
+    isOnce = optionsOrUseCapture.once === true;
     signal = optionsOrUseCapture.signal || null;
     if (signal !== null && signal.aborted) {
       return;
@@ -3021,27 +3059,18 @@ FragmentInstance.prototype.addEventListener = function (
 
   const listeners = this._eventListeners;
   // Element.addEventListener will only apply uniquely new event listeners by default. Since we
-  // need to collect the listeners to apply to appended children, we track them ourselves and use
-  // custom equality check for the options.
+  // need to collect the listeners to apply to appended children, we track them ourselves.
   const isNewEventListener =
-    indexOfEventListener(listeners, type, listener, optionsOrUseCapture) === -1;
+    indexOfEventListener(listeners, type, listener, capture) === -1;
   if (isNewEventListener) {
     const fragmentInstance = this;
     let attachedListener = listener;
-    if (isOnceOption(optionsOrUseCapture)) {
+    if (isOnce) {
       // once is fragment-scoped: the first fire on any child removes this
       // listener from the fragment and every host child.
       attachedListener = function (this: EventTarget, event: Event) {
-        fragmentInstance.removeEventListener(
-          type,
-          listener,
-          optionsOrUseCapture,
-        );
-        if (typeof listener === 'function') {
-          listener.call(this, event);
-        } else {
-          listener.handleEvent(event);
-        }
+        fragmentInstance.removeEventListener(type, listener, capture);
+        callEventListener(listener, this, event);
       };
     }
     if (signal !== null) {
@@ -3049,18 +3078,18 @@ FragmentInstance.prototype.addEventListener = function (
         fragmentInstance,
         type,
         listener,
-        optionsOrUseCapture,
+        capture,
       );
       signal.addEventListener('abort', onAbort, {once: true});
       // $FlowFixMe[method-unbinding]
       cleanup = signal.removeEventListener.bind(signal, 'abort', onAbort);
     }
-    const attachOptions = getAttachOptions(optionsOrUseCapture);
     listeners.push({
       type,
       listener,
-      optionsOrUseCapture,
+      capture,
       attachedListener,
+      attachOptions,
       cleanup,
     });
     forEachFragmentChild(this, instance => {
@@ -3084,17 +3113,12 @@ FragmentInstance.prototype.removeEventListener = function (
     listeners,
     type,
     listener,
-    optionsOrUseCapture,
+    isCaptureOption(optionsOrUseCapture),
   );
   if (index === -1) {
     return;
   }
-  const {
-    attachedListener,
-    optionsOrUseCapture: storedOptions,
-    cleanup,
-  } = listeners[index];
-  const attachOptions = getAttachOptions(storedOptions);
+  const {attachedListener, attachOptions, cleanup} = listeners[index];
   forEachFragmentChild(this, instance => {
     instance.removeEventListener(type, attachedListener, attachOptions);
   });
@@ -3103,54 +3127,34 @@ FragmentInstance.prototype.removeEventListener = function (
     cleanup();
   }
 };
-function isOnceOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
-  return opts != null && typeof opts !== 'boolean' && opts.once === true;
+function callEventListener(
+  listener: EventListener,
+  target: EventTarget,
+  event: Event,
+): void {
+  if (typeof listener === 'function') {
+    listener.call(target, event);
+  } else {
+    listener.handleEvent(event);
+  }
 }
-function getAttachOptions(
-  opts: void | EventListenerOptionsOrUseCapture,
-): void | EventListenerOptionsOrUseCapture {
-  // Strip once and signal when attaching to host children; Fragment owns once and signal semantics.
-  if (
-    opts == null ||
-    typeof opts === 'boolean' ||
-    (opts.once !== true && !(opts.signal instanceof AbortSignal))
-  ) {
-    return opts;
-  }
-  return {
-    capture: opts.capture,
-    passive: opts.passive,
-  };
-}
-function normalizeListenerOptions(
-  opts: ?EventListenerOptionsOrUseCapture,
-): string {
-  if (opts == null) {
-    return 'c=0';
-  }
-
-  if (typeof opts === 'boolean') {
-    return `c=${opts ? '1' : '0'}`;
-  }
-
-  return `c=${opts.capture ? '1' : '0'}`;
+function isCaptureOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
+  return opts != null && typeof opts !== 'boolean'
+    ? !!opts.capture
+    : opts === true;
 }
 function indexOfEventListener(
   eventListeners: Array<StoredEventListener>,
   type: string,
   listener: EventListener,
-  optionsOrUseCapture: void | EventListenerOptionsOrUseCapture,
+  capture: boolean,
 ): number {
-  if (eventListeners.length === 0) {
-    return -1;
-  }
-  const normalizedOptions = normalizeListenerOptions(optionsOrUseCapture);
   for (let i = 0; i < eventListeners.length; i++) {
     const item = eventListeners[i];
     if (
       item.type === type &&
       item.listener === listener &&
-      normalizeListenerOptions(item.optionsOrUseCapture) === normalizedOptions
+      item.capture === capture
     ) {
       return i;
     }
@@ -3184,12 +3188,26 @@ FragmentInstance.prototype.dispatchEvent = function (
       parentHostInstance.nodeType === DOCUMENT_NODE
         ? (parentHostInstance as any as Document).createComment('')
         : document.createTextNode('');
-    toggleFragmentListeners(this, temp, 'addEventListener');
+    if (eventListeners !== null) {
+      eventListeners.forEach(item => {
+        temp.addEventListener(
+          item.type,
+          function (this: EventTarget, dispatchedEvent: Event) {
+            // One that ran before could have removed this one.
+            if (eventListeners.includes(item)) {
+              callEventListener(item.attachedListener, this, dispatchedEvent);
+            }
+          },
+          item.attachOptions,
+        );
+      });
+    }
     parentHostInstance.appendChild(temp);
-    const cancelable = temp.dispatchEvent(event);
-    toggleFragmentListeners(this, temp, 'removeEventListener');
-    parentHostInstance.removeChild(temp);
-    return cancelable;
+    try {
+      return temp.dispatchEvent(event);
+    } finally {
+      temp.remove();
+    }
   } else {
     return parentHostInstance.dispatchEvent(event);
   }
@@ -3502,7 +3520,7 @@ FragmentInstance.prototype.compareDocumentPosition = function (
   // our best guess is to use the parent of the child instance, rather than
   // the fiber tree host parent.
   const parentHostInstanceFromDOM = fiberIsPortaledIntoHost(this._fragmentFiber)
-    ? (firstNode.parentElement as ?Instance)
+    ? (firstNode.parentNode as any as ?Instance)
     : parentHostInstance;
 
   if (parentHostInstanceFromDOM == null) {
@@ -4898,6 +4916,8 @@ export function resolveSingletonInstance(
   }
 }
 
+const releasedSingletons: WeakSet<Instance> = new WeakSet();
+
 export function acquireSingletonInstance(
   type: string,
   props: Props,
@@ -4939,9 +4959,13 @@ export function acquireSingletonInstance(
     }
   }
 
-  const attributes = instance.attributes;
-  while (attributes.length) {
-    instance.removeAttributeNode(attributes[0]);
+  // If React rendered it before, its attributes were removed when that unmounted. What's
+  // left comes from others, such as a script that sets the theme.
+  if (!releasedSingletons.has(instance)) {
+    const attributes = instance.attributes;
+    while (attributes.length) {
+      instance.removeAttributeNode(attributes[0]);
+    }
   }
 
   setInitialProperties(instance, type, props);
@@ -4970,6 +4994,7 @@ export function releaseSingletonInstance(
 
   // Only remove state that was represented by this Fiber's props. Attributes
   // added imperatively while React owned the singleton must be preserved.
+  releasedSingletons.add(instance);
   detachDeletedInstance(instance);
 }
 
@@ -5366,6 +5391,7 @@ function preinitStyle(
 
       state.loading |= Inserted;
       insertStylesheet(instance, precedence, ownerDocument);
+      stylesheetIndexes = null;
     }
 
     // Construct a Resource and cache it
@@ -5716,12 +5742,6 @@ function getStyleKey(href: string) {
   return getAttributeSelector('href', href);
 }
 
-function getStyleTagSelector(href: string) {
-  const limitedEscapedHref =
-    escapeSelectorAttributeValueInsideDoubleQuotes(href);
-  return `style[data-href~="${limitedEscapedHref}"]`;
-}
-
 function getStylesheetSelectorFromKey(key: string) {
   return `link[rel="stylesheet"]${key}`;
 }
@@ -5802,9 +5822,9 @@ export function acquireResource(
     switch (resource.type) {
       case 'style': {
         const qualifiedProps: StyleTagQualifyingProps = props;
-        instance = hoistableRoot.querySelector(
-          getStyleTagSelector(qualifiedProps.href),
-        );
+        instance =
+          getStylesheetIndex(hoistableRoot).styles.get(qualifiedProps.href) ||
+          null;
         if (!instance) {
           instance = ownerDocument.createElement('style');
           setInitialProperties(
@@ -5892,29 +5912,70 @@ export function releaseResource(resource: Resource): void {
   resource.count--;
 }
 
+// The stylesheets that are in a root, so that inserting many of them doesn't have to look
+// through all of the others each time.
+type StylesheetIndex = {
+  last: null | Element,
+  // The last one of the first group with each precedence. New ones go after it.
+  groups: Map<string, Element>,
+  // <style> tags by each of their hrefs.
+  styles: Map<string, Element>,
+};
+
+// It's only right during a commit. Afterwards, anything could change them.
+let stylesheetIndexes: null | Map<HoistableRoot, StylesheetIndex> = null;
+
+function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
+  const indexes =
+    stylesheetIndexes || new Map<HoistableRoot, StylesheetIndex>();
+  stylesheetIndexes = indexes;
+  let index = indexes.get(root);
+  if (index === undefined || (index.last !== null && !index.last.isConnected)) {
+    index = {
+      last: null,
+      groups: new Map(),
+      styles: new Map(),
+    } as StylesheetIndex;
+    indexes.set(root, index);
+    const nodes = root.querySelectorAll(
+      'link[rel="stylesheet"][data-precedence],style[data-precedence]',
+    );
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      // $FlowFixMe[prop-missing]
+      const precedence: string = node.dataset.precedence;
+      const group = index.groups.get(precedence);
+      if (group === undefined || group === index.last) {
+        index.groups.set(precedence, node);
+      }
+      index.last = node;
+      indexStyleTag(index, node);
+    }
+  }
+  return index;
+}
+function indexStyleTag(index: StylesheetIndex, node: Element): void {
+  // $FlowFixMe[prop-missing]
+  const hrefs: void | string = node.dataset.href;
+  if (node.nodeName === 'STYLE' && hrefs !== undefined) {
+    hrefs.split(' ').forEach(href => {
+      if (!index.styles.has(href)) {
+        index.styles.set(href, node);
+      }
+    });
+  }
+}
+
 function insertStylesheet(
   instance: Element,
   precedence: string,
   root: HoistableRoot,
 ): void {
-  const nodes = root.querySelectorAll(
-    'link[rel="stylesheet"][data-precedence],style[data-precedence]',
-  );
-  const last = nodes.length ? nodes[nodes.length - 1] : null;
-  let prior = last;
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    // $FlowFixMe[prop-missing]
-    const nodePrecedence = node.dataset.precedence;
-    if (nodePrecedence === precedence) {
-      prior = node;
-    } else if (prior !== last) {
-      break;
-    }
-  }
-
+  const index = getStylesheetIndex(root);
+  const group = index.groups.get(precedence);
+  // An element that was inserted before can have removed it.
+  const prior = group && group.isConnected ? group : index.last;
   if (prior) {
-    // We get the prior from the document so we know it is in the tree.
     // We also know that links can't be the topmost Node so the parentNode
     // must exist.
     (prior.parentNode as any as Node).insertBefore(instance, prior.nextSibling);
@@ -5925,6 +5986,11 @@ function insertStylesheet(
         : (root as any as ShadowRoot);
     parent.insertBefore(instance, parent.firstChild);
   }
+  index.groups.set(precedence, instance);
+  if (prior === index.last) {
+    index.last = instance;
+  }
+  indexStyleTag(index, instance);
 }
 
 type KeyedTagCache = Map<string, Array<Element>>;
