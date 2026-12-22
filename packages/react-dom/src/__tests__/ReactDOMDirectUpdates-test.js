@@ -3744,6 +3744,14 @@ describe('ReactDOMDirectUpdates', () => {
         }
       }
       customElements.define('greedy-element', Greedy);
+      class Leaving extends React.Component {
+        componentWillUnmount() {
+          document.getElementById('other').focus();
+        }
+        render() {
+          return null;
+        }
+      }
       let update;
       const App = () => {
         const [state, setState] = React.useState({});
@@ -3752,11 +3760,17 @@ describe('ReactDOMDirectUpdates', () => {
           () => () => document.getElementById('other').focus(),
           [state.effect],
         );
+        React.useInsertionEffect(() => {
+          if (state.insertion) {
+            document.getElementById('other').focus();
+          }
+        }, [state.insertion]);
         return (
           <main title={state.title}>
             <input id="first" />
             <input id="other" />
             <greedy-element title={state.greedy} />
+            {state.hasLeft ? null : <Leaving />}
             {state.isGone ? null : (
               <b ref={() => () => document.getElementById('other').focus()} />
             )}
@@ -3770,6 +3784,8 @@ describe('ReactDOMDirectUpdates', () => {
         {title: 'a', effect: 1},
         {title: 'a', effect: 1, greedy: 'b'},
         {title: 'a', effect: 1, greedy: 'b', isGone: true},
+        {title: 'a', effect: 1, greedy: 'b', isGone: true, hasLeft: true},
+        {title: 'a', effect: 1, greedy: 'b', isGone: true, insertion: true},
       ].forEach(state => {
         first.focus();
         ReactDOM.flushSync(() => update(state));

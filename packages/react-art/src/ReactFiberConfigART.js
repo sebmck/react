@@ -351,6 +351,8 @@ export function prepareForCommit() {
   return null;
 }
 
+export const prepareForCallback = null;
+
 export function resetAfterCommit() {
   // Noop
 }

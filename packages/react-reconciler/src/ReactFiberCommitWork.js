@@ -105,7 +105,6 @@ import {
   ViewTransitionNamedStatic,
   PortalStatic,
   PassiveStatic,
-  RemovedDirectly,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -339,14 +338,7 @@ export function commitBeforeMutationEffects(
   committedLanes: Lanes,
 ): void {
   const flags = firstChild.flags | firstChild.subtreeFlags;
-  prepareForCommit(
-    root.containerInfo,
-    // If only elements change, no effects or refs run while they do.
-    (flags &
-      (BeforeMutationMask | MutationMask | Callback | RemovedDirectly) &
-      ~(HostUpdate | DirectUpdate)) !==
-      NoFlags,
-  );
+  prepareForCommit(root.containerInfo);
 
   if ((hydration as any) !== null) {
     hydration.commitHostHydratedInstances(firstChild);

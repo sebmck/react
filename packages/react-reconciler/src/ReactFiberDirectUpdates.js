@@ -85,7 +85,6 @@ import {
   NoFlags,
   Passive,
   PassiveStatic,
-  RemovedDirectly,
   RefStatic,
   Snapshot,
   StaticMask,
@@ -1241,7 +1240,6 @@ function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
     return false;
   }
   flagsOfUpdates |= HostUpdate;
-  staticFlagsOfUpdates |= RemovedDirectly;
   if ((getFlagsOfTree(removed) & PassiveStatic) !== NoFlags) {
     flagsOfUpdates |= Passive;
   }

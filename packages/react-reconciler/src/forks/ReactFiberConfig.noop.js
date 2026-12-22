@@ -52,6 +52,7 @@ export const getPublicInstance = $$$config.getPublicInstance;
 export const getRootHostContext = $$$config.getRootHostContext;
 export const getChildHostContext = $$$config.getChildHostContext;
 export const prepareForCommit = $$$config.prepareForCommit;
+export const prepareForCallback = $$$config.prepareForCallback;
 export const resetAfterCommit = $$$config.resetAfterCommit;
 export const createInstance = $$$config.createInstance;
 export const cloneMutableInstance = $$$config.cloneMutableInstance;
