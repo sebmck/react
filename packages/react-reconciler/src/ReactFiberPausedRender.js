@@ -1259,12 +1259,17 @@ function findOutdatedChildren(
   since: number,
   renderLanes: Lanes,
 ): OutdatedChildren | null {
-  return takeOutdatedUpdates(
-    workInProgress,
-    fiber =>
-      readNodeChanges(root, fiber).self > since ||
-      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes),
-  );
+  return takeOutdatedUpdates(workInProgress, (fiber, nextProps) => {
+    const changes = readNodeChanges(root, fiber);
+    return (
+      changes.self > since ||
+      // Something in it may read the context since, and only knows the old value.
+      (changes.below > since &&
+        fiber.tag === ContextProvider &&
+        !is(fiber.memoizedProps.value, nextProps.value)) ||
+      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
+    );
+  });
 }
 
 export const RenderNormally = 0;
