@@ -59,7 +59,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 ## Reading the results
 
 - Times are in ms, so lower is better. `1.20x` is how many times faster a build is than the first one.
-- Times only mean something on a machine that isn't doing anything else. Compare a build with a copy of itself to see how large a difference can be by chance.
+- Times only mean something on a machine that isn't doing anything else. `rows` and `updates` measure the first build a second time, as `<name> again`. If another build differs by less than that one did in any round, there's a `?` behind the number, because it could be chance. For small differences, use `yarn instructions`.
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
 - Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps`, it only reports what none of these explains:
