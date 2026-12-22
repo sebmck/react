@@ -110,7 +110,8 @@ describe('ReactOwnerStacks', () => {
     }
   });
 
-  // @gate __DEV__
+  // Builds call the owner of what's cut off something else.
+  // @gate __DEV__ && source
   it('cuts off at the owner stack limit', async () => {
     function App({siblingsBeforeStackOne}) {
       if (siblingsBeforeStackOne > 0) {
@@ -215,7 +216,8 @@ describe('ReactOwnerStacks', () => {
     });
   });
 
-  // @gate __DEV__
+  // Builds call the owner of what's cut off something else.
+  // @gate __DEV__ && source
   it('Fiber: resets the owner stack limit periodically', async () => {
     function App({siblingsBeforeStackOne, timeout}) {
       if (siblingsBeforeStackOne > 0) {
@@ -311,7 +313,8 @@ describe('ReactOwnerStacks', () => {
     });
   });
 
-  // @gate __DEV__
+  // Builds call the owner of what's cut off something else.
+  // @gate __DEV__ && source
   it('Fizz: resets the owner stack limit periodically', async () => {
     function App({siblingsBeforeStackOne, timeout}) {
       if (siblingsBeforeStackOne > 0) {

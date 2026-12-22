@@ -90,7 +90,9 @@ async function main() {
     process.exit(2);
   }
   const versions = [];
-  for (const {root} of findBuilds([folderA, folderB])) {
+  for (const {root} of findBuilds([folderA, folderB], {
+    allowFastBuilds: true,
+  })) {
     versions.push(await loadVersion('', root));
   }
   const options = {

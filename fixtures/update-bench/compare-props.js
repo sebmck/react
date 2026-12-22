@@ -55,6 +55,8 @@ const TAGS = split(`
   use image math mi font-face my-element my-element
 `);
 
+const MEDIA_TAGS = split('img video audio');
+
 const PROPS = split(`
   children children dangerouslySetInnerHTML innerHTML innerText textContent
   className className style style id title dir role ref is
@@ -412,7 +414,12 @@ function runElement(version, seed) {
       if (update > 0 && random(4) === 0) {
         delete props[prop];
       } else {
-        props[prop] = {value: pickValue(random, pick, prop), id: lastId++};
+        let value = pickValue(random, pick, prop);
+        if (prop === 'src' && MEDIA_TAGS.includes(tag)) {
+          // This branch takes objects for these, like a MediaStream.
+          value = pick(URL_VALUES);
+        }
+        props[prop] = {value, id: lastId++};
       }
     }
     const elementProps = {};
@@ -463,7 +470,20 @@ function runElement(version, seed) {
       const event = createEvent(window, random, pick, type, container);
       runStep(
         () => {
-          target.dispatchEvent(event);
+          if (event.type.endsWith('over') && event.relatedTarget !== null) {
+            // A browser first says that the mouse leaves where it was.
+            event.relatedTarget.dispatchEvent(
+              new window.MouseEvent(event.type.replace(/over$/, 'out'), {
+                bubbles: true,
+                relatedTarget: target,
+              })
+            );
+          }
+          // Older browsers only send this one to the document, and React without this
+          // branch ignores it anywhere else.
+          (type === 'selectionchange' ? window.document : target).dispatchEvent(
+            event
+          );
           flushSync(() => {});
         },
         () =>
@@ -550,7 +570,7 @@ async function main() {
     process.exit(2);
   }
   const [a, b] = await Promise.all(
-    findBuilds([folderA, folderB]).map(loadVersion)
+    findBuilds([folderA, folderB], {allowFastBuilds: true}).map(loadVersion)
   );
   const differencesShown = Number(process.env.SHOW || 3);
   let differences = 0;

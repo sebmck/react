@@ -18,6 +18,7 @@ import type {
   SuspenseListRevealOrder,
   SuspenseListTailMode,
   ProfilerProps,
+  Thenable,
 } from 'shared/ReactTypes';
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
@@ -77,6 +78,7 @@ import {
   Callback,
   ContentReset,
   DidCapture,
+  DirectUpdate,
   Update,
   Ref,
   RefStatic,
@@ -117,6 +119,7 @@ import {
   mountChildFibers,
   reconcileChildFibers,
   cloneChildFibers,
+  continueWithUpdatedChildren,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
   compareMemo,
@@ -206,6 +209,7 @@ import {
 } from './ReactFiberHiddenContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {
+  hasChangedProvider,
   pushProvider,
   lazilyPropagateParentContextChanges,
   propagateParentContextChangesToDeferredTree,
@@ -215,6 +219,8 @@ import {
   scheduleContextWorkOnFiber,
 } from './ReactFiberNewContext';
 import {
+  getPropsWithoutRef,
+  keepPropsWithoutRef,
   renderWithHooks,
   waitForThenables,
   checkDidRenderIdHook,
@@ -288,6 +294,9 @@ export const SelectiveHydrationException: mixed = new Error(
 
 let didReceiveUpdate: boolean = false;
 
+// What a component returns if it has the same props and state as before.
+export const DidBailOut: mixed = {};
+
 let didWarnAboutBadClass;
 let didWarnAboutContextTypeOnFunctionComponent;
 let didWarnAboutContextTypes;
@@ -314,7 +323,10 @@ export function reconcileChildren(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
-  discardDirectUpdates(workInProgress);
+  // Most have none, and this is called for each fiber that mounts.
+  if ((workInProgress.flags & DirectUpdate) !== NoFlags) {
+    discardDirectUpdates(workInProgress);
+  }
   if (nextChildren === null && current !== null && current.child === null) {
     // There's nothing to compare, for example in an element with only text.
     workInProgress.child = null;
@@ -398,10 +410,6 @@ function forceUnmountCurrentAndReconcile(
   );
 }
 
-// Like every other component, one that uses forwardRef gets the same props object
-// if only its state changes. So the copies without the ref are kept.
-const propsWithoutRefs: WeakMap<interface {}, {[string]: any}> = new WeakMap();
-
 export function renderForwardRef(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -425,27 +433,10 @@ export function renderForwardRef(
   }
   const ref = workInProgress.ref;
 
-  let propsWithoutRef;
-  if ('ref' in nextProps) {
-    // `ref` is just a prop now, but `forwardRef` expects it to not appear in
-    // the props object. This used to happen in the JSX runtime, but now we do
-    // it here.
-    propsWithoutRef = propsWithoutRefs.get(nextProps);
-    if (propsWithoutRef === undefined) {
-      propsWithoutRef = {} as {[string]: any};
-      for (const key in nextProps) {
-        // Since `ref` should only appear in props via the JSX transform, we can
-        // assume that this is a plain object. So we don't need a
-        // hasOwnProperty check.
-        if (key !== 'ref') {
-          propsWithoutRef[key] = nextProps[key];
-        }
-      }
-      propsWithoutRefs.set(nextProps, propsWithoutRef);
-    }
-  } else {
-    propsWithoutRef = nextProps;
-  }
+  // `ref` is just a prop now, but `forwardRef` expects it to not appear in the props
+  // object. This used to happen in the JSX runtime, but now we do it here.
+  const propsWithoutRef =
+    'ref' in nextProps ? getPropsWithoutRef(current, nextProps) : nextProps;
 
   // The rest is a fork of updateFunctionComponent
   prepareToReadContext(workInProgress, renderLanes);
@@ -463,6 +454,13 @@ export function renderForwardRef(
   );
   if (enableSchedulingProfiler) {
     markComponentRenderStopped();
+  }
+  if (current !== null && !didReceiveUpdate) {
+    bailoutHooks(current, workInProgress);
+    return DidBailOut;
+  }
+  if (propsWithoutRef !== nextProps) {
+    keepPropsWithoutRef(workInProgress, propsWithoutRef);
   }
   return nextChildren;
 }
@@ -484,8 +482,7 @@ function updateForwardRef(
   );
   const hasId = checkDidRenderIdHook();
 
-  if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+  if (nextChildren === DidBailOut) {
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1490,6 +1487,10 @@ export function renderFunctionComponent(
   if (enableSchedulingProfiler) {
     markComponentRenderStopped();
   }
+  if (current !== null && !didReceiveUpdate) {
+    bailoutHooks(current, workInProgress);
+    return DidBailOut;
+  }
   return nextChildren;
 }
 
@@ -1553,8 +1554,7 @@ function updateFunctionComponent(
   );
   const hasId = checkDidRenderIdHook();
 
-  if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+  if (nextChildren === DidBailOut) {
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1597,7 +1597,7 @@ export function replayFunctionComponent(
   }
 
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1672,7 +1672,7 @@ function updateClassComponent(
   // Refs should update even if shouldComponentUpdate returns false
   markRef(current, workInProgress);
 
-  if (nextChildren === ClassDidBailOut) {
+  if (nextChildren === DidBailOut) {
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1711,9 +1711,7 @@ function warnIfPropsWereReassigned(workInProgress: Fiber, nextProps: any) {
   }
 }
 
-export const ClassDidBailOut: mixed = {};
-
-// Returns ClassDidBailOut if it doesn't have to render.
+// Returns DidBailOut if it doesn't have to render.
 export function renderClassComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1739,7 +1737,7 @@ export function renderClassComponent(
   }
   const didCaptureError = (workInProgress.flags & DidCapture) !== NoFlags;
   if (!shouldUpdate && !didCaptureError) {
-    return ClassDidBailOut;
+    return DidBailOut;
   }
   const instance = workInProgress.stateNode;
   let nextChildren;
@@ -3617,6 +3615,19 @@ export function checkIfWorkInProgressReceivedUpdate(): boolean {
   return didReceiveUpdate;
 }
 
+// The same as what beginWork does before a component renders.
+export function prepareToRenderEarly(
+  current: Fiber | null,
+  workInProgress: Fiber,
+): void {
+  workInProgress.lanes = NoLanes;
+  didReceiveUpdate =
+    current !== null &&
+    (current.memoizedProps !== workInProgress.pendingProps ||
+      // Fast Refresh changed it.
+      (__DEV__ && current.type !== workInProgress.type));
+}
+
 function bailoutOnAlreadyFinishedWork(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -3632,6 +3643,8 @@ function bailoutOnAlreadyFinishedWork(
     }
     // Reuse previous dependencies
     workInProgress.dependencies = dependencies;
+    // It can have rendered early, and found out that nothing changed.
+    takeEarlyRender(workInProgress);
   }
 
   if (enableProfilerTimer) {
@@ -3640,6 +3653,15 @@ function bailoutOnAlreadyFinishedWork(
   }
 
   markSkippedUpdateLanes(workInProgress.lanes);
+
+  if (
+    current !== null &&
+    (hasChangedProvider() ||
+      includesSomeLane(renderLanes, workInProgress.childLanes)) &&
+    continueWithUpdatedChildren(current, workInProgress, renderLanes)
+  ) {
+    return workInProgress.child;
+  }
 
   // Check if the children have any pending work.
   if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
@@ -3661,7 +3683,7 @@ function bailoutOnAlreadyFinishedWork(
 
   // This fiber doesn't have work, but its subtree does. Clone the child
   // fibers and continue.
-  cloneChildFibers(current, workInProgress, renderLanes);
+  cloneChildFibers(workInProgress);
   return workInProgress.child;
 }
 

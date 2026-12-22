@@ -6,6 +6,15 @@
  * React.
  */
 
+const {
+  createSharedComponents,
+  createWaitingActions,
+} = require('./random-components');
+const {createInputComponents} = require('./random-inputs');
+
+// These are only in an app if they're asked for, so that seeds stay the same apps.
+const EXTRA_FEATURES = ['children', 'editable', 'forms', 'throws', 'inputs'];
+
 const COMPONENT_KINDS = [
   // Kinds that are in here more often are picked more often.
   ...['suspense', 'suspense', 'suspense', 'suspense', 'suspense'],
@@ -29,8 +38,12 @@ const MISMATCHES = [
 const LATE_STATES = ['no data', 'ready', 'late'];
 
 // An app is a tree of these descriptions. `createComponents` renders them.
-function createRandomTree(random) {
+function createRandomTree(random, features = []) {
   let lastId = 0;
+  const kinds = [
+    ...COMPONENT_KINDS,
+    ...features.flatMap(feature => [feature, feature, feature]),
+  ];
   // Without a boundary around it, a mismatch renders everything on the client,
   // and then there's nothing left to hydrate. So only some apps can have that.
   const canMismatchAnywhere = random(12) === 0;
@@ -39,7 +52,7 @@ function createRandomTree(random) {
     if (depth === 0) {
       return 'function';
     }
-    const kind = COMPONENT_KINDS[random(COMPONENT_KINDS.length)];
+    const kind = kinds[random(kinds.length)];
     if (kind === 'mismatch' && !isInBoundary && !canMismatchAnywhere) {
       return 'suspense';
     }
@@ -80,6 +93,9 @@ function createRandomTree(random) {
       children: [],
       row: null,
     };
+    if (kind === 'inputs') {
+      node.pick = random(1e9);
+    }
     const areChildrenInBoundary = isInBoundary || kind === 'suspense';
     const childCount = pickChildCount(kind, depth);
     for (let i = 0; i < childCount; i++) {
@@ -118,6 +134,7 @@ function createAppState(isServer) {
     replayedCount: 0,
     // What the mouse is over, by path.
     enteredPaths: new Set(),
+    actions: createWaitingActions(),
   };
 }
 
@@ -145,7 +162,7 @@ function getRequest(app, path) {
 // `value` a number from the parent. Most have a number as state, which updates
 // increase, and which changes what they render. An element with `data-path`
 // belongs to the component with that path.
-function createComponents({React, Scheduler}, app) {
+function createComponents({React, ReactDOM, Scheduler}, app) {
   const {createElement} = React;
   const ThemeContext = React.createContext(0);
   const stableRefs = new Map();
@@ -629,6 +646,22 @@ function createComponents({React, Scheduler}, app) {
     }
   }
 
+  const tools = {
+    log,
+    trackRender,
+    renderChildren,
+    ThemeContext,
+    useCounter: id => useCounter(id)[0],
+    useFormStatus: ReactDOM.useFormStatus,
+    getPathProps: id => ({'data-path': id}),
+    // The server has nothing for a portal.
+    createPortal: children =>
+      app.isServer ? null : ReactDOM.createPortal(children, document.body),
+    waitForAction: () => app.actions.wait(),
+  };
+  const shared = createSharedComponents(React, tools);
+  const inputs = createInputComponents(React, tools);
+
   // Components that don't use `value` don't get it, so that memo can skip them.
   // Some get only two different values, for the same reason.
   function Node({node, id, value}) {
@@ -666,6 +699,16 @@ function createComponents({React, Scheduler}, app) {
         return createElement(Toggle, {node, id, value});
       case 'mismatch':
         return createElement(Mismatch, {node, id, value});
+      case 'children':
+        return createElement(shared.AllKindsOfChildren, {node, id, value});
+      case 'inputs':
+        return createElement(inputs.Input, {node, id, value});
+      case 'editable':
+        return createElement(shared.EditableText, {node, id});
+      case 'forms':
+        return createElement(shared.FormWithAction, {node, id, value});
+      case 'throws':
+        return createElement(shared.ErrorsOfChildren, {node, id, value});
       default:
         throw new Error('Unknown kind: ' + node.kind);
     }
@@ -704,6 +747,7 @@ function createComponents({React, Scheduler}, app) {
 }
 
 module.exports = {
+  EXTRA_FEATURES,
   createRandomTree,
   createAppState,
   createComponents,
