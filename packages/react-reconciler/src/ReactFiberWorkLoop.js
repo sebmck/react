@@ -279,7 +279,7 @@ import {
 import {
   resetHooksAfterThrow,
   resetHooksOnUnwind,
-  ContextOnlyDispatcher,
+  HooksDispatcher,
 } from './ReactFiberHooks';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {DefaultAsyncDispatcher} from './ReactFiberAsyncDispatcher';
@@ -2698,12 +2698,12 @@ export function shouldRemainOnPreviousScreen(): boolean {
 
 function pushDispatcher(container: any) {
   const prevDispatcher = ReactSharedInternals.H;
-  ReactSharedInternals.H = ContextOnlyDispatcher;
+  ReactSharedInternals.H = HooksDispatcher;
   if (prevDispatcher === null) {
     // The React isomorphic package does not include a default dispatcher.
     // Instead the first renderer will lazily attach one, in order to give
     // nicer error messages.
-    return ContextOnlyDispatcher;
+    return HooksDispatcher;
   } else {
     return prevDispatcher;
   }
