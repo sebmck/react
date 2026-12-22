@@ -18,7 +18,6 @@ import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
-  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 
 import is from 'shared/objectIs';
@@ -648,9 +647,7 @@ export function startRender(
   currentRenderId = ++lastRenderId;
   changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;
-  hasViewTransitions =
-    enableViewTransition &&
-    (root.current.mode & HasViewTransitionMode) !== NoMode;
+  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
   mayAnimateMoves =
     hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
 

@@ -36,7 +36,6 @@ export const enableConditionalUseWarning: boolean = true;
 
 export const enableYieldingBeforePassive: boolean = true;
 
-export const enableViewTransition: boolean = true;
 export const enableViewTransitionParentEnterExit = __EXPERIMENTAL__;
 export const enableGestureTransition: boolean = false;
 export const enableScrollEndPolyfill: boolean = true;

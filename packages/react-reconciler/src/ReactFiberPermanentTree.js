@@ -13,7 +13,6 @@ import type {Lanes} from './ReactFiberLane';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
-  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 
 import {
@@ -92,13 +91,14 @@ export function canRenderPartialChildren(
     return false;
   }
   return !(
-    enableViewTransition &&
     // The same lanes that the commit checks. A deferred render is entangled with
     // others.
-    includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes) &&
-    // What didn't change can still move, and view transitions animate that.
-    ((current.mode & HasViewTransitionMode) !== NoMode ||
-      isDirectlyInViewTransition(current))
+    (
+      includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes) &&
+      // What didn't change can still move, and view transitions animate that.
+      ((current.mode & HasViewTransitionMode) !== NoMode ||
+        isDirectlyInViewTransition(current))
+    )
   );
 }
 

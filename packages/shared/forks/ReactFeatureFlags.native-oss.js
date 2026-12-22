@@ -33,7 +33,6 @@ export const enableSchedulingProfiler: boolean =
 export const enableTaint: boolean = true;
 export const enableYieldingBeforePassive: boolean = false;
 
-export const enableViewTransition: boolean = true;
 export const enableViewTransitionParentEnterExit: boolean = false;
 export const enableGestureTransition: boolean = false;
 export const enableScrollEndPolyfill: boolean = true;

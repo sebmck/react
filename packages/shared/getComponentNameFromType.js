@@ -26,8 +26,6 @@ import {
   REACT_ACTIVITY_TYPE,
 } from 'shared/ReactSymbols';
 
-import {enableViewTransition} from './ReactFeatureFlags';
-
 // Keep in sync with react-reconciler/getComponentNameFromFiber
 function getWrappedName(
   outerType: mixed,
@@ -79,9 +77,7 @@ export default function getComponentNameFromType(type: mixed): string | null {
     case REACT_ACTIVITY_TYPE:
       return 'Activity';
     case REACT_VIEW_TRANSITION_TYPE:
-      if (enableViewTransition) {
-        return 'ViewTransition';
-      }
+      return 'ViewTransition';
     // Fall through
   }
   if (typeof type === 'object') {

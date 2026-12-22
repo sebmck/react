@@ -446,7 +446,7 @@ describe('ReactDOMClientCache', () => {
       }
     });
 
-    // @gate !disableClientCache && enableViewTransition
+    // @gate !disableClientCache
     it('keeps the render cache until a deferred view transition commits', async () => {
       function App() {
         const value = computeValue('X');
@@ -471,7 +471,7 @@ describe('ReactDOMClientCache', () => {
       expect(container.textContent).toBe('X1');
     });
 
-    // @gate !disableClientCache && enableViewTransition
+    // @gate !disableClientCache
     it("keeps a Suspense boundary's held cache across a deferred view transition commit", async () => {
       let open;
       const gate = new Promise(r => {

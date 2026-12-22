@@ -24,8 +24,6 @@ import type {LazyComponent} from 'react/src/ReactLazy';
 import isArray from 'shared/isArray';
 import getPrototypeOf from 'shared/getPrototypeOf';
 
-import {enableViewTransition} from 'shared/ReactFeatureFlags';
-
 // Used for DEV messages to keep track of which parent rendered some props,
 // in case they error.
 export const jsxPropsParents: WeakMap<any, any> = new WeakMap();
@@ -152,9 +150,7 @@ function describeElementType(type: any): string {
     case REACT_SUSPENSE_LIST_TYPE:
       return 'SuspenseList';
     case REACT_VIEW_TRANSITION_TYPE:
-      if (enableViewTransition) {
-        return 'ViewTransition';
-      }
+      return 'ViewTransition';
   }
   if (typeof type === 'object') {
     switch (type.$$typeof) {

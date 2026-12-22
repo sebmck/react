@@ -1259,7 +1259,6 @@ describe('ReactResumingRegressions', () => {
       first = ReactNoop.createRoot();
     }
 
-    // @gate enableViewTransition
     it('still cleans up what was deleted', async () => {
       await createRoots();
       function Child() {
@@ -1285,7 +1284,6 @@ describe('ReactResumingRegressions', () => {
       expect(log).toEqual(['cleanup']);
     });
 
-    // @gate enableViewTransition
     it('does not create what is next to a deleted component again', async () => {
       await createRoots();
       function Child() {
@@ -1310,7 +1308,6 @@ describe('ReactResumingRegressions', () => {
       );
     });
 
-    // @gate enableViewTransition
     it('calls componentDidUpdate with the previous props', async () => {
       await createRoots();
       function Notifier({count}) {

@@ -16,10 +16,7 @@ import {NoLane, addTransitionTypesToLane} from './ReactFiberLane';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 
-import {
-  enableViewTransition,
-  enableGestureTransition,
-} from 'shared/ReactFeatureFlags';
+import {enableGestureTransition} from 'shared/ReactFeatureFlags';
 import {markTransitionStarted} from './ReactFiberWorkLoop';
 
 import ReactSharedInternals from 'shared/ReactSharedInternals';
@@ -79,19 +76,17 @@ ReactSharedInternals.S = function onStartTransitionFinishForReconciler(
     const thenable: Thenable<mixed> = returnValue as any;
     entangleAsyncAction(transition, thenable);
   }
-  if (enableViewTransition) {
-    const transitionTypes = transition.types;
-    if (
-      transitionTypes !== null &&
-      // If there is no lane yet, then nothing was updated that the types could
-      // apply to.
-      peekUpdatedTransitionLane() !== NoLane
-    ) {
-      addTransitionTypesToLane(
-        requestTransitionLane(transition),
-        transitionTypes,
-      );
-    }
+  const transitionTypes = transition.types;
+  if (
+    transitionTypes !== null &&
+    // If there is no lane yet, then nothing was updated that the types could
+    // apply to.
+    peekUpdatedTransitionLane() !== NoLane
+  ) {
+    addTransitionTypesToLane(
+      requestTransitionLane(transition),
+      transitionTypes,
+    );
   }
   if (prevOnStartTransitionFinish !== null) {
     prevOnStartTransitionFinish(transition, returnValue);

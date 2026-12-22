@@ -47,7 +47,6 @@ import {
   enableSuspenseThrottleConfig,
   enableComponentPerformanceTrack,
   enableYieldingBeforePassive,
-  enableViewTransition,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
@@ -792,32 +791,30 @@ export function scheduleViewTransitionEvent(
   callback: any,
   gesture: boolean,
 ): void {
-  if (enableViewTransition) {
-    if (callback != null) {
-      if (enableGestureTransition && gesture) {
-        const applyingGesture = pendingEffectsRoot.pendingGestures;
-        if (applyingGesture === null) {
-          return;
-        }
-        const timeline: GestureTimeline = applyingGesture.provider;
-        const options: GestureOptionsRequired = {
-          rangeStart: applyingGesture.rangeStart,
-          rangeEnd: applyingGesture.rangeEnd,
-        };
-        callback = callback.bind(null, timeline, options);
+  if (callback != null) {
+    if (enableGestureTransition && gesture) {
+      const applyingGesture = pendingEffectsRoot.pendingGestures;
+      if (applyingGesture === null) {
+        return;
       }
-      const state: ViewTransitionState = fiber.stateNode;
-      let instance = state.ref;
-      if (instance === null) {
-        instance = state.ref = createViewTransitionInstance(
-          getViewTransitionName(fiber.memoizedProps, state),
-        );
-      }
-      if (pendingViewTransitionEvents === null) {
-        pendingViewTransitionEvents = [];
-      }
-      pendingViewTransitionEvents.push(callback.bind(null, instance));
+      const timeline: GestureTimeline = applyingGesture.provider;
+      const options: GestureOptionsRequired = {
+        rangeStart: applyingGesture.rangeStart,
+        rangeEnd: applyingGesture.rangeEnd,
+      };
+      callback = callback.bind(null, timeline, options);
     }
+    const state: ViewTransitionState = fiber.stateNode;
+    let instance = state.ref;
+    if (instance === null) {
+      instance = state.ref = createViewTransitionInstance(
+        getViewTransitionName(fiber.memoizedProps, state),
+      );
+    }
+    if (pendingViewTransitionEvents === null) {
+      pendingViewTransitionEvents = [];
+    }
+    pendingViewTransitionEvents.push(callback.bind(null, instance));
   }
 }
 
@@ -1500,7 +1497,7 @@ function completeRootWhenReady(
   const BothVisibilityAndMaySuspendCommit = Visibility | MaySuspendCommit;
   const subtreeFlags = finishedWork.subtreeFlags;
   const isViewTransitionEligible =
-    enableViewTransition && includesOnlyViewTransitionEligibleLanes(lanes); // TODO: Use a subtreeFlag to optimize.
+    includesOnlyViewTransitionEligibleLanes(lanes); // TODO: Use a subtreeFlag to optimize.
   const isGestureTransition = enableGestureTransition && isGestureRender(lanes);
   const maySuspendCommit =
     subtreeFlags & ShouldSuspendCommit ||
@@ -3694,9 +3691,9 @@ function commitRoot(
 
   // Read the Transition Types for this commit before the root releases its
   // finished lanes below.
-  const transitionTypes = enableViewTransition
-    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
-    : null;
+  const transitionTypes = getTransitionTypesOfLanes(
+    mergeLanes(lanes, entangledLanes),
+  );
 
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
@@ -3721,16 +3718,12 @@ function commitRoot(
   // TODO: Delete all other places that schedule the passive effect callback
   // They're redundant.
   let passiveSubtreeMask;
-  if (enableViewTransition) {
-    pendingViewTransitionEvents = null;
-    if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-      pendingTransitionTypes = transitionTypes;
-      passiveSubtreeMask = PassiveTransitionMask;
-    } else {
-      pendingTransitionTypes = null;
-      passiveSubtreeMask = PassiveMask;
-    }
+  pendingViewTransitionEvents = null;
+  if (includesOnlyViewTransitionEligibleLanes(lanes)) {
+    pendingTransitionTypes = transitionTypes;
+    passiveSubtreeMask = PassiveTransitionMask;
   } else {
+    pendingTransitionTypes = null;
     passiveSubtreeMask = PassiveMask;
   }
   if (
@@ -3835,7 +3828,7 @@ function commitRoot(
   }
 
   pendingEffectsStatus = PENDING_MUTATION_PHASE;
-  if (enableViewTransition && shouldStartViewTransition) {
+  if (shouldStartViewTransition) {
     if (subtreeHasBeforeMutationEffects || rootHasBeforeMutationEffect) {
       // The before-mutation phase disabled the event system. The mutation phase
       // is deferred until the browser calls the View Transition's update
@@ -4184,10 +4177,9 @@ function flushSpawnedWork(): void {
   const lanes = pendingEffectsLanes;
   const recoverableErrors = pendingRecoverableErrors;
 
-  const passiveSubtreeMask =
-    enableViewTransition && includesOnlyViewTransitionEligibleLanes(lanes)
-      ? PassiveTransitionMask
-      : PassiveMask;
+  const passiveSubtreeMask = includesOnlyViewTransitionEligibleLanes(lanes)
+    ? PassiveTransitionMask
+    : PassiveMask;
   const rootDidHavePassiveEffects = // If this subtree rendered with profiling this commit, we need to visit it to log it.
     (enableProfilerTimer &&
       enableComponentPerformanceTrack &&
@@ -4274,13 +4266,11 @@ function flushSpawnedWork(): void {
     }
   }
 
-  if (enableViewTransition) {
-    // We should now be after the startViewTransition's .ready call which is late enough
-    // to start animating any pseudo-elements. We do this before flushing any passive
-    // effects or spawned sync work since this is still part of the previous commit.
-    // Even though conceptually it's like its own task between layout effets and passive.
-    runViewTransitionEvents(committedViewTransition);
-  }
+  // We should now be after the startViewTransition's .ready call which is late enough
+  // to start animating any pseudo-elements. We do this before flushing any passive
+  // effects or spawned sync work since this is still part of the previous commit.
+  // Even though conceptually it's like its own task between layout effets and passive.
+  runViewTransitionEvents(committedViewTransition);
 
   // If the passive effects are the result of a discrete render, flush them
   // synchronously at the end of the current task so that the result is
@@ -4497,15 +4487,13 @@ function flushGestureAnimations(): void {
     ReactSharedInternals.T = prevTransition;
   }
 
-  if (enableViewTransition) {
-    // We should now be after the startGestureTransition's .ready call which is late enough
-    // to start animating any pseudo-elements. We have also already applied any adjustments
-    // we do to the built-in animations which can now be read by the refs.
-    const appliedGesture = root.pendingGestures;
-    runViewTransitionEvents(
-      appliedGesture !== null ? appliedGesture.running : null,
-    );
-  }
+  // We should now be after the startGestureTransition's .ready call which is late enough
+  // to start animating any pseudo-elements. We have also already applied any adjustments
+  // we do to the built-in animations which can now be read by the refs.
+  const appliedGesture = root.pendingGestures;
+  runViewTransitionEvents(
+    appliedGesture !== null ? appliedGesture.running : null,
+  );
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     finalizeRender(lanes, commitEndTime);
@@ -4544,7 +4532,7 @@ export function flushPendingEffectsDelayed(): boolean {
 
 export function flushPendingEffects(): boolean {
   // Returns whether passive effects were flushed.
-  if (enableViewTransition && pendingViewTransition !== null) {
+  if (pendingViewTransition !== null) {
     // If we forced a flush before the View Transition full started then we skip it.
     // This ensures that we're not running a partial animation.
     stopViewTransition(pendingViewTransition);

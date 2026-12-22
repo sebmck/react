@@ -10,8 +10,6 @@
 import type {ReactContext, ReactConsumerType} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 
-import {enableViewTransition} from 'shared/ReactFeatureFlags';
-
 import {
   FunctionComponent,
   ClassComponent,
@@ -121,10 +119,7 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
     case SuspenseListComponent:
       return 'SuspenseList';
     case ViewTransitionComponent:
-      if (enableViewTransition) {
-        return 'ViewTransition';
-      }
-      break;
+      return 'ViewTransition';
     // The display name for these tags come from the user-provided type:
     case ClassComponent:
     case FunctionComponent:

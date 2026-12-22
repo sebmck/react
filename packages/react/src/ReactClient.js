@@ -113,7 +113,6 @@ export {
   REACT_ACTIVITY_TYPE as Activity,
   REACT_ACTIVITY_TYPE as unstable_Activity,
   use,
-  // enableViewTransition
   REACT_VIEW_TRANSITION_TYPE as ViewTransition,
   REACT_VIEW_TRANSITION_TYPE as unstable_ViewTransition,
   addTransitionType as addTransitionType,

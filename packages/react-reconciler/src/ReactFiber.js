@@ -27,10 +27,7 @@ import {
   isHostHoistableType,
   isHostSingletonType,
 } from './ReactFiberConfig';
-import {
-  enableProfilerTimer,
-  enableViewTransition,
-} from 'shared/ReactFeatureFlags';
+import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
 import {
   ClassComponent,
@@ -438,9 +435,7 @@ export function createFiberFromTypeAndProps(
         return createFiberFromSuspenseList(pendingProps, mode, lanes, key);
       // $FlowFixMe[invalid-compare] -- falls through
       case REACT_VIEW_TRANSITION_TYPE:
-        if (enableViewTransition) {
-          return createFiberFromViewTransition(pendingProps, mode, lanes, key);
-        }
+        return createFiberFromViewTransition(pendingProps, mode, lanes, key);
       // Fall through
       default: {
         // $FlowFixMe[invalid-compare]

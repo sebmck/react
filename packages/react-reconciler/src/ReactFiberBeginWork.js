@@ -97,7 +97,6 @@ import {
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
   enableCPUSuspense,
-  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 import {validateSuspenseThrottle} from 'shared/ReactSuspenseThrottle';
 import shallowEqual from 'shared/shallowEqual';
@@ -4238,10 +4237,7 @@ function beginWork(
       );
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        return updateViewTransition(current, workInProgress, renderLanes);
-      }
-      break;
+      return updateViewTransition(current, workInProgress, renderLanes);
     }
     case Throw: {
       // This represents a Component that threw in the reconciliation phase.

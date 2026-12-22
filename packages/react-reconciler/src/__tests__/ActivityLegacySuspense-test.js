@@ -1411,7 +1411,7 @@ describe('Activity Suspense', () => {
     );
   });
 
-  // @gate enableViewTransition
+  // @gate !persistent
   test('detect updates to a hidden tree during a concurrent event, when another root renders before the commit', async () => {
     // The same as the test with idle updates, but the commit that hides the
     // tree has to wait, and another root renders in the meantime. This must
