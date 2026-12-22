@@ -681,9 +681,16 @@ function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
 function forgetAttempt(): void {
   resumedRender = null;
   attempt = null;
-  keptFibers.clear();
-  childrenToReuse.clear();
-  mountsToReuse.clear();
+  // Usually they're empty. Clearing them creates new storage in V8, also then.
+  if (keptFibers.size !== 0) {
+    keptFibers.clear();
+  }
+  if (childrenToReuse.size !== 0) {
+    childrenToReuse.clear();
+  }
+  if (mountsToReuse.size !== 0) {
+    mountsToReuse.clear();
+  }
   forgetKeptEarlyRenders();
 }
 

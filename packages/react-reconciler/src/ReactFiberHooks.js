@@ -1495,28 +1495,29 @@ function useSyncExternalStore<T>(
 
   if (storeChanged) {
     fiber.flags |= PassiveEffect;
+  }
 
-    // Unless we're rendering a blocking lane, schedule a consistency check.
-    // Right before committing, we will walk the tree and check if any of the
-    // stores were mutated.
-    const root: FiberRoot | null = getWorkInProgressRoot();
+  // Unless we're rendering a blocking lane, schedule a consistency check.
+  // Right before committing, we will walk the tree and check if any of the
+  // stores were mutated. That's also for a component that read the same as before: this
+  // render can be paused and continue after the store changed.
+  const root: FiberRoot | null = getWorkInProgressRoot();
 
-    if (root === null) {
-      throw new Error(
-        'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
-      );
-    }
+  if (root === null) {
+    throw new Error(
+      'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
+    );
+  }
 
-    if (
-      !isHydrating &&
-      // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused. And what mounts next to
-      // something that suspends is kept until later, also if it's called again before that.
-      (currentHook === null ||
-        !includesBlockingLane(getWorkInProgressRootRenderLanes()))
-    ) {
-      pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
-    }
+  if (
+    !isHydrating &&
+    // If a hidden tree appears, its lanes include the ones that it skipped before. Those
+    // can be blocking, but this render can still be paused. And what mounts next to
+    // something that suspends is kept until later, also if it's called again before that.
+    (currentHook === null ||
+      !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+  ) {
+    pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
   }
 
   return nextSnapshot;
