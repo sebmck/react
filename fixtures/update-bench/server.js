@@ -47,8 +47,10 @@ function getReactCases(root) {
   const edge = require('react-dom/server.edge');
   const pages = createPages({...React, jsx});
   const outputs = {
-    string: page => node.renderToString(page()),
-    static: page => node.renderToStaticMarkup(page()),
+    // V8 only puts a string together once something reads it, so the work of
+    // sending it is included for these too.
+    string: page => Buffer.from(node.renderToString(page())),
+    static: page => Buffer.from(node.renderToStaticMarkup(page())),
     node: page =>
       new Promise((done, failed) => {
         const chunks = [];
@@ -116,7 +118,7 @@ function getPreactCases(root) {
   });
   const cases = {};
   for (const name in pages) {
-    cases[`${name} string`] = () => renderToString(pages[name]());
+    cases[`${name} string`] = () => Buffer.from(renderToString(pages[name]()));
   }
   return cases;
 }
