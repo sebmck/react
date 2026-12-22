@@ -90,6 +90,13 @@ async function bundleWithBuild(build, file, options) {
 // Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this
 // version of Playwright would download another one, and returns null without any.
 async function launchBrowser(name = process.env.BROWSER || 'chromium') {
+  if (name === 'chrome') {
+    // The one that people use. It starts with an empty profile.
+    return playwright.chromium.launch({
+      channel: 'chrome',
+      args: ['--js-flags=--expose-gc'],
+    });
+  }
   const type = playwright[name];
   const options = {
     // Lets a page collect garbage before it measures something.

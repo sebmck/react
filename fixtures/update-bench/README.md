@@ -57,7 +57,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 
 `yarn check-es-modules /tmp/after` checks that an app gets one copy of React, no matter how it and its libraries import it. It needs a build with the development and the production files. It skips bundlers that aren't installed, and says which. To include Vite, add a folder that has it in `node_modules`.
 
-`BROWSER=firefox` or `BROWSER=webkit` in front of a benchmark, `compare-apps-in-browser`, `check-browsers` or `check-forms` uses that browser, after `yarn playwright install firefox webkit`. Those that need Chromium's protocol, like `memory` and `development`, only run there.
+`BROWSER=firefox` or `BROWSER=webkit` in front of a benchmark, `compare-apps-in-browser`, `check-browsers` or `check-forms` uses that browser, after `yarn playwright install firefox webkit`. `BROWSER=chrome` uses the Google Chrome that's installed on your computer. Those that need Chromium's protocol, like `memory` and `development`, don't run in Firefox and WebKit.
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
