@@ -132,10 +132,8 @@ export function isChanging(node: any): boolean {
           (target.type === 'radio' &&
             node.type === 'radio' &&
             target.name === node.name)) &&
-        // A select has no tracker. It gets both an input and a change event.
-        (tracker
-          ? tracker.getValue() !== getTrackedValue(node)
-          : event.type !== 'click')
+        !!tracker &&
+        tracker.getValue() !== getTrackedValue(node)
       );
     default:
       return false;

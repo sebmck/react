@@ -1218,7 +1218,7 @@ export function updateProperties(
     case 'select':
       // <select> value update needs to occur after <option> children
       // reconciliation
-      updateSelect(domElement, nextProps, lastProps.multiple);
+      updateSelect(domElement, nextProps, lastProps);
       break;
     case 'textarea':
       updateTextarea(domElement, nextProps);
@@ -2562,7 +2562,7 @@ function prepareFormReset(form: HTMLFormElement): void {
         field.defaultChecked = field.checked = toChecked(props.checked);
       }
     } else if (props.value != null && field.options) {
-      updateSelect(field, props, props.multiple);
+      updateSelect(field, props, null);
       for (let j = 0; j < field.options.length; j++) {
         const option = field.options[j];
         option.defaultSelected = option.selected;
@@ -2590,8 +2590,7 @@ export function restoreControlledState(
       updateTextarea(domElement, props);
       return;
     case 'select':
-      // It can't have changed between one and multiple options.
-      updateSelect(domElement, props, props.multiple);
+      updateSelect(domElement, props, null);
       return;
     case 'form':
       prepareFormReset(domElement as any);

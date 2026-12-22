@@ -44,6 +44,14 @@ function readFields(page) {
 }
 const readLog = page => page.evaluate(() => window.log.splice(0));
 const readStates = page => page.evaluate(() => window.states);
+// On a Mac, the Home key only moves the cursor in Chromium.
+const goToStart = page =>
+  page.keyboard.press(
+    page.context().browser().browserType().name() !== 'chromium' &&
+      process.platform === 'darwin'
+      ? 'Meta+ArrowLeft'
+      : 'Home'
+  );
 const settle = page => page.waitForTimeout(60);
 
 async function fillAll(page) {
@@ -291,7 +299,7 @@ const checks = [
     '#13651',
     async page => {
       await page.click('#number');
-      await page.keyboard.press('Home');
+      await goToStart(page);
       await page.keyboard.type('0');
       await settle(page);
       return (await readFields(page)).number;
@@ -341,7 +349,7 @@ const checks = [
     'cursor in the middle',
     async page => {
       await page.click('#text');
-      await page.keyboard.press('Home');
+      await goToStart(page);
       await page.keyboard.press('ArrowRight');
       await page.keyboard.type('XYZ', {delay: 10});
       return (await readFields(page)).text;
@@ -353,7 +361,7 @@ const checks = [
     'cursor in the middle, and the text is changed',
     async page => {
       await page.click('#text');
-      await page.keyboard.press('Home');
+      await goToStart(page);
       await page.keyboard.press('ArrowRight');
       await page.keyboard.type('xyz', {delay: 10});
       return (await readFields(page)).text;
@@ -365,7 +373,7 @@ const checks = [
     'cursor in the middle, and the state is set later',
     async page => {
       await page.click('#text');
-      await page.keyboard.press('Home');
+      await goToStart(page);
       await page.keyboard.press('ArrowRight');
       await page.keyboard.type('XYZ', {delay: 30});
       await settle(page);
