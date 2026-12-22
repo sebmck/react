@@ -4,6 +4,15 @@
 
 This is a personal experiment, and there are no plans to contribute it to React. It continues from [react/react#38863](https://github.com/react/react/pull/38863), which added two things: interrupted and suspended renders continue instead of starting over, and every node has one permanent fiber instead of two. There, both are behind flags. Here, they're the only way React works, and most updates don't create fibers at all.
 
+What it has achieved so far, compared to React today:
+
+- **Typing doesn't hold up a page that's opening.** That takes 0.98 s instead of 5.9 s, because an interrupted render continues.
+- **Less memory.** 10,000 rows take 25% less after a few updates.
+- **Long lists don't get slow.** Filling an empty list takes time in proportion to its length. Today, twice as many rows take four times as long.
+- **The same behavior.** Random apps ran the same in 130 of 131 cases, and the last one is being looked at.
+
+What it hasn't: the bundle is 17% larger. [Status](#status) has all numbers and what's open.
+
 ## This has to stay React
 
 **An app must not notice that it runs on this branch, except that it's faster and uses less memory.** This comes before everything else here, also before speed.
