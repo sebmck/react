@@ -12,11 +12,14 @@
     "rows": "node rows.js",
     "updates": "node updates.js",
     "lists": "node lists.js",
+    "list-operations": "node list-operations.js",
     "size": "node size.js",
     "memory": "node memory.js",
     "interruptions": "node interruptions.js",
     "hydration": "node hydration.js",
     "compare-apps": "node compare-apps.js",
+    "check-fixtures": "node check-fixtures.js",
+    "check-devtools": "node check-devtools.js",
     "compare-hydration": "node compare-hydration.js"
   }
 }
