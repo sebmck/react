@@ -1063,4 +1063,73 @@ describe('ReactDOMFizzServerNode', () => {
       '<div>' + Array(700).fill('ののの').join('<!-- -->') + '</div>',
     );
   });
+
+  it('can error in a boundary while its content waits for a slow destination', async () => {
+    let resolve;
+    const slow = new Promise(r => {
+      resolve = r;
+    });
+    let reject;
+    const failing = new Promise((_, r) => {
+      reject = r;
+    });
+    function Use({promise}) {
+      return React.use(promise);
+    }
+
+    let result = '';
+    let onDrain = null;
+    const writable = new Stream.Writable({
+      highWaterMark: 1,
+      write(chunk, encoding, callback) {
+        result += chunk;
+        onDrain = callback;
+      },
+    });
+    const failures = [];
+    writable.on('error', error => failures.push(error));
+
+    const errors = [];
+    await act(() => {
+      const {pipe} = ReactDOMFizzServer.renderToPipeableStream(
+        <div>
+          <Suspense fallback="Loading">
+            <p>
+              {'x'.repeat(5000)}
+              <Use promise={slow} />
+            </p>
+          </Suspense>
+          <Suspense fallback="Loading">
+            <p>
+              <Use promise={failing} />
+            </p>
+          </Suspense>
+        </div>,
+        {
+          onError(error) {
+            errors.push(error.message);
+          },
+        },
+      );
+      pipe(writable);
+    });
+    expect(result).toContain('Loading');
+
+    // The connection only took the first boundary. The second one fails before
+    // it can be written.
+    await act(() => reject(theError));
+    await act(() => resolve('Done'));
+
+    while (onDrain !== null) {
+      const callback = onDrain;
+      onDrain = null;
+      await act(() => callback());
+    }
+
+    expect(errors).toEqual([theError.message]);
+    expect(failures).toEqual([]);
+    expect(writable.writableFinished).toBe(true);
+    expect(result).toContain('Done');
+    expect(result).toContain('$RX("B:1"');
+  });
 });

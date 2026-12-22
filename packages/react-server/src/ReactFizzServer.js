@@ -6345,6 +6345,11 @@ function flushPartialBoundary(
   destination: Destination,
   boundary: SuspenseBoundary,
 ): boolean {
+  if (boundary.status === CLIENT_RENDERED) {
+    // It errored while it waited in the queue, so its content isn't used, and
+    // parts of it can be missing.
+    return true;
+  }
   flushedByteSize = boundary.byteSize; // Start counting bytes
   const completedSegments = boundary.completedSegments;
   let i = 0;
