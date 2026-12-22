@@ -7,7 +7,30 @@
  * @flow
  */
 
+import type {CapturedValue} from './ReactCapturedValue';
+
 import {enableDefaultTransitionIndicator} from 'shared/ReactFeatureFlags';
+
+type RecoverableErrors = null | Array<CapturedValue<mixed>>;
+
+// Something other than React can change the page too. A renderer that can repair that sets
+// these. They aren't part of the config, because no other renderer needs them.
+
+// Called when all mutations are done, and the new tree is the current one.
+export let repairPage:
+  | null
+  | ((errors: RecoverableErrors) => RecoverableErrors) = null;
+// Called before a text moves, with what's in it.
+export let checkMovedText: null | ((instance: any, text: string) => void) =
+  null;
+
+export function setRepairPage(
+  repair: typeof repairPage,
+  check: typeof checkMovedText,
+): void {
+  repairPage = repair;
+  checkMovedText = check;
+}
 
 export let rootMutationContext: boolean = false;
 export let viewTransitionMutationContext: boolean = false;

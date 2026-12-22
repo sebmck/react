@@ -408,8 +408,11 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
   }
 }
 
-// Finds the element that a container is in, if React rendered that too.
-function getHostParentOfContainer(container: Node): null | Fiber {
+// Finds the element that a root or portal is in, if React rendered that too.
+function getHostParentOfContainer(
+  container: Node,
+  rootOrPortal: Fiber,
+): null | Fiber {
   let node: null | Node = container;
   while (node !== null) {
     const inst = getClosestInstanceFromNode(node);
@@ -423,7 +426,14 @@ function getHostParentOfContainer(container: Node): null | Fiber {
       tag === HostHoistable ||
       tag === HostSingleton
     ) {
-      return inst;
+      let root = inst;
+      while (root.return !== null) {
+        root = root.return;
+      }
+      // React always uses the <html>, <head> and <body> of the document, also if the
+      // container of the root is somewhere else in it. Then the container is inside of
+      // what it renders, and going on from there would never end.
+      return root.stateNode === rootOrPortal.stateNode ? null : inst;
     }
     node = node.parentNode as any as null | Node;
   }
@@ -522,7 +532,7 @@ export function dispatchEventForPluginEventSystem(
           // need to validate that the fiber is a host instance, otherwise
           // we need to traverse up through the DOM till we find the correct
           // node that is from the other tree.
-          let parentNode = getHostParentOfContainer(container);
+          let parentNode = getHostParentOfContainer(container, node);
           let outerNode = container;
           while (parentNode === null) {
             // It can be in a shadow root, and that one in another.
@@ -530,7 +540,7 @@ export function dispatchEventForPluginEventSystem(
             if (!outerNode) {
               return;
             }
-            parentNode = getHostParentOfContainer(outerNode);
+            parentNode = getHostParentOfContainer(outerNode, node);
           }
           node = ancestorInst = parentNode;
           continue mainLoop;
@@ -675,7 +685,7 @@ export function getParent(inst: Fiber | null): Fiber | null {
   while (parent !== null) {
     parent =
       parent.tag === HostRoot
-        ? getHostParentOfContainer(parent.stateNode.containerInfo)
+        ? getHostParentOfContainer(parent.stateNode.containerInfo, parent)
         : parent.return;
     if (
       parent !== null &&
