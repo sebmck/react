@@ -571,6 +571,16 @@ function getHostSibling(fiber: Fiber): ?Instance {
           break siblings;
         }
         node = parent;
+        // A child is inserted before its parent moves. Once the search
+        // leaves that parent, it has the same target as the move. Leave
+        // the entry on the stack for the move itself.
+        if (
+          (node.flags & Placement) !== NoFlags &&
+          nextInsertions[nextInsertions.length - 2] === node
+        ) {
+          before = nextInsertions[nextInsertions.length - 1];
+          break siblings;
+        }
         if (parents.length > 0) {
           // We entered this sibling from the outside and found no stable
           // host node anywhere in it. It may contain several placements.

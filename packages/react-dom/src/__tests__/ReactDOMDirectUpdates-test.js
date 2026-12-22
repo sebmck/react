@@ -973,6 +973,60 @@ describe('ReactDOMDirectUpdates', () => {
     expect(reads()).toBeLessThan(20);
   });
 
+  it('uses the same insertion point for a group that expands and moves', async () => {
+    const ids = Array.from({length: 300}, (_, i) => i);
+    const App = ({open, tail}) => (
+      <dl>
+        {(open ? ids.slice().reverse() : ids).map(id => (
+          <React.Fragment key={id}>
+            <dt>{id}</dt>
+            {open && <dd>details</dd>}
+          </React.Fragment>
+        ))}
+        {tail && <dt key="end">end</dt>}
+      </dl>
+    );
+
+    for (let t = 0; t < 2; t++) {
+      const tail = t === 0;
+      await render(<App open={false} tail={tail} />);
+      const list = container.firstChild;
+      const titles = Array.from(list.children);
+      const key = Object.keys(list).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      // The first insertion is before any group moves. Count how many
+      // later searches pass through a group near the end.
+      let reads;
+      const method = tail ? 'insertBefore' : 'appendChild';
+      const insert = list[method];
+      const spy = jest.spyOn(list, method).mockImplementationOnce(function (
+        ...args
+      ) {
+        let group = list[key].alternate.child.child;
+        for (let i = 0; i < 250; i++) {
+          group = group.sibling;
+        }
+        reads = countSiblingReads(group);
+        return insert.apply(this, args);
+      });
+      try {
+        await render(<App open={true} tail={tail} />);
+      } finally {
+        spy.mockRestore();
+      }
+      let node = list.firstChild;
+      for (let i = ids.length - 1; i >= 0; i--) {
+        expect(node).toBe(titles[i]);
+        expect(node.nextSibling.textContent).toBe('details');
+        node = node.nextSibling.nextSibling;
+      }
+      expect(node).toBe(tail ? titles[ids.length] : null);
+      expect(reads()).toBeGreaterThan(0);
+      expect(reads()).toBeLessThan(20);
+    }
+  });
+
   it('finds the place of many removed children without starting over', async () => {
     const App = ({count, value}) => (
       <div>
