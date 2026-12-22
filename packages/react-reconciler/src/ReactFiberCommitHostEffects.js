@@ -411,7 +411,7 @@ function addToTreeDuration(
 // order, so a long list isn't searched from the start each time. What's inside of its
 // children is added and removed in between. In a short list, searching is faster.
 const previousChildren: Map<Fiber, Fiber> = new Map();
-const LONG_LIST = 32;
+const LONG_LIST = 8;
 
 function getChildBefore(parent: Fiber, index: number): Fiber | null {
   let before = null;
@@ -516,7 +516,8 @@ export function commitDirectUpdates(
     );
     update = update.next;
   }
-  if (update === null && previousChildren.size !== 0) {
+  // What was just added has no list, and comes here too.
+  if (first !== null && update === null && previousChildren.size !== 0) {
     previousChildren.clear();
   }
   return update;
