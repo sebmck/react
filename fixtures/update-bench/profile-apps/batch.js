@@ -6,8 +6,9 @@
 //   PACKAGES=<folder> node profile-apps/batch.js <before> <after> [--only antd/theme ...]
 //
 // It profiles both, and the first one again, and lists the functions of React, what V8
-// made of them, and the work of the browser, with the largest change first. Only Linux
-// has what it needs: `perf`, and `sudo` for it without a password.
+// made of them, and the work of the browser, with the largest change first. It also counts
+// the first 500 updates of one element, and later ones. Only Linux has what it needs:
+// `perf`, and `sudo` for it without a password.
 //
 //   OUTPUT=/tmp/batch      The folder. What's in there already isn't measured again.
 //   ROUNDS=2               More find smaller changes.
@@ -27,9 +28,11 @@ const {readEngineLog, cleanName} = require('./engine-log');
 const {createOwnerFinder} = require('./samples');
 const {summarize} = require('./summary');
 const run = require('./run');
+const {measureSmallUpdates, printSmallUpdates} = require('../small-updates');
 
 const FOLDER = path.resolve(process.env.OUTPUT || '/tmp/batch');
 const SCRIPTS = path.join(FOLDER, 'apps');
+const SMALL_UPDATES = path.join(FOLDER, 'small-updates.json');
 const PERIOD = Number(process.env.PERIOD || 2000003);
 // The samples of so many runs are added up. The rest is the same each time.
 const ROUNDS = Number(process.env.ROUNDS || 2);
@@ -420,8 +423,15 @@ async function main() {
       jobs.filter(job => !fs.existsSync(getFile(job))),
       forkJob
     );
+    if (!fs.existsSync(SMALL_UPDATES)) {
+      const results = await measureSmallUpdates([a, b], 3);
+      const names = [a, b].map(({name}) => ({name}));
+      fs.writeFileSync(SMALL_UPDATES, JSON.stringify([names, [...results]]));
+    }
   }
   printResults(selected);
+  const [builds, results] = JSON.parse(fs.readFileSync(SMALL_UPDATES, 'utf8'));
+  printSmallUpdates(builds, new Map(results), ['instructions']);
 }
 
 main().catch(error => {
