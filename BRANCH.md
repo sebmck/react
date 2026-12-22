@@ -381,7 +381,7 @@ An app that uses `hydrateRoot` is about 12 KB larger than with React today. We t
 | **Custom elements that are defined later** | 0.4 KB | They don't get their properties |
 | **About 100 other fixes and small features** | under 0.3 KB each | |
 
-Without the first three, an app would be 0.7 KB larger than with React today. So all fixes together cost about as much as our simplifications saved. We found about 0.2 KB that does nothing useful anymore, and we're looking for one design that needs less code for the first two.
+Without the first three, an app would be 0.7 KB larger than with React today. So all fixes together cost about as much as our simplifications saved. We also took out every part that looked unnecessary. Each one that isn't a fix saves work somewhere, or our measurements didn't cover it. One design for the first two parts could save 1 to 1.5 KB, but large pages would open much later if something keeps interrupting them, so we don't build it.
 
 ### In progress
 
@@ -392,7 +392,7 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 The first version took fewer instructions, but going to another page took 7 to 11% longer with it, so it isn't merged. We're looking for the reason |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
 | A smaller core: comparing without fibers never gives up anymore, so React no longer needs two ways for the same thing | 🔨 1.2 to 1.3 KB smaller. Other elements that show, like in a menu or a tab, take 116,000 instructions instead of 371,000, and React today takes 253,000. Plain rows still take 13% more, and components inside of each other up to 7%, so that has to be solved first |
-| Make the bundle smaller, above all in real apps | 🔨 We measured [what each part costs](#what-the-extra-size-buys), and remove what isn't worth it |
+| Make the bundle smaller, above all in real apps | 🔨 We measured [what each part costs](#what-the-extra-size-buys), and found nothing that can go for free. So it gets smaller where we need less code for the same thing, and where every app downloads code that only the experimental version uses |
 | A build without concurrent rendering | 🔨 Every render would run to its end, with the same API. We want to know how small React gets then |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
 | Element templates: with a compiler, React only compares values | 🧪 Finished and reviewed, also with components and lists inside. Compared to the same compiler without templates, rows take 16 to 28% fewer instructions to mount, and 34 to 44% fewer to update, but only 11% if there's a component inside. Hydrating those takes 5.6% more. It costs every app 0.5 to 0.6 KB, also those without a compiler, so we may wait with it until one can be used |
@@ -430,6 +430,7 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 - **An app that's bundled with Rollup's `preserveModules` may not start** if React is part of the bundle, and something reads a name from `import * as React` that's only known when it runs. That's a bug in Rollup, and it works with React today because that isn't an ES module. We can avoid it, but then all other apps would be 0.2 to 1.4 KB larger. Without `preserveModules`, or with React as an external package, it works.
 - **The first transitions over a long list take up to about 30% more instructions than with React today,** and about the same after 100. If comparing the rows pauses, all rows after that get a fiber. The smaller core that we're building removes most of that.
 - **If a page hydrates with another value for a field than its HTML has, the field keeps the one from the HTML,** and the form sends that. React today shows the new one. The tests of other libraries found this, and the fix is being merged.
+- **Rows with their own comparison, `memo(Row, compare)`, take about 49% more instructions than with React today if all of them change.** If one of 4,000 changes, it's 13% fewer. We're working on it.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. Updates are [slower in Firefox](#known-gaps). Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
