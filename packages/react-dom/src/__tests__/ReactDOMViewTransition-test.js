@@ -2657,6 +2657,171 @@ describe('ReactDOMViewTransition', () => {
       });
     });
 
+    // Regression test for https://github.com/react/react/issues/38452
+    // @gate enableViewTransition
+    it('restores the styles of an inline element that it showed as a block', async () => {
+      // JSDOM has no layout. A block inside of an inline element splits it into
+      // three rects, and the ones around the block are empty.
+      const line = new DOMRect(0, 0, 50, 20);
+      const empty = new DOMRect(0, 0, 0, 0);
+      Element.prototype.getClientRects = function () {
+        return this.querySelector('p') === null ? [line] : [empty, line, empty];
+      };
+      const stylesheet = document.createElement('style');
+      stylesheet.textContent = 'span { display: inline; }';
+      document.head.appendChild(stylesheet);
+      const during = [];
+      document.startViewTransition = function ({update}) {
+        update();
+        container.querySelectorAll('span').forEach(({style}) => {
+          during.push([style.display, style.marginTop, style.marginBottom]);
+        });
+        return {
+          ready: Promise.resolve(),
+          finished: Promise.resolve(),
+          skipTransition() {},
+        };
+      };
+
+      const paddings = {paddingTop: 10, paddingBottom: 12};
+      function App() {
+        return (
+          <>
+            <ViewTransition>
+              <span style={paddings}>
+                <p>Block</p>
+              </span>
+            </ViewTransition>
+            <ViewTransition>
+              <span style={paddings}>Inline</span>
+            </ViewTransition>
+            <ViewTransition>
+              <span style={{...paddings, margin: 5, marginTop: 7}}>
+                <p>Block</p>
+              </span>
+            </ViewTransition>
+            <ViewTransition>
+              <span style={{...paddings, marginBottom: 7}}>Inline</span>
+            </ViewTransition>
+            <ViewTransition>
+              <span ref={element => void (element.style.display = 'block')}>
+                <p>Styled by the app</p>
+              </span>
+            </ViewTransition>
+          </>
+        );
+      }
+
+      const root = ReactDOMClient.createRoot(container);
+      try {
+        await act(() => {
+          startTransition(() => root.render(<App />));
+        });
+      } finally {
+        delete Element.prototype.getClientRects;
+        stylesheet.remove();
+      }
+
+      expect(during.slice(0, 2)).toEqual([
+        ['block', '-10px', '-12px'],
+        ['inline-block', '-10px', '-12px'],
+      ]);
+      expect(
+        Array.from(container.querySelectorAll('span')).map(({style}) => [
+          style.display,
+          style.marginTop,
+          style.marginBottom,
+        ]),
+      ).toEqual([
+        ['', '', ''],
+        ['', '', ''],
+        ['', '7px', '5px'],
+        ['', '', '7px'],
+        ['block', '', ''],
+      ]);
+    });
+
+    describe('if a commit waits for images', () => {
+      let images;
+
+      beforeEach(() => {
+        images = [];
+        HTMLImageElement.prototype.decode = function () {
+          return new Promise(resolve => {
+            images.push({element: this, load: resolve});
+          });
+        };
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+          configurable: true,
+          get: () => false,
+        });
+      });
+
+      afterEach(() => {
+        delete HTMLImageElement.prototype.decode;
+        delete HTMLImageElement.prototype.complete;
+        delete navigator.connection;
+      });
+
+      // Unlike `act`, this doesn't run the timers.
+      async function flush() {
+        for (let i = 0; i < 5; i++) {
+          await null;
+        }
+        Scheduler.unstable_flushAllWithoutAsserting();
+        for (let i = 0; i < 5; i++) {
+          await null;
+        }
+      }
+
+      async function renderImage(root) {
+        startTransition(() => {
+          root.render(
+            <ViewTransition>
+              <img src="/slow" />
+            </ViewTransition>,
+          );
+        });
+        await flush();
+      }
+
+      // Regression test for https://github.com/react/react/issues/38476
+      // @gate enableViewTransition
+      it('stops its timers once the images are there', async () => {
+        const timers = jest.getTimerCount();
+        const root = ReactDOMClient.createRoot(container);
+        await renderImage(root);
+        expect(container.innerHTML).toBe('');
+        expect(images.length).toBe(1);
+        expect(jest.getTimerCount()).toBeGreaterThan(timers);
+
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+          configurable: true,
+          get: () => true,
+        });
+        images[0].load();
+        await flush();
+        expect(container.querySelector('img')).toBe(images[0].element);
+        expect(jest.getTimerCount()).toBe(timers);
+      });
+
+      // Regression test for https://github.com/react/react/issues/38522
+      // @gate enableViewTransition
+      it('does not throw if the connection goes away', async () => {
+        let reads = 0;
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          get: () => (reads++ === 0 ? {downlink: 3.2} : null),
+        });
+        const root = ReactDOMClient.createRoot(container);
+        await renderImage(root);
+        expect(reads).toBe(1);
+        images[0].load();
+        await flush();
+        expect(container.querySelector('img')).toBe(images[0].element);
+      });
+    });
+
     // The boundary has no effects, so the transition is the first commit in which
     // anything visits it after the mutation phase.
     // @gate enableViewTransition

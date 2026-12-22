@@ -104,6 +104,7 @@ import {hydrateInput} from './ReactDOMInput';
 import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
+import {setValueForStyle} from './CSSPropertyOperations';
 import setTextContent from './setTextContent';
 import {
   validateDOMNesting,
@@ -1477,6 +1478,9 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
+// Inline elements that we show as a block or inline-block during a transition.
+const inlineViewTransitionInstances: WeakSet<Instance> = new WeakSet();
+
 export function applyViewTransitionName(
   instance: Instance,
   name: string,
@@ -1510,6 +1514,7 @@ export function applyViewTransitionName(
       // This will cause layout thrash but we live with it since inline view transitions
       // are unusual.
       const style = instance.style;
+      inlineViewTransitionInstances.add(instance);
       // If there's literally only one rect, then it's likely on a single line like an
       // inline-block. If it's multiple rects but all but one of them are empty it's
       // likely because it's a single block that caused a line break.
@@ -1535,17 +1540,16 @@ export function restoreViewTransitionName(
   const styleProp = props[STYLE];
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
-  if (style.display === 'inline-block') {
-    // We might have overridden the style. Reset it to what it should be.
-    style.display = getStyleValue(styleProp, 'display');
-    // $FlowFixMe[invalid-compare]
-    if (styleProp == null) {
-      style.margin = '';
-    } else if (styleProp.margin != null) {
-      style.margin = styleProp.margin;
-    } else {
-      style.marginTop = getStyleValue(styleProp, 'marginTop');
-      style.marginBottom = getStyleValue(styleProp, 'marginBottom');
+  if (inlineViewTransitionInstances.delete(instance)) {
+    // Reset what we've overridden to what it should be.
+    style.display = style.marginTop = style.marginBottom = '';
+    for (const styleName in styleProp) {
+      if (
+        styleProp.hasOwnProperty(styleName) &&
+        (styleName === 'display' || styleName.startsWith('margin'))
+      ) {
+        setValueForStyle(style, styleName, styleProp[styleName]);
+      }
     }
   }
 }
@@ -6477,13 +6481,19 @@ export function waitForCommitToBeReady(
         }
       }, imgTimeout + timeoutOffset);
 
-      state.unsuspend = commit;
-
-      return () => {
+      const stopTimers = () => {
         state.unsuspend = null;
         clearTimeout(stylesheetTimer);
         clearTimeout(imgTimer);
       };
+
+      state.unsuspend = () => {
+        // Otherwise they keep the images in memory, and the page those are in.
+        stopTimers();
+        commit();
+      };
+
+      return stopTimers;
     };
   }
   return null;
