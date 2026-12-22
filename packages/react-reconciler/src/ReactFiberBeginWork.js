@@ -1353,11 +1353,13 @@ export function mountHydratingActivityComponent(
 
     return bailoutOffscreenComponent(null, primaryChildFragment);
   } else {
-    // We must push the suspense handler context *before* attempting to
-    // hydrate, to avoid a mismatch in case it errors.
-    pushDehydratedActivitySuspenseHandler(workInProgress);
+    // This throws if the HTML doesn't have the boundary. Then a parent has to
+    // handle it, because there's nothing here that could stay dehydrated. So
+    // only push the suspense handler after that. Unwinding doesn't pop it if
+    // there is no dehydrated instance.
     const dehydrated: ActivityInstance =
       claimNextHydratableActivityInstance(workInProgress);
+    pushDehydratedActivitySuspenseHandler(workInProgress);
     return mountDehydratedActivityComponent(
       workInProgress,
       dehydrated,

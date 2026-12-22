@@ -3325,4 +3325,64 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     expect(container.querySelector('span')).toBe(span);
     expect(span.textContent).toBe('dark');
   });
+
+  it('keeps showing content during a transition after an Activity was not in the HTML', async () => {
+    function Content({text}) {
+      const [promise, setPromise] = React.useState(null);
+      setData = setPromise;
+      return <p>{promise === null ? text : use(promise)}</p>;
+    }
+    let setData;
+    const app = (
+      <Suspense fallback="Loading page">
+        <Activity>
+          <Suspense fallback="Loading">
+            <Content text="Old" />
+          </Suspense>
+        </Activity>
+      </Suspense>
+    );
+    const container = document.createElement('div');
+    // For example, because the browser is still parsing it.
+    container.innerHTML = '<!--$--><!--/$-->';
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + normalizeError(error.message));
+      },
+    });
+    await waitForAll([
+      "Error: Hydration failed because the server rendered HTML didn't match the client.",
+    ]);
+    expect(container.textContent).toBe('Old');
+
+    let resolve;
+    await act(() => {
+      React.startTransition(() => setData(new Promise(r => (resolve = r))));
+    });
+    expect(container.innerHTML).toContain('<p>Old</p>');
+    expect(container.textContent).toBe('Old');
+    await act(() => resolve('New'));
+    expect(container.textContent).toBe('New');
+  });
+
+  it('renders on the client if an Activity is not in the HTML', async () => {
+    const app = (
+      <Activity>
+        <p>Client</p>
+      </Activity>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Client</p>';
+    React.startTransition(() => {
+      ReactDOMClient.hydrateRoot(container, app, {
+        onRecoverableError(error) {
+          Scheduler.log('Error: ' + normalizeError(error.message));
+        },
+      });
+    });
+    await waitForAll([
+      "Error: Hydration failed because the server rendered HTML didn't match the client.",
+    ]);
+    expect(container.innerHTML).toBe('<p>Client</p>');
+  });
 });
