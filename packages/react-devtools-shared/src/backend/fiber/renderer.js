@@ -5567,6 +5567,14 @@ export function attach(
     return null;
   }
 
+  function canUseHooks({tag}: Fiber): boolean {
+    return (
+      tag === FunctionComponent ||
+      tag === SimpleMemoComponent ||
+      tag === ForwardRef
+    );
+  }
+
   function inspectHooks(fiber: Fiber): HooksTree {
     const originalConsoleMethods: {[string]: $FlowFixMe} = {};
 
@@ -5667,6 +5675,8 @@ export function attach(
             } else if (firstInstance.kind !== VIRTUAL_INSTANCE) {
               const fiber = firstInstance.data;
               if (
+                // A form that waits for its action has this too, but no hooks.
+                canUseHooks(fiber) &&
                 fiber.dependencies &&
                 fiber.dependencies._debugThenableState
               ) {
@@ -6122,11 +6132,7 @@ export function attach(
 
     const elementType = getElementTypeForFiber(fiber);
 
-    const usesHooks =
-      (tag === FunctionComponent ||
-        tag === SimpleMemoComponent ||
-        tag === ForwardRef) &&
-      (!!memoizedState || !!dependencies);
+    const usesHooks = canUseHooks(fiber) && (!!memoizedState || !!dependencies);
 
     // TODO Show custom UI for Cache like we do for Suspense
     // For now, just hide state data entirely since it's not meant to be inspected.

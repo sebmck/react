@@ -211,4 +211,52 @@ describe('connecting to React', () => {
     // They tell people about it.
     expect(hook.hasUnsupportedRendererAttached).toBe(true);
   });
+
+  // @reactVersion >= 19.3
+  it('inspects what is around a form after its action', async () => {
+    install();
+    // Browsers only submit a form that's in the page.
+    document.body.appendChild(container);
+    let finish;
+    const action = () =>
+      new Promise(resolve => {
+        finish = resolve;
+      });
+    act(() =>
+      render(
+        <React.Suspense name="around">
+          <form action={action}>
+            <button />
+          </form>
+        </React.Suspense>,
+      ),
+    );
+    await React.act(async () => container.querySelector('button').click());
+    await React.act(async () => finish());
+    const [rendererInterface] = Array.from(hook.rendererInterfaces.values());
+    const types = [];
+    for (let id = 1; id < 20; id++) {
+      if (rendererInterface.hasElementWithId(id)) {
+        types.push(rendererInterface.inspectElement(1, id, null, true).type);
+      }
+    }
+    container.remove();
+    expect(types.length).toBeGreaterThan(3);
+    expect(new Set(types)).toEqual(new Set(['full-data']));
+  });
+
+  // @reactVersion >= 19.3
+  it("uses inject() if connect() isn't the one from DevTools", () => {
+    delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    jest.resetModules();
+    const inject = jest.fn(() => 1);
+    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      checkDCE() {},
+      connect() {},
+      inject,
+    };
+    require('react-dom/client');
+    expect(inject).toHaveBeenCalled();
+  });
 });

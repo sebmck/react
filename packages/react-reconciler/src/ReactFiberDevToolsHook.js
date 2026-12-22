@@ -128,8 +128,8 @@ export function injectInternals(
       typeof hook.connect === 'function'
     ) {
       const {getRootNode, ...renderer} = createRenderer();
-      const listener: DevToolsListener | null = hook.connect(renderer);
-      if (listener !== null) {
+      const listener: ?DevToolsListener = hook.connect(renderer);
+      if (listener != null) {
         injectedHook = createHookForListener(listener, getRootNode);
         return true;
       }
