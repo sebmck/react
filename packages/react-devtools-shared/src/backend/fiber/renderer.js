@@ -493,6 +493,7 @@ export function attach(
     getPreviousFiber,
     getPreviousVersion,
     didChildrenChange,
+    isUnchanged,
     getActualDuration,
     getFirstChild,
     getPreviousFirstChild,
@@ -504,6 +505,13 @@ export function attach(
   // While a commit is reconciled, these have its fibers. After that, they get the
   // permanent ones, because the others won't be used again.
   const instancesOfCommit: Array<FiberInstance | FilteredFiberInstance> = [];
+
+  function didRender(prevFiber: Fiber, nextFiber: Fiber): boolean {
+    return (
+      !isUnchanged(nextFiber) &&
+      didFiberRender(ReactTypeOfWork, prevFiber, nextFiber)
+    );
+  }
 
   function setFiberOfCommit(
     instance: FiberInstance | FilteredFiberInstance,
@@ -3765,8 +3773,7 @@ export function attach(
 
       if (
         prevFiber == null ||
-        (prevFiber !== fiber &&
-          didFiberRender(ReactTypeOfWork, prevFiber, fiber))
+        (prevFiber !== fiber && didRender(prevFiber, fiber))
       ) {
         if (actualDuration != null) {
           // The actual duration reported by React includes time spent working on children.
@@ -4418,11 +4425,7 @@ export function attach(
         ) {
           if (prevFiber !== nextFiber) {
             // Otherwise if this is a traced ancestor, flag for the nearest host descendant(s).
-            traceNearestHostComponentUpdate = didFiberRender(
-              ReactTypeOfWork,
-              prevFiber,
-              nextFiber,
-            );
+            traceNearestHostComponentUpdate = didRender(prevFiber, nextFiber);
           }
         }
       }
@@ -4451,7 +4454,7 @@ export function attach(
             // Invalidating any Root invalidates the Screen too.
             (mostRecentlyInspectedElement.type === ElementTypeRoot &&
               nextFiber.tag === HostRoot)) &&
-          didFiberRender(ReactTypeOfWork, prevFiber, nextFiber)
+          didRender(prevFiber, nextFiber)
         ) {
           // If this Fiber has updated, clear cached inspected data.
           // If it is inspected again, it may need to be re-run to obtain updated hooks values.
