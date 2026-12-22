@@ -12,7 +12,8 @@
 // Makes up apps that provide and read contexts in every way there is, and updates them
 // while renders are paused, suspended or failing. In between, each app has to look as if
 // it had just been rendered for the first time with the same state. That finds values
-// that are too old, also if React has always kept them.
+// that are too old, also if React has always kept them. Some components defer values that
+// they get from their parent, because those need a second render to be right.
 //
 //   CONTEXT_FUZZ_SEEDS=5000    runs more apps,
 //   CONTEXT_FUZZ_START=1000    starts from another one,
@@ -35,7 +36,7 @@ const KINDS = [
   ...['A', 'B', 'fixed', 'div', 'div', 'memo', 'plain'],
   ...['toggle', 'toggle', 'toggle', 'reader', 'reader', 'reader'],
   ...['suspense', 'activity', 'fragment', 'profiler', 'list', 'class'],
-  ...['fragment', 'hidden', 'single'],
+  ...['fragment', 'hidden', 'single', 'deferred', 'deferred', 'deferred'],
 ];
 
 function createRandom(seed) {
@@ -169,6 +170,11 @@ function createApp(tree) {
         return () => setters.delete(id);
       }
     }, [id]);
+    pauseOrThrow();
+    return state;
+  }
+
+  function pauseOrThrow() {
     if (!isExpected) {
       Scheduler.log('render');
       if (throwsNext) {
@@ -177,7 +183,6 @@ function createApp(tree) {
         throw new Error(ERROR);
       }
     }
-    return state;
   }
 
   const HookReader = () =>
@@ -311,6 +316,49 @@ function createApp(tree) {
     }
   }
 
+  // These get their value from the parent, so they can render without a fiber.
+  const deferringComponents = [
+    ({value}) => React.useDeferredValue(value),
+    ({value}) => React.useDeferredValue(React.useDeferredValue(value)),
+    ({value}) => React.useDeferredValue(value, 'initial'),
+    ({value}) => {
+      const object = React.useMemo(() => ({value}), [value]);
+      return React.useDeferredValue(object).value;
+    },
+    ({value}) => {
+      const [previous, setPrevious] = React.useState(value);
+      const deferred = React.useDeferredValue(value);
+      if (previous !== value) {
+        setPrevious(value);
+      }
+      return previous + '/' + deferred;
+    },
+    ({value}) => React.useDeferredValue(value + '/' + React.useContext(A)),
+    ({value, id}) =>
+      React.use(getData(id + ' deferred ' + React.useDeferredValue(value))),
+    ({value}) => {
+      const deferred = React.useDeferredValue(value);
+      pauseOrThrow();
+      return deferred;
+    },
+  ].map((Component, i) => (i % 2 ? React.memo(Component) : Component));
+  function PassesValue({node}) {
+    const {id, variant} = node;
+    const value = useCounter(id);
+    const Deferring = deferringComponents[variant % deferringComponents.length];
+    const deferring = createElement(Deferring, {value, id});
+    return createElement(
+      'section',
+      null,
+      createElement(
+        React.Suspense,
+        {fallback: 'loading'},
+        variant % 3 ? createElement('b', null, deferring) : deferring,
+      ),
+      renderChildren(node),
+    );
+  }
+
   function renderNode(node) {
     switch (node.kind) {
       case 'A':
@@ -347,6 +395,8 @@ function createApp(tree) {
         );
       case 'list':
         return createElement(List, {node});
+      case 'deferred':
+        return createElement(PassesValue, {node});
       case 'class':
         return createElement(ClassWithChildren, null, renderChildren(node));
       case 'hidden':
@@ -673,15 +723,16 @@ describe('ReactResumingContextFuzz', () => {
     return;
   }
 
+  const node = (id, kind, variant, ...children) => ({
+    id,
+    kind,
+    variant,
+    children,
+  });
+
   // Two renders were paused, and both had worked on the same component. When the second one
   // continued, the first one lost it.
   it('keeps components that belong to two paused renders', async () => {
-    const node = (id, kind, variant, ...children) => ({
-      id,
-      kind,
-      variant,
-      children,
-    });
     const tree = node(
       0,
       'fragment',
@@ -733,6 +784,37 @@ describe('ReactResumingContextFuzz', () => {
       ['load'],
       ['sync', [[61, 0]]],
       ['work', 5],
+    ];
+    await check('This case', tree, actions, null);
+  });
+
+  // The same for a component that had only rendered while its parent was compared.
+  it('keeps components that rendered early in two paused renders', async () => {
+    const tree = node(
+      0,
+      'fragment',
+      0,
+      node(
+        1,
+        'B',
+        90,
+        node(3, 'A', 22, node(27, 'deferred', 42)),
+        node(42, 'deferred', 70),
+      ),
+    );
+    const actions = [
+      [
+        'transition',
+        [
+          [27, 1],
+          [1, 1],
+        ],
+        5,
+      ],
+      ['work', 4],
+      ['sync', [[27, 1]]],
+      ['sync', [[42, 2]]],
+      ['compare'],
     ];
     await check('This case', tree, actions, null);
   });

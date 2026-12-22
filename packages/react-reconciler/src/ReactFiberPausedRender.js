@@ -169,7 +169,7 @@ export type PausedRender = {
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Components that another render worked on since, without a fiber for their parent.
-  replacedWork: Array<Fiber>,
+  replacedWork: Set<Fiber>,
   // Whether something threw an error, or something changed that isn't tracked.
   mustStartOver: boolean,
 };
@@ -284,7 +284,7 @@ export function getAttempt(): PausedRender {
       behindFallback: new Map(),
       earlyRenders: null,
       memoCaches: new WeakMap(),
-      replacedWork: [],
+      replacedWork: new Set(),
       mustStartOver: false,
     };
   }
@@ -713,7 +713,7 @@ export function startRender(
       rememberReplacedWork(permanent.alternate);
       connectToPermanent(work);
     });
-    resumed.replacedWork.length = 0;
+    resumed.replacedWork.clear();
     if (resumed.earlyRenders !== null) {
       continueWithEarlyRenders(resumed.earlyRenders);
       resumed.earlyRenders = null;
@@ -971,7 +971,7 @@ export function isPausedRenderId(id: number): boolean {
 export function rememberReplacedWork(work: Fiber | null): void {
   const paused = work !== null ? getPausedRender(work.renderId) : null;
   if (work !== null && paused !== null) {
-    paused.replacedWork.push(work);
+    paused.replacedWork.add(work);
   }
 }
 
