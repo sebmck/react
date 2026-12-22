@@ -1459,7 +1459,9 @@ export function markStructureChanged(permanentParent: Fiber): void {
 // stay in memory until the next update, even if its root is gone.
 export function releaseComparedFibers(): void {
   firstUpdate = lastUpdate = null;
-  parentsOfFailed.clear();
+  if (parentsOfFailed.size !== 0) {
+    parentsOfFailed.clear();
+  }
   releasePlainNodes();
   ownerOfList = childOfOwner = null as any;
 }
