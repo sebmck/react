@@ -385,6 +385,7 @@ export function reconcileChildren(
   }
 }
 
+/** @noinline */
 function forceUnmountCurrentAndReconcile(
   current: Fiber,
   workInProgress: Fiber,
@@ -1383,6 +1384,7 @@ function updateMode(
   return workInProgress.child;
 }
 
+/** @noinline */
 function updateProfiler(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1920,6 +1922,7 @@ export function updateDehydratedHostRoot(
   return workInProgress.child;
 }
 
+/** @noinline */
 function mountHostRootWithoutHydrating(
   current: Fiber,
   workInProgress: Fiber,
@@ -2033,6 +2036,7 @@ function updateHostComponent(
   return workInProgress.child;
 }
 
+/** @noinline */
 function updateHostHoistable(
   current: null | Fiber,
   workInProgress: Fiber,
@@ -2080,6 +2084,7 @@ function updateHostHoistable(
   return null;
 }
 
+/** @noinline */
 function updateHostSingleton(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -2091,7 +2096,21 @@ function updateHostSingleton(
     hydration.claimHydratableSingleton(workInProgress);
   }
 
-  const nextChildren = workInProgress.pendingProps.children;
+  const nextProps = workInProgress.pendingProps;
+  const nextChildren = nextProps.children;
+  if (current !== null) {
+    const prevProps = current.memoizedProps;
+    if (
+      // Text in a singleton always has its own fiber. So without children, this
+      // is content that only the host knows about.
+      prevProps.children == null &&
+      shouldSetTextContent(workInProgress.type, prevProps) &&
+      (nextChildren != null ||
+        !shouldSetTextContent(workInProgress.type, nextProps))
+    ) {
+      workInProgress.flags |= ContentReset;
+    }
+  }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   markRef(current, workInProgress);
   if (current === null) {
@@ -2721,6 +2740,7 @@ function retrySuspenseComponentWithoutHydrating(
   return primaryChildFragment;
 }
 
+/** @noinline */
 function mountSuspenseFallbackAfterRetryWithoutHydrating(
   current: Fiber,
   workInProgress: Fiber,
@@ -3060,6 +3080,7 @@ export function updateDehydratedSuspenseComponent(
 
 // This goes through what's on the page, because that has the fallbacks. If this render
 // was paused before, its rows can still be from before they were shown.
+/** @noinline */
 function propagateSuspenseContextChange(list: Fiber, renderLanes: Lanes): void {
   // Mark any Suspense boundaries with fallbacks as having work to do.
   // If they were previously forced into fallbacks, they may now be able
@@ -3435,6 +3456,7 @@ function updateSuspenseListComponent(
   return workInProgress.child;
 }
 
+/** @noinline */
 function updateViewTransition(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -3498,6 +3520,7 @@ function updateViewTransition(
   return workInProgress.child;
 }
 
+/** @noinline */
 function updatePortalComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -3590,6 +3613,7 @@ export function renderContextConsumer(
   return newChildren;
 }
 
+/** @noinline */
 function updateContextConsumer(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -3831,6 +3855,7 @@ export function pushResumedWork(
 
 // What's in a boundary may read any context. If one changes before it has
 // hydrated, it has to hydrate first, with the values that the server had.
+/** @noinline */
 function didContextOfDehydratedBoundaryChange(
   current: Fiber,
   workInProgress: Fiber,
