@@ -48,6 +48,105 @@ describe('ReactDOMPartialChildren', () => {
     );
   }
 
+  it('only visits possible readers on later context changes', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const A = React.createContext(0);
+    const B = React.createContext(0);
+    const set = [];
+    function Reader({context}) {
+      return <b>{React.useContext(context)}</b>;
+    }
+    function Row({index}) {
+      const [show, setShow] = React.useState(index === 499 || index === 3);
+      set[index] = setShow;
+      return <li>{show && <Reader context={index === 3 ? B : A} />}</li>;
+    }
+    const rows = Array.from({length: 500}, (_, i) => <Row key={i} index={i} />);
+    const list = <ul>{rows}</ul>;
+    const render = (a, b) =>
+      root.render(
+        <A value={a}>
+          <B value={b}>{list}</B>
+        </A>,
+      );
+    await act(() => render(0, 0));
+    const ul = container.firstChild;
+    const key = Object.keys(ul).find(name => name.startsWith('__reactFiber'));
+    let reads = 0;
+    let row = ul[key].child;
+    while (row !== null) {
+      let dependencies = row.dependencies;
+      Object.defineProperty(row, 'dependencies', {
+        get() {
+          reads++;
+          return dependencies;
+        },
+        set(next) {
+          dependencies = next;
+        },
+      });
+      row = row.sibling;
+    }
+    await act(() => render(1, 0));
+    expect(ul.textContent).toBe('01');
+    expect(reads).toBeGreaterThanOrEqual(500);
+    reads = 0;
+    await act(() => render(2, 1));
+    expect(ul.textContent).toBe('12');
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(50);
+
+    // A state change mounts a new consumer outside of the rows we visited.
+    await act(() => set[200](true));
+    await act(() => render(3, 2));
+    expect(ul.textContent).toBe('233');
+    // Don't miss a simultaneous state update in another row.
+    await act(() => {
+      set[400](true);
+      render(4, 3);
+    });
+    expect(ul.textContent).toBe('3444');
+    await act(() => render(5, 4));
+    expect(ul.textContent).toBe('4555');
+  });
+
+  it('finds new readers after changing the contents and order of rows', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const C = React.createContext(0);
+    function Reader({id}) {
+      return <b>{id + ':' + React.useContext(C)}</b>;
+    }
+    const ids = Array.from({length: 64}, (_, i) => i);
+    const list = (order, extra) => (
+      <section>
+        {order.map(id => (
+          <div key={id}>
+            {id === 2 || (extra && id === 40) ? <Reader id={id} /> : null}
+          </div>
+        ))}
+      </section>
+    );
+    const render = (children, value) =>
+      act(() => root.render(<C value={value}>{children}</C>));
+    const initial = list(ids, false);
+    await render(initial, 0);
+    await render(initial, 1);
+    expect(container.textContent).toBe('2:1');
+    const added = list(ids, true);
+    await render(added, 1);
+    await render(added, 2);
+    await render(added, 3);
+    expect(container.textContent).toBe('2:340:3');
+    const reversed = list(ids.slice().reverse(), true);
+    await render(reversed, 3);
+    await render(reversed, 4);
+    expect(container.textContent).toBe('40:42:4');
+    const removed = list(ids.slice(3), true);
+    await render(removed, 4);
+    await render(removed, 5);
+    expect(container.textContent).toBe('40:5');
+  });
+
   it('visits a few updated rows in tree order without scanning the list', async () => {
     const root = ReactDOMClient.createRoot(container);
     const setters = [];
