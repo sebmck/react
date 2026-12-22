@@ -102,6 +102,10 @@ export function onBubbledEvent(nativeEvent: AnyNativeEvent): void {
 }
 
 export function onNonDelegatedEvent(nativeEvent: AnyNativeEvent): void {
+  if (nativeEvent.type === 'cancel' && nativeEvent.bubbles) {
+    // This is from a file input inside of a dialog, and will also get to the root.
+    return;
+  }
   dispatchEventWithPriority(
     IS_NON_DELEGATED,
     nativeEvent.currentTarget as any,
