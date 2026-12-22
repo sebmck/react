@@ -27,6 +27,7 @@ All of these are in [Experiments](#experiments), with the answers we have.
 
 <!-- contents -->
 
+- [Use it in your app](#use-it-in-your-app)
 - [This has to stay React](#this-has-to-stay-react)
 - [Goal](#goal)
 - [Not in scope](#not-in-scope)
@@ -49,6 +50,23 @@ All of these are in [Experiments](#experiments), with the answers we have.
 - [Lessons and dead ends](#lessons-and-dead-ends)
 
 <!-- /contents -->
+
+## Use it in your app
+
+Put these two links in your `package.json` and install. It's the same for aube, pnpm, yarn and npm:
+
+```json
+{
+  "dependencies": {
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-e9f3e9fd74/react-e9f3e9fd74.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-e9f3e9fd74/react-dom-e9f3e9fd74.tgz"
+  }
+}
+```
+
+They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
+
+Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
 ## This has to stay React
 
@@ -117,7 +135,7 @@ These are all in `packages/react-reconciler/src`. Start with the first two:
 
 ### What always has to be true
 
-If you change one of these on purpose, change it here too. They were checked with React's tests in development. The last three don't hold yet, and each of them is a bug or could hide one.
+If you change one of these on purpose, change it here too. They were checked with React's tests in development. The last two don't hold yet, and could hide a bug.
 
 1. Every child of a work fiber has the right `return` before anything walks through it, also if the permanent fiber shares its children.
 2. The list of changes is in the order of the tree. For each parent, removed nodes come first, then new indexes, then everything inside. Children come before their parent.
@@ -126,7 +144,7 @@ If you change one of these on purpose, change it here too. They were checked wit
 5. Before a parent is skipped, its `childLanes` have the lanes of all its children.
 6. At the end of a render, nothing counts as revealed or changed anymore, such as providers with a new value.
 7. A hint can only make something faster. If all hints are ignored, the result is the same.
-8. **Not yet:** if adding something fails, its parent is tried again once.
+8. If adding something fails, its parent is tried again once, with a fiber.
 9. **Not yet:** a list that's cleared leaves none of its flags behind.
 10. **Not yet:** only finished work can be reached from a permanent fiber.
 
@@ -143,18 +161,17 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after updating 10,000 rows       | 15.7 MB instead of 21.0 MB             | Yes                                              |
 | Memory after 10 interruptions           | 22.3 MB instead of 21.3 MB             | Yes                                              |
 | `react-dom/client` in an app, gzipped   | 90.5 KB instead of 77.0 KB, 17% larger | Yes                                              |
-| Random apps without view transitions    | 130 of 131 behave the same             | Yes                                              |
+| Random apps with every feature          | 199 of 200 behave the same             | Yes                                              |
 | Full test suite in all release channels | Only [known failures](#tests)          | No, related tests only since the last fixes      |
 
 ### In progress
 
-| Work                                                                  | State                           |
-| --------------------------------------------------------------------- | ------------------------------- |
-| Bundle size                                                           | 0.4 KB saved so far, not merged |
-| Mounting, hydrating and moving: what's still slower than it could be  | Measuring                       |
-| Adding invalid elements to several parents at once blocks for seconds | Being fixed                     |
-| Five rare updates that take quadratic time, but not in React today    | Being fixed                     |
-| Random apps for hydration                                             | Being written                   |
+| Work                                                                             | State                           |
+| -------------------------------------------------------------------------------- | ------------------------------- |
+| Bundle size                                                                      | 0.4 KB saved so far, not merged |
+| Mounting, hydrating and moving: what's still slower than it could be             | Measuring                       |
+| An extra view transition if an urgent update hides what another one was changing | Open                            |
+| Random apps for hydration                                                        | Being written                   |
 
 ### Known gaps
 
@@ -362,6 +379,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [MaxwellCohen](https://github.com/MaxwellCohen) found that added functions showed up as text, and that a component could wait for the wrong promise. They also found three slow cases: filling a list took quadratic time, added elements could be created twice, and adding many of them didn't pause.
 - [Jacob Groß](https://github.com/kurtextrem) showed that moving fewer rows can clear the focus or a selection, so lists move the same rows as in React again. They also noticed that a store that changed threw away finished work.
 - [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
+- [Theo](https://github.com/t3dotgg) tried this branch in [T3 Code](https://github.com/pingdotgg/t3code), and reported that lists froze in development, that an input lost its text, and two slowdowns.
 
 ## Bugs fixed on this branch
 
@@ -372,6 +390,8 @@ Wrong or lost updates:
 - An update of another transition was missed when a paused render continued, and the first transition was lost. \*
 - Updates inside of components that rendered early, or of a boundary that suspended again, were committed later than the rest of their transition. \*
 - A memoized component that got `ref={null}` kept its previous output.
+- An element that became the only child was created again, so an input lost its text. Also found by the authors of T3 Code.
+- A `memo` component with its own comparison could keep a prop from before an urgent update.
 - If an update added a function or symbol as a child, the page showed its source, or the whole root unmounted.
 - A component could wait for the wrong promise, or get its value, after something before it couldn't be added directly.
 
@@ -386,6 +406,7 @@ Effects and refs:
 
 - A ref wasn't detached or attached if its element needed a fiber after a pause. \*
 - A cleanup didn't run if its component got an update while it was removed.
+- In development, reordering a list could freeze the app, because React measured a negative time. Found by the authors of [T3 Code](https://github.com/pingdotgg/t3code).
 - The first effect inside of a Suspense or Activity boundary could mount twice, or never get cleaned up. \*
 - StrictMode attached the refs of added elements only once. \*
 
@@ -397,6 +418,8 @@ View transitions:
 
 Speed and memory:
 
+- Adding invalid elements to two parents at once blocked for seconds.
+- `setState` got slower with the number of hooks, and `getSnapshotBeforeUpdate` with the number of children. Also found by the authors of T3 Code.
 - Filling a nested list and removing many children were quadratic.
 - Added elements were created twice if something next to them needed a fiber.
 - A transition that added many elements didn't pause.
