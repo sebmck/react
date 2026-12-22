@@ -1225,4 +1225,24 @@ describe('ReactDOMFormFields', () => {
     await act(() => container.firstChild.reset());
     expect(find('checkbox').checked).toBe(true);
   });
+
+  it('calls the reset function of a form if a library replaced it', async () => {
+    const form = React.createRef();
+    await act(() =>
+      root.render(
+        <form ref={form} action={() => {}}>
+          <input id="text" />
+        </form>,
+      ),
+    );
+    const {reset} = form.current;
+    form.current.reset = function () {
+      log.push('reset');
+      reset.call(this);
+    };
+    find('text').value = 'typed';
+    await act(() => form.current.requestSubmit());
+    expect(log).toEqual(['reset']);
+    expect(find('text').value).toBe('');
+  });
 });

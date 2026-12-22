@@ -6852,8 +6852,12 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
-  // A field can have the name "reset", and form.reset would be that field.
+  // A field can have the name "reset", and form.reset would be that field. Otherwise,
+  // libraries like React Aria put their own function there, to know who resets it.
+  const reset: any = form.reset;
   // $FlowFixMe[method-unbinding]
-  HTMLFormElement.prototype.reset.call(form);
+  (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
+    form,
+  );
   ReactBrowserEventEmitterSetEnabled(false);
 }
