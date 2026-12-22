@@ -84,14 +84,14 @@ export function detachDeletedInstance(node: Instance): void {
     }
     return;
   }
-  // TODO: This function is only called on host components. I don't think all of
-  // these fields are relevant.
-  delete (node as any)[internalInstanceKey];
-  delete (node as any)[internalPropsKey];
   if (enableCreateEventHandleAPI) {
     delete (node as any)[internalEventHandlerListenersKey];
     delete (node as any)[internalEventHandlesSetKey];
   }
+  // The one that was added last goes first. In the other order, this takes the largest
+  // part of removing a tree.
+  delete (node as any)[internalPropsKey];
+  delete (node as any)[internalInstanceKey];
 }
 
 export function precacheFiberNode(

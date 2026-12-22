@@ -575,19 +575,16 @@ function updateChangedElement(
   }
 
   let didChildrenChange = false;
+  const hasTextContent = shouldSetTextContent(fiber.type, nextProps);
   if (
     isText(prevChildren) !== isText(nextChildren) ||
-    shouldSetTextContent(fiber.type, prevProps) !==
-      shouldSetTextContent(fiber.type, nextProps)
+    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent
   ) {
     return NeedsFiber;
   }
-  if (
-    isText(nextChildren) &&
-    fiber.child === null &&
-    shouldSetTextContent(fiber.type, nextProps)
-  ) {
-    // It's a property of the element. In other renderers, it's a child.
+  if (hasTextContent && fiber.child === null) {
+    // It's a property of the element. In other renderers, it's a child. A <textarea>
+    // or <noscript> never has other children, also if they aren't text.
     didChildrenChange = prevChildren !== nextChildren;
   } else if (prevChildren !== nextChildren) {
     const status = updateChildren(fiber, nextChildren);

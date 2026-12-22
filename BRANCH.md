@@ -42,7 +42,7 @@ Compared to React today:
 
 1. **No fibers for plain elements.** They have nothing to remember, so most of a page would need no fibers at all. That's less memory, and faster to mount.
 2. **Small updates.** They have to be at least as fast as today, also deep in a page.
-3. **Size.** Simplify the rest of React's source, and add ES modules next to the CommonJS files, so that an app only ships what it uses.
+3. **Size.** Simplify the rest of React's source, and add [ES modules](#-es-modules) next to the CommonJS files, so that an app only ships what it uses.
 4. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
 5. **React's own bugs.** 23 of its [open issues](ISSUES.md) are fixed here so far.
 6. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
@@ -58,6 +58,7 @@ Compared to React today:
 - [🚫 Not in scope](#-not-in-scope)
 - [🥇 Priorities](#-priorities)
 - [🧠 How it works](#-how-it-works)
+- [🌳 ES modules](#-es-modules)
 - [📊 Status](#-status)
 - [📌 Decisions](#-decisions)
 - [💡 Ideas](#-ideas)
@@ -91,6 +92,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
+
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [can still crash](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
@@ -201,7 +204,7 @@ Check every change for these:
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
 
-4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
+4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 18% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
@@ -245,6 +248,33 @@ If you change one of these on purpose, change it here too. They were checked wit
 8. If adding something fails, its parent is tried again once, with a fiber.
 9. **Not yet:** a list that's cleared leaves none of its flags behind.
 10. **Not yet:** only finished work can be reached from a permanent fiber.
+
+## 🌳 ES modules
+
+They aren't merged yet. They work in [`sebmck/wip-pay-for-use`](https://github.com/sebmck/react/tree/sebmck/wip-pay-for-use), and we're testing them.
+
+React only ships CommonJS files today. Most bundlers can't tell which parts of those an app uses, so everyone gets all of it. With ES modules they can leave out the rest. For example, an app that only calls `createRoot` doesn't need the code for hydration.
+
+This is all the JavaScript of a small app, gzipped, in the stable channel. We measured it on an earlier version of this branch:
+
+| App | Bundler | React today | This branch, CommonJS | This branch, ES modules |
+| --- | --- | --- | --- | --- |
+| Only `createRoot` | esbuild | 68.9 KB | 82.0 KB | 74.6 KB |
+| Only `createRoot` | Vite 7 | 69.1 KB | 82.1 KB | 73.5 KB |
+| Only `createRoot` | Vite 8 | 67.1 KB | 75.1 KB | 72.8 KB |
+| `createRoot`, and a library that uses `require('react')` | Vite 8 | 67.1 KB | 75.1 KB | 76.2 KB |
+| `hydrateRoot` | esbuild | 68.9 KB | 82.0 KB | 79.5 KB |
+| Most of React's features | esbuild | 69.0 KB | 82.1 KB | 82.0 KB |
+
+So it helps small apps the most, and does nearly nothing for one that uses all of React. It gets worse in one case: Vite 8 with a library that uses `require`.
+
+- **The CommonJS files stay.** Node, Jest, Vitest and development builds keep using them. Only production builds of bundlers get the ES modules.
+- **They're in the same packages.** With a second package, an app could end up with two copies of React as soon as a library uses the other one, and then hooks and context stop working. A library that uses `require` gets the same copy as everyone else.
+- **We checked that there's only one copy** with esbuild, Rollup, Rolldown, webpack, Vite and Node. Turbopack, Parcel, Metro and Bun haven't been tested.
+- **Old libraries still build.** Some import a name that React removed, like `createFactory`. That stays `undefined`, as it is today, instead of stopping the build.
+- **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions isn't noticed by code that imports that function by name.
+
+View transitions could be next. They're up to 5.5 KB, and most apps don't use them.
 
 ## 📊 Status
 
@@ -297,7 +327,7 @@ Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [
 How well it behaves:
 
 - **Randomly generated apps:** we run each one with React today and with this branch, and compare the page, effects and errors after every step. The last 200 that start with HTML from a server were all the same, and so were 92 of 93 others. In the last one, React today animates one more boundary. We're looking into it.
-- **React's own tests:** only [known failures](#-tests) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
+- **React's own tests:** only [known failures](#known-failures) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
 
 ### In progress
 
@@ -306,7 +336,7 @@ How well it behaves:
 | Bundle size, on three branches | 🧪 The first part is merged. The largest that are left are 3.2 KB in React DOM and 2.3 KB in the reconciler, and they're being tested |
 | Mounting, hydrating and moving: what's still slower than it could be | 🔨 Measuring |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
-| ES modules in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
+| [ES modules](#-es-modules) in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
 | An API for DevTools, so that they don't read or change fibers | 💤 Planned |
 | Updates after an `await` belong to their action in compiled code | 🔨 The compiler's part works. React's part is being built |
 
@@ -497,7 +527,9 @@ yarn test -r=xplat --variant=true
 
 Also run `yarn test --persistent` after a change to the commit, because React Native uses that mode.
 
-These failed locally with Node 26, and aren't caused by this branch as far as we know. `.nvmrc` has Node 24, so use that if you can:
+### Known failures
+
+These aren't caused by this branch. React without our changes fails the same tests with Node 26, except for the last two, which we haven't compared yet. We've just moved to Node 24, the version that React uses, and are checking which ones are left:
 
 - `ReactClassEquivalence`
 - `ReactDOMFizzServer`: very deep trees
@@ -507,6 +539,8 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 - `ReactFlightDOMNode`: `Buffer` pool
 - `ReactFlightAsyncDebugInfo`: file reads
 - `ReactFlightDOMEdge`: large sync components, but only if the path of your checkout is long, about 78 characters. The test counts bytes that include file paths
+
+Seven tests of React DevTools fail because of this branch. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
 ## 🔧 Tooling
 
@@ -524,7 +558,15 @@ Waiting for tests and builds is most of the work here, so faster tools are worth
 
 ### Installing
 
-Use the package manager you prefer. They all install the same versions:
+The easiest way to get the right versions of Node, yarn, aube and pnpm is [mise](https://mise.jdx.dev). They're in [mise.toml](mise.toml), and `node`, `yarn` and the others are then always the right ones in this folder:
+
+```sh
+mise install
+```
+
+Without mise, use the Node version in `.nvmrc`.
+
+Then install the dependencies with the package manager you prefer. They all install the same versions:
 
 ```sh
 yarn

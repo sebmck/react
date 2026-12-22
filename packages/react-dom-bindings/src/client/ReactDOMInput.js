@@ -97,7 +97,11 @@ export function updateInput(
   // Changing the type or name as the same time as changing the checked value
   // needs to be atomically applied. We can only ensure that by disconnecting
   // the name while do the mutations and then reapply the name after that's done.
-  node.name = '';
+  // Others keep their name, because after it changes, the browser goes through all the
+  // controls of the form the next time that something reads a property of the form.
+  if (node.type === 'radio' || (type != null && node.type !== type)) {
+    node.name = '';
+  }
 
   if (isAttributeValue(type)) {
     if (__DEV__) {
@@ -199,7 +203,10 @@ export function updateInput(
     if (__DEV__) {
       checkAttributeStringCoercion(name, 'name');
     }
-    node.name = toString(getToStringValue(name));
+    const nextName = toString(getToStringValue(name));
+    if (node.getAttribute('name') !== nextName) {
+      node.name = nextName;
+    }
   } else {
     node.removeAttribute('name');
   }

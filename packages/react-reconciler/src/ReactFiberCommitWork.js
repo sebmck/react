@@ -1455,6 +1455,9 @@ export function detachFiberAfterEffects(fiber: Fiber) {
     if (hostInstance !== null) {
       detachDeletedInstance(hostInstance);
     }
+  } else if (fiber.tag === SuspenseComponent) {
+    // The data that it waited for still points to this fiber.
+    discardBehindFallback(fiber);
   }
   fiber.stateNode = null;
 
