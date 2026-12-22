@@ -160,7 +160,7 @@ export const cases = {
     return (
       <form ref={form}>
         <AllFields />
-        <button id="reset" type="button" onClick={() => form.current.reset()}>
+        <button id="handler" type="button" onClick={() => form.current.reset()}>
           Reset
         </button>
       </form>

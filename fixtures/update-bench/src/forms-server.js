@@ -1,7 +1,7 @@
-import {renderToString} from 'react-dom/server.browser';
+import {renderToString} from 'react-dom/server';
 import {cases} from './forms-cases';
 
-window.renderToHTML = name => {
+export const renderToHTML = name => {
   const App = cases[name];
   return renderToString(<App />);
 };

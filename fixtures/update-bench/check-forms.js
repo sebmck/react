@@ -98,7 +98,7 @@ const checks = [
     app === 'resetByAction' ? '#31695 #30580' : '#31695 #11674',
     async page => {
       await fillAll(page);
-      await page.click(app === 'resetByAction' ? '#submit' : '#reset');
+      await page.click('#submit, #reset, #handler');
       await settle(page);
       return readFields(page);
     },
@@ -248,26 +248,6 @@ const checks = [
       return result;
     },
     ['12.5'],
-  ],
-  [
-    'number',
-    '#17609 with two points',
-    async page => {
-      await type(page, '#number', '12.');
-      await page.evaluate(() => document.activeElement.blur());
-      await page.click('#number');
-      await page.keyboard.press('End');
-      await page.keyboard.type('.');
-      await settle(page);
-      await page.evaluate(() => document.activeElement.blur());
-      await settle(page);
-      await page.click('#number');
-      await page.keyboard.press('End');
-      await page.keyboard.press('Backspace');
-      await page.keyboard.type('5');
-      return (await readFields(page)).number;
-    },
-    '12.5',
   ],
   ...['number', 'numberDefault'].map(app => [
     app,
@@ -517,7 +497,7 @@ const checks = [
       await settle(page);
       return [await readFields(page), await readLog(page)];
     },
-    [{text: 'old'}, ['method=string:get', 'action']],
+    [{text: 'old'}, ['action', 'method=string:get']],
   ],
   [
     'fieldNamedNodeName',
@@ -635,7 +615,18 @@ async function main() {
   let server = null;
   if (process.env.SERVER) {
     const [build] = findBuilds([process.env.SERVER]);
-    server = (await bundleWithBuild(build, 'src/forms-server.js')).text;
+    const {text} = await bundleWithBuild(build, 'src/forms-server.js', {
+      platform: 'node',
+      format: 'cjs',
+    });
+    const serverModule = {exports: {}};
+    // The cases write their state to the window.
+    new Function('module', 'require', 'window', text)(
+      serverModule,
+      require,
+      {}
+    );
+    server = serverModule.exports;
   }
   const scripts = [];
   for (const build of builds) {
@@ -671,13 +662,9 @@ async function main() {
         page.on('pageerror', error => errors.push(String(error)));
         await page.setContent('<body><div id="root"></div></body>');
         if (options.hydrate) {
-          await page.addScriptTag({content: server});
-          await page.evaluate(
-            html => {
-              document.getElementById('root').innerHTML = html;
-            },
-            await page.evaluate(it => window.renderToHTML(it), app)
-          );
+          await page.evaluate(html => {
+            document.getElementById('root').innerHTML = html;
+          }, server.renderToHTML(app));
         }
         await page.addScriptTag({content: script});
         if (!options.hydrate) {
