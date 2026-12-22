@@ -112,10 +112,7 @@ import {
   markWorkInProgressReceivedUpdate,
   checkIfWorkInProgressReceivedUpdate,
 } from './ReactFiberBeginWork';
-import {
-  getIsHydrating,
-  tryToClaimNextHydratableFormMarkerInstance,
-} from './ReactFiberHydrationContext';
+import {getIsHydrating, hydration} from './ReactFiberHydrationContext';
 import {
   markStateUpdateScheduled,
   setIsStrictModeForDevtools,
@@ -129,7 +126,6 @@ import {
   enqueueConcurrentRenderForLane,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
-import {getTreeId} from './ReactFiberTreeContext';
 import {
   getCurrentFiber,
   getPermanentFiber,
@@ -2534,7 +2530,7 @@ function mountActionState<S, P>(
     // markers that we need to hydrate. These indicate whether the form state
     // matches this hook instance.
     if (ssrFormState !== null) {
-      const isMatching = tryToClaimNextHydratableFormMarkerInstance(
+      const isMatching = hydration.tryToClaimNextHydratableFormMarkerInstance(
         currentlyRenderingFiber,
       );
       if (isMatching) {
@@ -3680,7 +3676,7 @@ function mountId(): string {
 
   let id;
   if (getIsHydrating()) {
-    const treeId = getTreeId();
+    const treeId = hydration.getTreeId();
 
     // Use a captial R prefix for server-generated ids.
     id = '_' + identifierPrefix + 'R_' + treeId;

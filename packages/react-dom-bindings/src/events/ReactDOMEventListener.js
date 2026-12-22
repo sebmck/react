@@ -18,12 +18,6 @@ import type {
 import type {DOMEventName} from '../events/DOMEventNames';
 
 import {
-  isDiscreteEventThatRequiresHydration,
-  clearIfContinuousEvent,
-  queueIfContinuousEvent,
-} from './ReactDOMEventReplaying';
-import {attemptSynchronousHydration} from 'react-reconciler/src/ReactFiberReconciler';
-import {
   getNearestMountedFiber,
   getContainerFromFiber,
   getActivityInstanceFromFiber,
@@ -34,13 +28,10 @@ import {
   ActivityComponent,
   SuspenseComponent,
 } from 'react-reconciler/src/ReactWorkTags';
-import {type EventSystemFlags, IS_CAPTURE_PHASE} from './EventSystemFlags';
+import type {EventSystemFlags} from './EventSystemFlags';
 
 import getEventTarget from './getEventTarget';
-import {
-  getInstanceFromNode,
-  getClosestInstanceFromNode,
-} from '../client/ReactDOMComponentTree';
+import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
 
 import {dispatchEventForPluginEventSystem} from './DOMPluginEventSystem';
 import {
@@ -64,6 +55,27 @@ import {
 } from 'react-reconciler/src/ReactEventPriorities';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {isRootDehydrated} from 'react-reconciler/src/ReactFiberShellHydration';
+
+type EventReplaying = {
+  clearIfContinuousEvent: (
+    domEventName: DOMEventName,
+    nativeEvent: AnyNativeEvent,
+  ) => void,
+  dispatchBlockedEvent: (
+    blockedOn: Container | SuspenseInstance | ActivityInstance,
+    domEventName: DOMEventName,
+    eventSystemFlags: EventSystemFlags,
+    targetContainer: EventTarget,
+    nativeEvent: AnyNativeEvent,
+  ) => void,
+};
+
+// Null until something hydrates. Before that, nothing can block an event.
+let eventReplaying: EventReplaying = null as any;
+
+export function setEventReplaying(implementation: EventReplaying): void {
+  eventReplaying = implementation;
+}
 
 // TODO: can we stop exporting these?
 let _enabled: boolean = true;
@@ -164,74 +176,27 @@ export function dispatchEvent(
     return;
   }
 
-  let blockedOn = findInstanceBlockingEvent(nativeEvent);
-  if (blockedOn === null) {
-    dispatchEventForPluginEventSystem(
-      domEventName,
-      eventSystemFlags,
-      nativeEvent,
-      return_targetInst,
-      targetContainer,
-    );
-    clearIfContinuousEvent(domEventName, nativeEvent);
-    return;
-  }
-
-  if (
-    queueIfContinuousEvent(
+  const blockedOn = findInstanceBlockingEvent(nativeEvent);
+  if (blockedOn !== null) {
+    eventReplaying.dispatchBlockedEvent(
       blockedOn,
       domEventName,
       eventSystemFlags,
       targetContainer,
       nativeEvent,
-    )
-  ) {
-    nativeEvent.stopPropagation();
+    );
     return;
   }
-  // We need to clear only if we didn't queue because
-  // queueing is accumulative.
-  clearIfContinuousEvent(domEventName, nativeEvent);
-
-  if (
-    eventSystemFlags & IS_CAPTURE_PHASE &&
-    isDiscreteEventThatRequiresHydration(domEventName)
-  ) {
-    while (blockedOn !== null) {
-      const fiber = getInstanceFromNode(blockedOn);
-      if (fiber !== null) {
-        attemptSynchronousHydration(fiber);
-      }
-      const nextBlockedOn = findInstanceBlockingEvent(nativeEvent);
-      if (nextBlockedOn === null) {
-        dispatchEventForPluginEventSystem(
-          domEventName,
-          eventSystemFlags,
-          nativeEvent,
-          return_targetInst,
-          targetContainer,
-        );
-      }
-      if (nextBlockedOn === blockedOn) {
-        break;
-      }
-      blockedOn = nextBlockedOn;
-    }
-    if (blockedOn !== null) {
-      nativeEvent.stopPropagation();
-    }
-    return;
-  }
-
-  // This is not replayable so we'll invoke it but without a target,
-  // in case the event system needs to trace it.
   dispatchEventForPluginEventSystem(
     domEventName,
     eventSystemFlags,
     nativeEvent,
-    null,
+    return_targetInst,
     targetContainer,
   );
+  if (eventReplaying !== null) {
+    eventReplaying.clearIfContinuousEvent(domEventName, nativeEvent);
+  }
 }
 
 export function findInstanceBlockingEvent(

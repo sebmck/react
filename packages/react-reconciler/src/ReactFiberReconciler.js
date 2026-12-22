@@ -59,6 +59,7 @@ import {
 } from './ReactFiberLegacyContext';
 import {createFiberRoot} from './ReactFiberRoot';
 import {isRootDehydrated} from './ReactFiberShellHydration';
+import {enableHydration} from './ReactFiberHydration';
 import {
   injectInternals,
   markRenderScheduled,
@@ -309,6 +310,7 @@ export function createHydrationContainer(
   transitionCallbacks: null | TransitionTracingCallbacks,
   formState: ReactFormState<any, any> | null,
 ): OpaqueRoot {
+  enableHydration();
   const hydrate = true;
   const root = createFiberRoot(
     containerInfo,
