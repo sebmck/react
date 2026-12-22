@@ -6641,20 +6641,15 @@ function unsuspendCommit(state: SuspendedState): void {
   if (unsuspend === null) {
     return;
   }
-  const ownerDocument = state.viewTransitionDocument;
+  const ownerDocument: any = state.viewTransitionDocument;
   const activeViewTransition =
-    ownerDocument === null
-      ? null
-      : // $FlowFixMe[prop-missing]
-        ownerDocument.__reactViewTransition;
+    ownerDocument && ownerDocument.__reactViewTransition;
   if (activeViewTransition != null) {
     // Another root started one while this was waiting. Committing now would skip it.
     const retry = () => {
       // It's still there if something threw while it was cleaned up. Waiting for it
       // again would never end.
-      // $FlowFixMe[prop-missing]
       if (ownerDocument.__reactViewTransition === activeViewTransition) {
-        // $FlowFixMe[prop-missing]
         ownerDocument.__reactViewTransition = null;
       }
       unsuspendCommit(state);
