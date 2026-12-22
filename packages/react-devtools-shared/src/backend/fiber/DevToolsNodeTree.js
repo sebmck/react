@@ -131,6 +131,22 @@ function copyVersion(from: NodeVersion, to: NodeVersion): void {
   }
 }
 
+// What the backend reads of a FiberRoot.
+type NodeTreeRoot = {
+  // Null until the first commit.
+  current: NodeVersion | null,
+  node: DevToolsNode,
+  memoizedUpdaters: Set<NodeVersion>,
+  effectDuration: number,
+  passiveEffectDuration: number,
+  // Commits only get here after their layout effects. This is for what can't wait.
+  readNow: () => NodeVersion | null,
+  // The backend checks if these exist, to know what a build supports.
+  suspenseThrottle?: mixed,
+  _debugRootType?: mixed,
+  pendingRevealThrottleCutoff?: number,
+};
+
 export type NodeTree = {
   // Updates the tree with what the last commit changed, and returns its root.
   commit: (rootNode: DevToolsNode) => FiberRoot,
@@ -157,7 +173,7 @@ export function createNodeTree(
   const copiedVersions: Map<DevToolsNode, NodeVersion> | null = isCopy
     ? new Map()
     : null;
-  const roots: WeakMap<DevToolsNode, any> = new WeakMap();
+  const roots: WeakMap<DevToolsNode, NodeTreeRoot> = new WeakMap();
   const mountedRoots: Set<DevToolsNode> = new Set();
   // What the last commit removed.
   let removed: Array<NodeVersion> = [];
@@ -240,7 +256,7 @@ export function createNodeTree(
     if (rootInfo === null) {
       version.stateNode = info.instance;
     } else {
-      const root = getRoot(info.node) as any;
+      const root = getRoot(info.node);
       root.current = version;
       root.suspenseThrottle = rootInfo.suspenseThrottle;
       root._debugRootType = rootInfo.type;
@@ -255,7 +271,7 @@ export function createNodeTree(
     }
   }
 
-  function getRoot(rootNode: DevToolsNode): FiberRoot {
+  function getRoot(rootNode: DevToolsNode): NodeTreeRoot {
     let root = roots.get(rootNode);
     if (root === undefined) {
       root = {
@@ -264,11 +280,10 @@ export function createNodeTree(
         memoizedUpdaters: new Set(),
         effectDuration: 0,
         passiveEffectDuration: 0,
+        readNow: () =>
+          createNodeTree(readTree, readParents, null, true).commit(rootNode)
+            .current as any,
       };
-      // Commits only get here after their layout effects. This is for what can't wait.
-      root.readNow = () =>
-        createNodeTree(readTree, readParents, null, true).commit(rootNode)
-          .current;
       roots.set(rootNode, root);
     }
     return root;
@@ -378,9 +393,9 @@ export function createNodeTree(
     });
   }
 
-  function commit(rootNode: DevToolsNode): FiberRoot {
+  function commit(rootNode: DevToolsNode): NodeTreeRoot {
     const root = update(rootNode, getRoot(rootNode).current !== null);
-    if (root.current.child !== null) {
+    if (root.current !== null && root.current.child !== null) {
       mountedRoots.add(rootNode);
     } else {
       mountedRoots.delete(rootNode);
@@ -388,8 +403,8 @@ export function createNodeTree(
     return root;
   }
 
-  function update(rootNode: DevToolsNode, onlyChanges: boolean): FiberRoot {
-    const root: any = getRoot(rootNode);
+  function update(rootNode: DevToolsNode, onlyChanges: boolean): NodeTreeRoot {
+    const root = getRoot(rootNode);
     detachRemoved();
     commitNumber++;
     const changes: Array<NodeVersion> = [];
@@ -409,7 +424,7 @@ export function createNodeTree(
     }
 
     // From the top, so that every node gets the right parent.
-    const visited: Array<NodeVersion> = [root.current];
+    const visited: Array<NodeVersion> = [root.current as any];
     for (let i = 0; i < visited.length; i++) {
       const version = visited[i];
       const newChildren = version.newChildren;
@@ -474,8 +489,8 @@ export function createNodeTree(
   }
 
   return {
-    commit,
-    getRoot,
+    commit: rootNode => commit(rootNode) as any,
+    getRoot: rootNode => getRoot(rootNode) as any,
     setHasContent,
     readAgain,
     getVersion,

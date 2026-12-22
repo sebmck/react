@@ -219,11 +219,10 @@ function attachToExistingHook(
     if (typeof originalOnPostCommitFiberRoot === 'function') {
       originalOnPostCommitFiberRoot.call(hook, rendererID, root, ...rest);
     }
-    if (profilingState.isActive && profilingState.onPostCommit != null) {
+    const {isActive, onPostCommit} = profilingState;
+    if (isActive && onPostCommit !== null) {
       const tree = trees.get(rendererID);
-      profilingState.onPostCommit(
-        tree !== undefined ? tree.finishCommit(root) : root,
-      );
+      onPostCommit(tree !== undefined ? tree.finishCommit(root) : root);
     }
   };
 }
@@ -320,11 +319,10 @@ export function installFacade(target?: any = globalThis): Facade {
     },
     onCommitFiberUnmount() {},
     onPostCommitFiberRoot(rendererID: number, root: any) {
-      if (profilingState.isActive && profilingState.onPostCommit != null) {
+      const {isActive, onPostCommit} = profilingState;
+      if (isActive && onPostCommit !== null) {
         const tree = trees.get(rendererID);
-        profilingState.onPostCommit(
-          tree !== undefined ? tree.finishCommit(root) : root,
-        );
+        onPostCommit(tree !== undefined ? tree.finishCommit(root) : root);
       }
     },
   };
