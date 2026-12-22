@@ -438,7 +438,18 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 
 ### Known gaps
 
-- **Small updates take longer than with React today:** 45 to 52% longer in the first 500 updates, and 18 to 29% after many. With `flushSync`, one element that changes takes 10.0 µs instead of 6.6 at first, and 0.97 instead of 0.75 later. With `setState`, it's 13.6 instead of 9.4, and 3.1 instead of 2.6. Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. A prototype is down to 4 to 5% later, but still at 36 to 38% in the first 500. Fixing this comes before everything else. That was timed with a build from 15:35, and we measure it again. The instructions, before that prototype:
+- **Small updates take longer than with React today.** Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. The first part of the fix is timed and in review. In µs for each update:
+
+  | | React today | This branch | With the first part |
+  | --- | --- | --- | --- |
+  | `flushSync`, the first 500 | 6.4 | 🔴 10.0 | 🔴 9.2 |
+  | `flushSync`, after 40,000 | 0.78 | 🔴 1.09 | 🟢 0.73 |
+  | `setState`, the first 500 | 10.0 | 🔴 13.8 | 🔴 13.6 |
+  | `setState`, after 40,000 | 2.64 | 🔴 3.05 | 🔴 2.90 |
+  | `startTransition`, the first 500 | 19.4 | 🔴 24.0 | 🔴 24.6 |
+  | `startTransition`, after 40,000 | 9.79 | 🔴 10.2 | ⚪ 9.84 |
+
+  So later updates are nearly solved, and the first ones aren't. Fixing that comes before everything else. These are the instructions, before any fix:
 
   | | The first 10 times | After 1,500 times |
   | --- | --- | --- |
