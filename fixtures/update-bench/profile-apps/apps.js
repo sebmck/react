@@ -23,7 +23,7 @@ const INPUTS = {
   },
   'react-admin': {
     // The list waits until nobody types for half a second.
-    typing: ['P', 'Backspace'].map(key =>
+    'typing a letter': ['P', 'Backspace'].map(key =>
       press(key, 'input[name=q]', {settle: 750})
     ),
     theme: [click('[aria-label="Toggle light/dark mode"]')],

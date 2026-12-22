@@ -77,8 +77,18 @@ defineApp({
     return waitFor('tbody tr');
   },
   actions: {
-    // The list waits until nobody types for half a second. Every row still matches.
     async typing(i) {
+      type('input[name=q]', i % 2 === 0 ? '19' : '');
+      // It waits for a pause in the typing before it asks for other people.
+      await waitFor(
+        i % 2 === 0
+          ? 'tbody tr:nth-child(12):last-child'
+          : 'tbody tr:nth-child(50)'
+      );
+    },
+    // One key, and every row still matches it. The list waits until nobody types for half
+    // a second.
+    async 'typing a letter'(i) {
       type('input[name=q]', i % 2 === 0 ? 'P' : '');
       await wait(700);
     },
