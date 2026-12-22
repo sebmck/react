@@ -399,6 +399,9 @@ export opaque type Request = {
   aborted: boolean,
   nextSegmentId: number,
   segmentCount: number, // how many ids can still be needed at most.
+  totalByteSize: number, // of the root and all boundaries, with their fallbacks.
+  hasStartedFlowing: boolean, // whether something can have been written.
+  isWholePage: boolean, // whether nothing was sent before everything was ready, so that it can be HTML in order.
   allPendingTasks: number, // when it reaches zero, we can close the connection.
   blockedByRows: number, // how many of allPendingTasks are boundaries that only wait for an earlier row of a SuspenseList.
   isAllReady: boolean, // whether onAllReady was called.
@@ -408,6 +411,7 @@ export opaque type Request = {
   byteSize: number, // counts the number of bytes accumulated in the shell
   abortableTasks: AbortSet,
   replaceableFallbacks: Array<SuspenseBoundary>, // Their content is done, so they don't have to wait for their fallback.
+  rowBoundaries: null | Array<SuspenseBoundary>, // All boundaries in rows of a SuspenseList, until something is written.
   pingedTasks: Array<Task>, // High priority tasks that should be worked on first.
   currentTask: null | Task, // The task currently executing in this request.
   // Queues to flush in order of priority
@@ -530,6 +534,8 @@ function isEligibleForOutlining(
   // outlining.
   return (
     boundary.canOutline &&
+    // Whoever waited for the whole page wants to have it as HTML, without scripts.
+    !request.isWholePage &&
     (boundary.byteSize > 500 ||
       hasSuspenseyContent(boundary.contentState, /* flushingInShell */ false) ||
       boundary.defer) &&
@@ -593,8 +599,12 @@ function RequestInstance(
   this.completedRootSegment = null;
   this.completedPreambleSegments = null;
   this.byteSize = 0;
+  this.totalByteSize = 0;
+  this.hasStartedFlowing = false;
+  this.isWholePage = false;
   this.abortableTasks = abortSet;
   this.replaceableFallbacks = [] as Array<SuspenseBoundary>;
+  this.rowBoundaries = null;
   this.pingedTasks = pingedTasks;
   this.currentTask = null;
   this.clientRenderedBoundaries = [] as Array<SuspenseBoundary>;
@@ -1025,6 +1035,11 @@ function createSuspenseBoundary(
   if (row !== null) {
     // This boundary will block this row from completing.
     row.pendingTasks++;
+    if (request.rowBoundaries !== null) {
+      request.rowBoundaries.push(boundary);
+    } else if (!request.hasStartedFlowing) {
+      request.rowBoundaries = [boundary];
+    }
     const blockedBoundaries = row.boundaries;
     if (blockedBoundaries !== null) {
       // Previous rows will block this boundary itself from completing.
@@ -2232,22 +2247,26 @@ function tryToResolveTogetherRow(
   // and we won't outline any of them then we can unblock this row early so that we can inline
   // all the boundaries at once.
   const boundaries = togetherRow.boundaries;
-  if (boundaries === null || togetherRow.pendingTasks !== boundaries.length) {
+  if (boundaries === null || togetherRow.pendingTasks > boundaries.length) {
     return;
   }
-  let allCompleteAndInlinable = true;
+  let blockingBoundaries = 0;
   for (let i = 0; i < boundaries.length; i++) {
     const rowBoundary = boundaries[i];
+    if (rowBoundary.status === CLIENT_RENDERED) {
+      // The row doesn't wait for this one anymore.
+      continue;
+    }
     if (
       rowBoundary.pendingTasks !== 1 ||
       rowBoundary.parentFlushed ||
       isEligibleForOutlining(request, rowBoundary)
     ) {
-      allCompleteAndInlinable = false;
-      break;
+      return;
     }
+    blockingBoundaries++;
   }
-  if (allCompleteAndInlinable) {
+  if (togetherRow.pendingTasks === blockingBoundaries) {
     unblockTogetherRow(request, togetherRow);
   }
 }
@@ -5661,6 +5680,7 @@ function finishedSegment(
     for (let i = 0; i < chunks.length; i++) {
       segmentByteSize += byteLengthOfChunk(chunks[i]);
     }
+    request.totalByteSize += segmentByteSize;
     // Accumulate on the parent boundary to power heuristics.
     if (boundary === null) {
       request.byteSize += segmentByteSize;
@@ -6729,6 +6749,14 @@ function flushCompletedQueues(
           logRecoverableError(request, error, errorInfo, null);
         }
       }
+      if (
+        request.isWholePage &&
+        request.totalByteSize > request.progressiveChunkSize
+      ) {
+        // The boundaries are part of the shell now. If the browser waited for all of
+        // them, it would show nothing at all until the end.
+        skipBlockingShell = true;
+      }
       flushPreamble(
         request,
         destination,
@@ -7027,6 +7055,8 @@ export function startFlowing(request: Request, destination: Destination): void {
     return;
   }
   request.destination = destination;
+  request.hasStartedFlowing = true;
+  request.rowBoundaries = null;
 
   try {
     flushCompletedQueues(request, destination);
@@ -7034,6 +7064,35 @@ export function startFlowing(request: Request, destination: Destination): void {
     const errorInfo: ThrownInfo = {};
     logRecoverableError(request, error, errorInfo, null);
     fatalError(request, error, errorInfo, null);
+  }
+}
+
+// Call this before the first startFlowing, if the caller could have started before
+// and didn't. If everything is ready by then, the page is sent as HTML in order,
+// instead of moving large boundaries to the end.
+export function sendWholePageIfReady(request: Request): void {
+  if (
+    request.isAllReady &&
+    request.completedRootSegment !== null &&
+    request.trackedPostpones === null
+  ) {
+    request.isWholePage = true;
+    // Nothing is large anymore, so no row has to wait until an earlier one is written.
+    const rowBoundaries = request.rowBoundaries;
+    if (rowBoundaries !== null) {
+      request.rowBoundaries = null;
+      for (let i = 0; i < rowBoundaries.length; i++) {
+        if (rowBoundaries[i].status === COMPLETED) {
+          stopBlockingRow(request, rowBoundaries[i]);
+        }
+      }
+      for (let i = 0; i < rowBoundaries.length; i++) {
+        const row = rowBoundaries[i].row;
+        if (row !== null && row.together) {
+          tryToResolveTogetherRow(request, row);
+        }
+      }
+    }
   }
 }
 

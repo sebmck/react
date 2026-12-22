@@ -1329,6 +1329,9 @@ describe('ReactDOMFizzSuspenseList', () => {
       // @gate enableSuspenseList
       it(`is ready before it is sent (${revealOrder})`, async () => {
         await renderAll(<div>{list([row('A'), row('B'), row('C')])}</div>);
+        // Whoever waits for everything gets it in order.
+        expect(buffer).not.toContain('<script');
+        expect(buffer).not.toContain('Loading');
         expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
         expect(container.querySelector('template')).toBe(null);
       });
