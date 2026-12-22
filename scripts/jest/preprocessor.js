@@ -2,11 +2,6 @@
 
 const path = require('path');
 
-const babel = require('@babel/core');
-const coffee = require('coffee-script');
-const hermesParser = require('hermes-parser');
-
-const tsPreprocessor = require('./typescript/preprocessor');
 const createCacheKeyFunction = require('fbjs-scripts/jest/createCacheKeyFunction');
 const {ReactVersion} = require('../../ReactVersions');
 const semver = require('semver');
@@ -57,6 +52,23 @@ const babelOptions = {
   retainLines: true,
 };
 
+// These are only needed for files that aren't in the cache yet, and they take longer to
+// load than many test files take to run.
+const lazy = load => {
+  let result;
+  return () => (result === undefined ? (result = load()) : result);
+};
+const getBabel = lazy(() => require('@babel/core'));
+const getCoffee = lazy(() => {
+  // It replaces this. For files that it didn't compile, stacks have wrong lines then.
+  const {prepareStackTrace} = Error;
+  const coffee = require('coffee-script');
+  Error.prepareStackTrace = prepareStackTrace;
+  return coffee;
+});
+const getHermesParser = lazy(() => require('hermes-parser'));
+const getTSPreprocessor = lazy(() => require('./typescript/preprocessor'));
+
 module.exports = {
   process: function (src, filePath) {
     if (filePath.match(/\.css$/)) {
@@ -64,10 +76,10 @@ module.exports = {
       return {code: ''};
     }
     if (filePath.match(/\.coffee$/)) {
-      return {code: coffee.compile(src, {bare: true})};
+      return {code: getCoffee().compile(src, {bare: true})};
     }
     if (filePath.match(/\.ts$/) && !filePath.match(/\.d\.ts$/)) {
-      return {code: tsPreprocessor.compile(src, filePath)};
+      return {code: getTSPreprocessor().compile(src, filePath)};
     }
     if (filePath.match(/\.json$/)) {
       return {code: src};
@@ -111,9 +123,9 @@ module.exports = {
 
       plugins.push(pathToTransformLazyJSXImport);
 
-      let sourceAst = hermesParser.parse(src, {babel: true});
+      let sourceAst = getHermesParser().parse(src, {babel: true});
       return {
-        code: babel.transformFromAstSync(
+        code: getBabel().transformFromAstSync(
           sourceAst,
           src,
           Object.assign(

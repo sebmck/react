@@ -418,6 +418,8 @@ export function resolveUpdatePriority(): EventPriority {
 }
 
 let schedulerEvent: void | Event = undefined;
+export const scheduleBeforePaint = null;
+
 export function trackSchedulerEvent(): void {
   schedulerEvent = global.event;
 }
@@ -476,7 +478,7 @@ export function canMoveInitialChildren(type: string): boolean {
 export function canSkipUpdate(type: string): boolean {
   return false;
 }
-export const supportsElementsWithoutFibers = false;
+export const supportsElementsWithoutFibers: boolean = false;
 export function canCreateWithoutFiber(type: string, props: Props): boolean {
   return false;
 }

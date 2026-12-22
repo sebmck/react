@@ -22,6 +22,12 @@ yarn build-react /tmp/after
 
 The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
 
+`FAST=1` takes 10 to 20 seconds the first time, and 2 to 4 after that, because it remembers each file that it compiled. It's for the scripts that check or compare what React does, such as `compare-apps`. Those behave the same with it, but it isn't the code we ship: it leaves out Closure, and uses another bundler for some files. So the scripts that measure size, memory or speed refuse such a build. Check with a real build too before you ship something.
+
+```sh
+FAST=1 yarn build-react /tmp/after
+```
+
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
 
 ## Scripts
@@ -33,17 +39,22 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. `PROFILE=1` records a CPU profile of each instead. |
 | `yarn plain-rows /tmp/before /tmp/after` | How long it takes to mount, update and unmount 10,000 rows that are mostly plain elements. |
 | `yarn updates /tmp/before /tmp/after` | One kind of work at a time: own state, new props, contexts, stores, inputs, Suspense, Activity, many roots, reversing, mounting and removing. `--only inside` runs those with that in their name. |
-| `yarn instructions /tmp/before /tmp/after` | How many processor instructions the updates of `yarn rows` take, on a Mac. Other work on the machine doesn't change that, so it doesn't have to wait for a quiet moment. A copy of a build is up to 1.5% different. It isn't the same as time, so use `yarn rows` to say how much faster something is. It takes `--only` and `ROUNDS` too. |
+| `yarn instructions /tmp/before /tmp/after` | How many processor instructions the updates of `yarn rows` take, on a Mac or on Linux. Other work on the machine doesn't change that, so it doesn't have to wait for a quiet moment. A copy of a build is up to 1.5% different, and more in the cases with a transition, because those pause at other points each time. It isn't the same as time, so use `yarn rows` to say how much faster something is. It takes `--only` and `ROUNDS` too, and `--updates` counts the cases of `yarn updates` instead. Linux needs `perf`, and `sudo` for it without a password. Counts from different kinds of processors, such as those of a Mac and of a server, can't be compared, so run both builds on the same machine. |
 | `yarn lists /tmp/before /tmp/after` | Whether something gets slow with more elements: each time for one, two and four times as many. It exits with 1 if one grows much faster than the number of elements. Also how many elements are created, and updates of deep trees. |
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
-| `yarn memory /tmp/before /tmp/after` | The memory that 10,000 rows take when mounted, updated, paused in the middle of a render, interrupted repeatedly, and unmounted. |
-| `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
+| `PACKAGES=/tmp/packages node library-apps.js /tmp/before /tmp/after` | How many components render, how much is allocated and how many instructions it takes to use apps made with react-admin (MUI), antd and tldraw, and a realistic one of our own. It also checks that the pages are the same. The packages aren't a part of this repository. The top of [library-apps.js](library-apps.js) says which ones to install in another folder, and `PACKAGES` is that folder. `--only realistic` needs none. `METRIC` is `renders`, `kilobytes` or `instructions`, for only one of them. |
+| `yarn memory /tmp/before /tmp/after` | How much memory React needs: for a list of 10,000 rows, and for an app that someone uses for a while, see [src/memory-app.js](src/memory-app.js). It shows what stays after collecting garbage, how much each update allocates, and how many elements exist. `--only table feed` runs the scenarios with that in their name, and `ROUNDS=9` more rounds than 5. The page from the server needs a build with `SERVER=1`. |
+| `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, also in an app with a router and in one that has the text in the same component as the page, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
 | `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
 | `yarn devtools-updates /tmp/before,backend.js /tmp/after,backend.js` | How many instructions mounting and updating take with React DevTools in the page. Only works on a Mac. The `backend.js` is `packages/react-devtools-core/dist/backend.js` of the DevTools that belong to each build. |
-| `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app that only uses `createRoot`, and in one that only uses `hydrateRoot`, minified and gzipped. |
+| `yarn size /tmp/before /tmp/after` | The size of React in four small apps, minified and gzipped, with esbuild and with Rolldown, which Vite 8 uses: only `createRoot`, only `hydrateRoot`, a library that uses `require('react')`, and most of React's features. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
+| `yarn compare-apps-in-browser /tmp/before /tmp/after` | The same random apps in a real browser instead of jsdom. |
+| `yarn check-browsers /tmp/before /tmp/after` | Uses pages like a person would, and compares what happens: the focus and the selection while a list changes, the mouse, touch, events, media, view transitions, and a page that streams in. `SERVER=/tmp/before` includes the last one, with a build that has `react-dom/server`. |
+| `yarn check-forms /tmp/before /tmp/after` | Types, clicks, composes text and resets forms, and checks if the fields and the state are right. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
+| `BROWSER=chromium,firefox,webkit yarn check-loading /tmp/before /tmp/after` | Loads pages from a server that stops in the middle of the HTML until React has started, and checks that React keeps every element once the rest is there. Make the first build with `SERVER=1`. The top of [check-loading.js](check-loading.js) has its options. |
 | `yarn compare-props /tmp/before /tmp/after` | Updates random elements with random props, sends them events, and compares the page, the state of form controls, the listeners and errors. `DEV=1` also compares the warnings of development builds. The top of [compare-props.js](compare-props.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |
@@ -55,16 +66,24 @@ Each takes the folders of the builds. The first is what the others are compared 
 
 `yarn check-es-modules /tmp/after` checks that an app gets one copy of React, no matter how it and its libraries import it. It needs a build with the development and the production files. It skips bundlers that aren't installed, and says which. To include Vite, add a folder that has it in `node_modules`.
 
+`BROWSER=firefox` or `BROWSER=webkit` in front of a benchmark, `compare-apps-in-browser`, `check-browsers` or `check-forms` uses that browser, after `yarn playwright install firefox webkit`. For Google Chrome, download `chrome-headless-shell` from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/), and use `BROWSER=chrome CHROME=/path/to/chrome-headless-shell`. Those that need Chromium's protocol, like `memory` and `development`, don't run in Firefox and WebKit.
+
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
 ## Reading the results
 
 - Times are in ms, so lower is better. `1.20x` is how many times faster a build is than the first one.
+- In `memory`, the JavaScript objects are React's and the app's own, like its data. The app's part is the same for each build, so React's part differs by more than the table shows.
 - Times only mean something on a machine that isn't doing anything else. `rows` and `updates` measure the first build a second time, as `<name> again`. If another build differs by less than that one did in any round, there's a `?` behind the number, because it could be chance. For small differences, use `yarn instructions`.
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
-- A seed is only the same app with the same version of `compare-apps` and the same features. `all` includes `children` since December 22, 2026, so an older seed with `all` is another app now. To run one again, list the features from before: `portal,suspense,store,activity,error,deferred,toggle,suspenselist,viewtransition,kinds,lateeffect,single,memorows`.
-- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps`, it only reports what none of these explains:
+- A seed is only the same app with the same version of `compare-apps` and the same features. `all` got more features on December 22, 2026: `children`, and later `editable`, `forms`, `throws` and `inputs`. So an older seed with `all` is another app now. To run one again, list the features from before: `portal,suspense,store,activity,error,deferred,toggle,suspenselist,viewtransition,kinds,lateeffect,single,memorows`, with `children` at the end if it had that.
+- When you add a hook or a feature to React, add it to [random-inputs.js](src/random-inputs.js) too. It uses each hook with values from every place that they can come from. A test that only uses own state missed that `useDeferredValue` never showed a new value from props.
+- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps` or `compare-hydration`, they only report what none of these explains:
+  - `actions`: actions that start in different events don't wait for each other.
+  - `contexts`: a context that's a child of an element, like `<b>{Theme}</b>`, always shows its latest value. That's a bug in React today.
+  - `fields`: if someone changed several fields of a component before it hydrated, the app hears about all of them.
+  - `resets`: a reset, also after an action, sets controlled fields to their state.
   - `refs`: a changed `ref` doesn't count as a change in a view transition.
   - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
   - `names`: elements don't keep the names of a view transition that's done.

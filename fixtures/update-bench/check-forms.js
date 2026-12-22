@@ -18,10 +18,7 @@
  * passes.
  */
 
-const fs = require('fs');
-const path = require('path');
-const playwright = require('playwright');
-const {findBuilds, bundleWithBuild} = require('./builds');
+const {findBuilds, bundleWithBuild, launchBrowser} = require('./builds');
 
 const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -590,31 +587,8 @@ const checks = [
   ],
 ];
 
-// Uses the browser that's installed, also if this version of Playwright would
-// download another one.
-async function launch(name) {
-  const type = playwright[name];
-  const expected = type.executablePath();
-  if (fs.existsSync(expected)) {
-    return type.launch();
-  }
-  const folder = path.dirname(
-    expected.slice(0, expected.indexOf(`${path.sep}${name}-`) + 2)
-  );
-  const installed = fs
-    .readdirSync(folder)
-    .find(it => it.startsWith(name + '-'));
-  if (installed === undefined) {
-    return null;
-  }
-  const version = path.relative(folder, expected).split(path.sep)[0];
-  return type.launch({
-    executablePath: expected.replace(version, installed),
-  });
-}
-
 async function main() {
-  const builds = findBuilds(process.argv.slice(2));
+  const builds = findBuilds(process.argv.slice(2), {allowFastBuilds: true});
   if (builds.length === 0) {
     console.error('Usage: node check-forms.js <build> [more builds]');
     process.exit(2);
@@ -622,7 +596,7 @@ async function main() {
   const only = process.env.ONLY ? process.env.ONLY.split(',') : [''];
   let server = null;
   if (process.env.SERVER) {
-    const [build] = findBuilds([process.env.SERVER]);
+    const [build] = findBuilds([process.env.SERVER], {allowFastBuilds: true});
     const {text} = await bundleWithBuild(build, 'src/forms-server.js', {
       platform: 'node',
       format: 'cjs',
@@ -643,7 +617,7 @@ async function main() {
 
   let gotWorse = false;
   for (const name of (process.env.BROWSER || 'chromium').split(',')) {
-    const browser = await launch(name);
+    const browser = await launchBrowser(name);
     if (browser === null) {
       console.log(`${name} isn't installed.`);
       continue;

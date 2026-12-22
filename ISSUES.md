@@ -22,7 +22,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#37695](https://github.com/react/react/issues/37695) | With the document as root, as in Next.js, onSelect misses selection changes. If any other root or portal was created first, the document gets no event listeners at all and nothing can be clicked. | 5 | 1 | Fixed in [`9d76044`](https://github.com/sebmck/react/commit/9d7604415b) |
 | [#37288](https://github.com/react/react/issues/37288) | A server keeps the data of finished renders in memory, up to a crash under load. | 5 | 1 | Fixed in [`fafb80b`](https://github.com/sebmck/react/commit/fafb80ba49) |
 | [#30580](https://github.com/react/react/issues/30580) | After a form action, a controlled select jumps to its first option and no longer matches the state. | 5 | 2 | Fixed in [`75f5f49`](https://github.com/sebmck/react/commit/75f5f499fb) |
-| [#37321](https://github.com/react/react/issues/37321) | If hydration is faster than the HTML arrives, React throws the page away and renders it again. | 5 | 4 | Open |
+| [#37321](https://github.com/react/react/issues/37321) | If hydration is faster than the HTML arrives, React throws the page away and renders it again. | 5 | 4 | Fixed in [`ad8d992`](https://github.com/sebmck/react/commit/ad8d992ec4) |
 | [#38431](https://github.com/react/react/issues/38431) | A Suspense fallback stays forever if the async action it waits for finishes before the fallback commits. | 4 | 1 | Fixed in [`bb16ee1`](https://github.com/sebmck/react/commit/bb16ee1342) |
 | [#38398](https://github.com/react/react/issues/38398) | A boundary that has not hydrated yet misses a context change if something next to it has work, and then fails to hydrate. | 4 | 1 | Fixed in [`bab6d74`](https://github.com/sebmck/react/commit/bab6d74cfd) |
 | [#38389](https://github.com/react/react/issues/38389) | A portal that mounts in a transition throws if its own child resolves right after, and contexts then return wrong values for the rest of the page's life. | 4 | 1 | Fixed in [`cda53d1`](https://github.com/sebmck/react/commit/cda53d1a32) |
@@ -96,7 +96,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#37676](https://github.com/react/react/issues/37676) | Server rendering with useActionState fails in Node if FIPS mode is on, because it hashes with MD5. | 2 | 1 | Fixed in [`0f5f324`](https://github.com/sebmck/react/commit/0f5f324f7f) |
 | [#37652](https://github.com/react/react/issues/37652) | After a streamed boundary is revealed with a view transition, view-transition-class has the value of view-transition-name. | 2 | 1 | Fixed in [`f0f4981`](https://github.com/sebmck/react/commit/f0f4981bb0) |
 | [#29902](https://github.com/react/react/issues/29902) | [development only] createElement throws if its props are false, for example from {...(condition && props)} with the old JSX transform. | 2 | 1 | Fixed in [`5afcc0b`](https://github.com/sebmck/react/commit/5afcc0b24a) |
-| [#27872](https://github.com/react/react/issues/27872) | A property that is undefined is missing when it arrives in a Client Component. | 2 | 1 | Open |
+| [#27872](https://github.com/react/react/issues/27872) | A property that is undefined is missing when it arrives in a Client Component. | 2 | 1 | Fixed in [`d71750b`](https://github.com/sebmck/react/commit/d71750bb4e) |
 | [#24469](https://github.com/react/react/issues/24469) | A select with size selects its first option if the value matches none. | 2 | 1 | Fixed in [`8fe57f3`](https://github.com/sebmck/react/commit/8fe57f3bfd) |
 | [#21559](https://github.com/react/react/issues/21559) | Moving the mouse quickly over something that's being removed throws in Firefox. | 2 | 1 | Fixed in [`e81b0ed`](https://github.com/sebmck/react/commit/e81b0ed6f4) |
 | [#14785](https://github.com/react/react/issues/14785) | defaultValue on a submit or reset input isn't shown at first. | 2 | 1 | Fixed in [`7c8490a`](https://github.com/sebmck/react/commit/7c8490ac0f) |
@@ -232,7 +232,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#10389](https://github.com/react/react/issues/10389) | \<video muted> gets no muted attribute on the client, only the property. | 3 | 1 | Open |
 | [#34663](https://github.com/react/react/issues/34663) | On custom elements, aria-invalid={true} becomes an empty attribute, and setting a property that only has a getter, like form, throws. | 3 | 2 | Open |
 | [#34142](https://github.com/react/react/issues/34142) | Temporal objects cannot be passed to Client Components. | 3 | 2 | Open |
-| [#33341](https://github.com/react/react/issues/33341) | \<title>{name} \| Page\</title> gives an empty title, and on the client there's not even a warning. | 3 | 2 | Open |
+| [#33341](https://github.com/react/react/issues/33341) | \<title>{name} \| Page\</title> gives an empty title, and on the client there's not even a warning. | 3 | 2 | Fixed in [`57bcdce`](https://github.com/sebmck/react/commit/57bcdce389) |
 | [#32251](https://github.com/react/react/issues/32251) | aria-disabled={true} on a custom element becomes an empty attribute, which doesn't mean true to screen readers. | 3 | 2 | Open |
 | [#25038](https://github.com/react/react/issues/25038) | If the root renders nothing but the server sent HTML, the HTML stays without an error. | 3 | 2 | Open |
 | [#24740](https://github.com/react/react/issues/24740) | hidden="until-found" is turned into a plain hidden attribute, so browser search can't find the content. | 3 | 2 | Open |
@@ -242,8 +242,8 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#9402](https://github.com/react/react/issues/9402) | A number input shows "01" while the state is 1. | 3 | 2 | Open |
 | [#29757](https://github.com/react/react/issues/29757) | Asks for a built-in way to give one element several refs. | 3 | 3 | Open |
 | [#28574](https://github.com/react/react/issues/28574) | An item that was added optimistically is there twice while another action is still running. | 3 | 3 | Open |
-| [#27524](https://github.com/react/react/issues/27524) | Virtual lists go blank for a moment when scrolling fast with createRoot, because the update comes after the browser paints. | 3 | 3 | Open |
-| [#27128](https://github.com/react/react/issues/27128) | preventDefault in onClick of a checkbox still calls onChange, so state and checkbox disagree. | 3 | 3 | Open |
+| [#27524](https://github.com/react/react/issues/27524) | Virtual lists go blank for a moment when scrolling fast with createRoot, because the update comes after the browser paints. | 3 | 3 | Fixed in [`4dffb80`](https://github.com/sebmck/react/commit/4dffb80c67) |
+| [#27128](https://github.com/react/react/issues/27128) | preventDefault in onClick of a checkbox still calls onChange, so state and checkbox disagree. | 3 | 3 | Fixed in [`ec13b33`](https://github.com/sebmck/react/commit/ec13b33b77) |
 | [#25082](https://github.com/react/react/issues/25082) | A transition doesn't wait for new Suspense boundaries inside of what it shows. | 3 | 3 | Open |
 | [#23299](https://github.com/react/react/issues/23299) | [iOS only] Reset on a time input goes back to the last value and not to empty, and onChange doesn't fire. | 3 | 3 | Open |
 | [#15739](https://github.com/react/react/issues/15739) | [Chrome only since Firefox 105] The browser doesn't remember what was typed in controlled inputs. | 3 | 3 | Open |
@@ -253,7 +253,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#11826](https://github.com/react/react/issues/11826) | onBlur isn't called when a focused input becomes disabled. | 3 | 3 | Open |
 | [#10657](https://github.com/react/react/issues/10657) | If the browser restores the values of a form, React does not know about them after hydration. | 3 | 3 | Open |
 | [#10382](https://github.com/react/react/issues/10382) | Moving the last row to the front moves all other rows instead. | 3 | 3 | Open |
-| [#9023](https://github.com/react/react/issues/9023) | preventDefault in onClick of a checkbox doesn't stop onChange. | 3 | 3 | Open |
+| [#9023](https://github.com/react/react/issues/9023) | preventDefault in onClick of a checkbox doesn't stop onChange. | 3 | 3 | Fixed in [`ec13b33`](https://github.com/sebmck/react/commit/ec13b33b77) |
 | [#3926](https://github.com/react/react/issues/3926) | [input methods for Chinese, Japanese and Korean] onChange fires for every step while composing. | 3 | 3 | Open |
 | [#38403](https://github.com/react/react/issues/38403) | An effect's cleanup can't tell if an Activity was hidden or the component was removed. | 3 | 4 | Open |
 | [#38155](https://github.com/react/react/issues/38155) | If a boundary is replaced before it hydrated, its title stays in the head next to the new one. | 3 | 4 | Open |

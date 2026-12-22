@@ -91,6 +91,8 @@ export const setCurrentUpdatePriority = $$$config.setCurrentUpdatePriority;
 export const getCurrentUpdatePriority = $$$config.getCurrentUpdatePriority;
 export const resolveUpdatePriority = $$$config.resolveUpdatePriority;
 export const trackSchedulerEvent = $$$config.trackSchedulerEvent;
+// Optional.
+export const scheduleBeforePaint = $$$config.scheduleBeforePaint;
 export const resolveEventType = $$$config.resolveEventType;
 export const resolveEventTimeStamp = $$$config.resolveEventTimeStamp;
 export const shouldAttemptEagerTransition =
@@ -205,6 +207,10 @@ export const isViewTransitionEnabledInPersistenceMode =
 //     (optional)
 // -------------------
 export const isSuspenseInstancePending = $$$config.isSuspenseInstancePending;
+// Optional, for renderers that can hydrate before everything is there.
+export const getEndOfLoadingHTML =
+  $$$config.getEndOfLoadingHTML || (() => null);
+export const waitForHTML = $$$config.waitForHTML;
 export const isSuspenseInstanceFallback = $$$config.isSuspenseInstanceFallback;
 export const getSuspenseInstanceFallbackErrorDetails =
   $$$config.getSuspenseInstanceFallbackErrorDetails;

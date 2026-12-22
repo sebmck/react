@@ -1015,7 +1015,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
   });
 
   describe('native graph values', () => {
-    // @gate FIXME
     it('keeps undefined object properties', () =>
       runGraph({
         nodes: {

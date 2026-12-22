@@ -20,13 +20,16 @@ import {
   isCheckable,
   updateValueIfChanged,
 } from '../../client/inputValueTracking';
-import {enqueueStateRestore} from '../ReactDOMControlledComponent';
+import {
+  enqueueStateRestore,
+  restoreStateIfNeeded,
+} from '../ReactDOMControlledComponent';
 
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
 function registerEvents() {
-  registerTwoPhaseEvent('onChange', ['change', 'click', 'input']);
+  registerTwoPhaseEvent('onChange');
 }
 
 /**
@@ -98,26 +101,11 @@ function extractEvents(
     case 'reset':
       if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
         // The browser resets the fields after this event, but only if no handler
-        // prevents that. So this has to run after all of them.
-        dispatchQueue.push({
-          event: new SyntheticEvent(
-            'onReset',
-            'reset',
-            null,
-            nativeEvent,
-            nativeEventTarget,
-          ),
-          listeners: [
-            {
-              instance: null,
-              listener() {
-                if (!nativeEvent.defaultPrevented) {
-                  enqueueStateRestore(nativeEventTarget as any as Node);
-                }
-              },
-              currentTarget: nativeEventTarget as any,
-            },
-          ],
+        // prevents that.
+        runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
+          if (!nativeEvent.defaultPrevented) {
+            enqueueStateRestore(nativeEventTarget as any as Node);
+          }
         });
       }
       return;
@@ -128,6 +116,17 @@ function extractEvents(
   (nativeEvent as any)._reactHandled = true;
   // Flag this event loop as needing state restore.
   enqueueStateRestore(nativeEventTarget as any as Node);
+  if (domEventName === 'click') {
+    const changeIndex = dispatchQueue.length + 1;
+    runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
+      if (nativeEvent.defaultPrevented) {
+        // The browser is going to undo the change, so there won't be one. It does
+        // that after the event, also if the state is something else by then.
+        dispatchQueue.splice(changeIndex, 1);
+        setTimeout(restoreAfterClick, 0, nativeEventTarget);
+      }
+    });
+  }
   queueTwoPhaseEvent(
     dispatchQueue,
     targetInst,
@@ -137,6 +136,25 @@ function extractEvents(
     nativeEvent,
     nativeEventTarget,
   );
+}
+
+// Handlers of the same native event that were found later still run after this.
+function runAfterHandlers(
+  dispatchQueue: DispatchQueue,
+  nativeEvent: AnyNativeEvent,
+  target: any,
+  callback: () => void,
+) {
+  dispatchQueue.push({
+    event: new SyntheticEvent('onChange', 'change', null, nativeEvent, target),
+    listeners: [{instance: null, listener: callback, currentTarget: target}],
+  });
+}
+
+function restoreAfterClick(target: any) {
+  updateValueIfChanged(target);
+  enqueueStateRestore(target);
+  restoreStateIfNeeded();
 }
 
 export {registerEvents, extractEvents};

@@ -16,6 +16,7 @@ async function loadServer(folder) {
     stdin: {
       contents: `module.exports = {
         React: require('react'),
+        ReactDOM: require('react-dom'),
         ReactDOMServer: require('react-dom/server.node'),
       };`,
       resolveDir: folder,
@@ -48,9 +49,9 @@ async function waitForServer() {
 // Renders the app to HTML once. Both builds hydrate the same HTML, in the same
 // pieces: `shell` is there first, and each of `laterHTML` comes when some more
 // data was there on the server.
-async function renderPage({React, ReactDOMServer}, tree, random) {
+async function renderPage({React, ReactDOM, ReactDOMServer}, tree, random) {
   const app = createAppState(true);
-  const App = createComponents({React}, app);
+  const App = createComponents({React, ReactDOM}, app);
   const output = new PassThrough();
   let html = '';
   output.setEncoding('utf8');

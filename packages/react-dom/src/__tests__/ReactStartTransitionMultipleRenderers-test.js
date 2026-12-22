@@ -90,9 +90,13 @@ describe('ReactStartTransitionMultipleRenderers', () => {
   afterEach(() => {
     document.body.removeChild(container);
     // Undo the mocks that share these modules between two copies of a renderer.
-    jest.mock('shared/ReactSharedInternals', () =>
-      jest.requireActual('react/src/ReactSharedInternalsClient'),
-    );
+    if (gate(flags => flags.source)) {
+      jest.mock('shared/ReactSharedInternals', () =>
+        jest.requireActual('react/src/ReactSharedInternalsClient'),
+      );
+    } else {
+      jest.dontMock('react');
+    }
     jest.mock('scheduler', () => jest.requireActual('scheduler/unstable_mock'));
   });
 
@@ -148,10 +152,16 @@ describe('ReactStartTransitionMultipleRenderers', () => {
 
   it('a Transition in an event handler is not held in any renderer by an Action from another event', async () => {
     // Load a second copy of the renderer that shares the same copy of React.
-    const SharedInternals = require('shared/ReactSharedInternals');
+    const SharedReact = React;
     const SharedScheduler = Scheduler;
-    jest.resetModules();
-    jest.doMock('shared/ReactSharedInternals', () => SharedInternals);
+    if (gate(flags => flags.source)) {
+      const SharedInternals = require('shared/ReactSharedInternals');
+      jest.resetModules();
+      jest.doMock('shared/ReactSharedInternals', () => SharedInternals);
+    } else {
+      jest.resetModules();
+      jest.doMock('react', () => SharedReact);
+    }
     jest.doMock('scheduler', () => SharedScheduler);
     const OtherReactDOMClient = require('react-dom/client');
     expect(OtherReactDOMClient).not.toBe(ReactDOMClient);

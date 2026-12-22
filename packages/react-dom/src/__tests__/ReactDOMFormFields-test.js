@@ -15,6 +15,7 @@ describe('ReactDOMFormFields', () => {
   let React;
   let ReactDOM;
   let ReactDOMClient;
+  let ReactDOMServer;
   let act;
   let assertConsoleErrorDev;
   let container;
@@ -26,6 +27,7 @@ describe('ReactDOMFormFields', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
+    ReactDOMServer = require('react-dom/server');
     act = require('internal-test-utils').act;
     assertConsoleErrorDev =
       require('internal-test-utils').assertConsoleErrorDev;
@@ -470,5 +472,333 @@ describe('ReactDOMFormFields', () => {
       select.dispatchEvent(new Event('focusin', {bubbles: true})),
     );
     expect(select.value).toBe('a');
+  });
+
+  it('keeps all changes from before hydration if the fields share a component', async () => {
+    let state;
+    function App() {
+      const [values, setValues] = React.useState({
+        text: '',
+        textarea: '',
+        checkbox: false,
+        radio: 'a',
+        select: 'a',
+      });
+      state = values;
+      const change = (name, value) =>
+        setValues(previous => ({...previous, [name]: value}));
+      return (
+        <>
+          <input
+            id="text"
+            value={values.text}
+            onChange={e => change('text', e.target.value)}
+          />
+          <textarea
+            id="textarea"
+            value={values.textarea}
+            onChange={e => change('textarea', e.target.value)}
+          />
+          <input
+            id="checkbox"
+            type="checkbox"
+            checked={values.checkbox}
+            onChange={e => change('checkbox', e.target.checked)}
+          />
+          {['a', 'b'].map(option => (
+            <input
+              key={option}
+              id={'radio-' + option}
+              type="radio"
+              name="radio"
+              checked={values.radio === option}
+              onChange={() => change('radio', option)}
+            />
+          ))}
+          <select
+            id="select"
+            value={values.select}
+            onChange={e => change('select', e.target.value)}>
+            <option>a</option>
+            <option>b</option>
+          </select>
+        </>
+      );
+    }
+    const changed = {
+      text: 'hi',
+      textarea: 'hey',
+      checkbox: true,
+      radio: 'b',
+      select: 'b',
+    };
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    find('text').value = 'hi';
+    find('textarea').value = 'hey';
+    find('checkbox').checked = true;
+    find('radio-b').checked = true;
+    find('select').value = 'b';
+
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    jest.runAllTimers();
+    expect(state).toEqual(changed);
+    expect({
+      text: find('text').value,
+      textarea: find('textarea').value,
+      checkbox: find('checkbox').checked,
+      radio: find('radio-b').checked ? 'b' : 'a',
+      select: find('select').value,
+    }).toEqual(changed);
+  });
+
+  it.each(['input', 'checkbox', 'textarea', 'select'])(
+    'keeps a change of a %s from before hydration if another field sets its state',
+    async kind => {
+      function App() {
+        const [text, setText] = React.useState('');
+        const [value, setValue] = React.useState('');
+        const onChange = event => {
+          const {checked, value: newValue} = event.target;
+          log.push(kind === 'checkbox' ? checked : newValue);
+          setValue(kind === 'checkbox' ? String(checked) : newValue);
+        };
+        return (
+          <>
+            <input
+              id="first"
+              value={text}
+              onChange={event => {
+                setText(event.target.value);
+                setValue(kind === 'checkbox' ? '' : 'from first');
+              }}
+            />
+            {kind === 'input' ? (
+              <input id="second" value={value} onChange={onChange} />
+            ) : kind === 'checkbox' ? (
+              <input
+                id="second"
+                type="checkbox"
+                checked={value === 'true'}
+                title={text}
+                onChange={onChange}
+              />
+            ) : kind === 'textarea' ? (
+              <textarea id="second" value={value} onChange={onChange} />
+            ) : (
+              <select id="second" value={value} onChange={onChange}>
+                <option value="" />
+                <option>from first</option>
+                <option>two</option>
+              </select>
+            )}
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('first').value = 'one';
+      if (kind === 'checkbox') {
+        find('second').checked = true;
+      } else {
+        find('second').value = 'two';
+      }
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      jest.runAllTimers();
+      const expected = kind === 'checkbox' ? true : 'two';
+      expect(log).toEqual([expected]);
+      expect(find('first').value).toBe('one');
+      expect(find('second')[kind === 'checkbox' ? 'checked' : 'value']).toBe(
+        expected,
+      );
+    },
+  );
+
+  it.each(['in another form', 'removed', 'disabled', 'not reaching React'])(
+    'writes a field that waited for a change from before hydration that is %s',
+    async kind => {
+      let setOther;
+      function App() {
+        const [text, setText] = React.useState('');
+        const [other, _setOther] = React.useState('a');
+        setOther = _setOther;
+        const changed = text !== '';
+        const onChange = () => {};
+        return (
+          <>
+            <input
+              id="text"
+              value={text}
+              onChange={e => setText(e.target.value)}
+            />
+            <form>
+              <input
+                id="a"
+                type="radio"
+                name="radio"
+                checked={other === 'a'}
+                onChange={onChange}
+              />
+              {kind === 'removed' && changed ? null : (
+                <input
+                  id="b"
+                  type="radio"
+                  name="radio"
+                  disabled={kind === 'disabled' && changed}
+                  checked={other === 'b'}
+                  onChange={onChange}
+                />
+              )}
+            </form>
+            <form>
+              <input
+                id="c"
+                type="radio"
+                name="radio"
+                checked={!changed}
+                onChange={onChange}
+              />
+              <input
+                id="d"
+                type="radio"
+                name="radio"
+                checked={changed}
+                onChange={onChange}
+              />
+            </form>
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('text').value = 'hi';
+      find('b').checked = true;
+      if (kind === 'not reaching React') {
+        find('b').addEventListener('click', e => e.stopPropagation());
+      }
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      expect(find('text').value).toBe('hi');
+      expect(find('a').checked).toBe(true);
+      expect(find('c').checked).toBe(false);
+      expect(find('d').checked).toBe(true);
+      // Nothing waits anymore.
+      if (kind !== 'removed') {
+        await act(() => setOther('b'));
+        expect(find('b').checked).toBe(true);
+      }
+    },
+  );
+
+  it('shows the state if another listener stops the event', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      const [count, setCount] = React.useState(0);
+      const ref = React.useRef(null);
+      React.useEffect(() => {
+        ref.current.addEventListener('input', event => {
+          event.stopPropagation();
+          ReactDOM.flushSync(() => {
+            if (event.target.value === 'reject') {
+              setCount(n => n + 1);
+            } else {
+              setValue(event.target.value.toUpperCase());
+            }
+          });
+          log.push(event.target.value);
+        });
+      }, []);
+      return (
+        <input
+          id="text"
+          ref={ref}
+          value={value}
+          data-count={count}
+          onChange={() => log.push('onChange')}
+        />
+      );
+    }
+    await act(() => root.render(<App />));
+    const node = find('text');
+    await act(() => typeText(node, 'a'));
+    expect(log).toEqual(['A']);
+    expect(node.value).toBe('A');
+    await act(() => typeText(node, 'reject'));
+    jest.runAllTimers();
+    expect(node.value).toBe('A');
+    expect(log).not.toContain('onChange');
+  });
+
+  it('keeps controlled fields if one has the name "elements"', async () => {
+    await act(() =>
+      root.render(
+        <form id="form">
+          <input id="elements" name="elements" />
+          <Fields />
+          <button id="reset" type="reset" />
+        </form>,
+      ),
+    );
+    // JSDOM doesn't do this by itself.
+    Object.defineProperty(find('form'), 'elements', {value: find('elements')});
+    await fillFields();
+    await act(() => find('reset').click());
+    expect(readFields()).toEqual(filledFields);
+  });
+
+  // Regression tests for #9023 and #27128
+  it('follows the state if a click is prevented', async () => {
+    let setLater = null;
+    function App() {
+      const [checked, setChecked] = React.useState(false);
+      return (
+        <>
+          <input
+            id="controlled"
+            type="checkbox"
+            checked={checked}
+            onClick={e => {
+              e.preventDefault();
+              if (setLater !== null) {
+                setChecked(setLater);
+              }
+            }}
+            onChange={() => log.push('controlled')}
+          />
+          <input
+            id="uncontrolled"
+            type="checkbox"
+            onClick={e => {
+              if (setLater === null) {
+                e.preventDefault();
+              }
+            }}
+            onChange={() => log.push('uncontrolled')}
+          />
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    const click = async id => {
+      await act(() => find(id).click());
+      jest.runAllTimers();
+      return find(id).checked;
+    };
+    jest.useFakeTimers();
+    expect(await click('controlled')).toBe(false);
+    expect(await click('uncontrolled')).toBe(false);
+    expect(log).toEqual([]);
+
+    setLater = true;
+    expect(await click('controlled')).toBe(true);
+    expect(await click('uncontrolled')).toBe(true);
+    setLater = false;
+    expect(await click('controlled')).toBe(false);
+    expect(log).toEqual(['uncontrolled']);
   });
 });

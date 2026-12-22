@@ -30,7 +30,9 @@ describe('ReactFlightWebpackPlugin', () => {
 
   it('finds the JavaScript of a chunk that has other files before it', async () => {
     const webpack = require('webpack');
-    const FlightPlugin = require('react-server-dom-webpack/plugin').default;
+    const plugin = require('react-server-dom-webpack/plugin');
+    // The build exports it directly.
+    const FlightPlugin = plugin.default || plugin;
     const clientRuntime = require.resolve(
       'react-server-dom-webpack/client.browser',
     );

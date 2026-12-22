@@ -9,6 +9,7 @@
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
+import {waitForQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
 
 type ValueTracker = {
   getValue(): string,
@@ -109,15 +110,31 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
   return false;
 }
 
+// Checking a radio button also unchecks another one.
+export function isSameField(target: any, node: any): boolean {
+  return (
+    target === node ||
+    (target.type === 'radio' &&
+      node.type === 'radio' &&
+      target.name === node.name)
+  );
+}
+
 /**
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. React restores the field after the event anyway.
+ * or the change is lost. Call restoreAfterEvent then.
+ *
+ * An update with another value than before does know what it wants, unless the event
+ * is from before hydration.
  */
-export function isChanging(node: any): boolean {
+export function isChanging(node: any, hasNewValue: boolean): boolean {
+  if (waitForQueuedChangeEvent(node)) {
+    return true;
+  }
   const event: any = window.event;
-  if (!event || event._reactHandled) {
+  if (hasNewValue || !event || event._reactHandled) {
     return false;
   }
   switch (event.type) {
@@ -127,11 +144,7 @@ export function isChanging(node: any): boolean {
       const target = event.target;
       const tracker = node._valueTracker;
       return (
-        (target === node ||
-          // Checking a radio button also unchecks another one.
-          (target.type === 'radio' &&
-            node.type === 'radio' &&
-            target.name === node.name)) &&
+        isSameField(target, node) &&
         !!tracker &&
         tracker.getValue() !== getTrackedValue(node)
       );

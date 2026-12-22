@@ -15,11 +15,7 @@
 const fs = require('fs');
 const {chromium} = require('playwright');
 const {findBuilds, bundleWithBuild, getMedian} = require('./builds');
-const {
-  JS_FLAGS,
-  startCounters,
-  findRendererProcess,
-} = require('./src/count-instructions');
+const {JS_FLAGS, startCounters, findRendererProcess} = require('./counters');
 
 const ROWS = Number(process.env.ROWS || 200);
 const ROUNDS = Number(process.env.ROUNDS || 3);

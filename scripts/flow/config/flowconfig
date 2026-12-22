@@ -30,6 +30,8 @@ unsafe-object-assign=off
 
 [options]
 munge_underscores=false
+# ReactFlightClient alone can need more than the 100 seconds that Flow allows for a file.
+merge_timeout=300
 react.custom_jsx_typing=true
 
 # Use the test implementations to type flags supplied by the host.

@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {ReactContext} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
@@ -16,19 +17,17 @@ import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
+
 import {
   mountChildFibers,
   resetChildReconcilerOnUnwind,
 } from './ReactChildFiber';
 import {
   Added,
-  MAX_COMPARED_DEPTH,
   canAddElement,
   needsFiberToAdd,
   forEachDirectUpdate,
-  getComparedDepth,
   isText,
-  setComparedDepth,
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
@@ -59,13 +58,13 @@ import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
-  forgetMounts,
   isEarlyRenderedType,
   keepMounts,
   mountEarly,
   takeMount,
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
+import {popProvider, pushProvider} from './ReactFiberNewContext';
 import {
   NoPlainNodes,
   hasPlainChildren,
@@ -153,6 +152,10 @@ export function getHostContextInside(
     : context;
 }
 
+// This is recursive, but a tree can be deeper than the stack. What's deeper gets fibers.
+const MAX_MOUNTED_DEPTH = 100;
+let mountedDepth: number = 0;
+
 // Creates the children of a new fiber. Returns false if it's made of anything else than
 // elements, text and components. Its instances are created later, once it's sure that
 // nothing next to it needs a fiber, or they would all be created again.
@@ -162,11 +165,10 @@ function mount(
   container: Container,
   renderLanes: Lanes,
 ): boolean {
-  const depth = getComparedDepth();
-  if (depth >= MAX_COMPARED_DEPTH) {
+  if (mountedDepth >= MAX_MOUNTED_DEPTH) {
     return false;
   }
-  setComparedDepth(depth + 1);
+  mountedDepth++;
   if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
     // If it's a component, it sets this again when it renders.
     fiber.actualStartTime = getProfilerTime();
@@ -174,7 +176,7 @@ function mount(
   if (!mountNode(fiber, hostContext, container, renderLanes)) {
     return false;
   }
-  setComparedDepth(depth);
+  mountedDepth--;
   if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
     const ownDuration = isEarlyRenderedType(fiber)
       ? (fiber.selfBaseDuration as any)
@@ -217,6 +219,25 @@ function mountNode(
       return true;
     case Fragment:
       return mountChildren(fiber, props, hostContext, container, renderLanes);
+    case ContextProvider: {
+      if (__DEV__ && !('value' in props)) {
+        // The normal way to mount it warns about this.
+        return false;
+      }
+      const context: ReactContext<any> = fiber.type;
+      pushProvider(fiber, context, props.value);
+      try {
+        return mountChildren(
+          fiber,
+          props.children,
+          hostContext,
+          container,
+          renderLanes,
+        );
+      } finally {
+        popProvider(context, fiber);
+      }
+    }
     case ClassComponent:
     case FunctionComponent:
     case ForwardRef:
@@ -440,7 +461,7 @@ export function createDirectly(
   const hostContext = getHostContextInside(parent, parentWithFiber);
   const container = getRootHostContainer();
   let didMount = false;
-  const depth = getComparedDepth();
+  mountedDepth = 0;
   try {
     didMount = __DEV__
       ? runWithFiberInDEV(
@@ -455,7 +476,6 @@ export function createDirectly(
   } catch {
     // It throws again when it renders with a fiber.
   }
-  setComparedDepth(depth);
   if (!didMount) {
     // It may still have the promises that it unwrapped, for a next attempt. But the one
     // that comes next is for something else.
@@ -491,7 +511,6 @@ const removedTrees: Array<Fiber> = [];
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
   previousSiblings.clear();
-  forgetMounts();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }

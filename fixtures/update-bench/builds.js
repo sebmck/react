@@ -3,21 +3,31 @@
 const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
-const {chromium} = require('playwright');
+const playwright = require('playwright');
+const {FAST_BUILD_MARKER} = require('./build');
 
 const PACKAGES = ['react', 'react-dom', 'scheduler'];
 
 // Each argument is a folder that has react, react-dom and scheduler in it.
-function findBuilds(folders) {
+function findBuilds(folders, {allowFastBuilds = false} = {}) {
   return folders.map(folder => {
-    const root = path.resolve(folder);
+    const given = path.resolve(folder);
+    // Bundlers follow links in some imports. If the folder is a link, like /tmp on a
+    // Mac, an app would get two copies of React.
+    const root = fs.existsSync(given) ? fs.realpathSync(given) : given;
     for (const name of PACKAGES) {
       if (!fs.existsSync(path.join(root, name, 'package.json'))) {
         console.error(`There's no build of ${name} in ${root}.`);
         process.exit(2);
       }
     }
-    return {name: path.basename(root), root};
+    if (!allowFastBuilds && fs.existsSync(path.join(root, FAST_BUILD_MARKER))) {
+      console.error(
+        `${root} was built with FAST=1. That isn't what we ship, so it can't be measured.`
+      );
+      process.exit(2);
+    }
+    return {name: path.basename(given), root};
   });
 }
 
@@ -62,6 +72,7 @@ async function bundleWithBuild(build, file, options) {
     ...options,
     define,
     plugins: [
+      ...(options?.plugins ?? []),
       {
         name: 'react-from-build',
         setup(bundler) {
@@ -84,11 +95,46 @@ async function bundleWithBuild(build, file, options) {
   return result.outputFiles[0];
 }
 
+// Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this
+// version of Playwright would download another one, and returns null without any.
+async function launchBrowser(name = process.env.BROWSER || 'chromium') {
+  if (name === 'chrome') {
+    // Google's own build of what people use. It has to be chrome-headless-shell, because the
+    // Chrome that's installed shows up in the Dock each time that it starts.
+    return playwright.chromium.launch({
+      executablePath: process.env.CHROME,
+      args: ['--js-flags=--expose-gc'],
+    });
+  }
+  const type = playwright[name];
+  const options = {
+    // Lets a page collect garbage before it measures something.
+    chromium: {args: ['--js-flags=--expose-gc']},
+    // It rounds times to a millisecond otherwise.
+    firefox: {firefoxUserPrefs: {'privacy.reduceTimerPrecision': false}},
+  }[name];
+  const expected = type.executablePath();
+  if (fs.existsSync(expected) || name === 'chromium') {
+    return type.launch(options);
+  }
+  const folder = expected.slice(0, expected.indexOf(`${path.sep}${name}-`));
+  const installed =
+    fs.existsSync(folder) &&
+    fs.readdirSync(folder).find(it => it.startsWith(`${name}-`));
+  if (!installed) {
+    return null;
+  }
+  const version = path.relative(folder, expected).split(path.sep)[0];
+  return type.launch({
+    ...options,
+    executablePath: expected.replace(version, installed),
+  });
+}
+
 // Runs a callback with a page in a new browser, so that nothing is left over
 // from what was measured before.
 async function withNewPage(script, callback) {
-  // Lets a page collect garbage before it measures something.
-  const browser = await chromium.launch({args: ['--js-flags=--expose-gc']});
+  const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
@@ -97,7 +143,8 @@ async function withNewPage(script, callback) {
     // can make the faster of two builds look slower.
     await page.evaluate(() => {
       window.collectRecentGarbage = () =>
-        window.gc({type: 'minor', execution: 'sync'});
+        // Only Chromium has this.
+        window.gc?.({type: 'minor', execution: 'sync'});
     });
     await page.addScriptTag({content: script});
     return await callback(page);
@@ -173,8 +220,10 @@ module.exports = {
   UNCLEAR,
   addCopy,
   describeSpeedup,
+  resolveInBuild,
   findBuilds,
   bundleWithBuild,
+  launchBrowser,
   withNewPage,
   getMedian,
   getTypicalDuration,

@@ -200,7 +200,7 @@ import {
   OffscreenLane,
   SyncUpdateLanes,
   UpdateLanes,
-  claimNextTransitionDeferredLane,
+  getTransitionDeferredLane,
   checkIfRootIsPrerendering,
   includesOnlyViewTransitionEligibleLanes,
   isGestureRender,
@@ -407,6 +407,7 @@ import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
+  getPermanentFiber,
   markTreeUnsettled,
   warnIfPermanentFibersPointElsewhereInDEV,
 } from './ReactFiberPermanentFiber';
@@ -429,6 +430,7 @@ import {
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
+  rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
 import {discardDirectUpdates} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
@@ -621,6 +623,10 @@ let didScheduleUpdateDuringPassiveEffects = false;
 const NESTED_PASSIVE_UPDATE_LIMIT = 50;
 let nestedPassiveUpdateCount: number = 0;
 let rootWithPassiveNestedUpdates: FiberRoot | null = null;
+// DEV-only. The components whose effects made those updates, and whether something
+// else updated since the last one.
+let fibersWithPassiveNestedUpdates: WeakSet<Fiber> = new WeakSet();
+let didUpdateBetweenPassiveEffects = false;
 
 let isRunningInsertionEffect = false;
 
@@ -771,7 +777,10 @@ export function requestDeferredLane(): Lane {
       workInProgressDeferredLane = OffscreenLane;
     } else {
       // Everything else is spawned as a transition.
-      workInProgressDeferredLane = claimNextTransitionDeferredLane();
+      workInProgressDeferredLane = getTransitionDeferredLane(
+        workInProgressRoot as any,
+        workInProgressRootEntangledRenderLanes,
+      );
     }
   }
 
@@ -824,6 +833,25 @@ export function peekDeferredLane(): Lane {
   return workInProgressDeferredLane;
 }
 
+// An update from outside of React usually means that nothing loops. But an effect
+// that loops can also start a request each time, so its result doesn't say that. It
+// does if the next update is from the effect of another component.
+function trackPassiveNestedUpdateInDEV(): void {
+  if (currentDebugFiber === null) {
+    return;
+  }
+  const fiber = getPermanentFiber(currentDebugFiber);
+  if (
+    didUpdateBetweenPassiveEffects &&
+    !fibersWithPassiveNestedUpdates.has(fiber)
+  ) {
+    nestedPassiveUpdateCount = 0;
+    fibersWithPassiveNestedUpdates = new WeakSet();
+  }
+  didUpdateBetweenPassiveEffects = false;
+  fibersWithPassiveNestedUpdates.add(fiber);
+}
+
 export function scheduleUpdateOnFiber(
   root: FiberRoot,
   fiber: Fiber,
@@ -838,6 +866,7 @@ export function scheduleUpdateOnFiber(
   if (__DEV__) {
     if (isFlushingPassiveEffects) {
       didScheduleUpdateDuringPassiveEffects = true;
+      trackPassiveNestedUpdateInDEV();
     }
   }
 
@@ -897,7 +926,7 @@ export function scheduleUpdateOnFiber(
       // ones before it, even if some of those haven't rendered yet.
       nestedUpdateCount = 0;
       if (__DEV__) {
-        nestedPassiveUpdateCount = 0;
+        didUpdateBetweenPassiveEffects = true;
       }
     }
 
@@ -1919,7 +1948,6 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     includesBlockingLane(entangledLanes) ||
     isGestureRender(lanes) ||
     workInProgressSuspendedReason === SuspendedOnError ||
-    workInProgressRootConcurrentErrors !== null ||
     workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
     // Some boundaries wait for the next retry, and that has to look at all of them.
@@ -1949,7 +1977,11 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // The render got to the end. It may still not commit, for example because
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
-  root.finishedRender = getPausableRender(root, lanes);
+  root.finishedRender =
+    // After an error, all of it renders again.
+    workInProgressRootConcurrentErrors === null
+      ? getPausableRender(root, lanes)
+      : null;
 }
 
 // Called when a render got to something that has to hydrate first. It can continue
@@ -2376,10 +2408,17 @@ function handleThrow(root: FiberRoot, thrownValue: any): void {
     workInProgressSuspendedReason = SuspendedOnHydration;
   } else {
     // This is a regular error.
-    const isWakeable =
-      thrownValue !== null &&
-      typeof thrownValue === 'object' &&
-      typeof thrownValue.then === 'function';
+    let isWakeable = false;
+    try {
+      isWakeable =
+        thrownValue !== null &&
+        typeof thrownValue === 'object' &&
+        typeof thrownValue.then === 'function';
+    } catch (error) {
+      // Reading from it can throw, for example if it's a proxy that was revoked. Then
+      // that's the error, because everything that handles it would fail as well.
+      thrownValue = error;
+    }
 
     workInProgressSuspendedReason = isWakeable
       ? // A wakeable object was thrown by a legacy Suspense implementation.
@@ -3142,7 +3181,7 @@ function throwAndUnwindWorkLoop(
   // Return to the normal work loop. This will unwind the stack, and potentially
   // result in showing a fallback.
   resetSuspendedWorkLoopOnUnwind(unitOfWork);
-  markThrew(unitOfWork, suspendedReason !== SuspendedOnError);
+  markThrew(unitOfWork);
 
   const returnFiber = unitOfWork.return;
   try {
@@ -3290,10 +3329,14 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags} = unitOfWork;
+  const {flags, memoizedState, updateQueue} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
+  if (rendersWithKeptHooks(unitOfWork)) {
+    unitOfWork.memoizedState = memoizedState;
+    unitOfWork.updateQueue = updateQueue;
+  }
   // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
 }
@@ -4370,7 +4413,7 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (hydration !== null) {
+  if ((hydration as any) !== null) {
     hydration.flushHydrationEvents();
   }
 
@@ -4728,6 +4771,7 @@ function flushPassiveEffectsImpl() {
       }
     } else {
       nestedPassiveUpdateCount = 0;
+      fibersWithPassiveNestedUpdates = new WeakSet();
     }
     isFlushingPassiveEffects = false;
     didScheduleUpdateDuringPassiveEffects = false;
@@ -5287,10 +5331,17 @@ function commitDoubleInvokeEffectsInDEV(root: FiberRoot) {
 }
 
 let didWarnStateUpdateForNotYetMountedComponent: Set<string> | null = null;
-export function warnAboutUpdateOnNotYetMountedFiberInDEV(fiber: Fiber) {
+export function warnAboutUpdateOnNotYetMountedFiberInDEV(
+  fiber: Fiber,
+  isHydrating: boolean,
+) {
   if (__DEV__) {
     if ((executionContext & RenderContext) !== NoContext) {
       // We let the other warning about render phase updates deal with this one.
+      return;
+    }
+    if (isHydrating && (executionContext & CommitContext) !== NoContext) {
+      // A custom element that got its properties can fire an event, or throw an error.
       return;
     }
 

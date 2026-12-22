@@ -1,5 +1,8 @@
 'use strict';
 
+// Counts the instructions that the process of a page takes, for instructions.js,
+// library-apps.js and devtools-updates.js.
+
 const {spawn} = require('child_process');
 const path = require('path');
 const readline = require('readline');
@@ -11,7 +14,7 @@ const JS_FLAGS = '--single-threaded --random-seed=1 --hash-seed=1';
 function startCounters() {
   const child = spawn(
     'python3',
-    [path.join(__dirname, '../process-counters.py')],
+    [path.join(__dirname, 'process-counters.py')],
     {
       stdio: ['pipe', 'pipe', 'inherit'],
     }

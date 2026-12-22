@@ -1,12 +1,12 @@
 'use strict';
 
-const rollup = require('rollup');
-const babel = require('@rollup/plugin-babel').babel;
 const closure = require('./plugins/closure-plugin');
-const flowRemoveTypes = require('flow-remove-types');
-const prettier = require('rollup-plugin-prettier');
+const {
+  groupFunctions,
+  simplify,
+  declareVariablesOnce,
+} = require('./plugins/compression-plugins');
 const replace = require('@rollup/plugin-replace');
-const stripBanner = require('rollup-plugin-strip-banner');
 const chalk = require('chalk');
 const resolve = require('@rollup/plugin-node-resolve').nodeResolve;
 const fs = require('fs');
@@ -17,6 +17,7 @@ const Bundles = require('./bundles');
 const Stats = require('./stats');
 const sizes = require('./plugins/sizes-plugin');
 const useForks = require('./plugins/use-forks-plugin');
+const cachedTransforms = require('./plugins/cached-transforms-plugin');
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
 const dynamicImports = require('./plugins/dynamic-imports');
 const externalRuntime = require('./plugins/external-runtime-plugin');
@@ -36,6 +37,11 @@ const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
 // The syntax of the ES modules for apps, besides import and export. It's the same
 // as in the CommonJS files, so that their speed can be compared.
 const ES_MODULE_LANGUAGE = 'ECMASCRIPT5_STRICT';
+
+// Makes the same packages without Closure, and with Rolldown for all of them. They
+// behave the same, so this is for checking behavior, and takes a second. It isn't what
+// we ship, so its size, memory and speed mean nothing.
+const IS_FAST_BUILD = process.env.FAST_BUILD === '1';
 
 // Default to building in experimental mode. If the release channel is set via
 // an environment variable, then check if it's "experimental".
@@ -325,20 +331,71 @@ function getPlugins(
     const isProfiling = isProfilingBundleType(bundleType);
 
     const needsMinifiedByClosure =
-      (bundleType !== ESM_PROD || usesRolldown(bundle, bundleType)) &&
+      !IS_FAST_BUILD &&
+      (bundleType !== ESM_PROD || isBundleOfESModules(bundle, bundleType)) &&
       bundleType !== ESM_DEV;
+    const needsCompression =
+      !IS_FAST_BUILD && isBundleOfESModules(bundle, bundleType);
+
+    const getFileTransforms = () => {
+      const babel = require('@rollup/plugin-babel').babel;
+      const flowRemoveTypes = require('flow-remove-types');
+      const stripBanner = require('rollup-plugin-strip-banner');
+      return [
+        {
+          name: 'rollup-plugin-flow-remove-types',
+          transform(code) {
+            const transformed = flowRemoveTypes(code);
+            return {
+              code: transformed.toString(),
+              map: null,
+            };
+          },
+        },
+        // Remove license headers from individual modules
+        stripBanner({
+          exclude: 'node_modules/**/*',
+        }),
+        // Compile to ES2015.
+        babel(
+          getBabelConfig(
+            updateBabelOptions,
+            bundleType,
+            packageName,
+            !isProduction,
+            bundle
+          )
+        ),
+        // Remove 'use strict' from individual source files.
+        {
+          name: "remove 'use strict'",
+          transform(source) {
+            return source.replace(/['"]use strict["']/g, '');
+          },
+        },
+        // Turn __DEV__ and process.env checks into constants.
+        replace({
+          preventAssignment: true,
+          values: {
+            __DEV__: isProduction ? 'false' : 'true',
+            __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
+            'process.env.NODE_ENV': isProduction
+              ? "'production'"
+              : "'development'",
+            __EXPERIMENTAL__,
+          },
+        }),
+      ];
+    };
 
     return [
       // Keep dynamic imports as externals
       dynamicImports(),
-      {
-        name: 'rollup-plugin-flow-remove-types',
-        transform(code) {
-          const transformed = flowRemoveTypes(code);
-          return {
-            code: transformed.toString(),
-            map: null,
-          };
+      // Rollup leaves calls of require as they are.
+      IS_FAST_BUILD && {
+        name: 'external-require-calls',
+        resolveId(id, importer, {kind}) {
+          return kind === 'require-call' ? {id, external: true} : null;
         },
       },
       // Shim any modules that need forking in this environment.
@@ -354,44 +411,26 @@ function getPlugins(
       // Ensure we don't try to bundle any fbjs modules.
       forbidFBJSImports(),
       resolveOwnPackages(),
-      // Use Node resolution mechanism.
-      resolve({
-        // `external` rollup config takes care of marking builtins as externals
-        preferBuiltins: false,
-      }),
-      // Remove license headers from individual modules
-      stripBanner({
-        exclude: 'node_modules/**/*',
-      }),
-      // Compile to ES2015.
-      babel(
-        getBabelConfig(
-          updateBabelOptions,
-          bundleType,
-          packageName,
-          !isProduction,
-          bundle
-        )
-      ),
-      // Remove 'use strict' from individual source files.
-      {
-        name: "remove 'use strict'",
-        transform(source) {
-          return source.replace(/['"]use strict["']/g, '');
-        },
-      },
-      // Turn __DEV__ and process.env checks into constants.
-      replace({
-        preventAssignment: true,
-        values: {
-          __DEV__: isProduction ? 'false' : 'true',
-          __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
-          'process.env.NODE_ENV': isProduction
-            ? "'production'"
-            : "'development'",
-          __EXPERIMENTAL__,
-        },
-      }),
+      // Use Node resolution mechanism. Rolldown can do this itself, and faster.
+      !IS_FAST_BUILD &&
+        resolve({
+          // `external` rollup config takes care of marking builtins as externals
+          preferBuiltins: false,
+        }),
+      ...(IS_FAST_BUILD
+        ? [
+            cachedTransforms(
+              {
+                isProduction,
+                isProfiling,
+                __EXPERIMENTAL__,
+                minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
+                updateBabelOptions: String(updateBabelOptions),
+              },
+              getFileTransforms
+            ),
+          ]
+        : getFileTransforms()),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),
       {
@@ -407,6 +446,7 @@ function getPlugins(
           );
         },
       },
+      needsCompression && groupFunctions(),
       // For production builds, compile with Closure. We do this even for the
       // "non-minified" production builds because Closure is much better at
       // minification than what most applications use. During this step, we do
@@ -452,15 +492,17 @@ function getPlugins(
           // takes care of it.
           renaming: false,
         }),
+      needsCompression && simplify(),
+      needsCompression && declareVariablesOnce(),
       needsMinifiedByClosure &&
         // Add the whitespace back
-        prettier({
+        require('rollup-plugin-prettier')({
           parser: 'flow',
           singleQuote: false,
           trailingComma: 'none',
           bracketSpacing: true,
         }),
-      usesRolldown(bundle, bundleType) && {
+      isBundleOfESModules(bundle, bundleType) && {
         name: 'exports-of-es-modules',
         renderChunk(source) {
           return addExports(source, bundle.entry);
@@ -479,23 +521,25 @@ function getPlugins(
         },
       },
       // Record bundle size.
-      sizes({
-        getSize: (size, gzip) => {
-          const currentSizes = Stats.currentBuildResults.bundleSizes;
-          const recordIndex = currentSizes.findIndex(
-            record =>
-              record.filename === filename && record.bundleType === bundleType
-          );
-          const index = recordIndex !== -1 ? recordIndex : currentSizes.length;
-          currentSizes[index] = {
-            filename,
-            bundleType,
-            packageName,
-            size,
-            gzip,
-          };
-        },
-      }),
+      !IS_FAST_BUILD &&
+        sizes({
+          getSize: (size, gzip) => {
+            const currentSizes = Stats.currentBuildResults.bundleSizes;
+            const recordIndex = currentSizes.findIndex(
+              record =>
+                record.filename === filename && record.bundleType === bundleType
+            );
+            const index =
+              recordIndex !== -1 ? recordIndex : currentSizes.length;
+            currentSizes[index] = {
+              filename,
+              bundleType,
+              packageName,
+              size,
+              gzip,
+            };
+          },
+        }),
     ].filter(Boolean);
   } catch (error) {
     console.error(
@@ -567,6 +611,10 @@ function resolveEntryFork(resolvedEntry, isDev) {
 // Bundles move from Rollup to Rolldown one kind at a time. Both take the same
 // plugins.
 function usesRolldown(bundle, bundleType) {
+  return IS_FAST_BUILD || isBundleOfESModules(bundle, bundleType);
+}
+
+function isBundleOfESModules(bundle, bundleType) {
   return bundleType === ESM_PROD && isESModuleOfApp(bundle);
 }
 
@@ -655,7 +703,7 @@ async function createBundle(bundle, bundleType) {
 
   if (isWatchMode) {
     rollupConfig.output = [rollupOutputOptions];
-    const watcher = rollup.watch(rollupConfig);
+    const watcher = require('rollup').watch(rollupConfig);
     watcher.on('event', async event => {
       switch (event.code) {
         case 'BUNDLE_START':
@@ -676,10 +724,12 @@ async function createBundle(bundle, bundleType) {
     try {
       if (usesRolldown(bundle, bundleType)) {
         await buildWithRolldown(rollupConfig, mainOutputPath, format);
-        writeESModuleEntries(mainOutputPath, bundle.entry);
       } else {
-        const result = await rollup.rollup(rollupConfig);
+        const result = await require('rollup').rollup(rollupConfig);
         await result.write(rollupOutputOptions);
+      }
+      if (isBundleOfESModules(bundle, bundleType)) {
+        writeESModuleEntries(mainOutputPath, bundle.entry);
       }
     } catch (error) {
       console.log(`${chalk.bgRed.black(' OH NOES! ')} ${logKey}\n`);
@@ -701,10 +751,16 @@ async function buildWithRolldown(rollupConfig, outputPath, format) {
     // Rolldown can resolve and replace without plugins. But the bundles that
     // still use Rollup need the plugins, and both should do the same.
     checks: {preferBuiltinFeature: false, bundlerTimings: false},
+    // Closure does this. Rolldown would write `0, false` where a flag was used, and then
+    // Closure can't tell anymore that a function only returns `false`.
+    optimization: {inlineConst: false},
   });
   await result.write({
     file: outputPath,
     format,
+    esModule: false,
+    exports: 'auto',
+    externalLiveBindings: false,
     // React's own comments are only useful in its source.
     comments: {legal: true, annotation: true, jsdoc: false},
   });
@@ -850,6 +906,9 @@ async function buildEverything() {
   await Packaging.copyRNShims();
   await Packaging.prepareNpmPackages();
 
+  if (IS_FAST_BUILD) {
+    return;
+  }
   console.log(Stats.printResults());
   if (!forcePrettyOutput) {
     Stats.saveResults();

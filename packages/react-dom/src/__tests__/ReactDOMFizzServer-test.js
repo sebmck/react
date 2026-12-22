@@ -6784,11 +6784,110 @@ describe('ReactDOMFizzServer', () => {
       expect(getVisibleChildren(document.head)).toEqual(<title>hello</title>);
     });
 
-    it('should warn in dev when given an array of length 2 or more', async () => {
+    it('should join text and values', async () => {
+      function App({name}) {
+        return (
+          <head>
+            <title>
+              {name} | {4}
+              {null}
+              {false}
+            </title>
+          </head>
+        );
+      }
+
+      await act(() => {
+        const {pipe} = renderToPipeableStream(<App name="a & b" />);
+        pipe(writable);
+      });
+      expect(getVisibleChildren(document.head)).toEqual(
+        <title>{'a & b | 4'}</title>,
+      );
+      const title = document.querySelector('title');
+
+      const errors = [];
+      const root = ReactDOMClient.hydrateRoot(
+        document.head,
+        <App name="a & b" />,
+        {
+          onRecoverableError(error) {
+            errors.push(error.message);
+          },
+        },
+      );
+      await waitForAll([]);
+      expect(errors).toEqual([]);
+      expect(document.querySelector('title')).toBe(title);
+      expect(title.textContent).toBe('a & b | 4');
+
+      root.render(<App name="c" />);
+      await waitForAll([]);
+      expect(document.querySelector('title')).toBe(title);
+      expect(title.textContent).toBe('c | 4');
+
+      root.render(null);
+      await waitForAll([]);
+      ReactDOMClient.createRoot(container).render(<title>d | {4}</title>);
+      await waitForAll([]);
+      expect(document.querySelector('title').textContent).toBe('d | 4');
+    });
+
+    it('should hydrate an svg title with text and values', async () => {
+      const App = () => (
+        <svg>
+          <title>
+            {'a & b'}
+            {null} | {1}
+          </title>
+        </svg>
+      );
+      await act(() => {
+        const {pipe} = renderToPipeableStream(<App />);
+        pipe(writable);
+      });
+      const title = container.querySelector('title');
+      expect(title.textContent).toBe('a & b | 1');
+      const errors = [];
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError(error) {
+          errors.push(error.message);
+        },
+      });
+      await waitForAll([]);
+      expect(errors).toEqual([]);
+      expect(container.querySelector('title')).toBe(title);
+    });
+
+    it('should remove the text if there is none anymore', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      const getText = () => document.querySelector('title').textContent;
+      // eslint-disable-next-line no-for-of-loops/no-for-of-loops
+      for (const empty of [null, [null, false], undefined]) {
+        root.render(<title>{['a', 1]}</title>);
+        await waitForAll([]);
+        expect(getText()).toBe('a1');
+        root.render(<title>{empty}</title>);
+        await waitForAll([]);
+        expect(getText()).toBe('');
+        // It doesn't write again if nothing changed.
+        document.title = 'from somewhere else';
+        root.render(<title>{empty}</title>);
+        await waitForAll([]);
+        expect(getText()).toBe('from somewhere else');
+      }
+      root.render(<title dangerouslySetInnerHTML={{__html: 'html'}} />);
+      await waitForAll([]);
+      expect(getText()).toBe('html');
+    });
+
+    it('should warn in dev when given an array with an element', async () => {
       function App() {
         return (
           <head>
-            <title>{['hello1', 'hello2']}</title>
+            <title>
+              hello <b>there</b>
+            </title>
           </head>
         );
       }
@@ -6802,26 +6901,10 @@ describe('ReactDOMFizzServer', () => {
           'or object with a novel `toString` method but found an Array with length 2 instead. ' +
           'Browsers treat all child Nodes of <title> tags as Text content and React expects ' +
           'to be able to convert `children` of <title> tags to a single string value which is why ' +
-          'Arrays of length greater than 1 are not supported. ' +
-          'When using JSX it can be common to combine text nodes and value nodes. ' +
-          'For example: <title>hello {nameOfUser}</title>. ' +
-          'While not immediately apparent, `children` in this case is an Array with length 2. ' +
-          'If your `children` prop is using this form try rewriting it using a template string: ' +
-          '<title>{`hello ${nameOfUser}`}</title>.\n' +
+          'Arrays are only supported if they contain nothing but text.\n' +
           '    in title (at **)\n' +
           '    in App (at **)',
       ]);
-
-      expect(getVisibleChildren(document.head)).toEqual(<title />);
-      const errors = [];
-      ReactDOMClient.hydrateRoot(document.head, <App />, {
-        onRecoverableError(error) {
-          errors.push(error.message);
-        },
-      });
-      await waitForAll([]);
-      expect(errors).toEqual([]);
-      // with float, the title doesn't render on the client or on the server
       expect(getVisibleChildren(document.head)).toEqual(<title />);
     });
 
@@ -11081,6 +11164,38 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
           {'Loading B'}
         </div>,
       );
+    });
+
+    it('does not listen to the page anymore after the frame', async () => {
+      visibilityState = 'visible';
+      const frames = [];
+      global.requestAnimationFrame = window.requestAnimationFrame = callback =>
+        frames.push(callback);
+      const listeners = new Set();
+      const {addEventListener, removeEventListener} = document;
+      document.addEventListener = function (type, listener, options) {
+        if (type === 'visibilitychange') {
+          listeners.add(listener);
+        }
+        addEventListener.call(this, type, listener, options);
+      };
+      document.removeEventListener = function (type, listener, options) {
+        listeners.delete(listener);
+        removeEventListener.call(this, type, listener, options);
+      };
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      await act(() => resolveText('A'));
+      expect(listeners.size).toBe(1);
+      frames.forEach(callback => callback());
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'Loading B'}
+        </div>,
+      );
+      expect(listeners.size).toBe(0);
     });
   });
 
