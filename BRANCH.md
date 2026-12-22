@@ -316,6 +316,7 @@ How well it behaves:
 | Work | State |
 | --- | --- |
 | Don't start a page over while someone types in the same component | 🧪 Reviewed, and in its last test. A page with 240 rows with `memo` renders 240 of them instead of 1,414 until it's open. Without `memo`, each key still renders every finished row again, like in React today |
+| Change a few rows of a long list without fibers | 🧪 Reviewed. Removing 1 of 2,000 rows takes 26% less work than with React today, and 31% less the first time. Until now it was more |
 | Need less memory on ordinary pages too, not only in long lists | 🧪 In 10 of 11 kinds of pages and lists, it takes about as much as with React today or less, for example 2.70 MB after 200 updates in an ordinary page. After going through 20 pages, it's still 6% more. It's being reviewed |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
@@ -337,6 +338,7 @@ How well it behaves:
 - **The first time something happens, React needs more time here.** In a realistic app on a fast laptop, opening a page takes 13.3 ms instead of 12.3, the first click while it opens 13.4 instead of 11.9, going to another page about 4.6 instead of 3.8, and changing the theme 0.95 instead of 0.8. Until it's on the screen, the difference is about 10% for pages and the first click, and none for the theme. After a warm-up it's gone, so most of our benchmarks didn't show it. Hydrating a page takes 12.4 ms instead of 11.6. Sorting a table takes 7% less, and checking a box in one 10% less.
 - **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
 - **A page can freeze with `useDeferredValue(value, initialValue)`,** in React today too. That happens if a transition shows it for the first time and waits for data both in a new Suspense boundary and in one that was already there. The fix is being tested.
+- **New components can get each other's state.** If an update adds the same element several times and one of them needs a fiber, for example for a Suspense boundary, a number that each creates in `useState` can show up in another order. The fix is reviewed.
 - **Something can be missing or in the wrong place** after a context changed while a render was interrupted several times. 1 of about 10,000 random apps showed it, in the current release too. We're looking for the cause.
 - **A transition can finish twice** in a `SuspenseList` that reveals its rows together, and the second time starts a view transition with nothing in it. It's rare, and we're looking for the cause.
 - Hydrating a `SuspenseList` still renders its rows twice.
