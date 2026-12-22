@@ -1,17 +1,53 @@
 # About this branch
 
+**I want React to be as small and as fast as possible, without changing how it behaves.** This branch is where I'm trying that.
+
+It started as [react/react#38863](https://github.com/react/react/pull/38863). Unfinished renders continue instead of starting over, and every node has one fiber instead of two. Those two changes made a lot of other things possible, so this branch keeps pulling on them: less code, less memory, and maybe answers to a few problems that people have had with React for years. Some of that will turn out to be a bad idea, and then it says so here.
+
 **All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The one exception is [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a). [Others](#people) found bugs and changed the design with their questions.
 
-This is a personal experiment, and there are no plans to contribute it to React. It continues from [react/react#38863](https://github.com/react/react/pull/38863), which added two things: interrupted and suspended renders continue instead of starting over, and every node has one permanent fiber instead of two. There, both are behind flags. Here, they're the only way React works, and most updates don't create fibers at all.
+It's a personal experiment. I'm not planning to contribute it to React.
 
-What it has achieved so far, compared to React today:
+What works so far, compared to React today:
 
-- **Typing doesn't hold up a page that's opening.** That takes 0.98 s instead of 5.9 s, because an interrupted render continues.
-- **Less memory.** 10,000 rows take 25% less after a few updates.
-- **Long lists don't get slow.** Filling an empty list takes time in proportion to its length. Today, twice as many rows take four times as long.
-- **The same behavior.** Random apps ran the same in 130 of 131 cases. In the last one, data arrives at another moment, because less had to render again.
+- **You can type while a page opens.** The page takes 0.98 s to open instead of 5.9 s, because typing doesn't make React start over.
+- **It needs less memory.** 10,000 rows take 25% less after a few updates.
+- **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
+- **It behaves the same.** Random apps ran the same in 199 of 200 cases. The last one shows one view transition too many.
 
-What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5 KB instead of 77.0 KB, minified and gzipped. That's 17% more, and getting it down is one of the [most important things](#priorities) left. [Status](#status) has all other numbers and what's open.
+What doesn't: **it's larger.** `react-dom/client` is 90.5 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities). [Status](#status) has the rest.
+
+What's being looked into:
+
+- **Size.** Remove what one fiber per node makes unnecessary, simplify the rest of React's source, and let apps ship only what they use.
+- **Speed.** Plain elements without fibers, fewer renders that change nothing, a faster development build and faster server rendering.
+- **Old problems.** Hydration that doesn't run every component, stores that work with transitions, components that can move to another parent, forms, and [React's open issues](#reacts-open-issues).
+
+All of these are in [Experiments](#experiments), with the answers we have.
+
+<!-- contents -->
+
+- [This has to stay React](#this-has-to-stay-react)
+- [Goal](#goal)
+- [Priorities](#priorities)
+- [How it works](#how-it-works)
+- [Status](#status)
+- [Decisions](#decisions)
+- [Ideas](#ideas)
+- [Experiments](#experiments)
+- [Fuzzing](#fuzzing)
+- [Benchmarking](#benchmarking)
+- [Profiling](#profiling)
+- [Tests](#tests)
+- [Working in parallel](#working-in-parallel)
+- [How to help](#how-to-help)
+- [People](#people)
+- [Bugs fixed on this branch](#bugs-fixed-on-this-branch)
+- [React issues that this fixes](#react-issues-that-this-fixes)
+- [React's open issues](#reacts-open-issues)
+- [Lessons and dead ends](#lessons-and-dead-ends)
+
+<!-- /contents -->
 
 ## This has to stay React
 
