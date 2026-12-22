@@ -3564,14 +3564,22 @@ function pushTitle(
       // boundaries in fallback are awaited or client render, in either case there is never hydration
       return null;
     } else {
-      pushTitleImpl(renderState.hoistableChunks, props);
+      pushTitleImpl(renderState.hoistableChunks, props, false);
     }
   } else {
-    return pushTitleImpl(target, props);
+    return pushTitleImpl(
+      target,
+      props,
+      formatContext.insertionMode === SVG_MODE,
+    );
   }
 }
 
-function pushTitleImpl(target: Array<string>, props: Object): null {
+function pushTitleImpl(
+  target: Array<string>,
+  props: Object,
+  isSVG: boolean,
+): null {
   target.push(startChunkForTag('title'));
 
   let children = null;
@@ -3603,7 +3611,20 @@ function pushTitleImpl(target: Array<string>, props: Object): null {
       ? children[0]
       : null
     : children;
-  if (
+  if (isSVG && typeof child === 'string' && Array.isArray(props.children)) {
+    // In SVG it's an ordinary element in the browser, with a node for each text.
+    let isFirst = true;
+    for (let i = 0; i < props.children.length; i++) {
+      const text = joinTitleChildren([props.children[i]]);
+      if (text !== '') {
+        if (!isFirst) {
+          target.push(textSeparator);
+        }
+        isFirst = false;
+        target.push(escapeTextForBrowser(text));
+      }
+    }
+  } else if (
     typeof child !== 'function' &&
     typeof child !== 'symbol' &&
     child !== null &&

@@ -420,6 +420,16 @@ function getHoistableProps(type: string, props: any): any {
     : props;
 }
 
+// If there's no text anymore, the previous one has to go. Without a child, the
+// reconciler doesn't do that for a hoistable either.
+function getTitlePropsForUpdate(props: any): any {
+  const text = joinTitleChildren(props.children);
+  return props.dangerouslySetInnerHTML == null &&
+    (text == null || typeof text === 'boolean' || Array.isArray(text))
+    ? {...props, children: ''}
+    : getHoistableProps('title', props);
+}
+
 export function createHoistableInstance(
   type: string,
   props: Props,
@@ -764,8 +774,7 @@ export function canSkipUpdate(type: string): boolean {
     case 'select':
     case 'option':
     case 'form':
-    // Its children are its text.
-    case 'title':
+    case 'title': // Its children are its text.
       return false;
     default:
       return true;
@@ -976,8 +985,8 @@ export function commitUpdate(
     }
   }
   if (type === 'title' && isMarkedHoistable(domElement)) {
-    oldProps = getHoistableProps(type, oldProps);
-    newProps = getHoistableProps(type, newProps);
+    oldProps = getTitlePropsForUpdate(oldProps);
+    newProps = getTitlePropsForUpdate(newProps);
   }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
