@@ -174,6 +174,10 @@ let lastRenderId: number = 0;
 
 // The render in progress.
 export let currentRenderId: number = 0;
+// The last render that didn't commit, or didn't yet. What rendered after it is what's on
+// the screen.
+export let lastUncommittedRenderId: number = 0;
+let uncommittedRenderIdBefore: number = 0;
 // Without the ones that they're entangled with.
 export let currentRootRenderLanes: Lanes = NoLanes;
 
@@ -648,6 +652,8 @@ export function startRender(
     hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
 
   currentRoot = root;
+  uncommittedRenderIdBefore = lastUncommittedRenderId;
+  lastUncommittedRenderId = currentRenderId;
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);
   forgetAttempt();
 
@@ -696,6 +702,7 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
     if (attempt !== null && !attempt.mustStartOver) {
       keepBehindFallbacks(attempt, isCurrentRenderDeferred);
     }
+    lastUncommittedRenderId = uncommittedRenderIdBefore;
     currentRoot = null;
     forgetAttempt();
   }
@@ -901,10 +908,6 @@ export function isPausedRenderId(id: number): boolean {
     }
   }
   return false;
-}
-
-export function isKeptFiber(workInProgress: Fiber): boolean {
-  return keptFibers.size !== 0 && keptFibers.has(workInProgress);
 }
 
 export function hasChildToReuse(current: Fiber): boolean {
