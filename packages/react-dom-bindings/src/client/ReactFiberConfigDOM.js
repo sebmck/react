@@ -140,6 +140,7 @@ import {
 } from 'react-reconciler/src/ReactWorkTags';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
+import hyphenateStyleName from '../shared/hyphenateStyleName';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
 import {flushSyncWork as flushSyncWorkOnAllRoots} from 'react-reconciler/src/ReactFiberWorkLoop';
 import {requestFormReset as requestFormResetOnFiber} from 'react-reconciler/src/ReactFiberHooks';
@@ -1371,21 +1372,26 @@ export function unhideDehydratedBoundary(
 }
 
 export function unhideInstance(instance: Instance, props: Props): void {
-  instance = instance as any as HTMLElement;
-  const styleProp = props[STYLE];
-  const display =
-    styleProp !== undefined &&
-    // $FlowFixMe[invalid-compare]
-    styleProp !== null &&
-    styleProp.hasOwnProperty('display')
-      ? styleProp.display
-      : null;
-  instance.style.display =
-    display == null || typeof display === 'boolean'
-      ? ''
-      : // The value would've errored already if it wasn't safe.
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        ('' + display).trim();
+  (instance as any as HTMLElement).style.display = getStyleValue(
+    props[STYLE],
+    'display',
+  );
+}
+
+// What the style prop says that a style should be, for one that we changed in
+// the meantime.
+function getStyleValue(styleProp: any, styleName: string): string {
+  if (styleProp == null) {
+    return '';
+  }
+  const value = styleProp.hasOwnProperty(styleName)
+    ? styleProp[styleName]
+    : styleProp[hyphenateStyleName(styleName)];
+  return value == null || typeof value === 'boolean'
+    ? ''
+    : // The value would've errored already if it wasn't safe.
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      ('' + value).trim();
 }
 
 export function unhideTextInstance(
@@ -1511,66 +1517,44 @@ export function restoreViewTransitionName(
   instance: Instance,
   props: Props,
 ): void {
-  instance = instance as any as HTMLElement;
-  const style = instance.style;
+  const style: any = (instance as any as HTMLElement).style;
   const styleProp = props[STYLE];
-  const viewTransitionName =
-    styleProp != null
-      ? styleProp.hasOwnProperty('viewTransitionName')
-        ? styleProp.viewTransitionName
-        : styleProp.hasOwnProperty('view-transition-name')
-          ? styleProp['view-transition-name']
-          : null
-      : null;
-  // $FlowFixMe[prop-missing]
-  style.viewTransitionName =
-    viewTransitionName == null || typeof viewTransitionName === 'boolean'
-      ? ''
-      : // The value would've errored already if it wasn't safe.
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        ('' + viewTransitionName).trim();
-  const viewTransitionClass =
-    styleProp != null
-      ? styleProp.hasOwnProperty('viewTransitionClass')
-        ? styleProp.viewTransitionClass
-        : styleProp.hasOwnProperty('view-transition-class')
-          ? styleProp['view-transition-class']
-          : null
-      : null;
-  // $FlowFixMe[prop-missing]
-  style.viewTransitionClass =
-    viewTransitionClass == null || typeof viewTransitionClass === 'boolean'
-      ? ''
-      : // The value would've errored already if it wasn't safe.
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        ('' + viewTransitionClass).trim();
+  style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
+  style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
   if (style.display === 'inline-block') {
     // We might have overridden the style. Reset it to what it should be.
+    style.display = getStyleValue(styleProp, 'display');
+    // $FlowFixMe[invalid-compare]
     if (styleProp == null) {
-      style.display = style.margin = '';
+      style.margin = '';
+    } else if (styleProp.margin != null) {
+      style.margin = styleProp.margin;
     } else {
-      const display = styleProp.display;
-      style.display =
-        display == null || typeof display === 'boolean' ? '' : display;
-      const margin = styleProp.margin;
-      if (margin != null) {
-        style.margin = margin;
-      } else {
-        const marginTop = styleProp.hasOwnProperty('marginTop')
-          ? styleProp.marginTop
-          : styleProp['margin-top'];
-        style.marginTop =
-          marginTop == null || typeof marginTop === 'boolean' ? '' : marginTop;
-        const marginBottom = styleProp.hasOwnProperty('marginBottom')
-          ? styleProp.marginBottom
-          : styleProp['margin-bottom'];
-        style.marginBottom =
-          marginBottom == null || typeof marginBottom === 'boolean'
-            ? ''
-            : marginBottom;
-      }
+      style.marginTop = getStyleValue(styleProp, 'marginTop');
+      style.marginBottom = getStyleValue(styleProp, 'marginBottom');
     }
   }
+}
+
+// Keeps something at its end state while the view transition runs.
+function setDuringViewTransition(
+  documentElement: Element,
+  pseudoElement: string,
+  keyframes: any,
+): void {
+  documentElement.animate(
+    keyframes,
+    // $FlowFixMe[incompatible-type]
+    {duration: 0, fill: 'forwards', pseudoElement},
+  );
+}
+
+function hideViewTransitionGroup(documentElement: Element, name: string): void {
+  setDuringViewTransition(
+    documentElement,
+    '::view-transition-group(' + name + ')',
+    {opacity: [0, 0], pointerEvents: ['none', 'none']},
+  );
 }
 
 export function cancelViewTransitionName(
@@ -1587,15 +1571,7 @@ export function cancelViewTransitionName(
   // ViewTransitions.
   const documentElement = instance.ownerDocument.documentElement;
   if (documentElement !== null) {
-    documentElement.animate(
-      {opacity: [0, 0], pointerEvents: ['none', 'none']},
-      // $FlowFixMe[incompatible-type]
-      {
-        duration: 0,
-        fill: 'forwards',
-        pseudoElement: '::view-transition-group(' + oldName + ')',
-      },
-    );
+    hideViewTransitionGroup(documentElement, oldName);
   }
 }
 
@@ -1624,15 +1600,7 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
   ) {
     // $FlowFixMe[prop-missing]
     documentElement.style.viewTransitionName = 'none';
-    documentElement.animate(
-      {opacity: [0, 0], pointerEvents: ['none', 'none']},
-      // $FlowFixMe[incompatible-type]
-      {
-        duration: 0,
-        fill: 'forwards',
-        pseudoElement: '::view-transition-group(root)',
-      },
-    );
+    hideViewTransitionGroup(documentElement, 'root');
     // By default the root ::view-transition selector captures all pointer events,
     // which means nothing gets interactive. We want to let whatever is not animating
     // remain interactive during the transition. To do that, we set the size to nothing
@@ -1721,6 +1689,22 @@ function getComputedTransform(style: CSSStyleDeclaration): string {
       transform;
   }
   return transform;
+}
+
+const transformStyles = ['translate', 'scale', 'rotate', 'transform'];
+const noTransforms = transformStyles.map(() => 'none');
+
+// Returns what they were before.
+function replaceTransforms(
+  element: HTMLElement,
+  values: Array<string>,
+): Array<string> {
+  const style: any = element.style;
+  return transformStyles.map((name, i) => {
+    const previous = style[name];
+    style[name] = values[i];
+    return previous;
+  });
 }
 
 function moveOutOfViewport(
@@ -1818,25 +1802,15 @@ export function cloneRootViewTransitionContainer(
       positionedAncestor = positionedAncestor.parentNode;
     }
 
-    const positionedAncestorStyle: any = positionedAncestor.style;
-    const containerInstanceStyle: any = containerInstance.style;
     // Clear the transform while we're measuring since it affects the bounding client rect.
-    const prevAncestorTranslate = positionedAncestorStyle.translate;
-    const prevAncestorScale = positionedAncestorStyle.scale;
-    const prevAncestorRotate = positionedAncestorStyle.rotate;
-    const prevAncestorTransform = positionedAncestorStyle.transform;
-    const prevTranslate = containerInstanceStyle.translate;
-    const prevScale = containerInstanceStyle.scale;
-    const prevRotate = containerInstanceStyle.rotate;
-    const prevTransform = containerInstanceStyle.transform;
-    positionedAncestorStyle.translate = 'none';
-    positionedAncestorStyle.scale = 'none';
-    positionedAncestorStyle.rotate = 'none';
-    positionedAncestorStyle.transform = 'none';
-    containerInstanceStyle.translate = 'none';
-    containerInstanceStyle.scale = 'none';
-    containerInstanceStyle.rotate = 'none';
-    containerInstanceStyle.transform = 'none';
+    const ancestorTransforms = replaceTransforms(
+      positionedAncestor,
+      noTransforms,
+    );
+    const containerTransforms = replaceTransforms(
+      containerInstance,
+      noTransforms,
+    );
 
     const ancestorRect = positionedAncestor.getBoundingClientRect();
     const rect = containerInstance.getBoundingClientRect();
@@ -1850,14 +1824,8 @@ export function cloneRootViewTransitionContainer(
     cloneStyle.margin = '0px';
     cloneStyle.boxSizing = 'border-box';
 
-    positionedAncestorStyle.translate = prevAncestorTranslate;
-    positionedAncestorStyle.scale = prevAncestorScale;
-    positionedAncestorStyle.rotate = prevAncestorRotate;
-    positionedAncestorStyle.transform = prevAncestorTransform;
-    containerInstanceStyle.translate = prevTranslate;
-    containerInstanceStyle.scale = prevScale;
-    containerInstanceStyle.rotate = prevRotate;
-    containerInstanceStyle.transform = prevTransform;
+    replaceTransforms(positionedAncestor, ancestorTransforms);
+    replaceTransforms(containerInstance, containerTransforms);
   }
 
   // For this transition the container will act as the root. Nothing outside of it should
