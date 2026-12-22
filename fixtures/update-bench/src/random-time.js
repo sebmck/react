@@ -23,7 +23,7 @@ const DELAYS = [0, 10, 60, 200, 310, 700, 5100];
 // If one of these updates, it can remove what's in it or start it again.
 const CHANGES_STRUCTURE = new Set([
   ...['list', 'toggle', 'memorows', 'newkey', 'keyed', 'bigadd', 'image'],
-  ...['portal', 'single', 'children', 'ref', 'error', 'throws', 'longlists'],
+  ...['portal', 'single', 'children', 'ref', 'error', 'throws', 'longrows'],
 ]);
 
 const SKIPPED_BY_NEXT = 'view transitions that were skipped by the next one';
