@@ -47,7 +47,6 @@ export const passChildrenWhenCloningPersistedNodes: boolean = false;
 export const enableInfiniteRenderLoopDetection: boolean = false;
 export const enableInfiniteRenderLoopDetectionForceThrow: boolean = false;
 export const enableConditionalUseWarning: boolean = true;
-export const enableInternalInstanceMap: boolean = false;
 export const disableLegacyContext: boolean = true;
 export const disableLegacyContextForFunctionComponents: boolean = true;
 export const enableMoveBefore: boolean = false;

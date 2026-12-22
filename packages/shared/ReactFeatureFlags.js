@@ -147,8 +147,6 @@ export const enableInfiniteRenderLoopDetectionForceThrow: boolean = false;
 
 export const enableConditionalUseWarning: boolean = true;
 
-export const enableInternalInstanceMap: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Ready for next major.
 //

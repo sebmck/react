@@ -59,8 +59,6 @@ export const enableHydrationChangeEvent: boolean = false;
 export const enableDefaultTransitionIndicator: boolean = false;
 export const enableSuspenseThrottleConfig: boolean = false;
 
-export const enableInternalInstanceMap: boolean = false;
-
 // TODO: This must be in sync with the main ReactFeatureFlags file because
 // the Test Renderer's value must be the same as the one used by the
 // react package.

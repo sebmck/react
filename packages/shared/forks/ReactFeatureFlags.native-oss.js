@@ -58,8 +58,6 @@ export const enableHydrationChangeEvent: boolean = false;
 export const enableDefaultTransitionIndicator: boolean = false;
 export const enableSuspenseThrottleConfig: boolean = false;
 
-export const enableInternalInstanceMap: boolean = false;
-
 export const enableOptimisticKey: boolean = true;
 
 // Profiling Only
