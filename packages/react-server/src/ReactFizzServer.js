@@ -397,6 +397,7 @@ export opaque type Request = {
   fatalError: mixed,
   aborted: boolean,
   nextSegmentId: number,
+  segmentCount: number, // how many ids can still be needed at most.
   allPendingTasks: number, // when it reaches zero, we can close the connection.
   blockedByRows: number, // how many of allPendingTasks are boundaries that only wait for an earlier row of a SuspenseList.
   isAllReady: boolean, // whether onAllReady was called.
@@ -584,6 +585,7 @@ function RequestInstance(
   this.fatalError = null;
   this.aborted = false;
   this.nextSegmentId = 0;
+  this.segmentCount = 0;
   this.allPendingTasks = 0;
   this.blockedByRows = 0;
   this.isAllReady = false;
@@ -1158,6 +1160,7 @@ function createPendingSegment(
   lastPushedText: boolean,
   textEmbedded: boolean,
 ): Segment {
+  request.segmentCount++;
   return {
     status: PENDING,
     parentFlushed: false,
@@ -6821,9 +6824,7 @@ function flushCompletedQueues(
       // the resume allocates segment ids strictly above the shell's and can't
       // emit duplicate B:/S: ids. nextSegmentId only increases, so later flush
       // passes refine this monotonically.
-      // TODO: Could be too late if the postponed state was already serialized
-      // by API consumers. Accessing postponed state before the prelude has flushed
-      // should be forbidden in the API.
+      // If the state was stored before that, it has a higher number, which is fine too.
       postponedState.nextSegmentId = request.nextSegmentId;
     }
     // Boundaries that wait until an earlier row is written wait forever if that's in
@@ -7190,7 +7191,10 @@ export function getPostponedState(request: Request): null | PostponedState {
     // We either postponed the root or we did not have a preamble to flush
     resetResumableState(request.resumableState, request.renderState);
   } else {
-    nextSegmentId = request.nextSegmentId;
+    // Writing the shell can still use one more id for each segment. The exact number is
+    // only known after that, and then replaces this. But an app can store the state
+    // before it reads the shell.
+    nextSegmentId = request.nextSegmentId + request.segmentCount;
     replaySlots = trackedPostpones.rootSlots;
     completeResumableState(request.resumableState);
   }
