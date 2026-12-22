@@ -15,6 +15,7 @@ import {
   restoreLater,
   restoreUnwrittenFields,
 } from '../events/ReactDOMMissedChanges';
+import {isBeforeChange} from '../events/ReactDOMControlledComponent';
 import {isSelectionChanged} from './ReactDOMSelect';
 
 type ValueTracker = {
@@ -217,6 +218,11 @@ export function isChanging(
   if (hasNewValue) {
     return false;
   }
+  if (isBeforeChange(node)) {
+    // Other handlers of the same event run before onChange, such as onClick of a parent.
+    // If they render something, that doesn't know about the change yet.
+    return true;
+  }
   const event: any = window.event;
   if (!event || event._reactHandled) {
     return false;
@@ -233,12 +239,7 @@ export function isChanging(
     if (type !== 'change') {
       return true;
     }
-  } else if (
-    !target ||
-    !isSameField(target, node) ||
-    // It's false once React has heard the event, but hasn't called onChange yet.
-    (event._reactHandled !== false && !wasChanged(node))
-  ) {
+  } else if (!target || !isSameField(target, node) || !wasChanged(node)) {
     return false;
   }
   // If something stops the event, React never hears it.
