@@ -211,7 +211,10 @@ const SIDE_EFFECTS = {
   'react-dom': ['./unstable_server-external-runtime.js'],
 };
 
-// Lets bundlers use the ES modules, if this build has them.
+// Lets bundlers use the ES modules, if this build has them. In CI, each job builds a
+// part of everything, and then all parts are merged. So a part always assumes that
+// another one has them. With different manifests, only the last one would stay, or a
+// mix of several that isn't valid JSON, because they're extracted at the same time.
 function prepareESModules(name) {
   if (!(name in SIDE_EFFECTS)) {
     return;
@@ -224,7 +227,10 @@ function prepareESModules(name) {
     if (target.module === undefined) {
       return;
     }
-    if (existsSync(`${folder}/${target.module.production}`)) {
+    if (
+      process.env.CI_TOTAL ||
+      existsSync(`${folder}/${target.module.production}`)
+    ) {
       hasESModules = true;
     } else {
       delete target.module;
