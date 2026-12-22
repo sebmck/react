@@ -36,7 +36,7 @@ describe('ReactDOMTestSelectors', () => {
 
     act = require('internal-test-utils').act;
 
-    if (__EXPERIMENTAL__ || global.__WWW__) {
+    if (__EXPERIMENTAL__) {
       const ReactDOM = require('react-dom/unstable_testing');
       createComponentSelector = ReactDOM.createComponentSelector;
       createHasPseudoClassSelector = ReactDOM.createHasPseudoClassSelector;
@@ -65,7 +65,7 @@ describe('ReactDOMTestSelectors', () => {
   });
 
   describe('findAllNodes', () => {
-    // @gate www || experimental
+    // @gate experimental
     it('finds what did not change in the commit of an effect', async () => {
       const found = [];
       let setCount;
@@ -93,7 +93,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(found).toEqual([1, 1]);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support searching from the document root', async () => {
       function Example() {
         return (
@@ -116,7 +116,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support searching from the container', async () => {
       function Example() {
         return (
@@ -139,7 +139,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support searching from a previous match if the match had a data-testname', async () => {
       function Outer() {
         return (
@@ -173,7 +173,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('inner');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should not support searching from a previous match if the match did not have a data-testname', async () => {
       function Outer() {
         return (
@@ -206,7 +206,7 @@ describe('ReactDOMTestSelectors', () => {
       );
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support an multiple component types in the selector array', async () => {
       function Outer() {
         return (
@@ -263,7 +263,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match3');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should find multiple matches', async () => {
       function Example1() {
         return (
@@ -303,7 +303,7 @@ describe('ReactDOMTestSelectors', () => {
       ]);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should ignore nested matches', async () => {
       function Example() {
         return (
@@ -326,7 +326,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toEqual('match1');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should enforce the specific order of selectors', async () => {
       function Outer() {
         return (
@@ -354,7 +354,7 @@ describe('ReactDOMTestSelectors', () => {
       ).toHaveLength(0);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should not search within hidden subtrees', async () => {
       const ref1 = React.createRef(null);
       const ref2 = React.createRef(null);
@@ -387,7 +387,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0]).toBe(ref2.current);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support filtering by display text', async () => {
       function Example() {
         return (
@@ -413,7 +413,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support filtering by explicit accessibiliy role', async () => {
       function Example() {
         return (
@@ -441,7 +441,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support filtering by explicit secondary accessibiliy role', async () => {
       const ref = React.createRef();
 
@@ -469,7 +469,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0]).toBe(ref.current);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support filtering by implicit accessibiliy role', async () => {
       function Example() {
         return (
@@ -495,7 +495,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support filtering by implicit accessibiliy role with attributes qualifications', async () => {
       function Example() {
         return (
@@ -521,7 +521,7 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should support searching ahead with the has() selector', async () => {
       function Example() {
         return (
@@ -560,14 +560,14 @@ describe('ReactDOMTestSelectors', () => {
       expect(matches[0].id).toBe('match');
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should throw if no container can be found', () => {
       expect(() => findAllNodes(document.body, [])).toThrow(
         'Could not find React container within specified host subtree.',
       );
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should throw if an invalid host root is specified', async () => {
       const ref = React.createRef();
       function Example() {
@@ -586,7 +586,7 @@ describe('ReactDOMTestSelectors', () => {
   });
 
   describe('getFindAllNodesFailureDescription', () => {
-    // @gate www || experimental
+    // @gate experimental
     it('should describe findAllNodes failures caused by the component type selector', async () => {
       function Outer() {
         return <Middle />;
@@ -619,7 +619,7 @@ No matching component was found for:
       );
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should return null if findAllNodes was able to find a match', async () => {
       function Example() {
         return (
@@ -643,7 +643,7 @@ No matching component was found for:
   });
 
   describe('findBoundingRects', () => {
-    // @gate www || experimental
+    // @gate experimental
     it('should return a single rect for a component that returns a single root host element', async () => {
       const ref = React.createRef();
 
@@ -680,7 +680,7 @@ No matching component was found for:
       });
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should return a multiple rects for multiple matches', async () => {
       const outerRef = React.createRef();
       const innerRef = React.createRef();
@@ -733,7 +733,7 @@ No matching component was found for:
       });
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should return a multiple rects for single match that returns a fragment', async () => {
       const refA = React.createRef();
       const refB = React.createRef();
@@ -786,7 +786,7 @@ No matching component was found for:
       });
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should merge overlapping rects', async () => {
       const refA = React.createRef();
       const refB = React.createRef();
@@ -844,7 +844,7 @@ No matching component was found for:
       });
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should merge some types of adjacent rects (if they are the same in one dimension)', async () => {
       const refA = React.createRef();
       const refB = React.createRef();
@@ -947,7 +947,7 @@ No matching component was found for:
       });
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should not search within hidden subtrees', async () => {
       const refA = React.createRef();
       const refB = React.createRef();
@@ -1007,7 +1007,7 @@ No matching component was found for:
   });
 
   describe('focusWithin', () => {
-    // @gate www || experimental
+    // @gate experimental
     it('should return false if the specified component path has no matches', async () => {
       function Example() {
         return <Child />;
@@ -1031,7 +1031,7 @@ No matching component was found for:
       expect(didFocus).toBe(false);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should return false if there are no focusable elements within the matched subtree', async () => {
       function Example() {
         return <Child />;
@@ -1052,7 +1052,7 @@ No matching component was found for:
       expect(didFocus).toBe(false);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should return false if the only focusable elements are disabled', async () => {
       function Example() {
         return (
@@ -1073,7 +1073,7 @@ No matching component was found for:
       expect(didFocus).toBe(false);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should return false if the only focusable elements are hidden', async () => {
       function Example() {
         return <button hidden={true}>not clickable</button>;
@@ -1090,7 +1090,7 @@ No matching component was found for:
       expect(didFocus).toBe(false);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should successfully focus the first focusable element within the tree', async () => {
       const secondRef = React.createRef(null);
 
@@ -1148,7 +1148,7 @@ No matching component was found for:
       expect(handleThirdFocus).not.toHaveBeenCalled();
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should successfully focus the first focusable element even if application logic interferes', async () => {
       const ref = React.createRef(null);
 
@@ -1181,7 +1181,7 @@ No matching component was found for:
       expect(handleFocus).toHaveBeenCalledTimes(1);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should not focus within hidden subtrees', async () => {
       const secondRef = React.createRef(null);
 
@@ -1249,7 +1249,7 @@ No matching component was found for:
       observerMock = mockIntersectionObserver();
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should notify a listener when the underlying instance intersection changes', async () => {
       const ref = React.createRef(null);
 
@@ -1289,7 +1289,7 @@ No matching component was found for:
       expect(handleVisibilityChange).toHaveBeenCalledWith([{rect, ratio: 0.5}]);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should notify a listener of multiple targets when the underlying instance intersection changes', async () => {
       const ref1 = React.createRef(null);
       const ref2 = React.createRef(null);
@@ -1369,7 +1369,7 @@ No matching component was found for:
       ]);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should stop listening when its disconnected', async () => {
       const ref = React.createRef(null);
 
@@ -1407,7 +1407,7 @@ No matching component was found for:
     });
 
     // This test reuires gating because it relies on the __DEV__ only commit hook to work.
-    // @gate www || experimental && __DEV__
+    // @gate experimental && __DEV__
     it('should update which targets its listening to after a commit', async () => {
       const ref1 = React.createRef(null);
       const ref2 = React.createRef(null);
@@ -1489,7 +1489,7 @@ No matching component was found for:
       ]);
     });
 
-    // @gate www || experimental
+    // @gate experimental
     it('should not observe components within hidden subtrees', async () => {
       const ref1 = React.createRef(null);
       const ref2 = React.createRef(null);

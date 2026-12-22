@@ -16,7 +16,6 @@ import type {
   SuspenseListRenderState,
   RetryQueue,
 } from './ReactFiberSuspenseComponent';
-import type {OffscreenQueue} from './ReactFiberOffscreenComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 
 import {
@@ -43,14 +42,13 @@ import {
 
 import {popHostContainer, popHostContext} from './ReactFiberHostContext';
 import {
-  popSuspenseListContext,
   popSuspenseHandler,
   getSuspenseHandler,
 } from './ReactFiberSuspenseContext';
+import {getRetryQueueOfBoundary} from './ReactFiberThrow';
 import {popHiddenContext} from './ReactFiberHiddenContext';
 import {resetHydrationState} from './ReactFiberHydrationContext';
 import {
-  isContextProvider as isLegacyContextProvider,
   popContext as popLegacyContext,
   popTopLevelContextObject as popTopLevelLegacyContextObject,
 } from './ReactFiberLegacyContext';
@@ -84,33 +82,7 @@ function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   ) {
     return;
   }
-  let capturingRetryQueue: RetryQueue | null;
-  if (capturingBoundary.tag === OffscreenComponent) {
-    const offscreenQueue: OffscreenQueue | null =
-      capturingBoundary.updateQueue as any;
-    if (offscreenQueue === null) {
-      capturingRetryQueue = new Set();
-      const newOffscreenQueue: OffscreenQueue = {
-        transitions: null,
-        markerInstances: null,
-        retryQueue: capturingRetryQueue,
-      };
-      capturingBoundary.updateQueue = newOffscreenQueue;
-    } else {
-      capturingRetryQueue = offscreenQueue.retryQueue;
-      if (capturingRetryQueue === null) {
-        capturingRetryQueue = new Set();
-        offscreenQueue.retryQueue = capturingRetryQueue;
-      }
-    }
-  } else {
-    capturingRetryQueue = capturingBoundary.updateQueue as any;
-    if (capturingRetryQueue === null) {
-      capturingRetryQueue = new Set();
-      capturingBoundary.updateQueue = capturingRetryQueue;
-    }
-  }
-  const targetRetryQueue = capturingRetryQueue;
+  const targetRetryQueue = getRetryQueueOfBoundary(capturingBoundary);
   retryQueue.forEach(wakeable => {
     targetRetryQueue.add(wakeable);
   });
@@ -121,180 +93,63 @@ function unwindWork(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): Fiber | null {
-  // Note: This intentionally doesn't check if we're hydrating because comparing
-  // to the current tree provider fiber is just as fast and less error-prone.
-  // Ideally we would have a special version of the work loop only
-  // for hydration.
-  popTreeContext(workInProgress);
-  switch (workInProgress.tag) {
-    case ClassComponent: {
-      const Component = workInProgress.type;
-      if (isLegacyContextProvider(Component)) {
-        popLegacyContext(workInProgress);
-      }
-      const flags = workInProgress.flags;
-      if (flags & ShouldCapture) {
-        workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
-        if (
-          enableProfilerTimer &&
-          (workInProgress.mode & ProfileMode) !== NoMode
-        ) {
-          transferActualDuration(workInProgress);
-        }
-        return workInProgress;
-      }
-      return null;
-    }
-    case HostRoot: {
-      const root: FiberRoot = workInProgress.stateNode;
-      if (enableTransitionTracing) {
-        popRootMarkerInstance(workInProgress);
-      }
+  unwindInterruptedWork(current, workInProgress, renderLanes);
 
-      popRootTransition(workInProgress, root, renderLanes);
-      popHostContainer(workInProgress);
-      popTopLevelLegacyContextObject(workInProgress);
-      const flags = workInProgress.flags;
-      if (
-        (flags & ShouldCapture) !== NoFlags &&
-        (flags & DidCapture) === NoFlags
-      ) {
-        // There was an error during render that wasn't captured by a suspense
-        // boundary. Do a second pass on the root to unmount the children.
-        workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
-        return workInProgress;
+  const tag = workInProgress.tag;
+  if (tag === ActivityComponent || tag === SuspenseComponent) {
+    const state: null | ActivityState | SuspenseState =
+      workInProgress.memoizedState;
+    if (state !== null && state.dehydrated !== null) {
+      if (workInProgress.alternate === null) {
+        throw new Error(
+          'Threw in newly mounted dehydrated component. This is likely a bug in ' +
+            'React. Please file an issue.',
+        );
       }
-      // We unwound to the root without completing it. Exit.
-      return null;
+      resetHydrationState();
     }
-    case HostHoistable:
-    case HostSingleton:
-    case HostComponent: {
-      // TODO: popHydrationState
-      popHostContext(workInProgress);
-      return null;
-    }
-    case ActivityComponent: {
-      const activityState: null | ActivityState = workInProgress.memoizedState;
-      if (activityState !== null) {
-        popSuspenseHandler(workInProgress);
-
-        if (workInProgress.alternate === null) {
-          throw new Error(
-            'Threw in newly mounted dehydrated component. This is likely a bug in ' +
-              'React. Please file an issue.',
-          );
-        }
-
-        resetHydrationState();
-      }
-
-      const flags = workInProgress.flags;
-      if (flags & ShouldCapture) {
-        workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
-        // Captured a suspense effect. Re-render the boundary.
-        if (
-          enableProfilerTimer &&
-          (workInProgress.mode & ProfileMode) !== NoMode
-        ) {
-          transferActualDuration(workInProgress);
-        }
-        return workInProgress;
-      }
-      return null;
-    }
-    case SuspenseComponent: {
-      popSuspenseHandler(workInProgress);
-      const suspenseState: null | SuspenseState = workInProgress.memoizedState;
-      if (suspenseState !== null && suspenseState.dehydrated !== null) {
-        if (workInProgress.alternate === null) {
-          throw new Error(
-            'Threw in newly mounted dehydrated component. This is likely a bug in ' +
-              'React. Please file an issue.',
-          );
-        }
-
-        resetHydrationState();
-      }
-
-      const flags = workInProgress.flags;
-      if (flags & ShouldCapture) {
-        workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
-        // Captured a suspense effect. Re-render the boundary.
-        if (
-          enableProfilerTimer &&
-          (workInProgress.mode & ProfileMode) !== NoMode
-        ) {
-          transferActualDuration(workInProgress);
-        }
-        return workInProgress;
-      }
-      transferRetryQueueToCapturingBoundary(workInProgress);
-      return null;
-    }
-    case SuspenseListComponent: {
-      popSuspenseListContext(workInProgress);
-      // SuspenseList doesn't normally catch anything. It should've been
-      // caught by a nested boundary. If not, it should bubble through.
-      const flags = workInProgress.flags;
-      if (flags & ShouldCapture) {
-        workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
-        // If we caught something on the SuspenseList itself it's because
-        // we want to ignore something. Re-enter the cycle and handle it
-        // in the complete phase.
-        const renderState: null | SuspenseListRenderState =
-          workInProgress.memoizedState;
-        if (renderState !== null) {
-          // Cut off any remaining tail work and don't commit the rendering one.
-          // This assumes that we have already confirmed that none of these are
-          // already mounted.
-          renderState.rendering = null;
-          renderState.tail = null;
-        }
-        // Schedule the commit phase to attach retry listeners.
-        workInProgress.flags |= Update;
-        return workInProgress;
-      }
-      return null;
-    }
-    case HostPortal:
-      popHostContainer(workInProgress);
-      return null;
-    case ContextProvider:
-      const context: ReactContext<any> = workInProgress.type;
-      popProvider(context, workInProgress);
-      return null;
-    case OffscreenComponent:
-    case LegacyHiddenComponent: {
-      popSuspenseHandler(workInProgress);
-      popHiddenContext(workInProgress);
-      popTransition(workInProgress, current);
-      const flags = workInProgress.flags;
-      if (flags & ShouldCapture) {
-        workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
-        // Captured a suspense effect. Re-render the boundary.
-        if (
-          enableProfilerTimer &&
-          (workInProgress.mode & ProfileMode) !== NoMode
-        ) {
-          transferActualDuration(workInProgress);
-        }
-        return workInProgress;
-      }
-      return null;
-    }
-    case TracingMarkerComponent:
-      if (enableTransitionTracing) {
-        if (workInProgress.stateNode !== null) {
-          popMarkerInstance(workInProgress);
-        }
-      }
-      return null;
-    default:
-      return null;
   }
+
+  const flags = workInProgress.flags;
+  if (
+    (flags & ShouldCapture) === NoFlags ||
+    // The root already failed to render without an error. So this one is fatal.
+    (tag === HostRoot && (flags & DidCapture) !== NoFlags)
+  ) {
+    if (tag === SuspenseComponent) {
+      transferRetryQueueToCapturingBoundary(workInProgress);
+    }
+    return null;
+  }
+
+  // It captured an error, or it suspended. Re-render the boundary.
+  workInProgress.flags = (flags & ~ShouldCapture) | DidCapture;
+  if (tag === SuspenseListComponent) {
+    // If we caught something on the SuspenseList itself it's because
+    // we want to ignore something. Re-enter the cycle and handle it
+    // in the complete phase.
+    const renderState: null | SuspenseListRenderState =
+      workInProgress.memoizedState;
+    if (renderState !== null) {
+      // Cut off any remaining tail work and don't commit the rendering one.
+      // This assumes that we have already confirmed that none of these are
+      // already mounted.
+      renderState.rendering = null;
+      renderState.tail = null;
+    }
+    // Schedule the commit phase to attach retry listeners.
+    workInProgress.flags |= Update;
+  } else if (
+    enableProfilerTimer &&
+    tag !== HostRoot &&
+    (workInProgress.mode & ProfileMode) !== NoMode
+  ) {
+    transferActualDuration(workInProgress);
+  }
+  return workInProgress;
 }
 
+// Removes what a fiber added to the stacks.
 function unwindInterruptedWork(
   current: Fiber | null,
   interruptedWork: Fiber,
@@ -343,7 +198,7 @@ function unwindInterruptedWork(
       popSuspenseHandler(interruptedWork);
       break;
     case SuspenseListComponent:
-      popSuspenseListContext(interruptedWork);
+      popSuspenseHandler(interruptedWork);
       break;
     case ContextProvider:
       const context: ReactContext<any> = interruptedWork.type;

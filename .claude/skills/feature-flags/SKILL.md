@@ -10,8 +10,8 @@ description: Use when feature flag tests fail, flags need updating, understandin
 | File | Purpose |
 |------|---------|
 | `packages/shared/ReactFeatureFlags.js` | Default flags (canary), `__EXPERIMENTAL__` overrides |
-| `packages/shared/forks/ReactFeatureFlags.www.js` | www channel, `__VARIANT__` overrides |
-| `packages/shared/forks/ReactFeatureFlags.native-fb.js` | React Native, `__VARIANT__` overrides |
+| `packages/shared/forks/ReactFeatureFlags.experimental.js` | Experimental channel |
+| `packages/shared/forks/ReactFeatureFlags.native-oss.js` | React Native |
 | `packages/shared/forks/ReactFeatureFlags.test-renderer.js` | Test renderer |
 
 ## Gating Tests
@@ -47,22 +47,12 @@ it('renders component', async () => {
 ## Adding a New Flag
 
 1. Add to `ReactFeatureFlags.js` with default value
-2. Add to each fork file (`*.www.js`, `*.native-fb.js`, etc.)
-3. If it should vary in www/RN, set to `__VARIANT__` in the fork file
-4. Gate tests with `@gate flagName` or inline `gate()`
+2. Add to each fork file (`*.experimental.js`, `*.native-oss.js`, etc.)
+3. Gate tests with `@gate flagName` or inline `gate()`
 
 ## Checking Flag States
 
 Use `/flags` to view states across channels. See the `flags` skill for full command options.
-
-## `__VARIANT__` Flags (GKs)
-
-Flags set to `__VARIANT__` simulate gatekeepers - tested twice (true and false):
-
-```bash
-/test www <pattern>              # __VARIANT__ = true
-/test www variant false <pattern> # __VARIANT__ = false
-```
 
 ## Debugging Channel-Specific Failures
 
@@ -73,7 +63,6 @@ Flags set to `__VARIANT__` simulate gatekeepers - tested twice (true and false):
 
 ## Common Mistakes
 
-- **Forgetting both variants** - Always test `www` AND `www variant false` for `__VARIANT__` flags
 - **Using @gate for behavior differences** - Use inline `gate()` if both paths should run
 - **Missing fork files** - New flags must be added to ALL fork files, not just the main one
 - **Wrong gate syntax** - It's `gate(flags => flags.name)`, not `gate('name')`

@@ -106,6 +106,7 @@ import {hydrateInput} from './ReactDOMInput';
 import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
+import {setValueForStyle} from './CSSPropertyOperations';
 import setTextContent from './setTextContent';
 import getNodeName from './getNodeName';
 import {getInlineStyle} from './CSSPropertyOperations';
@@ -1481,6 +1482,9 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
+// Inline elements that we show as a block or inline-block during a transition.
+const inlineViewTransitionInstances: WeakSet<Instance> = new WeakSet();
+
 export function applyViewTransitionName(
   instance: Instance,
   name: string,
@@ -1514,6 +1518,7 @@ export function applyViewTransitionName(
       // This will cause layout thrash but we live with it since inline view transitions
       // are unusual.
       const style = instance.style;
+      inlineViewTransitionInstances.add(instance);
       // If there's literally only one rect, then it's likely on a single line like an
       // inline-block. If it's multiple rects but all but one of them are empty it's
       // likely because it's a single block that caused a line break.
@@ -1539,17 +1544,16 @@ export function restoreViewTransitionName(
   const styleProp = props[STYLE];
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
-  if (style.display === 'inline-block') {
-    // We might have overridden the style. Reset it to what it should be.
-    style.display = getStyleValue(styleProp, 'display');
-    // $FlowFixMe[invalid-compare]
-    if (styleProp == null) {
-      style.margin = '';
-    } else if (styleProp.margin != null) {
-      style.margin = styleProp.margin;
-    } else {
-      style.marginTop = getStyleValue(styleProp, 'marginTop');
-      style.marginBottom = getStyleValue(styleProp, 'marginBottom');
+  if (inlineViewTransitionInstances.delete(instance)) {
+    // Reset what we've overridden to what it should be.
+    style.display = style.marginTop = style.marginBottom = '';
+    for (const styleName in styleProp) {
+      if (
+        styleProp.hasOwnProperty(styleName) &&
+        (styleName === 'display' || styleName.startsWith('margin'))
+      ) {
+        setValueForStyle(style, styleName, styleProp[styleName]);
+      }
     }
   }
 }
@@ -3851,7 +3855,11 @@ function isRetainedInHead(node: Node): boolean {
     // behavior so it could change in future versions of browsers. While leaving all scripts is broader
     // than strictly necessary this is the least amount of additional code to avoid this breaking
     // edge case.
-    nodeName === 'SCRIPT' ||
+    (nodeName === 'SCRIPT' &&
+      // Structured data never runs, and we render it again. Search engines would
+      // see it twice.
+      (node as any as HTMLScriptElement).type.toLowerCase() !==
+        'application/ld+json') ||
     // Style and stylesheet tags are retained because they may likely come from 3rd party scripts and extensions
     nodeName === 'STYLE' ||
     (nodeName === 'LINK' &&
@@ -3998,11 +4006,15 @@ export function canHydrateInstance(
           // in theory lead to a hydration error later if a 3rd party injected an inline script before the React rendered nodes.
           // Falling back to client rendering if this happens should be seemless though so we will try this hueristic and revisit later
           // if we learn it is problematic
+          const typeAttr = element.getAttribute('type');
+          if (typeAttr === 'importmap' && anyProps.type !== 'importmap') {
+            // Fizz writes the importMap option into <head>. It isn't part of the tree.
+            break;
+          }
           const srcAttr = element.getAttribute('src');
           if (
             srcAttr !== (anyProps.src == null ? null : anyProps.src) ||
-            element.getAttribute('type') !==
-              (anyProps.type == null ? null : anyProps.type) ||
+            typeAttr !== (anyProps.type == null ? null : anyProps.type) ||
             element.getAttribute('crossorigin') !==
               (anyProps.crossOrigin == null ? null : anyProps.crossOrigin)
           ) {
@@ -4520,9 +4532,26 @@ export function flushHydrationEvents(): void {
 }
 
 export function shouldDeleteUnhydratedTailInstances(
-  parentType: string,
+  parentType: mixed,
+  tailInstance: HydratableInstance,
 ): boolean {
-  return parentType !== 'form' && parentType !== 'button';
+  if (parentType === 'form' || parentType === 'button') {
+    return false;
+  }
+  // The server adds the fields of a Server Action after an <input> that submits
+  // it, so they can be at the end of any parent.
+  let instance: null | HydratableInstance = tailInstance;
+  while (instance !== null) {
+    if (
+      instance.nodeName !== 'INPUT' ||
+      (instance as any).type !== 'hidden' ||
+      !(instance as any).name.startsWith('$ACTION_')
+    ) {
+      return true;
+    }
+    instance = getNextHydratableSibling(instance);
+  }
+  return false;
 }
 
 // -------------------
@@ -5303,10 +5332,14 @@ function createStylesheetInstance(
   markNodeAsHoistable(instance);
   // This Promise is a loading state used by the Fizz runtime. We need this incase there is a race
   // between this resource being rendered on the client and being rendered with a late completed boundary.
-  (instance as any)._p = new Promise((resolve, reject) => {
-    instance.onload = resolve;
-    instance.onerror = reject;
-  });
+  const loadingState = ((instance as any)._p = new Promise(
+    (resolve, reject) => {
+      instance.onload = resolve;
+      instance.onerror = reject;
+    },
+  ));
+  // Often nothing waits for it, and then a failure isn't an unhandled rejection.
+  loadingState.catch(() => {});
   setInitialProperties(instance, 'link', stylesheetProps);
   return instance;
 }
@@ -5812,6 +5845,8 @@ export function hydrateHoistable(
           instance,
           ownerDocument.querySelector('head > title'),
         );
+      } else {
+        moveIntoHead(ownerDocument, instance);
       }
       setInitialProperties(instance, type, props);
       precacheFiberNode(internalInstanceHandle, instance);
@@ -5841,6 +5876,7 @@ export function hydrateHoistable(
           }
           instance = node;
           nodes.splice(i, 1);
+          moveIntoHead(ownerDocument, node);
           break getInstance;
         }
       }
@@ -5885,6 +5921,7 @@ export function hydrateHoistable(
           }
           instance = node;
           nodes.splice(i, 1);
+          moveIntoHead(ownerDocument, node);
           break getInstance;
         }
       }
@@ -5903,6 +5940,15 @@ export function hydrateHoistable(
   precacheFiberNode(internalInstanceHandle, instance);
   markNodeAsHoistable(instance);
   return instance;
+}
+
+// What streams in after the shell is in the body, because the head has already
+// been sent. Some tags only count in the head, such as a canonical link.
+function moveIntoHead(ownerDocument: Document, instance: Element): void {
+  const head: Element = ownerDocument.head as any;
+  if (!head.contains(instance)) {
+    head.appendChild(instance);
+  }
 }
 
 function getHydratableHoistableCache(
@@ -6440,13 +6486,19 @@ export function waitForCommitToBeReady(
         }
       }, imgTimeout + timeoutOffset);
 
-      state.unsuspend = commit;
-
-      return () => {
+      const stopTimers = () => {
         state.unsuspend = null;
         clearTimeout(stylesheetTimer);
         clearTimeout(imgTimer);
       };
+
+      state.unsuspend = () => {
+        // Otherwise they keep the images in memory, and the page those are in.
+        stopTimers();
+        commit();
+      };
+
+      return stopTimers;
     };
   }
   return null;

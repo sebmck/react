@@ -45,29 +45,60 @@ export function flushBuffered(destination: Destination) {
   }
 }
 
-export function beginWriting(destination: Destination) {}
+// Every write to a Node.js stream has a cost, and Fizz writes many small strings,
+// so we collect them.
+const BUFFER_SIZE = 4096;
+let buffer = '';
+let destinationHasCapacity = true;
+
+export function beginWriting(destination: Destination) {
+  buffer = '';
+  destinationHasCapacity = true;
+}
+
+function flushBuffer(destination: Destination) {
+  if (buffer !== '') {
+    const chunk = buffer;
+    buffer = '';
+    writeToDestination(destination, chunk);
+  }
+}
+
+function writeToDestination(
+  destination: Destination,
+  chunk: string | BinaryChunk,
+) {
+  // $FlowFixMe[incompatible-type]: write() is compatible with both types in Bun
+  const currentHasCapacity = !!destination.write(chunk);
+  destinationHasCapacity = destinationHasCapacity && currentHasCapacity;
+}
 
 export function writeChunk(
   destination: Destination,
   chunk: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): void {
-  if (chunk.length === 0) {
-    return;
+  if (typeof chunk === 'string') {
+    buffer += chunk;
+    if (buffer.length >= BUFFER_SIZE) {
+      flushBuffer(destination);
+    }
+  } else if (chunk.byteLength > 0) {
+    flushBuffer(destination);
+    writeToDestination(destination, chunk);
   }
-
-  // $FlowFixMe[incompatible-type]: write() is compatible with both types in Bun
-  destination.write(chunk);
 }
 
 export function writeChunkAndReturn(
   destination: Destination,
   chunk: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): boolean {
-  // $FlowFixMe[incompatible-type]: write() is compatible with both types in Bun
-  return !!destination.write(chunk);
+  writeChunk(destination, chunk);
+  return destinationHasCapacity;
 }
 
-export function completeWriting(destination: Destination) {}
+export function completeWriting(destination: Destination) {
+  flushBuffer(destination);
+}
 
 export function close(destination: Destination) {
   destination.end();

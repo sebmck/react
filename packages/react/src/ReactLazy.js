@@ -90,84 +90,94 @@ function lazyInitializer<T>(payload: Payload<T>): T {
     // as still uninitialized and try again next time. Which is the same as what
     // happens if the ctor or any wrappers processing the ctor throws. This might
     // end up fixing it if the resolution was a concurrency bug.
-    thenable.then(
-      moduleObject => {
-        if (
-          (payload as Payload<T>)._status === Pending ||
-          payload._status === Uninitialized
-        ) {
-          // Transition to the next state.
-          const resolved: ResolvedPayload<T> = payload as any;
-          resolved._status = Resolved;
-          resolved._result = moduleObject;
-          if (__DEV__) {
-            const ioInfo = payload._ioInfo;
-            if (ioInfo != null) {
-              // Mark the end time of when we resolved.
-              // $FlowFixMe[cannot-write]
-              ioInfo.end = performance.now();
-              // Surface the default export as the resolved "value" for debug purposes.
-              const debugValue =
-                moduleObject == null ? undefined : moduleObject.default;
-              resolveDebugValue(debugValue);
-              // $FlowFixMe[incompatible-use]
-              // $FlowFixMe[prop-missing]
-              ioInfo.value.status = 'fulfilled';
-              // $FlowFixMe[incompatible-use]
-              // $FlowFixMe[prop-missing]
-              ioInfo.value.value = debugValue;
-            }
-          }
-          // Make the thenable introspectable
-          // TODO we should move the lazy introspection into the resolveLazy
-          // impl or make suspendedThenable be able to be a lazy itself
-          if (thenable.status === undefined) {
-            const fulfilledThenable: FulfilledThenable<{default: T, ...}> =
-              thenable as any;
-            fulfilledThenable.status = 'fulfilled';
-            fulfilledThenable.value = moduleObject;
+    const onFulfilled = (moduleObject: {default: T, ...}) => {
+      if (
+        (payload as Payload<T>)._status === Pending ||
+        payload._status === Uninitialized
+      ) {
+        // Transition to the next state.
+        const resolved: ResolvedPayload<T> = payload as any;
+        resolved._status = Resolved;
+        resolved._result = moduleObject;
+        if (__DEV__) {
+          const ioInfo = payload._ioInfo;
+          if (ioInfo != null) {
+            // Mark the end time of when we resolved.
+            // $FlowFixMe[cannot-write]
+            ioInfo.end = performance.now();
+            // Surface the default export as the resolved "value" for debug purposes.
+            const debugValue =
+              moduleObject == null ? undefined : moduleObject.default;
+            resolveDebugValue(debugValue);
+            // $FlowFixMe[incompatible-use]
+            // $FlowFixMe[prop-missing]
+            ioInfo.value.status = 'fulfilled';
+            // $FlowFixMe[incompatible-use]
+            // $FlowFixMe[prop-missing]
+            ioInfo.value.value = debugValue;
           }
         }
-      },
-      error => {
-        if (
-          (payload as Payload<T>)._status === Pending ||
-          payload._status === Uninitialized
-        ) {
-          // Transition to the next state.
-          const rejected: RejectedPayload = payload as any;
-          rejected._status = Rejected;
-          rejected._result = error;
-          if (__DEV__) {
-            const ioInfo = payload._ioInfo;
-            if (ioInfo != null) {
-              // Mark the end time of when we rejected.
-              // $FlowFixMe[cannot-write]
-              ioInfo.end = performance.now();
-              // Hide unhandled rejections.
-              // $FlowFixMe[incompatible-use]
-              ioInfo.value.then(noop, noop);
-              rejectDebugValue(error);
-              // $FlowFixMe[incompatible-use]
-              // $FlowFixMe[prop-missing]
-              ioInfo.value.status = 'rejected';
-              // $FlowFixMe[incompatible-use]
-              // $FlowFixMe[prop-missing]
-              ioInfo.value.reason = error;
-            }
-          }
-          // Make the thenable introspectable
-          // TODO we should move the lazy introspection into the resolveLazy
-          // impl or make suspendedThenable be able to be a lazy itself
-          if (thenable.status === undefined) {
-            const rejectedThenable: RejectedThenable<{default: T, ...}> =
-              thenable as any;
-            rejectedThenable.status = 'rejected';
-            rejectedThenable.reason = error;
+        // Make the thenable introspectable
+        // TODO we should move the lazy introspection into the resolveLazy
+        // impl or make suspendedThenable be able to be a lazy itself
+        if (thenable.status === undefined) {
+          const fulfilledThenable: FulfilledThenable<{default: T, ...}> =
+            thenable as any;
+          fulfilledThenable.status = 'fulfilled';
+          fulfilledThenable.value = moduleObject;
+        }
+      }
+    };
+    const onRejected = (error: mixed) => {
+      if (
+        (payload as Payload<T>)._status === Pending ||
+        payload._status === Uninitialized
+      ) {
+        // Transition to the next state.
+        const rejected: RejectedPayload = payload as any;
+        rejected._status = Rejected;
+        rejected._result = error;
+        if (__DEV__) {
+          const ioInfo = payload._ioInfo;
+          if (ioInfo != null) {
+            // Mark the end time of when we rejected.
+            // $FlowFixMe[cannot-write]
+            ioInfo.end = performance.now();
+            // Hide unhandled rejections.
+            // $FlowFixMe[incompatible-use]
+            ioInfo.value.then(noop, noop);
+            rejectDebugValue(error);
+            // $FlowFixMe[incompatible-use]
+            // $FlowFixMe[prop-missing]
+            ioInfo.value.status = 'rejected';
+            // $FlowFixMe[incompatible-use]
+            // $FlowFixMe[prop-missing]
+            ioInfo.value.reason = error;
           }
         }
-      },
-    );
+        // Make the thenable introspectable
+        // TODO we should move the lazy introspection into the resolveLazy
+        // impl or make suspendedThenable be able to be a lazy itself
+        if (thenable.status === undefined) {
+          const rejectedThenable: RejectedThenable<{default: T, ...}> =
+            thenable as any;
+          rejectedThenable.status = 'rejected';
+          rejectedThenable.reason = error;
+        }
+      }
+    };
+    // If React has already tracked this thenable, for example because another lazy
+    // component or use() received it, then we don't have to wait for it again.
+    switch (thenable.status) {
+      case 'fulfilled':
+        onFulfilled(thenable.value);
+        break;
+      case 'rejected':
+        onRejected(thenable.reason);
+        break;
+      default:
+        thenable.then(onFulfilled, onRejected);
+    }
     if (__DEV__) {
       const ioInfo = payload._ioInfo;
       if (ioInfo != null) {

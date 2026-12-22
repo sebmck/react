@@ -92,6 +92,13 @@ async function withNewPage(script, callback) {
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
+    // Only what was created recently. If the browser has to collect everything it can, with
+    // HeapProfiler.collectGarbage, it also throws away what it knows about the code. That
+    // can make the faster of two builds look slower.
+    await page.evaluate(() => {
+      window.collectRecentGarbage = () =>
+        window.gc({type: 'minor', execution: 'sync'});
+    });
     await page.addScriptTag({content: script});
     return await callback(page);
   } finally {

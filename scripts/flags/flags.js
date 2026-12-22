@@ -40,17 +40,7 @@ const argv = yargs
       describe: 'output diff of two or more flags.',
       requiresArg: false,
       type: 'array',
-      choices: [
-        'www',
-        'www-modern',
-        'rn',
-        'rn-fb',
-        'rn-next',
-        'canary',
-        'next',
-        'experimental',
-        null,
-      ],
+      choices: ['rn', 'rn-next', 'canary', 'next', 'experimental', null],
       default: null,
     },
     sort: {
@@ -59,17 +49,7 @@ const argv = yargs
       requiresArg: false,
       type: 'string',
       default: 'flag',
-      choices: [
-        'flag',
-        'www',
-        'www-modern',
-        'rn',
-        'rn-fb',
-        'rn-next',
-        'canary',
-        'next',
-        'experimental',
-      ],
+      choices: ['flag', 'rn', 'rn-next', 'canary', 'next', 'experimental'],
     },
     cleanup: {
       describe: 'output flags by cleanup category.',
@@ -151,25 +131,18 @@ function getReactNativeFeatureFlagsMajor() {
 function mockDynamicallyFeatureFlags() {
   const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
   const experimental = require(resolveDynamicFeatureFlags());
-  const DynamicFeatureFlagsWWW = require('../../packages/shared/forks/ReactFeatureFlags.www-dynamic.js');
-  const DynamicFeatureFlagsNative = require('../../packages/shared/forks/ReactFeatureFlags.native-fb-dynamic.js');
 
   const originalLoad = Module._load;
 
   Module._load = function (request, parent) {
     if (request === 'ReactFeatureFlagsDynamic') {
       return experimental;
-    } else if (request === 'ReactNativeInternalFeatureFlags') {
-      return DynamicFeatureFlagsNative;
-    } else if (request === 'ReactFeatureFlags') {
-      return DynamicFeatureFlagsWWW;
     }
 
     return originalLoad.apply(this, arguments);
   };
 }
 // Set the globals to string values to output them to the table.
-global.__VARIANT__ = 'gk';
 global.__PROFILE__ = 'profile';
 global.__DEV__ = 'dev';
 global.__EXPERIMENTAL__ = 'experimental';
@@ -178,18 +151,10 @@ global.__EXPERIMENTAL__ = 'experimental';
 mockDynamicallyFeatureFlags();
 const ReactFeatureFlags = require('../../packages/shared/ReactFeatureFlags.js');
 const ReactFeatureFlagsExperimental = require('../../packages/shared/forks/ReactFeatureFlags.experimental.js');
-const ReactFeatureFlagsWWW = require('../../packages/shared/forks/ReactFeatureFlags.www.js');
-const ReactFeatureFlagsNativeFB = require('../../packages/shared/forks/ReactFeatureFlags.native-fb.js');
 const ReactFeatureFlagsMajor = getReactFeatureFlagsMajor();
 const ReactNativeFeatureFlagsMajor = getReactNativeFeatureFlagsMajor();
 
-const allFlagsUniqueFlags = Array.from(
-  new Set([
-    ...Object.keys(ReactFeatureFlags),
-    ...Object.keys(ReactFeatureFlagsWWW),
-    ...Object.keys(ReactFeatureFlagsNativeFB),
-  ])
-).sort();
+const allFlagsUniqueFlags = Array.from(Object.keys(ReactFeatureFlags)).sort();
 
 // These functions are the rules for what each value means in each channel.
 function getNextMajorFlagValue(flag) {
@@ -250,49 +215,6 @@ function getOSSExperimentalFlagValue(flag) {
   }
 }
 
-function getWWWModernFlagValue(flag) {
-  const value = ReactFeatureFlagsWWW[flag];
-  if (value === true || value === 'experimental') {
-    return '✅';
-  } else if (value === false || value === null || value === 'next') {
-    return '❌';
-  } else if (value === 'profile') {
-    return '📊';
-  } else if (value === 'dev') {
-    return '💻';
-  } else if (value === 'gk') {
-    return '🧪';
-  } else if (typeof value === 'number' || typeof value === 'string') {
-    return value;
-  } else {
-    throw new Error(`Unexpected WWW Modern value ${value} for flag ${flag}`);
-  }
-}
-
-function getWWWClassicFlagValue(flag) {
-  const value = ReactFeatureFlagsWWW[flag];
-  if (value === true) {
-    return '✅';
-  } else if (
-    value === false ||
-    value === null ||
-    value === 'experimental' ||
-    value === 'next'
-  ) {
-    return '❌';
-  } else if (value === 'profile') {
-    return '📊';
-  } else if (value === 'dev') {
-    return '💻';
-  } else if (value === 'gk') {
-    return '🧪';
-  } else if (typeof value === 'number' || typeof value === 'string') {
-    return value;
-  } else {
-    throw new Error(`Unexpected WWW Classic value ${value} for flag ${flag}`);
-  }
-}
-
 function getRNNextMajorFlagValue(flag) {
   const value = ReactNativeFeatureFlagsMajor[flag];
   if (value === true || value === 'next') {
@@ -305,8 +227,6 @@ function getRNNextMajorFlagValue(flag) {
     return '📊';
   } else if (value === 'dev') {
     return '💻';
-  } else if (value === 'gk') {
-    return '🧪';
   } else if (typeof value === 'number' || typeof value === 'string') {
     return value;
   } else {
@@ -330,8 +250,6 @@ function getRNOSSFlagValue(flag) {
     return '📊';
   } else if (value === 'dev') {
     return '💻';
-  } else if (value === 'gk') {
-    return '🧪';
   } else if (typeof value === 'number' || typeof value === 'string') {
     return value;
   } else {
@@ -339,40 +257,10 @@ function getRNOSSFlagValue(flag) {
   }
 }
 
-function getRNFBFlagValue(flag) {
-  const value = ReactFeatureFlagsNativeFB[flag];
-  if (value === true) {
-    return '✅';
-  } else if (
-    value === false ||
-    value === null ||
-    value === 'experimental' ||
-    value === 'next'
-  ) {
-    return '❌';
-  } else if (value === 'profile') {
-    return '📊';
-  } else if (value === 'dev') {
-    return '💻';
-  } else if (value === 'gk') {
-    return '🧪';
-  } else if (typeof value === 'number' || typeof value === 'string') {
-    return value;
-  } else {
-    throw new Error(`Unexpected RN FB value ${value} for flag ${flag}`);
-  }
-}
-
 function argToHeader(arg) {
   switch (arg) {
-    case 'www':
-      return 'WWW Classic';
-    case 'www-modern':
-      return 'WWW Modern';
     case 'rn':
       return 'RN OSS';
-    case 'rn-fb':
-      return 'RN FB';
     case 'rn-next':
       return 'RN Next Major';
     case 'canary':
@@ -390,23 +278,11 @@ const FLAG_CONFIG = {
   'OSS Next Major': getNextMajorFlagValue,
   'OSS Canary': getOSSCanaryFlagValue,
   'OSS Experimental': getOSSExperimentalFlagValue,
-  'WWW Classic': getWWWClassicFlagValue,
-  'WWW Modern': getWWWModernFlagValue,
-  'RN FB': getRNFBFlagValue,
   'RN OSS': getRNOSSFlagValue,
   'RN Next Major': getRNNextMajorFlagValue,
 };
 
 const FLAG_COLUMNS = Object.keys(FLAG_CONFIG);
-
-const INTERNAL_VARIANTS = ['WWW Classic', 'WWW Modern', 'RN FB'];
-const OSS_VARIANTS = [
-  'OSS Next Major',
-  'OSS Canary',
-  'OSS Experimental',
-  'RN OSS',
-  'RN Next Major',
-];
 
 // Build the table with the value for each flag.
 function buildTable(filterFn) {
@@ -493,9 +369,6 @@ if (argv.csv) {
 if (argv.cleanup) {
   const allPassingFlags = [];
   const allFailingFlags = [];
-  const needsShippedExperimentFlags = [];
-  const earlyExperimentationFlags = [];
-  const internalOnlyFlags = [];
 
   const diffedFlagColumns =
     argv.diff[0] != null ? argv.diff.map(argToHeader) : FLAG_COLUMNS;
@@ -520,36 +393,6 @@ if (argv.cleanup) {
     if (uniqueValues.size === 1 && uniqueValues.has('❌')) {
       allFailingFlags.push(flag);
     }
-
-    const internalVariantValues = INTERNAL_VARIANTS.filter(value =>
-      diffedFlagColumns.includes(value)
-    ).map(v => values[v]);
-    const ossVariantValues = OSS_VARIANTS.filter(value =>
-      diffedFlagColumns.includes(value)
-    ).map(v => values[v]);
-
-    if (
-      internalVariantValues.some(v => v === '✅') &&
-      ossVariantValues.every(v => v === '❌')
-    ) {
-      internalOnlyFlags.push(flag);
-    }
-
-    if (
-      internalVariantValues.some(v => v === '🧪') &&
-      (ossVariantValues.every(v => v === '❌') ||
-        (ossVariantValues.some(v => v === '❌') &&
-          values['OSS Experimental'] === '✅'))
-    ) {
-      earlyExperimentationFlags.push(flag);
-    }
-
-    if (
-      internalVariantValues.some(v => v === '🧪' || v === '❌') &&
-      ossVariantValues.every(v => v === '✅')
-    ) {
-      needsShippedExperimentFlags.push(flag);
-    }
   }
 
   if (allPassingFlags.length > 0) {
@@ -565,29 +408,6 @@ if (argv.cleanup) {
       formatTable(buildTable(flag => allFailingFlags.includes(flag)))
     );
   }
-
-  if (internalOnlyFlags.length > 0) {
-    console.log('INTERNAL ONLY (✅)');
-    console.table(
-      formatTable(buildTable(flag => internalOnlyFlags.includes(flag)))
-    );
-  }
-
-  if (earlyExperimentationFlags.length > 0) {
-    console.log('WAITING ON RESULTS (🧪)');
-    console.table(
-      formatTable(buildTable(flag => earlyExperimentationFlags.includes(flag)))
-    );
-  }
-
-  if (needsShippedExperimentFlags.length > 0) {
-    console.log('WAITING ON ROLLOUT (🧪)');
-    console.table(
-      formatTable(
-        buildTable(flag => needsShippedExperimentFlags.includes(flag))
-      )
-    );
-  }
 } else {
   console.table(formatTable(buildTable()));
 }
@@ -599,5 +419,4 @@ Legend:
   💻 DEV
   📋 TODO
   📊 Profiling
-  🧪 Experiment
 `);

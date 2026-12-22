@@ -70,21 +70,7 @@ describe('ReactDOMForm', () => {
 
     textCache = new Map();
 
-    if (__VARIANT__) {
-      const originalConsoleError = console.error;
-      console.error = (error, ...args) => {
-        if (
-          typeof error !== 'string' ||
-          error.indexOf('ReactDOM.useFormState has been renamed') === -1
-        ) {
-          originalConsoleError(error, ...args);
-        }
-      };
-      // Remove after API is deleted.
-      useActionState = ReactDOM.useFormState;
-    } else {
-      useActionState = React.useActionState;
-    }
+    useActionState = React.useActionState;
   });
 
   function resolveText(text) {
@@ -1048,6 +1034,28 @@ describe('ReactDOMForm', () => {
     // Finally the last action finishes and we can render the result.
     assertLog(['2']);
     expect(container.textContent).toBe('2');
+  });
+
+  it('useFormState is the deprecated name of useActionState', async () => {
+    let dispatch;
+    function App() {
+      const [state, _dispatch] = ReactDOM.useFormState((s, a) => s + a, 1);
+      dispatch = _dispatch;
+      return <Text text={state} />;
+    }
+
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    assertConsoleErrorDev([
+      'ReactDOM.useFormState has been renamed to React.useActionState. ' +
+        'Please update App to use React.useActionState.\n' +
+        '    in App (at **)',
+    ]);
+    assertLog([1]);
+
+    await act(() => startTransition(() => dispatch(2)));
+    assertLog([1, 3]);
+    expect(container.textContent).toBe('3');
   });
 
   it('useActionState supports inline actions', async () => {

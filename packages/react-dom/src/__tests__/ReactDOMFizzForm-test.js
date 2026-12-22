@@ -45,11 +45,6 @@ describe('ReactDOMFizzForm', () => {
       require('internal-test-utils').assertConsoleErrorDev;
     container = document.createElement('div');
     document.body.appendChild(container);
-    // TODO: Test the old api but it warns so needs warnings to be asserted.
-    // if (__VARIANT__) {
-    // Remove after API is deleted.
-    // useActionState = require('react-dom').useFormState;
-    // }
     useActionState = require('react').useActionState;
   });
 
@@ -758,6 +753,79 @@ describe('ReactDOMFizzForm', () => {
     submit(hiddenRef.current.form);
 
     expect(invoked).toBe(true);
+  });
+
+  it('hydrates an input with a server action that is the last child', async () => {
+    const ref = React.createRef();
+    function action() {}
+    action.$$FORM_ACTION = function (identifierPrefix) {
+      const data = new FormData();
+      data.append('$ACTION_' + identifierPrefix + ':0', 'a');
+      data.append('$ACTION_' + identifierPrefix + ':1', 'b');
+      return {
+        name: '$ACTION_REF_' + identifierPrefix,
+        action: '',
+        method: 'POST',
+        encType: 'multipart/form-data',
+        data,
+      };
+    };
+    function App({extra}) {
+      return (
+        <form>
+          <div>
+            <input type="submit" formAction={action} ref={ref} />
+          </div>
+          <Suspense>
+            <input type="submit" formAction={action} />
+          </Suspense>
+          <div>
+            <input type="submit" formAction={action} />
+            {extra}
+          </div>
+        </form>
+      );
+    }
+
+    async function getHydrationErrors(extra) {
+      const stream = await serverAct(() =>
+        ReactDOMServer.renderToReadableStream(<App extra={extra} />),
+      );
+      container.innerHTML = '';
+      await readIntoContainer(stream);
+      const errors = [];
+      let root;
+      await act(async () => {
+        root = ReactDOMClient.hydrateRoot(container, <App />, {
+          onRecoverableError: error => errors.push(error.message),
+        });
+      });
+      await act(() => root.unmount());
+      return errors;
+    }
+
+    const stream = await serverAct(() =>
+      ReactDOMServer.renderToReadableStream(<App />),
+    );
+    await readIntoContainer(stream);
+    const input = container.querySelector('input');
+    const errors = [];
+    let root;
+    await act(async () => {
+      root = ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+    });
+    expect(errors).toEqual([]);
+    expect(ref.current).toBe(input);
+    expect(container.querySelectorAll('input[type=hidden]').length).toBe(6);
+    await act(() => root.unmount());
+
+    // Anything else that's left still doesn't match.
+    expect((await getHydrationErrors(<p />)).length).toBe(1);
+    expect(
+      (await getHydrationErrors(<input type="hidden" name="token" />)).length,
+    ).toBe(1);
   });
 
   // https://github.com/react/react/issues/37837

@@ -10,7 +10,7 @@
 import type {Writable} from 'stream';
 
 import {TextEncoder} from 'util';
-import {createHash} from 'crypto';
+import {createHash, getFips} from 'crypto';
 import hasOwnProperty from 'shared/hasOwnProperty';
 
 interface MightBeFlushable {
@@ -319,7 +319,8 @@ export function closeWithError(destination: Destination, error: mixed): void {
 }
 
 export function createFastHash(input: string): string | number {
-  const hash = createHash('md5');
+  // In FIPS mode Node.js doesn't have MD5.
+  const hash = createHash(getFips() ? 'sha256' : 'md5');
   hash.update(input);
   return hash.digest('hex');
 }

@@ -10,23 +10,9 @@ const {ESLint} = require('eslint');
 // Lint the final build artifacts. Helps catch bugs in our build pipeline.
 
 function getFormat(filepath) {
-  if (filepath.includes('facebook')) {
-    if (filepath.includes('shims')) {
-      // We don't currently lint these shims. We rely on the downstream Facebook
-      // repo to transform them.
-      // TODO: Should we lint them?
-      return null;
-    }
-    if (filepath.includes('ESLintPluginReactHooks')) {
-      // The ESLint plugin bundles compiler code with modern syntax that
-      // doesn't need to conform to the ES5 www lint rules.
-      return null;
-    }
-    return 'fb';
-  }
   if (filepath.includes('react-native')) {
     if (filepath.includes('shims')) {
-      // We don't currently lint these shims. We rely on the downstream Facebook
+      // We don't currently lint these shims. We rely on React Native's
       // repo to transform them.
       // TODO: Should we lint them?
       return null;

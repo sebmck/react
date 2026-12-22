@@ -210,6 +210,23 @@ describe('ReactDOM unknown attribute', () => {
       ]);
     });
 
+    // Regression test for https://github.com/react/react/issues/37881
+    it('warns about an object without a prototype that throws', async () => {
+      const error = new TypeError('prod message');
+      const value = Object.create(null);
+      value.valueOf = () => {
+        throw error;
+      };
+      const test = () => testUnknownAttributeAssignment(value, null);
+
+      await expect(test).rejects.toThrow(error);
+      assertConsoleErrorDev([
+        'The provided `unknown` attribute is an unsupported type Object.' +
+          ' This value must be coerced to a string before using it here.\n' +
+          '    in div (at **)',
+      ]);
+    });
+
     it('removes symbols and warns', async () => {
       await testUnknownAttributeRemoval(Symbol('foo'));
       assertConsoleErrorDev([

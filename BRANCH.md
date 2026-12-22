@@ -92,7 +92,7 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [crash often](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
@@ -131,6 +131,24 @@ Some libraries bring their own copy of `@types/react`. So tell your package mana
 | npm | `package.json` | `"overrides": {"@types/react": "$@types/react"}` |
 
 We tested this with aube and yarn, not with pnpm and npm. It works with TypeScript 5.0 to 7.1. To go back, put the version back and remove the override.
+
+### Linting
+
+We recommend [oxlint](https://github.com/oxc-project/oxc). It has the rules for hooks built in, so there's no plugin to install, and also the ones from React Compiler, whether or not you compile your app. This `.oxlintrc.json` turns on both rules for hooks and two of those:
+
+```json
+{
+  "plugins": ["react"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "react/purity": "error",
+    "react/refs": "error"
+  }
+}
+```
+
+oxlint's docs [list the others](https://oxc.rs/docs/guide/usage/linter/rules.html). `eslint-plugin-react-hooks` from npm works with this branch too. It isn't developed here.
 
 Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
@@ -258,20 +276,19 @@ How well it behaves:
 | Small updates deep in a page, without a fiber for each level above them | 🔨 Written, not tested yet |
 | Bundle size | 🧪 The largest part that's left is about 2 KB in the reconciler, and it's being tested |
 | Remove the code for very old browsers, 1.2 KB | 🔨 Written, its tests are next |
-| Remove what's only for Meta: extra builds, flags, tests and features | 🔨 Being built |
-| Lists: adding the first element to every row, and rows that switch to another type of element | 🔨 Being built |
+| Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and tests are being tested, the features come next |
+| Remove the old React Compiler and `eslint-plugin-react-hooks` | 🔨 Being built |
+| Lists: rows that switch to another type of element | 🔨 Being built |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
-| DevTools that don't crash | 🧪 Half of it is merged, the rest is being tested |
-| An API for DevTools, so that they don't read or change fibers | 💤 Planned, after the crash |
+| An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
 | Updates after an `await` belong to their action in compiled code | 🔨 The compiler's part works. React's part is being built |
 
 ### Known gaps
 
-- **Two cases got slower with elements without fibers,** and we're fixing them. Adding the first element to every row of a long list takes 18.5 ms instead of 13.4, and hydrating a second time in the same page 19.2 instead of 16.8.
+- **Adding the first element to every row of a long list** got slower with elements without fibers. It's faster than before in the version that's being tested now, 10.1 instead of 12.4 ms.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **DevTools on this branch crash often,** and we're fixing it. In 162 of 200 random apps they had an error, because they can't always tell which children an element had before. Seven of their own tests fail because of it.
 - **Small updates inside of a page are slower than in React today,** and we're fixing it. Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.15, 10,000 components that each set their state 3.5 instead of 2.6, and a context that 10,000 components read 2.9 instead of 2.3. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.17.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
@@ -347,6 +364,7 @@ Don't change these without asking. If one changes, update it here.
 | --- | --- |
 | Browsers from before about 2016 aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. React dropped Internet Explorer with version 18, but still has the code |
 | Everything that's only for Meta goes | This branch isn't built for their site and apps. The builds on npm don't change, and what everyone uses for React Native stays |
+| The old React Compiler and `eslint-plugin-react-hooks` aren't part of this repository | The new compiler [has its own](https://github.com/react/compiler). The plugin needs its source, and oxlint has the same rules built in |
 | `findDOMNode` stays in React DOM's internals | It isn't a public API, but libraries may still use it |
 | There are no flags for one tree or for resuming | Two versions of everything made each change harder to get right. The pull request still has the flags |
 | Fixes made here don't go into the pull request | It stays as it is, and this branch moves on without it |
@@ -554,8 +572,6 @@ One test of React fails, not because of this branch, and it's about to be remove
 | --- | --- |
 | `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
 
-Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
-
 ## 🔧 Tooling
 
 Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
@@ -657,12 +673,12 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 
 These are in React today, and we found them while working on this. The next section has the ones that people reported. We're still checking which others belong here.
 
-- An error in an action only shows once all other actions are done, or never if the action calls `start` after an `await`.
-- Elements keep the names they had during a view transition.
-- A boundary is animated in a view transition if only a `ref` changed.
+- One slow action [holds back all others](https://github.com/sebmck/react/commit/6dacda8c08) and every navigation, and one that never finishes stops them for good.
+- An error [only shows once all actions are done](https://github.com/sebmck/react/commit/7edf808765). If the action calls `start` after an `await`, its error [is lost](https://github.com/sebmck/react/commit/42a4cb1894).
+- Elements [keep the names](https://github.com/sebmck/react/commit/4f62c0f0d2) they had during a view transition.
+- A boundary is animated in a view transition [if only a `ref` changed](https://github.com/sebmck/react/commit/29a853d967).
 - If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. That's very rare in React today.
-- Filling a long nested list gets slow much faster than the list gets longer: 16,000 rows take 210 ms, and here 4.3.
-- Elements keep the previous version of everything in them in memory after an update.
+- Filling a list [gets slow much faster](https://github.com/sebmck/react/commit/16a0f24dd6) than the list gets longer: 16,000 rows take 210 ms, and here 4.3.
 
 ## 🩹 React issues that this fixes
 
