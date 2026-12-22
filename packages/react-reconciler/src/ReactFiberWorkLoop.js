@@ -54,8 +54,6 @@ import {
   disableLegacyContext,
   alwaysThrottleRetries,
   enableSuspenseThrottleConfig,
-  enableInfiniteRenderLoopDetection,
-  enableInfiniteRenderLoopDetectionForceThrow,
   enableComponentPerformanceTrack,
   enableYieldingBeforePassive,
   enableViewTransition,
@@ -551,12 +549,6 @@ let workInProgressRootConcurrentErrors: Array<CapturedValue<mixed>> | null =
 let workInProgressRootRecoverableErrors: Array<CapturedValue<mixed>> | null =
   null;
 
-// Tracks when an update occurs during the render phase.
-let workInProgressRootDidIncludeRecursiveRenderUpdate: boolean = false;
-// Thacks when an update occurs during the commit phase. It's a separate
-// variable from the one for renders because the commit phase may run
-// concurrently to a render phase.
-let didIncludeCommitPhaseUpdate: boolean = false;
 // The most recent time we either committed a fallback, or when a fallback was
 // filled in with the resolved UI. This lets us throttle the appearance of new
 // content as it streams in, to minimize jank.
@@ -794,7 +786,6 @@ let pendingViewTransitionEvents: Array<
   (types: Array<string>) => void | (() => void),
 > | null = null;
 let pendingTransitionTypes: null | TransitionTypes = null;
-let pendingDidIncludeRenderPhaseUpdate: boolean = false;
 let pendingSuspendedCommitReason: SuspendedCommitReason = null; // Profiling-only
 let pendingDelayedCommitReason: DelayedCommitReason = IMMEDIATE_COMMIT; // Profiling-only
 let pendingSuspendedViewTransitionReason: null | string = null; // Profiling-only
@@ -809,11 +800,6 @@ let nestedUpdateCount: number = 0;
 let rootWithNestedUpdates: FiberRoot | null = null;
 let isFlushingPassiveEffects = false;
 let didScheduleUpdateDuringPassiveEffects = false;
-
-const NO_NESTED_UPDATE = 0;
-const NESTED_UPDATE_SYNC_LANE = 1;
-const NESTED_UPDATE_PHASE_SPAWN = 2;
-let nestedUpdateKind: 0 | 1 | 2 = NO_NESTED_UPDATE;
 
 const NESTED_PASSIVE_UPDATE_LIMIT = 50;
 let nestedPassiveUpdateCount: number = 0;
@@ -1549,7 +1535,6 @@ function finishConcurrentRender(
       workInProgressRootEntangledRenderLanes,
       workInProgressRootRecoverableErrors,
       workInProgressTransitions,
-      workInProgressRootDidIncludeRecursiveRenderUpdate,
       workInProgressDeferredLane,
       workInProgressRootInterleavedUpdatedLanes,
       workInProgressSuspendedRetryLanes,
@@ -1656,7 +1641,6 @@ function finishConcurrentRender(
             finishedWork,
             workInProgressRootRecoverableErrors,
             workInProgressTransitions,
-            workInProgressRootDidIncludeRecursiveRenderUpdate,
             lanes,
             workInProgressRootEntangledRenderLanes,
             workInProgressDeferredLane,
@@ -1678,7 +1662,6 @@ function finishConcurrentRender(
       finishedWork,
       workInProgressRootRecoverableErrors,
       workInProgressTransitions,
-      workInProgressRootDidIncludeRecursiveRenderUpdate,
       lanes,
       workInProgressRootEntangledRenderLanes,
       workInProgressDeferredLane,
@@ -1698,7 +1681,6 @@ function completeRootWhenReady(
   finishedWork: Fiber,
   recoverableErrors: Array<CapturedValue<mixed>> | null,
   transitions: Array<Transition> | null,
-  didIncludeRenderPhaseUpdate: boolean,
   lanes: Lanes,
   entangledLanes: Lanes,
   spawnedLane: Lane,
@@ -1781,7 +1763,6 @@ function completeRootWhenReady(
           entangledLanes,
           recoverableErrors,
           transitions,
-          didIncludeRenderPhaseUpdate,
           spawnedLane,
           updatedLanes,
           suspendedRetryLanes,
@@ -1809,7 +1790,6 @@ function completeRootWhenReady(
     entangledLanes,
     recoverableErrors,
     transitions,
-    didIncludeRenderPhaseUpdate,
     spawnedLane,
     updatedLanes,
     suspendedRetryLanes,
@@ -1883,36 +1863,10 @@ function pingLanesWhenActionsFinish(root: FiberRoot): void {
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
   pingLanesWhenActionsFinish(root);
-
-  if (enableInfiniteRenderLoopDetection) {
-    // Check for recursive updates
-    if (executionContext & RenderContext) {
-      workInProgressRootDidIncludeRecursiveRenderUpdate = true;
-    } else if (executionContext & CommitContext) {
-      didIncludeCommitPhaseUpdate = true;
-    }
-
-    throwIfInfiniteUpdateLoopDetected(true);
-  }
 }
 
 function markRootPinged(root: FiberRoot, pingedLanes: Lanes) {
   _markRootPinged(root, pingedLanes);
-
-  if (enableInfiniteRenderLoopDetection) {
-    // Check for recursive pings. Pings are conceptually different from updates in
-    // other contexts but we call it an "update" in this context because
-    // repeatedly pinging a suspended render can cause a recursive render loop.
-    // The relevant property is that it can result in a new render attempt
-    // being scheduled.
-    if (executionContext & RenderContext) {
-      workInProgressRootDidIncludeRecursiveRenderUpdate = true;
-    } else if (executionContext & CommitContext) {
-      didIncludeCommitPhaseUpdate = true;
-    }
-
-    throwIfInfiniteUpdateLoopDetected(true);
-  }
 }
 
 function markRootSuspended(
@@ -2499,7 +2453,6 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   workInProgressSuspendedRetryLanes = NoLanes;
   workInProgressRootConcurrentErrors = null;
   workInProgressRootRecoverableErrors = null;
-  workInProgressRootDidIncludeRecursiveRenderUpdate = false;
 
   // Get the lanes that are entangled with whatever we're about to render. We
   // track these separately so we can distinguish the priority of the render
@@ -3689,7 +3642,6 @@ function completeRoot(
   entangledLanes: Lanes,
   recoverableErrors: null | Array<CapturedValue<mixed>>,
   transitions: Array<Transition> | null,
-  didIncludeRenderPhaseUpdate: boolean,
   spawnedLane: Lane,
   updatedLanes: Lanes,
   suspendedRetryLanes: Lanes,
@@ -3829,7 +3781,6 @@ function completeRoot(
   pendingEffectsLanes = lanes;
   pendingPassiveTransitions = transitions;
   pendingRecoverableErrors = recoverableErrors;
-  pendingDidIncludeRenderPhaseUpdate = didIncludeRenderPhaseUpdate;
   if (enableProfilerTimer) {
     pendingEffectsRenderEndTime = completedRenderEndTime;
     pendingSuspendedCommitReason = suspendedCommitReason;
@@ -3882,7 +3833,6 @@ function completeRoot(
           entangledLanes,
           recoverableErrors,
           transitions,
-          didIncludeRenderPhaseUpdate,
           spawnedLane,
           updatedLanes,
           suspendedRetryLanes,
@@ -3974,7 +3924,6 @@ function commitRoot(
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
-  didIncludeCommitPhaseUpdate = false;
 
   // If there are pending passive effects, schedule a callback to process them.
   // Do this as early as possible, so it is queued before anything else that
@@ -4449,7 +4398,6 @@ function flushSpawnedWork(): void {
   const finishedWork = pendingFinishedWork;
   const lanes = pendingEffectsLanes;
   const recoverableErrors = pendingRecoverableErrors;
-  const didIncludeRenderPhaseUpdate = pendingDidIncludeRenderPhaseUpdate;
 
   const passiveSubtreeMask =
     enableViewTransition && includesOnlyViewTransitionEligibleLanes(lanes)
@@ -4590,31 +4538,9 @@ function flushSpawnedWork(): void {
       nestedUpdateCount = 0;
       rootWithNestedUpdates = root;
     }
-    nestedUpdateKind = NESTED_UPDATE_SYNC_LANE;
-  } else if (
-    // Check if there was a recursive update spawned by this render, in either
-    // the render phase or the commit phase. We track these explicitly because
-    // we can't infer from the remaining lanes alone.
-    enableInfiniteRenderLoopDetection &&
-    (didIncludeRenderPhaseUpdate || didIncludeCommitPhaseUpdate)
-  ) {
-    if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
-      markNestedUpdateScheduled();
-    }
-
-    // Count the number of times the root synchronously re-renders without
-    // finishing. If there are too many, it indicates an infinite update loop.
-    if (root === rootWithNestedUpdates) {
-      nestedUpdateCount++;
-    } else {
-      nestedUpdateCount = 0;
-      rootWithNestedUpdates = root;
-    }
-    nestedUpdateKind = NESTED_UPDATE_PHASE_SPAWN;
   } else {
     nestedUpdateCount = 0;
     rootWithNestedUpdates = null;
-    nestedUpdateKind = NO_NESTED_UPDATE;
   }
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
@@ -5443,91 +5369,19 @@ export function resolveRetryWakeable(
   retryTimedOutBoundary(boundaryFiber, retryLane);
 }
 
-function throwForcedInfiniteRenderLoopError(
-  root: FiberRoot | null,
-  renderLanes: Lanes,
-): empty {
-  if (root !== null) {
-    // Disable concurrent error recovery for the in-progress render so the thrown
-    // error reaches the nearest error boundary and breaks the infinite update
-    // loop instead of being silently retried by the recovery mechanism.
-    root.errorRecoveryDisabledLanes = mergeLanes(
-      root.errorRecoveryDisabledLanes,
-      renderLanes,
-    );
-  }
-  throw new Error(
-    'Maximum update depth exceeded. This could be an infinite loop. This can happen when a component ' +
-      'repeatedly calls setState during render phase or inside useLayoutEffect, ' +
-      'causing infinite render loop. React limits the number of nested updates to ' +
-      'prevent infinite loops.',
-  );
-}
-
-export function throwIfInfiniteUpdateLoopDetected(
-  isFromInfiniteRenderLoopDetectionInstrumentation: boolean,
-) {
+export function throwIfInfiniteUpdateLoopDetected() {
   if (nestedUpdateCount > NESTED_UPDATE_LIMIT) {
     nestedUpdateCount = 0;
     nestedPassiveUpdateCount = 0;
     rootWithNestedUpdates = null;
     rootWithPassiveNestedUpdates = null;
 
-    const updateKind = nestedUpdateKind;
-    nestedUpdateKind = NO_NESTED_UPDATE;
-
-    if (enableInfiniteRenderLoopDetection) {
-      if (updateKind === NESTED_UPDATE_SYNC_LANE) {
-        if (
-          isFromInfiniteRenderLoopDetectionInstrumentation ||
-          (executionContext & RenderContext) !== NoContext
-        ) {
-          // This loop was identified only because of the instrumentation gated with enableInfiniteRenderLoopDetection,
-          // warn instead of throwing, unless enableInfiniteRenderLoopDetectionForceThrow.
-          if (enableInfiniteRenderLoopDetectionForceThrow) {
-            throwForcedInfiniteRenderLoopError(
-              workInProgressRoot,
-              workInProgressRootRenderLanes,
-            );
-          } else if (__DEV__) {
-            console.error(
-              'Maximum update depth exceeded. This could be an infinite loop. This can happen when a component ' +
-                'repeatedly calls setState during render phase or inside useLayoutEffect, ' +
-                'causing infinite render loop. React limits the number of nested updates to ' +
-                'prevent infinite loops.',
-            );
-          }
-        } else {
-          throw new Error(
-            'Maximum update depth exceeded. This can happen when a component ' +
-              'repeatedly calls setState inside componentWillUpdate or ' +
-              'componentDidUpdate. React limits the number of nested updates to ' +
-              'prevent infinite loops.',
-          );
-        }
-      } else if (updateKind === NESTED_UPDATE_PHASE_SPAWN) {
-        if (enableInfiniteRenderLoopDetectionForceThrow) {
-          throwForcedInfiniteRenderLoopError(
-            workInProgressRoot,
-            workInProgressRootRenderLanes,
-          );
-        } else if (__DEV__) {
-          console.error(
-            'Maximum update depth exceeded. This could be an infinite loop. This can happen when a component ' +
-              'repeatedly calls setState during render phase or inside useLayoutEffect, ' +
-              'causing infinite render loop. React limits the number of nested updates to ' +
-              'prevent infinite loops.',
-          );
-        }
-      }
-    } else {
-      throw new Error(
-        'Maximum update depth exceeded. This can happen when a component ' +
-          'repeatedly calls setState inside componentWillUpdate or ' +
-          'componentDidUpdate. React limits the number of nested updates to ' +
-          'prevent infinite loops.',
-      );
-    }
+    throw new Error(
+      'Maximum update depth exceeded. This can happen when a component ' +
+        'repeatedly calls setState inside componentWillUpdate or ' +
+        'componentDidUpdate. React limits the number of nested updates to ' +
+        'prevent infinite loops.',
+    );
   }
 
   if (__DEV__) {

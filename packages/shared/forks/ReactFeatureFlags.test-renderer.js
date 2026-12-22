@@ -41,8 +41,6 @@ export const alwaysThrottleRetries: boolean = true;
 
 export const disableClientCache: boolean = !__EXPERIMENTAL__;
 
-export const enableInfiniteRenderLoopDetection: boolean = false;
-export const enableInfiniteRenderLoopDetectionForceThrow: boolean = false;
 export const enableConditionalUseWarning: boolean = true;
 
 export const enableYieldingBeforePassive: boolean = true;

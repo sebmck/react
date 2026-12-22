@@ -131,18 +131,6 @@ export const enableFizzExternalRuntime = __EXPERIMENTAL__;
 
 export const alwaysThrottleRetries: boolean = true;
 
-/**
- * Enables a new error detection for infinite render loops from updates caused
- * by setState or similar outside of the component owning the state.
- */
-export const enableInfiniteRenderLoopDetection: boolean = false;
-/**
- * When `enableInfiniteRenderLoopDetection` is on, forces the detection
- * mechanism to throw instead of only warning in cases where it would
- * otherwise downgrade to a warning.
- */
-export const enableInfiniteRenderLoopDetectionForceThrow: boolean = false;
-
 export const enableConditionalUseWarning: boolean = true;
 
 // -----------------------------------------------------------------------------
