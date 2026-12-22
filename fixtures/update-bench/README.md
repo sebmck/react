@@ -43,6 +43,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn lists /tmp/before /tmp/after` | Whether something gets slow with more elements: each time for one, two and four times as many. It exits with 1 if one grows much faster than the number of elements. Also how many elements are created, and updates of deep trees. |
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
 | `PACKAGES=/tmp/packages node library-apps.js /tmp/before /tmp/after` | How many components render, how much is allocated and how many instructions it takes to use apps made with react-admin (MUI), antd and tldraw, and a realistic one of our own. It also checks that the pages are the same. The packages aren't a part of this repository. The top of [library-apps.js](library-apps.js) says which ones to install in another folder, and `PACKAGES` is that folder. `--only realistic` needs none. `METRIC` is `renders`, `kilobytes`, `unoptimized` or `instructions`, for only one of them. `unoptimized` is without V8's optimizing compilers, and hardly changes from one run to the next. `instructions` is after many runs, and up to 5% different between two runs of the same build. |
+| `PACKAGES=/tmp/packages node profile-apps /tmp/before /tmp/after` | Where the time of those apps goes: [Profiling whole apps](#profiling-whole-apps). |
 | `yarn memory /tmp/before /tmp/after` | How much memory React needs: for a list of 10,000 rows, and for an app that someone uses for a while, see [src/memory-app.js](src/memory-app.js). It shows what stays after collecting garbage, how much each update allocates, and how many elements exist. `--only table feed` runs the scenarios with that in their name, and `ROUNDS=9` more rounds than 5. The page from the server needs a build with `SERVER=1`. |
 | `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, also in an app with a router and in one that has the text in the same component as the page, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn responsiveness /tmp/before /tmp/after` | How long someone waits for a click or a letter while React is busy, and what the slowest 2% wait for: opening and updating a page in a transition, hydrating, data in many pieces, a socket, a page that takes 7 seconds, and one that starts over with each letter. It also opens the long page during animations, some of which undo its work, and while other transitions start. It runs in a real page, but with a simulated clock, so other work on the machine makes no difference. `OTHER_BROWSER=1` lets tasks run between an input and the next paint, which Chromium often avoids. `REAL=1` uses real input and real time instead, and needs a quiet machine. `--only open long` runs some of them, and `TIMES=50` each of them less often than 200 times. |
@@ -69,6 +70,28 @@ Each takes the folders of the builds. The first is what the others are compared 
 `BROWSER=firefox` or `BROWSER=webkit` in front of a benchmark, `compare-apps-in-browser`, `check-browsers` or `check-forms` uses that browser, after `yarn playwright install firefox webkit`. For Google Chrome, download `chrome-headless-shell` from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/), and use `BROWSER=chrome CHROME=/path/to/chrome-headless-shell`. Those that need Chromium's protocol, like `memory` and `development`, don't run in Firefox and WebKit.
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
+
+## Profiling whole apps
+
+`profile-apps` says how much of an action is React, the app, the browser's style, layout and paint, garbage collection and compiling. Look at that first: if React is 5% of an action, making it faster changes nothing there. Then it splits React by part and function, for opening the app, the first two times of an action, and later ones.
+
+```sh
+PACKAGES=/tmp/packages node profile-apps /tmp/before /tmp/after --only antd/theme
+```
+
+It only works on Linux, with `perf` and `sudo` without a password, and needs a few minutes for each action. Everything is saved in `/tmp/profile-apps`, or in `OUTPUT`, and what's there already isn't measured again. With the same folder, these print more:
+
+```sh
+node profile-apps/report.js /tmp/profile-apps first antd/theme
+node profile-apps/calls.js /tmp/profile-apps antd/theme
+node profile-apps/allocations.js /tmp/profile-apps antd/theme
+node profile-apps/engine-log.js /tmp/profile-apps/raw/engine-antd-theme-b-0 first
+```
+
+- The first build is measured twice. A smaller difference than between those two means nothing. Cycles need an idle machine, instructions hardly do.
+- The numbers are millions for one action, on the main thread. `ONE_THREAD=1` also counts what V8 does on others, such as optimizing.
+- If it says that samples are missing, the kernel left some out, and not at random. Set a higher `PERIOD`.
+- Recording makes everything slower. The totals are from runs without it, and only the shares are from the samples.
 
 ## Reading the results
 

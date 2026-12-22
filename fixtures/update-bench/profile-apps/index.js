@@ -10,8 +10,8 @@
 //   OUTPUT=/tmp/profile-apps   Where the results and the raw profiles go.
 //   KINDS=samples,counts,calls,allocations,engine   Only some of these.
 //   ROUNDS=3                   For samples and counts. The others are always the same.
-//   FORMAT=iife                Bundle like the other scripts do, instead of like Vite.
-//   EAGER=1                    Compile every function of the second build while it loads.
+//   ONE_THREAD=1               Also count what V8 does on other threads.
+//   PERF=perf                  Another name for perf.
 //   MINIFY=1                   Minify the app and React, to see what loading costs.
 
 const {execFileSync} = require('child_process');
@@ -40,17 +40,13 @@ const ACTIONS = {
   tldraw: ['choose a tool', 'theme', 'move a shape', 'select all'],
 };
 
-async function bundleApp(build, name, isEager) {
+async function bundleApp(build, name) {
   const {text} = await bundleWithBuild(build, `src/library-apps/${name}.js`, {
     nodePaths: PACKAGES ? [path.resolve(PACKAGES, 'node_modules')] : [],
     define: {'process.env': '{}', global: 'window'},
-    // Like Vite. With FORMAT=iife, as in the other scripts, esbuild leaves out
-    // 'use strict' for ES modules, but not for CommonJS files that have it. So only
-    // one of the builds is then in strict mode.
-    format: process.env.FORMAT || 'esm',
+    // Like in an app, where the browser can compile it while it loads.
+    format: 'esm',
     ...(process.env.MINIFY === '1' ? {minify: true} : null),
-    // Tells V8 to compile everything while it loads. It has to be the first line.
-    banner: isEager ? {js: '//# allFunctionsCalledOnLoad'} : {},
   });
   const css =
     name === 'tldraw'
@@ -88,11 +84,7 @@ async function main() {
     const actions = action === undefined ? ACTIONS[name] : [action];
     const apps = {};
     for (const [version, build] of versions) {
-      apps[version] = await bundleApp(
-        build,
-        name,
-        process.env.EAGER === '1' && version === 'b'
-      );
+      apps[version] = await bundleApp(build, name);
     }
     for (const kind of KINDS) {
       const isExact = kind !== 'samples' && kind !== 'counts';

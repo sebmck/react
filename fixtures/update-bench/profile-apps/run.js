@@ -13,12 +13,13 @@ const PERF = process.env.PERF || 'perf';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// V8 decides on other threads when to compile and to collect garbage. Like this, it does
-// the same in each run. FLAGS=normal leaves that to the browser.
-const STABLE_FLAGS =
-  process.env.FLAGS === 'normal'
-    ? ''
-    : '--single-threaded --random-seed=1 --hash-seed=1';
+// V8 optimizes and collects a part of the garbage on other threads. With ONE_THREAD=1, it's
+// all on the main thread and counts too, which says what it costs in total. That can hide
+// how fast an action is.
+const FLAGS =
+  process.env.ONE_THREAD === '1'
+    ? '--single-threaded --random-seed=1 --hash-seed=1'
+    : '';
 
 // How often each action runs. People do most things only a few times in a page, so the
 // first two are on their own. An even and an odd one together leave the app as it was.
@@ -36,7 +37,7 @@ const COUNTERS = [
 
 async function withPage({script, css}, flags, callback) {
   const browser = await chromium.launch({
-    args: [`--js-flags=${STABLE_FLAGS} ${flags}`],
+    args: [`--js-flags=${FLAGS} ${flags}`],
   });
   try {
     const page = await browser.newPage({viewport: {width: 1400, height: 900}});
@@ -95,7 +96,7 @@ async function forEachPhase(page, actions, during) {
     // With `content`, Playwright's own work on it is a tenth of opening the app.
     await page.addScriptTag({
       url: 'http://app.test/app.js',
-      type: process.env.FORMAT === 'iife' ? undefined : 'module',
+      type: 'module',
     });
     await page.evaluate(() => window.openApp());
   });
