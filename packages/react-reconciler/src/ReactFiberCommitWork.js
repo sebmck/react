@@ -84,7 +84,6 @@ import {
   Snapshot,
   Update,
   HostUpdate,
-  Hydrate,
   Callback,
   Ref,
   Hydrating,
@@ -341,6 +340,10 @@ export function commitBeforeMutationEffects(
   committedLanes: Lanes,
 ): void {
   prepareForCommit(root.containerInfo);
+
+  if (hydration !== null) {
+    hydration.commitHostHydratedInstances(firstChild);
+  }
 
   const isViewTransitionEligible =
     includesOnlyViewTransitionEligibleLanes(committedLanes) &&
@@ -649,8 +652,6 @@ function commitLayoutEffectOnFiber(
       if (current === null) {
         if (flags & Update) {
           commitHostMount(finishedWork);
-        } else if (flags & Hydrate) {
-          hydration.commitHostHydratedInstance(finishedWork);
         }
       }
 

@@ -83,7 +83,7 @@ import {
   Cloned,
   ViewTransitionStatic,
   ViewTransitionStaticParent,
-  Hydrate,
+  Hydrating,
   PortalStatic,
 } from './ReactFiberFlags';
 
@@ -1400,7 +1400,7 @@ function completeWork(
               currentHostContext,
             )
           ) {
-            workInProgress.flags |= Hydrate;
+            workInProgress.flags |= Hydrating;
           }
         } else {
           const rootContainerInstance = getRootHostContainer();

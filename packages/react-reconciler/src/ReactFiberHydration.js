@@ -25,7 +25,7 @@ import {
 } from './ReactFiberBeginWork';
 import {
   commitHostHydratedContainer,
-  commitHostHydratedInstance,
+  commitHostHydratedInstances,
   commitShowHideSuspenseBoundary,
 } from './ReactFiberCommitHostEffects';
 import {
@@ -90,7 +90,7 @@ function createHydrationImplementation() {
     commitActivityHydrationCallbacks,
     commitDehydratedFragmentDeletion,
     commitHostHydratedContainer,
-    commitHostHydratedInstance,
+    commitHostHydratedInstances,
     commitShowHideSuspenseBoundary,
     commitSuspenseHydrationCallbacks,
     completeDehydratedActivityBoundary,
