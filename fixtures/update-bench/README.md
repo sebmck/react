@@ -27,7 +27,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 
 | Script | Purpose |
 | --- | --- |
-| `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. |
+| `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. `PROFILE=1` records a CPU profile of each instead. |
 | `yarn lists /tmp/before /tmp/after` | Adding and removing thousands of elements, how many are created, and updates of deep trees. |
 | `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |

@@ -3,6 +3,8 @@
 // Measures one update of 4,000 rows, for each kind of row in src/row-kinds.js.
 // See the README for how to run it.
 
+const fs = require('fs');
+const path = require('path');
 const {
   findBuilds,
   bundleWithBuild,
@@ -12,6 +14,9 @@ const {
 
 const UPDATES_PER_ROUND = 60;
 const ROUNDS = Number(process.env.ROUNDS || 5);
+const PROFILED_UPDATES = 200;
+const PROFILE_FOLDER = path.join(__dirname, 'profiles');
+const FUNCTIONS_SHOWN = 15;
 
 // Something else on the machine can only make an update slower, so this uses a
 // fast one, but not the fastest.
@@ -51,6 +56,48 @@ async function measureKind(builds, scripts, kind) {
   return {medians: durations.map(getMedian), isSameOutput: outputs.size === 1};
 }
 
+// Prints which functions took the most time, without what they called.
+function printSlowestFunctions(profile) {
+  const names = new Map();
+  for (const node of profile.nodes) {
+    names.set(node.id, node.callFrame.functionName || '(anonymous)');
+  }
+  const times = new Map();
+  profile.samples.forEach((id, i) => {
+    const name = names.get(id);
+    if (name !== '(idle)' && name !== '(program)' && name !== '(root)') {
+      times.set(name, (times.get(name) || 0) + profile.timeDeltas[i]);
+    }
+  });
+  const slowest = [...times].sort((a, b) => b[1] - a[1]);
+  for (const [name, microseconds] of slowest.slice(0, FUNCTIONS_SHOWN)) {
+    const perUpdate = microseconds / 1000 / PROFILED_UPDATES;
+    console.log(`  ${perUpdate.toFixed(3)} ms  ${name}`);
+  }
+}
+
+async function profileKind(build, script, kind) {
+  const profile = await withNewPage(script, async page => {
+    await page.evaluate(name => window.mountRows(name), kind);
+    const session = await page.context().newCDPSession(page);
+    await session.send('Profiler.enable');
+    await session.send('Profiler.start');
+    await page.evaluate(
+      ([name, count]) => window.measureUpdates(name, count),
+      [kind, PROFILED_UPDATES]
+    );
+    return (await session.send('Profiler.stop')).profile;
+  });
+  const fileName = `${build.name}-${kind.replace(/[^a-z]+/gi, '-')}.cpuprofile`;
+  fs.mkdirSync(PROFILE_FOLDER, {recursive: true});
+  fs.writeFileSync(
+    path.join(PROFILE_FOLDER, fileName),
+    JSON.stringify(profile)
+  );
+  console.log(`${kind}, ${build.name}: profiles/${fileName}`);
+  printSlowestFunctions(profile);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const separator = args.indexOf('--only');
@@ -75,6 +122,15 @@ async function main() {
       `There's no kind "${unknownKind}". These exist:\n${allKinds.join('\n')}`
     );
     process.exit(2);
+  }
+
+  if (process.env.PROFILE === '1') {
+    for (const kind of onlyKinds || allKinds) {
+      for (let i = 0; i < builds.length; i++) {
+        await profileKind(builds[i], scripts[i], kind);
+      }
+    }
+    return;
   }
 
   const names = builds.map(build => build.name.padStart(10)).join('');
