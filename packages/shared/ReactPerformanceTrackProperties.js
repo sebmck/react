@@ -7,7 +7,10 @@
  * @flow
  */
 
-import {OMITTED_PROP_ERROR} from 'shared/ReactFlightPropertyAccess';
+import {
+  OMITTED_PROP_ERROR,
+  isDebugValueGetter,
+} from 'shared/ReactFlightPropertyAccess';
 
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
@@ -55,6 +58,31 @@ function getArrayKind(array: Object): 0 | 1 | 2 | 3 {
   return kind;
 }
 
+// Reads a property without running any code of the app, because that can have side
+// effects or throw. A getter isn't called, and neither is the `get` of a Proxy.
+function readPropertyWithoutGetter(object: Object, key: string): mixed {
+  let owner = object;
+  do {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+    if (descriptor !== undefined) {
+      const {get, set} = descriptor;
+      if (get === undefined && set === undefined) {
+        return descriptor.value;
+      }
+      if (get !== undefined && isDebugValueGetter(get)) {
+        try {
+          return object[key];
+        } catch (error) {
+          // It couldn't be loaded.
+        }
+      }
+      return OMITTED_PROP_ERROR;
+    }
+    owner = Object.getPrototypeOf(owner);
+  } while (owner !== null);
+  return undefined;
+}
+
 export function addObjectToProperties(
   object: Object,
   properties: Array<[string, string]>,
@@ -73,7 +101,7 @@ export function addObjectToProperties(
   for (const key in object) {
     if (hasOwnProperty.call(object, key) && key[0] !== '_') {
       addedProperties++;
-      const value = object[key];
+      const value = readPropertyWithoutGetter(object, key);
       addValueToProperties(key, value, properties, indent, prefix);
       if (addedProperties >= OBJECT_WIDTH_LIMIT) {
         properties.push([
@@ -141,9 +169,10 @@ export function addValueToProperties(
           for (const propKey in props) {
             addedProperties++;
             if (propKey === 'children') {
+              const children = readPropertyWithoutGetter(props, propKey);
               if (
-                props.children != null &&
-                (!isArray(props.children) || props.children.length > 0)
+                children != null &&
+                (!isArray(children) || children.length > 0)
               ) {
                 hasChildren = true;
               }
@@ -153,7 +182,7 @@ export function addValueToProperties(
             ) {
               addValueToProperties(
                 propKey,
-                props[propKey],
+                readPropertyWithoutGetter(props, propKey),
                 properties,
                 indent + 1,
                 prefix,
@@ -363,9 +392,15 @@ export function addObjectDiffToProperties(
     }
 
     if (key in prev) {
-      const prevValue = prev[key];
-      const nextValue = next[key];
-      if (prevValue !== nextValue) {
+      const prevValue = readPropertyWithoutGetter(prev, key);
+      const nextValue = readPropertyWithoutGetter(next, key);
+      if (
+        prevValue === OMITTED_PROP_ERROR &&
+        nextValue === OMITTED_PROP_ERROR
+      ) {
+        // We can't tell if they're equal.
+        isDeeplyEqual = false;
+      } else if (prevValue !== nextValue) {
         if (indent === 0 && key === 'children') {
           // Omit any change inside the top level children prop since it's expected to change
           // with any change to children of the component and their props will be logged
