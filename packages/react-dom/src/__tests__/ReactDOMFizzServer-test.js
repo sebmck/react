@@ -11127,4 +11127,70 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
     expect(document.querySelectorAll('#data').length).toBe(1);
     expect(document.querySelectorAll('script[type=importmap]').length).toBe(1);
   });
+
+  it('has structured data only once after it falls back to client rendering', async () => {
+    function App({text}) {
+      return (
+        <html>
+          <head>
+            <script
+              type="application/ld+json"
+              dangerouslySetInnerHTML={{__html: '{"@type":"Thing"}'}}
+            />
+          </head>
+          <body>{text}</body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App text="server" />).pipe(writable);
+    });
+
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, <App text="client" />, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await waitForAll([]);
+    expect(errors.length).toBe(1);
+    expect(document.body.textContent).toBe('client');
+    const scripts = document.querySelectorAll(
+      'script[type="application/ld+json"]',
+    );
+    expect(scripts.length).toBe(1);
+    expect(scripts[0].textContent).toBe('{"@type":"Thing"}');
+  });
+
+  it('has structured data only once after a boundary with the head is client rendered', async () => {
+    function App({text}) {
+      return (
+        <Suspense fallback={null}>
+          <html>
+            <head>
+              <script
+                type="application/ld+json"
+                dangerouslySetInnerHTML={{__html: '{"@type":"Thing"}'}}
+              />
+            </head>
+            <body>
+              <p>{text}</p>
+            </body>
+          </html>
+        </Suspense>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App text="server" />).pipe(writable);
+    });
+
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, <App text="client" />, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await waitForAll([]);
+    expect(errors.length).toBe(1);
+    expect(document.body.textContent).toBe('client');
+    expect(
+      document.querySelectorAll('script[type="application/ld+json"]').length,
+    ).toBe(1);
+  });
 });

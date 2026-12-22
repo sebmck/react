@@ -3847,7 +3847,11 @@ function isRetainedInHead(node: Node): boolean {
     // behavior so it could change in future versions of browsers. While leaving all scripts is broader
     // than strictly necessary this is the least amount of additional code to avoid this breaking
     // edge case.
-    nodeName === 'SCRIPT' ||
+    (nodeName === 'SCRIPT' &&
+      // Structured data never runs, and we render it again. Search engines would
+      // see it twice.
+      (node as any as HTMLScriptElement).type.toLowerCase() !==
+        'application/ld+json') ||
     // Style and stylesheet tags are retained because they may likely come from 3rd party scripts and extensions
     nodeName === 'STYLE' ||
     (nodeName === 'LINK' &&
