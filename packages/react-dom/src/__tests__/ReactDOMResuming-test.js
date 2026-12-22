@@ -455,7 +455,8 @@ describe('ReactDOMResuming', () => {
       const count = async depth => {
         promise = new Promise(r => (resolve = r));
         const result = await countCalls(
-          WeakSet.prototype,
+          // It remembers which parents it was at.
+          Set.prototype,
           'add',
           depth,
           renderItem,

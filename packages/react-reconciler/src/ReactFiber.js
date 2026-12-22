@@ -85,7 +85,9 @@ import {
   StrictLegacyMode,
   StrictEffectsMode,
   SuspenseyImagesMode,
+  IncompleteMode,
   ModesOfOneFiber,
+  NotStartedMode,
   PartialChildrenMode,
 } from './ReactTypeOfMode';
 import {
@@ -383,7 +385,7 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
   markFiberOwner(current, workInProgress);
 
   // A new fiber only has the modes that are for everything below it.
-  workInProgress.mode = current.mode;
+  workInProgress.mode = current.mode & ~(IncompleteMode | NotStartedMode);
 
   // Reset all effects except static ones.
   // Static effects are not specific to a render.
