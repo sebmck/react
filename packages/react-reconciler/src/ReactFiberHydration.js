@@ -88,7 +88,7 @@ export type HydrationImplementation = {
   commitActivityHydrationCallbacks: typeof commitActivityHydrationCallbacks,
   commitDehydratedFragmentDeletion: typeof commitDehydratedFragmentDeletion,
   commitHostHydratedContainer: typeof commitHostHydratedContainer,
-  commitHostHydratedInstance: typeof commitHostHydratedInstance,
+  commitHostHydratedInstances: typeof commitHostHydratedInstances,
   commitShowHideSuspenseBoundary: typeof commitShowHideSuspenseBoundary,
   commitSuspenseHydrationCallbacks: typeof commitSuspenseHydrationCallbacks,
   completeDehydratedActivityBoundary: typeof completeDehydratedActivityBoundary,
