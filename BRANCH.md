@@ -55,13 +55,13 @@ Compared to React today:
 - [🔒 This has to stay React](#-this-has-to-stay-react)
 - [🎯 Goal](#-goal)
 - [🏁 Milestones](#-milestones)
+- [📊 Status](#-status)
 - [🚫 Not in scope](#-not-in-scope)
 - [🥇 Priorities](#-priorities)
 - [🧠 How it works](#-how-it-works)
-- [🌳 ES modules](#-es-modules)
-- [📊 Status](#-status)
 - [📌 Decisions](#-decisions)
 - [💡 Ideas](#-ideas)
+- [🌳 ES modules](#-es-modules)
 - [🔬 Experiments](#-experiments)
 - [🎲 Fuzzing](#-fuzzing)
 - [📏 Benchmarking](#-benchmarking)
@@ -193,91 +193,6 @@ When the branch got somewhere, latest first, in Central Time. The numbers are fr
 - **Dec 19, 03:53:** Clicks and updates [no longer get lost](https://github.com/sebmck/react/commit/fe554447d0) while a transition is paused.
 - **Dec 19, 00:55:** An interrupted render [continues instead of starting over](https://github.com/sebmck/react/commit/31ed0e357c), so 2,000 rows that are interrupted 8 times take 2,000 component calls instead of 9,992.
 
-## 🚫 Not in scope
-
-- **Converting React to TypeScript.** It stays in Flow.
-
-## 🥇 Priorities
-
-Check every change for these:
-
-1. **React's semantics stay the same, and its test suite passes.** See above. Development and production also take the same path, so that what people test is what they ship.
-2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
-3. **Simplification.** Fewer concepts, special cases and lines, as long as it doesn't make React slower. A faster path next to the normal one is fine if the speed is worth its size.
-4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 18% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. Getting slightly larger is fine for a speedup that's worth it. A small one for a rare case isn't.
-
-Nothing gets slower either. A measured slowdown is the next thing to fix.
-
-**Fix things instead of writing them down.** If a test fails, find out why and fix it, also if it isn't because of this branch. [Known gaps](#known-gaps) and [known failures](#known-failures) are for what someone is working on.
-
-What we work on, in this order:
-
-1. Bugs, and anything that behaves differently than React today without a reason
-2. Bundle size, by removing code that isn't needed anymore
-3. Slowdowns, and work that grows faster than the tree
-4. One way to compare children, and one way to commit
-5. Experiments that this design makes possible
-
-## 🧠 How it works
-
-1. **One permanent fiber per node.** It's what's on the page. React keeps two today, and takes turns between them.
-2. **Temporary fibers.** A render only creates them where it needs to remember something. After the commit and its effects, their content moves into the permanent ones.
-3. **A list of changes.** If only props, text or simple children changed, there are no fibers for that. The changes go in a list on the nearest fiber that the render does have, in the order in which React visits the tree. The commit goes through the list.
-4. **Components that render early.** While React compares the children of a parent, it also renders the components in there. If one only returned changed elements, its state goes in the list too. If it needs more, for example because it suspended, it continues with a fiber, and isn't called again.
-5. **Paused renders.** An interrupted render is kept. When it continues, only what changed in the meantime begins again.
-
-These are all in `packages/react-reconciler/src`. Start with the first two:
-
-| File | What's in it |
-| --- | --- |
-| `ReactFiberPermanentTree.js` | Moving finished work into the permanent fibers |
-| `ReactFiberDirectUpdates.js` | The list, and comparing children for it |
-| `ReactFiberDirectChildren.js` | Adding and removing nodes through the list |
-| `ReactFiberEarlyRender.js` | Rendering components while their parent is compared |
-| `ReactFiberPausedRender.js` | Keeping and continuing a render |
-
-### What always has to be true
-
-If you change one of these on purpose, change it here too. They were checked with React's tests in development. The last two don't hold yet, and could hide a bug.
-
-1. Every child of a work fiber has the right `return` before anything walks through it, also if the permanent fiber shares its children.
-2. The list of changes is in the order of the tree. For each parent, removed nodes come first, then new indexes, then everything inside. Children come before their parent.
-3. During a commit, `alternate` of a permanent fiber is the finished work. After its content has moved, it's `null`, unless a paused render still has work for that node.
-4. If a parent remembers which of its children have work, no other child has work.
-5. Before a parent is skipped, its `childLanes` have the lanes of all its children.
-6. At the end of a render, nothing counts as revealed or changed anymore, such as providers with a new value.
-7. A hint can only make something faster. If all hints are ignored, the result is the same.
-8. If adding something fails, its parent is tried again once, with a fiber.
-9. **Not yet:** a list that's cleared leaves none of its flags behind.
-10. **Not yet:** only finished work can be reached from a permanent fiber.
-
-## 🌳 ES modules
-
-They aren't merged yet. They work in [`sebmck/wip-pay-for-use`](https://github.com/sebmck/react/tree/sebmck/wip-pay-for-use), and we're testing them.
-
-React only ships CommonJS files today. Most bundlers can't tell which parts of those an app uses, so everyone gets all of it. With ES modules they can leave out the rest. For example, an app that only calls `createRoot` doesn't need the code for hydration.
-
-This is all the JavaScript of a small app, gzipped, in the stable channel. We measured it on an earlier version of this branch:
-
-| App | Bundler | React today | This branch, CommonJS | This branch, ES modules |
-| --- | --- | --- | --- | --- |
-| Only `createRoot` | esbuild | 68.9 KB | 82.0 KB | 74.6 KB |
-| Only `createRoot` | Vite 7 | 69.1 KB | 82.1 KB | 73.5 KB |
-| Only `createRoot` | Vite 8 | 67.1 KB | 75.1 KB | 72.8 KB |
-| `createRoot`, and a library that uses `require('react')` | Vite 8 | 67.1 KB | 75.1 KB | 76.2 KB |
-| `hydrateRoot` | esbuild | 68.9 KB | 82.0 KB | 79.5 KB |
-| Most of React's features | esbuild | 69.0 KB | 82.1 KB | 82.0 KB |
-
-So it helps small apps the most, and does nearly nothing for one that uses all of React. It gets worse in one case: Vite 8 with a library that uses `require`.
-
-- **The CommonJS files stay.** Node, Jest, Vitest and development builds keep using them. Only production builds of bundlers get the ES modules.
-- **They're in the same packages.** With a second package, an app could end up with two copies of React as soon as a library uses the other one, and then hooks and context stop working. A library that uses `require` gets the same copy as everyone else.
-- **We checked that there's only one copy** with esbuild, Rollup, Rolldown, webpack, Vite and Node. Turbopack, Parcel, Metro and Bun haven't been tested.
-- **Old libraries still build.** Some import a name that React removed, like `createFactory`. That stays `undefined`, as it is today, instead of stopping the build.
-- **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions isn't noticed by code that imports that function by name.
-
-View transitions could be next. They're up to 5.5 KB, and most apps don't use them.
-
 ## 📊 Status
 
 Last updated December 22, 2026. Update this in the same commit as the work that changes it.
@@ -353,6 +268,64 @@ How well it behaves:
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
 
+## 🚫 Not in scope
+
+- **Converting React to TypeScript.** It stays in Flow.
+
+## 🥇 Priorities
+
+Check every change for these:
+
+1. **React's semantics stay the same, and its test suite passes.** See above. Development and production also take the same path, so that what people test is what they ship.
+2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
+3. **Simplification.** Fewer concepts, special cases and lines, as long as it doesn't make React slower. A faster path next to the normal one is fine if the speed is worth its size.
+4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 18% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. Getting slightly larger is fine for a speedup that's worth it. A small one for a rare case isn't.
+
+Nothing gets slower either. A measured slowdown is the next thing to fix.
+
+**Fix things instead of writing them down.** If a test fails, find out why and fix it, also if it isn't because of this branch. [Known gaps](#known-gaps) and [known failures](#known-failures) are for what someone is working on.
+
+What we work on, in this order:
+
+1. Bugs, and anything that behaves differently than React today without a reason
+2. Bundle size, by removing code that isn't needed anymore
+3. Slowdowns, and work that grows faster than the tree
+4. One way to compare children, and one way to commit
+5. Experiments that this design makes possible
+
+## 🧠 How it works
+
+1. **One permanent fiber per node.** It's what's on the page. React keeps two today, and takes turns between them.
+2. **Temporary fibers.** A render only creates them where it needs to remember something. After the commit and its effects, their content moves into the permanent ones.
+3. **A list of changes.** If only props, text or simple children changed, there are no fibers for that. The changes go in a list on the nearest fiber that the render does have, in the order in which React visits the tree. The commit goes through the list.
+4. **Components that render early.** While React compares the children of a parent, it also renders the components in there. If one only returned changed elements, its state goes in the list too. If it needs more, for example because it suspended, it continues with a fiber, and isn't called again.
+5. **Paused renders.** An interrupted render is kept. When it continues, only what changed in the meantime begins again.
+
+These are all in `packages/react-reconciler/src`. Start with the first two:
+
+| File | What's in it |
+| --- | --- |
+| `ReactFiberPermanentTree.js` | Moving finished work into the permanent fibers |
+| `ReactFiberDirectUpdates.js` | The list, and comparing children for it |
+| `ReactFiberDirectChildren.js` | Adding and removing nodes through the list |
+| `ReactFiberEarlyRender.js` | Rendering components while their parent is compared |
+| `ReactFiberPausedRender.js` | Keeping and continuing a render |
+
+### What always has to be true
+
+If you change one of these on purpose, change it here too. They were checked with React's tests in development. The last two don't hold yet, and could hide a bug.
+
+1. Every child of a work fiber has the right `return` before anything walks through it, also if the permanent fiber shares its children.
+2. The list of changes is in the order of the tree. For each parent, removed nodes come first, then new indexes, then everything inside. Children come before their parent.
+3. During a commit, `alternate` of a permanent fiber is the finished work. After its content has moved, it's `null`, unless a paused render still has work for that node.
+4. If a parent remembers which of its children have work, no other child has work.
+5. Before a parent is skipped, its `childLanes` have the lanes of all its children.
+6. At the end of a render, nothing counts as revealed or changed anymore, such as providers with a new value.
+7. A hint can only make something faster. If all hints are ignored, the result is the same.
+8. If adding something fails, its parent is tried again once, with a fiber.
+9. **Not yet:** a list that's cleared leaves none of its flags behind.
+10. **Not yet:** only finished work can be reached from a permanent fiber.
+
 ## 📌 Decisions
 
 Don't change these without asking. If one changes, update it here.
@@ -412,6 +385,33 @@ Didn't work out:
 | Clear a list in one step | No difference if every row is still cleaned up |
 | Clean up removed rows when the browser is idle | Saves at most 2.5 of 16 ms, and keeps them in memory for longer |
 | One fiber for a component and the element it returns | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean |
+
+## 🌳 ES modules
+
+They aren't merged yet. They work in [`sebmck/wip-pay-for-use`](https://github.com/sebmck/react/tree/sebmck/wip-pay-for-use), and we're testing them.
+
+React only ships CommonJS files today. Most bundlers can't tell which parts of those an app uses, so everyone gets all of it. With ES modules they can leave out the rest. For example, an app that only calls `createRoot` doesn't need the code for hydration.
+
+This is all the JavaScript of a small app, gzipped, in the stable channel. We measured it on an earlier version of this branch:
+
+| App | Bundler | React today | This branch, CommonJS | This branch, ES modules |
+| --- | --- | --- | --- | --- |
+| Only `createRoot` | esbuild | 68.9 KB | 82.0 KB | 74.6 KB |
+| Only `createRoot` | Vite 7 | 69.1 KB | 82.1 KB | 73.5 KB |
+| Only `createRoot` | Vite 8 | 67.1 KB | 75.1 KB | 72.8 KB |
+| `createRoot`, and a library that uses `require('react')` | Vite 8 | 67.1 KB | 75.1 KB | 76.2 KB |
+| `hydrateRoot` | esbuild | 68.9 KB | 82.0 KB | 79.5 KB |
+| Most of React's features | esbuild | 69.0 KB | 82.1 KB | 82.0 KB |
+
+So it helps small apps the most, and does nearly nothing for one that uses all of React. It gets worse in one case: Vite 8 with a library that uses `require`.
+
+- **The CommonJS files stay.** Node, Jest, Vitest and development builds keep using them. Only production builds of bundlers get the ES modules.
+- **They're in the same packages.** With a second package, an app could end up with two copies of React as soon as a library uses the other one, and then hooks and context stop working. A library that uses `require` gets the same copy as everyone else.
+- **We checked that there's only one copy** with esbuild, Rollup, Rolldown, webpack, Vite and Node. Turbopack, Parcel, Metro and Bun haven't been tested.
+- **Old libraries still build.** Some import a name that React removed, like `createFactory`. That stays `undefined`, as it is today, instead of stopping the build.
+- **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions isn't noticed by code that imports that function by name.
+
+View transitions could be next. They're up to 5.5 KB, and most apps don't use them.
 
 ## 🔬 Experiments
 
