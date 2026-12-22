@@ -41,9 +41,14 @@ import {
 // They can keep something of their own in `data`.
 export type DevToolsNode = {data: any, ...};
 
-// Only this file can get the fiber of a node. A WeakMap for that makes it take much longer
-// to collect garbage.
+// Only who has a reader can get the fiber of a node.
 const FIBER: any = Symbol('fiber');
+
+// Not a literal, because Babel makes a function call for each symbol in one.
+function NodeOfFiber(this: any, fiber: Fiber) {
+  this.data = undefined;
+  this[FIBER] = fiber;
+}
 
 // What a node is like after a commit. It's the same object for every node, so it's only
 // right until the callback that gets it returns.
@@ -112,11 +117,21 @@ export type DevToolsReader = {
   ) => void,
 };
 
+// Where the node of each permanent fiber is. A WeakMap for that makes it take much longer
+// to collect garbage.
+export type DevToolsNodes = {
+  +get: (fiber: Fiber) => ?DevToolsNode,
+  +set: (fiber: Fiber, node: DevToolsNode) => mixed,
+  ...
+};
+
 // These are the same as in ReactFiberFlags and ReactFiberDirectUpdates, which need more of
 // the reconciler.
 const PerformedWork = 0b1;
 const DidCapture = 0b10000000;
 const Added = 1;
+
+const NoChildren: Array<DevToolsNode> = [];
 
 export function createDevToolsReader(
   forEachDirectUpdate: (
@@ -129,18 +144,13 @@ export function createDevToolsReader(
     ) => void,
   ) => void,
   getFirstStandIn: (fiber: Fiber) => Fiber | null,
+  nodes: DevToolsNodes,
 ): DevToolsReader {
-  const nodes: WeakMap<Fiber, DevToolsNode> = new WeakMap();
-
   function getNode(fiber: Fiber): DevToolsNode {
     const permanent = getPermanentFiber(fiber);
     let node = nodes.get(permanent);
-    if (node === undefined) {
-      const newNode: any = {
-        data: undefined,
-        // $FlowFixMe[invalid-computed-prop]
-        [FIBER]: permanent,
-      };
+    if (node == null) {
+      const newNode: any = new (NodeOfFiber as any)(permanent);
       node = newNode;
       nodes.set(permanent, newNode);
     }
@@ -189,6 +199,7 @@ export function createDevToolsReader(
   };
 
   function describe(
+    node: DevToolsNode,
     fiber: Fiber,
     children: Array<DevToolsNode> | null,
     didRender: boolean,
@@ -201,7 +212,7 @@ export function createDevToolsReader(
       tag === ForwardRef ||
       tag === SimpleMemoComponent;
     const updateQueue: any = fiber.updateQueue;
-    info.node = getNode(fiber);
+    info.node = node;
     info.children = children;
     info.didRender = didRender;
     info.selfDuration = selfDuration;
@@ -255,21 +266,34 @@ export function createDevToolsReader(
   ): void {
     // Trees can be deeper than the stack.
     const pending: Array<Fiber> = [firstFiber];
+    // The same for their nodes, because it takes long to look them up.
+    const pendingNodes: Array<DevToolsNode> = [getNode(firstFiber)];
     while (pending.length > 0) {
       const fiber: Fiber = pending.pop() as any;
-      const children: Array<DevToolsNode> = [];
+      const node: DevToolsNode = pendingNodes.pop() as any;
+      let children: Array<DevToolsNode> = NoChildren;
       let selfDuration: any = fiber.actualDuration;
       let child =
         getFirstChildInFinishedTree(fiber) ||
         (withContent ? getFirstStandIn(fiber) : null);
       while (child !== null) {
-        children.push(getNode(child));
+        // Most have none or one. An empty array makes space for many when it gets the first.
+        const childNode = getNode(child);
+        if (children === NoChildren) {
+          children = [childNode];
+        } else {
+          children.push(childNode);
+        }
         pending.push(child);
-        selfDuration -= child.actualDuration as any;
+        pendingNodes.push(childNode);
+        if (selfDuration !== undefined) {
+          selfDuration -= child.actualDuration as any;
+        }
         child = getSiblingInFinishedTree(child, fiber);
       }
       callback(
         describe(
+          node,
           fiber,
           children,
           didRender && (fiber.flags & PerformedWork) !== 0,
@@ -375,6 +399,7 @@ export function createDevToolsReader(
       }
       callback(
         describe(
+          getNode(updated),
           updated,
           (changedParents !== null && changedParents.delete(updated)) ||
             (withContent && mayHaveOtherContent(updated, previousProps))
@@ -394,6 +419,7 @@ export function createDevToolsReader(
       (changedParents as Set<Fiber>).forEach(parent => {
         callback(
           describe(
+            getNode(parent),
             parent,
             readChildren(parent, isKnown, withContent, callback),
             false,
@@ -405,6 +431,7 @@ export function createDevToolsReader(
 
     callback(
       describe(
+        getNode(fiber),
         fiber,
         didOwnChildrenChange ||
           (withContent && mayHaveOtherContent(fiber, permanent.memoizedProps))
@@ -448,7 +475,7 @@ export function createDevToolsReader(
   ): void {
     let fiber: Fiber | null = getFiber(node);
     while (fiber !== null) {
-      callback(describe(fiber, null, false, undefined));
+      callback(describe(getNode(fiber), fiber, null, false, undefined));
       fiber = fiber.return;
     }
   }

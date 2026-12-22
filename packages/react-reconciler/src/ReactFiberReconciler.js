@@ -842,6 +842,12 @@ function createDevToolsRenderer(internals: any): Object {
   const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
     forEachDirectUpdate,
     getFirstStandIn,
+    {
+      get: fiber => fiber._debugNode,
+      set: (fiber, node) => {
+        fiber._debugNode = node;
+      },
+    },
   );
   // What DevTools force a boundary to do. `false` is a boundary that has to forget the
   // error that it was forced to have, the next time it renders.

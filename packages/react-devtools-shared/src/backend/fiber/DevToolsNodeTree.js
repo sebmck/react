@@ -149,6 +149,8 @@ export type NodeTree = {
 export function createNodeTree(
   readTree: ReadTree,
   readParents: ReadParents,
+  // Called with each node that isn't mounted anymore.
+  forget: ((node: DevToolsNode) => void) | null,
   isCopy: boolean = false,
 ): NodeTree {
   // The current version of each node is in its `data`, unless this is only a copy.
@@ -157,6 +159,8 @@ export function createNodeTree(
     : null;
   const roots: WeakMap<DevToolsNode, any> = new WeakMap();
   const mountedRoots: Set<DevToolsNode> = new Set();
+  // What the last commit removed.
+  let removed: Array<NodeVersion> = [];
   let hasContent = true;
 
   let commitNumber = 0;
@@ -263,7 +267,8 @@ export function createNodeTree(
       };
       // Commits only get here after their layout effects. This is for what can't wait.
       root.readNow = () =>
-        createNodeTree(readTree, readParents, true).commit(rootNode).current;
+        createNodeTree(readTree, readParents, null, true).commit(rootNode)
+          .current;
       roots.set(rootNode, root);
     }
     return root;
@@ -284,35 +289,83 @@ export function createNodeTree(
     }
   }
 
+  function addChild(
+    parent: NodeVersion,
+    previousSibling: NodeVersion | null,
+    node: DevToolsNode,
+  ): NodeVersion {
+    const child = getChangedVersion(node);
+    child.return = parent;
+    child.sibling = null;
+    if (previousSibling === null) {
+      parent.child = child;
+    } else {
+      previousSibling.sibling = child;
+    }
+    return child;
+  }
+
   // Gives a node its children. They all get another version, because the versions from
   // before are still in the previous list.
   function setChildren(
     parent: NodeVersion,
     children: Array<DevToolsNode> | null,
   ): void {
-    let previousSibling: NodeVersion | null = null;
-    const addChild = (node: DevToolsNode) => {
-      const child = getChangedVersion(node);
-      child.return = parent;
-      child.sibling = null;
-      if (previousSibling === null) {
-        parent.child = child;
-      } else {
-        previousSibling.sibling = child;
-      }
-      previousSibling = child;
-    };
+    const previousFirstChild = parent.child;
+    let last: NodeVersion | null = null;
     if (children !== null) {
       parent.child = null;
-      children.forEach(addChild);
+      for (let i = 0; i < children.length; i++) {
+        last = addChild(parent, last, children[i]);
+      }
+      if (previousFirstChild !== null) {
+        forgetRemoved(previousFirstChild);
+      }
       return;
     }
-    let previousChild = parent.child;
+    let previousChild = previousFirstChild;
     while (previousChild !== null) {
       const next: NodeVersion | null = previousChild.sibling;
-      addChild(previousChild.node);
+      last = addChild(parent, last, previousChild.node);
       previousChild = next;
     }
+  }
+
+  // Goes through the children from before a commit, and forgets the ones that it removed
+  // with everything in them.
+  function forgetRemoved(firstChild: NodeVersion | null): void {
+    let i = removed.length;
+    for (let child = firstChild; child !== null; child = child.sibling) {
+      const current = getCurrentVersion(child.node);
+      // All that are still there have a version of this commit now.
+      if (current !== undefined && current.commitNumber !== commitNumber) {
+        removed.push(current);
+      }
+    }
+    for (; i < removed.length; i++) {
+      if (forget !== null) {
+        forget(removed[i].node);
+      }
+      for (let child = removed[i].child; child !== null; ) {
+        removed.push(child);
+        child = child.sibling;
+      }
+    }
+  }
+
+  // The backend looks at what a commit removed. After that, one part of it that something
+  // still has can't keep the rest of it in memory.
+  function detachRemoved(): void {
+    removed.forEach(version => {
+      const alternate = version.alternate;
+      if (alternate !== null) {
+        alternate.child = alternate.sibling = null;
+        alternate.return = alternate.alternate = null;
+      }
+      version.child = version.sibling = null;
+      version.return = version.alternate = null;
+    });
+    removed = [];
   }
 
   function setHasContent(nextHasContent: boolean): void {
@@ -337,6 +390,7 @@ export function createNodeTree(
 
   function update(rootNode: DevToolsNode, onlyChanges: boolean): FiberRoot {
     const root: any = getRoot(rootNode);
+    detachRemoved();
     commitNumber++;
     const changes: Array<NodeVersion> = [];
     let updaters: Array<DevToolsNode> | null = null;

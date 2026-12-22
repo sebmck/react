@@ -75,6 +75,68 @@ describe('connecting to React', () => {
   });
 
   // @reactVersion >= 19.3
+  it('forgets what production builds removed', () => {
+    delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    jest.resetModules();
+    const known: Map<any, Set<any>> = new Map();
+    class NodeMap extends Map<any, any> {
+      set(key, value) {
+        known.set(this, (known.get(this) || new Set()).add(key));
+        return super.set(key, value);
+      }
+      delete(key) {
+        (known.get(this) || new Set()).delete(key);
+        return super.delete(key);
+      }
+    }
+    const NativeMap = global.Map;
+    let tree = null;
+    const {
+      readTreeOfFibers,
+    } = require('react-devtools-shared/src/backend/fiber/connectRenderer');
+    // Without connect(), React gives this the same as a production build.
+    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      checkDCE() {},
+      inject(internals) {
+        global.Map = NodeMap;
+        tree = readTreeOfFibers(internals);
+        global.Map = NativeMap;
+        return 1;
+      },
+      onScheduleFiberRoot() {},
+      onCommitFiberRoot(id, root) {
+        tree.commit(root);
+      },
+      onPostCommitFiberRoot() {},
+    };
+    const {act: actInReact} = require('react');
+    const ReactDOMClient = require('react-dom/client');
+    const root = ReactDOMClient.createRoot(document.createElement('div'));
+    const Item = ({children}) => <b>{children}</b>;
+    const App = ({ids}) => (
+      <ul>
+        {ids.map(id => (
+          <li key={id}>
+            <Item>{id}</Item>
+          </li>
+        ))}
+      </ul>
+    );
+    const countAfter = element => {
+      actInReact(() => root.render(element));
+      return Array.from(known.values()).reduce((sum, {size}) => sum + size, 0);
+    };
+    const one = countAfter(<App ids={[1]} />);
+    expect(one).toBeGreaterThan(2);
+    const three = countAfter(<App ids={[1, 2, 3]} />);
+    expect(three).toBeGreaterThan(one);
+    expect(countAfter(<App ids={[3, 4, 1]} />)).toBe(three);
+    expect(countAfter(<App ids={[4]} />)).toBe(one);
+    expect(countAfter(null)).toBe(0);
+  });
+
+  // @reactVersion >= 19.3
   it('never gives a fiber to DevTools', () => {
     install();
     let update;

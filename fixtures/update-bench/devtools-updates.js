@@ -23,7 +23,7 @@ const MODE = process.env.DEV === '1' ? 'development' : 'production';
 
 // How often each of these runs, first to warm up and then to count.
 const COUNTS = {
-  'mount and unmount': 15,
+  'mount and unmount': 200,
   'update all rows': 60,
   'update one row': 300,
 };

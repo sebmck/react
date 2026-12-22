@@ -16,6 +16,7 @@ import type {ReactRenderer} from '../types';
 import type {NodeTree} from './DevToolsNodeTree';
 
 import {createDevToolsReader} from 'react-reconciler/src/ReactFiberDevToolsReader';
+import {HostRoot} from 'react-reconciler/src/ReactWorkTags';
 import {createNodeTree} from './DevToolsNodeTree';
 
 // The version of what React gives to connect(). It changes if something there gets another
@@ -75,7 +76,7 @@ function connectRenderer(nodeRenderer: NodeRenderer): {
     scheduleRoot,
     ...rest
   } = nodeRenderer as any;
-  const tree = createNodeTree(readTree, readParents);
+  const tree = createNodeTree(readTree, readParents, null);
   const {getNode, getNodeOfRoot, getVersion, setHasContent, readAgain} = tree;
 
   let shouldError: (fiber: Fiber) => ?boolean = () => null;
@@ -217,13 +218,25 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
   ) {
     return null;
   }
-  const {getNode, readTree, readParents} = createDevToolsReader(
+  // Collecting garbage takes much longer with thousands of nodes in a WeakMap. So only roots
+  // are in one, and the tree tells when to forget the others.
+  const nodes: Map<Fiber, DevToolsNode> = new Map();
+  const rootNodes: WeakMap<Fiber, DevToolsNode> = new WeakMap();
+  const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
     forEachDirectUpdate,
     getFirstStandIn,
+    {
+      get: fiber => (fiber.tag === HostRoot ? rootNodes : nodes).get(fiber),
+      set: (fiber, node) =>
+        (fiber.tag === HostRoot ? rootNodes : nodes).set(fiber, node),
+    },
   );
   const {commit, getRoot, setHasContent, readAgain} = createNodeTree(
     readTree,
     readParents,
+    node => {
+      nodes.delete(getFiber(node));
+    },
   );
   return {
     renderer: {
