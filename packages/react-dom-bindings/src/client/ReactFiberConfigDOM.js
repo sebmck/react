@@ -140,6 +140,7 @@ import {
   enableSrcObject,
   enableHydrationChangeEvent,
   enableProfilerTimer,
+  enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
 import {
   HostComponent,
@@ -2130,7 +2131,8 @@ function getPendingNavigation(ownerDocument: any): any {
   const pendingNavigation = navigation && navigation.transition;
   // Our own loading indicator is a navigation too. It only stops when all transitions
   // are done, and those wait for the view transition that asks this.
-  return pendingNavigation !== ownerDocument.__reactIndicatorNavigation
+  return !enableDefaultTransitionIndicator ||
+    pendingNavigation !== ownerDocument.__reactIndicatorNavigation
     ? pendingNavigation
     : null;
 }
