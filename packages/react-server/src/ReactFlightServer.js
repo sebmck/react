@@ -6822,7 +6822,11 @@ function renderDebugModel(
               break;
           }
         }
-        writtenDebugObjects.set(value, parentReference + ':' + propertyName);
+        if (!request.writtenObjects.has(value)) {
+          // Otherwise that one is used. A path to it through this object would
+          // also wait for everything else in here.
+          writtenDebugObjects.set(value, parentReference + ':' + propertyName);
+        }
       } else if (debugNoOutline !== value) {
         // If this isn't the root object (like meta data) and we don't have an id for it, outline
         // it so that we can dedupe it by reference later.
