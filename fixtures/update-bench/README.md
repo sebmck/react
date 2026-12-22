@@ -69,9 +69,10 @@ Each takes the folders of the builds. The first is what the others are compared 
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
 - A seed is only the same app with the same version of `compare-apps` and the same features. `all` got more features on December 22, 2026: `children`, and later `editable`, `forms`, `throws` and `inputs`. So an older seed with `all` is another app now. To run one again, list the features from before: `portal,suspense,store,activity,error,deferred,toggle,suspenselist,viewtransition,kinds,lateeffect,single,memorows`, with `children` at the end if it had that.
+- `compare-apps` with the feature `time` lets time pass, so transitions expire, lists stop early and data arrives late. Add `suspense,suspenselist`, because most of what depends on the time happens there. It found lists that never showed their content, and lists that rendered forever. If an app runs forever, the command doesn't end, so put `timeout 1000` in front.
 - When you add a hook or a feature to React, add it to [random-inputs.js](src/random-inputs.js) too. It uses each hook with values from every place that they can come from. A test that only uses own state missed that `useDeferredValue` never showed a new value from props.
 - Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps` or `compare-hydration`, they only report what none of these explains:
-  - `actions`: actions that start in different events don't wait for each other.
+  - `actions`: actions that start in different events don't wait for each other, and errors don't wait for them.
   - `contexts`: a context that's a child of an element, like `<b>{Theme}</b>`, always shows its latest value. That's a bug in React today.
   - `fields`: if someone changed several fields of a component before it hydrated, the app hears about all of them.
   - `resets`: a reset, also after an action, sets controlled fields to their state.
