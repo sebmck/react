@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/post-dark.png">
-  <img alt="Current status, December 22, 2026, 5:15 AM CST" src="branch-graphs/post-light.png">
+  <img alt="Current status, December 22, 2026, 5:28 AM CST" src="branch-graphs/post-light.png">
 </picture>
 
 <!-- /post -->
@@ -32,7 +32,7 @@ Compared to React today:
 
 ### What doesn't yet
 
-- **It's larger.** `react-dom/client` is 90.6 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities).
+- **It's larger.** `react-dom/client` is 90.0 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities).
 - **Small updates deep in a page are slower.** They take 1.3 to 1.8x as long as in React today.
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#use-it-in-your-app).
 
@@ -134,6 +134,7 @@ When the branch got somewhere, in Central Time. The numbers are from that day, s
 - **Dec 22, 03:52:** The [first pull request from someone else](https://github.com/sebmck/react/commit/dcb2d48ec2) is merged, by Suvesh Moza.
 - **Dec 22, 04:49:** Released React DevTools [don't attach anymore](https://github.com/sebmck/react/commit/fa97c0c5f6), because they could break the page.
 - **Dec 22, 05:25:** [Streaming HTML from the server](https://github.com/sebmck/react/commit/5d56a26208) is about 1.2 to 1.6x faster, because it's encoded in large parts.
+- **Dec 22, 05:35:** [About 490 lines less](https://github.com/sebmck/react/commit/d19208329d) bring the bundle from 90.6 to 90.0 KB, and an app that never hydrates is 5 KB smaller with Vite 8 and Rolldown, because [only `hydrateRoot` refers to hydration](https://github.com/sebmck/react/commit/9e98260642).
 
 ## Not in scope
 
@@ -234,22 +235,22 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after an update. 10,000 rows | 21.0 MB | 15.8 MB | 25% less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | About the same |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 22.3 MB | 5% more |
-| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.6 KB | 18% larger |
+| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.0 KB | 17% larger |
 
-Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345).
+Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`0b9437e`](https://github.com/sebmck/react/commit/0b9437e9b3).
 
 <!-- /numbers -->
 
 How well it behaves:
 
-- **Random apps:** 199 of 200 with every feature do the same as with React today.
+- **Random apps:** 89 of the last 90 do the same as with React today. In the other one, elements lose their `view-transition-name` earlier. 198 of 200 that hydrate do the same. In the other two, a fallback can flash after a click, which is being fixed.
 - **React's own tests:** only [known failures](#tests) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
 
 ### In progress
 
 | Work | State |
 | --- | --- |
-| Bundle size, on three branches | The largest savings are 3.2 KB in React DOM and 2.3 KB in the reconciler. Being tested, not merged |
+| Bundle size, on three branches | The first part is merged. The largest that are left are 3.2 KB in React DOM and 2.3 KB in the reconciler, and they're being tested |
 | Mounting, hydrating and moving: what's still slower than it could be | Measuring |
 | An extra view transition if an urgent update hides what another one was changing | Open |
 | ES modules in the same packages, so that apps only ship what they use | They work, and are being tested |
