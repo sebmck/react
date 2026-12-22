@@ -374,6 +374,10 @@ export function trackUsedThenable<T>(
       return fulfilledValue;
     }
     case 'rejected': {
+      if (__DEV__) {
+        // Someone can retry this with another promise, as often as they like.
+        readThenables.add(thenable);
+      }
       const rejectedError = thenable.reason;
       checkIfUseWrappedInAsyncCatch(rejectedError);
 
