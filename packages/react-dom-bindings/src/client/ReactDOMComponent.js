@@ -75,7 +75,7 @@ import {
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
 import {
-  listenToMouseOutsideOfRoots,
+  listenToLateEvent,
   listenToNonDelegatedEvent,
   listenToNonDelegatedEventsOfTag,
 } from '../events/DOMPluginEventSystem';
@@ -475,25 +475,6 @@ function setProp(
       setValueForStyles(domElement, value, prevValue);
       return;
     }
-    case 'onClick':
-    case 'onMouseEnter':
-    case 'onMouseLeave':
-    case 'onPointerEnter':
-    case 'onPointerLeave':
-    case 'onScroll':
-    case 'onScrollEnd': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        // It listens already if there was a handler before. Most handlers are new
-        // in every render.
-        if (prevValue == null) {
-          listenForEventProp(domElement, key);
-        }
-      }
-      return;
-    }
     case 'suppressContentEditableWarning':
     case 'suppressHydrationWarning':
     case 'innerHTML':
@@ -508,27 +489,30 @@ function setProp(
       listenToNonDelegatedEvent('toggle', domElement);
     // Fallthrough
     default: {
-      if (isCustom) {
-        if (!registrationNames.hasOwnProperty(key)) {
-          setValueForPropertyOnCustomComponent(domElement, key, value);
-          // We track mutations inside this call.
-        } else if (__DEV__ && value != null && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
+      if (isCustom && !registrationNames.hasOwnProperty(key)) {
+        setValueForPropertyOnCustomComponent(domElement, key, value);
+        // We track mutations inside this call.
         return;
       }
       if (
-        key.length > 2 &&
-        (key[0] === 'o' || key[0] === 'O') &&
-        (key[1] === 'n' || key[1] === 'N')
+        isCustom ||
+        (key.length > 2 &&
+          (key[0] === 'o' || key[0] === 'O') &&
+          (key[1] === 'n' || key[1] === 'N'))
       ) {
-        if (
-          __DEV__ &&
-          registrationNames.hasOwnProperty(key) &&
-          value != null &&
-          typeof value !== 'function'
-        ) {
-          warnForInvalidEventListener(key, value);
+        if (value != null) {
+          if (
+            __DEV__ &&
+            registrationNames.hasOwnProperty(key) &&
+            typeof value !== 'function'
+          ) {
+            warnForInvalidEventListener(key, value);
+          }
+          // It listens already if there was a handler before. Most handlers are new
+          // in every render.
+          if (prevValue == null) {
+            listenForEventProp(domElement, key);
+          }
         }
         // Updating events doesn't affect the visuals.
         return;
@@ -960,23 +944,23 @@ function setURLAttribute(domElement: Element, key: string, value: mixed): void {
 }
 
 function listenForEventProp(domElement: Element, key: string): void {
-  if (key === 'onClick') {
-    // TODO: This cast may not be sound for SVG, MathML or custom elements.
-    trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
-    return;
-  }
-  if (key.endsWith('Enter') || key.endsWith('Leave')) {
-    listenToMouseOutsideOfRoots(domElement.ownerDocument);
-    return;
-  }
-  if (key === 'onScrollEnd') {
-    listenToNonDelegatedEvent('scrollend', domElement);
-    if (!enableScrollEndPolyfill) {
+  switch (key) {
+    case 'onClick':
+      // TODO: This cast may not be sound for SVG, MathML or custom elements.
+      trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
       return;
-    }
-    // For use by the polyfill.
+    case 'onScrollEnd':
+      listenToNonDelegatedEvent('scrollend', domElement);
+      if (!enableScrollEndPolyfill) {
+        return;
+      }
+    // Fallthrough, for use by the polyfill.
+    case 'onScroll':
+      listenToNonDelegatedEvent('scroll', domElement);
+      return;
+    default:
+      listenToLateEvent(key);
   }
-  listenToNonDelegatedEvent('scroll', domElement);
 }
 
 function validateNoContent(tag: string): void {
@@ -2452,22 +2436,10 @@ export function hydrateProperties(
     listenToNonDelegatedEvent('toggle', domElement);
   }
 
-  if (props.onScroll != null) {
-    listenForEventProp(domElement, 'onScroll');
-  }
-  if (props.onScrollEnd != null) {
-    listenForEventProp(domElement, 'onScrollEnd');
-  }
-  if (props.onClick != null) {
-    listenForEventProp(domElement, 'onClick');
-  }
-  if (
-    props.onMouseEnter != null ||
-    props.onMouseLeave != null ||
-    props.onPointerEnter != null ||
-    props.onPointerLeave != null
-  ) {
-    listenToMouseOutsideOfRoots(domElement.ownerDocument);
+  for (const propKey in props) {
+    if (propKey[0] === 'o' && propKey[1] === 'n' && props[propKey] != null) {
+      listenForEventProp(domElement, propKey);
+    }
   }
 
   return true;

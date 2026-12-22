@@ -38,10 +38,10 @@ import {
 } from 'react-reconciler/src/ReactFiberTreeReflection';
 
 function registerEvents() {
-  registerDirectEvent('onMouseEnter');
-  registerDirectEvent('onMouseLeave');
-  registerDirectEvent('onPointerEnter');
-  registerDirectEvent('onPointerLeave');
+  registerDirectEvent('onMouseEnter', 'mouseoutside');
+  registerDirectEvent('onMouseLeave', 'mouseoutside');
+  registerDirectEvent('onPointerEnter', 'mouseoutside');
+  registerDirectEvent('onPointerLeave', 'mouseoutside');
 }
 
 type LastMove = {

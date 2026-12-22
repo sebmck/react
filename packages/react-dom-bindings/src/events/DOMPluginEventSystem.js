@@ -12,7 +12,7 @@ import type {EventSystemFlags} from './EventSystemFlags';
 import type {AnyNativeEvent} from './PluginModuleType';
 import type {ReactSyntheticEvent} from './ReactSyntheticEventType';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import {allNativeEvents} from './EventRegistry';
+import {allNativeEvents, registrationNames} from './EventRegistry';
 import {
   SHOULD_NOT_PROCESS_POLYFILL_EVENT_PLUGINS,
   IS_NON_DELEGATED,
@@ -377,46 +377,73 @@ const randomKey = Math.random().toString(36).slice(2);
 const listeningMarker = '_reactListening' + randomKey;
 // A document can also be a root, and then it needs both kinds of listeners.
 const selectionListeningMarker = '_reactListeningToSelection' + randomKey;
-const mouseListeningMarker = '_reactListeningToMouse' + randomKey;
+
+// All containers of roots and portals, to add listeners to them later. These don't keep a
+// container in memory that was removed.
+let containers: Array<WeakRef<EventTarget>> = [];
+// How many there can be before looking for ones that are gone.
+let containerLimit = 100;
 
 export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
   if (!(rootContainerElement as any)[listeningMarker]) {
     (rootContainerElement as any)[listeningMarker] = true;
-    allNativeEvents.forEach(domEventName => {
-      // We handle selectionchange separately because it
-      // doesn't bubble and needs to be on the document.
-      if (domEventName !== 'selectionchange') {
-        if (!nonDelegatedEvents.has(domEventName)) {
-          listenToNativeEvent(domEventName, false, rootContainerElement);
-        }
-        listenToNativeEvent(domEventName, true, rootContainerElement);
-      }
-    });
-    const ownerDocument =
-      (rootContainerElement as any).nodeType === DOCUMENT_NODE
-        ? rootContainerElement
-        : (rootContainerElement as any).ownerDocument;
-    // $FlowFixMe[invalid-compare]
-    if (ownerDocument !== null) {
-      // The selectionchange event also needs deduplication
-      // but it is attached to the document.
-      if (!(ownerDocument as any)[selectionListeningMarker]) {
-        (ownerDocument as any)[selectionListeningMarker] = true;
-        listenToNativeEvent('selectionchange', false, ownerDocument);
-        listenToRestoredFields(ownerDocument as any);
+    allNativeEvents.forEach(domEventName =>
+      listenAtRoot(domEventName, rootContainerElement),
+    );
+    if (typeof WeakRef === 'function') {
+      containers.push(new WeakRef(rootContainerElement));
+      if (containers.length > containerLimit) {
+        containers = containers.filter(ref => ref.deref() !== undefined);
+        containerLimit = Math.max(100, containers.length * 2);
       }
     }
   }
 }
 
-// If an element under the mouse was removed, the mouse can go out of all roots without an
-// event in one of them. Only elements that can be entered or left need to know.
-export function listenToMouseOutsideOfRoots(ownerDocument: Document) {
-  if (!(ownerDocument as any)[mouseListeningMarker]) {
-    (ownerDocument as any)[mouseListeningMarker] = true;
-    ownerDocument.addEventListener('mouseover', onMouseOverDocument);
-    ownerDocument.addEventListener('pointerover', onMouseOverDocument);
+// Some events are only listened to once an element has a prop for them. Then all roots
+// need the listeners, because the event can also be in a portal inside of the element.
+export function listenToLateEvent(registrationName: string): void {
+  const domEventName = registrationNames[registrationName];
+  if (typeof domEventName === 'string' && !allNativeEvents.has(domEventName)) {
+    allNativeEvents.add(domEventName);
+    containers.forEach(ref => {
+      const container = ref.deref();
+      if (container !== undefined) {
+        listenAtRoot(domEventName, container);
+      }
+    });
   }
+}
+
+function listenAtRoot(domEventName: DOMEventName, container: EventTarget) {
+  if (domEventName === 'selectionchange' || domEventName === 'mouseoutside') {
+    const ownerDocument: null | Document =
+      (container as any).nodeType === DOCUMENT_NODE
+        ? (container as any)
+        : (container as any).ownerDocument;
+    // $FlowFixMe[invalid-compare]
+    if (ownerDocument === null) {
+      return;
+    }
+    // If the document has a listener already, the browser ignores it.
+    if (domEventName === 'mouseoutside') {
+      // If an element under the mouse was removed, the mouse can go out of all roots
+      // without an event in one of them. Elements that can be entered or left need to
+      // know.
+      ownerDocument.addEventListener('mouseover', onMouseOverDocument);
+      ownerDocument.addEventListener('pointerover', onMouseOverDocument);
+    } else if (!(ownerDocument as any)[selectionListeningMarker]) {
+      // It doesn't bubble and needs to be on the document.
+      (ownerDocument as any)[selectionListeningMarker] = true;
+      listenToNativeEvent('selectionchange', false, ownerDocument);
+      listenToRestoredFields(ownerDocument);
+    }
+    return;
+  }
+  if (!nonDelegatedEvents.has(domEventName)) {
+    listenToNativeEvent(domEventName, false, container);
+  }
+  listenToNativeEvent(domEventName, true, container);
 }
 
 function onMouseOverDocument(nativeEvent: AnyNativeEvent): void {
