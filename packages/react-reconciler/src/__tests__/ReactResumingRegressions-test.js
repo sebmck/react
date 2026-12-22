@@ -989,6 +989,81 @@ describe('ReactResumingRegressions', () => {
     );
   });
 
+  it('updates a hidden reader if a transition that would show it is paused', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setMode;
+    let setText;
+    const Reader = React.memo(() => <b>{React.useContext(Context)}</b>);
+    function Hideable() {
+      const [mode, _setMode] = useState('visible');
+      setMode = _setMode;
+      Scheduler.log(mode);
+      return (
+        <React.Activity mode={mode}>
+          <p>
+            <Reader />
+          </p>
+        </React.Activity>
+      );
+    }
+    const hideable = <Hideable />;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return <Context value={value}>{hideable}</Context>;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['visible', 'A1', 'A2']);
+
+    await act(async () => {
+      ReactNoop.flushSync(() => setMode('hidden'));
+      // It only reaches the reader when what's hidden renders.
+      ReactNoop.flushSync(() => setValue(1));
+      assertLog(['hidden']);
+
+      // The reader renders with the value that it had before.
+      startTransition(() => {
+        setValue(0);
+        setMode('visible');
+        setText('B');
+      });
+      await waitFor(['visible', 'B1']);
+      ReactNoop.flushSync(() => {
+        setValue(1);
+        setMode('hidden');
+      });
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <p hidden={true}>
+        <b>1</b>
+      </p>,
+    );
+  });
+
   it('updates a reader that was mounted while a finished context change was paused', async () => {
     const Context = React.createContext(0);
     let setValue;
