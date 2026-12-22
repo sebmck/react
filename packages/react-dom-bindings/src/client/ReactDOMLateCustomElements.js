@@ -49,7 +49,8 @@ export function waitForDefinition(element: Element): void {
   }
   let waiting = waitingByTag.get(tag);
   if (waiting === undefined) {
-    const newWaiting: WaitingElements = (waiting = {refs: [], limit: 100});
+    const newWaiting: WaitingElements = {refs: [], limit: 100};
+    waiting = newWaiting;
     const newWaitingByTag = waitingByTag;
     newWaitingByTag.set(tag, newWaiting);
     registry.whenDefined(tag).then(() => {
