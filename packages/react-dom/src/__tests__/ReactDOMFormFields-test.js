@@ -629,4 +629,55 @@ describe('ReactDOMFormFields', () => {
       }
     },
   );
+
+  // Regression tests for #9023 and #27128
+  it('follows the state if a click is prevented', async () => {
+    let setLater = null;
+    function App() {
+      const [checked, setChecked] = React.useState(false);
+      return (
+        <>
+          <input
+            id="controlled"
+            type="checkbox"
+            checked={checked}
+            onClick={e => {
+              e.preventDefault();
+              if (setLater !== null) {
+                setChecked(setLater);
+              }
+            }}
+            onChange={() => log.push('controlled')}
+          />
+          <input
+            id="uncontrolled"
+            type="checkbox"
+            onClick={e => {
+              if (setLater === null) {
+                e.preventDefault();
+              }
+            }}
+            onChange={() => log.push('uncontrolled')}
+          />
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    const click = async id => {
+      await act(() => find(id).click());
+      jest.runAllTimers();
+      return find(id).checked;
+    };
+    jest.useFakeTimers();
+    expect(await click('controlled')).toBe(false);
+    expect(await click('uncontrolled')).toBe(false);
+    expect(log).toEqual([]);
+
+    setLater = true;
+    expect(await click('controlled')).toBe(true);
+    expect(await click('uncontrolled')).toBe(true);
+    setLater = false;
+    expect(await click('controlled')).toBe(false);
+    expect(log).toEqual(['uncontrolled']);
+  });
 });
