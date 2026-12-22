@@ -1697,4 +1697,39 @@ describe('ReactDOMEventListener', () => {
       document.body.removeChild(container);
     }
   });
+
+  it('only listens to the mouse on the document if an element can be entered or left', async () => {
+    const container = document.createElement('div');
+    const addEventListener = document.addEventListener;
+    let types = [];
+    document.addEventListener = function (type, ...rest) {
+      if (type.endsWith('over')) {
+        types.push(type);
+      }
+      addEventListener.call(this, type, ...rest);
+    };
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<p onMouseOver={() => {}} />));
+      expect(types).toEqual([]);
+      await act(() => root.render(<p onMouseLeave={() => {}} />));
+      await act(() => root.render(<p onPointerEnter={() => {}} />));
+      expect(types).toEqual(['mouseover', 'pointerover']);
+
+      types = [];
+      jest.resetModules();
+      act = require('internal-test-utils').act;
+      const hydratedContainer = document.createElement('div');
+      hydratedContainer.innerHTML = '<p></p>';
+      await act(() => {
+        require('react-dom/client').hydrateRoot(
+          hydratedContainer,
+          <p onMouseEnter={() => {}} />,
+        );
+      });
+      expect(types).toEqual(['mouseover', 'pointerover']);
+    } finally {
+      document.addEventListener = addEventListener;
+    }
+  });
 });

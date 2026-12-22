@@ -54,6 +54,11 @@ const nextTargets: {[outEventName: string]: null | EventTarget} = {
 const announcedTargets: WeakMap<AnyNativeEvent, null | EventTarget> =
   new WeakMap();
 
+// Whether a root already got this event.
+export function isKnownOverEvent(nativeEvent: AnyNativeEvent): boolean {
+  return announcedTargets.has(nativeEvent);
+}
+
 // Usually, an over event comes right after an out event for the same movement, and
 // then the out event already did everything. Firefox doesn't send one if the element
 // under the mouse was removed.
@@ -78,24 +83,39 @@ function didHandleOutEvent(
   return false;
 }
 
-// What the mouse was over last, with all parents, and the over event that said so.
+// What the mouse was over last, with all parents.
 const lastPaths: {[overEventName: string]: Array<any>} = {};
 const previousPaths: WeakMap<AnyNativeEvent, Array<any>> = new WeakMap();
 
-// If the element under the mouse was removed, Safari says that the mouse comes from
-// nowhere, like from outside of the window. But it's still inside of the parents.
+function getPath(target: any): Array<any> {
+  const path = [];
+  let node = target;
+  while (node) {
+    path.push(node);
+    node = node.parentNode || node.host;
+  }
+  return path;
+}
+
+// Several fingers can be at different places at once.
+function isMouse(nativeEvent: any): boolean {
+  return (
+    nativeEvent.pointerType === undefined || nativeEvent.pointerType === 'mouse'
+  );
+}
+
+// If the element under the mouse was removed, browsers don't say that the mouse left it.
+// Then it comes from the removed element, from what it was over before, or from nowhere,
+// like from outside of the window. But it was still inside of the parents.
 function getParentOfRemoved(
   overEventName: string,
   nativeEvent: any,
 ): null | Fiber {
   if (!previousPaths.has(nativeEvent)) {
     previousPaths.set(nativeEvent, lastPaths[overEventName] || []);
-    // Several fingers can be at different places at once.
-    lastPaths[overEventName] =
-      nativeEvent.pointerType === undefined ||
-      nativeEvent.pointerType === 'mouse'
-        ? nativeEvent.composedPath()
-        : [];
+    lastPaths[overEventName] = isMouse(nativeEvent)
+      ? nativeEvent.composedPath()
+      : [];
   }
   const path = previousPaths.get(nativeEvent) as any;
   if (path.length === 0 || path[0].isConnected) {
@@ -147,24 +167,29 @@ function extractEvents(
     // then it's because we couldn't dispatch against this target previously
     // so we have to do it now instead.
     const related = (nativeEvent as any).relatedTarget;
+    if (targetInst === null && isKnownOverEvent(nativeEvent)) {
+      // This is the document, and a root that is inside of a shadow root got it already.
+      return;
+    }
     const didHandle = didHandleOutEvent(
       domEventName === 'mouseover' ? 'mouseout' : 'pointerout',
       nativeEvent,
       nativeEventTarget,
     );
     const parentOfRemoved = getParentOfRemoved(domEventName, nativeEvent);
-    if (!related) {
-      overFrom = parentOfRemoved;
-    } else {
+    if (related) {
       overFrom = getClosestInstanceFromNode(related);
       // If the related node isn't managed by React, we didn't get its mouseout.
       if (
         didHandle &&
-        (overFrom !== null || isContainerMarkedAsRoot(related))
+        (overFrom !== null ||
+          !related.isConnected ||
+          isContainerMarkedAsRoot(related))
       ) {
         return;
       }
     }
+    overFrom = parentOfRemoved || overFrom;
   }
 
   if (!isOutEvent && !isOverEvent) {
@@ -256,6 +281,16 @@ function extractEvents(
   if (enter !== null) {
     enter.target = toNode;
     enter.relatedTarget = fromNode;
+  }
+
+  if (
+    isOutEvent &&
+    (leave !== null || enter !== null) &&
+    isMouse(nativeEvent)
+  ) {
+    // A handler can remove what the mouse is over next, before its own event.
+    lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] =
+      getPath((nativeEvent as any).relatedTarget);
   }
 }
 

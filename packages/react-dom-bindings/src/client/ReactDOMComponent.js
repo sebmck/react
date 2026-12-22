@@ -74,6 +74,7 @@ import {
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
 import {
+  listenToMouseOutsideOfRoots,
   listenToNonDelegatedEvent,
   listenToNonDelegatedEventsOfTag,
 } from '../events/DOMPluginEventSystem';
@@ -474,6 +475,10 @@ function setProp(
       return;
     }
     case 'onClick':
+    case 'onMouseEnter':
+    case 'onMouseLeave':
+    case 'onPointerEnter':
+    case 'onPointerLeave':
     case 'onScroll':
     case 'onScrollEnd': {
       if (value != null) {
@@ -957,6 +962,10 @@ function listenForEventProp(domElement: Element, key: string): void {
   if (key === 'onClick') {
     // TODO: This cast may not be sound for SVG, MathML or custom elements.
     trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+    return;
+  }
+  if (key.endsWith('Enter') || key.endsWith('Leave')) {
+    listenToMouseOutsideOfRoots(domElement.ownerDocument);
     return;
   }
   if (key === 'onScrollEnd') {
@@ -2445,6 +2454,14 @@ export function hydrateProperties(
   }
   if (props.onClick != null) {
     listenForEventProp(domElement, 'onClick');
+  }
+  if (
+    props.onMouseEnter != null ||
+    props.onMouseLeave != null ||
+    props.onPointerEnter != null ||
+    props.onPointerLeave != null
+  ) {
+    listenToMouseOutsideOfRoots(domElement.ownerDocument);
   }
 
   return true;
