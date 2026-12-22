@@ -1288,11 +1288,7 @@ function canAddChildrenWithWork(
   renderLanes: Lanes,
 ): boolean {
   const current = workInProgress.alternate;
-  return (
-    current !== null &&
-    canRenderPartialChildren(current, renderLanes) &&
-    !hasChangedProvider()
-  );
+  return current !== null && canRenderPartialChildren(current, renderLanes);
 }
 
 // The children of the node that continues that were updated without a fiber, but need
@@ -1305,20 +1301,41 @@ function findOutdatedChildren(
   since: number,
   renderLanes: Lanes,
 ): OutdatedChildren | null {
-  return takeOutdatedUpdates(workInProgress, (fiber, nextProps) => {
+  // If something was mounted since, it may read a context, and only know its old value.
+  // What read it before has a fiber.
+  const mayHaveNewReader =
+    readNodeChanges(root, getPermanentFiber(workInProgress)).below > since &&
+    (hasChangedProvider() || providesChangedContext(workInProgress));
+  let outdated = takeOutdatedUpdates(workInProgress, (fiber, nextProps) => {
     const changes = readNodeChanges(root, fiber);
     return (
       changes.self > since ||
-      // Something in it may read the context since, and only knows the old value.
       (changes.below > since &&
-        fiber.tag === ContextProvider &&
         nextProps !== null &&
-        // If it was removed since, it has no props anymore.
-        fiber.memoizedProps !== null &&
-        !is(fiber.memoizedProps.value, nextProps.value)) ||
+        (mayHaveNewReader ||
+          (fiber.tag === ContextProvider &&
+            // If it was removed since, it has no props anymore.
+            fiber.memoizedProps !== null &&
+            !is(fiber.memoizedProps.value, nextProps.value)))) ||
       includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
     );
   });
+  const current = workInProgress.alternate;
+  if (mayHaveNewReader && current !== null) {
+    // The ones that the tree left out. It keeps those that it has.
+    let child = current.child;
+    while (child !== null) {
+      const changes = readNodeChanges(root, child);
+      if (changes.self > since || changes.below > since) {
+        outdated = outdated || new Map();
+        if (!outdated.has(child)) {
+          outdated.set(child, {props: child.memoizedProps, ref: child.ref});
+        }
+      }
+      child = child.sibling;
+    }
+  }
+  return outdated;
 }
 
 export const RenderNormally = 0;
@@ -1496,9 +1513,7 @@ export function getResumedWorkStatus(
     ((isShared ||
       hasPartialChildren(workInProgress) ||
       hasDirectUpdates(workInProgress)) &&
-      (!canAddChildrenWithWork(workInProgress, renderLanes) ||
-        // Something in a child that it left out may read the context since.
-        (changes.below > since && providesChangedContext(workInProgress))))
+      !canAddChildrenWithWork(workInProgress, renderLanes))
   ) {
     collectChildrenToReuse(workInProgress);
     renderedAt.set(workInProgress, lastChange);

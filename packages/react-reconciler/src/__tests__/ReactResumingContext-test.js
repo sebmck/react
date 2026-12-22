@@ -100,6 +100,142 @@ describe('ReactResumingContext', () => {
     });
   });
 
+  it.each(['useContext', 'use', 'contextType', 'Consumer'])(
+    'continues if a context changed that %s reads',
+    async kind => {
+      const Path = React.createContext(null);
+      const Theme = React.createContext('light');
+      const User = React.createContext('someone');
+      class ClassLink extends React.Component {
+        static contextType = Path;
+        render() {
+          return <a>{'at ' + this.context.page}</a>;
+        }
+      }
+      function Link() {
+        return (
+          <a>
+            {'at ' +
+              (kind === 'use' ? React.use(Path) : React.useContext(Path)).page}
+          </a>
+        );
+      }
+      const link =
+        kind === 'contextType' ? (
+          <ClassLink />
+        ) : kind === 'Consumer' ? (
+          <Path.Consumer>{({page}) => <a>{'at ' + page}</a>}</Path.Consumer>
+        ) : (
+          <Link />
+        );
+      let Layout;
+      const output = await openPageWhileTyping((page, Input, NewPage) => {
+        function Route() {
+          return React.useContext(Path).page === 'new' ? <NewPage /> : null;
+        }
+        Layout =
+          Layout ||
+          function () {
+            return (
+              <>
+                <header>
+                  {link}
+                  <Input />
+                </header>
+                <main>
+                  <Route />
+                </main>
+                <footer>{link}</footer>
+              </>
+            );
+          };
+        return (
+          <User value="someone">
+            <Path value={{page}}>
+              <Theme value={'theme of ' + page}>
+                <Layout />
+              </Theme>
+            </Path>
+          </User>
+        );
+      });
+      expect(output.match(/at \w+/g)).toEqual(['at new', 'at new']);
+    },
+  );
+
+  it('updates what mounted in an element that changed below a new value', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const row = <Row />;
+    const hidden = (
+      <React.Activity mode="hidden">
+        <b />
+      </React.Activity>
+    );
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <Context value={value}>
+          <div>
+            <span prop={value}>{row}</span>
+          </div>
+          {hidden}
+        </Context>
+      );
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    await act(() => {});
+    assertLog(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>
+          <span prop={1}>1</span>
+        </div>
+        <b hidden={true} />
+      </>,
+    );
+  });
+
   it('renders a new component again if a context that it read changed', async () => {
     const Context = React.createContext(0);
     let setValue;
