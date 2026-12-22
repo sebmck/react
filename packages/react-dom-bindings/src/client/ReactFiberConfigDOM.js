@@ -91,7 +91,7 @@ import {
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
-  listenToCustomEvents,
+  hydrateCustomElement,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -920,10 +920,10 @@ export function commitHydratedInstance(
   if (!enableHydrationChangeEvent) {
     return;
   }
-  // This fires in the commit phase if a hydrated instance needs to do further
-  // work in the commit phase. Similar to commitMount. However, this should not
-  // do things that would've already happened such as set auto focus since that
-  // would steal focus. It's only scheduled if finalizeHydratedChildren returns
+  // This fires at the start of the commit phase if a hydrated instance needs to do
+  // further work, before all refs and effects. Similar to commitMount. However, this
+  // should not do things that would've already happened such as set auto focus since
+  // that would steal focus. It's only scheduled if finalizeHydratedChildren returns
   // true.
   switch (type) {
     case 'input': {
@@ -953,7 +953,7 @@ export function commitHydratedInstance(
       break;
     default:
       if (isCustomElement(type, props)) {
-        listenToCustomEvents(domElement, props);
+        hydrateCustomElement(domElement, type, props);
       }
   }
 }

@@ -852,6 +852,218 @@ describe('ReactResumingRegressions', () => {
     expect(refB.current).not.toBe(null);
   });
 
+  it.each(['pauses', 'suspends'])(
+    'shows what a generator component returned if the render %s after it',
+    async kind => {
+      let setCount;
+      function* Generator({count}) {
+        yield <b key="count">{count}</b>;
+        yield 'text';
+      }
+      const Lazy = React.lazy(async () => ({default: () => 'lazy'}));
+      function Rest({count}) {
+        Scheduler.log('Rest' + count);
+        return null;
+      }
+      function App() {
+        const [count, _setCount] = useState(0);
+        setCount = _setCount;
+        return (
+          <div>
+            <p>{count > 0 && <Generator count={count} />}</p>
+            {count > 0 && kind === 'suspends' && (
+              <React.Suspense fallback="loading">
+                <Lazy />
+              </React.Suspense>
+            )}
+            <Rest count={count} />
+            <Rest count={count} />
+          </div>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      assertLog(['Rest0', 'Rest0']);
+
+      await act(async () => {
+        startTransition(() => setCount(1));
+        if (kind === 'pauses') {
+          await waitFor(['Rest1']);
+        }
+      });
+      Scheduler.unstable_clearLog();
+      const content = (
+        <p>
+          <b>1</b>text
+        </p>
+      );
+      expect(root).toMatchRenderedOutput(
+        kind === 'suspends' ? (
+          <div>
+            {content}
+            lazy
+          </div>
+        ) : (
+          <div>{content}</div>
+        ),
+      );
+    },
+  );
+
+  it('continues with a component that a later render only began', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    let setText;
+    let setIsWaiting;
+    let setCount;
+    let setUrgent;
+    function Item({count}) {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      Scheduler.log(text + count);
+      return <b>{text + count}</b>;
+    }
+    function After({count}) {
+      Scheduler.log('After' + count);
+      return count;
+    }
+    function List() {
+      const [count, _setCount] = useState(0);
+      setCount = _setCount;
+      return (
+        <div>
+          <p>
+            <Item count={count} />
+            <After count={count} />
+          </p>
+        </div>
+      );
+    }
+    function Waiting() {
+      const [isWaiting, _setIsWaiting] = useState(false);
+      setIsWaiting = _setIsWaiting;
+      return isWaiting ? React.use(data) : null;
+    }
+    function Urgent() {
+      const [urgent, _setUrgent] = useState('');
+      setUrgent = _setUrgent;
+      return urgent;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Urgent />
+          <List />
+          <Waiting />
+        </>,
+      ),
+    );
+    assertLog(['A0', 'After0']);
+
+    startTransition(() => {
+      setText('B');
+      setIsWaiting(true);
+    });
+    await waitForAll(['B0']);
+
+    // It stops before the elements around the item get their own fibers.
+    startTransition(() => setCount(1));
+    await waitFor(['A1']);
+
+    await act(async () => {
+      resolve(' data');
+      ReactNoop.flushSync(() => setUrgent('urgent '));
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <>
+        {'urgent '}
+        <div>
+          <p>
+            <b>B1</b>1
+          </p>
+        </div>
+        {' data'}
+      </>,
+    );
+  });
+
+  it('updates a hidden reader if a transition that would show it is paused', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setMode;
+    let setText;
+    const Reader = React.memo(() => <b>{React.useContext(Context)}</b>);
+    function Hideable() {
+      const [mode, _setMode] = useState('visible');
+      setMode = _setMode;
+      Scheduler.log(mode);
+      return (
+        <React.Activity mode={mode}>
+          <p>
+            <Reader />
+          </p>
+        </React.Activity>
+      );
+    }
+    const hideable = <Hideable />;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return <Context value={value}>{hideable}</Context>;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['visible', 'A1', 'A2']);
+
+    await act(async () => {
+      ReactNoop.flushSync(() => setMode('hidden'));
+      // It only reaches the reader when what's hidden renders.
+      ReactNoop.flushSync(() => setValue(1));
+      assertLog(['hidden']);
+
+      // The reader renders with the value that it had before.
+      startTransition(() => {
+        setValue(0);
+        setMode('visible');
+        setText('B');
+      });
+      await waitFor(['visible', 'B1']);
+      ReactNoop.flushSync(() => {
+        setValue(1);
+        setMode('hidden');
+      });
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <p hidden={true}>
+        <b>1</b>
+      </p>,
+    );
+  });
+
   it('updates a reader that was mounted while a finished context change was paused', async () => {
     const Context = React.createContext(0);
     let setValue;

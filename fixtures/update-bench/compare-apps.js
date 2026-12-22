@@ -39,6 +39,13 @@
  *                     numbers, nothing, fragments, arrays in arrays, iterables,
  *                     promises, lazy components, contexts and portals. Also elements
  *                     that treat their children in another way, such as a select.
+ *     editable        Text that people edit, with contentEditable.
+ *     forms           Forms with actions that wait or fail, useActionState,
+ *                     useFormStatus and useOptimistic.
+ *     throws          Everything that can throw: children that can't be rendered, code
+ *                     and data that doesn't load, effects, refs, and cleanups.
+ *     inputs          Each hook with a value from each place that it can come from: own
+ *                     state, props, contexts, stores, promises and others.
  *     deep            Components inside of up to 150 levels that stay the same: elements,
  *                     memo, classes, providers, boundaries, and others. Also updates in
  *                     the middle of a render, from effects, and with other priorities.
@@ -116,7 +123,14 @@ const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {findBuilds} = require('./builds');
-const {createClock} = require('./src/compare-runs');
+const {createInputComponents} = require('./src/random-inputs');
+const {createClock, loadDecisions} = require('./src/compare-runs');
+const {
+  createSharedComponents,
+  createWaitingActions,
+  usesForms,
+  pickFormStep,
+} = require('./src/random-components');
 
 const EXTRA_FEATURES = [
   'portal',
@@ -133,6 +147,10 @@ const EXTRA_FEATURES = [
   'single',
   'memorows',
   'children',
+  'editable',
+  'forms',
+  'throws',
+  'inputs',
   'deep',
 ];
 const STEPS_PER_APP = 18;
@@ -182,6 +200,10 @@ function getComponentKinds(features) {
         feature === 'single' ||
         feature === 'memorows' ||
         feature === 'children' ||
+        feature === 'editable' ||
+        feature === 'forms' ||
+        feature === 'throws' ||
+        feature === 'inputs' ||
         feature === 'deep'
       ) {
         kinds.push(feature, feature);
@@ -224,6 +246,9 @@ function createRandomTree(random, kinds) {
       children: [],
       row: null,
     };
+    if (kind === 'inputs') {
+      node.pick = random(1e9);
+    }
     const childCount = getRandomChildCount(random, kind, depth);
     for (let i = 0; i < childCount; i++) {
       node.children.push(createNode(depth + 1));
@@ -254,6 +279,7 @@ function createAppState() {
     // By boundary, up to which state its data is there.
     resolvedStates: new Map(),
     store: {value: 0, listeners: new Set()},
+    actions: createWaitingActions(),
   };
 }
 
@@ -746,199 +772,6 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
-  // Has state, so it shows whether it's still the same one.
-  function Leaf({id, value}) {
-    trackRender(id);
-    const [first] = React.useState(value);
-    React.useLayoutEffect(() => {
-      log(`leaf ${id} ${value}`);
-      return () => log(`leaf cleanup ${id} ${value}`);
-    }, [id, value]);
-    return createElement('small', null, first, '-', value);
-  }
-
-  const elementWithoutChanges = createElement('b', {title: 'same'}, 'same');
-
-  // What people write between two tags. Most of it is also what a component can return.
-  const LazyLeaf = React.lazy(() => Promise.resolve({default: Leaf}));
-  const promisedText = Promise.resolve('from a promise');
-
-  const childShapes = [
-    () => createElement('b', null),
-    () => 'text',
-    () => null,
-    (id, n) => createElement('i', {title: n}, n),
-    () => '',
-    (id, n) => createElement(Leaf, {id: id + '/leaf', value: n}),
-    () => 0,
-    (id, n) => n,
-    // {isOpen && <b />}
-    () => false,
-    () => elementWithoutChanges,
-    (id, n) => 'text ' + n,
-    () => undefined,
-    // <></>, with one child, and with several.
-    () => createElement(React.Fragment, null),
-    (id, n) => createElement(React.Fragment, null, n),
-    (id, n) =>
-      createElement(
-        React.Fragment,
-        null,
-        createElement(Leaf, {id: id + '/leaf', value: n}),
-        n % 2 === 0 ? 'even' : createElement('b', null)
-      ),
-    (id, n) => createElement(React.Fragment, {key: 'k' + (n % 2)}, 'keyed'),
-    // {items.map(item => <i key={item} />)}
-    () => [],
-    (id, n) => [createElement('i', {key: n % 3}, n)],
-    (id, n) =>
-      Array.from({length: n % 4}, (_, i) =>
-        createElement(Leaf, {key: i, id: `${id}/leaf${i}`, value: n})
-      ),
-    // Texts that are next to each other, as in `Hello {name}!`.
-    (id, n) => ['Hello ', n, '!'],
-    (id, n) => [
-      [createElement('b', {key: 'b'}, n), null],
-      n % 2 === 0 ? [] : ['nested'],
-    ],
-    (id, n) => createElement(n % 2 === 0 ? 'b' : 'i', null, 'other type'),
-    (id, n) => createElement('b', {key: 'k' + (n % 3)}, 'other key'),
-    (id, n) => BigInt(n),
-    (id, n) => new Set([createElement('b', {key: n % 2}, n), 'in a set']),
-    // These suspend the first time.
-    (id, n) =>
-      createElement(
-        React.Suspense,
-        {fallback: 'loading'},
-        createElement(LazyLeaf, {id: id + '/lazy', value: n})
-      ),
-    () => createElement(React.Suspense, {fallback: 'loading'}, promisedText),
-    // The same as reading the context.
-    () => ThemeContext,
-    function* (id, n) {
-      yield createElement('b', {key: 'b'}, n);
-      yield 'from a generator';
-    },
-    () =>
-      ReactDOM.createPortal(
-        createElement('i', null, 'portal'),
-        document.getElementById('portal')
-      ),
-  ];
-
-  // Each state has another one, and they're in another order in each node.
-  function getShape(node, id, state, place) {
-    const count = childShapes.length;
-    const index =
-      (node.id * 7 +
-        place * 11 +
-        state * (1 + ((node.id + place) % (count - 1)))) %
-      count;
-    return childShapes[index](`${id}/${place}`, state);
-  }
-
-  // Elements that treat their children in another way than most.
-  function renderSpecialElement(node, state) {
-    const isOpen = state % 2 === 0;
-    switch (node.id % 7) {
-      case 0:
-        return createElement(
-          'select',
-          {value: 'o' + (state % 3), onChange() {}},
-          createElement('option', {value: 'o0'}, 'number ', state),
-          isOpen ? createElement('option', {value: 'o1'}, state) : null,
-          createElement(
-            'optgroup',
-            {label: 'group'},
-            createElement('option', {value: 'o2'}, isOpen ? 'open' : null)
-          )
-        );
-      case 1:
-        return createElement(
-          'table',
-          null,
-          isOpen ? createElement('caption', null, state) : null,
-          createElement(
-            'tbody',
-            null,
-            createElement(
-              'tr',
-              null,
-              createElement('td', null, isOpen && state)
-            )
-          )
-        );
-      case 2:
-        return createElement(
-          'svg',
-          {viewBox: `0 0 ${state} 1`},
-          isOpen
-            ? createElement('g', null, createElement('path', {d: 'M0'}))
-            : null,
-          createElement(
-            'foreignObject',
-            null,
-            isOpen ? createElement('b', null, state) : 'text'
-          )
-        );
-      case 3:
-        // Only its first children matter.
-        return createElement(
-          'textarea',
-          {readOnly: true},
-          isOpen ? 'text ' + state : state
-        );
-      case 4:
-        return createElement(
-          'noscript',
-          null,
-          isOpen ? createElement('b', null, state) : 'text'
-        );
-      case 5:
-        return createElement(
-          'div',
-          isOpen ? {dangerouslySetInnerHTML: {__html: '<b>html</b>'}} : null,
-          ...(isOpen ? [] : [createElement('i', null, state)])
-        );
-      default:
-        return createElement('template', null, isOpen ? 'text' : null);
-    }
-  }
-
-  function ReturnsShape({node, id, state}) {
-    trackRender(id);
-    return getShape(node, id, state, 5);
-  }
-
-  function AllKindsOfChildren({node, id, value}) {
-    trackRender(id);
-    const state = useCounter(id);
-    const shape = place => getShape(node, id, state, place);
-    return createElement(
-      'section',
-      null,
-      // The most common one: {isOpen ? <b /> : 'text'}
-      createElement(
-        'p',
-        null,
-        childShapes[state % 2 === 0 ? node.id % 4 : (node.id >> 2) % 9](
-          id,
-          state
-        )
-      ),
-      createElement('p', null, shape(0)),
-      node.variant === 0
-        ? createElement('h4', {title: state}, shape(1))
-        : createElement('h4', null, shape(1), shape(2), 'text', shape(3)),
-      node.variant === 1
-        ? createElement(React.Fragment, null, shape(4))
-        : shape(4),
-      createElement(ReturnsShape, {node, id: id + '/returns', state}),
-      renderSpecialElement(node, state),
-      renderChildren(node, id, value)
-    );
-  }
-
   // These only have a passive effect while their state is odd, and nothing else that
   // the passive phase has to visit.
   function PassiveEffect({id, state}) {
@@ -1236,6 +1069,21 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
+  const tools = {
+    log,
+    trackRender,
+    renderChildren,
+    ThemeContext,
+    useCounter,
+    useFormStatus: ReactDOM.useFormStatus,
+    getPathProps: () => null,
+    createPortal: children =>
+      ReactDOM.createPortal(children, document.getElementById('portal')),
+    waitForAction: () => app.actions.wait(),
+  };
+  const shared = createSharedComponents(React, tools);
+  const inputs = createInputComponents(React, tools);
+
   // None of these levels has anything to do for an update of what's inside.
   const MemoLevel = React.memo(({children}) =>
     createElement('u', null, children)
@@ -1298,7 +1146,7 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       null,
       createElement('em', {title: theme}, value, ' ', state),
       state % 3 === 1
-        ? createElement(Leaf, {id: id + '/leaf', value: 0})
+        ? createElement(shared.Leaf, {id: id + '/leaf', value: 0})
         : null,
       renderChildren(node, id, node.passesValue ? state : 0)
     );
@@ -1363,7 +1211,15 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       case 'single':
         return createElement(OneOrMoreChildren, {node, id, value});
       case 'children':
-        return createElement(AllKindsOfChildren, {node, id, value});
+        return createElement(shared.AllKindsOfChildren, {node, id, value});
+      case 'inputs':
+        return createElement(inputs.Input, {node, id, value});
+      case 'editable':
+        return createElement(shared.EditableText, {node, id});
+      case 'forms':
+        return createElement(shared.FormWithAction, {node, id, value});
+      case 'throws':
+        return createElement(shared.ErrorsOfChildren, {node, id, value});
       case 'lateeffect':
         return createElement(BoundaryWithLateEffects, {node, id});
       case 'strict':
@@ -1433,19 +1289,6 @@ async function loadVersion(name, folder) {
   return {name, folder, code, createReact: new Function(code)};
 }
 
-async function loadDecisions(folder) {
-  if (folder === undefined) {
-    return [];
-  }
-  // The one with all of them comes last, because it says the least.
-  const names = fs
-    .readdirSync(folder)
-    .sort((a, b) => a.length - b.length || a.localeCompare(b));
-  return Promise.all(
-    names.map(name => loadVersion(name, path.resolve(folder, name)))
-  );
-}
-
 // React expects a browser, so this puts the globals it uses in place. Returns a
 // function that puts the previous ones back.
 function installGlobals(window, clock, reportError) {
@@ -1460,6 +1303,8 @@ function installGlobals(window, clock, reportError) {
       self: window,
       document: window.document,
       navigator: window.navigator,
+      FormData: window.FormData,
+      HTMLFormElement: window.HTMLFormElement,
     }),
   };
   const previous = new Map();
@@ -1537,7 +1382,7 @@ async function finishStep(session, description) {
 // Does one random thing to the app. It's picked from what's on the page, so both
 // versions get the same update as long as they were the same before.
 function doRandomStep(session) {
-  const {random, app} = session;
+  const {random, app, window} = session;
   // An update can unmount other components, so remember what there was.
   const setters = new Map(app.setters);
   const ids = [...setters.keys()].sort();
@@ -1547,6 +1392,12 @@ function doRandomStep(session) {
     idsToUpdate.forEach(id => setters.get(id)(count => count + 1));
   };
 
+  if (usesForms(session.options.features) && random(3) === 0) {
+    const step = pickFormStep(session, window.document);
+    if (step !== null) {
+      return doFormStep(session, step, pickIds, update);
+    }
+  }
   const kind = random(10);
   if (session.options.features.includes('deep') && random(2) === 0) {
     return mixUpdates(session, pickIds, update);
@@ -1561,6 +1412,35 @@ function doRandomStep(session) {
     return clickRandomElement(session);
   }
   return updateStore(session);
+}
+
+// Sometimes there's an urgent update while the action starts or while it waits.
+async function doFormStep(session, step, pickIds, update) {
+  const {random, app, ReactDOM, Scheduler} = session;
+  const when = random(4);
+  const componentCount = 1 + random(8);
+  const ids = pickIds(1 + random(2));
+  let {description} = step;
+  step.run();
+  if (when === 1) {
+    await waitForMicrotasks();
+    Scheduler.unstable_clearLog();
+    Scheduler.unstable_flushNumberOfYields(componentCount);
+    description += `, stop after ${componentCount} components`;
+  }
+  if (when > 1) {
+    await finishAllWork(session);
+  }
+  if (when < 3) {
+    ReactDOM.flushSync(() => update(ids));
+    description += `, urgently update ${ids.join(', ')}`;
+  }
+  await finishAllWork(session);
+  // The next action of a form only starts when the one before it is done.
+  while (app.actions.finish()) {
+    await finishAllWork(session);
+  }
+  saveStep(session, description);
 }
 
 function updateSynchronously(session, pickIds, update) {
@@ -2146,7 +2026,7 @@ async function main() {
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
   versionB.devToolsFile = process.env.DEVTOOLS;
-  const decisions = await loadDecisions(options.decisionsFolder);
+  const decisions = await loadDecisions(options.decisionsFolder, loadVersion);
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];

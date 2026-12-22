@@ -17,10 +17,13 @@
  *
  * How to run it
  *
- *   yarn compare-hydration <build a> <build b> [first seed] [last seed]
+ *   yarn compare-hydration <build a> <build b> [first seed] [last seed] [features]
  *
  *   A seed is one app with everything that happens to it, and it's always the
- *   same one. The default is seeds 1 to 70.
+ *   same one. The default is seeds 1 to 70. `features` adds more to the apps,
+ *   either `all`, or some of these with commas in between: children, editable,
+ *   forms, throws and inputs. The top of compare-apps.js says what they are. More
+ *   features also change what the app of each seed is.
  *
  *   One of the builds needs react-dom/server for Node. If both have it, the HTML
  *   comes from the first one.
@@ -28,6 +31,11 @@
  *   SERVER=<build>  Render the HTML with another build.
  *   SHOW=10         Print the first 10 differences, instead of 3.
  *   VERBOSE=1       Print every step of every app.
+ *   DECISIONS=<folder>
+ *                   Some differences are on purpose, see Decisions in BRANCH.md.
+ *                   This has builds of the first version with those changes, made
+ *                   by `yarn build-decisions`. If an app is the same with one of
+ *                   them, that's what explains it, and it's only counted.
  *
  *   It exits with 1 if anything was different.
  *
@@ -66,8 +74,8 @@
  *   - Bugs that both builds have.
  *   - The server renderer. Both builds get the same HTML.
  *   - Anything jsdom doesn't have, like layout, painting and view transitions.
- *   - Forms with actions, resources like stylesheets, hydrating a whole document,
- *     and the warnings of development builds.
+ *   - Resources like stylesheets, hydrating a whole document, and the warnings of
+ *     development builds.
  *   - How long anything takes. Time only passes when the test says so.
  */
 
@@ -81,6 +89,7 @@ const {
   createClock,
   createRandom,
   loadVersion,
+  loadDecisions,
   installGlobals,
   compareStep,
   findDifference,
@@ -88,11 +97,13 @@ const {
   printEveryStep,
 } = require('./src/compare-runs');
 const {
+  EXTRA_FEATURES,
   createRandomTree,
   createAppState,
   createComponents,
   getRequest,
 } = require('./src/random-hydration-app');
+const {usesForms, pickFormStep} = require('./src/random-components');
 const {loadServer, renderPage} = require('./src/render-page');
 
 const STEPS_PER_APP = 12;
@@ -143,6 +154,8 @@ function installBrowser(window, clock, getTime, reportError) {
     Event: window.Event,
     InputEvent: window.InputEvent,
     PointerEvent: window.PointerEvent,
+    FormData: window.FormData,
+    HTMLFormElement: window.HTMLFormElement,
     reportError,
   });
 }
@@ -310,6 +323,10 @@ function saveStep(session, description) {
 
 async function finishStep(session, description) {
   await finishAllWork(session);
+  // The next action of a form only starts when the one before it is done.
+  while (session.app.actions.finish()) {
+    await finishAllWork(session);
+  }
   countHydratedBoundaries(session);
   saveStep(session, description);
 }
@@ -589,6 +606,12 @@ async function runInterruptedStep(session, starts) {
 
 function doRandomStep(session) {
   const {random} = session;
+  if (usesForms(session.features) && random(3) === 0) {
+    const step = pickFormStep(session, session.root);
+    if (step !== null) {
+      return runInterruptedStep(session, [step]);
+    }
+  }
   if (random(3) > 0) {
     const arrivals = [];
     for (let i = random(3); i >= 0; i--) {
@@ -714,6 +737,7 @@ function createCounts() {
 async function runApp(
   watcher,
   version,
+  features,
   seed,
   tree,
   page,
@@ -746,6 +770,7 @@ async function runApp(
     random: createRandom(seed + 100000),
     watcher,
     name: version.name,
+    features,
     seed,
     reportedErrors,
     didCrash: false,
@@ -897,7 +922,7 @@ function exitWithUsage(message) {
   console.error(message);
   console.error(
     '\nUsage: yarn compare-hydration <build a> <build b> ' +
-      '[first seed] [last seed]\n' +
+      '[first seed] [last seed] [features]\n' +
       'See the top of the file for what these are.'
   );
   process.exit(2);
@@ -926,7 +951,8 @@ function findServer(folders) {
 }
 
 function parseArguments() {
-  const [folderA, folderB, first = '1', last = '70'] = process.argv.slice(2);
+  const [folderA, folderB, first = '1', last = '70', text = 'none'] =
+    process.argv.slice(2);
   if (folderA === undefined || folderB === undefined) {
     exitWithUsage('It needs the folders of two builds.');
   }
@@ -936,8 +962,15 @@ function parseArguments() {
   if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {
     exitWithUsage('The seeds have to be numbers, from 1, the lowest first.');
   }
+  const features =
+    text === 'none' ? [] : text === 'all' ? EXTRA_FEATURES : text.split(',');
+  const unknown = features.find(name => !EXTRA_FEATURES.includes(name));
+  if (unknown !== undefined) {
+    exitWithUsage(`There's no feature called "${unknown}".`);
+  }
   return {
     folders,
+    features,
     serverFolder: findServer(folders),
     firstSeed,
     lastSeed,
@@ -952,10 +985,17 @@ function printSummary(totals, differences) {
     kinds.set(kind, (kinds.get(kind) || 0) + 1);
   }
   const kindCounts = [...kinds].map(([kind, count]) => `${count} ${kind}`);
-  console.log(`apps that were the same: ${totals.apps - differences.length}`);
+  const explained = [...totals.explained];
+  const explainedCount = explained.flatMap(([, seeds]) => seeds).length;
+  console.log(
+    `apps that were the same: ${totals.apps - differences.length - explainedCount}`
+  );
   console.log(
     `  of these, once a was stopped earlier or later: ${totals.appsWithMovedStops}`
   );
+  for (const [decision, seeds] of explained) {
+    console.log(`  different because of "${decision}": ${seeds.join(', ')}`);
+  }
   console.log(
     `apps that were different: ${differences.length}` +
       (kindCounts.length > 0 ? ` (${kindCounts.join(', ')})` : '')
@@ -1011,14 +1051,16 @@ function addCounts(total, counts) {
 
 async function main() {
   const options = parseArguments();
-  const {folders, serverFolder, firstSeed, lastSeed} = options;
+  const {folders, serverFolder, firstSeed, lastSeed, features} = options;
   const versionA = await loadVersion('a', folders[0]);
   const versionB = await loadVersion('b', folders[1]);
+  const decisions = await loadDecisions(process.env.DECISIONS, loadVersion);
   const server = await loadServer(serverFolder);
   console.log(`a: ${folders[0]}`);
   console.log(`b: ${folders[1]}`);
   console.log(`server: ${serverFolder}`);
-  console.log(`seeds: ${firstSeed} to ${lastSeed}\n`);
+  console.log(`seeds: ${firstSeed} to ${lastSeed}`);
+  console.log(`extra features: ${features.join(', ') || 'none'}\n`);
 
   const watcher = startWatching();
   const differences = [];
@@ -1031,18 +1073,39 @@ async function main() {
     appsWithMovedStops: 0,
     countsA: createCounts(),
     countsB: createCounts(),
+    explained: new Map(),
   };
 
   for (let seed = firstSeed; seed <= lastSeed; seed++) {
     const random = createRandom(seed);
-    const tree = createRandomTree(random);
+    const tree = createRandomTree(random, features);
     const page = await renderPage(server, tree, random);
-    const firstRunA = await runApp(watcher, versionA, seed, tree, page);
-    const runB = await runApp(watcher, versionB, seed, tree, page);
-    const {difference, runA, hasMovedStops, didGiveUp} =
-      await findRealDifference(firstRunA, runB, (otherCounts, expectedRun) =>
-        runApp(watcher, versionA, seed, tree, page, otherCounts, expectedRun)
+    const firstRunA = await runApp(
+      watcher,
+      versionA,
+      features,
+      seed,
+      tree,
+      page
+    );
+    const runB = await runApp(watcher, versionB, features, seed, tree, page);
+    const compareWith = async (version, firstRun) =>
+      findRealDifference(firstRun, runB, (otherCounts, expectedRun) =>
+        runApp(
+          watcher,
+          version,
+          features,
+          seed,
+          tree,
+          page,
+          otherCounts,
+          expectedRun
+        )
       );
+    const {difference, runA, hasMovedStops, didGiveUp} = await compareWith(
+      versionA,
+      firstRunA
+    );
     totals.apps++;
     totals.steps += runA.steps.length;
     totals.crashes += runA.didCrash ? 1 : 0;
@@ -1058,6 +1121,19 @@ async function main() {
       totals.appsWithMovedStops++;
     }
     if (difference !== null) {
+      let decision = null;
+      for (const version of decisions) {
+        const run = await runApp(watcher, version, features, seed, tree, page);
+        if ((await compareWith(version, run)).difference === null) {
+          decision = version.name;
+          break;
+        }
+      }
+      if (decision !== null) {
+        const seeds = totals.explained.get(decision) || [];
+        totals.explained.set(decision, [...seeds, seed]);
+        continue;
+      }
       differences.push({seed, ...difference});
       if (didGiveUp) {
         seedsWithoutEnd.push(seed);

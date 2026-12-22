@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberNewContext.js b/packages/react-reconciler/src/ReactFiberNewContext.js
+index 06b649d..34feb60 100644
+--- a/packages/react-reconciler/src/ReactFiberNewContext.js
++++ b/packages/react-reconciler/src/ReactFiberNewContext.js
+@@ -542,7 +542,7 @@ export function readContextDuringReconciliation<T>(
+   context: ReactContext<T>,
+   renderLanes: Lanes,
+ ): T {
+-  if (currentlyRenderingFiber === null) {
++  if (currentlyRenderingFiber !== consumer) {
+     prepareToReadContext(consumer, renderLanes);
+   }
+   return readContextForConsumer(consumer, context);
