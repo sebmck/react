@@ -877,6 +877,47 @@ describe('ReactDOMFormFields', () => {
     },
   );
 
+  it('replays each restored value once when inputs share a name and state', async () => {
+    const quantities = Array.from({length: 12}, (_, i) => String(i + 1));
+    function OrderForm() {
+      const [values, setValues] = React.useState(() =>
+        quantities.map(() => ''),
+      );
+      return (
+        <form>
+          {values.map((value, index) => (
+            <input
+              key={index}
+              name="quantity"
+              value={value}
+              onChange={event => {
+                const quantity = event.target.value;
+                log.push(quantity);
+                setValues(previous => {
+                  const next = previous.slice();
+                  next[index] = quantity;
+                  return next;
+                });
+              }}
+            />
+          ))}
+        </form>
+      );
+    }
+
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(<OrderForm />);
+    const fields = Array.from(container.querySelectorAll('input'));
+    fields.forEach((field, index) => {
+      field.value = quantities[index];
+    });
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <OrderForm />);
+    });
+    expect(log).toEqual(quantities);
+    expect(fields.map(field => field.value)).toEqual(quantities);
+  });
+
   it.each(['input', 'checkbox', 'textarea', 'select'])(
     'keeps a change of a %s from before hydration if another field sets its state',
     async kind => {

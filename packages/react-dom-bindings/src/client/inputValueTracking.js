@@ -193,9 +193,14 @@ export function isSameField(target: any, node: any): boolean {
 }
 
 export function hasSameField(fields: Set<any>, node: any): boolean {
+  if (fields.size === 0) {
+    return false;
+  }
+  // Only a radio button can be affected by another field's queued change.
   return (
-    fields.size > 0 &&
-    Array.from(fields).some(field => isSameField(field, node))
+    fields.has(node) ||
+    (node.type === 'radio' &&
+      Array.from(fields).some(field => isSameField(field, node)))
   );
 }
 
