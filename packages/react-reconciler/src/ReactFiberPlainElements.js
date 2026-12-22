@@ -12,12 +12,16 @@ import type {HostContext, Instance} from './ReactFiberConfig';
 
 import isArray from 'shared/isArray';
 import {REACT_ELEMENT_TYPE, REACT_OPTIMISTIC_KEY} from 'shared/ReactSymbols';
-import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
+import {
+  enableCreateEventHandleAPI,
+  enableOptimisticKey,
+} from 'shared/ReactFeatureFlags';
 
 import {mountChildFibers} from './ReactChildFiber';
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {createFiberFromPlainElement, createFiberFromText} from './ReactFiber';
 import {
+  appendChild,
   appendInitialChild,
   canCreateWithoutFiber,
   canSkipUpdate,
@@ -26,15 +30,20 @@ import {
   connectInstance,
   createInstance,
   createTextInstance,
+  detachDeletedInstance,
   finalizeInitialChildren,
   getChildHostContext,
+  insertBefore,
+  removeChild,
   setInstanceProps,
   shouldSetTextContent,
   supportsElementsWithoutFibers,
 } from './ReactFiberConfig';
 import {
+  hasDuplicateKeys,
   hasSameAttributes,
   isText,
+  needsKeyWarning,
   rendersNothing,
 } from './ReactFiberDirectUpdates';
 import {DirectUpdate, NoFlags} from './ReactFiberFlags';
@@ -44,6 +53,7 @@ import {trackHostMutation} from './ReactFiberMutationTracking';
 import {markClassInstanceUsed} from './ReactFiberPausedRender';
 import {
   PermanentFiberId,
+  getCurrentFiber,
   getPermanentFiber,
   setStandIns,
 } from './ReactFiberPermanentFiber';
@@ -85,29 +95,13 @@ function isPlainElement(child: any): boolean {
   );
 }
 
-function hasSameKeyTwice(children: Array<any>): boolean {
-  if (__DEV__) {
-    const keys = new Set<mixed>();
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-      if (typeof child === 'object' && child !== null && child.key != null) {
-        if (keys.has(child.key)) {
-          return true;
-        }
-        keys.add(child.key);
-      }
-    }
-  }
-  return false;
-}
-
 function areAllPlain(children: any): boolean {
   if (__DEV__ && children != null && children._debugInfo != null) {
     return false;
   }
   const isList = isArray(children);
   const count = isList ? children.length : 1;
-  if (__DEV__ && isList && hasSameKeyTwice(children)) {
+  if (__DEV__ && hasDuplicateKeys(children)) {
     // With fibers, every update warns about that.
     return false;
   }
@@ -302,56 +296,214 @@ function mountChild(
 
 export const PlainUnchanged = 0;
 export const PlainUpdated = 1;
-export const PlainNeedsFibers = 2;
+// Something was added or removed. That's only used in here.
+const PlainRestructured = 2;
+export const PlainNeedsFibers = 3;
+// The element around them can do it, once it has a fiber.
+export const PlainNeedsOwnFiber = 4;
 
-type PlainStatus = 0 | 1 | 2;
+type PlainStatus = 0 | 1 | 2 | 3 | 4;
 
-// The position in the list of nodes while going through the elements.
-let nextNode: number = 0;
+// Children are gone through up to three times. First, a render compares them. If something was
+// added or removed, it goes through them again to create that, and to list all of the nodes
+// that there will be. The commit does the same with the page.
+const Comparing = 0;
+const Creating = 1;
+const Committing = 2;
+let step: 0 | 1 | 2 = Comparing;
+// The nodes before and after, and the position in both lists.
+let prevNodes: PlainNodes = NoPlainNodes;
+let nextNodes: PlainNodes = NoPlainNodes;
+let prevPosition: number = 0;
+let nextPosition: number = 0;
+// How many nodes there would be with those that are added, or -1 if this can't add any.
+let addedNodes: number = -1;
 
-// Compares children without fibers with the next ones. While rendering, there are no
-// nodes, and this only finds out what's different. With them, it also updates the page.
+// There are events for when the element with the focus is removed. Those need its fiber.
+const canRemoveWithoutFiber: boolean = !enableCreateEventHandleAPI;
+
+function countNodes(child: any): number {
+  let count = 0;
+  if (!hasNoNode(child)) {
+    count = 1;
+    if (
+      typeof child === 'object' &&
+      !shouldSetTextContent(child.type, child.props)
+    ) {
+      const children = child.props.children;
+      if (isArray(children)) {
+        for (let i = 0; i < children.length; i++) {
+          count += countNodes(children[i]);
+        }
+      } else {
+        count += countNodes(children);
+      }
+    }
+  }
+  return count;
+}
+
+function hasKey(child: any): boolean {
+  return typeof child === 'object' && child !== null && child.key !== null;
+}
+
 function updateChildren(
+  // The node while committing. In development, it's a fiber while creating, for warnings.
+  parent: any,
   prevChildren: any,
   nextChildren: any,
-  nodes: PlainNodes | null,
+  // Only while creating.
+  hostContext: HostContext,
   fiber: Fiber,
 ): PlainStatus {
-  if (nodes === null && prevChildren === nextChildren) {
+  if (step === Comparing && prevChildren === nextChildren) {
     return PlainUnchanged;
   }
   const isList = isArray(prevChildren);
-  const count = isList ? prevChildren.length : 1;
-  if (
-    isArray(nextChildren) !== isList ||
-    (isList && nextChildren.length !== count)
-  ) {
+  if (isArray(nextChildren) !== isList) {
     return PlainNeedsFibers;
   }
+  const prevCount = isList ? prevChildren.length : 1;
+  const nextCount = isList ? nextChildren.length : 1;
   let status: PlainStatus = PlainUnchanged;
-  for (let i = 0; i < count && status !== PlainNeedsFibers; i++) {
-    const childStatus = isList
-      ? updateChild(prevChildren[i], nextChildren[i], nodes, fiber)
-      : updateChild(prevChildren, nextChildren, nodes, fiber);
+  // What was added before the next node that stays.
+  let added: null | Array<any> = null;
+  for (let i = 0; i < prevCount || i < nextCount; i++) {
+    const prevChild = isList ? prevChildren[i] : prevChildren;
+    const nextChild = isList ? nextChildren[i] : nextChildren;
+    const hadNode = !hasNoNode(prevChild);
+    const hasNode = !hasNoNode(nextChild);
+    let childStatus: PlainStatus = PlainUnchanged;
+    if (hadNode && hasNode && isSameChild(prevChild, nextChild)) {
+      const node = step === Comparing ? null : prevNodes[prevPosition++];
+      if (step === Creating) {
+        mountingNodes.push(node);
+      } else if (step === Committing) {
+        nextPosition++;
+        while (added !== null && added.length > 0) {
+          insertBefore(parent, added.shift(), node);
+        }
+      }
+      childStatus = updateChild(
+        node,
+        prevChild,
+        nextChild,
+        hostContext,
+        fiber,
+        parent,
+      );
+    } else if (hadNode || hasNode) {
+      if (step === Comparing) {
+        // Something with a key can also have moved. Only at the end it's new or gone for
+        // sure, because everything before that has the same key as before.
+        const isAtEnd = i >= prevCount || i >= nextCount;
+        if (
+          (!isAtEnd && (hasKey(prevChild) || hasKey(nextChild))) ||
+          (hadNode && !canRemoveWithoutFiber) ||
+          (hasNode &&
+            (addedNodes === -1 ||
+              isArray(nextChild) ||
+              (__DEV__ && isList && needsWarning(nextChildren, nextChild)) ||
+              !canAdd(nextChild)))
+        ) {
+          return PlainNeedsFibers;
+        }
+      } else {
+        if (hadNode) {
+          const count = countNodes(prevChild);
+          if (step === Committing) {
+            removeChild(parent, prevNodes[prevPosition]);
+            for (let j = 0; j < count; j++) {
+              detachDeletedInstance(prevNodes[prevPosition + j]);
+            }
+            trackHostMutation();
+          }
+          prevPosition += count;
+        }
+        if (hasNode) {
+          if (step === Creating) {
+            createChild(nextChild, hostContext, fiber, parent);
+          } else {
+            added = added || [];
+            added.push(nextNodes[nextPosition]);
+            nextPosition += countNodes(nextChild);
+            trackHostMutation();
+          }
+        }
+      }
+      childStatus = PlainRestructured;
+    }
     if (childStatus > status) {
       status = childStatus;
+      if (status === PlainNeedsFibers) {
+        return status;
+      }
     }
+  }
+  while (added !== null && added.length > 0) {
+    appendChild(parent, added.shift());
   }
   return status;
 }
 
+function isSameChild(prevChild: any, nextChild: any): boolean {
+  return typeof prevChild === 'object'
+    ? typeof nextChild === 'object' &&
+        nextChild.type === prevChild.type &&
+        nextChild.key === prevChild.key
+    : typeof nextChild !== 'object';
+}
+
+// Adding something here wouldn't warn about its key.
+function needsWarning(children: Array<any>, child: any): boolean {
+  return (
+    needsKeyWarning(child) || (hasKey(child) && hasDuplicateKeys(children))
+  );
+}
+
+function canAdd(child: any): boolean {
+  plainNodeCount = addedNodes;
+  const isPlain = areAllPlain(child);
+  addedNodes = plainNodeCount;
+  return isPlain;
+}
+
+function createChild(
+  child: any,
+  hostContext: HostContext,
+  fiber: Fiber,
+  parentInDEV: Fiber,
+): void {
+  if (__DEV__) {
+    const childInDEV =
+      typeof child === 'object'
+        ? createFiberFromPlainElement(child, fiber.mode)
+        : // eslint-disable-next-line react-internal/safe-string-coercion
+          createFiberFromText('' + child, fiber.mode, NoLanes);
+    childInDEV.return = parentInDEV;
+    runWithFiberInDEV(
+      childInDEV,
+      mountChild,
+      null,
+      child,
+      null,
+      hostContext,
+      childInDEV,
+    );
+  } else {
+    mountChild(null, child, null, hostContext, fiber);
+  }
+}
+
 function updateChild(
+  node: any,
   prevChild: any,
   nextChild: any,
-  nodes: PlainNodes | null,
+  hostContext: HostContext,
   fiber: Fiber,
+  parentInDEV: Fiber,
 ): PlainStatus {
-  if (hasNoNode(prevChild) || hasNoNode(nextChild)) {
-    return hasNoNode(prevChild) && hasNoNode(nextChild)
-      ? PlainUnchanged
-      : PlainNeedsFibers;
-  }
-  const node: any = nodes !== null ? nodes[nextNode++] : null;
+  const isCommitting = step === Committing;
   if (typeof prevChild !== 'object') {
     if (!isText(nextChild)) {
       return PlainNeedsFibers;
@@ -363,7 +515,7 @@ function updateChild(
     if (prevText === nextText) {
       return PlainUnchanged;
     }
-    if (nodes !== null) {
+    if (isCommitting) {
       commitTextUpdate(node, prevText, nextText);
       trackHostMutation();
     }
@@ -373,8 +525,6 @@ function updateChild(
   const nextProps = nextChild.props;
   let hasTextContent;
   if (
-    nextChild.type !== type ||
-    nextChild.key !== prevChild.key ||
     !isPlainElement(nextChild) ||
     shouldSetTextContent(type, prevProps) !==
       (hasTextContent = shouldSetTextContent(type, nextProps))
@@ -383,10 +533,20 @@ function updateChild(
   }
   let status: PlainStatus = PlainUnchanged;
   if (!hasTextContent) {
+    let parent = node;
+    let childContext = hostContext;
+    if (step === Creating) {
+      childContext = getChildHostContext(hostContext, type);
+      if (__DEV__) {
+        parent = createFiberFromPlainElement(nextChild, fiber.mode);
+        parent.return = parentInDEV;
+      }
+    }
     status = updateChildren(
+      parent,
       prevProps.children,
       nextProps.children,
-      nodes,
+      childContext,
       fiber,
     );
   }
@@ -395,15 +555,23 @@ function updateChild(
       (hasTextContent && prevProps.children !== nextProps.children) ||
       !hasSameAttributes(prevProps, nextProps)
     ) {
-      status = PlainUpdated;
-      if (nodes !== null) {
+      status = status === PlainUnchanged ? PlainUpdated : status;
+      if (isCommitting) {
         commitUpdate(node, type, prevProps, nextProps, fiber);
       }
-    } else if (nodes !== null) {
+    } else if (isCommitting) {
       setInstanceProps(node, nextProps);
     }
   }
   return status;
+}
+
+// The nodes that there will be after what was compared last commits.
+export let nextPlainNodes: PlainNodes | null = null;
+
+export function releasePlainNodes(): void {
+  prevNodes = nextNodes = NoPlainNodes;
+  nextPlainNodes = null;
 }
 
 // Called while rendering. If the next children need fibers, the permanent ones have some
@@ -412,28 +580,47 @@ export function comparePlainChildren(
   fiber: Fiber,
   nextChildren: any,
   canUpdate: boolean,
+  canAddChildren: boolean,
+  // Returns null if this render already added a lot. Then it can go on with a fiber.
+  getHostContextIfPossible: (fiber: Fiber, count: number) => HostContext | null,
 ): PlainStatus {
   const nodes = getPlainNodes(fiber);
   if (nodes === null) {
     return PlainNeedsFibers;
   }
-  const status = updateChildren(
-    fiber.memoizedProps.children,
-    nextChildren,
-    null,
-    fiber,
-  );
-  if (status === PlainUnchanged || (canUpdate && status !== PlainNeedsFibers)) {
+  const prevChildren = fiber.memoizedProps.children;
+  nextPlainNodes = nodes;
+  addedNodes = canAddChildren ? nodes.length : -1;
+  step = Comparing;
+  const status = updateChildren(null, prevChildren, nextChildren, null, fiber);
+  if (status === PlainUnchanged || (canUpdate && status === PlainUpdated)) {
     return status;
   }
+  if (canUpdate && status === PlainRestructured) {
+    const hostContext = getHostContextIfPossible(
+      fiber,
+      addedNodes - nodes.length,
+    );
+    if (hostContext === null) {
+      return PlainNeedsOwnFiber;
+    }
+    prevNodes = nodes;
+    prevPosition = 0;
+    mountingFiber = fiber;
+    mountingNodes = [];
+    serverNodes = null;
+    step = Creating;
+    try {
+      updateChildren(fiber, prevChildren, nextChildren, hostContext, fiber);
+      nextPlainNodes = mountingNodes.slice();
+      return PlainUpdated;
+    } finally {
+      mountingFiber = mountingNodes = null as any;
+    }
+  }
   const fibers = standInsOfNodes.get(nodes) || [];
-  nextNode = 0;
-  fiber.child = createFibers(
-    fiber,
-    fiber.memoizedProps.children,
-    nodes,
-    fibers,
-  );
+  prevPosition = 0;
+  fiber.child = createFibers(fiber, prevChildren, nodes, fibers);
   for (let i = 0; i < fibers.length; i++) {
     connectInstance(fibers[i], nodes[i]);
   }
@@ -447,11 +634,26 @@ export function commitPlainChildren(
   fiber: Fiber,
   prevChildren: any,
   nextChildren: any,
+  before: PlainNodes | null,
+  after: PlainNodes | null,
 ): void {
-  const nodes = getPlainNodes(fiber);
-  if (nodes !== null) {
-    nextNode = 0;
-    updateChildren(prevChildren, nextChildren, nodes, fiber);
+  if (before === null || after === null) {
+    return;
+  }
+  prevNodes = before;
+  nextNodes = after;
+  prevPosition = nextPosition = 0;
+  step = Committing;
+  updateChildren(fiber.stateNode, prevChildren, nextChildren, null, fiber);
+  if (before !== after) {
+    const standIns = standInsOfNodes.get(before);
+    if (standIns !== undefined) {
+      // What stays keeps its own.
+      standInsOfNodes.set(
+        after,
+        after.map(node => standIns[before.indexOf(node)]),
+      );
+    }
   }
 }
 
@@ -466,7 +668,7 @@ function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
     fibers = [] as Array<Fiber>;
     standInsOfNodes.set(nodes, fibers);
   }
-  nextNode = 0;
+  prevPosition = 0;
   createFibers(fiber, fiber.memoizedProps.children, nodes, fibers);
   return fibers;
 }
@@ -487,18 +689,19 @@ function createFibers(
       continue;
     }
     const isElement = typeof child === 'object';
-    let fiber: Fiber = fibers[nextNode];
+    let fiber: Fiber = fibers[prevPosition];
     if (fiber === undefined) {
-      fiber = fibers[nextNode] = isElement
+      fiber = fibers[prevPosition] = isElement
         ? createFiberFromPlainElement(child, parent.mode)
         : createFiberFromText('', parent.mode, NoLanes);
       fiber.renderId = PermanentFiberId;
-      fiber.stateNode = nodes[nextNode];
-      fiber.index = i;
+      fiber.stateNode = nodes[prevPosition];
       // While effects run, the parent can be one that's only used for this commit.
       fiber.return = getPermanentFiber(parent);
     }
-    nextNode++;
+    fiber.index = i;
+    fiber.sibling = null;
+    prevPosition++;
     // eslint-disable-next-line react-internal/safe-string-coercion
     const props = isElement ? child.props : '' + child;
     fiber.pendingProps = fiber.memoizedProps = props;
@@ -516,16 +719,21 @@ function createFibers(
 }
 
 function getFiberOfNode(fiber: Fiber, node: any): Fiber {
-  const nodes = fiber.stateNode === node ? null : getPlainNodes(fiber);
+  if (fiber.stateNode === node) {
+    return fiber;
+  }
+  // While effects run, only that one has what the commit added.
+  const current = getCurrentFiber(fiber);
+  const nodes = getPlainNodes(current);
   const index = nodes === null ? -1 : nodes.indexOf(node);
   return nodes === null || index === -1
     ? fiber
-    : getStandIns(fiber, nodes)[index];
+    : getStandIns(current, nodes)[index];
 }
 
 export function getFirstStandIn(fiber: Fiber): Fiber | null {
   const nodes = getPlainNodes(fiber);
-  return nodes === null ? null : getStandIns(fiber, nodes)[0];
+  return (nodes !== null && getStandIns(fiber, nodes)[0]) || null;
 }
 
 setStandIns({getFiberOfNode, getFirstStandIn});

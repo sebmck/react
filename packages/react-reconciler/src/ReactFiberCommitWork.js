@@ -274,6 +274,7 @@ import {
   getEndOfUpdatesBefore,
   hasDirectUpdates,
 } from './ReactFiberDirectUpdates';
+import {getPlainNodes} from './ReactFiberPlainElements';
 import {getFlagsOfTree} from './ReactFiberDirectChildren';
 import {
   commitFragmentInstanceDeletionEffects,
@@ -2329,6 +2330,8 @@ function commitMutationEffectsOnFiber(
               finishedWork,
               finishedWork.memoizedProps,
               current.memoizedProps,
+              null,
+              null,
             );
           }
         }
@@ -2348,7 +2351,7 @@ function commitMutationEffectsOnFiber(
         if (current !== null && flags & (Update | HostUpdate)) {
           const newProps = finishedWork.memoizedProps;
           const oldProps = current.memoizedProps;
-          commitHostUpdate(finishedWork, newProps, oldProps);
+          commitHostUpdate(finishedWork, newProps, oldProps, null, null);
         }
         break;
       }
@@ -2393,7 +2396,13 @@ function commitMutationEffectsOnFiber(
             const newProps = finishedWork.memoizedProps;
             const oldProps =
               current !== null ? current.memoizedProps : newProps;
-            commitHostUpdate(finishedWork, newProps, oldProps);
+            commitHostUpdate(
+              finishedWork,
+              newProps,
+              oldProps,
+              current !== null ? getPlainNodes(current) : null,
+              getPlainNodes(finishedWork),
+            );
           }
         }
 

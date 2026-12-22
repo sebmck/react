@@ -165,6 +165,7 @@ import {
   comparePlainChildren,
   getPlainNodes,
   hasPlainChildren,
+  nextPlainNodes,
 } from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
@@ -192,6 +193,7 @@ import {
   markViewTransitionInParents,
 } from './ReactFiberPermanentTree';
 import {
+  getHostContext,
   pushHostContext,
   pushHostContainer,
   getRootHostContainer,
@@ -2189,10 +2191,13 @@ function updateHostComponent(
       nextProps.children,
       // It clones what changed.
       !isGestureRender(renderLanes),
+      true,
+      getHostContext,
     );
     if (status !== PlainNeedsFibers) {
       if (status === PlainUpdated) {
         workInProgress.flags |= HostUpdate;
+        workInProgress.updateQueue = nextPlainNodes;
       }
       return null;
     }

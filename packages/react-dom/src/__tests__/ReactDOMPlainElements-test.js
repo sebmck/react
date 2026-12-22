@@ -32,6 +32,14 @@ describe('ReactDOMPlainElements', () => {
     document.body.removeChild(container);
   });
 
+  // With events for when the focused element is removed, that one needs a fiber.
+  function expectNoNewFibers() {
+    if (!gate(flags => flags.enableCreateEventHandleAPI)) {
+      // The root, the component and the outer element.
+      expect(countFibers(container)).toBe(3);
+    }
+  }
+
   function countFibers(node) {
     const key = Object.keys(node).find(name =>
       name.startsWith('__reactContainer'),
@@ -460,6 +468,173 @@ describe('ReactDOMPlainElements', () => {
         '<p><i>1</i></p>' +
         '<ul title="second"><li><b>b</b></li><li><b>a</b></li></ul>',
     );
+  });
+
+  it('adds and removes elements without creating fibers', async () => {
+    const App = ({state}) => (
+      <div>
+        {state.includes('a') ? <a title={state}>a</a> : null}
+        <b>b</b>
+        {state.includes('c') ? 'c' : false}
+        {state.includes('d') ? (
+          <p>
+            <i>d</i>
+            {state.includes('e') ? <u>e</u> : null}
+          </p>
+        ) : null}
+        {state.includes('f') ? <em>f</em> : <s>no f</s>}
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    const states = ['', 'a', 'acdef', 'cd', 'de', 'ade', 'f', 'acf', 'cde', ''];
+    await act(() => root.render(<App state="" />));
+    const b = container.querySelector('b');
+    for (let i = 0; i < states.length; i++) {
+      const state = states[i];
+      await act(() => root.render(<App state={state} />));
+      const has = (name, html, otherwise = '') =>
+        state.includes(name) ? html : otherwise;
+      expect(container.innerHTML).toBe(
+        '<div>' +
+          has('a', `<a title="${state}">a</a>`) +
+          '<b>b</b>' +
+          has('c', 'c') +
+          has('d', `<p><i>d</i>${has('e', '<u>e</u>')}</p>`) +
+          has('f', '<em>f</em>', '<s>no f</s>') +
+          '</div>',
+      );
+      expect(container.querySelector('b')).toBe(b);
+      expectNoNewFibers();
+    }
+  });
+
+  it('only adds and removes elements with a key at the end of a list', async () => {
+    const App = ({keys}) => (
+      <ul>
+        {keys.map(key =>
+          key === null ? null : (
+            <li key={key}>
+              <b>{key}</b>
+            </li>
+          ),
+        )}
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    const render = keys => act(() => root.render(<App keys={keys} />));
+    await render(['a', 'b']);
+    const [a, b] = container.querySelectorAll('li');
+    await render(['a', 'b', 'c', 'd']);
+    expect(container.textContent).toBe('abcd');
+    expectNoNewFibers();
+    const c = container.querySelectorAll('li')[2];
+    await render(['a', 'b', 'c']);
+    expect(container.textContent).toBe('abc');
+    expectNoNewFibers();
+    // This one moves, and has to stay the same node.
+    await render([null, 'a', 'c', 'b']);
+    expect(Array.from(container.querySelectorAll('li'))).toEqual([a, c, b]);
+    await render(['b', null, 'a']);
+    expect(Array.from(container.querySelectorAll('li'))).toEqual([b, a]);
+  });
+
+  it('creates what it adds in the right namespace', async () => {
+    const App = ({isOpen}) => (
+      <div>
+        <svg>
+          <g>{isOpen ? <circle r="1" /> : null}</g>
+          <foreignObject>{isOpen ? <p>text</p> : null}</foreignObject>
+        </svg>
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App isOpen={false} />));
+    await act(() => root.render(<App isOpen={true} />));
+    expect(container.querySelector('circle').namespaceURI).toBe(
+      'http://www.w3.org/2000/svg',
+    );
+    expect(container.querySelector('p').namespaceURI).toBe(
+      'http://www.w3.org/1999/xhtml',
+    );
+    expectNoNewFibers();
+  });
+
+  it('sends events to what the same commit added, and not to what it removed', async () => {
+    const log = [];
+    const click = node =>
+      node.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    function App({isOpen}) {
+      React.useLayoutEffect(() => {
+        const added = container.querySelector('em');
+        if (added !== null) {
+          click(added);
+        }
+      });
+      return (
+        <div onClick={() => log.push('div')}>
+          <p>
+            {isOpen ? (
+              <em onClick={() => log.push('em')}>open</em>
+            ) : (
+              <i onClick={() => log.push('i')}>closed</i>
+            )}
+          </p>
+        </div>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App isOpen={false} />));
+    const removed = container.querySelector('i');
+    await act(() => root.render(<App isOpen={true} />));
+    expect(log).toEqual(['em', 'div']);
+    log.length = 0;
+    container.appendChild(removed);
+    click(removed);
+    expect(log).toEqual([]);
+    click(container.querySelector('em'));
+    expect(log).toEqual(['em', 'div']);
+    container.removeChild(removed);
+  });
+
+  it('keeps what a paused render adds apart from what another one does', async () => {
+    const Scheduler = require('scheduler');
+    const {waitFor} = require('internal-test-utils');
+    const Log = ({name}) => {
+      Scheduler.log(name);
+      return null;
+    };
+    let setA;
+    let setB;
+    function App() {
+      const [a, _setA] = React.useState(false);
+      const [b, _setB] = React.useState(false);
+      setA = _setA;
+      setB = _setB;
+      return (
+        <>
+          <div>
+            {a ? <a>a</a> : null}
+            <i>i</i>
+            {b ? <b>b</b> : null}
+          </div>
+          <Log name="first" />
+          <Log name="second" />
+        </>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      React.startTransition(() => setA(true));
+      await waitFor(['first']);
+      ReactDOM.flushSync(() => setB(true));
+      expect(container.innerHTML).toBe('<div><i>i</i><b>b</b></div>');
+      ReactDOM.flushSync(() => setB(false));
+      expect(container.innerHTML).toBe('<div><i>i</i></div>');
+    });
+    Scheduler.unstable_clearLog();
+    expect(container.innerHTML).toBe('<div><a>a</a><i>i</i></div>');
   });
 
   it('updates what is in a form after its action ran', async () => {
