@@ -10,10 +10,12 @@ counters is only for administrators there.
 """
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 INTERVAL_MS = 50
 # Only on a Mac: also the time, cycles and energy, as JSON.
@@ -57,6 +59,9 @@ class PerfCounter:
     def __init__(self, process_id):
         self.process_id = process_id
         self.total = 0
+        self.lines = 0
+        self.has_ended = False
+        self.changed = threading.Condition()
         folder = tempfile.mkdtemp()
         control_path = os.path.join(folder, 'control')
         ack_path = os.path.join(folder, 'ack')
@@ -77,38 +82,55 @@ class PerfCounter:
             # Ctrl+C is only for this script.
             start_new_session=True,
         )
-        self.read_line()
+        # Lines are read right away, so that none from before a question are left.
+        threading.Thread(target=self.read_lines, daemon=True).start()
+        self.wait_for_lines(1)
         # Both sides have opened these, so they don't need a name anymore.
         shutil.rmtree(folder)
         self.send('enable')
+
+    def fail(self):
+        sys.exit(f'perf can\'t count what process {self.process_id} does.')
 
     def send(self, command):
         self.control.write(command.encode() + b'\n')
         answer = b''
         while not answer.endswith(b'\n'):
-            answer += self.ack.read(1)
+            # Someone may have stopped it, and then there's never an answer.
+            if select.select([self.ack], [], [], 1)[0]:
+                answer += self.ack.read(1)
+            elif self.perf.poll() is not None:
+                self.fail()
 
-    def read_line(self):
+    def read_lines(self):
         for line in self.perf.stderr:
             fields = line.strip().split(',')
             if len(fields) > 3 and fields[3].startswith('instructions'):
-                # If the process did nothing, there's a text instead of a number.
-                self.total += int(fields[1]) if fields[1].isdigit() else 0
-                return
-            if line.strip() and not line.startswith('Events'):
+                with self.changed:
+                    # If the process did nothing, there's a text instead of a number.
+                    self.total += int(fields[1]) if fields[1].isdigit() else 0
+                    self.lines += 1
+                    self.changed.notify()
+            elif line.strip() and not line.startswith('Events'):
                 sys.stderr.write(line)
-        sys.exit(f'perf can\'t count what process {self.process_id} does.')
+        with self.changed:
+            self.has_ended = True
+            self.changed.notify()
+
+    def wait_for_lines(self, count):
+        with self.changed:
+            end = self.lines + count
+            self.changed.wait_for(lambda: self.lines >= end or self.has_ended)
+            if self.has_ended:
+                self.fail()
 
     def read(self):
         self.send('disable')
-        # Lines from before this can still be there, so it needs one that's empty.
-        previous = None
-        while previous != self.total:
-            previous = self.total
-            self.read_line()
-            self.read_line()
+        # The first one can be from just before this, the second has the rest.
+        self.wait_for_lines(2)
+        total = self.total
         self.send('enable')
-        return self.total
+        return total
 
 
 def create_linux_reader():

@@ -140,6 +140,7 @@ import {
   enableSrcObject,
   enableHydrationChangeEvent,
   enableProfilerTimer,
+  enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
 import {
   HostComponent,
@@ -691,6 +692,7 @@ export function finalizeInitialChildren(
   }
 }
 
+/** @noinline */
 export function finalizeHydratedChildren(
   domElement: Instance,
   type: string,
@@ -896,6 +898,7 @@ function handleErrorInNextTick(error: any) {
 
 export const supportsMutation: boolean = true;
 
+/** @noinline */
 export function commitMount(
   domElement: Instance,
   type: string,
@@ -954,6 +957,7 @@ export function commitMount(
   }
 }
 
+/** @noinline */
 export function commitHydratedInstance(
   domElement: Instance,
   type: string,
@@ -1028,8 +1032,13 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  // Unlike setting its textContent, this also works for a script.
-  setScriptText(domElement, '');
+  if (domElement.nodeName === 'HEAD') {
+    // Titles and stylesheets of other components are in here too.
+    clearHead(domElement);
+  } else {
+    // Unlike setting its textContent, this also works for a script.
+    setScriptText(domElement, '');
+  }
 }
 
 export function commitTextUpdate(
@@ -1349,7 +1358,13 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  getInlineStyle(instance).setProperty('display', 'none', 'important');
+  const style = getInlineStyle(instance);
+  if (style.setProperty) {
+    style.setProperty('display', 'none', 'important');
+  } else {
+    // React Aria has a portal into a document of its own, made of plain objects.
+    style.display = 'none';
+  }
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -1681,6 +1696,7 @@ export function restoreRootViewTransitionName(rootContainer: Container): void {
   }
 }
 
+/** @noinline */
 function getComputedTransform(style: CSSStyleDeclaration): string {
   // Gets the merged transform of all the short hands.
   const computedStyle: any = style;
@@ -1739,6 +1755,7 @@ function replaceTransforms(
   });
 }
 
+/** @noinline */
 function moveOutOfViewport(
   originalStyle: CSSStyleDeclaration,
   element: HTMLElement,
@@ -1771,6 +1788,7 @@ function moveOldFrameIntoViewport(keyframe: any): void {
   }
 }
 
+/** @noinline */
 export function cloneRootViewTransitionContainer(
   rootContainer: Container,
 ): Instance {
@@ -1871,6 +1889,7 @@ export function cloneRootViewTransitionContainer(
   return clone;
 }
 
+/** @noinline */
 export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
@@ -1959,6 +1978,7 @@ export function wasInstanceInViewport(
   return measurement.view;
 }
 
+/** @noinline */
 export function hasInstanceChanged(
   oldMeasurement: InstanceMeasurement,
   newMeasurement: InstanceMeasurement,
@@ -1980,6 +2000,7 @@ export function hasInstanceChanged(
   );
 }
 
+/** @noinline */
 export function hasInstanceAffectedParent(
   oldMeasurement: InstanceMeasurement,
   newMeasurement: InstanceMeasurement,
@@ -2104,6 +2125,17 @@ function waitForImageToLoad(this: HTMLImageElement, resolve: () => void) {
 // https://issues.chromium.org/issues/591290408
 const MAX_NAMES_TO_OPTIMIZE = 50;
 
+function getPendingNavigation(ownerDocument: any): any {
+  const navigation = ownerDocument.defaultView.navigation;
+  const pendingNavigation = navigation && navigation.transition;
+  // Our own loading indicator is a navigation too. It only stops when all transitions
+  // are done, and those wait for the view transition that asks this.
+  return !enableDefaultTransitionIndicator ||
+    pendingNavigation !== ownerDocument.__reactIndicatorNavigation
+    ? pendingNavigation
+    : null;
+}
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2136,8 +2168,7 @@ export function startViewTransition(
         // mutations. That way we're not waiting on a navigation that we spawned
         // from this update. Only navigations that started before this commit.
         const ownerWindow = ownerDocument.defaultView;
-        const pendingNavigation =
-          ownerWindow.navigation && ownerWindow.navigation.transition;
+        const pendingNavigation = getPendingNavigation(ownerDocument);
         // $FlowFixMe[prop-missing]
         const previousFontLoadingStatus = ownerDocument.fonts.status;
         mutationCallback();
@@ -2186,6 +2217,7 @@ export function startViewTransition(
             }
           }
         }
+        let allReady: void | Promise<mixed>;
         if (blockingPromises.length > 0) {
           if (enableProfilerTimer) {
             const blockedReason =
@@ -2196,23 +2228,23 @@ export function startViewTransition(
                 : 'Waiting on Images';
             blockedCallback(blockedReason);
           }
-          const blockingReady = Promise.race([
+          allReady = Promise.race([
             Promise.all(blockingPromises),
             new Promise(resolve =>
               setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
             ),
           ]).then(layoutCallback, layoutCallback);
-          const allReady = pendingNavigation
-            ? Promise.allSettled([pendingNavigation.finished, blockingReady])
-            : blockingReady;
+        } else {
+          layoutCallback();
+        }
+        if (pendingNavigation) {
+          // Then the browser restores the scroll position before the animation starts.
+          allReady = Promise.allSettled([allReady, pendingNavigation.finished]);
+        }
+        if (allReady) {
           return allReady.then(nameNewState, nameNewState);
         }
-        layoutCallback();
-        if (pendingNavigation) {
-          return pendingNavigation.finished.then(nameNewState, nameNewState);
-        } else {
-          nameNewState();
-        }
+        nameNewState();
       },
       types: transitionTypes,
     });
@@ -2336,16 +2368,17 @@ export function startViewTransition(
     };
     transition.ready.then(readyCallback, handleError);
     transition.finished.finally(() => {
+      // First, because commits would wait forever if the rest throws.
+      // $FlowFixMe[prop-missing]
+      if (ownerDocument.__reactViewTransition === transition) {
+        // $FlowFixMe[prop-missing]
+        ownerDocument.__reactViewTransition = null;
+      }
       for (let i = 0; i < viewTransitionAnimations.length; i++) {
         // In Safari, we need to manually cancel all manually started animations
         // or it'll block or interfer with future transitions.
         // We can't use getAnimations() due to #35336 so we collect them in an array.
         viewTransitionAnimations[i].cancel();
-      }
-      // $FlowFixMe[prop-missing]
-      if (ownerDocument.__reactViewTransition === transition) {
-        // $FlowFixMe[prop-missing]
-        ownerDocument.__reactViewTransition = null;
       }
       if (enableProfilerTimer) {
         finishedAnimation();
@@ -2786,6 +2819,12 @@ export function startGestureTransition(
     };
     transition.ready.then(readyForAnimations, handleError);
     transition.finished.finally(() => {
+      // First, because commits would wait forever if the rest throws.
+      // $FlowFixMe[prop-missing]
+      if (ownerDocument.__reactViewTransition === transition) {
+        // $FlowFixMe[prop-missing]
+        ownerDocument.__reactViewTransition = null;
+      }
       for (let i = 0; i < viewTransitionAnimations.length; i++) {
         // In Safari, we need to manually cancel all manually started animations
         // or it'll block or interfer with future transitions.
@@ -2795,11 +2834,6 @@ export function startGestureTransition(
       for (let i = 0; i < customTimelineCleanup.length; i++) {
         const cleanup = customTimelineCleanup[i];
         cleanup();
-      }
-      // $FlowFixMe[prop-missing]
-      if (ownerDocument.__reactViewTransition === transition) {
-        // $FlowFixMe[prop-missing]
-        ownerDocument.__reactViewTransition = null;
       }
       if (enableProfilerTimer) {
         // Signal that the Transition was unable to continue. We do that here
@@ -4427,6 +4461,7 @@ export function getFirstHydratableChildWithinSuspenseInstance(
 let previousHydratableOnEnteringScopedSingleton: null | HydratableInstance =
   null;
 
+/** @noinline */
 export function getFirstHydratableChildWithinSingleton(
   type: string,
   singletonInstance: Instance,
@@ -4658,6 +4693,7 @@ export function flushHydrationEvents(): void {
   }
 }
 
+/** @noinline */
 export function shouldDeleteUnhydratedTailInstances(
   parentType: mixed,
   tailInstance: HydratableInstance,
@@ -4918,6 +4954,7 @@ export function resolveSingletonInstance(
 
 const releasedSingletons: WeakSet<Instance> = new WeakSet();
 
+/** @noinline */
 export function acquireSingletonInstance(
   type: string,
   props: Props,
@@ -4984,9 +5021,6 @@ export function releaseSingletonInstance(
   // These properties aren't cleared by updateProperties when their next
   // value is null. Normally that is handled by replacing/removing the host
   // instance, but a singleton cannot be removed.
-  // TODO: HostSingleton updates do not currently schedule ContentReset when
-  // dangerouslySetInnerHTML becomes undefined, so an ordinary update can leave
-  // the previous HTML in place. This only handles the release path.
   if (props.dangerouslySetInnerHTML != null) {
     instance.textContent = '';
   }
@@ -5759,6 +5793,7 @@ function stylesheetPropsFromRawProps(
     precedence: null,
   };
 }
+/** @noinline */
 function preloadStylesheet(
   ownerDocument: Document,
   key: string,
@@ -5786,6 +5821,7 @@ function preloadStylesheet(
   trackLoadingState(instance, state);
 }
 
+/** @noinline */
 function preloadPropsFromStylesheet(
   props: StylesheetQualifyingProps,
 ): PreloadProps {
@@ -5957,7 +5993,13 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
 function indexStyleTag(index: StylesheetIndex, node: Element): void {
   // $FlowFixMe[prop-missing]
   const hrefs: void | string = node.dataset.href;
-  if (node.nodeName === 'STYLE' && hrefs !== undefined) {
+  if (
+    node.nodeName === 'STYLE' &&
+    hrefs !== undefined &&
+    // It belongs to a boundary that isn't shown yet. If that failed on the server,
+    // nothing ever turns it on.
+    node.getAttribute('media') !== 'not all'
+  ) {
     hrefs.split(' ').forEach(href => {
       if (!index.styles.has(href)) {
         index.styles.set(href, node);
@@ -5997,6 +6039,7 @@ type KeyedTagCache = Map<string, Array<Element>>;
 type DocumentTagCaches = Map<Document, KeyedTagCache>;
 let tagCaches: null | DocumentTagCaches = null;
 
+/** @noinline */
 export function hydrateHoistable(
   hoistableRoot: HoistableRoot,
   type: HoistableTagType,
@@ -6443,7 +6486,8 @@ export opaque type SuspendedState = {
   imgBytes: number, // number of bytes we estimate needing to download
   suspenseyImages: Array<HTMLImageElement>, // instances of suspensey images (whether loaded or not)
   waitingForImages: boolean, // false when we're no longer blocking on images
-  waitingForViewTransition: boolean,
+  // Set if this has to wait for view transitions in there.
+  viewTransitionDocument: null | Document,
   unsuspend: null | (() => void),
 };
 
@@ -6455,7 +6499,7 @@ export function startSuspendingCommit(): SuspendedState {
     imgBytes: 0,
     suspenseyImages: [],
     waitingForImages: true,
-    waitingForViewTransition: false,
+    viewTransitionDocument: null,
     // We use a noop function when we begin suspending because if possible we want the
     // waitfor step to finish synchronously. If it doesn't we'll return a function to
     // provide the actual unsuspend function and that will get completed when the count
@@ -6501,6 +6545,7 @@ export function suspendInstance(
   }
 }
 
+/** @noinline */
 export function suspendResource(
   state: SuspendedState,
   hoistableRoot: HoistableRoot,
@@ -6572,23 +6617,25 @@ export function suspendResource(
   }
 }
 
+// Returns whether there is one.
 export function suspendOnActiveViewTransition(
   state: SuspendedState,
   rootContainer: Container,
-): void {
+): boolean {
   const ownerDocument =
     rootContainer.nodeType === DOCUMENT_NODE
       ? rootContainer
       : rootContainer.ownerDocument;
+  state.viewTransitionDocument = ownerDocument as any;
   // $FlowFixMe[prop-missing]
   const activeViewTransition = ownerDocument.__reactViewTransition;
   if (activeViewTransition == null) {
-    return;
+    return false;
   }
   state.count++;
-  state.waitingForViewTransition = true;
   const ping = onUnsuspend.bind(state);
   activeViewTransition.finished.then(ping, ping);
+  return true;
 }
 
 const SUSPENSEY_STYLESHEET_TIMEOUT = 60000;
@@ -6603,8 +6650,18 @@ function stopWaiting(state: SuspendedState): void {
   if (state.stylesheets) {
     insertSuspendedStylesheets(state, state.stylesheets);
   }
-  if (state.unsuspend) {
-    const unsuspend = state.unsuspend;
+  unsuspendCommit(state);
+}
+
+function unsuspendCommit(state: SuspendedState): void {
+  const {unsuspend, viewTransitionDocument} = state;
+  if (
+    unsuspend !== null &&
+    // Another root may have started one while this was waiting. Committing now would
+    // skip it.
+    (viewTransitionDocument === null ||
+      !suspendOnActiveViewTransition(state, viewTransitionDocument))
+  ) {
     state.unsuspend = null;
     unsuspend();
   }
@@ -6632,8 +6689,12 @@ export function waitForCommitToBeReady(
       // TODO: Figure out what the browser engines do during initial page load and
       // consider aligning our behavior with that.
       const stylesheetTimer = setTimeout(() => {
+        // Don't wait any longer for a view transition either.
+        // This counts from now, unlike the timer for images. If someone waited a minute
+        // for data, it would skip a view transition that has only just started.
+        state.viewTransitionDocument = null;
         stopWaiting(state);
-      }, SUSPENSEY_STYLESHEET_TIMEOUT + timeoutOffset);
+      }, SUSPENSEY_STYLESHEET_TIMEOUT);
 
       if (state.imgBytes > 0 && estimatedBytesWithinLimit === 0) {
         // Estimate how many bytes we can download in 500ms.
@@ -6677,7 +6738,11 @@ export function getSuspendedCommitReason(
   state: SuspendedState,
   rootContainer: Container,
 ): null | string {
-  if (state.waitingForViewTransition) {
+  const viewTransitionDocument: any = state.viewTransitionDocument;
+  if (
+    viewTransitionDocument !== null &&
+    viewTransitionDocument.__reactViewTransition != null
+  ) {
     return 'Waiting for the previous Animation';
   }
   if (state.count > 0) {
@@ -6704,10 +6769,8 @@ function checkIfFullyUnsuspended(state: SuspendedState) {
       // new tree. When we filled up stylesheets we only inlcuded stylesheets with matching media attributes so we
       // wait for them to load before actually continuing. We expect this to increase the count above zero
       insertSuspendedStylesheets(state, state.stylesheets);
-    } else if (state.unsuspend) {
-      const unsuspend = state.unsuspend;
-      state.unsuspend = null;
-      unsuspend();
+    } else {
+      unsuspendCommit(state);
     }
   }
 }
@@ -6846,8 +6909,12 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
-  // A field can have the name "reset", and form.reset would be that field.
+  // A field can have the name "reset", and form.reset would be that field. Otherwise,
+  // libraries like React Aria put their own function there, to know who resets it.
+  const reset: any = form.reset;
   // $FlowFixMe[method-unbinding]
-  HTMLFormElement.prototype.reset.call(form);
+  (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
+    form,
+  );
   ReactBrowserEventEmitterSetEnabled(false);
 }

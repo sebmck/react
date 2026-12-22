@@ -511,7 +511,9 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  previousSiblings.clear();
+  if (previousSiblings.size !== 0) {
+    previousSiblings.clear();
+  }
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }

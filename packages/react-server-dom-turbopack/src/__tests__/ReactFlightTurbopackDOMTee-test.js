@@ -1736,10 +1736,7 @@ describe('ReactFlightTurbopackDOMTee', () => {
       },
     );
     expect(results.tee).toEqual({row: 'rejected', later: 'rejected'});
-    // TODO: In production, parsing the bytes leaves `later` pending.
-    if (__DEV__) {
-      expect(results.bytes).toEqual(results.tee);
-    }
+    expect(results.bytes).toEqual(results.tee);
   });
 
   // @gate enableFlightTee

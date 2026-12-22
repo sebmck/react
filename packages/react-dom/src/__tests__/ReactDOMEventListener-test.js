@@ -666,6 +666,43 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
+  it('should delegate dialog events even without a direct listener', async () => {
+    const container = document.createElement('div');
+    const ref = React.createRef();
+    const onCancel = jest.fn();
+    const onClose = jest.fn();
+    document.body.appendChild(container);
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => {
+        root.render(
+          <div onCancel={onCancel} onClose={onClose}>
+            {/* Intentionally no handler on the target: */}
+            <dialog ref={ref} />
+          </div>,
+        );
+      });
+      await act(() => {
+        ref.current.dispatchEvent(
+          new Event('close', {
+            bubbles: false,
+          }),
+        );
+        ref.current.dispatchEvent(
+          new Event('cancel', {
+            bubbles: false,
+          }),
+        );
+      });
+      // Regression test: ensure React tree delegation still works
+      // even if the actual DOM element did not have a handler.
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
+
   it('should dispatch dialog events on a hydrated dialog', async () => {
     const container = document.createElement('div');
     const ref = React.createRef();
@@ -730,29 +767,36 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
-  it('should not bubble cancel and close events of a dialog', async () => {
+  // https://react.dev/reference/react-dom/components/common#common-props says about these:
+  // "These events fire only for the <dialog> elements. Unlike browser events, they bubble
+  // in React."
+  it('should bubble the events of a dialog to everything around it in React', async () => {
     const container = document.createElement('div');
+    document.body.appendChild(container);
     const log = [];
     const handlers = name => ({
       onCancel: () => log.push('cancel ' + name),
-      onClose: () => log.push('close ' + name),
+      onClose(event) {
+        // This is how a dialog can ignore those inside of it.
+        const isOwn = event.target === event.currentTarget;
+        log.push((isOwn ? 'close own ' : 'close ') + name);
+      },
       onCancelCapture: () => log.push('capture cancel ' + name),
       onCloseCapture: () => log.push('capture close ' + name),
     });
-    document.body.appendChild(container);
     try {
-      const root = ReactDOMClient.createRoot(container);
       await act(() => {
-        root.render(
-          <dialog {...handlers('outer')}>
-            {ReactDOM.createPortal(
-              <dialog id="inner" {...handlers('inner')}>
-                <dialog id="without" />
-                <input type="file" />
-              </dialog>,
-              document.body,
-            )}
-          </dialog>,
+        ReactDOMClient.createRoot(container).render(
+          <div {...handlers('parent')}>
+            <dialog id="outer" {...handlers('outer')}>
+              {ReactDOM.createPortal(
+                <dialog id="inner" {...handlers('inner')}>
+                  <input type="file" />
+                </dialog>,
+                document.body,
+              )}
+            </dialog>
+          </div>,
         );
       });
       const dispatch = (selector, type, bubbles) => {
@@ -762,26 +806,64 @@ describe('ReactDOMEventListener', () => {
         return log.splice(0);
       };
       expect(dispatch('#inner', 'close', false)).toEqual([
+        'capture close parent',
         'capture close outer',
         'capture close inner',
-        'close inner',
+        'close own inner',
+        'close outer',
+        'close parent',
       ]);
-      expect(dispatch('#inner', 'cancel', false)).toEqual([
-        'capture cancel outer',
-        'capture cancel inner',
-        'cancel inner',
-      ]);
-      expect(dispatch('#without', 'close', false)).toEqual([
+      expect(dispatch('#outer', 'close', false)).toEqual([
+        'capture close parent',
         'capture close outer',
-        'capture close inner',
+        'close own outer',
+        'close parent',
       ]);
-      // Browsers send this one if someone closes the file picker, and it bubbles.
-      expect(dispatch('input', 'cancel', true)).toEqual([
+      const cancel = [
+        'capture cancel parent',
         'capture cancel outer',
         'capture cancel inner',
         'cancel inner',
         'cancel outer',
-      ]);
+        'cancel parent',
+      ];
+      expect(dispatch('#inner', 'cancel', false)).toEqual(cancel);
+      // Browsers send this one if someone closes the file picker, and it does bubble.
+      expect(dispatch('input', 'cancel', true)).toEqual(cancel);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
+
+  it('should bubble non-native bubbling cancel/close events', async () => {
+    const container = document.createElement('div');
+    const ref = React.createRef();
+    const onCancel = jest.fn();
+    const onClose = jest.fn();
+    document.body.appendChild(container);
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => {
+        root.render(
+          <div onCancel={onCancel} onClose={onClose}>
+            <dialog ref={ref} onCancel={onCancel} onClose={onClose} />
+          </div>,
+        );
+      });
+      await act(() => {
+        ref.current.dispatchEvent(
+          new Event('cancel', {
+            bubbles: false,
+          }),
+        );
+        ref.current.dispatchEvent(
+          new Event('close', {
+            bubbles: false,
+          }),
+        );
+      });
+      expect(onCancel).toHaveBeenCalledTimes(2);
+      expect(onClose).toHaveBeenCalledTimes(2);
     } finally {
       document.body.removeChild(container);
     }

@@ -143,6 +143,7 @@ export function setValueForKnownAttribute(
   node.setAttribute(name, value as any);
 }
 
+/** @noinline */
 export function setValueForNamespacedAttribute(
   node: Element,
   namespace: string,

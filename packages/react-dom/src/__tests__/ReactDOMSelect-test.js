@@ -164,6 +164,114 @@ describe('ReactDOMSelect', () => {
     expect(node.options[2].selected).toBe(true); // gorilla
   });
 
+  // https://github.com/react/react/issues/21025
+  it.each([false, true])(
+    'goes to the new `defaultValue` if the form is reset, with multiple={%s}',
+    async multiple => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const render = value =>
+        act(() => {
+          root.render(
+            <form>
+              <select
+                multiple={multiple}
+                defaultValue={multiple ? [value] : value}>
+                <option>a</option>
+                <option>b</option>
+                <option>c</option>
+              </select>
+              <input defaultValue={value} />
+            </form>,
+          );
+        });
+      const read = () => [select.value, input.value];
+
+      await render('a');
+      const form = container.firstChild;
+      const [select, input] = form.elements;
+      await render('b');
+      expect(read()).toEqual(['a', 'a']);
+      form.reset();
+      expect(read()).toEqual(['b', 'b']);
+
+      // What somebody selected stays until then.
+      select.options[1].selected = false;
+      select.options[2].selected = true;
+      input.value = 'c';
+      await render('a');
+      expect(read()).toEqual(['c', 'c']);
+      form.reset();
+      expect(read()).toEqual(['a', 'a']);
+      expect(select.selectedOptions.length).toBe(1);
+    },
+  );
+
+  it('keeps what was selected if `defaultValue` is a new array with the same values', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const render = () =>
+      act(() => {
+        root.render(
+          <select multiple={true} defaultValue={['a']}>
+            <option>a</option>
+            <option>b</option>
+          </select>,
+        );
+      });
+    await render();
+    const [a, b] = container.firstChild.options;
+    b.selected = true;
+    await render();
+    expect([a.selected, b.selected]).toEqual([true, true]);
+    expect([a.defaultSelected, b.defaultSelected]).toEqual([true, false]);
+  });
+
+  it('goes to the first option after a reset if `defaultValue` was removed', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const render = defaultValue =>
+      act(() => {
+        root.render(
+          <form>
+            <select defaultValue={defaultValue}>
+              <option>a</option>
+              <option>b</option>
+            </select>
+          </form>,
+        );
+      });
+    await render('b');
+    await render(undefined);
+    const form = container.firstChild;
+    expect(form.elements[0].value).toBe('b');
+    form.reset();
+    expect(form.elements[0].value).toBe('a');
+  });
+
+  it('keeps what was selected if a form action saves it as `defaultValue`', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    function App() {
+      const [saved, setSaved] = React.useState('a');
+      return (
+        <form action={data => setSaved(data.get('letter'))}>
+          <select name="letter" defaultValue={saved}>
+            <option>a</option>
+            <option>b</option>
+          </select>
+        </form>
+      );
+    }
+    await act(() => root.render(<App />));
+    const form = container.firstChild;
+    form.elements[0].value = 'b';
+    await act(() => form.requestSubmit());
+    expect(form.elements[0].value).toBe('b');
+    document.body.removeChild(container);
+  });
+
   it('should allow setting `value`', async () => {
     const stub = (
       <select value="giraffe" onChange={noop}>
