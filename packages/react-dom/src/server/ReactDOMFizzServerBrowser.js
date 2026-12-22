@@ -22,6 +22,7 @@ import {
   resumeRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -85,6 +86,7 @@ function renderToReadableStream(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -95,6 +97,9 @@ function renderToReadableStream(
         {
           type: 'bytes',
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
@@ -107,7 +112,15 @@ function renderToReadableStream(
         {highWaterMark: 0},
       ) as any;
       // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      Object.defineProperty(stream, 'allReady', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          // Whoever reads this waits for the whole page.
+          waitsForAll = true;
+          return allReady;
+        },
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {
@@ -175,6 +188,7 @@ function resume(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -185,6 +199,9 @@ function resume(
         {
           type: 'bytes',
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
@@ -197,7 +214,15 @@ function resume(
         {highWaterMark: 0},
       ) as any;
       // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      Object.defineProperty(stream, 'allReady', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          // Whoever reads this waits for the whole page.
+          waitsForAll = true;
+          return allReady;
+        },
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {

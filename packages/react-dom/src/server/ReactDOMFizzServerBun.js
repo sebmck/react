@@ -21,6 +21,7 @@ import {
   createRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -73,6 +74,7 @@ function renderToReadableStream(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -84,6 +86,9 @@ function renderToReadableStream(
           type: 'direct',
           pull: (controller): ?Promise<void> => {
             // $FlowFixMe[incompatible-type]
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
@@ -96,7 +101,15 @@ function renderToReadableStream(
         {highWaterMark: 2048},
       ) as any;
       // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      Object.defineProperty(stream, 'allReady', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          // Whoever reads this waits for the whole page.
+          waitsForAll = true;
+          return allReady;
+        },
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {

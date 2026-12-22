@@ -24,6 +24,7 @@ import {
   resumeAndPrerenderRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -128,6 +129,7 @@ function prerenderToNodeStream(
     function onAllReady() {
       const readable: Readable = new Readable({
         read() {
+          sendWholePageIfReady(request);
           startFlowing(request, writable);
         },
         destroy(error, callback) {
@@ -206,6 +208,7 @@ function prerender(
               createFakeWritableFromReadableStreamController(controller);
           },
           pull: (controller): ?Promise<void> => {
+            sendWholePageIfReady(request);
             startFlowing(request, writable);
           },
           cancel: (reason): ?Promise<void> => {
@@ -290,6 +293,7 @@ function resumeAndPrerenderToNodeStream(
     function onAllReady() {
       const readable: Readable = new Readable({
         read() {
+          sendWholePageIfReady(request);
           startFlowing(request, writable);
         },
         destroy(error, callback) {
@@ -345,6 +349,7 @@ function resumeAndPrerender(
               createFakeWritableFromReadableStreamController(controller);
           },
           pull: (controller): ?Promise<void> => {
+            sendWholePageIfReady(request);
             startFlowing(request, writable);
           },
           cancel: (reason): ?Promise<void> => {

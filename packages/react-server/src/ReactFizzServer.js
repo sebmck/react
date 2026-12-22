@@ -386,6 +386,8 @@ export opaque type Request = {
   fatalError: mixed,
   aborted: boolean,
   nextSegmentId: number,
+  isAllReady: boolean, // whether onAllReady was called.
+  isWholePage: boolean, // whether nothing was sent before everything was ready, so that it can be HTML in order.
   allPendingTasks: number, // when it reaches zero, we can close the connection.
   pendingRootTasks: number, // when this reaches zero, we've finished at least the root boundary.
   completedRootSegment: null | Segment, // Completed but not yet flushed root segments.
@@ -573,6 +575,8 @@ function RequestInstance(
   this.completedRootSegment = null;
   this.completedPreambleSegments = null;
   this.byteSize = 0;
+  this.isAllReady = false;
+  this.isWholePage = false;
   this.abortableTasks = abortSet;
   this.pingedTasks = pingedTasks;
   this.currentTask = null;
@@ -5418,6 +5422,7 @@ function completeAll(request: Request) {
   // the Preamble here in case it is ready for flushing
   preparePreamble(request);
 
+  request.isAllReady = true;
   const onAllReady = request.onAllReady;
   onAllReady();
 }
@@ -6259,6 +6264,8 @@ function flushSegment(
     // because it doesn't make sense to outline something if its parent is going to be
     // blocked on something later in the stream anyway.
     !flushingPartialBoundaries &&
+    // Whoever waited for the whole page wants to have it as HTML, without scripts.
+    !request.isWholePage &&
     isEligibleForOutlining(request, boundary) &&
     (flushedByteSize + boundary.byteSize > request.progressiveChunkSize ||
       hasSuspenseyContent(boundary.contentState, flushingShell) ||
@@ -6841,6 +6848,19 @@ export function startFlowing(request: Request, destination: Destination): void {
     const errorInfo: ThrownInfo = {};
     logRecoverableError(request, error, errorInfo, null);
     fatalError(request, error, errorInfo, null);
+  }
+}
+
+// Call this before the first startFlowing, if the caller could have started before
+// and didn't. If everything is ready by then, the page is sent as HTML in order,
+// instead of moving large boundaries to the end.
+export function sendWholePageIfReady(request: Request): void {
+  if (
+    request.isAllReady &&
+    request.completedRootSegment !== null &&
+    request.trackedPostpones === null
+  ) {
+    request.isWholePage = true;
   }
 }
 
