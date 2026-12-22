@@ -9,7 +9,7 @@ What it has achieved so far, compared to React today:
 - **Typing doesn't hold up a page that's opening.** That takes 0.98 s instead of 5.9 s, because an interrupted render continues.
 - **Less memory.** 10,000 rows take 25% less after a few updates.
 - **Long lists don't get slow.** Filling an empty list takes time in proportion to its length. Today, twice as many rows take four times as long.
-- **The same behavior.** Random apps ran the same in 130 of 131 cases, and the last one is being looked at.
+- **The same behavior.** Random apps ran the same in 130 of 131 cases. In the last one, data arrives at another moment, because less had to render again.
 
 What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5 KB instead of 77.0 KB, minified and gzipped. That's 17% more, and getting it down is one of the [most important things](#priorities) left. [Status](#status) has all other numbers and what's open.
 
@@ -82,13 +82,12 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 ### In progress
 
-| Work                                                                                                  | State                                     |
-| ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Effects that mount twice or aren't cleaned up in some boundaries, and leftover view transition styles | Fix written, needs a review               |
-| Effects in a different order when several boundaries get their data at once                           | Looking for the cause, may only be timing |
-| Bundle size                                                                                           | 0.4 KB saved so far, not merged           |
-| Mounting, hydrating and moving: what's still slower than it could be                                  | Measuring                                 |
-| Random apps for hydration                                                                             | Being written                             |
+| Work                                                                                                  | State                           |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Effects that mount twice or aren't cleaned up in some boundaries, and leftover view transition styles | Fix written, needs a review     |
+| Bundle size                                                                                           | 0.4 KB saved so far, not merged |
+| Mounting, hydrating and moving: what's still slower than it could be                                  | Measuring                       |
+| Random apps for hydration                                                                             | Being written                   |
 
 ### Known gaps
 
