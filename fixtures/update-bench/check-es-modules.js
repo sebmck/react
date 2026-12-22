@@ -43,7 +43,7 @@ async function load(name) {
       const root = manifest.exports?.['.'] ?? manifest.main ?? 'index.js';
       let file = root;
       while (typeof file === 'object') {
-        file = file.import ?? file.default ?? file.require;
+        file = file[0] ?? file.import ?? file.default ?? file.require;
       }
       const url = pathToFileURL(path.join(path.dirname(manifestPath), file));
       const loaded = await import(url);
@@ -73,7 +73,7 @@ const bundlers = {
       logLevel: 'error',
     });
   },
-  async rollup({rollup}, folder, mode, outFolder) {
+  async rollup({rollup}, folder, mode, outFolder, plugins = []) {
     const plugin = name => requireFromRepository(`@rollup/plugin-${name}`);
     const bundle = await rollup({
       input: path.join(folder, `app.${mode}.js`),
@@ -82,9 +82,17 @@ const bundlers = {
         plugin('replace')({preventAssignment: true, ...defineMode(mode)}),
         plugin('node-resolve').default({browser: true}),
         plugin('commonjs')(),
+        ...plugins,
       ],
     });
     await bundle.write({dir: outFolder, entryFileNames: 'app.js'});
+  },
+  // Most apps minify the finished files, and some each module before that.
+  async terser({minify}, folder, mode, outFolder) {
+    const minifyModule = code => minify(code, {module: true});
+    await bundlers.rollup(await load('rollup'), folder, mode, outFolder, [
+      {name: 'terser', transform: minifyModule, renderChunk: minifyModule},
+    ]);
   },
   async rolldown({rolldown}, folder, mode, outFolder) {
     const bundle = await rolldown({

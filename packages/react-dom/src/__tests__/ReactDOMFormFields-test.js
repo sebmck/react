@@ -316,6 +316,40 @@ describe('ReactDOMFormFields', () => {
     expect(select.value).toBe('b');
   });
 
+  // https://github.com/react/react/issues/31358
+  it('does not lose a change if a parent renders before onChange is called', async () => {
+    function App() {
+      const [count, setCount] = React.useState(0);
+      const update = () => ReactDOM.flushSync(() => setCount(n => n + 1));
+      return (
+        <div
+          id="parent"
+          data-count={count}
+          onClick={update}
+          onClickCapture={update}
+          onInput={update}
+          onInputCapture={update}>
+          <Fields />
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    await fillFields();
+    expect(readFields()).toEqual({
+      text: 'hi',
+      number: '12',
+      checkbox: true,
+      radio: 'b',
+      select: 'b',
+      multiple: ['b', 'c'],
+    });
+    expect(log).toEqual(['checkbox true']);
+    expect(find('parent').dataset.count).not.toBe('0');
+    await act(() => find('checkbox').click());
+    expect(log).toEqual(['checkbox true', 'checkbox false']);
+    expect(readFields().checkbox).toBe(false);
+  });
+
   it('writes the state that was set for a change right away', async () => {
     function App() {
       const [value, setValue] = React.useState('a');

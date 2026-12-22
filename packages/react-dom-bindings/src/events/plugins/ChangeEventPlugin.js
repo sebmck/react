@@ -120,21 +120,21 @@ function extractEvents(
     default:
       return;
   }
-  // From now on, updates know about the change.
-  (nativeEvent as any)._reactHandled = true;
+  // Handlers for the same event, like onClick of a parent, run before onChange. If they
+  // update something, that doesn't know about the change yet.
+  (nativeEvent as any)._reactHandled = false;
   // Flag this event loop as needing state restore.
   enqueueStateRestore(nativeEventTarget as any as Node);
-  if (domEventName === 'click') {
-    const changeIndex = dispatchQueue.length + 1;
-    runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
-      if (nativeEvent.defaultPrevented) {
-        // The browser is going to undo the change, so there won't be one. It does
-        // that after the event, also if the state is something else by then.
-        dispatchQueue.splice(changeIndex, 1);
-        setTimeout(restoreAfterClick, 0, nativeEventTarget);
-      }
-    });
-  }
+  const changeIndex = dispatchQueue.length + 1;
+  runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
+    (nativeEvent as any)._reactHandled = true;
+    if (domEventName === 'click' && nativeEvent.defaultPrevented) {
+      // The browser is going to undo the change, so there won't be one. It does
+      // that after the event, also if the state is something else by then.
+      dispatchQueue.splice(changeIndex, 1);
+      setTimeout(restoreAfterClick, 0, nativeEventTarget);
+    }
+  });
   queueTwoPhaseEvent(
     dispatchQueue,
     targetInst,

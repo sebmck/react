@@ -681,9 +681,16 @@ function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
 function forgetAttempt(): void {
   resumedRender = null;
   attempt = null;
-  keptFibers.clear();
-  childrenToReuse.clear();
-  mountsToReuse.clear();
+  // Usually they're empty. Clearing them creates new storage in V8, also then.
+  if (keptFibers.size !== 0) {
+    keptFibers.clear();
+  }
+  if (childrenToReuse.size !== 0) {
+    childrenToReuse.clear();
+  }
+  if (mountsToReuse.size !== 0) {
+    mountsToReuse.clear();
+  }
   forgetKeptEarlyRenders();
 }
 
@@ -812,16 +819,16 @@ function markOutdatedReadsInTree(
   const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
-    if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
+    if (hasOutdatedReads(node, changedContexts)) {
       markChanged(root, node, change);
     }
     forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
       if (addedOrRemoved === Added) {
-        if (anyReadsChangedContext(fiber, changedContexts)) {
+        if (hasOutdatedReadsInside(fiber, changedContexts)) {
           // It was created with the old value, so its parent has to add it again.
           markChanged(root, nextProps, change);
         }
-      } else if (work !== null && readsChangedContext(work, changedContexts)) {
+      } else if (work !== null && hasOutdatedReads(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -841,17 +848,26 @@ function markOutdatedReadsInTree(
   }
 }
 
-// The same for a new node, and everything in it.
-function anyReadsChangedContext(
+function hasOutdatedReads(
   fiber: Fiber,
   changedContexts: Set<ReactContext<any>>,
 ): boolean {
-  if (readsChangedContext(fiber, changedContexts)) {
+  return (
+    readsChangedContext(fiber, changedContexts) || readsChangedStore(fiber)
+  );
+}
+
+// The same for a new node, and everything in it.
+function hasOutdatedReadsInside(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  if (hasOutdatedReads(fiber, changedContexts)) {
     return true;
   }
   let child = fiber.child;
   while (child !== null) {
-    if (anyReadsChangedContext(child, changedContexts)) {
+    if (hasOutdatedReadsInside(child, changedContexts)) {
       return true;
     }
     child = child.sibling;
