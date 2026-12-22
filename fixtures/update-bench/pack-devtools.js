@@ -21,9 +21,7 @@ const [ENTRY_POINTS, ...OPTIONS] = require('../../package.json')
 function getManifestChanges(browser, hash) {
   return {
     name: 'React Developer Tools (one-update-path)',
-    description:
-      'Only for React from github.com/sebmck/react, and only for the packages ' +
-      `of ${hash}.`,
+    description: `From github.com/sebmck/react, for its packages of ${hash}.`,
     ...(browser === 'chrome'
       ? {version_name: hash}
       : {
