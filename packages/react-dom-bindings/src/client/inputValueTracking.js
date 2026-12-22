@@ -10,11 +10,10 @@
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 import {
-  enqueueStateRestore,
-  restoreAfterEvent,
-} from '../events/ReactDOMControlledComponent';
-import {waitForQueuedChangeEvent} from '../events/ReactDOMMissedChanges';
-import {batchedUpdates} from '../events/ReactDOMUpdateBatching';
+  hasMissedChange,
+  restoreLater,
+  restoreUnwrittenFields,
+} from '../events/ReactDOMMissedChanges';
 import {isSelectionChanged} from './ReactDOMSelect';
 
 type ValueTracker = {
@@ -153,18 +152,15 @@ export function startComposition(node: any): void {
 }
 
 function endComposition(): void {
-  if (composingField !== null) {
-    const node = composingField;
-    composingField = null;
-    batchedUpdates(enqueueStateRestore, node);
-  }
+  composingField = null;
+  restoreUnwrittenFields();
 }
 
 /**
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. It's restored after the event.
+ * or the change is lost. It's restored once React knows about the change.
  *
  * An update with another value than before does know what it wants, unless the app
  * still has to hear about a change that had no event.
@@ -182,11 +178,11 @@ export function isChanging(
       // Someone removed or moved it. Only Chromium has an event for that.
       composingField = null;
     } else if (!isCleared) {
-      return true;
+      return restoreLater(node);
     }
   }
-  if (waitForQueuedChangeEvent(node)) {
-    return true;
+  if (hasMissedChange(node)) {
+    return restoreLater(node);
   }
   const event: any = window.event;
   if (hasNewValue || !event || event._reactHandled) {
@@ -207,8 +203,9 @@ export function isChanging(
   } else if (!target || !isSameField(target, node) || !wasChanged(node)) {
     return false;
   }
-  restoreAfterEvent(node, event);
-  return true;
+  // If something stops the event, React never hears it.
+  setTimeout(restoreUnwrittenFields);
+  return restoreLater(node);
 }
 
 // Before a form is reset, because that changes the values without the setter.
