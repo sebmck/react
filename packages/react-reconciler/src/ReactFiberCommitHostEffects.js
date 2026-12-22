@@ -34,6 +34,8 @@ import {
   SuspenseComponent,
 } from './ReactWorkTags';
 import {
+  ChildDeletion,
+  StaticMask,
   Callback,
   PerformedWork,
   ContentReset,
@@ -75,14 +77,15 @@ import {
 } from './ReactFiberConfig';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
 import {
-  Added,
-  Reindexed,
-  Removed,
+  commitDirectDeletion,
+  commitDirectPlacement,
+} from './ReactFiberCommitWork';
+import {
+  IndexChange,
   getAddedStaticFlags,
   getFirstUpdate,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
-import {commitAdded, commitRemoved} from './ReactFiberDirectChildren';
 import {
   commitClassSnapshot,
   commitHookEffectListMount,
@@ -390,6 +393,86 @@ export function commitEffects(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
+function addToTreeDuration(
+  parent: Fiber,
+  parentWithFiber: Fiber | null,
+  duration: number,
+): void {
+  if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
+    let node: Fiber | null = parent;
+    while (node !== null && node !== parentWithFiber) {
+      (node as any).treeBaseDuration += duration;
+      node = node.return;
+    }
+  }
+}
+
+// By parent, the child that's before the last one that was added or removed. They're in
+// order, so a long list isn't searched from the start each time. What's inside of its
+// children is added and removed in between. In a short list, searching is faster.
+const previousChildren: Map<Fiber, Fiber> = new Map();
+const LONG_LIST = 32;
+
+function getChildBefore(parent: Fiber, index: number): Fiber | null {
+  let before = null;
+  if (index > LONG_LIST) {
+    const previous = previousChildren.get(parent);
+    if (previous !== undefined && previous.index < index) {
+      before = previous;
+    }
+  }
+  let child = before !== null ? before.sibling : parent.child;
+  while (child !== null && child.index < index) {
+    before = child;
+    child = child.sibling;
+  }
+  if (before !== null && index > LONG_LIST) {
+    previousChildren.set(parent, before);
+  }
+  return before;
+}
+
+function commitRemoved(removed: Fiber, finishedWork: Fiber): void {
+  const parentWithFiber = finishedWork.alternate;
+  const parent: Fiber = removed.return as any;
+  const before = getChildBefore(parent, removed.index);
+  if (before === null) {
+    parent.child = removed.sibling;
+  } else {
+    before.sibling = removed.sibling;
+  }
+  addToTreeDuration(
+    parent,
+    parentWithFiber,
+    -(removed.treeBaseDuration as any),
+  );
+  commitDirectDeletion(removed, parent);
+}
+
+// It runs its effects like everything else that mounts from here on.
+function commitAdded(added: Fiber, finishedWork: Fiber): void {
+  const parentWithFiber = finishedWork.alternate;
+  const parent: Fiber = added.return as any;
+  const staticFlags = (added.flags | added.subtreeFlags) & StaticMask;
+  let node: Fiber | null = parent;
+  while (node !== null && node !== parentWithFiber) {
+    node.subtreeFlags |= staticFlags;
+    node = node.return;
+  }
+  addToTreeDuration(parent, parentWithFiber, added.treeBaseDuration as any);
+  const before = getChildBefore(parent, added.index);
+  if (before === null) {
+    added.sibling = parent.child;
+    parent.child = added;
+  } else {
+    added.sibling = before.sibling;
+    before.sibling = added;
+  }
+  ownerOfAdded = finishedWork;
+  commitDirectPlacement(added);
+  ownerOfAdded = null;
+}
+
 // Commits those from `first` on that are in children before the given index, and
 // returns where to continue.
 export function commitDirectUpdates(
@@ -402,33 +485,39 @@ export function commitDirectUpdates(
   const permanentParent = finishedWork.alternate;
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, props} = update;
-    switch (update.change) {
-      case Added:
-        commitAdded(fiber, props, permanentParent);
-        break;
-      case Removed:
-        commitRemoved(fiber, props, permanentParent);
-        break;
-      case Reindexed:
-        for (let i = 0; i < props.length; i += 2) {
-          props[i].index = props[i + 1];
-        }
-        break;
-      default:
-        // Its next props are in the fiber then. DevTools compares them with these.
-        update.props = fiber.memoizedProps;
-        commitDirectUpdate(
-          fiber,
-          props,
-          update.work,
-          update.ref,
-          isHidden,
-          permanentParent,
-          update.plainNodes,
-        );
+    const {fiber, flags, props} = update;
+    if ((flags & Placement) !== NoFlags) {
+      commitAdded(fiber, finishedWork);
+      update = update.next;
+      continue;
     }
+    if ((flags & ChildDeletion) !== NoFlags) {
+      commitRemoved(fiber, finishedWork);
+      update = update.next;
+      continue;
+    }
+    if ((flags & IndexChange) !== NoFlags) {
+      for (let i = 0; i < props.length; i += 2) {
+        props[i].index = props[i + 1];
+      }
+      update = update.next;
+      continue;
+    }
+    // Its next props are in the fiber then. DevTools compares them with these.
+    update.props = fiber.memoizedProps;
+    commitDirectUpdate(
+      fiber,
+      props,
+      update.work,
+      update.ref,
+      isHidden,
+      permanentParent,
+      update.plainNodes,
+    );
     update = update.next;
+  }
+  if (update === null && previousChildren.size !== 0) {
+    previousChildren.clear();
   }
   return update;
 }
@@ -566,6 +655,17 @@ export function isHostParent(fiber: Fiber): boolean {
 // those searches share the same next host node until this commit finishes.
 let emptySiblingTargets: Map<Fiber, Instance | null> | null = null;
 
+// What's added without a fiber around it points to the permanent tree. Above that, other
+// children can have changed.
+let ownerOfAdded: Fiber | null = null;
+
+function getFinishedParent(fiber: Fiber): Fiber | null {
+  const parent = fiber.return;
+  return ownerOfAdded !== null && ownerOfAdded.alternate === parent
+    ? ownerOfAdded
+    : parent;
+}
+
 function getHostSibling(fiber: Fiber): ?Instance {
   // We're going to search forward into the tree until we find a sibling host
   // node. If multiple insertions are done in a row, we have to search past them.
@@ -573,7 +673,7 @@ function getHostSibling(fiber: Fiber): ?Instance {
   let empty: Array<Fiber> | null = null;
   let before = null;
   let node: Fiber = fiber;
-  let parent: Fiber | null = fiber.return;
+  let parent: Fiber | null = getFinishedParent(fiber);
   // The parents between a node and the one that has the sibling.
   const parents: Array<Fiber | null> = [];
   siblings: while (true) {
@@ -609,7 +709,7 @@ function getHostSibling(fiber: Fiber): ?Instance {
         } else {
           // We started inside this ancestor. Its earlier children weren't
           // searched, so we don't know whether it's empty.
-          parent = node.return;
+          parent = getFinishedParent(node);
         }
       }
     }
@@ -686,7 +786,9 @@ function getInsertionPoint(finishedWork: Fiber): ?Instance {
 
 // Called when everything is inserted. Some may be left if an effect threw.
 export function resetInsertionPoints(): void {
-  nextInsertions.length = 0;
+  if (nextInsertions.length !== 0) {
+    nextInsertions.length = 0;
+  }
   emptySiblingTargets = null;
 }
 

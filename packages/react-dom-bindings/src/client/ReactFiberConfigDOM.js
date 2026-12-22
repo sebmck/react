@@ -154,7 +154,7 @@ import {
   checkText,
   checkTextInPage,
   isTranslation,
-  lookForTranslator,
+  startCheckingTexts,
   markChangedOutside,
 } from './ReactDOMChangedOutside';
 import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
@@ -317,6 +317,8 @@ const HostContextNamespaceMath: HostContextNamespace = 2;
 
 let eventsEnabled: ?boolean = null;
 let selectionInformation: null | SelectionInformation = null;
+// The container of the current commit, as long as nothing in it could have moved the focus.
+let containerOfFocus: null | Container = null;
 
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
 
@@ -411,19 +413,39 @@ export function getPublicInstance(instance: Instance): Instance {
   return instance;
 }
 
-export function prepareForCommit(containerInfo: Container): Object | null {
+// Most updates only change attributes and texts. Looking for the focused element takes
+// longer than that, so it waits until the first thing that could move the focus.
+export function prepareForCommit(
+  containerInfo: Container,
+  mayRunCallbacks?: boolean,
+): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
-  selectionInformation = getSelectionInformation(containerInfo);
   ReactBrowserEventEmitterSetEnabled(false);
-  lookForTranslator(getOwnerDocumentFromRootContainer(containerInfo));
+  startCheckingTexts(containerInfo);
+  containerOfFocus = containerInfo;
+  if (mayRunCallbacks !== false) {
+    rememberFocus();
+  }
   return null;
 }
 
+function rememberFocus(): void {
+  if (containerOfFocus !== null) {
+    selectionInformation = getSelectionInformation(containerOfFocus);
+    containerOfFocus = null;
+  }
+}
+
 export function resetAfterCommit(containerInfo: Container): void {
-  restoreSelection(selectionInformation, containerInfo);
+  containerOfFocus = null;
+  if (selectionInformation !== null) {
+    restoreSelection(selectionInformation, containerInfo);
+  }
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
+  // This doesn't keep the container in memory.
+  startCheckingTexts(null);
   stylesheetIndexes = null;
 }
 
@@ -988,6 +1010,14 @@ export function commitUpdate(
   internalInstanceHandle: Object,
 ): void {
   if (
+    newProps.is != null ||
+    newProps.dangerouslySetInnerHTML != null ||
+    isCustomElement(type, newProps)
+  ) {
+    // A custom element can run its own code when it changes.
+    rememberFocus();
+  }
+  if (
     type === 'script' &&
     !isScriptDataBlock(newProps) &&
     isScriptDataBlock(domElement)
@@ -1036,6 +1066,7 @@ export function appendChild(
   parentInstance: Instance,
   child: Instance | TextInstance,
 ): void {
+  rememberFocus();
   if (supportsMoveBefore && child.parentNode !== null) {
     // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
     parentInstance.moveBefore(child, null);
@@ -1129,6 +1160,7 @@ export function insertBefore(
   child: Instance | TextInstance,
   beforeChild: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
+  rememberFocus();
   checkTextInPage(beforeChild);
   try {
     if (supportsMoveBefore && child.parentNode !== null) {
@@ -1162,6 +1194,7 @@ export function removeChild(
   parentInstance: Instance,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
+  rememberFocus();
   checkTextInPage(child);
   try {
     parentInstance.removeChild(child);

@@ -76,10 +76,9 @@ function runInSandbox(library, run, command, {suiteCores = 4, ...env}) {
   const runFolder = getRunFolder(run);
   removeFolder(runFolder);
   fs.mkdirSync(path.join(runFolder, 'tmp'), {recursive: true});
-  fs.copyFileSync(
-    path.join(HERE, 'jest-reporter.js'),
-    path.join(runFolder, 'tmp/jest-reporter.js')
-  );
+  for (const file of ['jest-reporter.js', 'pages-server.js']) {
+    fs.copyFileSync(path.join(HERE, file), path.join(runFolder, 'tmp', file));
+  }
   const log = fs.openSync(path.join(folder, 'logs', `${run}.txt`), 'w');
   return new Promise(resolve => {
     const child = spawn(path.join(HERE, 'sandbox.sh'), [], {

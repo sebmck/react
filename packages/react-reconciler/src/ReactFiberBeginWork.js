@@ -100,6 +100,7 @@ import {
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
   enableCPUSuspense,
+  enableGestureTransition,
 } from 'shared/ReactFeatureFlags';
 import {validateSuspenseThrottle} from 'shared/ReactSuspenseThrottle';
 import shallowEqual from 'shared/shallowEqual';
@@ -120,9 +121,7 @@ import {
   reconcileChildFibers,
   cloneChildFibers,
   continueWithUpdatedChildren,
-  reconcileChildrenInPlace,
   validateSuspenseListChildren,
-  compareMemo,
   reuseOrCreateWork,
 } from './ReactChildFiber';
 import {
@@ -148,7 +147,13 @@ import {
   getLaneInstancesOfRunningActions,
   isGestureRender,
 } from './ReactFiberLane';
-import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  BegunMode,
+  NoMode,
+  OtherChildrenMode,
+  PartialChildrenMode,
+  StrictLegacyMode,
+} from './ReactTypeOfMode';
 import {
   NoPlainNodes,
   PlainNeedsFibers,
@@ -160,9 +165,9 @@ import {
 } from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
-  markStructureChanged,
+  updateChildrenDirectly,
 } from './ReactFiberDirectUpdates';
-import {needsFiberForEffects, takeEarlyRender} from './ReactFiberEarlyRender';
+import {takeEarlyRender} from './ReactFiberEarlyRender';
 import type {EarlyRender} from './ReactFiberEarlyRender';
 import {
   shouldSetTextContent,
@@ -333,17 +338,21 @@ export function reconcileChildren(
     return;
   }
   // It may have begun before, and thrown.
-  workInProgress.mode &= ~PartialChildrenMode;
+  const {mode} = workInProgress;
+  workInProgress.mode = mode & ~(PartialChildrenMode | OtherChildrenMode);
   if (
     current !== null &&
     current.child !== null &&
+    (mode & OtherChildrenMode) === NoMode &&
     canRenderPartialChildren(current, renderLanes)
   ) {
+    workInProgress.child = current.child;
     if (
-      reconcileChildrenInPlace(
+      updateChildrenDirectly(
         current,
         workInProgress,
-        nextChildren,
+        // That's how it's told to look for updates in the same ones.
+        nextChildren === undefined ? null : nextChildren,
         renderLanes,
       )
     ) {
@@ -384,6 +393,7 @@ function forceUnmountCurrentAndReconcile(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
+  discardDirectUpdates(workInProgress);
   workInProgress.mode &= ~PartialChildrenMode;
   // This function is fork of reconcileChildren. It's used in cases where we
   // want to reconcile without matching against the existing set. This has the
@@ -556,7 +566,7 @@ function updateMemoComponent(
     const compare = Component.compare;
     if (
       (compare !== null
-        ? compareMemo(compare, prevProps, nextProps)
+        ? compare(prevProps, nextProps)
         : shallowEqual(prevProps, nextProps)) &&
       current.ref === workInProgress.ref
     ) {
@@ -1460,11 +1470,6 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
     throw early.failure.error;
   }
   workInProgress.lanes = early.lanes;
-  const current = workInProgress.alternate;
-  if (current !== null && needsFiberForEffects(workInProgress)) {
-    // It probably has one the next time as well.
-    markStructureChanged(current);
-  }
 }
 
 export function renderFunctionComponent(
@@ -2016,7 +2021,6 @@ function updateHostComponent(
       nextProps.children,
       // It clones what changed.
       !isGestureRender(renderLanes),
-      true,
       getHostContext,
     );
     if (status !== PlainNeedsFibers) {
@@ -2332,6 +2336,8 @@ function updateSuspenseComponent(
   renderLanes: Lanes,
 ) {
   const nextProps: SuspenseProps = workInProgress.pendingProps;
+  // It gets another child for the fallback.
+  workInProgress.mode &= ~PartialChildrenMode;
 
   // This is used by DevTools to force a boundary to suspend.
   if (__DEV__) {
@@ -3464,9 +3470,11 @@ function updateViewTransition(
     const instance: ViewTransitionState = {
       autoName: null,
       paired: null,
-      clones: null,
       ref: null,
-    };
+    } as any;
+    if (enableGestureTransition) {
+      instance.clones = null;
+    }
     workInProgress.stateNode = instance;
   }
   if (current === null) {
@@ -4136,6 +4144,15 @@ function beginWork(
       copiedFiber._debugTask = workInProgress._debugTask;
       return remountFiber(current, workInProgress, copiedFiber);
     }
+  }
+
+  if ((workInProgress.mode & BegunMode) !== NoMode) {
+    workInProgress.mode &= ~BegunMode;
+    if (takeEarlyRender(workInProgress) === null && enableProfilerTimer) {
+      stopProfilerTimerIfRunning(workInProgress);
+    }
+    pushResumedWork(workInProgress, renderLanes);
+    return workInProgress.child;
   }
 
   if (current !== null) {

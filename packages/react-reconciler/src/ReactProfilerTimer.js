@@ -628,6 +628,15 @@ export function getProfilerTime(): number {
   return now();
 }
 
+// Something else is measured until the function that this returns is called.
+export function pauseProfilerTimer(): () => void {
+  const pausedAt = now();
+  const startTime = profilerStartTime;
+  return () => {
+    profilerStartTime = startTime >= 0 ? startTime + now() - pausedAt : -1;
+  };
+}
+
 // Something else rendered while this timer was running, and has its own duration.
 export function excludeFromProfilerTimer(duration: number): void {
   if (enableProfilerTimer && profilerStartTime >= 0) {

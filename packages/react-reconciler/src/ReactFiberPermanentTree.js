@@ -15,11 +15,7 @@ import {
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
 
-import {
-  clearDirectUpdates,
-  releaseComparedFibers,
-} from './ReactFiberDirectUpdates';
-import {detachRemovedTrees} from './ReactFiberDirectChildren';
+import {releaseComparedFibers} from './ReactFiberDirectUpdates';
 import {currentRootRenderLanes} from './ReactFiberPausedRender';
 import {
   hasPartialChildren,
@@ -49,7 +45,6 @@ import {
   SimpleMemoComponent,
   ViewTransitionComponent,
 } from './ReactWorkTags';
-import {DirectUpdate, NoFlags} from './ReactFiberFlags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
 import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
@@ -177,10 +172,9 @@ const MAX_DEPTH = 500;
 function settle(work: Fiber, permanent: Fiber, depth: number): void {
   const firstChild = work.child;
   const isShared = firstChild === permanent.child;
-  if ((work.flags & DirectUpdate) !== NoFlags) {
-    clearDirectUpdates(work);
-  }
   moveContent(work, permanent);
+  // The instance of a class may point to it.
+  work.deletions = null;
   if (permanent.tag === Fragment && permanent.stateNode !== null) {
     updateFragmentInstanceFiber(permanent, permanent.stateNode);
   }
@@ -262,7 +256,6 @@ export function settlePermanentTree(): void {
     const deep: Fiber = deepWork.pop() as any;
     settleChildren(deep, deep.child, deepPermanent, 0);
   }
-  detachRemovedTrees();
   releaseComparedFibers();
   const root: FiberRoot = permanent.stateNode;
   root.current = permanent;

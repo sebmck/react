@@ -1730,6 +1730,107 @@ describe('ReactDOMEarlyRender', () => {
     expect(created).toBe(1);
   });
 
+  it.each([1, 2])(
+    'keeps what the React Compiler memoized while it waits for %s promises',
+    async promiseCount => {
+      const {c: useMemoCache} = require('react/compiler-runtime');
+      const createPromise = () => {
+        let resolve;
+        const promise = new Promise(_resolve => (resolve = _resolve));
+        return {promise, resolve};
+      };
+      let created = 0;
+      const Page = ({first, second}) => {
+        const cache = useMemoCache(2);
+        const value = promiseCount === 2 ? React.use(first) : first;
+        if (cache[0] !== value) {
+          created++;
+          cache[0] = value;
+          cache[1] = 'expensive ';
+        }
+        return (
+          <b>
+            {cache[1]}
+            {React.use(second)}
+          </b>
+        );
+      };
+      let setCount;
+      const Top = () => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <i>{count}</i>;
+      };
+      const render = promises =>
+        root.render(
+          <div>
+            <Top />
+            <Page first={promises[0].promise} second={promises[1].promise} />
+          </div>,
+        );
+      const initial = [createPromise(), createPromise()];
+      initial.forEach(({resolve}) => resolve('old'));
+      await act(() => render(initial));
+      expect(container.textContent).toBe('0expensive old');
+
+      created = 0;
+      const next = [createPromise(), createPromise()];
+      await act(() => React.startTransition(() => render(next)));
+      await act(() => next[0].resolve('new'));
+      for (let i = 1; i <= 5; i++) {
+        await act(() => setCount(i));
+        expect(container.textContent).toBe(i + 'expensive old');
+      }
+      await act(() => next[1].resolve('new'));
+      expect(container.textContent).toBe('5expensive new');
+      expect(created).toBeLessThanOrEqual(2);
+    },
+  );
+
+  it('does not bring back what it removes if that changed during a pause', async () => {
+    const Context = React.createContext('a');
+    const Row = ({value, index}) => {
+      Scheduler.log(value + index);
+      return <b>{value + index}</b>;
+    };
+    let setCount;
+    const Reader = () => {
+      const value = React.useContext(Context);
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      React.useLayoutEffect(() => {
+        Scheduler.log('mount ' + value + count);
+        return () => Scheduler.log('unmount ' + value + count);
+      }, [value, count]);
+      return value + count;
+    };
+    await mount(
+      value => (
+        <Context value={value}>
+          <p>
+            <Row index={0} value={value} />
+            <Row index={1} value={value} />
+            <Row index={2} value={value} />
+            {value === 'a' && (
+              <i>
+                <Reader />
+              </i>
+            )}
+          </p>
+        </Context>
+      ),
+      'a',
+    );
+    assertLog(['a0', 'a1', 'a2', 'mount a0']);
+    React.startTransition(() => setApp('b'));
+    await waitFor(['b0', 'b1']);
+    ReactDOM.flushSync(() => setCount(1));
+    assertLog(['unmount a0', 'mount a1']);
+    expect(container.textContent).toBe('a0a1a2a1');
+    await waitForAll(['b2', 'unmount a1']);
+    expect(container.textContent).toBe('b0b1b2');
+  });
+
   it('can pause between components', async () => {
     const Row = ({value, index}) => {
       Scheduler.log(value + index);

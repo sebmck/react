@@ -12,16 +12,6 @@ import type {DOMEventName} from './DOMEventNames';
 
 import {allNativeEvents, registerTwoPhaseEvent} from './EventRegistry';
 import {
-  ANIMATION_CANCEL,
-  ANIMATION_END,
-  ANIMATION_ITERATION,
-  ANIMATION_START,
-  TRANSITION_CANCEL,
-  TRANSITION_END,
-  TRANSITION_RUN,
-  TRANSITION_START,
-} from './DOMEventNames';
-import {
   SyntheticEvent,
   SyntheticKeyboardEvent,
   SyntheticFocusEvent,
@@ -90,6 +80,19 @@ function registerSimpleEvent(
   simpleEvents.set(domEventName, {reactName, type, EventCtor});
   allNativeEvents.add(domEventName);
   registerTwoPhaseEvent(reactName);
+}
+
+function registerLateEvents(
+  EventCtor: $FlowFixMe,
+  prefix: string,
+  suffixes: Array<string>,
+): void {
+  suffixes.forEach(suffix => {
+    const reactName = 'on' + prefix + suffix;
+    const type: DOMEventName = (prefix + suffix).toLowerCase() as any;
+    simpleEvents.set(type, {reactName, type, EventCtor});
+    registerTwoPhaseEvent(reactName, type);
+  });
 }
 
 export function registerSimpleEvents(): void {
@@ -222,32 +225,20 @@ export function registerSimpleEvents(): void {
   );
   registerSimpleEvent(SyntheticFocusEvent, 'focusin', 'onFocus', 'focus');
   registerSimpleEvent(SyntheticFocusEvent, 'focusout', 'onBlur', 'blur');
-  [
-    [ANIMATION_CANCEL, 'onAnimationCancel'],
-    [ANIMATION_END, 'onAnimationEnd'],
-    [ANIMATION_ITERATION, 'onAnimationIteration'],
-    [ANIMATION_START, 'onAnimationStart'],
-  ].forEach(([domEventName, reactName]) => {
-    registerSimpleEvent(
-      SyntheticAnimationEvent,
-      domEventName,
-      reactName,
-      domEventName,
-    );
-  });
-  [
-    [TRANSITION_RUN, 'onTransitionRun'],
-    [TRANSITION_START, 'onTransitionStart'],
-    [TRANSITION_CANCEL, 'onTransitionCancel'],
-    [TRANSITION_END, 'onTransitionEnd'],
-  ].forEach(([domEventName, reactName]) => {
-    registerSimpleEvent(
-      SyntheticTransitionEvent,
-      domEventName,
-      reactName,
-      domEventName,
-    );
-  });
+  // A change of the theme can start thousands of these at once, and most apps don't
+  // listen to them.
+  registerLateEvents(SyntheticAnimationEvent, 'Animation', [
+    'Cancel',
+    'End',
+    'Iteration',
+    'Start',
+  ]);
+  registerLateEvents(SyntheticTransitionEvent, 'Transition', [
+    'Cancel',
+    'End',
+    'Run',
+    'Start',
+  ]);
 
   setEventPriorities(DiscreteEventPriority, true, [
     'dblclick',

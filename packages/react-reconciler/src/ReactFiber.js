@@ -70,6 +70,7 @@ import {
   IncompleteMode,
   ModesOfOneFiber,
   NotStartedMode,
+  BegunMode,
   PartialChildrenMode,
 } from './ReactTypeOfMode';
 import {
@@ -308,7 +309,7 @@ export function resetWorkInProgress(
   // Reset the effect flags but keep any Placement tags, since that's something
   // that child fiber is setting, not the reconciliation.
   workInProgress.flags &= StaticMask | Placement;
-  workInProgress.mode &= ~PartialChildrenMode;
+  workInProgress.mode &= ~(PartialChildrenMode | BegunMode);
 
   // The effects are no longer valid.
   workInProgress.subtreeFlags = NoFlags;

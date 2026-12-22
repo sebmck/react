@@ -164,7 +164,8 @@ export function dispatchEvent(
     return;
   }
 
-  const blockedOn = findInstanceBlockingEvent(nativeEvent);
+  const nativeEventTarget = getEventTarget(nativeEvent);
+  const blockedOn = findInstanceBlockingTarget(nativeEventTarget);
   if (blockedOn !== null) {
     (eventReplaying as any as EventReplaying).dispatchBlockedEvent(
       blockedOn,
@@ -181,17 +182,11 @@ export function dispatchEvent(
     nativeEvent,
     return_targetInst,
     targetContainer,
+    nativeEventTarget,
   );
   if (eventReplaying !== null) {
     eventReplaying.clearIfContinuousEvent(domEventName, nativeEvent);
   }
-}
-
-export function findInstanceBlockingEvent(
-  nativeEvent: AnyNativeEvent,
-): null | Container | SuspenseInstance | ActivityInstance {
-  const nativeEventTarget = getEventTarget(nativeEvent);
-  return findInstanceBlockingTarget(nativeEventTarget);
 }
 
 export let return_targetInst: null | Fiber = null;

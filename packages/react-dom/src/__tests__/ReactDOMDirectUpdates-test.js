@@ -989,6 +989,123 @@ describe('ReactDOMDirectUpdates', () => {
     expect(twice.reads).toBeLessThan(reads * 2.5);
   });
 
+  it('keeps the value of a context if something added in it has more to do later', async () => {
+    const Context = React.createContext('default');
+    const Reader = ({value}) => (
+      <i title={value}>{React.useContext(Context)}</i>
+    );
+    const App = ({value}) => (
+      <Context value="outer">
+        <div title={value}>
+          <p title={value}>
+            {value === 1 ? (
+              <Context value="inner">
+                <React.Activity mode="hidden">
+                  <b>later</b>
+                </React.Activity>
+              </Context>
+            ) : null}
+          </p>
+          <p title={value}>
+            <Reader value={value} />
+          </p>
+        </div>
+      </Context>
+    );
+    await render(<App value={0} />);
+    await render(<App value={1} />);
+    expect(container.querySelector('i').textContent).toBe('outer');
+    expect(container.querySelector('b').textContent).toBe('later');
+    const other = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(other);
+    await act(() => otherRoot.render(<Reader value={0} />));
+    expect(other.textContent).toBe('default');
+  });
+
+  it('reads the right context if one element is added in several places', async () => {
+    const Context = React.createContext('default');
+    const Reader = () => {
+      const value = React.useContext(Context);
+      const [first] = React.useState(value);
+      return value + first;
+    };
+    const reader = <Reader />;
+    const Waits = () => React.use(new Promise(() => {}));
+    const App = ({value}) => (
+      <main title={value}>
+        {value === 1
+          ? ['a', 'b', 'c'].map(name => (
+              <Context key={name} value={name}>
+                <i>{reader}</i>
+                {name === 'c' ? (
+                  <React.Suspense fallback="wait">
+                    <Waits />
+                  </React.Suspense>
+                ) : null}
+              </Context>
+            ))
+          : null}
+      </main>
+    );
+    await render(<App value={0} />);
+    await act(() => {
+      ReactDOM.flushSync(() => root.render(<App value={1} />));
+    });
+    expect(container.textContent).toBe('aabbccwait');
+  });
+
+  it('runs effects twice in a StrictMode that was added', async () => {
+    const log = [];
+    const Child = () => {
+      React.useEffect(() => {
+        log.push('effect');
+        return () => log.push('cleanup');
+      }, []);
+      return <b />;
+    };
+    const App = ({value}) => (
+      <main title={value}>
+        {value === 1 ? (
+          <div>
+            <React.StrictMode>
+              <Child />
+            </React.StrictMode>
+          </div>
+        ) : null}
+      </main>
+    );
+    await render(<App value={0} />);
+    await render(<App value={1} />);
+    expect(log).toEqual(__DEV__ ? ['effect', 'cleanup', 'effect'] : ['effect']);
+  });
+
+  it('does not leave rows with the same key in the page', async () => {
+    const Row = ({text}) => <li>{text}</li>;
+    const App = ({keys}) => (
+      <ul title={keys}>
+        {Array.from(keys, (key, i) => (
+          <Row key={key} text={key + i} />
+        ))}
+      </ul>
+    );
+    const update = async keys => {
+      await render(<App keys={keys} />);
+      return container.textContent;
+    };
+    // The duplicate keys are only a warning in development.
+    const {error} = console;
+    console.error = () => {};
+    try {
+      expect(await update('aab')).toBe('a0a1b2');
+      expect(await update('aabc')).toBe('a0a1b2c3');
+      expect(await update('aabcd')).toBe('a0a1b2c3d4');
+      expect(await update('aa')).toBe('a0a1');
+      expect(await update('a')).toBe('a0');
+    } finally {
+      console.error = error;
+    }
+  });
+
   it('reads the right context if one element is in several rows of a paused render', async () => {
     const Context = React.createContext('default');
     const Reader = () => {
@@ -1047,7 +1164,7 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  it('fails once in each parent if several elements cannot be created', async () => {
+  it('stops at the first one if several elements cannot be created', async () => {
     class Boundary extends React.Component {
       state = {error: null};
       static getDerivedStateFromError(error) {
@@ -1093,8 +1210,9 @@ describe('ReactDOMDirectUpdates', () => {
       expect(container.innerHTML).toBe(
         '<section>inner failed<b>1</b></section>',
       );
-      // Once in each parent, and then where it's handled, and again without pausing.
-      expect(calls.length).toBeLessThanOrEqual(count + 2);
+      // The others wait after the first one failed. That one is tried without a fiber and
+      // with one, and both again without pausing before a boundary handles it.
+      expect(calls.length).toBe(4);
     }
   });
 
@@ -1706,7 +1824,7 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  it('does not compare first if the structure changed the last time', async () => {
+  it('compares everything only once if something moves', async () => {
     const {jsx} = require('react/jsx-runtime');
     let reads = 0;
     const App = ({isOpen, text}) => {
@@ -1735,11 +1853,11 @@ describe('ReactDOMDirectUpdates', () => {
       return reads;
     };
     await update({isOpen: false, text: 'a'});
-    // The first time, it only finds out after comparing it.
-    const first = await update({isOpen: true, text: 'a'});
-    const second = await update({isOpen: false, text: 'a'});
-    expect(second).toBeLessThan(first);
-    expect(await update({isOpen: true, text: 'a'})).toBe(second);
+    // It finds out that something moved before it compares anything in there. Comparing
+    // reads each one twice, once from the previous and once from the next props.
+    expect(await update({isOpen: true, text: 'a'})).toBe(2);
+    expect(await update({isOpen: false, text: 'a'})).toBe(2);
+    expect(await update({isOpen: true, text: 'a'})).toBe(2);
     expect(container.textContent).toBe('opena');
     // If only the text changes, it goes back to updating it without fibers.
     await update({isOpen: true, text: 'b'});
@@ -3571,5 +3689,48 @@ describe('ReactDOMDirectUpdates', () => {
     await checkElement({ref: () => {}}, undefined);
     await checkElement({}, null);
     await checkElement({}, undefined);
+  });
+
+  describe('if something has the focus', () => {
+    it('gives it back after a cleanup or a custom element took it', async () => {
+      class Greedy extends HTMLElement {
+        static observedAttributes = ['title'];
+        attributeChangedCallback() {
+          document.getElementById('other').focus();
+        }
+      }
+      customElements.define('greedy-element', Greedy);
+      let update;
+      const App = () => {
+        const [state, setState] = React.useState({});
+        update = setState;
+        React.useLayoutEffect(
+          () => () => document.getElementById('other').focus(),
+          [state.effect],
+        );
+        return (
+          <main title={state.title}>
+            <input id="first" />
+            <input id="other" />
+            <greedy-element title={state.greedy} />
+            {state.isGone ? null : (
+              <b ref={() => () => document.getElementById('other').focus()} />
+            )}
+          </main>
+        );
+      };
+      await render(<App />);
+      const first = document.getElementById('first');
+      [
+        {title: 'a'},
+        {title: 'a', effect: 1},
+        {title: 'a', effect: 1, greedy: 'b'},
+        {title: 'a', effect: 1, greedy: 'b', isGone: true},
+      ].forEach(state => {
+        first.focus();
+        ReactDOM.flushSync(() => update(state));
+        expect(document.activeElement).toBe(first);
+      });
+    });
   });
 });

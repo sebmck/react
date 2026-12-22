@@ -19,8 +19,7 @@ import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import shallowEqual from 'shared/shallowEqual';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
-import {createUnconnectedWork, isSimpleFunctionComponent} from './ReactFiber';
-import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
+import {createUnconnectedWork} from './ReactFiber';
 import {
   DidBailOut,
   renderClassComponent,
@@ -33,7 +32,6 @@ import {isUpdateQueued} from './ReactFiberConcurrentUpdates';
 import {canPassThrough} from './ReactFiberDirectUpdates';
 import {forgetChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
-  DirectUpdate,
   NeedsPropagation,
   NoFlags,
   Passive,
@@ -53,7 +51,6 @@ import {
   currentRenderId,
   hasChildToReuse,
   isMountOutdated,
-  isPausedRenderId,
   isRenderOutdated,
   rememberReplacedWork,
   lastChange,
@@ -65,13 +62,12 @@ import {
 } from './ReactFiberThenable';
 import {shouldPauseRender} from './ReactFiberWorkLoop';
 import {excludeFromProfilerTimer, getProfilerTime} from './ReactProfilerTimer';
-import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
+import {NoMode, ProfileMode} from './ReactTypeOfMode';
 import {
   ClassComponent,
   ContextConsumer,
   ForwardRef,
   FunctionComponent,
-  MemoComponent,
   SimpleMemoComponent,
 } from './ReactWorkTags';
 
@@ -98,18 +94,14 @@ export type EarlyRender = {
   children: any,
   // If it didn't return.
   failure: EarlyFailure | null,
-  // The lanes of updates that it skipped. Its fiber loses them when it begins.
+  // The lanes of updates that it skipped.
   lanes: Lanes,
   // The lanes that it rendered with. Their updates are done once this commits.
   renderedLanes: Lanes,
   // The number of the last change to anything when it rendered.
   change: number,
-  // How many components mounted before it. They render in the order of the page.
-  order: number,
   // A class only has one place for this, so it says which fiber it belongs to.
   work: Fiber,
-  // Whether it's in mountedEarly or updatedEarly.
-  isKept: boolean,
 };
 
 export function isEarlyRenderedType(fiber: Fiber): boolean {
@@ -165,9 +157,7 @@ export function getEarlyRender(work: Fiber): EarlyRender | null {
       ? renderOfInstance
       : null;
   }
-  // It has a list of direct updates once it began.
-  const render = work.stateNode;
-  return (work.flags & DirectUpdate) === NoFlags ? render : null;
+  return work.stateNode;
 }
 
 // Returns the fiber if it was already rendered with these props, or if it's memoized,
@@ -204,8 +194,6 @@ export function getEarlyRenderedProps(current: Fiber): any {
   return work.pendingProps;
 }
 
-let mountCount = 0;
-
 function renderWork(
   // It's null for a component that's added.
   current: Fiber | null,
@@ -218,9 +206,7 @@ function renderWork(
     lanes: 0,
     renderedLanes: renderLanes,
     change: lastChange,
-    order: current === null ? mountCount++ : 0,
     work,
-    isKept: false,
   };
   const isProfiling =
     enableProfilerTimer && (work.mode & ProfileMode) !== NoMode;
@@ -274,7 +260,10 @@ function renderWork(
   if (isProfiling) {
     const duration = getProfilerTime() - startTime;
     work.actualStartTime = startTime;
-    work.actualDuration = work.selfBaseDuration = duration;
+    work.actualDuration = duration;
+    if (render.children !== DidBailOut) {
+      work.selfBaseDuration = duration;
+    }
     excludeFromProfilerTimer(duration);
   }
   if (render.children !== DidBailOut) {
@@ -285,179 +274,43 @@ function renderWork(
   return render;
 }
 
-// Renders a component that an update adds. Returns null if there's more to do than to
-// create what it returned.
+// If something that was added without a fiber around it threw, the components in it that
+// did render don't have to again. These are by their props, in the order of the tree, because
+// an element can be used more than once.
+let mounts: Map<any, Array<EarlyRender>> = new Map();
+
+// Renders a component that an update adds, before it begins. Returns false if it threw or
+// suspended.
 export function mountEarly(
   fiber: Fiber,
   renderLanes: Lanes,
-): EarlyRender | null {
-  const existing = getEarlyRender(fiber);
-  if (existing !== null) {
-    return isMountComplete(fiber, existing) ? existing : null;
+  rendered: Array<EarlyRender>,
+): boolean {
+  let render = getEarlyRender(fiber);
+  if (render === null) {
+    render = renderWork(null, fiber, renderLanes);
   }
-  fiber.flags = NoFlags;
-  let type = fiber.type;
-  if (fiber.tag === MemoComponent) {
-    if (type.compare !== null || !isSimpleFunctionComponent(type.type)) {
-      return null;
-    }
-    type = type.type;
-  }
-  if (
-    shouldPauseRender() ||
-    (__DEV__ &&
-      fiber.tag !== ForwardRef &&
-      fiber.tag !== ClassComponent &&
-      needsMountWarning(type))
-  ) {
-    return null;
-  }
-  if (fiber.tag === MemoComponent) {
-    // The same as when it mounts with a fiber.
-    fiber.tag = SimpleMemoComponent;
-    fiber.type = __DEV__ ? resolveTypeForHotReloading(type) : type;
-  }
-  const render = renderWork(null, fiber, renderLanes);
-  return isMountComplete(fiber, render) ? render : null;
+  rendered.push(render);
+  return render.failure === null;
 }
 
-// Whether all that's left is to create what it returned.
-function isMountComplete(fiber: Fiber, render: EarlyRender): boolean {
-  return !(
-    render.failure !== null ||
-    render.lanes !== NoLanes ||
-    needsFiberForEffects(fiber) ||
-    // Those run twice when they mount.
-    (__DEV__ &&
-      (fiber.mode & StrictEffectsMode) !== NoMode &&
-      (fiber.flags & (Update | Passive)) !== NoFlags)
-  );
-}
-
-// The normal way to mount a function component warns about these.
-function needsMountWarning(type: any): boolean {
-  return (
-    type.contextTypes != null ||
-    type.childContextTypes != null ||
-    type.contextType != null ||
-    typeof type.getDerivedStateFromProps === 'function' ||
-    (type.prototype != null && typeof type.prototype.render === 'function')
-  );
-}
-
-// If something that was added needs a fiber after all, its components don't have to
-// render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once. Then they're taken in the order in which they
-// rendered, which is the one of the page. What created the element can render again before
-// that, so nothing in here keeps these in memory.
-type EarlyMounts = WeakMap<any, Array<EarlyRender>>;
-let mountedEarly: EarlyMounts | null = null;
-// The same for components that were there already. Their permanent fibers point to these,
-// until another render works on them.
-let updatedEarly: Array<Fiber> = [];
-let keptEarlyId = 0;
-
-export type KeptEarlyRenders = {
-  mounts: EarlyMounts | null,
-  updates: Array<Fiber>,
-};
-
-function startKeeping(): void {
-  if (keptEarlyId !== currentRenderId) {
-    forgetKeptEarlyRenders();
-    keptEarlyId = currentRenderId;
-  }
-}
-
-export function keepUpdate(work: Fiber): void {
-  startKeeping();
-  const render = getEarlyRender(work);
-  if (render !== null && !render.isKept) {
-    render.isKept = true;
-    updatedEarly.push(work);
-  }
-}
-
-// Called when a render is done, or gives up.
-export function forgetKeptEarlyRenders(): void {
-  mountedEarly = null;
-  updatedEarly.length = 0;
-}
-
-// Called when a render is paused. Other renders come before it continues.
-export function takeKeptEarlyRenders(id: number): KeptEarlyRenders | null {
-  if (keptEarlyId !== id) {
-    return null;
-  }
-  const kept = {
-    mounts: mountedEarly,
-    // Without those that began, or that rendered again since.
-    updates: updatedEarly.filter(work => {
-      const render = getEarlyRender(work);
-      return (
-        render !== null &&
-        render.isKept &&
-        work.alternate !== null &&
-        work.alternate.alternate === work
-      );
-    }),
-  };
-  forgetKeptEarlyRenders();
-  return kept;
-}
-
-// Called when it continues, after the fibers in its tree are connected.
-export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
-  mountedEarly = kept.mounts;
-  updatedEarly = kept.updates;
-  keptEarlyId = currentRenderId;
-  for (let i = 0; i < updatedEarly.length; i++) {
-    const work = updatedEarly[i];
-    const permanent = work.alternate;
-    if (
-      permanent !== null &&
-      (permanent.alternate === null ||
-        permanent.alternate.renderId !== currentRenderId)
-    ) {
-      // Another paused render may still need that one.
-      rememberReplacedWork(permanent.alternate);
-      permanent.alternate = work;
-      work.childLanes = permanent.childLanes;
-    }
-  }
-}
-
-export function keepMounts(fiber: Fiber): void {
-  startKeeping();
-  const render = getEarlyRender(fiber);
-  if (render !== null && !render.isKept) {
-    render.isKept = true;
-    const props = fiber.pendingProps;
-    const allMounts: EarlyMounts = mountedEarly || new WeakMap();
-    mountedEarly = allMounts;
-    const mounts = allMounts.get(props);
-    if (mounts === undefined) {
-      allMounts.set(props, [render]);
+export function keepMounts(rendered: Array<EarlyRender>): void {
+  for (let i = 0; i < rendered.length; i++) {
+    const render = rendered[i];
+    const {work} = render;
+    setEarlyRender(work, render);
+    const others = mounts.get(work.pendingProps);
+    if (others === undefined) {
+      mounts.set(work.pendingProps, [render]);
     } else {
-      // The one that needs a fiber is kept before those that were added in front of it.
-      let index = mounts.length;
-      while (index > 0 && mounts[index - 1].order > render.order) {
-        index--;
-      }
-      mounts.splice(index, 0, render);
+      others.push(render);
     }
-  }
-  let child = fiber.child;
-  while (child !== null) {
-    keepMounts(child);
-    child = child.sibling;
   }
 }
 
-// What it rendered with isn't needed anymore.
-export function finishEarlyMount(fiber: Fiber): void {
-  if (isEarlyRenderedType(fiber)) {
-    setEarlyRender(fiber, null);
+export function forgetMounts(): void {
+  if (mounts.size !== 0) {
+    mounts = new Map();
   }
 }
 
@@ -466,35 +319,29 @@ export function takeMount(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber | null {
-  if (mountedEarly === null || keptEarlyId !== currentRenderId) {
+  const renders = mounts.size !== 0 ? mounts.get(element.props) : undefined;
+  if (renders === undefined || renders.length === 0) {
     return null;
   }
-  const mounts = mountedEarly.get(element.props);
-  if (mounts === undefined || mounts.length === 0) {
-    return null;
-  }
-  const render: EarlyRender = mounts.shift() as any;
-  const fiber = render.work;
-  if (getEarlyRender(fiber) !== render) {
-    return null;
-  }
-  render.isKept = false;
+  const {work, change} = renders.shift() as any;
   if (
-    fiber.elementType !== element.type ||
-    isMountOutdated(fiber, render.change) ||
-    fiber.key !== element.key
+    work.elementType !== element.type ||
+    work.key !== element.key ||
+    isMountOutdated(work, change)
   ) {
     return null;
   }
-  fiber.mode = mode;
-  fiber.lanes = lanes;
-  fiber.child = fiber.sibling = null;
-  fiber.index = 0;
+  // It may have begun and completed.
+  work.mode = mode;
+  work.lanes = lanes;
+  work.child = work.sibling = null;
+  work.index = work.childLanes = 0;
+  work.subtreeFlags = NoFlags;
   if (enableProfilerTimer && (mode & ProfileMode) !== NoMode) {
     // Without what's inside of it, because that's added again.
-    fiber.actualDuration = fiber.selfBaseDuration;
+    work.actualDuration = work.selfBaseDuration;
   }
-  return fiber;
+  return work;
 }
 
 // Returns null if it can't render yet.
@@ -521,8 +368,8 @@ export function renderEarly(
   return work;
 }
 
-// Called when it needs its fiber after all. The next time that it's compared, or when the
-// fiber begins, it finds what it rendered.
+// Called when it needs its fiber after all. When that begins, or when it's compared again,
+// it finds what it rendered.
 export function connectEarlyWork(permanent: Fiber, work: Fiber): void {
   const previousWork = permanent.alternate;
   if (previousWork === work) {
@@ -530,20 +377,6 @@ export function connectEarlyWork(permanent: Fiber, work: Fiber): void {
   }
   rememberReplacedWork(previousWork);
   permanent.alternate = work;
-}
-
-// Called when what it rendered goes in the list.
-export function disconnectEarlyWork(permanent: Fiber, work: Fiber): void {
-  const previousWork = permanent.alternate;
-  if (previousWork === work) {
-    permanent.alternate = null;
-  } else if (
-    previousWork !== null &&
-    // It's still a part of that one.
-    !isPausedRenderId(previousWork.renderId)
-  ) {
-    releaseWork(permanent);
-  }
 }
 
 // Nothing uses this work anymore. The instance of a class stays, so it has to forget it.
@@ -659,9 +492,7 @@ export function commitEarlyRender(
     const {renderedLanes} = getEarlyRender(work) as any;
     finishLanes(permanent, renderedLanes, parentWithFiber);
   }
-  if (work.tag === ClassComponent) {
-    setEarlyRender(work, null);
-  }
+  setEarlyRender(work, null);
   const {type, memoizedState, updateQueue, dependencies} = permanent;
   permanent.type = work.type;
   permanent.memoizedState = work.memoizedState;
@@ -675,6 +506,11 @@ export function commitEarlyRender(
   work.dependencies = dependencies;
 }
 
+// Called when its children were compared as well, and one of them needs a fiber.
+export function beginEarlyWork(work: Fiber): void {
+  work.lanes = (getEarlyRender(work) as any).lanes;
+}
+
 // Called when the fiber begins after all.
 export function takeEarlyRender(workInProgress: Fiber): EarlyRender | null {
   const render = getEarlyRender(workInProgress);
@@ -683,7 +519,7 @@ export function takeEarlyRender(workInProgress: Fiber): EarlyRender | null {
     if (enableProfilerTimer && (workInProgress.mode & ProfileMode) !== NoMode) {
       // The timer that's running now is for the same component. So it's as if that had
       // started earlier.
-      const duration: number = workInProgress.selfBaseDuration as any;
+      const duration: number = workInProgress.actualDuration as any;
       (workInProgress as any).actualDuration -= duration;
       excludeFromProfilerTimer(-duration);
     }

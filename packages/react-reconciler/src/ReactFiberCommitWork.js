@@ -105,7 +105,6 @@ import {
   AffectedParentLayout,
   ViewTransitionNamedStatic,
   PortalStatic,
-  PassiveStatic,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -234,15 +233,8 @@ import {
   resetInsertionPoints,
 } from './ReactFiberCommitHostEffects';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
-import {
-  Added,
-  Updated,
-  Removed,
-  forEachDirectUpdate,
-  getFirstUpdate,
-} from './ReactFiberDirectUpdates';
+import {forEachDirectUpdate, getFirstUpdate} from './ReactFiberDirectUpdates';
 import {getPlainNodes} from './ReactFiberPlainElements';
-import {getFlagsOfTree} from './ReactFiberDirectChildren';
 import {
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
@@ -338,7 +330,15 @@ export function commitBeforeMutationEffects(
   firstChild: Fiber,
   committedLanes: Lanes,
 ): void {
-  prepareForCommit(root.containerInfo);
+  const flags = firstChild.flags | firstChild.subtreeFlags;
+  prepareForCommit(
+    root.containerInfo,
+    // If only elements change, no effects or refs run while they do.
+    (flags &
+      (BeforeMutationMask | MutationMask | Callback) &
+      ~(HostUpdate | DirectUpdate)) !==
+      NoFlags,
+  );
 
   if ((hydration as any) !== null) {
     hydration.commitHostHydratedInstances(firstChild);
@@ -347,9 +347,7 @@ export function commitBeforeMutationEffects(
   const isViewTransitionEligible =
     includesOnlyViewTransitionEligibleLanes(committedLanes) &&
     // If only the state of components changed, nothing on the page can move.
-    ((firstChild.flags | firstChild.subtreeFlags) &
-      (MutationMask & ~DirectUpdate)) !==
-      NoFlags;
+    (flags & (MutationMask & ~DirectUpdate)) !== NoFlags;
 
   nextEffect = firstChild;
   commitBeforeMutationEffects_begin(isViewTransitionEligible);
@@ -2599,19 +2597,17 @@ function commitDirectLayoutEffects(
 ): ListedUpdate | null {
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, change, work} = update;
-    if (change === Added) {
+    const {fiber, flags, work} = update;
+    if ((flags & Placement) !== NoFlags) {
       commitLayoutEffectOnFiber(root, null, fiber, lanes);
-    } else if (change === Updated) {
-      if (work !== null && hasEffectsInPhase(work, Update)) {
-        commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
-      }
-      if (
-        update.ref !== undefined &&
-        (fiber.tag === HostComponent || fiber.tag === ClassComponent)
-      ) {
-        safelyAttachRef(fiber, fiber.return);
-      }
+    } else if (work !== null && hasEffectsInPhase(work, Update)) {
+      commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
+    }
+    if (
+      update.ref !== undefined &&
+      (fiber.tag === HostComponent || fiber.tag === ClassComponent)
+    ) {
+      safelyAttachRef(fiber, fiber.return);
     }
     update = update.next;
   }
@@ -3209,7 +3205,7 @@ function commitDirectPassiveMountEffects(
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
-    if (update.change === Added) {
+    if ((update.flags & Placement) !== NoFlags) {
       commitPassiveMountOnFiber(
         root,
         fiber,
@@ -3469,16 +3465,16 @@ function commitPassiveMountOnFiber(
           profilerInstance.passiveEffectDuration += bubbleNestedEffectDurations(
             prevProfilerEffectDuration,
           );
-        }
 
-        commitProfilerPostCommit(
-          finishedWork,
-          finishedWork.alternate,
-          // This value will still reflect the previous commit phase.
-          // It does not get reset until the start of the next commit phase.
-          commitStartTime,
-          profilerInstance.passiveEffectDuration,
-        );
+          commitProfilerPostCommit(
+            finishedWork,
+            finishedWork.alternate,
+            // This value will still reflect the previous commit phase.
+            // It does not get reset until the start of the next commit phase.
+            commitStartTime,
+            profilerInstance.passiveEffectDuration,
+          );
+        }
       } else {
         recursivelyTraversePassiveMountEffects(
           finishedRoot,
@@ -4258,14 +4254,9 @@ function commitDirectPassiveUnmountEffects(
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
-    if (update.change === Removed) {
-      if ((getFlagsOfTree(fiber) & PassiveStatic) !== NoFlags) {
-        nextEffect = fiber;
-        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
-          fiber,
-          update.props,
-        );
-      }
+    if ((update.flags & ChildDeletion) !== NoFlags) {
+      nextEffect = fiber;
+      commitPassiveUnmountEffectsInsideOfDeletedTree_begin(fiber, update.props);
     } else if (work !== null && hasEffectsInPhase(work, Passive)) {
       commitEffects(fiber, work, commitPassiveUnmountEffectsOfUpdate);
     }
@@ -4311,7 +4302,7 @@ function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
   }
 
   let update =
-    (parentFiber.flags & Passive) !== NoFlags
+    (parentFiber.flags & (Passive | ChildDeletion)) !== NoFlags
       ? getFirstUpdate(parentFiber)
       : null;
   // TODO: Split PassiveMask into separate masks for mount and unmount?

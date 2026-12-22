@@ -510,6 +510,39 @@ describe('ReactDOMViewTransition', () => {
       expect(onEnter).not.toHaveBeenCalled();
     });
 
+    it('does not animate one inside of an element because something next to that changes', async () => {
+      const onUpdate = jest.fn();
+      let show;
+      const Panel = React.memo(() => {
+        const [isShown, setIsShown] = React.useState(false);
+        show = () => setIsShown(true);
+        return (
+          <div>
+            {isShown && (
+              <ViewTransition onUpdate={onUpdate}>
+                <i>shown</i>
+              </ViewTransition>
+            )}
+          </div>
+        );
+      });
+      const App = ({text}) => (
+        <>
+          <b>{text}</b>
+          <Panel />
+        </>
+      );
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App text="a" />));
+      // It's the first one on the page.
+      await act(() => ReactDOM.flushSync(show));
+      const startViewTransition = jest.spyOn(document, 'startViewTransition');
+      await act(() => startTransition(() => root.render(<App text="b" />)));
+      expect(container.textContent).toBe('bshown');
+      expect(startViewTransition).not.toHaveBeenCalled();
+      expect(onUpdate).not.toHaveBeenCalled();
+    });
+
     it('restores the names of what stays if something next to it is removed', async () => {
       const onUpdate = jest.fn();
       const App = ({items}) => (

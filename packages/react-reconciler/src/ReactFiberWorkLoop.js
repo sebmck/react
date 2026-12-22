@@ -143,8 +143,11 @@ import {
   HostSingleton,
 } from './ReactWorkTags';
 import {
+  ViewTransitionStatic,
   NoFlags,
+  DirectUpdate,
   Incomplete,
+  Placement,
   StoreConsistency,
   HostEffectMask,
   ForceClientRender,
@@ -327,6 +330,7 @@ import {
   startProfilerTimer,
   stopProfilerTimerIfRunningAndRecordDuration,
   stopProfilerTimerIfRunningAndRecordIncompleteDuration,
+  pauseProfilerTimer,
   trackSuspendedTime,
   startYieldTimer,
   yieldStartTime,
@@ -417,7 +421,7 @@ import {
   ContinueWithChildren,
   RenderFromCurrent,
   didResumePausedRender,
-  getAttempt,
+  getAttemptToKeep,
   trackChangesOfCommit,
   discardPausedRenders,
   discardAllBehindFallbacks,
@@ -433,12 +437,15 @@ import {
   keepMemoCache,
   rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
+import {discardDirectUpdates, getFirstUpdate} from './ReactFiberDirectUpdates';
+import type {EarlyRender} from './ReactFiberEarlyRender';
 import {
-  Added,
-  discardDirectUpdates,
-  getFirstUpdate,
-} from './ReactFiberDirectUpdates';
-import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
+  getEarlyRenderedWork,
+  isEarlyRenderedType,
+  keepMounts,
+  mountEarly,
+  takeEarlyRender,
+} from './ReactFiberEarlyRender';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
 
@@ -1687,9 +1694,9 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
       // can still be what's on the page, with the values from before.
       let update = getFirstUpdate(node);
       for (; update !== null; update = update.next) {
-        const {fiber, change, work} = update;
+        const {fiber, flags, work} = update;
         if (
-          change === Added
+          (flags & Placement) !== NoFlags
             ? !isRenderConsistentWithExternalStores(fiber)
             : work !== null && readsChangedStore(work)
         ) {
@@ -1977,7 +1984,7 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
   ) {
     return null;
   }
-  const render = getAttempt();
+  const render = getAttemptToKeep();
   render.root = root.current.alternate as any;
   render.lanes = lanes;
   render.entangledLanes = entangledLanes;
@@ -2026,7 +2033,7 @@ function pauseForHydration(
 // isn't told about.
 export function discardUncommittedRenders(root: FiberRoot): void {
   if (workInProgressRoot === root) {
-    getAttempt().mustStartOver = true;
+    getAttemptToKeep().mustStartOver = true;
   }
   root.finishedRender = null;
   discardPausedRenders(root);
@@ -3013,6 +3020,7 @@ function performUnitOfWork(unitOfWork: Fiber): void {
       case ContinueWithChildren:
         resetToOwnDuration(unitOfWork);
         pushResumedWork(unitOfWork, entangledRenderLanes);
+        takeEarlyRender(unitOfWork);
         addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);
         if (
           unitOfWork.child !== null &&
@@ -3086,6 +3094,93 @@ function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
   }
 }
 
+// Creates something new while its parent is compared, with everything in it. Returns false
+// if that has to happen with a fiber around it instead, because it threw or suspended.
+export function mountDirectly(fiber: Fiber): boolean {
+  let unit: Fiber = fiber;
+  const isProfiling =
+    enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode;
+  const continueTimer = isProfiling ? pauseProfilerTimer() : null;
+  const rendered: Array<EarlyRender> = [];
+  try {
+    while (true) {
+      if (
+        isEarlyRenderedType(unit) &&
+        // Its effects run twice, and only what has a fiber around it is found for that.
+        ((__DEV__ && (unit.mode & StrictEffectsMode) !== NoMode) ||
+          !mountEarly(unit, entangledRenderLanes, rendered))
+      ) {
+        break;
+      }
+      if (isProfiling) {
+        startProfilerTimer(unit);
+      }
+      let next = __DEV__
+        ? runWithFiberInDEV(unit, beginWork, null, unit, entangledRenderLanes)
+        : beginWork(null, unit, entangledRenderLanes);
+      unit.memoizedProps = unit.pendingProps;
+      if (isProfiling) {
+        stopProfilerTimerIfRunningAndRecordDuration(unit);
+      }
+      while (next === null) {
+        if (isProfiling) {
+          startProfilerTimer(unit);
+        }
+        next = __DEV__
+          ? runWithFiberInDEV(
+              unit,
+              completeWork,
+              null,
+              unit,
+              entangledRenderLanes,
+            )
+          : completeWork(null, unit, entangledRenderLanes);
+        if (isProfiling) {
+          stopProfilerTimerIfRunningAndRecordIncompleteDuration(unit);
+        }
+        if (next === null) {
+          if (unit === fiber) {
+            if (
+              (unit.lanes | unit.childLanes) === NoLanes &&
+              ((unit.flags | unit.subtreeFlags) & ViewTransitionStatic) ===
+                NoFlags
+            ) {
+              return true;
+            }
+            // Its parents have to know that there's more to do later, or a view transition
+            // that the next element around it hides from the others. Everything in here
+            // completed, so nothing is left on the stack.
+            keepMounts(rendered);
+            return false;
+          }
+          next = unit.sibling;
+          if (next === null) {
+            unit = unit.return as any;
+          }
+        }
+      }
+      unit = next;
+    }
+  } catch (thrownValue) {
+    if (thrownValue === SuspenseException) {
+      getSuspendedThenable();
+    }
+    resetHooksAfterThrow();
+  } finally {
+    if (continueTimer !== null) {
+      continueTimer();
+    }
+  }
+  resetSuspendedWorkLoopOnUnwind(unit);
+  keepMounts(rendered);
+  while (unit !== fiber) {
+    unwindInterruptedWork(null, unit, entangledRenderLanes);
+    unit = unit.return as any;
+  }
+  unwindInterruptedWork(null, fiber, entangledRenderLanes);
+  return false;
+}
+
 function replaySuspendedUnitOfWork(unitOfWork: Fiber): void {
   // This is a fork of performUnitOfWork specifcally for replaying a fiber that
   // just suspended.
@@ -3127,7 +3222,7 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
         unitOfWork.pendingProps,
         Component,
         context,
-        workInProgressRootRenderLanes,
+        entangledRenderLanes,
       );
       break;
     }
@@ -3143,7 +3238,7 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
         unitOfWork.pendingProps,
         Component,
         unitOfWork.ref,
-        workInProgressRootRenderLanes,
+        entangledRenderLanes,
       );
       break;
     }
@@ -3509,7 +3604,9 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // happen synchronously.
       returnFiber.flags |= Incomplete;
       returnFiber.subtreeFlags = NoFlags;
-      returnFiber.deletions = null;
+      if ((returnFiber.flags & DirectUpdate) === NoFlags) {
+        returnFiber.deletions = null;
+      }
     }
 
     if (!skipSiblings) {
@@ -4661,6 +4758,9 @@ export function flushPendingEffects(): boolean {
     }
     pendingViewTransition = null;
     pendingDelayedCommitReason = ABORTED_VIEW_TRANSITION_COMMIT;
+  }
+  if (pendingEffectsStatus === NO_PENDING_EFFECTS) {
+    return false;
   }
   flushGestureMutations();
   flushGestureAnimations();
