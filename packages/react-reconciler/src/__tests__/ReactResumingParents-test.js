@@ -275,4 +275,42 @@ describe('ReactResumingParents', () => {
       </div>,
     );
   });
+
+  it('notices a store that changed after a new page that waits was called again', async () => {
+    let value = 'old';
+    // Nothing is subscribed before it's on the screen, so only React can notice.
+    const subscribe = () => () => {};
+    const seen = [];
+    function Reader() {
+      const current = React.useSyncExternalStore(subscribe, () => value);
+      React.useLayoutEffect(() => {
+        seen.push(current);
+      });
+      return <u>{current}</u>;
+    }
+    let resolve;
+    const promise = new Promise(_resolve => {
+      resolve = _resolve;
+    });
+    function Data() {
+      return React.use(promise);
+    }
+    const root = await renderApp(() => (
+      <React.Suspense fallback="Loading">
+        <Reader />
+        <Data />
+      </React.Suspense>
+    ));
+    await act(() => setPage(1));
+    await act(() => ReactNoop.flushSync(() => setText('a')));
+    value = 'new';
+    await act(() => resolve('data'));
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <i>a</i>
+        <u>new</u>data
+      </div>,
+    );
+    expect(seen).toEqual(['new']);
+  });
 });

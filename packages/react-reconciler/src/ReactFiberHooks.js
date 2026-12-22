@@ -1503,8 +1503,10 @@ function useSyncExternalStore<T>(
     if (
       !isHydrating &&
       // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused.
-      (isNew || !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+      // can be blocking, but this render can still be paused. And what mounts next to
+      // something that suspends is kept until later, also if it's called again before that.
+      (currentHook === null ||
+        !includesBlockingLane(getWorkInProgressRootRenderLanes()))
     ) {
       pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
     }
