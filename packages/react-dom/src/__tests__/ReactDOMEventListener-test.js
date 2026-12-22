@@ -1520,4 +1520,39 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
+  // https://github.com/react/react/issues/21559
+  it('should ignore an event of a text that was removed by an earlier listener', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    const onClick = jest.fn();
+    const errors = [];
+    const onError = event => {
+      event.preventDefault();
+      errors.push(event.message);
+    };
+    window.addEventListener('error', onError);
+    try {
+      await act(() => {
+        root.render(
+          <div onClick={onClick}>
+            {'some '}
+            {'text'}
+          </div>,
+        );
+      });
+      const text = container.firstChild.lastChild;
+      text.addEventListener('click', () => {
+        root.unmount();
+        text.remove();
+      });
+      text.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(errors).toEqual([]);
+      expect(onClick).toHaveBeenCalledTimes(0);
+    } finally {
+      window.removeEventListener('error', onError);
+      document.body.removeChild(container);
+    }
+  });
+
 });
