@@ -1749,6 +1749,86 @@ function dispatchActionState<S, P>(
   }
 }
 
+function runInTransition(
+  run: (transition: Transition) => void,
+  // It's null if this continues an earlier transition.
+  options: StartTransitionOptions | void | null,
+): void {
+  const prevTransition = ReactSharedInternals.T;
+  const currentTransition: Transition = {} as any;
+  if (enableViewTransition) {
+    currentTransition.types =
+      prevTransition !== null
+        ? // If we're a nested transition, we should use the same set as the parent
+          // since we're conceptually always joined into the same entangled transition.
+          // In practice, this only matters if we add transition types in the inner
+          // without setting state. In that case, the inner transition can finish
+          // without waiting for the outer.
+          prevTransition.types
+        : null;
+  }
+  if (enableGestureTransition) {
+    currentTransition.gesture = null;
+  }
+  if (enableTransitionTracing) {
+    currentTransition.name =
+      options != null && options.name !== undefined ? options.name : null;
+    currentTransition.startTime = options === null ? -1 : now();
+  }
+  if (__DEV__) {
+    currentTransition._updatedFibers = new Set();
+  }
+
+  ReactSharedInternals.T = currentTransition;
+  try {
+    run(currentTransition);
+  } finally {
+    if (prevTransition !== null && currentTransition.types !== null) {
+      // If we created a new types set in the inner transition, we transfer it to the parent
+      // since they should share the same set. They're conceptually entangled.
+      if (__DEV__) {
+        if (
+          prevTransition.types !== null &&
+          prevTransition.types !== currentTransition.types
+        ) {
+          // Just assert that assumption holds that we're not overriding anything.
+          console.error(
+            'We expected inner Transitions to have transferred the outer types set and ' +
+              'that you cannot add to the outer Transition while inside the inner.' +
+              'This is a bug in React.',
+          );
+        }
+      }
+      prevTransition.types = currentTransition.types;
+    }
+    ReactSharedInternals.T = prevTransition;
+
+    if (__DEV__) {
+      if (prevTransition === null && currentTransition._updatedFibers) {
+        const updatedFibersCount = currentTransition._updatedFibers.size;
+        currentTransition._updatedFibers.clear();
+        if (updatedFibersCount > 10) {
+          console.warn(
+            'Detected a large number of updates inside startTransition. ' +
+              'If this is due to a subscription please re-write it to use React provided hooks. ' +
+              'Otherwise concurrent mode guarantees are off the table.',
+          );
+        }
+      }
+    }
+  }
+}
+
+// Tells the rest of React what an action returned, in case it's async.
+function callAction(transition: Transition, action: () => mixed): any {
+  const returnValue = action();
+  const onStartTransitionFinish = ReactSharedInternals.S;
+  if (onStartTransitionFinish !== null) {
+    onStartTransitionFinish(transition, returnValue);
+  }
+  return returnValue;
+}
+
 function runActionStateAction<S, P>(
   actionQueue: ActionStateQueue<S, P>,
   node: ActionStateQueueNode<S, P>,
@@ -1767,75 +1847,17 @@ function runActionStateAction<S, P>(
     // The original dispatch was part of a transition. We restore its
     // transition context here.
 
-    // This is a fork of startTransition
-    const prevTransition = ReactSharedInternals.T;
-    const currentTransition: Transition = {} as any;
-    if (enableViewTransition) {
-      currentTransition.types =
-        prevTransition !== null
-          ? // If we're a nested transition, we should use the same set as the parent
-            // since we're conceptually always joined into the same entangled transition.
-            // In practice, this only matters if we add transition types in the inner
-            // without setting state. In that case, the inner transition can finish
-            // without waiting for the outer.
-            prevTransition.types
-          : null;
-    }
-    if (enableGestureTransition) {
-      currentTransition.gesture = null;
-    }
-    if (enableTransitionTracing) {
-      currentTransition.name = null;
-      currentTransition.startTime = -1;
-    }
-    if (__DEV__) {
-      currentTransition._updatedFibers = new Set();
-    }
-    ReactSharedInternals.T = currentTransition;
-    try {
-      const returnValue = action(prevState, payload);
-      const onStartTransitionFinish = ReactSharedInternals.S;
-      if (onStartTransitionFinish !== null) {
-        onStartTransitionFinish(currentTransition, returnValue);
+    runInTransition(currentTransition => {
+      try {
+        handleActionReturnValue(
+          actionQueue,
+          node,
+          callAction(currentTransition, () => action(prevState, payload)),
+        );
+      } catch (error) {
+        onActionError(actionQueue, node, error);
       }
-      handleActionReturnValue(actionQueue, node, returnValue);
-    } catch (error) {
-      onActionError(actionQueue, node, error);
-    } finally {
-      if (prevTransition !== null && currentTransition.types !== null) {
-        // If we created a new types set in the inner transition, we transfer it to the parent
-        // since they should share the same set. They're conceptually entangled.
-        if (__DEV__) {
-          if (
-            prevTransition.types !== null &&
-            prevTransition.types !== currentTransition.types
-          ) {
-            // Just assert that assumption holds that we're not overriding anything.
-            console.error(
-              'We expected inner Transitions to have transferred the outer types set and ' +
-                'that you cannot add to the outer Transition while inside the inner.' +
-                'This is a bug in React.',
-            );
-          }
-        }
-        prevTransition.types = currentTransition.types;
-      }
-      ReactSharedInternals.T = prevTransition;
-
-      if (__DEV__) {
-        if (prevTransition === null && currentTransition._updatedFibers) {
-          const updatedFibersCount = currentTransition._updatedFibers.size;
-          currentTransition._updatedFibers.clear();
-          if (updatedFibersCount > 10) {
-            console.warn(
-              'Detected a large number of updates inside startTransition. ' +
-                'If this is due to a subscription please re-write it to use React provided hooks. ' +
-                'Otherwise concurrent mode guarantees are off the table.',
-            );
-          }
-        }
-      }
-    }
+    }, null);
   } else {
     // The original dispatch was not part of a transition.
     try {
@@ -2572,138 +2594,76 @@ function startTransition<S>(
     higherEventPriority(previousPriority, ContinuousEventPriority),
   );
 
-  const prevTransition = ReactSharedInternals.T;
-  const currentTransition: Transition = {} as any;
-  if (enableViewTransition) {
-    currentTransition.types =
-      prevTransition !== null
-        ? // If we're a nested transition, we should use the same set as the parent
-          // since we're conceptually always joined into the same entangled transition.
-          // In practice, this only matters if we add transition types in the inner
-          // without setting state. In that case, the inner transition can finish
-          // without waiting for the outer.
-          prevTransition.types
-        : null;
-  }
-  if (enableGestureTransition) {
-    currentTransition.gesture = null;
-  }
-  if (enableTransitionTracing) {
-    currentTransition.name =
-      options !== undefined && options.name !== undefined ? options.name : null;
-    currentTransition.startTime = now();
-  }
-  if (__DEV__) {
-    currentTransition._updatedFibers = new Set();
-  }
+  runInTransition(currentTransition => {
+    // We don't really need to use an optimistic update here, because we
+    // schedule a second "revert" update below (which we use to suspend the
+    // transition until the async action scope has finished). But we'll use an
+    // optimistic update anyway to make it less likely the behavior accidentally
+    // diverges; for example, both an optimistic update and this one should
+    // share the same lane.
+    dispatchOptimisticSetState(fiber, false, queue, pendingState);
 
-  // We don't really need to use an optimistic update here, because we
-  // schedule a second "revert" update below (which we use to suspend the
-  // transition until the async action scope has finished). But we'll use an
-  // optimistic update anyway to make it less likely the behavior accidentally
-  // diverges; for example, both an optimistic update and this one should
-  // share the same lane.
-  ReactSharedInternals.T = currentTransition;
-  dispatchOptimisticSetState(fiber, false, queue, pendingState);
+    try {
+      const returnValue = callAction(currentTransition, callback);
 
-  try {
-    const returnValue = callback();
-    const onStartTransitionFinish = ReactSharedInternals.S;
-    if (onStartTransitionFinish !== null) {
-      onStartTransitionFinish(currentTransition, returnValue);
-    }
-
-    // Check if we're inside an async action scope. If so, we'll entangle
-    // this new action with the existing scope.
-    //
-    // If we're not already inside an async action scope, and this action is
-    // async, then we'll create a new async scope.
-    //
-    // In the async case, the resulting render will suspend until the async
-    // action scope has finished.
-    if (
-      returnValue !== null &&
-      typeof returnValue === 'object' &&
-      typeof returnValue.then === 'function'
-    ) {
-      const thenable = returnValue as any as Thenable<mixed>;
-      if (__DEV__) {
-        // Keep track of the number of async transitions still running so we can warn.
-        ReactSharedInternals.asyncTransitions++;
-        thenable.then(releaseAsyncTransition, releaseAsyncTransition);
+      // Check if we're inside an async action scope. If so, we'll entangle
+      // this new action with the existing scope.
+      //
+      // If we're not already inside an async action scope, and this action is
+      // async, then we'll create a new async scope.
+      //
+      // In the async case, the resulting render will suspend until the async
+      // action scope has finished.
+      if (
+        returnValue !== null &&
+        typeof returnValue === 'object' &&
+        typeof returnValue.then === 'function'
+      ) {
+        const thenable = returnValue as any as Thenable<mixed>;
+        if (__DEV__) {
+          // Keep track of the number of async transitions still running so we can warn.
+          ReactSharedInternals.asyncTransitions++;
+          thenable.then(releaseAsyncTransition, releaseAsyncTransition);
+        }
+        // Create a thenable that resolves to `finishedState` once the async
+        // action has completed.
+        const thenableForFinishedState = chainThenableValue(
+          thenable,
+          finishedState,
+        );
+        dispatchSetStateInternal(
+          fiber,
+          queue,
+          thenableForFinishedState as any,
+          requestUpdateLane(fiber),
+        );
+      } else {
+        dispatchSetStateInternal(
+          fiber,
+          queue,
+          finishedState,
+          requestUpdateLane(fiber),
+        );
       }
-      // Create a thenable that resolves to `finishedState` once the async
-      // action has completed.
-      const thenableForFinishedState = chainThenableValue(
-        thenable,
-        finishedState,
-      );
+    } catch (error) {
+      // This is a trick to get the `useTransition` hook to rethrow the error.
+      // When it unwraps the thenable with the `use` algorithm, the error
+      // will be thrown.
+      const rejectedThenable: RejectedThenable<S> = {
+        then() {},
+        status: 'rejected',
+        reason: error,
+      };
       dispatchSetStateInternal(
         fiber,
         queue,
-        thenableForFinishedState as any,
+        rejectedThenable,
         requestUpdateLane(fiber),
       );
-    } else {
-      dispatchSetStateInternal(
-        fiber,
-        queue,
-        finishedState,
-        requestUpdateLane(fiber),
-      );
+    } finally {
+      setCurrentUpdatePriority(previousPriority);
     }
-  } catch (error) {
-    // This is a trick to get the `useTransition` hook to rethrow the error.
-    // When it unwraps the thenable with the `use` algorithm, the error
-    // will be thrown.
-    const rejectedThenable: RejectedThenable<S> = {
-      then() {},
-      status: 'rejected',
-      reason: error,
-    };
-    dispatchSetStateInternal(
-      fiber,
-      queue,
-      rejectedThenable,
-      requestUpdateLane(fiber),
-    );
-  } finally {
-    setCurrentUpdatePriority(previousPriority);
-
-    if (prevTransition !== null && currentTransition.types !== null) {
-      // If we created a new types set in the inner transition, we transfer it to the parent
-      // since they should share the same set. They're conceptually entangled.
-      if (__DEV__) {
-        if (
-          prevTransition.types !== null &&
-          prevTransition.types !== currentTransition.types
-        ) {
-          // Just assert that assumption holds that we're not overriding anything.
-          console.error(
-            'We expected inner Transitions to have transferred the outer types set and ' +
-              'that you cannot add to the outer Transition while inside the inner.' +
-              'This is a bug in React.',
-          );
-        }
-      }
-      prevTransition.types = currentTransition.types;
-    }
-    ReactSharedInternals.T = prevTransition;
-
-    if (__DEV__) {
-      if (prevTransition === null && currentTransition._updatedFibers) {
-        const updatedFibersCount = currentTransition._updatedFibers.size;
-        currentTransition._updatedFibers.clear();
-        if (updatedFibersCount > 10) {
-          console.warn(
-            'Detected a large number of updates inside startTransition. ' +
-              'If this is due to a subscription please re-write it to use React provided hooks. ' +
-              'Otherwise concurrent mode guarantees are off the table.',
-          );
-        }
-      }
-    }
-  }
+  }, options);
 }
 
 const noop = () => {};
