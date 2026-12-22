@@ -11017,4 +11017,82 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
       </main>,
     );
   });
+
+  describe('in a page that nobody sees', () => {
+    let visibilityState;
+    beforeEach(() => {
+      visibilityState = 'hidden';
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => visibilityState,
+      });
+      // Browsers don't run any animation frames then.
+      global.requestAnimationFrame = window.requestAnimationFrame = () => {};
+    });
+
+    function App() {
+      return (
+        <div>
+          <Suspense fallback="Loading A">
+            <AsyncText text="A" />
+          </Suspense>
+          <Suspense fallback="Loading B">
+            <AsyncText text="B" />
+          </Suspense>
+        </div>
+      );
+    }
+
+    it('shows and hydrates the content that streams in', async () => {
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      ReactDOMClient.hydrateRoot(container, <App />);
+      await waitForAll([]);
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'Loading A'}
+          {'Loading B'}
+        </div>,
+      );
+
+      await act(() => resolveText('A'));
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'Loading B'}
+        </div>,
+      );
+      await act(() => resolveText('B'));
+      await waitForAll([]);
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'B'}
+        </div>,
+      );
+    });
+
+    it('shows the content if the page is hidden before the first frame', async () => {
+      visibilityState = 'visible';
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      await act(() => resolveText('A'));
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'Loading A'}
+          {'Loading B'}
+        </div>,
+      );
+      visibilityState = 'hidden';
+      document.dispatchEvent(new window.Event('visibilitychange'));
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'Loading B'}
+        </div>,
+      );
+    });
+  });
 });

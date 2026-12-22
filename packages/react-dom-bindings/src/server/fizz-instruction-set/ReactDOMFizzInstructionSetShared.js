@@ -29,6 +29,25 @@ const TARGET_VANITY_METRIC = 2300;
 // working. Closure converts it to a dot access anyway, though, so it's not an
 // urgent issue.
 
+// Browsers don't run animation frames in a page that nobody sees. There's nothing
+// to paint there either, so we don't wait for one.
+export function scheduleFrame(callback) {
+  let didRun = false;
+  const run = () => {
+    if (!didRun) {
+      didRun = true;
+      callback();
+    }
+  };
+  if (document.visibilityState === 'hidden') {
+    setTimeout(run);
+  } else {
+    requestAnimationFrame(run);
+    // It might become hidden before the frame.
+    document.addEventListener('visibilitychange', run, {once: true});
+  }
+}
+
 export function revealCompletedBoundaries(batch) {
   window['$RT'] = performance.now();
   revealBatch(batch);
@@ -113,7 +132,7 @@ function revealBatch(batch) {
 
     suspenseNode.data = SUSPENSE_START_DATA;
     if (suspenseNode['_reactRetry']) {
-      requestAnimationFrame(suspenseNode['_reactRetry']);
+      window['$RQ'](suspenseNode['_reactRetry']);
     }
   }
   batch.length = 0;
@@ -361,7 +380,7 @@ export function revealCompletedBoundariesWithViewTransitions(
         },
         types: [], // TODO: Add a hard coded type for Suspense reveals.
       }));
-      transition.ready.finally(() => {
+      const restoreNames = () => {
         // Restore all the names/classes that we applied to what they were before.
         // We do it in reverse order in case there were duplicates so the first one wins.
         for (let i = restoreQueue.length - 3; i >= 0; i -= 3) {
@@ -375,7 +394,9 @@ export function revealCompletedBoundariesWithViewTransitions(
             element.removeAttribute('style');
           }
         }
-      });
+      };
+      // It rejects if the transition is skipped, such as in a hidden page.
+      transition.ready.then(restoreNames, restoreNames);
       transition.finished.finally(() => {
         if (document['__reactViewTransition'] === transition) {
           document['__reactViewTransition'] = null;
@@ -460,7 +481,7 @@ export function completeBoundary(suspenseBoundaryID, contentID) {
     // to flush the batch. This is delayed by the throttle heuristic.
     if (typeof window['$RT'] !== 'number') {
       // If we haven't had our rAF callback yet, schedule everything for the first paint.
-      requestAnimationFrame(window['$RV'].bind(null, window['$RB']));
+      window['$RQ'](window['$RV'].bind(null, window['$RB']));
     } else {
       const currentTime = performance.now();
       const msUntilTimeout =
@@ -500,6 +521,10 @@ export function createThrottledCompleteBoundary() {
   }
 
   function flush() {
+    if (typeof window['$RT'] !== 'number') {
+      // The page is hidden, so the shell hasn't been painted.
+      window['$RT'] = performance.now();
+    }
     const ready = [];
     const waiting = [];
     const cutoff = Math.max(scheduled, performance.now()) + 10;
@@ -556,7 +581,7 @@ export function createThrottledCompleteBoundary() {
     if (typeof window['$RT'] !== 'number') {
       if (scheduled !== -1) {
         scheduled = -1;
-        requestAnimationFrame(flush);
+        window['$RQ'](flush);
       }
     } else {
       schedule(deadline(entry));
