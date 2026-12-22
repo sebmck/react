@@ -110,6 +110,7 @@ import joinTitleChildren from '../shared/joinTitleChildren';
 import setTextContent, {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
+import isImagePreloadWithoutHref from '../shared/isImagePreloadWithoutHref';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -5942,7 +5943,9 @@ export function hydrateHoistable(
             node.getAttribute('title') !==
               (props.title == null ? null : props.title) ||
             node.getAttribute('crossorigin') !==
-              (props.crossOrigin == null ? null : props.crossOrigin)
+              (props.crossOrigin == null ? null : props.crossOrigin) ||
+            (isImagePreloadWithoutHref(props) &&
+              node.getAttribute('imagesrcset') !== props.imageSrcSet)
           ) {
             // mismatch, try the next node;
             continue;
@@ -6163,8 +6166,8 @@ export function isHostHoistableType(
     case 'link': {
       if (
         typeof props.rel !== 'string' ||
-        typeof props.href !== 'string' ||
-        props.href === '' ||
+        ((typeof props.href !== 'string' || props.href === '') &&
+          !isImagePreloadWithoutHref(props)) ||
         props.onLoad ||
         props.onError
       ) {
