@@ -3306,6 +3306,46 @@ describe('ReactFlightDOMNode', () => {
     },
   );
 
+  it.each([
+    [undefined, 'The render was aborted by the server without a reason.'],
+    [Promise.resolve(), 'The render was aborted by the server with a promise.'],
+  ])(
+    'reports the same error for everything that is aborted with %s',
+    async (reason, message) => {
+      const blob = new Blob(['hi']);
+      blob.stream = () => new ReadableStream({});
+      let signal;
+      function App() {
+        signal = ReactServer.cacheSignal();
+        return {
+          promise: new Promise(() => {}),
+          stream: new ReadableStream({}),
+          iterable: (async function* () {
+            await new Promise(() => {});
+          })(),
+          blob,
+        };
+      }
+      const errors = [];
+      const {abort} = await serverAct(() =>
+        ReactServerDOMServer.renderToPipeableStream(
+          {root: ReactServer.createElement(App)},
+          webpackMap,
+          {
+            onError(error) {
+              errors.push(error);
+            },
+          },
+        ),
+      );
+      await serverAct(() => abort(reason));
+      expect(errors.length).toBe(4);
+      expect(errors[0].message).toBe(message);
+      expect(new Set(errors).size).toBe(1);
+      expect(signal.reason).toBe(errors[0]);
+    },
+  );
+
   it('does not keep the callbacks of a finished render while async work from it is pending', async () => {
     const {AsyncResource} = require('async_hooks');
     let resource;
