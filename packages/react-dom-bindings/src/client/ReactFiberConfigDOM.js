@@ -1368,20 +1368,10 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
-type PendingViewTransitionName = {
-  name: string,
-  className: ?string,
-  // Only for an inline element that is shown as a block or inline-block.
-  display: null | string,
-  marginTop: string,
-  marginBottom: string,
-};
-
 // After writing a name, the browser has to calculate styles again before the next
 // element can be measured. With hundreds of names that takes seconds. So we collect
-// them while we measure, and then write them all at once.
-const pendingViewTransitionNames: Map<HTMLElement, PendingViewTransitionName> =
-  new Map();
+// the styles while we measure, and then write them all at once.
+const pendingViewTransitionNames: Map<HTMLElement, any> = new Map();
 
 // How many names the old or the new state of the current transition has.
 let viewTransitionNameCount: number = 0;
@@ -1395,23 +1385,27 @@ export function applyViewTransitionName(
   className: ?string,
 ): void {
   const element: HTMLElement = instance as any;
+  const styles: any = {
+    // If the name isn't valid CSS identifier, base64 encode the name instead.
+    // This doesn't let you select it in custom CSS selectors but it does work in current
+    // browsers.
+    viewTransitionName:
+      CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name,
+  };
   if (className == null) {
     // If an element gets two names, it keeps the class of the first.
     const previous = pendingViewTransitionNames.get(element);
-    className = previous && previous.className;
+    className = previous && previous.viewTransitionClass;
   }
-  pendingViewTransitionNames.set(element, {
-    name,
-    className,
-    display: null,
-    marginTop: '',
-    marginBottom: '',
-  });
+  if (className != null) {
+    styles.viewTransitionClass = className;
+  }
+  pendingViewTransitionNames.set(element, styles);
 }
 
 function flushViewTransitionNames(): void {
   // First read from all of the elements, and then write to them.
-  pendingViewTransitionNames.forEach((pendingName, element) => {
+  pendingViewTransitionNames.forEach((styles, element) => {
     const computedStyle = getComputedStyle(element);
     if (computedStyle.display === 'inline') {
       // WebKit has a bug where assigning a name to display: inline elements errors
@@ -1428,12 +1422,13 @@ function flushViewTransitionNames(): void {
         // If there's literally only one rect, then it's likely on a single line like an
         // inline-block. If it's multiple rects but all but one of them are empty it's
         // likely because it's a single block that caused a line break.
-        pendingName.display = rects.length === 1 ? 'inline-block' : 'block';
+        inlineViewTransitionInstances.add(element);
+        styles.display = rects.length === 1 ? 'inline-block' : 'block';
         // Margin doesn't apply to inline so should be zero. However, padding top/bottom
         // applies to inline-block positioning which we can offset by setting the margin
         // to the negative padding to get it back into original position.
-        pendingName.marginTop = '-' + computedStyle.paddingTop;
-        pendingName.marginBottom = '-' + computedStyle.paddingBottom;
+        styles.marginTop = '-' + computedStyle.paddingTop;
+        styles.marginBottom = '-' + computedStyle.paddingBottom;
       } else {
         // This case cannot be easily fixed if it has blocks but it's also fine if
         // it doesn't have blocks. So we only warn in DEV about this being an issue.
@@ -1441,25 +1436,8 @@ function flushViewTransitionNames(): void {
       }
     }
   });
-  pendingViewTransitionNames.forEach((pendingName, element) => {
-    const {name, className, display} = pendingName;
-    const style = element.style;
-    // If the name isn't valid CSS identifier, base64 encode the name instead.
-    // This doesn't let you select it in custom CSS selectors but it does work in current
-    // browsers.
-    // $FlowFixMe[prop-missing]
-    style.viewTransitionName =
-      CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name;
-    if (className != null) {
-      // $FlowFixMe[prop-missing]
-      style.viewTransitionClass = className;
-    }
-    if (display !== null) {
-      inlineViewTransitionInstances.add(element);
-      style.display = display;
-      style.marginTop = pendingName.marginTop;
-      style.marginBottom = pendingName.marginBottom;
-    }
+  pendingViewTransitionNames.forEach((styles, element) => {
+    Object.assign(element.style, styles);
   });
   viewTransitionNameCount = Math.max(
     viewTransitionNameCount,
