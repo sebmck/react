@@ -1670,6 +1670,66 @@ describe('ReactDOMInput', () => {
     assertInputTrackingIsCurrent(container);
   });
 
+  // Regression test for https://github.com/react/react/issues/18502
+  it('warns if the server had checked another radio button', async () => {
+    function App({selected}) {
+      return ['a', 'b', 'c'].map(value => (
+        <input
+          key={value}
+          type="radio"
+          name="group"
+          value={value}
+          defaultChecked={value === selected}
+        />
+      ));
+    }
+    const hydratedContainer = document.createElement('div');
+    hydratedContainer.innerHTML = ReactDOMServer.renderToString(
+      <App selected="a" />,
+    );
+    await act(() => {
+      ReactDOMClient.hydrateRoot(hydratedContainer, <App selected="b" />);
+    });
+    assertConsoleErrorDev([
+      "A tree hydrated but some attributes of the server rendered HTML didn't match the client properties. This won't be patched up. " +
+        'This can happen if a SSR-ed Client Component used:\n\n' +
+        "- A server/client branch `if (typeof window !== 'undefined')`.\n" +
+        "- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.\n" +
+        "- Date formatting in a user's locale which doesn't match the server.\n" +
+        '- External changing data without sending a snapshot of it along with the HTML.\n' +
+        '- Invalid HTML tag nesting.\n\n' +
+        'It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.\n\n' +
+        'https://react.dev/link/hydration-mismatch\n\n' +
+        '  <App selected="b">\n' +
+        '    <input\n      type="radio"\n      name="group"\n      value="a"\n' +
+        '+     defaultChecked={false}\n-     defaultChecked={true}\n    >\n' +
+        '    <input\n      type="radio"\n      name="group"\n      value="b"\n' +
+        '+     defaultChecked={true}\n-     defaultChecked={false}\n    >\n' +
+        '    ...\n\n' +
+        '    in input (at **)\n' +
+        '    in **/ReactDOMInput-test.js:**:** (at **)\n' +
+        '    in Array.map (at **)\n' +
+        '    in App (at **)',
+    ]);
+  });
+
+  // Regression test for https://github.com/react/react/issues/18502
+  it('does not warn if someone checked another radio button before hydration', async () => {
+    const element = (
+      <>
+        <input type="radio" name="group" value="a" defaultChecked={true} />
+        <input type="radio" name="group" value="b" defaultChecked={false} />
+      </>
+    );
+    const hydratedContainer = document.createElement('div');
+    hydratedContainer.innerHTML = ReactDOMServer.renderToString(element);
+    hydratedContainer.lastChild.checked = true;
+    await act(() => {
+      ReactDOMClient.hydrateRoot(hydratedContainer, element);
+    });
+    expect(hydratedContainer.lastChild.checked).toBe(true);
+  });
+
   it('should check the correct radio when the selected name moves', async () => {
     class App extends React.Component {
       state = {
