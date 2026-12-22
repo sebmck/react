@@ -19,10 +19,6 @@ import {isSelectionChanged} from './ReactDOMSelect';
 type ValueTracker = {
   getValue(): string,
   setValue(value: string | boolean): void,
-  // The last event before which a person changed the field, if a listener outside of
-  // React has set another value since then, and the value before both.
-  changeEvent: mixed,
-  valueBeforeChange: string,
 };
 interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
@@ -81,8 +77,10 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
         event.target === node &&
         wasChanged(node)
       ) {
-        tracker.valueBeforeChange = getKnownValue(tracker);
-        tracker.changeEvent = event;
+        // A person changed the field, and a listener outside of React does it again
+        // before React knows. So the event remembers the value from before both.
+        event._reactValueBefore = getKnownValue(node);
+        event._reactField = node;
       }
       setValue(value);
       if (this === composingField && this.value !== knownValue) {
@@ -94,15 +92,12 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
       setValue(get.call(this));
     },
   });
-  const tracker: ValueTracker = {
+  node._valueTracker = {
     getValue() {
       return knownValue;
     },
     setValue,
-    changeEvent: null,
-    valueBeforeChange: '',
   };
-  node._valueTracker = tracker;
 }
 
 /**
@@ -131,8 +126,11 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
   }
 
   const nextValue = getTrackedValue(node);
-  if (nextValue !== getKnownValue(tracker)) {
-    tracker.changeEvent = null;
+  if (nextValue !== getKnownValue(node)) {
+    const event: any = window.event;
+    if (event) {
+      event._reactField = null;
+    }
     tracker.setValue(nextValue);
     return true;
   }
@@ -149,17 +147,17 @@ export function isSameField(target: any, node: any): boolean {
   );
 }
 
-function getKnownValue(tracker: ValueTracker): string {
-  return tracker.changeEvent !== null && tracker.changeEvent === window.event
-    ? tracker.valueBeforeChange
-    : tracker.getValue();
+function getKnownValue(node: any): string {
+  const event: any = window.event;
+  return event && event._reactField === node
+    ? event._reactValueBefore
+    : node._valueTracker.getValue();
 }
 
 // Whether something else is in the field than what React knows about.
 export function wasChanged(node: any): boolean {
-  const tracker = node._valueTracker;
-  return tracker
-    ? getKnownValue(tracker) !== getTrackedValue(node)
+  return node._valueTracker
+    ? getKnownValue(node) !== getTrackedValue(node)
     : node.options !== undefined && isSelectionChanged(node);
 }
 
