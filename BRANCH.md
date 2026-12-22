@@ -19,7 +19,9 @@ What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5
 
 - **React's semantics don't change.** The same updates give the same page, with the same effects, refs, lifecycles, events and errors, in the same order. Something may only differ if it's clearly better, and then it's listed under [Decisions](#decisions).
 - **React's tests decide.** Don't change what a test expects to make it pass. The only exception is a component that renders fewer times than before, because its work was kept.
-- **The tooling doesn't change.** That's the build, the test and lint setup, the release channels and all dependencies. Whoever knows how to work on React knows how to work on this. DevTools and the test renderer read fibers directly, so they had to learn about updates without one, but they work the same for the people who use them.
+- **It works in the browsers that people use today.** Nothing may rely on something that isn't in all of them, such as `AsyncContext`.
+- **It doesn't need a compiler.** Everything has to work with plain JSX. The React Compiler keeps working, but nothing here may depend on it.
+- **The tooling doesn't change.** That's Flow, the build, the test and lint setup, the release channels and all dependencies. Whoever knows how to work on React knows how to work on this. DevTools and the test renderer read fibers directly, so they had to learn about updates without one, but they work the same for the people who use them.
 - **No new APIs, options or flags** outside of [Experiments](#experiments).
 
 ## Goal
@@ -122,22 +124,22 @@ Check this before you try something, and add what you found, also if it didn't w
 
 Worth continuing:
 
-| Idea                                                                                         | What we know                                                                                        |
-| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| No fibers at all for plain elements like `<li><b /></li>` (`sebmck/elements-without-fibers`) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger        |
-| A compiler that splits JSX into a template and its values (`sebmck/element-templates`)       | On top of that: mounting takes 12.9 ms, updating every row 5.8 instead of 10.6 ms. Only a prototype |
+| Idea                                                                                         | What we know                                                                                 |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| No fibers at all for plain elements like `<li><b /></li>` (`sebmck/elements-without-fibers`) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger |
 
 Didn't work out:
 
-| Idea                                                    | Why not                                                                                                                    |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Reuse temporary fibers from a pool                      | 6.5 instead of 6.6 ms, and it keeps 0.4 MB                                                                                 |
-| Smaller permanent fibers                                | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
-| Start a render at the component that changed            | The way down only takes about 10 µs in a normal app, and it would need another way to commit                               |
-| Remember what components returned, and render from that | It creates all DOM nodes again, so it isn't faster                                                                         |
-| Clear a list in one step                                | No difference if every row is still cleaned up                                                                             |
-| Clean up removed rows when the browser is idle          | Saves at most 2.5 of 16 ms, and keeps them in memory for longer                                                            |
-| One fiber for a component and the element it returns    | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean                 |
+| Idea                                                                                   | Why not                                                                                                                    |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| A compiler that splits JSX into a template and its values (`sebmck/element-templates`) | Faster in every case, for example updating every row in 5.8 instead of 10.6 ms. But it needs a compiler                    |
+| Reuse temporary fibers from a pool                                                     | 6.5 instead of 6.6 ms, and it keeps 0.4 MB                                                                                 |
+| Smaller permanent fibers                                                               | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
+| Start a render at the component that changed                                           | The way down only takes about 10 µs in a normal app, and it would need another way to commit                               |
+| Remember what components returned, and render from that                                | It creates all DOM nodes again, so it isn't faster                                                                         |
+| Clear a list in one step                                                               | No difference if every row is still cleaned up                                                                             |
+| Clean up removed rows when the browser is idle                                         | Saves at most 2.5 of 16 ms, and keeps them in memory for longer                                                            |
+| One fiber for a component and the element it returns                                   | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean                 |
 
 ## Experiments
 
@@ -151,6 +153,17 @@ Larger problems that this design may make possible. Each has its own branch, and
 | Can a component move to another parent and keep its state? There's only one fiber to move now.                                            | `sebmck/wip-reparenting`         | Open   |
 | Can React start requests earlier, so that they don't wait for each other? What a child loads can depend on its parent.                    | `sebmck/wip-data-waterfalls`     | Open   |
 | Can several Actions run at once without waiting for the slowest? What should the page show if they finish in another order, or one fails? | `sebmck/wip-overlapping-actions` | Open   |
+
+These have nothing to do with async rendering:
+
+| Question                                                                                                          | Branch                                 | Answer |
+| ----------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------ |
+| Can plain elements have no fiber at all?                                                                          | `sebmck/wip-elements-without-fibers-2` | Open   |
+| Can an app ship only the parts of React that it uses? Someone who never uses view transitions downloads them too. | `sebmck/wip-pay-for-use`               | Open   |
+| Can React skip renders that return the same, without `memo` everywhere and without a compiler?                    | `sebmck/wip-fewer-renders`             | Open   |
+| Can forms and inputs work with less code and fewer bugs, such as a cursor that jumps?                             | `sebmck/wip-better-forms`              | Open   |
+| Why is React so much slower in development, and does it have to be?                                               | `sebmck/wip-faster-development`        | Open   |
+| Can server rendering take less time and send less HTML?                                                           | `sebmck/wip-faster-server`             | Open   |
 
 ## Fuzzing
 
