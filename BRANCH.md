@@ -178,7 +178,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 ## 🏁 Milestones
 
-When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
+When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
 - **Dec 22, 10:10:** 18 more of React's [open issues](ISSUES.md) are fixed, so 57 in total: 9 with rendering on the server, 5 with view transitions and React DOM, and 4 with components and hooks. For example, [content stayed behind its fallback](https://github.com/sebmck/react/commit/1aafb37d9f) in a tab that opened in the background, [an element kept the wrong styles](https://github.com/sebmck/react/commit/bdee475cca) after a view transition, and [`memo` didn't help](https://github.com/sebmck/react/commit/0f643492dc) below a `forwardRef` component with a ref.
 - **Dec 22, 10:10:** Updates after an `await` [belong to their own action](https://github.com/sebmck/react/commit/1e1c1de82b) if the code is compiled. So a fast action shows its result right away, also while a slow one is running. Browsers can't tell React that yet, but a compiler can.
