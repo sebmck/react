@@ -6471,6 +6471,9 @@ function flushSegment(
         null,
       );
     }
+    if (hoistableState) {
+      hoistHoistables(hoistableState, boundary.fallbackState);
+    }
     // Flush the fallback.
     flushSubtree(request, destination, segment, hoistableState);
 

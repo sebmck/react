@@ -5791,6 +5791,48 @@ body {
     });
   });
 
+  it('adds the stylesheets of a fallback that replaces an error', async () => {
+    function Throws() {
+      throw new Error('Oops');
+    }
+    await act(() => {
+      renderToPipeableStream(
+        <html>
+          <body>
+            <Suspense fallback="loading...">
+              <BlockedOn value="content">
+                <Suspense
+                  fallback={
+                    <>
+                      <link
+                        rel="stylesheet"
+                        href="fallback"
+                        precedence="default"
+                      />
+                      <div>fallback</div>
+                    </>
+                  }>
+                  <Throws />
+                </Suspense>
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>,
+        {onError() {}},
+      ).pipe(writable);
+    });
+    await act(() => resolveText('content'));
+    expect(
+      document.querySelector('link[rel="stylesheet"][href="fallback"]'),
+    ).not.toBe(null);
+    expect(document.body.textContent).toContain('loading...');
+    await act(() => loadStylesheets());
+    assertLog(['load stylesheet: fallback']);
+    expect(getMeaningfulChildren(document.body)[0]).toEqual(
+      <div>fallback</div>,
+    );
+  });
+
   it('does not wait for stylesheets of completed fallbacks', async () => {
     function Unblock({value}) {
       resolveText(value);
