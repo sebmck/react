@@ -71,7 +71,7 @@ export function updateTextarea(
   if (
     stringValue !== null &&
     stringValue !== node.value &&
-    !isChanging(node, value !== lastProps.value)
+    !isChanging(node, value !== lastProps.value, value)
   ) {
     node.value = stringValue;
   }

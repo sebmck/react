@@ -18,6 +18,7 @@ import isTextInputElement from '../isTextInputElement';
 
 import {
   isCheckable,
+  startComposition,
   updateValueIfChanged,
 } from '../../client/inputValueTracking';
 import {
@@ -98,6 +99,11 @@ function extractEvents(
         return;
       }
       break;
+    case 'compositionstart':
+      if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
+        startComposition(nativeEventTarget);
+      }
+      return;
     case 'reset':
       if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
         // The browser resets the fields after this event, but only if no handler

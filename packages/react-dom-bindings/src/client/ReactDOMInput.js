@@ -123,6 +123,7 @@ export function updateInput(
   const canWrite = !isChanging(
     node,
     value !== lastProps.value || checked !== lastProps.checked,
+    value,
   );
 
   // Temporarily disconnect the input from any radio buttons.
