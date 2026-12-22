@@ -258,16 +258,6 @@ export function initInput(
   }
 
   if (value != null || defaultValue != null) {
-    const isButton = type === 'submit' || type === 'reset';
-
-    // Avoid setting value attribute on submit/reset inputs as it overrides the
-    // default value provided by the browser. See: #12872
-    if (isButton && (value === undefined || value === null)) {
-      // We track the value just in case it changes type later on.
-      track(node, getTrackedValue(node));
-      return;
-    }
-
     const defaultValueStr =
       defaultValue != null ? toString(getToStringValue(defaultValue)) : '';
     const initialValue =
@@ -288,7 +278,11 @@ export function initInput(
           // prematurely marking required inputs as invalid. Equality is compared
           // to the current value in case the browser provided value is not an
           // empty string.
-          if (isButton || toString(getToStringValue(value)) !== node.value) {
+          if (
+            node.type === 'submit' ||
+            node.type === 'reset' ||
+            toString(getToStringValue(value)) !== node.value
+          ) {
             node.value = toString(getToStringValue(value));
           }
         }
