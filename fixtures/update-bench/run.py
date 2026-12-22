@@ -27,6 +27,8 @@ TIME_LIMITS = {'heavy': 20 * 60, 'low': 20 * 60, 'timing': 4 * 60}
 FOLDER = os.environ.get('RUN_FOLDER', '/tmp/react-run-slots')
 # A new timing run doesn't join the others after this, because everyone else waits.
 MAX_TIMING_SERIES = 10 * 60
+# If no timing run starts for this long, the machine isn't kept quiet anymore.
+MAX_TIMING_PAUSE = 5
 
 
 def open_lock(name):
@@ -103,12 +105,19 @@ def start_series(slots):
             except OSError:
                 pass
     os.close(set_ready)
+    last_run = time.time()
     while True:
         lines = [open_lock('timing-gate'), open_lock('timing-urgent')]
-        if all([try_lock(line) for line in lines]):
+        running = open_lock('timing-running')
+        if not try_lock(running):
+            last_run = time.time()
+        # A timing run that waits may be behind a command that waits for a slot. Then
+        # it can't start before this process ends.
+        is_stuck = time.time() - last_run > MAX_TIMING_PAUSE
+        if is_stuck or all([try_lock(line) for line in lines]):
             os._exit(0)
-        for line in lines:
-            os.close(line)
+        for lock in [*lines, running]:
+            os.close(lock)
         time.sleep(0.2)
 
 
