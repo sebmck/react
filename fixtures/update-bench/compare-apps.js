@@ -39,6 +39,11 @@
  *   SHOW=10           Print the first 10 differences, instead of 3.
  *   VERBOSE=1         Print every step of every app.
  *   INTERRUPT_TWICE=1 Interrupt about half of the transitions a second time.
+ *   DECISIONS=<folder>
+ *                     Some differences are on purpose, see Decisions in BRANCH.md.
+ *                     This has builds of the first version with those changes, made
+ *                     by `yarn build-decisions`. If an app is the same with one of
+ *                     them, that's what explains it, and it's only counted.
  *   DEV=1             Use the development build, with StrictMode around the app.
  *                     Make the builds with DEV=1 for this.
  *   DEVTOOLS=<file>   Install DevTools for b, and inspect a few components after
@@ -91,6 +96,7 @@
  *     render can be stopped after an exact number of components.
  */
 
+const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 // These come from the root of the repository.
@@ -1140,6 +1146,19 @@ async function loadVersion(name, folder) {
   return {name, folder, createReact: new Function(code)};
 }
 
+async function loadDecisions(folder) {
+  if (folder === undefined) {
+    return [];
+  }
+  // The one with all of them comes last, because it says the least.
+  const names = fs
+    .readdirSync(folder)
+    .sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return Promise.all(
+    names.map(name => loadVersion(name, path.resolve(folder, name)))
+  );
+}
+
 // React expects a browser, so this puts the globals it uses in place. Returns a
 // function that puts the previous ones back.
 function installGlobals(window, clock, reportError) {
@@ -1637,6 +1656,17 @@ function findDifference(runA, runB) {
   return null;
 }
 
+// Returns the decision that explains why an app is different, or null.
+async function findDecision(runB, decisions, seed, options) {
+  for (const version of decisions) {
+    const run = await runApp(version, seed, options);
+    if (findDifference(run, runB) === null) {
+      return version.name;
+    }
+  }
+  return null;
+}
+
 // -----------------------------------------------------------------------------
 // Printing the result
 // -----------------------------------------------------------------------------
@@ -1691,7 +1721,17 @@ function printSummary(totals, differences) {
     counts.set(kind, (counts.get(kind) || 0) + 1);
   }
   const kinds = [...counts].map(([kind, count]) => `${count} ${kind}`);
-  console.log(`apps that were the same: ${totals.apps - differences.length}`);
+  const explained = [...totals.explained];
+  const explainedCount = explained.reduce(
+    (sum, [, seeds]) => sum + seeds.length,
+    0
+  );
+  console.log(
+    `apps that were the same: ${totals.apps - differences.length - explainedCount}`
+  );
+  for (const [decision, seeds] of explained) {
+    console.log(`  different because of "${decision}": ${seeds.join(', ')}`);
+  }
   console.log(
     `apps that were different: ${differences.length}` +
       (kinds.length > 0 ? ` (${kinds.join(', ')})` : '')
@@ -1756,6 +1796,7 @@ function parseArguments() {
     interruptTwice: process.env.INTERRUPT_TWICE === '1',
     verbose: process.env.VERBOSE === '1',
     maxShown: Number(process.env.SHOW || 3),
+    decisionsFolder: process.env.DECISIONS,
   };
 }
 
@@ -1776,6 +1817,7 @@ async function main() {
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
   versionB.devToolsFile = process.env.DEVTOOLS;
+  const decisions = await loadDecisions(options.decisionsFolder);
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];
@@ -1787,6 +1829,7 @@ async function main() {
     rendersA: 0,
     rendersB: 0,
     inspected: 0,
+    explained: new Map(),
   };
 
   for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
@@ -1806,7 +1849,13 @@ async function main() {
     }
     const difference = findDifference(runA, runB);
     if (difference !== null) {
-      differences.push({seed, ...difference});
+      const decision = await findDecision(runB, decisions, seed, options);
+      if (decision === null) {
+        differences.push({seed, ...difference});
+      } else {
+        const seeds = totals.explained.get(decision) || [];
+        totals.explained.set(decision, [...seeds, seed]);
+      }
     }
   }
 

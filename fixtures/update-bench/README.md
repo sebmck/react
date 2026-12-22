@@ -59,4 +59,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 - Times only mean something on a machine that isn't doing anything else. Compare a build with a copy of itself to see how large a difference can be by chance.
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
-- With the feature `viewtransition`, a build where `setProp` in `ReactDOMComponent.js` counts a changed `ref` as a mutation has more elements in its transitions than one where it doesn't.
+- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps`, it only reports what none of these explains:
+  - `refs`: a changed `ref` doesn't count as a change in a view transition.
+  - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
+  - `names`: elements don't keep the names of a view transition that's done.

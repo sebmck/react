@@ -8,6 +8,7 @@
 // committed. It works in a temporary copy, so the `build` folder and the files
 // of this checkout stay as they are.
 //
+//   PATCHES=a.patch,b.patch   Apply these first.
 //   DEV=1            Make a development build.
 //   SERVER=1         Also build react-dom/server for Node, for compare-hydration.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
@@ -88,6 +89,11 @@ function withCopy(commit, callback) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-copy-'));
   try {
     copySource(folder, commit);
+    for (const patch of (process.env.PATCHES || '')
+      .split(',')
+      .filter(Boolean)) {
+      execFileSync('git', ['apply', path.resolve(patch)], {cwd: folder});
+    }
     linkPackages(
       path.join(REPOSITORY, 'node_modules'),
       path.join(folder, 'node_modules')
