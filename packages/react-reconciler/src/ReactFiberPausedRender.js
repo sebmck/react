@@ -884,18 +884,14 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   if (child.ref !== nextRef) {
     return false;
   }
-  const prevProps: any = child.memoizedProps;
-  if (prevProps === nextProps) {
-    return true;
-  }
-  if (child.tag === SimpleMemoComponent) {
-    return shallowEqual(prevProps, nextProps);
-  }
-  if (child.tag === MemoComponent) {
-    const compare = child.type.compare;
-    return (compare !== null ? compare : shallowEqual)(prevProps, nextProps);
-  }
-  return false;
+  const finishedProps: any = child.memoizedProps;
+  return (
+    finishedProps === nextProps ||
+    // A memo component's own comparison may ignore a prop that has changed since, and it
+    // only knows about props that are on the page.
+    ((child.tag === SimpleMemoComponent || child.tag === MemoComponent) &&
+      shallowEqual(finishedProps, nextProps))
+  );
 }
 
 export function isPausedRenderId(id: number): boolean {

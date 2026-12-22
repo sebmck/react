@@ -703,10 +703,7 @@ function updateMemo(
   didCompareProps = false;
   // If it finished before a pause, that's what these have to be the same as.
   const finishedProps = getEarlyRenderedProps(component);
-  if (
-    finishedProps !== null &&
-    (compare || shallowEqual)(finishedProps, nextProps)
-  ) {
+  if (finishedProps !== null && shallowEqual(finishedProps, nextProps)) {
     nextProps = finishedProps;
   }
   const status = updateElement(component, nextProps, nextRef, updates);
