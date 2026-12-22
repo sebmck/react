@@ -2741,6 +2741,70 @@ describe('ReactDOMViewTransition', () => {
       ]);
     });
 
+    describe('if a commit waits for images', () => {
+      let images;
+
+      beforeEach(() => {
+        images = [];
+        HTMLImageElement.prototype.decode = function () {
+          return new Promise(resolve => {
+            images.push({element: this, load: resolve});
+          });
+        };
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+          configurable: true,
+          get: () => false,
+        });
+      });
+
+      afterEach(() => {
+        delete HTMLImageElement.prototype.decode;
+        delete HTMLImageElement.prototype.complete;
+      });
+
+      // Unlike `act`, this doesn't run the timers.
+      async function flush() {
+        for (let i = 0; i < 5; i++) {
+          await null;
+        }
+        Scheduler.unstable_flushAllWithoutAsserting();
+        for (let i = 0; i < 5; i++) {
+          await null;
+        }
+      }
+
+      async function renderImage(root) {
+        startTransition(() => {
+          root.render(
+            <ViewTransition>
+              <img src="/slow" />
+            </ViewTransition>,
+          );
+        });
+        await flush();
+      }
+
+      // Regression test for https://github.com/react/react/issues/38476
+      // @gate enableViewTransition
+      it('stops its timers once the images are there', async () => {
+        const timers = jest.getTimerCount();
+        const root = ReactDOMClient.createRoot(container);
+        await renderImage(root);
+        expect(container.innerHTML).toBe('');
+        expect(images.length).toBe(1);
+        expect(jest.getTimerCount()).toBeGreaterThan(timers);
+
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+          configurable: true,
+          get: () => true,
+        });
+        images[0].load();
+        await flush();
+        expect(container.querySelector('img')).toBe(images[0].element);
+        expect(jest.getTimerCount()).toBe(timers);
+      });
+    });
+
     // The boundary has no effects, so the transition is the first commit in which
     // anything visits it after the mutation phase.
     // @gate enableViewTransition

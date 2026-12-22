@@ -6439,13 +6439,19 @@ export function waitForCommitToBeReady(
         }
       }, imgTimeout + timeoutOffset);
 
-      state.unsuspend = commit;
-
-      return () => {
+      const stopTimers = () => {
         state.unsuspend = null;
         clearTimeout(stylesheetTimer);
         clearTimeout(imgTimer);
       };
+
+      state.unsuspend = () => {
+        // Otherwise they keep the images in memory, and the page those are in.
+        stopTimers();
+        commit();
+      };
+
+      return stopTimers;
     };
   }
   return null;
