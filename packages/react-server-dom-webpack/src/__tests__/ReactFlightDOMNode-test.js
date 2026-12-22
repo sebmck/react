@@ -3529,6 +3529,40 @@ describe('ReactFlightDOMNode', () => {
     await new Promise(resolve => prelude.on('end', resolve));
     expect(html).toBe('client');
   });
+
+  it('ends if an async iterable has something that cannot be sent', async () => {
+    const value = (async function* () {
+      yield 'first';
+      yield {
+        get broken() {
+          throw new Error('Broken getter');
+        },
+      };
+    })();
+    const errors = [];
+    const stream = await serverAct(() =>
+      ReactServerDOMServer.renderToPipeableStream({value}, webpackMap, {
+        onError(error) {
+          errors.push(error.message);
+          return 'digest';
+        },
+      }),
+    );
+    const readable = new Stream.PassThrough();
+    let hasEnded = false;
+    readable.on('end', () => (hasEnded = true));
+    const response = ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+      moduleLoading: null,
+    });
+    await serverAct(() => stream.pipe(readable));
+    expect(errors).toEqual(['Broken getter']);
+    expect(hasEnded).toBe(true);
+    const iterator = (await response).value[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toBe('first');
+    await expect(iterator.next()).rejects.toMatchObject({digest: 'digest'});
+  });
+
   it('can send a FormData twice if a file in it arrives later', async () => {
     const formData = new FormData();
     formData.append('file', new Blob(['text']));

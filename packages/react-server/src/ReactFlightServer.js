@@ -1963,9 +1963,9 @@ function serializeReadableStream(
       callOnAllReadyIfReady(request);
     } else {
       try {
-        request.pendingChunks++;
         streamTask.model = entry.value;
         if (isByteStream) {
+          request.pendingChunks++;
           // Chunks of byte streams are always Uint8Array instances.
           const chunk: Uint8Array = streamTask.model as any;
           emitTypedArrayChunk(request, streamTask.id, 'b', chunk, false);
@@ -2119,7 +2119,6 @@ function serializeAsyncIterable(
     } else {
       try {
         streamTask.model = entry.value;
-        request.pendingChunks++;
         tryStreamTask(request, streamTask);
         completeWork(request);
         enqueueFlush(request);
@@ -8002,8 +8001,13 @@ function tryStreamTaskWithRequest(request: Request, task: Task): void {
     canEmitDebugInfo = false;
   }
   const parentSerializedSize = serializedSize;
+  request.pendingChunks++;
   try {
     emitChunk(request, task, task.model, false);
+  } catch (error) {
+    // This one can't be sent, so nobody should wait for it.
+    request.pendingChunks--;
+    throw error;
   } finally {
     serializedSize = parentSerializedSize;
     if (__DEV__) {
