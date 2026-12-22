@@ -41,7 +41,9 @@ const BUNDLERS = [
     name: 'esbuild',
     suffix: '',
     async bundle(build, file) {
-      return (await bundleWithBuild(build, file, {minify: true})).contents;
+      // An app that loads ES modules doesn't have the banner.
+      const options = {minify: true, banner: {}};
+      return (await bundleWithBuild(build, file, options)).contents;
     },
   },
   {
