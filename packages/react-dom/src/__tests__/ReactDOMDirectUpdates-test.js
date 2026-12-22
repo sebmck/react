@@ -662,6 +662,49 @@ describe('ReactDOMDirectUpdates', () => {
     );
   });
 
+  it('shows a tree that has a provider in it', async () => {
+    const Theme = React.createContext('none');
+    const Size = React.createContext('none');
+    let renders = 0;
+    const Reader = () => {
+      renders++;
+      return <b>{React.useContext(Theme) + React.useContext(Size)}</b>;
+    };
+    let setTheme;
+    const App = ({isShown}) => {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return (
+        <div>
+          <Reader />
+          {isShown ? (
+            <section>
+              <Theme value={theme}>
+                <Reader />
+                <Size value="large">
+                  <Reader />
+                </Size>
+              </Theme>
+              <Reader />
+            </section>
+          ) : null}
+        </div>
+      );
+    };
+    await render(<App isShown={false} />);
+    renders = 0;
+    await render(<App isShown={true} />);
+    const html = theme =>
+      '<div><b>nonenone</b><section>' +
+      `<b>${theme}none</b><b>${theme}large</b><b>nonenone</b></section></div>`;
+    expect(container.innerHTML).toBe(html('light'));
+    expect(renders).toBe(4);
+    await act(() => setTheme('dark'));
+    expect(container.innerHTML).toBe(html('dark'));
+    await render(<App isShown={false} />);
+    expect(container.innerHTML).toBe('<div><b>nonenone</b></div>');
+  });
+
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
     const log = [];
     class Snapshot extends React.Component {
