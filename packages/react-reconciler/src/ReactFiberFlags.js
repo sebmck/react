@@ -37,7 +37,6 @@ export const StoreConsistency = /*             */ 0b0000000000000000100000000000
 // It's OK to reuse these bits because these flags are mutually exclusive for
 // different fiber types. We should really be doing this for as many flags as
 // possible, because we're about to run out of bits.
-export const Hydrate = Callback;
 export const ScheduleRetry = StoreConsistency;
 export const ShouldSuspendCommit = Visibility;
 export const ViewTransitionNamedMount = ShouldSuspendCommit;
@@ -97,12 +96,12 @@ export const MountPassiveDev = /*              */ 0b0100000000000000000000000000
 // Groups of flags that are used in the commit phase to skip over trees that
 // don't contain effects, by checking subtreeFlags.
 
-export const BeforeMutationMask: number = Snapshot | Hydrate;
+export const BeforeMutationMask: number = Snapshot;
 
 // For View Transition support we use the snapshot phase to scan the tree for potentially
 // affected ViewTransition components.
 export const BeforeAndAfterMutationTransitionMask: number =
-  BeforeMutationMask |
+  Snapshot |
   Update |
   HostUpdate |
   Placement |

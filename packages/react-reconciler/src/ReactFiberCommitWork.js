@@ -84,7 +84,6 @@ import {
   Snapshot,
   Update,
   HostUpdate,
-  Hydrate,
   Callback,
   Ref,
   Hydrating,
@@ -342,6 +341,10 @@ export function commitBeforeMutationEffects(
 ): void {
   prepareForCommit(root.containerInfo);
 
+  if (hydration !== null) {
+    hydration.commitHostHydratedInstances(firstChild);
+  }
+
   const isViewTransitionEligible =
     includesOnlyViewTransitionEligibleLanes(committedLanes) &&
     // If only the state of components changed, nothing on the page can move.
@@ -496,13 +499,6 @@ function commitBeforeMutationEffectsOnFiber(
       }
       break;
     }
-    case HostComponent: {
-      if ((flags & Hydrate) !== NoFlags && current === null) {
-        // Effects and refs expect that an element has all of its properties.
-        hydration.commitHostHydratedInstance(finishedWork);
-      }
-      break;
-    }
     case HostRoot: {
       if ((flags & Snapshot) !== NoFlags) {
         if (supportsMutation) {
@@ -515,6 +511,7 @@ function commitBeforeMutationEffectsOnFiber(
     case FunctionComponent:
     case ForwardRef:
     case SimpleMemoComponent:
+    case HostComponent:
     case HostHoistable:
     case HostSingleton:
     case HostText:

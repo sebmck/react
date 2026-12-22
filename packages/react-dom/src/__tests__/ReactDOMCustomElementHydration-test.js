@@ -256,6 +256,75 @@ describe('ReactDOMCustomElementHydration', () => {
     expect(container.querySelector('#late')).toBe(late);
   });
 
+  ['Suspense', 'Activity'].forEach(kind => {
+    it(`finishes elements that hydrate inside of a hidden ${kind}`, async () => {
+      const Tag = define(['data']);
+      const promises = {};
+      function Wait({name}) {
+        if (promises[name] !== undefined) {
+          React.use(promises[name].promise);
+        }
+        return null;
+      }
+      function suspend(name) {
+        const entry = (promises[name] = {});
+        entry.promise = new Promise(r => (entry.resolve = r));
+      }
+      function Hideable({isHidden, children}) {
+        return kind === 'Activity' ? (
+          <React.Activity mode={isHidden ? 'hidden' : 'visible'}>
+            {children}
+          </React.Activity>
+        ) : (
+          <React.Suspense fallback="loading">
+            {isHidden && <Wait name="outer" />}
+            {children}
+          </React.Suspense>
+        );
+      }
+      const changes = [];
+      // It has to be the same element, or the boundary would render on the client.
+      const content = (
+        <div>
+          <React.Suspense fallback="loading">
+            <Wait name="inner" />
+            <Tag id="inside" data={1n} />
+            <input
+              defaultValue="server"
+              onChange={event => changes.push(event.target.value)}
+            />
+          </React.Suspense>
+        </div>
+      );
+      const App = ({isHidden}) => (
+        <Hideable isHidden={isHidden}>{content}</Hideable>
+      );
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const node = container.querySelector(Tag);
+      container.querySelector('input').value = 'typed';
+
+      suspend('inner');
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      suspend('outer');
+      await act(() => root.render(<App isHidden={true} />));
+      expect(container.querySelector('div').style.display).toBe('none');
+      expect(log).toEqual([]);
+
+      await act(() => promises.inner.resolve());
+      await act(() => {
+        promises.outer.resolve();
+        root.render(<App isHidden={kind === 'Suspense'} />);
+      });
+      expect(container.querySelector('div').style.display).toBe('');
+      expect(container.querySelector(Tag)).toBe(node);
+      expect(log).toEqual([['inside', 'data', 1n]]);
+      expect(changes).toEqual(['typed']);
+    });
+  });
+
   ['getter', 'setter'].forEach(kind => {
     it(`shows the error boundary if a ${kind} throws, like when mounting`, async () => {
       const Tag = define(['after']);

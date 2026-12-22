@@ -914,9 +914,9 @@ export function commitHydratedInstance(
     return;
   }
   // This fires at the start of the commit phase if a hydrated instance needs to do
-  // further work, before all refs and effects. Similar to commitMount. However, this should not
-  // do things that would've already happened such as set auto focus since that
-  // would steal focus. It's only scheduled if finalizeHydratedChildren returns
+  // further work, before all refs and effects. Similar to commitMount. However, this
+  // should not do things that would've already happened such as set auto focus since
+  // that would steal focus. It's only scheduled if finalizeHydratedChildren returns
   // true.
   switch (type) {
     case 'input': {

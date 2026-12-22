@@ -1627,4 +1627,30 @@ describe('ReactDOMEventListener', () => {
       document.body.removeChild(container);
     }
   });
+
+  it('should still dispatch events after a commit that only calls a setState callback', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onClick = jest.fn();
+    const callback = jest.fn();
+    const button = <button onClick={onClick} />;
+    let instance;
+    class App extends React.Component {
+      render() {
+        instance = this;
+        return button;
+      }
+    }
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(<App />);
+      });
+      await act(() => instance.setState({}, callback));
+      expect(callback).toHaveBeenCalledTimes(1);
+      container.firstChild.click();
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });
