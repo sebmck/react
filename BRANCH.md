@@ -66,6 +66,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
+**Turn off the React DevTools extension you have installed.** It doesn't work with this branch: it shows the wrong components, and it can even break the page. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
+
 Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
 ## This has to stay React
@@ -177,7 +179,7 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
-- **React DevTools** that are already released may not work with this build. They read fibers directly, and only the version on this branch knows about updates without one. Nobody has tried it yet.
+- **React DevTools** that are already released don't work with this branch. They read fibers directly and don't know about updates without one, so components go missing from the tree, and the Profiler shows wrong times. They also change fibers, for example when they highlight a component, and that can break the page. Only the version on this branch knows how this React works.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
 
@@ -363,7 +365,7 @@ yarn test ReactResuming
 ```
 
 - **Find something that breaks.** This helps the most. Run random apps with seeds that nobody has tried, or use a build in your own app. A good report has the seed or a small component, and what React does today. [Open an issue](https://github.com/sebmck/react/issues) on this fork, not on React's own repository.
-- **Try React DevTools and React Native.** We don't know how well they work, see [Known gaps](#known-gaps). For DevTools, use the extension that you already have with an app on this branch, and look at the component tree, the Profiler and highlighted updates. For React Native, run a real app. It helps to know what works, too.
+- **Try React DevTools and React Native.** We don't know how well they work, see [Known gaps](#known-gaps). For DevTools, build the extension from this branch, because the one you have installed doesn't work with it. Then look at the component tree, the Profiler and highlighted updates. For React Native, run a real app. It helps to know what works, too.
 - **Try Safari and Firefox.** Everything here was only tested and measured in Chromium. Run the [benchmarks](#benchmarking) or your own app in another browser, also on a phone. A speedup may only be there in Chromium's JavaScript engine, and focus, forms and view transitions work differently in each browser.
 - **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
 - **Take something from [Known gaps](#known-gaps), [Ideas](#ideas) or [React's open issues](#reacts-open-issues).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
