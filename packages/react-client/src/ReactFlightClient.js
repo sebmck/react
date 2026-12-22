@@ -1118,6 +1118,8 @@ type ErroredInitializationHandler = {
   reason: mixed,
   deps: number,
   errored: true,
+  // It keeps what it had before it failed.
+  unresolved?: Array<() => void>,
 };
 type InitializationHandler =
   | PendingInitializationHandler
