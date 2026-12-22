@@ -40,7 +40,10 @@ import {
 import getComponentNameFromFiber from './getComponentNameFromFiber';
 
 import {StrictLegacyMode} from './ReactTypeOfMode';
-import {isUnsafeClassRenderPhaseUpdate} from './ReactFiberWorkLoop';
+import {
+  isUnsafeClassRenderPhaseUpdate,
+  scheduleUpdateOnFiber,
+} from './ReactFiberWorkLoop';
 import {
   enqueueConcurrentUpdate,
   unsafe_markUpdateLaneFromFiberToRoot,
@@ -167,12 +170,21 @@ export function enqueueUpdate(
   }
 }
 
-export function entangleTransitions(root: FiberRoot, fiber: Fiber, lane: Lane) {
-  const updateQueue: ClassUpdateQueue<any> | null = fiber.updateQueue as any;
-  // It's null only if the fiber has been unmounted.
-  if (updateQueue !== null) {
-    entangleTransitionUpdate(root, updateQueue.queue, lane);
+export function scheduleClassUpdate(
+  fiber: Fiber,
+  update: ClassUpdate,
+  lane: Lane,
+): FiberRoot | null {
+  const root = enqueueUpdate(fiber, update, lane);
+  if (root !== null) {
+    scheduleUpdateOnFiber(root, fiber, lane);
+    entangleTransitionUpdate(
+      root,
+      (fiber.updateQueue as any as ClassUpdateQueue<any>).queue,
+      lane,
+    );
   }
+  return root;
 }
 
 export function enqueueCapturedUpdate(

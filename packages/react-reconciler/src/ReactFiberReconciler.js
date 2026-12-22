@@ -86,7 +86,7 @@ import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {
   createUpdate,
   enqueueUpdate,
-  entangleTransitions,
+  scheduleClassUpdate,
 } from './ReactFiberClassUpdateQueue';
 import {
   isRendering as ReactCurrentFiberIsRendering,
@@ -452,11 +452,8 @@ function updateContainerImpl(
     update.callback = callback;
   }
 
-  const root = enqueueUpdate(rootFiber, update, lane);
-  if (root !== null) {
+  if (scheduleClassUpdate(rootFiber, update, lane) !== null) {
     startUpdateTimerByLane(lane, 'root.render()', null);
-    scheduleUpdateOnFiber(root, rootFiber, lane);
-    entangleTransitions(root, rootFiber, lane);
   }
 }
 

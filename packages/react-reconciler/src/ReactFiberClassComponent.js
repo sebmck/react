@@ -9,7 +9,7 @@
 
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
-import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdate, ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 
 import {
   LayoutStatic,
@@ -33,12 +33,12 @@ import {REACT_CONTEXT_TYPE, REACT_CONSUMER_TYPE} from 'shared/ReactSymbols';
 import {NoMode, StrictLegacyMode, StrictEffectsMode} from './ReactTypeOfMode';
 
 import {
-  enqueueUpdate,
-  entangleTransitions,
+  scheduleClassUpdate,
   processUpdateQueue,
   checkHasForceUpdateAfterProcessing,
   resetHasForceUpdateBeforeProcessing,
   createUpdate,
+  UpdateState,
   ReplaceState,
   ForceUpdate,
   initializeUpdateQueue,
@@ -54,7 +54,7 @@ import {
   emptyContextObject,
 } from './ReactFiberLegacyContext';
 import {readContext, checkIfContextChanged} from './ReactFiberNewContext';
-import {requestUpdateLane, scheduleUpdateOnFiber} from './ReactFiberWorkLoop';
+import {requestUpdateLane} from './ReactFiberWorkLoop';
 import {
   markForceUpdateScheduled,
   markStateUpdateScheduled,
@@ -165,83 +165,55 @@ function applyDerivedStateFromProps(
   }
 }
 
-const classComponentUpdater = {
-  // $FlowFixMe[missing-local-annot]
-  enqueueSetState(inst: any, payload: any, callback) {
-    const fiber = getInstance(inst);
-    const lane = requestUpdateLane(fiber);
+function updateClass(
+  inst: any,
+  tag: ClassUpdate['tag'],
+  payload: any,
+  callback: ?() => mixed,
+): void {
+  const fiber = getInstance(inst);
+  const lane = requestUpdateLane(fiber);
 
-    const update = createUpdate();
-    update.payload = payload;
-    if (callback !== undefined && callback !== null) {
-      if (__DEV__) {
-        warnOnInvalidCallback(callback);
-      }
-      update.callback = callback;
+  const update = createUpdate();
+  update.tag = tag;
+  update.payload = payload;
+  if (callback !== undefined && callback !== null) {
+    if (__DEV__) {
+      warnOnInvalidCallback(callback);
     }
+    update.callback = callback;
+  }
 
-    const root = enqueueUpdate(fiber, update, lane);
-    if (root !== null) {
-      startUpdateTimerByLane(lane, 'this.setState()', fiber);
-      scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitions(root, fiber, lane);
-    }
+  if (scheduleClassUpdate(fiber, update, lane) !== null) {
+    startUpdateTimerByLane(
+      lane,
+      tag === ForceUpdate
+        ? 'this.forceUpdate()'
+        : tag === ReplaceState
+          ? 'this.replaceState()'
+          : 'this.setState()',
+      fiber,
+    );
+  }
 
-    if (enableSchedulingProfiler) {
-      markStateUpdateScheduled(fiber, lane);
-    }
-  },
-  enqueueReplaceState(inst: any, payload: any, callback: null) {
-    const fiber = getInstance(inst);
-    const lane = requestUpdateLane(fiber);
-
-    const update = createUpdate();
-    update.tag = ReplaceState;
-    update.payload = payload;
-
-    if (callback !== undefined && callback !== null) {
-      if (__DEV__) {
-        warnOnInvalidCallback(callback);
-      }
-      update.callback = callback;
-    }
-
-    const root = enqueueUpdate(fiber, update, lane);
-    if (root !== null) {
-      startUpdateTimerByLane(lane, 'this.replaceState()', fiber);
-      scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitions(root, fiber, lane);
-    }
-
-    if (enableSchedulingProfiler) {
-      markStateUpdateScheduled(fiber, lane);
-    }
-  },
-  // $FlowFixMe[missing-local-annot]
-  enqueueForceUpdate(inst: any, callback) {
-    const fiber = getInstance(inst);
-    const lane = requestUpdateLane(fiber);
-
-    const update = createUpdate();
-    update.tag = ForceUpdate;
-
-    if (callback !== undefined && callback !== null) {
-      if (__DEV__) {
-        warnOnInvalidCallback(callback);
-      }
-      update.callback = callback;
-    }
-
-    const root = enqueueUpdate(fiber, update, lane);
-    if (root !== null) {
-      startUpdateTimerByLane(lane, 'this.forceUpdate()', fiber);
-      scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitions(root, fiber, lane);
-    }
-
-    if (enableSchedulingProfiler) {
+  if (enableSchedulingProfiler) {
+    if (tag === ForceUpdate) {
       markForceUpdateScheduled(fiber, lane);
+    } else {
+      markStateUpdateScheduled(fiber, lane);
     }
+  }
+}
+
+const classComponentUpdater = {
+  enqueueSetState(inst: any, payload: any, callback: ?() => mixed) {
+    updateClass(inst, UpdateState, payload, callback);
+  },
+  enqueueReplaceState(inst: any, payload: any, callback: ?() => mixed) {
+    updateClass(inst, ReplaceState, payload, callback);
+  },
+  enqueueForceUpdate(inst: any, callback: ?() => mixed) {
+    updateClass(inst, ForceUpdate, null, callback);
   },
 };
 

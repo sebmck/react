@@ -2852,6 +2852,20 @@ function useId(): string {
   return id;
 }
 
+function scheduleHookUpdate<S, A>(
+  fiber: Fiber,
+  queue: HookQueue<S, A>,
+  update: StateUpdate<S, A>,
+  lane: Lane,
+): FiberRoot | null {
+  const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
+  if (root !== null) {
+    scheduleUpdateOnFiber(root, fiber, lane);
+    entangleTransitionUpdate(root, queue, lane);
+  }
+  return root;
+}
+
 function dispatchReducerAction<S, A>(
   fiber: Fiber,
   queue: HookQueue<S, A>,
@@ -2876,11 +2890,9 @@ function dispatchReducerAction<S, A>(
   if (isRenderPhaseUpdate(fiber)) {
     enqueueRenderPhaseUpdate(queue, update);
   } else {
-    const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
+    const root = scheduleHookUpdate(fiber, queue, update, lane);
     if (root !== null) {
       startUpdateTimerByLane(lane, 'dispatch()', fiber);
-      scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitionUpdate(root, queue, lane);
     }
   }
 
@@ -3007,12 +3019,7 @@ function dispatchSetStateInternal<S, A>(
       }
     }
 
-    const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
-    if (root !== null) {
-      scheduleUpdateOnFiber(root, fiber, lane);
-      entangleTransitionUpdate(root, queue, lane);
-      return true;
-    }
+    return scheduleHookUpdate(fiber, queue, update, lane) !== null;
   }
   return false;
 }
@@ -3089,14 +3096,13 @@ function dispatchOptimisticSetState<S, A>(
       }
     }
   } else {
-    const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
+    const root = scheduleHookUpdate(fiber, queue, update, lane);
     if (root !== null) {
       // NOTE: The optimistic update implementation assumes that the transition
       // will never be attempted before the optimistic update. This currently
       // holds because the optimistic update is always synchronous. If we ever
       // change that, we'll need to account for this.
       startUpdateTimerByLane(lane, 'setOptimistic()', fiber);
-      scheduleUpdateOnFiber(root, fiber, lane);
       if (lane === SyncLane) {
         // The update has to be reverted when the transition is finished. Mark
         // the fiber and the root now, like for any other update. The render
@@ -3106,8 +3112,6 @@ function dispatchOptimisticSetState<S, A>(
         enqueueConcurrentRenderForLane(fiber, revertLane);
         scheduleUpdateOnFiber(root, fiber, revertLane);
       }
-      // Optimistic updates are always synchronous, so we don't need to call
-      // entangleTransitionUpdate here.
       if (enableGestureTransition && transition !== null) {
         const provider = transition.gesture;
         if (provider !== null) {
