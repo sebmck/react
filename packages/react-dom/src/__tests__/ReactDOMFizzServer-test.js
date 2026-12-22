@@ -11213,4 +11213,30 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
       document.querySelectorAll('script[type="application/ld+json"]').length,
     ).toBe(1);
   });
+
+  it('does not leave a task behind if onAllReady sends an aborted render', async () => {
+    let abort;
+    const errors = [];
+    await act(() => {
+      const result = renderToPipeableStream(
+        <div>
+          <Suspense fallback="Loading">
+            <AsyncText text="content" />
+          </Suspense>
+        </div>,
+        {
+          onError(error) {
+            errors.push(error);
+          },
+          onAllReady() {
+            result.pipe(writable);
+          },
+        },
+      );
+      abort = result.abort;
+    });
+    await act(() => abort('aborted'));
+    expect(errors).toEqual(['aborted']);
+    expect(getVisibleChildren(container)).toEqual(<div>Loading</div>);
+  });
 });
