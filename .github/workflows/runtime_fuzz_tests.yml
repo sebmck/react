@@ -5,6 +5,8 @@ on:
     - cron: 0 * * * *
   push:
     branches: [sebmck/one-update-path]
+    # These don't change any code.
+    paths-ignore: [BRANCH.md, ISSUES.md, branch-graphs/**]
   pull_request:
     branches: [sebmck/one-update-path]
   workflow_dispatch:

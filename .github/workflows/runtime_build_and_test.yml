@@ -5,6 +5,8 @@ on:
     branches:
       # The default branch. An expression isn't allowed here.
       - sebmck/one-update-path
+    # These don't change any code.
+    paths-ignore: [BRANCH.md, ISSUES.md, branch-graphs/**]
   pull_request:
     branches:
       - sebmck/one-update-path
