@@ -98,7 +98,7 @@ PRINT=1 node profile-apps/metrics.js
 
 ## What a batch changed
 
-Run `batch.js` for each batch of changes, against the one before. It needs Linux, and takes about 6 minutes on a server that also does other things.
+Run `batch.js` for each batch of changes, against the one before. It needs Linux, and takes about 10 minutes on a server that also does other things.
 
 ```sh
 PACKAGES=/tmp/packages COMMITS=<after>,<before> node profile-apps/batch.js /tmp/before /tmp/after

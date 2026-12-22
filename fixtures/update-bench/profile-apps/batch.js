@@ -110,11 +110,10 @@ function addAll(target, source) {
 }
 
 // Million instructions for one time, by the name of what it's for.
-function getAmounts(samples, phase, select) {
+function getAmounts(samples, phase, each, select) {
   const profile = samples.phases[phase]?.instructions;
   const amounts = new Map();
   if (profile !== undefined) {
-    const each = getInstructionsOfSample(phase);
     for (const [name, count] of select(profile)) {
       add(amounts, name, count * each);
     }
@@ -150,6 +149,7 @@ class Changes {
       const base = (x + z) / 2;
       const entry = this.all.get(name) ?? {
         name,
+        share: 0,
         sum: 0,
         copy: 0,
         variance: 0,
@@ -157,6 +157,7 @@ class Changes {
       };
       this.all.set(name, entry);
       const change = ((y - base) / total) * 100;
+      entry.share += (base / total) * 100;
       entry.sum += change;
       entry.copy += ((z - x) / total) * 100;
       entry.variance += ((y + base / 2) * each * 1e4) / total ** 2;
@@ -177,6 +178,22 @@ class Changes {
       .sort((x, y) => Math.abs(y.sum) - Math.abs(x.sum))
       .slice(0, count)
       .map(entry => ({...entry, average: entry.sum / number}));
+  }
+}
+
+// What an average action consists of, also what didn't change. If one part of React goes
+// down and another up, the work may only have moved, and this shows it.
+function printShares(title, changes) {
+  const entries = [...changes.all.values()];
+  const number = Math.max(...entries.map(entry => entry.actions.length));
+  console.log(`\n${title}`);
+  for (const {name, share, sum, copy} of entries
+    .filter(entry => (entry.share + entry.sum) / number >= 1)
+    .sort((x, y) => y.share - x.share)) {
+    console.log(
+      `  ${name.padEnd(28)}${(share / number).toFixed(1).padStart(6)} to ` +
+        `${((share + sum) / number).toFixed(1).padEnd(6)}copy ${formatPoints(copy / number)}`
+    );
   }
 }
 
@@ -244,42 +261,63 @@ function printResults(selected) {
   const engine = [];
   const browser = [];
   const calls = {a: new Map(), b: new Map()};
+  const byVersion = get =>
+    Object.fromEntries(
+      ['a', 'b', 'a2'].map(version => [version, get(version)])
+    );
   for (const [app, actions] of selected) {
+    // All rounds of these actions, added up.
+    const getSamples = some =>
+      byVersion(version =>
+        some
+          .flatMap(action =>
+            Array.from({length: ROUNDS}, (_, round) =>
+              read(app, action, 'samples', version, round)
+            )
+          )
+          .reduce(addAll, {})
+      );
     for (const action of actions) {
       const get = kind =>
-        Object.fromEntries(
-          ['a', 'b', 'a2'].map(version => [
-            version,
-            kind === 'samples'
-              ? Array.from({length: ROUNDS}, (_, round) =>
-                  read(app, action, kind, version, round)
-                ).reduce(addAll, {})
-              : read(app, action, kind, version, 0),
-          ])
-        );
-      const samples = get('samples');
-
+        byVersion(version => read(app, action, kind, version, 0));
+      const samples = getSamples([action]);
       const log = get('engine');
       const called = get('calls');
       for (const [phase, title] of Object.entries(PHASES)) {
-        // Each action opens the app too, so that's only looked at once.
-        if (phase === 'open' && action !== actions[0]) {
+        // Each action opens the app too, so that's only looked at once, but with the samples
+        // of all of them.
+        const isOpening = phase === 'open';
+        if (isOpening && action !== actions[0]) {
           continue;
         }
+        const {
+          a: samplesA,
+          b: samplesB,
+          a2: samplesA2,
+        } = isOpening ? getSamples(actions) : samples;
+        const each =
+          getInstructionsOfSample(phase) / (isOpening ? actions.length : 1);
         const label = `${app}, ${phase === 'open' ? title : `${action}, ${title}`}`;
         const select = pick => ({
-          a: getAmounts(samples.a, phase, pick),
-          b: getAmounts(samples.b, phase, pick),
-          a2: getAmounts(samples.a2, phase, pick),
+          a: getAmounts(samplesA, phase, each, pick),
+          b: getAmounts(samplesB, phase, each, pick),
+          a2: getAmounts(samplesA2, phase, each, pick),
         });
         const [a, b, a2] = Object.values(select(selectAll)).map(map =>
           map.get('everything')
         );
         const total = (a + a2) / 2;
-        const each = getInstructionsOfSample(phase);
-        if (phase !== 'open') {
-          everything.push({label, total, b, copy: (a2 - a) / total});
-        }
+        const ofReact = select(profile => [['React', profile.what.React ?? 0]]);
+        const [reactA, reactB, reactA2] = ['a', 'b', 'a2'].map(
+          version => ofReact[version].get('React') ?? 0
+        );
+        everything.push({
+          label,
+          total,
+          b,
+          copy: (a2 - a) / total,
+          react: `   React's own ${((reactA + reactA2) / 2).toFixed(1)} to ${reactB.toFixed(1)}`,
+        });
         const {work, parts} = byPhase[phase];
         work.add(label, select(selectWork), total, each);
         parts.add(label, select(selectParts), total, each);
@@ -314,10 +352,13 @@ function printResults(selected) {
     }
   }
   console.log('Million instructions for one time');
-  for (const {label, total, b, copy} of everything) {
+  for (const {label, total, b, copy, react} of everything) {
     console.log(
       `  ${label.padEnd(56)}${total.toFixed(1).padStart(9)}${b.toFixed(1).padStart(9)}` +
-        `${formatPoints((b / total - 1) * 100).padStart(9)}%   copy ${formatPoints(copy * 100)}%`
+        `${formatPoints((b / total - 1) * 100).padStart(9)}%   copy ${formatPoints(copy * 100)}%`.padEnd(
+          18
+        ) +
+        react
     );
   }
   console.log(
@@ -325,6 +366,7 @@ function printResults(selected) {
       'it changed most.'
   );
   for (const [phase, {work, parts}] of Object.entries(byPhase)) {
+    printShares(`All of the page, ${PHASES[phase]}`, work);
     printChanges(`What the page does, ${PHASES[phase]}`, work, 8);
     printChanges(`Parts of React, ${PHASES[phase]}`, parts, 8);
   }
