@@ -40,17 +40,35 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // document, `painted` when the browser has also calculated the styles, the layout and
 // what to paint.
 async function measure(act, start = performance.now()) {
-  const isDone = act();
+  const end = start + 60000;
+  let isDone = null;
+  let done = null;
+  const check = () => {
+    if (done === null && isDone !== null && isDone()) {
+      done = performance.now() - start;
+    }
+  };
+  // It calls this right after React changed the page. The next task can be after the
+  // browser has painted.
+  const observer = new MutationObserver(check);
+  observer.observe(document, {
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  isDone = act();
   // React handles clicks and key presses in a microtask, once the event is over.
   await null;
-  const end = start + 60000;
-  while (!isDone()) {
+  check();
+  while (done === null) {
     if (performance.now() > end) {
       throw new Error(`This never happened: ${isDone}`);
     }
     await nextTask();
+    check();
   }
-  const done = performance.now() - start;
+  observer.disconnect();
   await nextPaint();
   return {done, painted: performance.now() - start};
 }
