@@ -97,9 +97,23 @@ async function checkBuild(build) {
     );
     await measureGrowth(
       page,
+      cells => `Reveal two elements per cell through ${cells} local updates`,
+      [1000, 2000, 4000],
+      'measureRevealingCells',
+      true,
+      true
+    );
+    await measureGrowth(
+      page,
       cells => `Move ${cells} keyed elements past empty cells`,
       [1000, 2000, 4000],
       'measureMovesPastEmptyCells'
+    );
+    await measureGrowth(
+      page,
+      rows => `Move the selection 200 times in ${rows} rows`,
+      [4000, 8000, 16000],
+      'measureSelection'
     );
     for (const mode of ['end', 'holes', 'alternate']) {
       await measureGrowth(

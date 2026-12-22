@@ -169,22 +169,32 @@ function OptionalCell({visible, index}) {
   return visible ? <b>{index}</b> : null;
 }
 
-function StatefulCell({index, setters}) {
+function StatefulCell({index, setters, pair}) {
   const [visible, setVisible] = useState(false);
   setters[index] = setVisible;
-  return visible ? <b>{index}</b> : null;
+  if (!visible) {
+    return null;
+  }
+  return pair ? (
+    <>
+      <b>{index}</b>
+      <i>details</i>
+    </>
+  ) : (
+    <b>{index}</b>
+  );
 }
 
 // The parent can reveal every cell, or each cell can update its own state.
 // In both cases, only the first row should have to search for the tail.
-window.measureRevealingCells = (count, local) => {
+window.measureRevealingCells = (count, local, pair = false) => {
   const setters = [];
   const app = mount(({value}) => {
     const cells = [];
     for (let i = 0; i < count; i++) {
       cells.push(
         local ? (
-          <StatefulCell key={i} index={i} setters={setters} />
+          <StatefulCell key={i} index={i} setters={setters} pair={pair} />
         ) : (
           <OptionalCell key={i} visible={value} index={i} />
         )
@@ -204,7 +214,8 @@ window.measureRevealingCells = (count, local) => {
       app.setValue(true);
     }
   });
-  if (parent.lastChild !== tail || parent.childElementCount !== count + 1) {
+  const expected = pair ? count * 2 : count;
+  if (parent.lastChild !== tail || parent.childElementCount !== expected + 1) {
     throw new Error('Missing cells or replaced tail.');
   }
   let cell = parent.firstChild;
@@ -213,6 +224,51 @@ window.measureRevealingCells = (count, local) => {
       throw new Error(`Cell ${i} is out of order.`);
     }
     cell = cell.nextSibling;
+    if (pair) {
+      if (cell.textContent !== 'details') {
+        throw new Error(`Missing details for cell ${i}.`);
+      }
+      cell = cell.nextSibling;
+    }
+  }
+  app.unmount();
+  return duration;
+};
+
+// Moving a selection updates the old and new row, not their parent.
+// Time a batch because one update can be shorter than the timer resolution.
+window.measureSelection = count => {
+  const setters = [];
+  function Option({index}) {
+    const [selected, setSelected] = useState(index === 0);
+    setters[index] = setSelected;
+    return <li aria-selected={selected}>{index}</li>;
+  }
+  const app = mount(
+    () => (
+      <ol>
+        {Array.from({length: count}, (_, i) => (
+          <Option key={i} index={i} />
+        ))}
+      </ol>
+    ),
+    null
+  );
+  let current = 0;
+  const start = performance.now();
+  for (let i = 1; i <= 200; i++) {
+    // Visit distant rows in both directions, including the start of the list.
+    const next = (i * 7919) % count;
+    flushSync(() => {
+      setters[current](false);
+      setters[next](true);
+    });
+    current = next;
+  }
+  const duration = performance.now() - start;
+  const selected = app.container.querySelectorAll('[aria-selected="true"]');
+  if (selected.length !== 1 || selected[0].textContent !== String(current)) {
+    throw new Error('Wrong selection after moving through the list.');
   }
   app.unmount();
   return duration;

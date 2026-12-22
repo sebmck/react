@@ -17,7 +17,7 @@ It started as [react/react#38863](https://github.com/react/react/pull/38863). Un
 
 ### Who made it
 
-**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and the pull requests by [Suvesh Moza](https://github.com/sebmck/react/pull/1) and [Ken Wheeler](https://github.com/sebmck/react/pull/2). [Others](#people) found bugs and changed the design with their questions.
+**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and the pull requests by [Suvesh Moza](https://github.com/sebmck/react/pull/1) and Ken Wheeler ([one](https://github.com/sebmck/react/pull/2), [two](https://github.com/sebmck/react/pull/3)). [Others](#people) found bugs and changed the design with their questions.
 
 I'm not on the React team, and I don't know if any of this will end up in React. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
@@ -32,7 +32,7 @@ Compared to React today:
 
 ### What doesn't yet
 
-- **It's larger.** `react-dom/client` is 90.7 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities).
+- **It's larger.** `react-dom/client` is 90.8 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities).
 - **Small updates deep in a page are slower.** They take 1.3 to 1.8x as long as in React today.
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#use-it-in-your-app).
 
@@ -212,7 +212,7 @@ If you change one of these on purpose, change it here too. They were checked wit
 1. Every child of a work fiber has the right `return` before anything walks through it, also if the permanent fiber shares its children.
 2. The list of changes is in the order of the tree. For each parent, removed nodes come first, then new indexes, then everything inside. Children come before their parent.
 3. During a commit, `alternate` of a permanent fiber is the finished work. After its content has moved, it's `null`, unless a paused render still has work for that node.
-4. If a parent remembers its only child with work, no other child has work.
+4. If a parent remembers which of its children have work, no other child has work.
 5. Before a parent is skipped, its `childLanes` have the lanes of all its children.
 6. At the end of a render, nothing counts as revealed or changed anymore, such as providers with a new value.
 7. A hint can only make something faster. If all hints are ignored, the result is the same.
@@ -262,9 +262,9 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after an update. 10,000 rows | 21.0 MB | 12.7 MB | 40% less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | About the same |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 19.3 MB | 9% less |
-| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.7 KB | 18% larger |
+| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.8 KB | 18% larger |
 
-Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`e82b84b`](https://github.com/sebmck/react/commit/e82b84b3a3).
+Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`e82b84b`](https://github.com/sebmck/react/commit/e82b84b3a3). The size is from after merging [#3](https://github.com/sebmck/react/pull/3).
 
 <!-- /numbers -->
 
@@ -562,7 +562,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
 - [Theo](https://github.com/t3dotgg) tried this branch in [T3 Code](https://github.com/pingdotgg/t3code), and reported that lists froze in development, that an input lost its text, and two slowdowns.
 - [Suvesh Moza](https://github.com/suveshmoza) sent the first pull request. It makes showing many empty components at once fast, and has tests and benchmarks for three more problems.
-- [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it.
+- [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it. He also made two things fast in long lists: rows that each show more than one element, and updates of a few rows at once.
 
 ## Bugs fixed on this branch
 
@@ -608,6 +608,8 @@ Speed and memory:
 - `setState` got slower with the number of hooks, and `getSnapshotBeforeUpdate` with the number of children. Also found by the authors of T3 Code.
 - Filling a nested list and removing many children were quadratic.
 - In development, adding many rows was quadratic, because of the check for duplicate keys. 16,000 rows took 573 ms, and now 152.
+- If many empty rows each showed two elements, [every row looked through all of the ones after it](https://github.com/sebmck/react/commit/c1c16532a3). 4,000 rows took 73.5 ms, and now 3.5.
+- If two rows of a long list updated at once, for example to move a selection, [React looked at every row](https://github.com/sebmck/react/commit/184b4ade28). With one row it already didn't. Moving it 200 times in 16,000 rows took 9.1 ms, and now 0.6.
 - Added elements were created twice if something next to them needed a fiber.
 - A transition that added many elements didn't pause.
 - Each update that replaced an interrupted one took more memory, until one of them committed.

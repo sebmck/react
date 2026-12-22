@@ -891,6 +891,41 @@ describe('ReactDOMDirectUpdates', () => {
     expect(reads()).toBeLessThan(50);
   });
 
+  it('shares the insertion point when each sibling reveals several nodes', async () => {
+    const setters = [];
+    function Row({index}) {
+      const [open, setOpen] = React.useState(false);
+      setters[index] = setOpen;
+      return open ? (
+        <>
+          <dt>{index}</dt>
+          <dd>details</dd>
+        </>
+      ) : null;
+    }
+    const rows = Array.from({length: 200}, (_, i) => <Row key={i} index={i} />);
+    rows.splice(100, 0, <dt key="middle">middle</dt>);
+    await render(<dl>{rows}</dl>);
+    const list = container.firstChild;
+    const middle = list.firstChild;
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    let row = list[key].child;
+    for (let i = 1; i < 99; i++) {
+      row = row.sibling;
+    }
+    // Each search used to walk through all the remaining pairs.
+    const reads = countSiblingReads(row);
+    await act(() => {
+      setters.forEach(setOpen => setOpen(true));
+    });
+    expect(list.children[200]).toBe(middle);
+    const expected = Array.from({length: 200}, (_, i) => i + 'details');
+    expected.splice(100, 0, 'middle');
+    expect(list.textContent).toBe(expected.join(''));
+    expect(reads()).toBeGreaterThan(0);
+    expect(reads()).toBeLessThan(20);
+  });
+
   it('finds the place of many removed children without starting over', async () => {
     const App = ({count, value}) => (
       <div>

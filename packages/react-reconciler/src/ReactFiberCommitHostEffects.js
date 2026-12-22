@@ -554,7 +554,19 @@ function getHostSibling(fiber: Fiber): ?Instance {
           break siblings;
         }
         node = parent;
-        parent = parents.length > 0 ? (parents.pop() as any) : node.return;
+        if (parents.length > 0) {
+          // We entered this sibling from the outside and found no stable
+          // host node anywhere in it. It may contain several placements.
+          if (empty === null) {
+            empty = [];
+          }
+          empty.push(node);
+          parent = parents.pop() as any;
+        } else {
+          // We started inside this ancestor. Its earlier children weren't
+          // searched, so we don't know whether it's empty.
+          parent = node.return;
+        }
       }
     }
     node = sibling;
@@ -572,21 +584,15 @@ function getHostSibling(fiber: Fiber): ?Instance {
       ) {
         continue siblings;
       }
-      const child = getFirstChildInFinishedTree(node);
-      // A direct insertion hasn't added the child yet. For an update on
-      // the component itself, its new child is already marked for placement.
-      if (
-        child === null ||
-        ((child.flags & Placement) !== NoFlags &&
-          getSiblingInFinishedTree(child, node) === null)
-      ) {
-        if (emptySiblingTargets !== null) {
-          const target = emptySiblingTargets.get(node);
-          if (target !== undefined) {
-            before = target;
-            break siblings;
-          }
+      if (emptySiblingTargets !== null) {
+        const target = emptySiblingTargets.get(node);
+        if (target !== undefined) {
+          before = target;
+          break siblings;
         }
+      }
+      const child = getFirstChildInFinishedTree(node);
+      if (child === null) {
         if (empty === null) {
           empty = [];
         }

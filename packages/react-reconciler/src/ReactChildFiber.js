@@ -72,7 +72,7 @@ import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   hasPartialChildren,
-  getOnlyChildWithWork,
+  getChildrenWithWork,
 } from './ReactFiberPermanentFiber';
 import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 import {
@@ -2187,24 +2187,12 @@ function cloneChildrenWithWork(
   outdatedChildren: OutdatedChildren | null,
 ): boolean {
   const isShared = workInProgress.child === current.child;
-  const only =
-    isShared && outdatedChildren === null
-      ? getOnlyChildWithWork(current)
-      : null;
-  if (
-    only !== null &&
-    includesSomeLane(only.lanes | only.childLanes, renderLanes)
-  ) {
-    const work = reuseOrCreateWork(only, only.pendingProps);
-    work.return = workInProgress;
-    work.sibling = null;
-    workInProgress.child = work;
-    workInProgress.mode |= PartialChildrenMode;
-    return true;
-  }
+  const rows =
+    isShared && outdatedChildren === null ? getChildrenWithWork(current) : null;
+  let index = 0;
   // If this was paused, it may already have some of them, in the same order.
   let nextKept = isShared ? null : workInProgress.child;
-  let child = current.child;
+  let child = rows === null ? current.child : rows[0];
   let previous: Fiber | null = null;
   while (child !== null) {
     let work: Fiber | null = null;
@@ -2231,7 +2219,7 @@ function cloneChildrenWithWork(
       }
       previous = work;
     }
-    child = child.sibling;
+    child = rows === null ? child.sibling : rows[++index] || null;
   }
   if (previous === null) {
     return false;
