@@ -1396,8 +1396,8 @@ describe('ReactFlightDOMNode', () => {
     const fileChunk = fs.readFileSync(file);
     fs.unlinkSync(file);
 
-    // Verify that this chunk is a view into the shared Buffer pool slab.
-    expect(fileChunk.buffer.byteLength).toBe(Buffer.poolSize);
+    // This chunk is a view into the pool. Node 26 allocates a bit more for it.
+    expect(fileChunk.buffer.byteLength).toBeGreaterThanOrEqual(Buffer.poolSize);
 
     const readable = await serverAct(() =>
       ReactServerDOMServer.renderToReadableStream(fileChunk, webpackMap),
@@ -2806,6 +2806,8 @@ describe('ReactFlightDOMNode', () => {
       const size = (Buffer.poolSize >>> 1) - 1;
       const pooled = Buffer.allocUnsafe(size).fill(1);
       const slab = pooled.buffer;
+      // Newer versions of Node allocate slightly more than Buffer.poolSize.
+      const slabSize = slab.byteLength;
 
       // This is the conversion that React's own warning about Buffer's toJSON
       // method asks users to perform.
@@ -2816,7 +2818,7 @@ describe('ReactFlightDOMNode', () => {
       );
 
       // Only a view into a shared slab exercises the case.
-      expect(slab.byteLength).toBeGreaterThan(bytes.byteLength);
+      expect(slabSize).toBeGreaterThanOrEqual(Buffer.poolSize);
 
       const stream = await serverAct(() => {
         return ReactServerDOMServer.renderToReadableStream({bytes}, webpackMap);
@@ -2834,7 +2836,7 @@ describe('ReactFlightDOMNode', () => {
       expect(result.bytes.byteLength).toBe(size);
 
       // A detached slab makes every later pooled allocation fail.
-      expect(slab.byteLength).toBe(Buffer.poolSize);
+      expect(slab.byteLength).toBe(slabSize);
       expect(Buffer.allocUnsafe(1).byteLength).toBe(1);
     } finally {
       Buffer.poolSize = previousPoolSize;
