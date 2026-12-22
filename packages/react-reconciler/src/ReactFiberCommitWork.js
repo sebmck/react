@@ -496,6 +496,13 @@ function commitBeforeMutationEffectsOnFiber(
       }
       break;
     }
+    case HostComponent: {
+      if ((flags & Hydrate) !== NoFlags && current === null) {
+        // Effects and refs expect that an element has all of its properties.
+        hydration.commitHostHydratedInstance(finishedWork);
+      }
+      break;
+    }
     case HostRoot: {
       if ((flags & Snapshot) !== NoFlags) {
         if (supportsMutation) {
@@ -508,7 +515,6 @@ function commitBeforeMutationEffectsOnFiber(
     case FunctionComponent:
     case ForwardRef:
     case SimpleMemoComponent:
-    case HostComponent:
     case HostHoistable:
     case HostSingleton:
     case HostText:
@@ -649,8 +655,6 @@ function commitLayoutEffectOnFiber(
       if (current === null) {
         if (flags & Update) {
           commitHostMount(finishedWork);
-        } else if (flags & Hydrate) {
-          hydration.commitHostHydratedInstance(finishedWork);
         }
       }
 

@@ -97,12 +97,12 @@ export const MountPassiveDev = /*              */ 0b0100000000000000000000000000
 // Groups of flags that are used in the commit phase to skip over trees that
 // don't contain effects, by checking subtreeFlags.
 
-export const BeforeMutationMask: number = Snapshot;
+export const BeforeMutationMask: number = Snapshot | Hydrate;
 
 // For View Transition support we use the snapshot phase to scan the tree for potentially
 // affected ViewTransition components.
 export const BeforeAndAfterMutationTransitionMask: number =
-  Snapshot |
+  BeforeMutationMask |
   Update |
   HostUpdate |
   Placement |

@@ -53,6 +53,7 @@ import {
   setValueForStyles,
 } from './CSSPropertyOperations';
 import {SVG_NAMESPACE, MATH_NAMESPACE} from './DOMNamespaces';
+import isAttributeNameSafe from '../shared/isAttributeNameSafe';
 import isCustomElement from '../shared/isCustomElement';
 import getAttributeAlias from '../shared/getAttributeAlias';
 import possibleStandardNames from '../shared/possibleStandardNames';
@@ -2439,18 +2440,44 @@ export function hydrateProperties(
   return true;
 }
 
-// Adds the listeners for a custom element's own events. React doesn't listen to these at
-// the root, because it only knows their names once an element uses them.
-export function listenToCustomEvents(domElement: Element, props: Object): void {
+// Sets what isn't in the HTML of a custom element: the listeners for its own events, and
+// the properties that can't be sent as an attribute, or that are a string there. This
+// happens in the same order as when it mounts.
+export function hydrateCustomElement(
+  domElement: Element,
+  tag: string,
+  props: Object,
+): void {
+  const element: any = domElement;
   for (const propKey in props) {
+    const value = props[propKey];
     if (
-      propKey.startsWith('on') &&
-      typeof props[propKey] === 'function' &&
-      props.hasOwnProperty(propKey) &&
-      !registrationNameDependencies.hasOwnProperty(propKey)
+      value === undefined ||
+      propKey === 'children' ||
+      propKey === 'dangerouslySetInnerHTML' ||
+      propKey === 'style' ||
+      !props.hasOwnProperty(propKey) ||
+      registrationNameDependencies.hasOwnProperty(propKey) ||
+      (typeof value === 'string' && isAttributeNameSafe(propKey))
     ) {
-      setValueForPropertyOnCustomComponent(domElement, propKey, props[propKey]);
+      continue;
     }
+    if (typeof value !== 'function' || !propKey.startsWith('on')) {
+      if (!(propKey in element)) {
+        // It would become an attribute, and the server has already sent those.
+        continue;
+      }
+      if (
+        (value === true ||
+          typeof value === 'number' ||
+          typeof value === 'bigint') &&
+        Object.is(element[propKey], value)
+      ) {
+        // The element has read it from the attribute.
+        continue;
+      }
+    }
+    setProp(domElement, tag, propKey, value, props, undefined, true);
   }
 }
 
