@@ -16,6 +16,7 @@ describe('ReactDOMFormFields', () => {
   let ReactDOM;
   let ReactDOMClient;
   let act;
+  let assertConsoleErrorDev;
   let container;
   let root;
   let log;
@@ -26,6 +27,8 @@ describe('ReactDOMFormFields', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     act = require('internal-test-utils').act;
+    assertConsoleErrorDev =
+      require('internal-test-utils').assertConsoleErrorDev;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -393,5 +396,43 @@ describe('ReactDOMFormFields', () => {
     await act(() => root.render(fields(2)));
     observer.disconnect();
     expect(log).toEqual(Array(6).fill('data-n'));
+  });
+
+  // Regression test for #11877
+  it('does not write NaN over an unfinished number', async () => {
+    const render = value =>
+      act(() =>
+        root.render(
+          <input id="n" type="number" value={value} readOnly={true} />,
+        ),
+      );
+    await render(1);
+    const node = find('n');
+    const write = jest.fn();
+    const {get, set} = Object.getOwnPropertyDescriptor(
+      node.constructor.prototype,
+      'value',
+    );
+    // Unfinished text like "1." has no value.
+    set.call(node, '');
+    Object.defineProperty(node, 'value', {
+      configurable: true,
+      get,
+      set(value) {
+        write(value);
+        set.call(this, value);
+      },
+    });
+    await render(NaN);
+    assertConsoleErrorDev([
+      'Received NaN for the `value` attribute. If this is expected, cast the ' +
+        'value to a string.\n' +
+        '    in input (at **)',
+    ]);
+    expect(write).not.toHaveBeenCalled();
+    await render(2);
+    expect(node.value).toBe('2');
+    await render(NaN);
+    expect(node.value).toBe('');
   });
 });

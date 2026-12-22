@@ -156,7 +156,11 @@ export function updateInput(
         // other spellings of the same number (e.g. "0.0" mid-edit) aren't
         // clobbered while the user types.
         // eslint-disable-next-line
-        node.value != (value as any)
+        (node.value != (value as any) &&
+          // NaN is what Number(event.target.value) gives for unfinished text in
+          // some browsers. The field has no valid number either, but writing NaN
+          // would remove the text.
+          (!Number.isNaN(value) || node.value !== ''))
       ) {
         node.value = toString(getToStringValue(value));
       }
