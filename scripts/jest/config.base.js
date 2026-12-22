@@ -3,6 +3,12 @@
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
 
 module.exports = {
+  // Jest makes this from the folder and the config, and keeps transformed files for
+  // each one. Ours only depend on what's in their cache key, so every checkout and
+  // release channel on a machine can use the same. A file that another checkout
+  // transformed has that one's path in the `source` of its JSX. React only reads it
+  // before version 19, and DevTools is tested with those.
+  id: process.env.REACT_VERSION ? undefined : 'react',
   moduleNameMapper: {
     '^ReactFeatureFlagsDynamic$': resolveDynamicFeatureFlags(),
   },
