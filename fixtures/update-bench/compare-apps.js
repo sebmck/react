@@ -39,6 +39,9 @@
  *                     numbers, nothing, fragments, arrays in arrays, iterables,
  *                     promises, lazy components, contexts and portals. Also elements
  *                     that treat their children in another way, such as a select.
+ *     deep            Components inside of up to 150 levels that stay the same: elements,
+ *                     memo, classes, providers, boundaries, and others. Also updates in
+ *                     the middle of a render, from effects, and with other priorities.
  *
  *   More features also change what the app of each seed is.
  *
@@ -127,6 +130,7 @@ const EXTRA_FEATURES = [
   'single',
   'memorows',
   'children',
+  'deep',
 ];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
@@ -174,7 +178,8 @@ function getComponentKinds(features) {
         feature === 'lateeffect' ||
         feature === 'single' ||
         feature === 'memorows' ||
-        feature === 'children'
+        feature === 'children' ||
+        feature === 'deep'
       ) {
         kinds.push(feature, feature);
       }
@@ -1228,6 +1233,74 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
+  // None of these levels has anything to do for an update of what's inside.
+  const MemoLevel = React.memo(({children}) =>
+    createElement('u', null, children)
+  );
+  const ForwardedLevel = React.forwardRef(({children}, ref) =>
+    createElement('i', {ref}, children)
+  );
+  class ClassLevel extends React.Component {
+    static contextType = ThemeContext;
+    render() {
+      return createElement('b', {lang: this.context}, this.props.children);
+    }
+  }
+  const OtherContext = React.createContext(0);
+  const levels = [
+    child => createElement('div', null, child, 'after'),
+    child => createElement(MemoLevel, null, child),
+    child => [createElement(React.Fragment, {key: 'a'}, child), null],
+    child => createElement(OtherContext, {value: 'same'}, child),
+    child => createElement(ForwardedLevel, null, child),
+    child => createElement(ClassLevel, null, child),
+    child => createElement(React.Suspense, {fallback: 'waiting'}, child),
+    child => createElement('p', null, 'before', child),
+    child => createElement(React.Activity, null, child),
+    child => createElement(React.StrictMode, null, child),
+    child => createElement(ThemeContext.Consumer, null, () => child),
+    child => createElement(React.Profiler, {id: 'p', onRender() {}}, child),
+  ];
+
+  // Memoized, so that only updates of what's inside get there.
+  const Deep = React.memo(function Deep({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const count = [3, 12, 40, 97, 103, 150][node.id % 6];
+    // Most apps don't have a boundary or a profiler around everything.
+    const kindCount = node.passesValue ? levels.length : 8;
+    let child = createElement(DeepContent, {node, id, value: state});
+    for (let i = 0; i < count; i++) {
+      child = levels[(node.id + i * (1 + node.variant)) % kindCount](child);
+    }
+    return child;
+  });
+
+  const DeepContent = React.memo(function DeepContent({node, id, value}) {
+    trackRender(id + '/content');
+    const state = useCounter(id + '/content');
+    const theme = React.useContext(ThemeContext);
+    useLoggedEffects(node, id + '/content', state);
+    React.useLayoutEffect(() => {
+      // An update from an effect, of something above or next to it.
+      if (state % 4 === 3) {
+        const ids = [...app.setters.keys()].sort();
+        const other = ids[(node.id * 31 + state) % ids.length];
+        log(`effect of ${id} updates ${other}`);
+        app.setters.get(other)(count => count + 1);
+      }
+    }, [state]);
+    return createElement(
+      React.Fragment,
+      null,
+      createElement('em', {title: theme}, value, ' ', state),
+      state % 3 === 1
+        ? createElement(Leaf, {id: id + '/leaf', value: 0})
+        : null,
+      renderChildren(node, id, node.passesValue ? state : 0)
+    );
+  });
+
   // Components that don't use `value` don't get it, so that memo can skip them.
   // Some get only two different values, for the same reason.
   function Node({node, id, value}) {
@@ -1308,6 +1381,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(Animated, {node, id, value});
       case 'suspenselist':
         return createElement(RevealTogether, {node, id});
+      case 'deep':
+        return createElement(Deep, {node, id});
       default:
         throw new Error('Unknown kind: ' + node.kind);
     }
@@ -1461,6 +1536,9 @@ function doRandomStep(session) {
   };
 
   const kind = random(10);
+  if (session.options.features.includes('deep') && random(2) === 0) {
+    return mixUpdates(session, pickIds, update);
+  }
   if (kind < 2) {
     return updateSynchronously(session, pickIds, update);
   }
@@ -1524,6 +1602,38 @@ async function interruptTransition(session, pickIds, update) {
       `urgently update ${nextUrgentIds[0]}`;
   }
   return finishStep(session, description);
+}
+
+// Several updates with different priorities. Some come in the middle of a render, for what
+// has rendered already and for what hasn't.
+async function mixUpdates(session, pickIds, update) {
+  const {random, React, ReactDOM, Scheduler} = session;
+  const descriptions = [];
+  const count = 2 + random(3);
+  for (let i = 0; i < count; i++) {
+    const ids = pickIds(1 + random(3));
+    const kind = random(4);
+    if (kind === 0) {
+      ReactDOM.flushSync(() => update(ids));
+    } else if (kind === 1) {
+      update(ids);
+    } else {
+      React.startTransition(() => {
+        update(ids);
+        session.updateTail();
+      });
+    }
+    const name = ['urgently', 'normally', 'in a transition'][Math.min(kind, 2)];
+    descriptions.push(`${name} update ${ids.join(', ')}`);
+    if (random(2) === 0) {
+      const componentCount = 1 + random(10);
+      await waitForMicrotasks();
+      Scheduler.unstable_clearLog();
+      Scheduler.unstable_flushNumberOfYields(componentCount);
+      descriptions.push(`stop after ${componentCount} components`);
+    }
+  }
+  return finishStep(session, descriptions.join(', '));
 }
 
 function clickRandomElement(session) {
