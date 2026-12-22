@@ -33,7 +33,6 @@ export const enablePerformanceIssueReporting: boolean = false;
 export const enableSchedulingProfiler: boolean =
   !enableComponentPerformanceTrack && __PROFILE__;
 export const enableTaint: boolean = true;
-export const enableTransitionTracing: boolean = false;
 export const enableYieldingBeforePassive: boolean = false;
 
 export const enableViewTransition: boolean = true;

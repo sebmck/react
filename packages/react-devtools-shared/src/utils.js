@@ -22,7 +22,6 @@ import {
   REACT_STRICT_MODE_TYPE,
   REACT_SUSPENSE_LIST_TYPE,
   REACT_SUSPENSE_TYPE,
-  REACT_TRACING_MARKER_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
 } from 'shared/ReactSymbols';
 import {
@@ -908,8 +907,6 @@ export function getDisplayNameForReactElement(
       return 'SuspenseList';
     case REACT_VIEW_TRANSITION_TYPE:
       return 'ViewTransition';
-    case REACT_TRACING_MARKER_TYPE:
-      return 'TracingMarker';
     default:
       const {type} = element;
       if (typeof type === 'string') {

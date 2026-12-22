@@ -428,11 +428,6 @@ export type SuspenseListProps =
   | DirectionalSuspenseListProps
   | NonDirectionalSuspenseListProps;
 
-export type TracingMarkerProps = {
-  name: string,
-  children?: ReactNodeList,
-};
-
 export type ProfilerPhase = 'mount' | 'update' | 'nested-update';
 
 export type ProfilerProps = {

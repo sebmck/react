@@ -34,7 +34,6 @@ import {
   DehydratedFragment,
   SuspenseListComponent,
   OffscreenComponent,
-  TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
@@ -121,8 +120,6 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
       return 'Suspense';
     case SuspenseListComponent:
       return 'SuspenseList';
-    case TracingMarkerComponent:
-      return 'TracingMarker';
     case ViewTransitionComponent:
       if (enableViewTransition) {
         return 'ViewTransition';

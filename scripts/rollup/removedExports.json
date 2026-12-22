@@ -46,6 +46,7 @@
     "unstable_Offscreen",
     "unstable_Profiler",
     "unstable_Scope",
+    "unstable_TracingMarker",
     "unstable_act",
     "unstable_block",
     "unstable_createFundamental",

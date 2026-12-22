@@ -21,8 +21,6 @@ import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
 import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
 import type {OffscreenProps} from './ReactFiberOffscreenComponent';
-import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
-
 import {
   supportsResources,
   supportsSingletons,
@@ -31,7 +29,6 @@ import {
 } from './ReactFiberConfig';
 import {
   enableProfilerTimer,
-  enableTransitionTracing,
   enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
@@ -57,7 +54,6 @@ import {
   SimpleMemoComponent,
   LazyComponent,
   OffscreenComponent,
-  TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
@@ -90,12 +86,10 @@ import {
   REACT_SUSPENSE_LIST_TYPE,
   REACT_MEMO_TYPE,
   REACT_LAZY_TYPE,
-  REACT_TRACING_MARKER_TYPE,
   REACT_ELEMENT_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
 } from 'shared/ReactSymbols';
-import {TransitionTracingMarker} from './ReactFiberTracingMarkerComponent';
 import {getHostContext} from './ReactFiberHostContext';
 import type {ReactComponentInfo} from '../../shared/ReactTypes';
 import isArray from 'shared/isArray';
@@ -349,11 +343,7 @@ export function resetWorkInProgress(
     // These get their instance when the fiber is created. For all others, it's
     // created while they render.
     const {tag} = workInProgress;
-    if (
-      tag !== HostPortal &&
-      tag !== Profiler &&
-      tag !== TracingMarkerComponent
-    ) {
+    if (tag !== HostPortal && tag !== Profiler) {
       workInProgress.stateNode = null;
     }
 
@@ -450,11 +440,6 @@ export function createFiberFromTypeAndProps(
       case REACT_VIEW_TRANSITION_TYPE:
         if (enableViewTransition) {
           return createFiberFromViewTransition(pendingProps, mode, lanes, key);
-        }
-      // $FlowFixMe[invalid-compare] -- falls through
-      case REACT_TRACING_MARKER_TYPE:
-        if (enableTransitionTracing) {
-          return createFiberFromTracingMarker(pendingProps, mode, lanes, key);
         }
       // Fall through
       default: {
@@ -697,26 +682,6 @@ export function createFiberFromViewTransition(
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
   fiber.lanes = lanes;
-  return fiber;
-}
-
-export function createFiberFromTracingMarker(
-  pendingProps: any,
-  mode: TypeOfMode,
-  lanes: Lanes,
-  key: ReactKey,
-): Fiber {
-  const fiber = createFiber(TracingMarkerComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_TRACING_MARKER_TYPE;
-  fiber.lanes = lanes;
-  const tracingMarkerInstance: TracingMarkerInstance = {
-    tag: TransitionTracingMarker,
-    transitions: null,
-    pendingBoundaries: null,
-    aborts: null,
-    name: pendingProps.name,
-  };
-  fiber.stateNode = tracingMarkerInstance;
   return fiber;
 }
 

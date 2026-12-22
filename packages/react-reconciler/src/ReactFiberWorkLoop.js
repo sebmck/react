@@ -18,12 +18,6 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {SuspenseState} from './ReactFiberSuspenseComponent';
-import type {Transition} from 'react/src/ReactStartTransition';
-import type {
-  PendingTransitionCallbacks,
-  PendingBoundaries,
-  TransitionAbort,
-} from './ReactFiberTracingMarkerComponent';
 import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 import type {SuspenseProps} from 'shared/ReactTypes';
 import {
@@ -49,7 +43,6 @@ import {
   enableProfilerNestedUpdatePhase,
   enableSchedulingProfiler,
   enableUpdaterTracking,
-  enableTransitionTracing,
   disableLegacyContext,
   alwaysThrottleRetries,
   enableSuspenseThrottleConfig,
@@ -72,7 +65,6 @@ import {
   requestPaint,
   now,
   NormalPriority as NormalSchedulerPriority,
-  IdlePriority as IdleSchedulerPriority,
 } from './Scheduler';
 import {
   logBlockingStart,
@@ -205,8 +197,6 @@ import {
   releaseLanes,
   addFiberToLanesMap,
   movePendingFibersToMemoized,
-  addTransitionToLanesMap,
-  getTransitionsForLanes,
   includesSomeLane,
   OffscreenLane,
   SyncUpdateLanes,
@@ -384,7 +374,6 @@ import {
 } from './ReactFiberDevToolsHook';
 import {onCommitRoot as onCommitRootTestSelector} from './ReactTestSelectors';
 import {isConcurrentActEnvironment} from './ReactFiberAct';
-import {processTransitionCallbacks} from './ReactFiberTracingMarkerComponent';
 import {
   SuspenseException,
   SuspenseActionException,
@@ -395,7 +384,6 @@ import {
   clearUseWarnings,
   clearUseWarningsOfRoot,
 } from './ReactFiberThenable';
-import {schedulePostPaintCallback} from './ReactPostPaintCallback';
 import {
   getSuspenseHandler,
   getShellBoundary,
@@ -572,174 +560,8 @@ let workInProgressRootRenderTargetTime: number = Infinity;
 // suspense heuristics and opt out of rendering more content.
 const RENDER_TIMEOUT_MS = 500;
 
-let workInProgressTransitions: Array<Transition> | null = null;
-export function getWorkInProgressTransitions(): null | Array<Transition> {
-  return workInProgressTransitions;
-}
-
 // The first setState call that eventually caused the current render.
 let workInProgressUpdateTask: null | ConsoleTask = null;
-
-let currentPendingTransitionCallbacks: PendingTransitionCallbacks | null = null;
-let currentEndTime: number | null = null;
-
-export function addTransitionStartCallbackToPendingTransition(
-  transition: Transition,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: [],
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.transitionStart === null) {
-      currentPendingTransitionCallbacks.transitionStart =
-        [] as Array<Transition>;
-    }
-
-    currentPendingTransitionCallbacks.transitionStart.push(transition);
-  }
-}
-
-export function addMarkerProgressCallbackToPendingTransition(
-  markerName: string,
-  transitions: Set<Transition>,
-  pendingBoundaries: PendingBoundaries,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: new Map(),
-        markerIncomplete: null,
-        markerComplete: null,
-      } as PendingTransitionCallbacks;
-    }
-
-    if (currentPendingTransitionCallbacks.markerProgress === null) {
-      currentPendingTransitionCallbacks.markerProgress = new Map();
-    }
-
-    currentPendingTransitionCallbacks.markerProgress.set(markerName, {
-      pendingBoundaries,
-      transitions,
-    });
-  }
-}
-
-export function addMarkerIncompleteCallbackToPendingTransition(
-  markerName: string,
-  transitions: Set<Transition>,
-  aborts: Array<TransitionAbort>,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: new Map(),
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.markerIncomplete === null) {
-      currentPendingTransitionCallbacks.markerIncomplete = new Map();
-    }
-
-    currentPendingTransitionCallbacks.markerIncomplete.set(markerName, {
-      transitions,
-      aborts,
-    });
-  }
-}
-
-export function addMarkerCompleteCallbackToPendingTransition(
-  markerName: string,
-  transitions: Set<Transition>,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: new Map(),
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.markerComplete === null) {
-      currentPendingTransitionCallbacks.markerComplete = new Map();
-    }
-
-    currentPendingTransitionCallbacks.markerComplete.set(
-      markerName,
-      transitions,
-    );
-  }
-}
-
-export function addTransitionProgressCallbackToPendingTransition(
-  transition: Transition,
-  boundaries: PendingBoundaries,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: new Map(),
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.transitionProgress === null) {
-      currentPendingTransitionCallbacks.transitionProgress = new Map();
-    }
-
-    currentPendingTransitionCallbacks.transitionProgress.set(
-      transition,
-      boundaries,
-    );
-  }
-}
-
-export function addTransitionCompleteCallbackToPendingTransition(
-  transition: Transition,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: [],
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.transitionComplete === null) {
-      currentPendingTransitionCallbacks.transitionComplete =
-        [] as Array<Transition>;
-    }
-
-    currentPendingTransitionCallbacks.transitionComplete.push(transition);
-  }
-}
 
 function resetRenderTimer() {
   workInProgressRootRenderTargetTime = now() + RENDER_TIMEOUT_MS;
@@ -772,7 +594,6 @@ let pendingEffectsRoot: FiberRoot = null as any;
 let pendingFinishedWork: Fiber = null as any;
 let pendingEffectsLanes: Lanes = NoLanes;
 let pendingEffectsRenderEndTime: number = -0; // Profiling-only
-let pendingPassiveTransitions: Array<Transition> | null = null;
 let pendingRecoverableErrors: null | Array<CapturedValue<mixed>> = null;
 let pendingViewTransition: null | RunningViewTransition = null;
 // Whether we already released the host environment (re-enabled the event
@@ -1074,17 +895,6 @@ export function scheduleUpdateOnFiber(
     }
 
     warnIfUpdatesNotWrappedWithActDEV(fiber);
-
-    if (enableTransitionTracing) {
-      const transition = ReactSharedInternals.T;
-      if (transition !== null && transition.name != null) {
-        if (transition.startTime === -1) {
-          transition.startTime = now();
-        }
-
-        addTransitionToLanesMap(root, transition, lane);
-      }
-    }
 
     if (root === workInProgressRoot) {
       // Received an update to a tree that's in the middle of rendering. Mark
@@ -1531,7 +1341,6 @@ function finishConcurrentRender(
       lanes,
       workInProgressRootEntangledRenderLanes,
       workInProgressRootRecoverableErrors,
-      workInProgressTransitions,
       workInProgressDeferredLane,
       workInProgressRootInterleavedUpdatedLanes,
       workInProgressSuspendedRetryLanes,
@@ -1637,7 +1446,6 @@ function finishConcurrentRender(
             root,
             finishedWork,
             workInProgressRootRecoverableErrors,
-            workInProgressTransitions,
             lanes,
             workInProgressRootEntangledRenderLanes,
             workInProgressDeferredLane,
@@ -1658,7 +1466,6 @@ function finishConcurrentRender(
       root,
       finishedWork,
       workInProgressRootRecoverableErrors,
-      workInProgressTransitions,
       lanes,
       workInProgressRootEntangledRenderLanes,
       workInProgressDeferredLane,
@@ -1677,7 +1484,6 @@ function completeRootWhenReady(
   root: FiberRoot,
   finishedWork: Fiber,
   recoverableErrors: Array<CapturedValue<mixed>> | null,
-  transitions: Array<Transition> | null,
   lanes: Lanes,
   entangledLanes: Lanes,
   spawnedLane: Lane,
@@ -1759,7 +1565,6 @@ function completeRootWhenReady(
           lanes,
           entangledLanes,
           recoverableErrors,
-          transitions,
           spawnedLane,
           updatedLanes,
           suspendedRetryLanes,
@@ -1786,7 +1591,6 @@ function completeRootWhenReady(
     lanes,
     entangledLanes,
     recoverableErrors,
-    transitions,
     spawnedLane,
     updatedLanes,
     suspendedRetryLanes,
@@ -2828,8 +2632,6 @@ function renderRoot(
       }
     }
 
-    workInProgressTransitions = getTransitionsForLanes(root, lanes);
-
     if (isConcurrent) {
       resetRenderTimer();
     }
@@ -3638,7 +3440,6 @@ function completeRoot(
   lanes: Lanes,
   entangledLanes: Lanes,
   recoverableErrors: null | Array<CapturedValue<mixed>>,
-  transitions: Array<Transition> | null,
   spawnedLane: Lane,
   updatedLanes: Lanes,
   suspendedRetryLanes: Lanes,
@@ -3776,7 +3577,6 @@ function completeRoot(
   pendingFinishedWork = finishedWork;
   pendingEffectsRoot = root;
   pendingEffectsLanes = lanes;
-  pendingPassiveTransitions = transitions;
   pendingRecoverableErrors = recoverableErrors;
   if (enableProfilerTimer) {
     pendingEffectsRenderEndTime = completedRenderEndTime;
@@ -3829,7 +3629,6 @@ function completeRoot(
           lanes,
           entangledLanes,
           recoverableErrors,
-          transitions,
           spawnedLane,
           updatedLanes,
           suspendedRetryLanes,
@@ -4556,37 +4355,6 @@ function flushSpawnedWork(): void {
   if (enableSchedulingProfiler) {
     markCommitStopped();
   }
-
-  if (enableTransitionTracing) {
-    // We process transitions during passive effects. However, passive effects can be
-    // processed synchronously during the commit phase as well as asynchronously after
-    // paint. At the end of the commit phase, we schedule a callback that will be called
-    // after the next paint. If the transitions have already been processed (passive
-    // effect phase happened synchronously), we will schedule a callback to process
-    // the transitions. However, if we don't have any pending transition callbacks, this
-    // means that the transitions have yet to be processed (passive effects processed after paint)
-    // so we will store the end time of paint so that we can process the transitions
-    // and then call the callback via the correct end time.
-    const prevRootTransitionCallbacks = root.transitionCallbacks;
-    if (prevRootTransitionCallbacks !== null) {
-      schedulePostPaintCallback(endTime => {
-        const prevPendingTransitionCallbacks =
-          currentPendingTransitionCallbacks;
-        if (prevPendingTransitionCallbacks !== null) {
-          currentPendingTransitionCallbacks = null;
-          scheduleCallback(IdleSchedulerPriority, () => {
-            processTransitionCallbacks(
-              prevPendingTransitionCallbacks,
-              endTime,
-              prevRootTransitionCallbacks,
-            );
-          });
-        } else {
-          currentEndTime = endTime;
-        }
-      });
-    }
-  }
 }
 
 function applyGestureOnRoot(
@@ -4833,10 +4601,6 @@ function flushPassiveEffects(): boolean {
 }
 
 function flushPassiveEffectsImpl() {
-  // Cache and clear the transitions flag
-  const transitions = pendingPassiveTransitions;
-  pendingPassiveTransitions = null;
-
   const root = pendingEffectsRoot;
   const lanes = pendingEffectsLanes;
   pendingEffectsStatus = NO_PENDING_EFFECTS;
@@ -4897,7 +4661,6 @@ function flushPassiveEffectsImpl() {
     root,
     root.current,
     lanes,
-    transitions,
     pendingEffectsRenderEndTime,
   );
 
@@ -4925,27 +4688,6 @@ function flushPassiveEffectsImpl() {
   settlePermanentTree();
 
   flushSyncWorkOnAllRoots();
-
-  if (enableTransitionTracing) {
-    const prevPendingTransitionCallbacks = currentPendingTransitionCallbacks;
-    const prevRootTransitionCallbacks = root.transitionCallbacks;
-    const prevEndTime = currentEndTime;
-    if (
-      prevPendingTransitionCallbacks !== null &&
-      prevRootTransitionCallbacks !== null &&
-      prevEndTime !== null
-    ) {
-      currentPendingTransitionCallbacks = null;
-      currentEndTime = null;
-      scheduleCallback(IdleSchedulerPriority, () => {
-        processTransitionCallbacks(
-          prevPendingTransitionCallbacks,
-          prevEndTime,
-          prevRootTransitionCallbacks,
-        );
-      });
-    }
-  }
 
   if (__DEV__) {
     // If additional passive effects were scheduled, increment a counter. If this
@@ -5422,7 +5164,7 @@ function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
     disappearLayoutEffectsForDEVValidation(fiber);
     disconnectPassiveEffect(fiber, false);
     reappearLayoutEffectsForDEVValidation(root, fiber.alternate, fiber);
-    reconnectPassiveEffects(root, fiber, NoLanes, null, false, 0);
+    reconnectPassiveEffects(root, fiber, NoLanes, false, 0);
   } finally {
     setIsStrictModeForDevtools(false);
   }

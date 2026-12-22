@@ -96,8 +96,6 @@ export const enableSuspenseThrottleConfig = __EXPERIMENTAL__;
 
 export const enableOptimisticKey: boolean = true;
 
-export const enableTransitionTracing: boolean = false;
-
 export const enableCPUSuspense = __EXPERIMENTAL__;
 
 // Test in www before enabling in open source.

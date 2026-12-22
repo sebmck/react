@@ -53,7 +53,6 @@ export {
   SuspenseList,
   unstable_SuspenseList,
   optimisticKey,
-  unstable_TracingMarker,
   useId,
   useCallback,
   useContext,

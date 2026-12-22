@@ -14,10 +14,7 @@
  * environment.
  */
 
-import type {
-  Fiber,
-  TransitionTracingCallbacks,
-} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {ClassUpdateQueue} from 'react-reconciler/src/ReactFiberClassUpdateQueue';
 import type {ReactNodeList} from 'shared/ReactTypes';
 import type {RootTag} from 'react-reconciler/src/ReactRootTags';
@@ -71,7 +68,6 @@ type Props = {
   ...
 };
 type CreateRootOptions = {
-  unstable_transitionCallbacks?: TransitionTracingCallbacks,
   onUncaughtError?: (
     error: mixed,
     errorInfo: {+componentStack: ?string},
@@ -1307,9 +1303,7 @@ function createReactNoop(
         options && options.onDefaultTransitionIndicator
           ? options.onDefaultTransitionIndicator
           : onDefaultTransitionIndicator,
-        options && options.unstable_transitionCallbacks
-          ? options.unstable_transitionCallbacks
-          : null,
+        null, // transitionCallbacks
       );
       if (
         enableSuspenseThrottleConfig &&

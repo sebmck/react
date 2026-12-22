@@ -7,11 +7,7 @@
  * @flow
  */
 
-import type {
-  Fiber,
-  FiberRoot,
-  TransitionTracingCallbacks,
-} from './ReactInternalTypes';
+import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {RootTag} from './ReactRootTags';
 import type {
   Container,
@@ -263,7 +259,8 @@ export function createContainer(
     errorInfo: {+componentStack?: ?string},
   ) => void,
   onDefaultTransitionIndicator: () => void | (() => void),
-  transitionCallbacks: null | TransitionTracingCallbacks,
+  // TODO: Remove `transitionCallbacks`. It is ignored.
+  transitionCallbacks: null,
 ): OpaqueRoot {
   const hydrate = false;
   const initialChildren = null;
@@ -278,7 +275,6 @@ export function createContainer(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
   );
   registerDefaultIndicator(onDefaultTransitionIndicator);
   return root;
@@ -312,7 +308,8 @@ export function createHydrationContainer(
     errorInfo: {+componentStack?: ?string},
   ) => void,
   onDefaultTransitionIndicator: () => void | (() => void),
-  transitionCallbacks: null | TransitionTracingCallbacks,
+  // TODO: Remove `transitionCallbacks`. It is ignored.
+  transitionCallbacks: null,
   formState: ReactFormState<any, any> | null,
 ): OpaqueRoot {
   enableHydration();
@@ -328,7 +325,6 @@ export function createHydrationContainer(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
   );
 
   registerDefaultIndicator(onDefaultTransitionIndicator);

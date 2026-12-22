@@ -8,7 +8,7 @@
  */
 
 import type {ReactNodeList, ReactFormState} from 'shared/ReactTypes';
-import type {FiberRoot, TransitionTracingCallbacks} from './ReactInternalTypes';
+import type {FiberRoot} from './ReactInternalTypes';
 import type {Container} from './ReactFiberConfig';
 
 import {noTimeout} from './ReactFiberConfig';
@@ -25,7 +25,6 @@ import {
   enableProfilerCommitHooks,
   enableProfilerTimer,
   enableUpdaterTracking,
-  enableTransitionTracing,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
   enableSuspenseThrottleConfig,
@@ -114,12 +113,6 @@ function FiberRootNode(
     this.gestureClone = null;
   }
 
-  if (enableTransitionTracing) {
-    this.incompleteTransitions = new Map();
-    this.transitionCallbacks = null;
-    this.transitionLanes = createLaneMap(null);
-  }
-
   if (enableProfilerTimer && enableProfilerCommitHooks) {
     this.effectDuration = -0;
     this.passiveEffectDuration = -0;
@@ -166,7 +159,6 @@ export function createFiberRoot(
     errorInfo: {+componentStack?: ?string},
   ) => void,
   onDefaultTransitionIndicator: () => void | (() => void),
-  transitionCallbacks: null | TransitionTracingCallbacks,
 ): FiberRoot {
   // $FlowFixMe[invalid-constructor] Flow no longer supports calling new on functions
   const root: FiberRoot = new FiberRootNode(
@@ -179,10 +171,6 @@ export function createFiberRoot(
     onDefaultTransitionIndicator,
     formState,
   ) as any;
-
-  if (enableTransitionTracing) {
-    root.transitionCallbacks = transitionCallbacks;
-  }
 
   // Cyclic construction. This cheats the type system right now because
   // stateNode is any.

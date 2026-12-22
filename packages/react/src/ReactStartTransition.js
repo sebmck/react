@@ -18,7 +18,6 @@ import type {TransitionTypes} from './ReactTransitionType';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 
 import {
-  enableTransitionTracing,
   enableViewTransition,
   enableGestureTransition,
 } from 'shared/ReactFeatureFlags';
@@ -30,8 +29,6 @@ import noop from 'shared/noop';
 export type Transition = {
   types: null | TransitionTypes, // enableViewTransition
   gesture: null | GestureProvider, // enableGestureTransition
-  name: null | string, // enableTransitionTracing only
-  startTime: number, // enableTransitionTracing only
   _updatedFibers: Set<Fiber>, // DEV-only
   ...
 };
@@ -61,11 +58,6 @@ export function startTransition(
   }
   if (enableGestureTransition) {
     currentTransition.gesture = null;
-  }
-  if (enableTransitionTracing) {
-    currentTransition.name =
-      options !== undefined && options.name !== undefined ? options.name : null;
-    currentTransition.startTime = -1; // TODO: This should read the timestamp.
   }
   if (__DEV__) {
     currentTransition._updatedFibers = new Set();
@@ -144,11 +136,6 @@ export function startGestureTransition(
   // $FlowFixMe[constant-condition]
   if (enableGestureTransition) {
     currentTransition.gesture = provider;
-  }
-  if (enableTransitionTracing) {
-    currentTransition.name =
-      options !== undefined && options.name !== undefined ? options.name : null;
-    currentTransition.startTime = -1; // TODO: This should read the timestamp.
   }
   if (__DEV__) {
     currentTransition._updatedFibers = new Set();

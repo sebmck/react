@@ -38,7 +38,6 @@ import {
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
   enableSchedulingProfiler,
-  enableTransitionTracing,
   enableViewTransition,
   enableGestureTransition,
 } from 'shared/ReactFeatureFlags';
@@ -143,7 +142,6 @@ import {
   currentRenderId,
   lastUncommittedRenderId,
 } from './ReactFiberPausedRender';
-import {now} from './Scheduler';
 import {
   getThenablesFromState,
   trackUsedThenable,
@@ -1732,11 +1730,6 @@ function runInTransition(
   }
   if (enableGestureTransition) {
     currentTransition.gesture = null;
-  }
-  if (enableTransitionTracing) {
-    currentTransition.name =
-      options != null && options.name !== undefined ? options.name : null;
-    currentTransition.startTime = options === null ? -1 : now();
   }
   if (__DEV__) {
     currentTransition._updatedFibers = new Set();

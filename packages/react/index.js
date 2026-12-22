@@ -51,7 +51,6 @@ export {
   SuspenseList,
   unstable_SuspenseList,
   optimisticKey,
-  unstable_TracingMarker,
   ViewTransition,
   unstable_ViewTransition,
   addTransitionType,

@@ -22,15 +22,11 @@ import {
   REACT_SUSPENSE_TYPE,
   REACT_SUSPENSE_LIST_TYPE,
   REACT_LAZY_TYPE,
-  REACT_TRACING_MARKER_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
 } from 'shared/ReactSymbols';
 
-import {
-  enableTransitionTracing,
-  enableViewTransition,
-} from './ReactFeatureFlags';
+import {enableViewTransition} from './ReactFeatureFlags';
 
 // Keep in sync with react-reconciler/getComponentNameFromFiber
 function getWrappedName(
@@ -87,10 +83,6 @@ export default function getComponentNameFromType(type: mixed): string | null {
         return 'ViewTransition';
       }
     // Fall through
-    case REACT_TRACING_MARKER_TYPE:
-      if (enableTransitionTracing) {
-        return 'TracingMarker';
-      }
   }
   if (typeof type === 'object') {
     if (__DEV__) {

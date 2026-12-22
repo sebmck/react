@@ -8,10 +8,7 @@
  */
 
 import type {ReactNodeList, ReactFormState} from 'shared/ReactTypes';
-import type {
-  FiberRoot,
-  TransitionTracingCallbacks,
-} from 'react-reconciler/src/ReactInternalTypes';
+import type {FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 
 import {isValidContainer} from 'react-dom-bindings/src/client/ReactDOMContainer';
 import {
@@ -32,7 +29,6 @@ export type RootType = {
 
 export type CreateRootOptions = {
   unstable_strictMode?: boolean,
-  unstable_transitionCallbacks?: TransitionTracingCallbacks,
   identifierPrefix?: string,
   onUncaughtError?: (
     error: mixed,
@@ -55,7 +51,6 @@ export type CreateRootOptions = {
 
 export type HydrateRootOptions = {
   unstable_strictMode?: boolean,
-  unstable_transitionCallbacks?: TransitionTracingCallbacks,
   identifierPrefix?: string,
   onUncaughtError?: (
     error: mixed,
@@ -176,7 +171,6 @@ function readRootOptions(options: any) {
     onCaughtError = defaultOnCaughtError,
     onRecoverableError = defaultOnRecoverableError,
     onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator,
-    unstable_transitionCallbacks: transitionCallbacks = null,
     formState = null,
   } = options || {};
   return {
@@ -188,7 +182,6 @@ function readRootOptions(options: any) {
     onDefaultTransitionIndicator: enableDefaultTransitionIndicator
       ? onDefaultTransitionIndicator
       : defaultOnDefaultTransitionIndicator,
-    transitionCallbacks,
     formState,
   };
 }
@@ -236,7 +229,6 @@ export function createRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
   } = readRootOptions(options);
   const root = createContainer(
     container,
@@ -249,7 +241,7 @@ export function createRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
+    null, // transitionCallbacks
   );
   if (enableSuspenseThrottleConfig && options != null) {
     setRootSuspenseThrottle(root, options.unstable_suspenseThrottle);
@@ -301,7 +293,6 @@ export function hydrateRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
     formState,
   } = readRootOptions(options);
 
@@ -319,7 +310,7 @@ export function hydrateRoot(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
+    null, // transitionCallbacks
     formState,
   );
   if (enableSuspenseThrottleConfig && options != null) {

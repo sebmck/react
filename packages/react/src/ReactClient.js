@@ -15,7 +15,6 @@ import {
   REACT_SUSPENSE_TYPE,
   REACT_SUSPENSE_LIST_TYPE,
   REACT_ACTIVITY_TYPE,
-  REACT_TRACING_MARKER_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_OPTIMISTIC_KEY,
 } from 'shared/ReactSymbols';
@@ -114,8 +113,6 @@ export {
   REACT_ACTIVITY_TYPE as Activity,
   REACT_ACTIVITY_TYPE as unstable_Activity,
   use,
-  // enableTransitionTracing
-  REACT_TRACING_MARKER_TYPE as unstable_TracingMarker,
   // enableViewTransition
   REACT_VIEW_TRANSITION_TYPE as ViewTransition,
   REACT_VIEW_TRANSITION_TYPE as unstable_ViewTransition,

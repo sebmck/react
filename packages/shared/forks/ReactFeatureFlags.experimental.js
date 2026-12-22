@@ -35,7 +35,6 @@ export {
 // Static flags can be edited here for a custom experimental build.
 export const enableYieldingBeforePassive: boolean = false;
 export const enableViewTransition: boolean = true;
-export const enableTransitionTracing: boolean = false;
 export const alwaysThrottleRetries: boolean = true;
 export const enableConditionalUseWarning: boolean = true;
 export const disableLegacyContext: boolean = true;

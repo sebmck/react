@@ -8,7 +8,7 @@
  */
 
 import type {ReactContext} from 'shared/ReactTypes';
-import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
@@ -16,8 +16,6 @@ import type {
   SuspenseListRenderState,
   RetryQueue,
 } from './ReactFiberSuspenseComponent';
-import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
-
 import {
   ClassComponent,
   HostRoot,
@@ -30,14 +28,10 @@ import {
   SuspenseComponent,
   SuspenseListComponent,
   OffscreenComponent,
-  TracingMarkerComponent,
 } from './ReactWorkTags';
 import {DidCapture, NoFlags, ShouldCapture, Update} from './ReactFiberFlags';
 import {NoMode, ProfileMode} from './ReactTypeOfMode';
-import {
-  enableProfilerTimer,
-  enableTransitionTracing,
-} from 'shared/ReactFeatureFlags';
+import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 
 import {popHostContainer, popHostContext} from './ReactFiberHostContext';
 import {
@@ -54,12 +48,6 @@ import {
 import {popProvider} from './ReactFiberNewContext';
 import {transferActualDuration} from './ReactProfilerTimer';
 import {popTreeContext} from './ReactFiberTreeContext';
-import {popRootTransition, popTransition} from './ReactFiberTransition';
-import {
-  popMarkerInstance,
-  popRootMarkerInstance,
-} from './ReactFiberTracingMarkerComponent';
-
 function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   // This boundary is being unwound without capturing, so it is not going to
   // commit. If it caught wakeables in this render, nothing would listen for
@@ -168,12 +156,6 @@ function unwindInterruptedWork(
       break;
     }
     case HostRoot: {
-      const root: FiberRoot = interruptedWork.stateNode;
-      if (enableTransitionTracing) {
-        popRootMarkerInstance(interruptedWork);
-      }
-
-      popRootTransition(interruptedWork, root, renderLanes);
       popHostContainer(interruptedWork);
       popTopLevelLegacyContextObject(interruptedWork);
       break;
@@ -206,16 +188,6 @@ function unwindInterruptedWork(
     case OffscreenComponent:
       popSuspenseHandler(interruptedWork);
       popHiddenContext(interruptedWork);
-      popTransition(interruptedWork, current);
-      break;
-    case TracingMarkerComponent:
-      if (enableTransitionTracing) {
-        const instance: TracingMarkerInstance | null =
-          interruptedWork.stateNode;
-        if (instance !== null) {
-          popMarkerInstance(interruptedWork);
-        }
-      }
       break;
     default:
       break;
