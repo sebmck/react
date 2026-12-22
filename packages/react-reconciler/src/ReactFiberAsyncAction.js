@@ -54,7 +54,8 @@ import reportGlobalError from 'shared/reportGlobalError';
 // running at that point, and they finish when the last of them does. See
 // requestTransitionLane. The exception is an update that uses the function
 // returned by useTransition, while an action that was started with the same
-// function is running. Then we know that it's a part of that one.
+// function is running. Then we know that it's a part of that one. A compiler can
+// also tell us which action continues. See ReactCompilerRuntime.
 //
 // Updates in the same queue have to be applied in order. So if a transition
 // updates a queue that is waiting for an action, it waits for it, too. See
@@ -91,6 +92,8 @@ export function entangleAsyncAction<S>(
     lanesThatNeedIndicator |= lane;
   }
   const instance = startActionInLane(lane);
+  // This is how we find the lane if the action continues after an `await`.
+  addLaneToQueue(transition, lane, NoLanes);
   const onActionFinish = () => {
     const finishedLanes = finishActionInLane(instance);
     if (finishedLanes !== NoLanes) {
