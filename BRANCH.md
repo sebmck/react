@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 11:47 AM CST. 125 of React's open issues are fixed, and 16 bugs in it that nobody had reported. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 11:47 AM CST. 125 of React's open issues are fixed, and 16 bugs in it that nobody had reported. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -306,7 +306,6 @@ How well it behaves:
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
 | Continue an interrupted page if a context changes, as in many routers | 🔨 We know where it happens |
-| Fix a context that can keep its old value | 🧪 The fix is tested, and goes into the next release |
 | Need less memory on ordinary pages too, not only in long lists | 🧪 The first fix brings an ordinary page to what React needs today. Code for rare cases was compiled along with what always runs |
 | Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
 | Render before the next paint while scrolling, so that long lists don't go blank | 🧪 Works in three browsers, and is being reviewed |
@@ -319,7 +318,6 @@ How well it behaves:
 
 - **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
 - **An interrupted transition starts over if it changes a context,** as with a router that keeps its page in one. In a realistic app, a page with 1,000 rows rendered 7,000 to 9,000 of them before it opened, about as many as in React today. It should be 1,000.
-- **A component can keep an old context value.** That happens if a transition changes a context, is paused, and an urgent update adds a component that reads it. It's rare, but it's a real bug, also in the current release. We're fixing it now.
 - **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
