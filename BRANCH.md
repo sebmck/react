@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 11:40 AM CST. 125 of React's open issues are fixed. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 11:44 AM CST. 125 of React's open issues are fixed. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -95,8 +95,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/react-bfb5e6022f.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/react-dom-bfb5e6022f.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-076d790010/react-076d790010.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-076d790010/react-dom-076d790010.tgz"
   }
 }
 ```
@@ -127,7 +127,7 @@ The release has our own `@types/react`. It's the published one, plus what's stab
 ```json
 {
   "devDependencies": {
-    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/types-react-bfb5e6022f.tgz",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-076d790010/types-react-076d790010.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -191,6 +191,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 11:45:** The [third release](https://github.com/sebmck/react/releases/tag/one-update-path-076d790010) only fixes two bugs of the last one. A component could keep [an old context value](https://github.com/sebmck/react/commit/df76c53bf6) for good, and if someone filled in several fields before React had started, [only the first one was kept](https://github.com/sebmck/react/commit/a1b7554d6d).
 - **Dec 22, 11:20:** We measure sizes with the stable build now, because that's what an app installs: 73.9 KB instead of React's 68.8, so 7% more. The lines below have the experimental build, which is about 6 KB larger for both and made us look closer than we are.
 - **Dec 22, 10:52:** [About 394,000 lines less](https://github.com/sebmck/react/commit/7e68a4b6cc). The old React Compiler and `eslint-plugin-react-hooks` are gone, because the compiler has [its own repository](https://github.com/react/compiler) and [oxlint](#linting) has the rules. The rest of what only Meta could use is gone too, such as legacy context and tracing. The packages on npm behave the same.
 - **Dec 22, 10:52:** A very deep page [no longer loses most of its HTML](https://github.com/sebmck/react/commit/50bf62c94c) on the server without an error. React today can do that: of 3,000 elements inside of each other, 2,673 were missing.
