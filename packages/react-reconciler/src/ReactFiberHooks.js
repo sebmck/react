@@ -1975,7 +1975,12 @@ function updateSyncExternalStore<T>(
       );
     }
 
-    if (!isHydrating && !includesBlockingLane(renderLanes)) {
+    if (
+      !isHydrating &&
+      // If a hidden tree appears, its lanes include the ones that it skipped before. Those
+      // can be blocking, but this render can still be paused.
+      !includesBlockingLane(getWorkInProgressRootRenderLanes())
+    ) {
       pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
     }
   }
