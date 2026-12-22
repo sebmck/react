@@ -341,7 +341,7 @@ export function commitBeforeMutationEffects(
 ): void {
   prepareForCommit(root.containerInfo);
 
-  if (hydration !== null) {
+  if ((hydration as any) !== null) {
     hydration.commitHostHydratedInstances(firstChild);
   }
 

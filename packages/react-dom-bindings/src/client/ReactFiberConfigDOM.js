@@ -4276,6 +4276,7 @@ export function getEndOfLoadingHTML(
     (end as any as Document).readyState !== DOCUMENT_READY_STATE_LOADING ||
     // A document can also say that without a parser, for example after
     // document.open(), or in a test. Then nothing more may come.
+    // $FlowFixMe[method-unbinding]
     typeof performance.getEntriesByType !== 'function'
   ) {
     return null;
