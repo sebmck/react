@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 2:50 PM CST. React issues fixed: 135, +18 unreported, bugs that we found. Bundle size: 1.1× larger (React today 68.8 KB, This branch 75.6 KB). With hydration: 1.18× larger (React today 68.8 KB, This branch 81.2 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Type into 1 of 1,000 fields, 1.2× slower; Update a store, 1.14× slower; Update 10,000 components, 1.11× slower. Working on: Element templates, being tested; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 2:53 PM CST. React issues fixed: 135, +18 unreported, bugs that we found. Bundle size: 1.1× larger (React today 68.8 KB, This branch 75.6 KB). With hydration: 1.18× larger (React today 68.8 KB, This branch 81.2 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Type into 1 of 1,000 fields, 1.2× slower; Update a store, 1.14× slower; Update 10,000 components, 1.11× slower. Working on: Element templates, being tested; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; Only listen to rare events, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -337,6 +337,7 @@ How well it behaves:
 | Make the bundle smaller, above all in real apps | 🔨 The first 0.5 KB are found. Nearly all of the 7 KB that real apps are larger by is our own code for speed, so we're trying to write that again with half the size |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
 | Element templates: with a compiler, React only compares values | 🧪 Finished and reviewed, also with components and lists inside. Compared to the same compiler without templates, rows take 16 to 28% fewer instructions to mount, and 34 to 44% fewer to update, but only 11% if there's a component inside. Hydrating those takes 5.6% more. It costs every app 0.5 to 0.6 KB, also those without a compiler, so we may wait with it until one can be used |
+| Only listen to rare events if an app uses them, and copy props faster in `createElement` | 🔨 Being built |
 | More realistic benchmarks | 🔨 Being built |
 
 ### Known gaps
@@ -552,6 +553,7 @@ Larger problems that this design may make possible. Each has its own branch, and
 
 | Question | Branch | Answer |
 | --- | --- | --- |
+| Where does the time go in react-admin, antd, tldraw and our own app, with all of the browser's work? | Not public yet | **React is only 9 to 38% of it, and the browser and the libraries are most of the rest.** We take as many instructions as React today or fewer in most actions, once they've happened a few times. Two things can get faster than today. React listens to every CSS transition of a page although nearly no app asks for them, and that's 16 to 28% of a theme change in antd. And `createElement`, which MUI and antd use, copies props slowly, which is 5 to 7% in react-admin. We're building both |
 | Can React's own code start faster? Browsers compile each function when it's first called, and that blocks the page. | Not public yet | **Yes, in Chrome.** With parentheses around the 450 functions that run at the start, Chrome compiles them on another thread and keeps them for the next visit. Opening a small page takes 50% fewer instructions on the main thread, and a realistic one 10%. It costs 0.45 KB and up to 0.08 MB of memory. Firefox and Safari gain nothing, and Terser removes the parentheses. We haven't measured the time yet |
 | Can a commit pause? The page can't be half updated, and layout effects expect to see all of it. So which parts are independent? | Tests only | **Not worth it.** React's part of a commit takes about 1 to 10 ms for 10,000 components. Most of the rest is the browser's layout, which React can't split. Only passive effects could pause, but that broke ordinary code, and updates didn't show any sooner |
 | Can React hydrate a page without running every component? Event handlers, state and effects only exist after a component has run. | [`sebmck/wip-lazy-hydration`](https://github.com/sebmck/react/tree/sebmck/wip-lazy-hydration) | **Not completely.** Without a compiler, nobody knows a component's handlers and effects before it has run. But an `Activity` can wait until someone uses it. In the best case, loading 1,000 cards takes 37 ms instead of 149. It stays an experiment, because effects run later |
@@ -677,13 +679,13 @@ This is how many more or fewer instructions an action takes than with React toda
 | antd: check a box | 🔴 4% more | 🟢 5% fewer |
 | antd: go to another page | ⚪ 2% fewer | ⚪ 2% fewer |
 | tldraw: choose a tool | ⚪ 1% more | ⚪ 1% fewer |
-| tldraw: select everything | 🔴 11% more | 🔴 3% more |
+| tldraw: select everything | ⚪ 1% more | ⚪ 1% more |
 | tldraw: move a shape | 🟢 7% fewer | ⚪ 1% fewer |
 
 So once an app is warm, nearly nothing is slower. What we work on is the first times.
 
 - **They're counts, not times.** Other work on the machine changes them less, but an instruction isn't always equally fast. So we use them to find what got slower, and measure the time after that.
-- **Measure an action alone, and long enough.** Moving a shape in tldraw seemed to take 31% more once. That was V8, which was still compiling.
+- **Add up all actions from the first one on.** V8 compiles at another moment in each build, so counting only some of the first can show anything. Moving a shape in tldraw seemed to take 31% more once, and selecting everything 11%. Added up from the start, the latter is 1%. We're measuring the other rows of this table again like that.
 - **They only compare with the same versions** of the libraries, on the same kind of processor. The top of [library-apps.js](fixtures/update-bench/library-apps.js) says what to install.
 
 ## 🔍 Profiling
