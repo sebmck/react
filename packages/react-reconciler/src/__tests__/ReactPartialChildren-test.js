@@ -256,6 +256,29 @@ describe('ReactPartialChildren', () => {
     assertLog(['mount a0', 'mount b1', 'mount c0']);
   });
 
+  it('keeps both sibling updates when a hidden tree is revealed', async () => {
+    const children = (
+      <div>
+        <State name="a" />
+        <State name="b" />
+      </div>
+    );
+    const root = await render(
+      <React.Activity mode="hidden">{children}</React.Activity>,
+    );
+    await act(() => {
+      set.a(1);
+      set.b(2);
+      root.render(<React.Activity mode="visible">{children}</React.Activity>);
+    });
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="a1" />
+        <span prop="b2" />
+      </div>,
+    );
+  });
+
   it('settles if data arrives for a boundary that was deleted', async () => {
     let resolve;
     const data = new Promise(r => (resolve = r));
@@ -535,6 +558,25 @@ describe('ReactPartialChildren', () => {
         'row41:1',
         'row50:1',
       ]);
+    });
+
+    it('updates a few rows again after updating most of a list', async () => {
+      const root = await renderList();
+      const rows = Object.keys(set);
+      await act(() => {
+        rows.forEach(name => set[name](1));
+      });
+      expect(getChanged(root)).toEqual(rows.map(name => name + '1'));
+
+      await act(() => {
+        set['row59:'](2);
+        set['row0:'](2);
+      });
+      expect(getChanged(root)).toEqual(
+        rows.map(
+          name => name + (name === 'row0:' || name === 'row59:' ? 2 : 1),
+        ),
+      );
     });
 
     it('updates a row while another one has an update that waits', async () => {

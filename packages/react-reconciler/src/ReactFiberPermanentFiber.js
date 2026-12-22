@@ -10,7 +10,11 @@
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
-import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
+import {
+  NoMode,
+  PartialChildrenMode,
+  TrackedChildrenMode,
+} from './ReactTypeOfMode';
 import {
   ClassComponent,
   ContextConsumer,
@@ -200,9 +204,6 @@ const MANY_CHILDREN = 32;
 const MAX_TRACKED_CHILDREN = 32;
 // The same as in ReactFiberLane, which has to be loaded later.
 const NoLanes: Lanes = 0;
-// How many parents are in there. Usually none, and then nothing has to look. If one is
-// collected as garbage, it stays too high, and that's only slower.
-let trackedParentCount = 0;
 
 // Called before an update is added to the lanes of a parent.
 export function markChildWithWork(parent: Fiber, child: Fiber): void {
@@ -218,8 +219,8 @@ export function markChildWithWork(parent: Fiber, child: Fiber): void {
     }
     forgetChildrenWithWork(parent);
     childrenWithWork.set(parent, [child]);
-    trackedParentCount++;
-  } else if (trackedParentCount !== 0) {
+    parent.mode |= TrackedChildrenMode;
+  } else if ((parent.mode & TrackedChildrenMode) !== NoMode) {
     const rows = childrenWithWork.get(parent);
     if (rows !== undefined && !rows.includes(child)) {
       if (rows.length === MAX_TRACKED_CHILDREN) {
@@ -232,13 +233,14 @@ export function markChildWithWork(parent: Fiber, child: Fiber): void {
 }
 
 export function forgetChildrenWithWork(parent: Fiber): void {
-  if (trackedParentCount !== 0 && childrenWithWork.delete(parent)) {
-    trackedParentCount--;
+  if ((parent.mode & TrackedChildrenMode) !== NoMode) {
+    parent.mode &= ~TrackedChildrenMode;
+    childrenWithWork.delete(parent);
   }
 }
 
 export function getChildrenWithWork(parent: Fiber): Array<Fiber> | null {
-  if (trackedParentCount === 0) {
+  if ((parent.mode & TrackedChildrenMode) === NoMode) {
     return null;
   }
   const rows = childrenWithWork.get(parent);

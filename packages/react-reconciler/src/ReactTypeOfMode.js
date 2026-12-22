@@ -34,5 +34,11 @@ export const NotStartedMode = /*            */ 0b100000000000;
 // An update has marked all the parents of this one. Only while updates are added to their
 // queues, see finishQueueingConcurrentUpdates.
 export const ParentsMarkedMode = /*        */ 0b1000000000000;
+// Only a wide list with a few updates has an entry in childrenWithWork.
+export const TrackedChildrenMode = /*     */ 0b10000000000000;
 export const ModesOfOneFiber: TypeOfMode =
-  IncompleteMode | NotStartedMode | PartialChildrenMode | HasViewTransitionMode;
+  IncompleteMode |
+  NotStartedMode |
+  PartialChildrenMode |
+  HasViewTransitionMode |
+  TrackedChildrenMode;

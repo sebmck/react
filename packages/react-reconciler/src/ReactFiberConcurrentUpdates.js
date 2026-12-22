@@ -95,6 +95,7 @@ function forgetMarkedParents(): void {
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   let next = firstWaitingUpdate;
   firstWaitingUpdate = lastWaitingUpdate = null;
+  let previousParent: Fiber | null = null;
   let previousLane: Lane = NoLane;
   let updatesWithLane = 0;
   let parentsOfFirst = 0;
@@ -114,6 +115,17 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
       addPendingUpdate(queue, update);
     }
     if (lane !== NoLane) {
+      if (previousParent !== null && lane === previousLane) {
+        const source = getPermanentFiber(fiber);
+        // Consecutive visible siblings share the whole path, even in a
+        // small batch that doesn't mark parents. Record each child.
+        if (source.return === previousParent) {
+          addLanesToNode(source, lane);
+          markChildWithWork(getPermanentFiber(previousParent), source);
+          markUpdatedWhilePaused(root, source);
+          continue;
+        }
+      }
       if (lane !== previousLane) {
         previousLane = lane;
         updatesWithLane = 0;
@@ -122,9 +134,13 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
         }
       }
       if (++updatesWithLane <= MAX_UPDATES_WITHOUT_MARKS) {
-        markUpdateLaneFromFiberToRoot(fiber, update, lane, null);
+        previousParent =
+          markUpdateLaneFromFiberToRoot(fiber, update, lane, null) === root
+            ? getPermanentFiber(fiber).return
+            : null;
         continue;
       }
+      previousParent = null;
       markUpdateLaneFromFiberToRoot(fiber, update, lane, waitingUpdate.root);
       const updatesWithMarks = updatesWithLane - MAX_UPDATES_WITHOUT_MARKS;
       if (updatesWithMarks === 1) {
@@ -256,7 +272,7 @@ function markUpdateLaneFromFiberToRoot(
   update: StateUpdate<any, any> | null,
   lane: Lane,
   rootOfMarkedParents: FiberRoot | null,
-): void {
+): FiberRoot | null {
   const sourceFiber = getPermanentFiber(updatedFiber);
   // Update the source fiber's lanes
   addLanesToNode(sourceFiber, lane);
@@ -301,6 +317,8 @@ function markUpdateLaneFromFiberToRoot(
       markHiddenUpdate(root, update, lane);
     }
   }
+  // Hidden updates need an entry per update. Only reuse a complete walk.
+  return isHidden || parentOrPausedParent !== null ? null : root;
 }
 
 function getRootForUpdatedFiber(updatedFiber: Fiber): FiberRoot | null {
