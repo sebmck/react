@@ -51,7 +51,10 @@ import {
 import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
-import {hasChangedProvider} from './ReactFiberNewContext';
+import {
+  hasChangedProvider,
+  providesChangedContext,
+} from './ReactFiberNewContext';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -1519,7 +1522,11 @@ export function getResumedWorkStatus(
     ((isShared ||
       hasPartialChildren(workInProgress) ||
       hasDirectUpdates(workInProgress)) &&
-      !canAddChildrenWithWork(workInProgress, renderLanes))
+      (!canAddChildrenWithWork(workInProgress, renderLanes) ||
+        // Something in a child that it left out may read the context since.
+        (changes !== undefined &&
+          changes.below > since &&
+          providesChangedContext(workInProgress))))
   ) {
     collectChildrenToReuse(workInProgress);
     renderedAt.set(workInProgress, lastChange);

@@ -22,6 +22,7 @@ import {createCursor, push, pop} from './ReactFiberStack';
 import {
   ContextProvider,
   DehydratedFragment,
+  HostComponent,
   SuspenseComponent,
 } from './ReactWorkTags';
 import {
@@ -107,16 +108,24 @@ export function hasChangedProvider(): boolean {
 
 function didHostTransitionChange(): boolean {
   const provider = getHostTransitionProvider();
-  if (provider === null) {
-    return false;
-  }
-  const current = provider.alternate;
+  return provider !== null && didFormChange(provider);
+}
+
+function didFormChange(form: Fiber): boolean {
+  const current = form.alternate;
   if (current === null) {
     return false;
   }
   const oldStateHook: Hook = current.memoizedState;
-  const newStateHook: Hook = provider.memoizedState;
+  const newStateHook: Hook = form.memoizedState;
   return oldStateHook.memoizedState !== newStateHook.memoizedState;
+}
+
+// The same for a single node, before it's on the stack. A form provides its status.
+export function providesChangedContext(fiber: Fiber): boolean {
+  return fiber.tag === HostComponent && fiber.memoizedState !== null
+    ? didFormChange(fiber)
+    : didProviderChange(fiber);
 }
 
 export function pushProvider<T>(

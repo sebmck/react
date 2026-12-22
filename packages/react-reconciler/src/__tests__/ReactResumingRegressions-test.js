@@ -914,6 +914,79 @@ describe('ReactResumingRegressions', () => {
     expect(root).toMatchRenderedOutput(<div>1</div>);
   });
 
+  it('updates a new reader that a finished provider has no fiber for', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const children = [
+      <div key="row">
+        <Row />
+      </div>,
+      // This one needs a fiber when the context changes, so the provider has one too.
+      <React.Activity key="hidden" mode="hidden">
+        <b />
+      </React.Activity>,
+    ];
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return <Context value={value}>{children}</Context>;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>0</div>
+        <b hidden={true} />
+      </>,
+    );
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>1</div>
+        <b hidden={true} />
+      </>,
+    );
+  });
+
   it.each(['context', 'context as a child', 'store'])(
     'updates a new reader of a %s that changed while it was paused',
     async kind => {
