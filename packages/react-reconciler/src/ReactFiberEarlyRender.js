@@ -252,7 +252,10 @@ function renderWork(
   if (isProfiling) {
     const duration = getProfilerTime() - startTime;
     work.actualStartTime = startTime;
-    work.actualDuration = work.selfBaseDuration = duration;
+    work.actualDuration = duration;
+    if (render.children !== DidBailOut) {
+      work.selfBaseDuration = duration;
+    }
     excludeFromProfilerTimer(duration);
   }
   if (render.children !== DidBailOut) {
@@ -438,7 +441,7 @@ export function takeEarlyRender(workInProgress: Fiber): EarlyRender | null {
     if (enableProfilerTimer && (workInProgress.mode & ProfileMode) !== NoMode) {
       // The timer that's running now is for the same component. So it's as if that had
       // started earlier.
-      const duration: number = workInProgress.selfBaseDuration as any;
+      const duration: number = workInProgress.actualDuration as any;
       (workInProgress as any).actualDuration -= duration;
       excludeFromProfilerTimer(-duration);
     }

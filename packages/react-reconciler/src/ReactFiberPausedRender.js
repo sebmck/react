@@ -52,6 +52,7 @@ import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
   DidPropagateContext,
+  DirectUpdate,
   Forked,
   Incomplete,
   NoFlags,
@@ -466,7 +467,11 @@ export function markUnwound(
   if (parent !== null) {
     parent.mode |= IncompleteMode;
     const deletedChildren = parent.deletions;
-    if (deletedChildren !== null && !deletions.has(parent)) {
+    if (
+      deletedChildren !== null &&
+      (parent.flags & DirectUpdate) === NoFlags &&
+      !deletions.has(parent)
+    ) {
       deletions.set(parent, deletedChildren);
     }
   }

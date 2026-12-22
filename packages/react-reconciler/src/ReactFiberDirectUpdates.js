@@ -32,6 +32,7 @@ import {
   canSkipUpdate,
   maySuspendCommit,
   shouldSetTextContent,
+  supportsPersistence,
 } from './ReactFiberConfig';
 import {
   beginEarlyWork,
@@ -96,6 +97,7 @@ import {
   ContextProvider,
   Fragment,
   HostPortal,
+  HostRoot,
   Mode,
   HostComponent,
   HostText,
@@ -140,7 +142,8 @@ export type ListedUpdate = {
 
 // A fiber with a list doesn't delete any of its children itself.
 export function getFirstUpdate(workInProgress: Fiber): ListedUpdate | null {
-  return (workInProgress.flags & DirectUpdate) !== NoFlags
+  return !supportsPersistence &&
+    (workInProgress.flags & DirectUpdate) !== NoFlags
     ? (workInProgress.deletions as any)
     : null;
 }
@@ -316,6 +319,7 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
   }
   const props = fiber.memoizedProps;
   if (
+    comparedDepth >= MAX_COMPARED_DEPTH ||
     hasChildToReuse(fiber) ||
     // DevTools changed them, or Fast Refresh replaces something.
     (__DEV__ &&
@@ -764,6 +768,10 @@ function updateComponent(
   if (work === null) {
     return needFiber(fiber, nextProps, nextRef);
   }
+  if (fiber.alternate === work) {
+    // It was kept, and may go in the list now.
+    fiber.alternate = null;
+  }
   // That was only asked before it rendered. So it isn't given up again right after that for
   // the few elements that most components return.
   nodesUntilCheck = NODES_PER_CHECK;
@@ -1185,7 +1193,11 @@ export function updateChildrenDirectly(
   didContextChange = hasChangedProvider();
   canRenderNow = true;
   hasOtherOwners = false;
-  comparedDepth = 0;
+  // What's in these begins on its own, so that the render can pause after them.
+  comparedDepth =
+    current.tag === HostRoot || current.tag === ClassComponent
+      ? MAX_COMPARED_DEPTH
+      : 0;
   firstUpdate = lastUpdate = null;
   const {sibling} = workInProgress;
   if (children === undefined) {

@@ -144,6 +144,7 @@ import {
 } from './ReactWorkTags';
 import {
   NoFlags,
+  DirectUpdate,
   Incomplete,
   StoreConsistency,
   HostEffectMask,
@@ -3488,7 +3489,9 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // happen synchronously.
       returnFiber.flags |= Incomplete;
       returnFiber.subtreeFlags = NoFlags;
-      returnFiber.deletions = null;
+      if ((returnFiber.flags & DirectUpdate) === NoFlags) {
+        returnFiber.deletions = null;
+      }
     }
 
     if (!skipSiblings) {

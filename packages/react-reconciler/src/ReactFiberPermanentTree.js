@@ -172,6 +172,8 @@ function settle(work: Fiber, permanent: Fiber, depth: number): void {
   const firstChild = work.child;
   const isShared = firstChild === permanent.child;
   moveContent(work, permanent);
+  // The instance of a class may point to it.
+  work.deletions = null;
   if (permanent.tag === Fragment && permanent.stateNode !== null) {
     updateFragmentInstanceFiber(permanent, permanent.stateNode);
   }
