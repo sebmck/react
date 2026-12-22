@@ -8,11 +8,7 @@
  */
 
 import type {ReactNodeList, ReactFormState} from 'shared/ReactTypes';
-import type {
-  FiberRoot,
-  SuspenseHydrationCallbacks,
-  TransitionTracingCallbacks,
-} from './ReactInternalTypes';
+import type {FiberRoot, TransitionTracingCallbacks} from './ReactInternalTypes';
 import type {Container} from './ReactFiberConfig';
 
 import {noTimeout} from './ReactFiberConfig';
@@ -26,7 +22,6 @@ import {
 } from './ReactFiberLane';
 import {
   disableLegacyContext,
-  enableSuspenseCallback,
   enableProfilerCommitHooks,
   enableProfilerTimer,
   enableUpdaterTracking,
@@ -103,10 +98,6 @@ function FiberRootNode(
     this.pendingIndicator = null;
   }
 
-  if (enableSuspenseCallback) {
-    this.hydrationCallbacks = null;
-  }
-
   this.formState = formState;
 
   this.pausedRenders = null;
@@ -152,7 +143,6 @@ export function createFiberRoot(
   containerInfo: Container,
   hydrate: boolean,
   initialChildren: ReactNodeList,
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
   isStrictMode: boolean,
   // TODO: We have several of these arguments that are conceptually part of the
   // host config, but because they are passed in at runtime, we have to thread
@@ -189,9 +179,6 @@ export function createFiberRoot(
     onDefaultTransitionIndicator,
     formState,
   ) as any;
-  if (enableSuspenseCallback) {
-    root.hydrationCallbacks = hydrationCallbacks;
-  }
 
   if (enableTransitionTracing) {
     root.transitionCallbacks = transitionCallbacks;

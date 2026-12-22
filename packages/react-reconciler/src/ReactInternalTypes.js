@@ -30,8 +30,6 @@ import type {
   Instance,
   TimeoutHandle,
   NoTimeout,
-  ActivityInstance,
-  SuspenseInstance,
   TransitionStatus,
 } from './ReactFiberConfig';
 import type {Transition} from 'react/src/ReactStartTransition';
@@ -316,19 +314,6 @@ type UpdaterTrackingOnlyFiberRootProperties = {
   pendingUpdatersLaneMap: LaneMap<Set<Fiber>>,
 };
 
-export type SuspenseHydrationCallbacks = {
-  +onHydrated?: (
-    hydrationBoundary: SuspenseInstance | ActivityInstance,
-  ) => void,
-  +onDeleted?: (hydrationBoundary: SuspenseInstance | ActivityInstance) => void,
-  ...
-};
-
-// The follow fields are only used by enableSuspenseCallback for hydration.
-type SuspenseCallbackOnlyFiberRootProperties = {
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
-};
-
 export type TransitionTracingCallbacks = {
   onTransitionStart?: (transitionName: string, startTime: number) => void,
   onTransitionProgress?: (
@@ -399,7 +384,6 @@ type ProfilerCommitHooksOnlyFiberRootProperties = {
 // The types are defined separately within this file to ensure they stay in sync.
 export type FiberRoot = {
   ...BaseFiberRootProperties,
-  ...SuspenseCallbackOnlyFiberRootProperties,
   ...UpdaterTrackingOnlyFiberRootProperties,
   ...TransitionTracingOnlyFiberRootProperties,
   ...ProfilerCommitHooksOnlyFiberRootProperties,

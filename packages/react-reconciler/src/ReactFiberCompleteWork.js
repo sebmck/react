@@ -33,7 +33,6 @@ import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import {
   disableLegacyContext,
   enableLegacyHidden,
-  enableSuspenseCallback,
   enableProfilerTimer,
   enableTransitionTracing,
   enableViewTransition,
@@ -1775,15 +1774,6 @@ function completeWork(
       const retryQueue: RetryQueue | null = workInProgress.updateQueue as any;
       scheduleRetryEffect(workInProgress, retryQueue);
 
-      if (
-        enableSuspenseCallback &&
-        workInProgress.updateQueue !== null &&
-        workInProgress.memoizedProps.suspenseCallback != null
-      ) {
-        // Always notify the callback
-        // TODO: Move to passive phase
-        workInProgress.flags |= Update;
-      }
       bubbleProperties(workInProgress);
       if (enableProfilerTimer) {
         if ((workInProgress.mode & ProfileMode) !== NoMode) {

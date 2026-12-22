@@ -38,16 +38,6 @@
 // delete from the codebase until we migrate internal callers.
 // -----------------------------------------------------------------------------
 
-// Add a callback property to suspense to notify which promises are currently
-// in the update queue. This allows reporting and tracing of what is causing
-// the user to see a loading state.
-//
-// Also allows hydration callbacks to fire when a dehydrated boundary gets
-// hydrated or deleted.
-//
-// This will eventually be replaced by the Transition Tracing proposal.
-export const enableSuspenseCallback: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Ongoing experiments
 //

@@ -387,9 +387,6 @@ export type SuspenseProps = {
   children?: ReactNodeList,
   fallback?: ReactNodeList,
 
-  // TODO: Add "unstable_" prefix?
-  suspenseCallback?: (Set<Wakeable> | null) => mixed,
-
   defer?: boolean,
   name?: string,
   unstable_throttle?: number,

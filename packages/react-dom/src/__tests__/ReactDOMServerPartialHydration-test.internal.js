@@ -14,7 +14,6 @@ let Activity;
 let React = require('react');
 let ReactDOMClient;
 let ReactDOMServer;
-let ReactFeatureFlags;
 let Scheduler;
 let Suspense;
 let SuspenseList;
@@ -103,9 +102,6 @@ class TestAppClass extends React.Component {
 describe('ReactDOMServerPartialHydration', () => {
   beforeEach(() => {
     jest.resetModules();
-
-    ReactFeatureFlags = require('shared/ReactFeatureFlags');
-    ReactFeatureFlags.enableSuspenseCallback = true;
 
     React = require('react');
     ReactDOMClient = require('react-dom/client');
@@ -1028,96 +1024,6 @@ describe('ReactDOMServerPartialHydration', () => {
     );
   });
 
-  it('calls the hydration callbacks after hydration or deletion', async () => {
-    let suspend = false;
-    let resolve;
-    const promise = new Promise(resolvePromise => (resolve = resolvePromise));
-    function Child() {
-      if (suspend) {
-        throw promise;
-      } else {
-        return 'Hello';
-      }
-    }
-
-    let suspend2 = false;
-    const promise2 = new Promise(() => {});
-    function Child2() {
-      if (suspend2) {
-        throw promise2;
-      } else {
-        return 'World';
-      }
-    }
-
-    function App({value}) {
-      return (
-        <div>
-          <Suspense fallback="Loading...">
-            <Child />
-          </Suspense>
-          <Suspense fallback="Loading...">
-            <Child2 value={value} />
-          </Suspense>
-        </div>
-      );
-    }
-
-    // First we render the final HTML. With the streaming renderer
-    // this may have suspense points on the server but here we want
-    // to test the completed HTML. Don't suspend on the server.
-    suspend = false;
-    suspend2 = false;
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    const hydrated = [];
-    const deleted = [];
-
-    // On the client we don't have all data yet but we want to start
-    // hydrating anyway.
-    suspend = true;
-    suspend2 = true;
-    const root = ReactDOMClient.hydrateRoot(container, <App />, {
-      onHydrated(node) {
-        hydrated.push(node);
-      },
-      onDeleted(node) {
-        deleted.push(node);
-      },
-      onRecoverableError(error) {
-        Scheduler.log('onRecoverableError: ' + normalizeError(error.message));
-        if (error.cause) {
-          Scheduler.log('Cause: ' + normalizeError(error.cause.message));
-        }
-      },
-    });
-    await waitForAll([]);
-
-    expect(hydrated.length).toBe(0);
-    expect(deleted.length).toBe(0);
-
-    await act(async () => {
-      // Resolving the promise should continue hydration
-      suspend = false;
-      resolve();
-      await promise;
-    });
-
-    expect(hydrated.length).toBe(1);
-    expect(deleted.length).toBe(0);
-
-    // Performing an update should force it to delete the boundary
-    await act(() => {
-      root.render(<App value={true} />);
-    });
-
-    expect(hydrated.length).toBe(1);
-    expect(deleted.length).toBe(1);
-  });
-
   it('hydrates an empty suspense boundary', async () => {
     function App() {
       return (
@@ -1316,59 +1222,6 @@ describe('ReactDOMServerPartialHydration', () => {
     expect(container.innerHTML).toContain('<span>A</span>');
     expect(container.innerHTML).not.toContain('<span>B</span>');
     expect(ref.current).not.toBe(span);
-  });
-
-  it('calls the onDeleted hydration callback if the parent gets deleted', async () => {
-    let suspend = false;
-    const promise = new Promise(() => {});
-    function Child() {
-      if (suspend) {
-        throw promise;
-      } else {
-        return 'Hello';
-      }
-    }
-
-    function App({deleted}) {
-      if (deleted) {
-        return null;
-      }
-      return (
-        <div>
-          <Suspense fallback="Loading...">
-            <Child />
-          </Suspense>
-        </div>
-      );
-    }
-
-    suspend = false;
-    const finalHTML = ReactDOMServer.renderToString(<App />);
-
-    const container = document.createElement('div');
-    container.innerHTML = finalHTML;
-
-    const deleted = [];
-
-    // On the client we don't have all data yet but we want to start
-    // hydrating anyway.
-    suspend = true;
-    const root = await act(() => {
-      return ReactDOMClient.hydrateRoot(container, <App />, {
-        onDeleted(node) {
-          deleted.push(node);
-        },
-      });
-    });
-
-    expect(deleted.length).toBe(0);
-
-    await act(() => {
-      root.render(<App deleted={true} />);
-    });
-
-    // The callback should have been invoked.
-    expect(deleted.length).toBe(1);
   });
 
   it('can insert siblings before the dehydrated boundary', async () => {

@@ -33,7 +33,6 @@ export {
 } from 'ReactFeatureFlagsDynamic';
 
 // Static flags can be edited here for a custom experimental build.
-export const enableSuspenseCallback: boolean = false;
 export const enableYieldingBeforePassive: boolean = false;
 export const enableViewTransition: boolean = true;
 export const enableTransitionTracing: boolean = false;

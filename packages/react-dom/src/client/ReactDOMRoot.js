@@ -54,10 +54,6 @@ export type CreateRootOptions = {
 };
 
 export type HydrateRootOptions = {
-  // Hydration options
-  onHydrated?: (hydrationBoundary: Comment) => void,
-  onDeleted?: (hydrationBoundary: Comment) => void,
-  // Options for all roots
   unstable_strictMode?: boolean,
   unstable_transitionCallbacks?: TransitionTracingCallbacks,
   identifierPrefix?: string,
@@ -298,10 +294,6 @@ export function hydrateRoot(
     }
   }
 
-  // For now we reuse the whole bag of options since they contain
-  // the hydration callbacks.
-  const hydrationCallbacks = options != null ? options : null;
-
   const {
     isStrictMode,
     identifierPrefix,
@@ -319,7 +311,7 @@ export function hydrateRoot(
     null,
     container,
     ConcurrentRoot,
-    hydrationCallbacks,
+    null, // hydrationCallbacks
     isStrictMode,
     false, // concurrentUpdatesByDefaultOverride
     identifierPrefix,

@@ -10,7 +10,6 @@
 import type {
   Instance,
   TextInstance,
-  ActivityInstance,
   SuspenseInstance,
   Container,
   HoistableRoot,
@@ -47,7 +46,6 @@ import {
   enableSuspenseThrottleConfig,
   enableProfilerTimer,
   enableProfilerCommitHooks,
-  enableSuspenseCallback,
   enableUpdaterTracking,
   enableTransitionTracing,
   enableLegacyHidden,
@@ -183,7 +181,6 @@ import {
 } from './ReactFiberConfig';
 import {hydration} from './ReactFiberHydrationContext';
 import {
-  captureCommitPhaseError,
   resolveRetryWakeable,
   attachContextPreservingListener,
   markCommitTimeOfFallback,
@@ -1647,26 +1644,6 @@ function commitDeletionEffectsOnFiber(
       break;
     }
     case DehydratedFragment: {
-      if (enableSuspenseCallback) {
-        const hydrationCallbacks = finishedRoot.hydrationCallbacks;
-        if (hydrationCallbacks !== null) {
-          try {
-            const onDeleted = hydrationCallbacks.onDeleted;
-            if (onDeleted) {
-              onDeleted(
-                deletedFiber.stateNode as SuspenseInstance | ActivityInstance,
-              );
-            }
-          } catch (error) {
-            captureCommitPhaseError(
-              deletedFiber,
-              nearestMountedAncestor,
-              error,
-            );
-          }
-        }
-      }
-
       // Dehydrated fragments don't have any children
 
       // Delete the dehydrated suspense boundary and all of its content.
@@ -1839,24 +1816,6 @@ function commitDeletionEffectsOnFiber(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-function commitSuspenseCallback(finishedWork: Fiber) {
-  // TODO: Delete this feature. It's not properly covered by DEV features.
-  const newState: SuspenseState | null = finishedWork.memoizedState;
-  if (enableSuspenseCallback && newState !== null) {
-    const suspenseCallback = finishedWork.memoizedProps.suspenseCallback;
-    if (typeof suspenseCallback === 'function') {
-      const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
-      if (retryQueue !== null) {
-        suspenseCallback(new Set(retryQueue));
-      }
-    } else if (__DEV__) {
-      if (suspenseCallback !== undefined) {
-        console.error('Unexpected type for suspenseCallback.');
-      }
-    }
-  }
-}
-
 export function commitActivityHydrationCallbacks(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
@@ -1869,20 +1828,6 @@ export function commitActivityHydrationCallbacks(
       if (prevState !== null) {
         const activityInstance = prevState.dehydrated;
         commitHostHydratedActivity(activityInstance, finishedWork);
-        if (enableSuspenseCallback) {
-          try {
-            // TODO: Delete this feature. It's not properly covered by DEV features.
-            const hydrationCallbacks = finishedRoot.hydrationCallbacks;
-            if (hydrationCallbacks !== null) {
-              const onHydrated = hydrationCallbacks.onHydrated;
-              if (onHydrated) {
-                onHydrated(activityInstance);
-              }
-            }
-          } catch (error) {
-            captureCommitPhaseError(finishedWork, finishedWork.return, error);
-          }
-        }
       }
     }
   }
@@ -1901,20 +1846,6 @@ export function commitSuspenseHydrationCallbacks(
         const suspenseInstance = prevState.dehydrated;
         if (suspenseInstance !== null) {
           commitHostHydratedSuspense(suspenseInstance, finishedWork);
-          if (enableSuspenseCallback) {
-            try {
-              // TODO: Delete this feature. It's not properly covered by DEV features.
-              const hydrationCallbacks = finishedRoot.hydrationCallbacks;
-              if (hydrationCallbacks !== null) {
-                const onHydrated = hydrationCallbacks.onHydrated;
-                if (onHydrated) {
-                  onHydrated(suspenseInstance);
-                }
-              }
-            } catch (error) {
-              captureCommitPhaseError(finishedWork, finishedWork.return, error);
-            }
-          }
         }
       }
     }
@@ -2547,11 +2478,6 @@ function commitMutationEffectsOnFiber(
       }
 
       if (flags & Update) {
-        try {
-          commitSuspenseCallback(finishedWork);
-        } catch (error) {
-          captureCommitPhaseError(finishedWork, finishedWork.return, error);
-        }
         const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
         if (retryQueue !== null) {
           finishedWork.updateQueue = null;

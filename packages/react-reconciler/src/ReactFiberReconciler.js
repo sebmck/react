@@ -10,7 +10,6 @@
 import type {
   Fiber,
   FiberRoot,
-  SuspenseHydrationCallbacks,
   TransitionTracingCallbacks,
 } from './ReactInternalTypes';
 import type {RootTag} from './ReactRootTags';
@@ -242,7 +241,8 @@ function findHostInstanceWithWarning(
 export function createContainer(
   containerInfo: Container,
   tag: RootTag,
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
+  // TODO: Remove `hydrationCallbacks`. It is ignored.
+  hydrationCallbacks: null,
   isStrictMode: boolean,
   // TODO: Remove `concurrentUpdatesByDefaultOverride`. It is now ignored.
   concurrentUpdatesByDefaultOverride: null | boolean,
@@ -271,7 +271,6 @@ export function createContainer(
     containerInfo,
     hydrate,
     initialChildren,
-    hydrationCallbacks,
     isStrictMode,
     identifierPrefix,
     null,
@@ -291,7 +290,8 @@ export function createHydrationContainer(
   callback: ?Function,
   containerInfo: Container,
   tag: RootTag,
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
+  // TODO: Remove `hydrationCallbacks`. It is ignored.
+  hydrationCallbacks: null,
   isStrictMode: boolean,
   // TODO: Remove `concurrentUpdatesByDefaultOverride`. It is now ignored.
   concurrentUpdatesByDefaultOverride: null | boolean,
@@ -321,7 +321,6 @@ export function createHydrationContainer(
     containerInfo,
     hydrate,
     initialChildren,
-    hydrationCallbacks,
     isStrictMode,
     identifierPrefix,
     formState,
