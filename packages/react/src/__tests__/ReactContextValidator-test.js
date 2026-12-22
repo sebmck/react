@@ -34,152 +34,9 @@ describe('ReactContextValidator', () => {
   // TODO: This behavior creates a runtime dependency on propTypes. We should
   // ensure that this is not required for ES6 classes with Flow.
 
-  // @gate !disableLegacyContext
-  it('should filter out context not in contextTypes', async () => {
-    class Component extends React.Component {
-      render() {
-        return <div />;
-      }
-    }
-    Component.contextTypes = {
-      foo: PropTypes.string,
-    };
-
-    class ComponentInFooBarContext extends React.Component {
-      childRef = React.createRef();
-
-      getChildContext() {
-        return {
-          foo: 'abc',
-          bar: 123,
-        };
-      }
-
-      render() {
-        return <Component ref={this.childRef} />;
-      }
-    }
-    ComponentInFooBarContext.childContextTypes = {
-      foo: PropTypes.string,
-      bar: PropTypes.number,
-    };
-
-    let instance;
-    const container = document.createElement('div');
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => {
-      root.render(
-        <ComponentInFooBarContext ref={current => (instance = current)} />,
-      );
-    });
-    assertConsoleErrorDev([
-      'ComponentInFooBarContext uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ComponentInFooBarContext (at **)',
-      'Component uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ComponentInFooBarContext (at **)',
-    ]);
-    expect(instance.childRef.current.context).toEqual({foo: 'abc'});
-  });
-
-  // @gate !disableLegacyContext
-  it('should pass next context to lifecycles', async () => {
-    let componentDidMountContext;
-    let componentDidUpdateContext;
-    let componentWillReceivePropsContext;
-    let componentWillReceivePropsNextContext;
-    let componentWillUpdateContext;
-    let componentWillUpdateNextContext;
-    let constructorContext;
-    let renderContext;
-    let shouldComponentUpdateContext;
-    let shouldComponentUpdateNextContext;
-
-    class Parent extends React.Component {
-      getChildContext() {
-        return {
-          foo: this.props.foo,
-          bar: 'bar',
-        };
-      }
-      render() {
-        return <Component />;
-      }
-    }
-    Parent.childContextTypes = {
-      foo: PropTypes.string.isRequired,
-      bar: PropTypes.string.isRequired,
-    };
-
-    class Component extends React.Component {
-      constructor(props, context) {
-        super(props, context);
-        constructorContext = context;
-      }
-      UNSAFE_componentWillReceiveProps(nextProps, nextContext) {
-        componentWillReceivePropsContext = this.context;
-        componentWillReceivePropsNextContext = nextContext;
-        return true;
-      }
-      shouldComponentUpdate(nextProps, nextState, nextContext) {
-        shouldComponentUpdateContext = this.context;
-        shouldComponentUpdateNextContext = nextContext;
-        return true;
-      }
-      UNSAFE_componentWillUpdate(nextProps, nextState, nextContext) {
-        componentWillUpdateContext = this.context;
-        componentWillUpdateNextContext = nextContext;
-      }
-      render() {
-        renderContext = this.context;
-        return <div />;
-      }
-      componentDidMount() {
-        componentDidMountContext = this.context;
-      }
-      componentDidUpdate() {
-        componentDidUpdateContext = this.context;
-      }
-    }
-    Component.contextTypes = {
-      foo: PropTypes.string,
-    };
-
-    const container = document.createElement('div');
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => {
-      root.render(<Parent foo="abc" />);
-    });
-    assertConsoleErrorDev([
-      'Parent uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)',
-      'Component uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in Parent (at **)',
-    ]);
-
-    expect(constructorContext).toEqual({foo: 'abc'});
-    expect(renderContext).toEqual({foo: 'abc'});
-    expect(componentDidMountContext).toEqual({foo: 'abc'});
-    await act(() => {
-      root.render(<Parent foo="def" />);
-    });
-
-    expect(componentWillReceivePropsContext).toEqual({foo: 'abc'});
-    expect(componentWillReceivePropsNextContext).toEqual({foo: 'def'});
-    expect(shouldComponentUpdateContext).toEqual({foo: 'abc'});
-    expect(shouldComponentUpdateNextContext).toEqual({foo: 'def'});
-    expect(componentWillUpdateContext).toEqual({foo: 'abc'});
-    expect(componentWillUpdateNextContext).toEqual({foo: 'def'});
-    expect(renderContext).toEqual({foo: 'def'});
-    expect(componentDidUpdateContext).toEqual({foo: 'def'});
-  });
-
   // TODO (bvaughn) Remove this test and the associated behavior in the future.
   // It has only been added in Fiber to match the (unintentional) behavior in Stack.
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('should warn (but not error) if getChildContext method is missing', async () => {
     class ComponentA extends React.Component {
       static childContextTypes = {
@@ -226,69 +83,6 @@ describe('ReactContextValidator', () => {
         'You can either define getChildContext() on ComponentB or remove childContextTypes from it.\n' +
         '    in ComponentB (at **)',
     ]);
-  });
-
-  // TODO (bvaughn) Remove this test and the associated behavior in the future.
-  // It has only been added in Fiber to match the (unintentional) behavior in Stack.
-  // @gate !disableLegacyContext
-  it('should pass parent context if getChildContext method is missing', async () => {
-    class ParentContextProvider extends React.Component {
-      static childContextTypes = {
-        foo: PropTypes.string,
-      };
-      getChildContext() {
-        return {
-          foo: 'FOO',
-        };
-      }
-      render() {
-        return <MiddleMissingContext />;
-      }
-    }
-
-    class MiddleMissingContext extends React.Component {
-      static childContextTypes = {
-        bar: PropTypes.string.isRequired,
-      };
-      render() {
-        return <ChildContextConsumer />;
-      }
-    }
-
-    let childContext;
-    class ChildContextConsumer extends React.Component {
-      render() {
-        childContext = this.context;
-        return <div />;
-      }
-    }
-    ChildContextConsumer.contextTypes = {
-      bar: PropTypes.string.isRequired,
-      foo: PropTypes.string.isRequired,
-    };
-
-    const container = document.createElement('div');
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => {
-      root.render(<ParentContextProvider />);
-    });
-    assertConsoleErrorDev([
-      'ParentContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ParentContextProvider (at **)',
-      'MiddleMissingContext uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in ParentContextProvider (at **)',
-      'MiddleMissingContext.childContextTypes is specified but there is no getChildContext() method on the instance. ' +
-        'You can either define getChildContext() on MiddleMissingContext or remove childContextTypes from it.\n' +
-        '    in ParentContextProvider (at **)',
-      'ChildContextConsumer uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in MiddleMissingContext (at **)\n' +
-        '    in ParentContextProvider (at **)',
-    ]);
-    expect(childContext.bar).toBeUndefined();
-    expect(childContext.foo).toBe('FOO');
   });
 
   it('should pass next context to lifecycles on update', async () => {
@@ -406,7 +200,7 @@ describe('ReactContextValidator', () => {
     expect(renderedContext).toBe(secondContext);
   });
 
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('should warn if both contextType and contextTypes are defined', async () => {
     const Context = React.createContext();
 

@@ -18,12 +18,6 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {SuspenseState} from './ReactFiberSuspenseComponent';
-import type {Transition} from 'react/src/ReactStartTransition';
-import type {
-  PendingTransitionCallbacks,
-  PendingBoundaries,
-  TransitionAbort,
-} from './ReactFiberTracingMarkerComponent';
 import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 import type {SuspenseProps} from 'shared/ReactTypes';
 import {
@@ -44,22 +38,15 @@ import {
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
 import {
-  enableCreateEventHandleAPI,
   enableProfilerTimer,
   enableProfilerCommitHooks,
   enableProfilerNestedUpdatePhase,
   enableSchedulingProfiler,
   enableUpdaterTracking,
-  enableTransitionTracing,
-  disableLegacyContext,
   alwaysThrottleRetries,
   enableSuspenseThrottleConfig,
-  enableInfiniteRenderLoopDetection,
-  enableInfiniteRenderLoopDetectionForceThrow,
   enableComponentPerformanceTrack,
   enableYieldingBeforePassive,
-  enableThrottledScheduling,
-  enableViewTransition,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
@@ -76,7 +63,6 @@ import {
   requestPaint,
   now,
   NormalPriority as NormalSchedulerPriority,
-  IdlePriority as IdleSchedulerPriority,
 } from './Scheduler';
 import {
   logBlockingStart,
@@ -110,7 +96,6 @@ import {
   scheduleTimeout,
   cancelTimeout,
   noTimeout,
-  afterActiveInstanceBlur,
   startSuspendingCommit,
   suspendOnActiveViewTransition,
   waitForCommitToBeReady,
@@ -210,8 +195,6 @@ import {
   releaseLanes,
   addFiberToLanesMap,
   movePendingFibersToMemoized,
-  addTransitionToLanesMap,
-  getTransitionsForLanes,
   includesSomeLane,
   OffscreenLane,
   SyncUpdateLanes,
@@ -249,7 +232,6 @@ import {
 } from './ReactFiberThrow';
 import {
   commitBeforeMutationEffects,
-  shouldFireAfterActiveInstanceBlur,
   commitAfterMutationEffects,
   commitLayoutEffects,
   commitMutationEffects,
@@ -390,7 +372,6 @@ import {
 } from './ReactFiberDevToolsHook';
 import {onCommitRoot as onCommitRootTestSelector} from './ReactTestSelectors';
 import {isConcurrentActEnvironment} from './ReactFiberAct';
-import {processTransitionCallbacks} from './ReactFiberTracingMarkerComponent';
 import {
   SuspenseException,
   SuspenseActionException,
@@ -401,7 +382,6 @@ import {
   clearUseWarnings,
   clearUseWarningsOfRoot,
 } from './ReactFiberThenable';
-import {schedulePostPaintCallback} from './ReactPostPaintCallback';
 import {
   getSuspenseHandler,
   getShellBoundary,
@@ -416,7 +396,6 @@ import {
   requestTransitionLane,
   peekTransitionLane,
 } from './ReactFiberRootScheduler';
-import {getMaskedContext, getUnmaskedContext} from './ReactFiberLegacyContext';
 import {logUncaughtError} from './ReactFiberErrorLogger';
 import {
   scheduleGestureCommit,
@@ -552,12 +531,6 @@ let workInProgressRootConcurrentErrors: Array<CapturedValue<mixed>> | null =
 let workInProgressRootRecoverableErrors: Array<CapturedValue<mixed>> | null =
   null;
 
-// Tracks when an update occurs during the render phase.
-let workInProgressRootDidIncludeRecursiveRenderUpdate: boolean = false;
-// Thacks when an update occurs during the commit phase. It's a separate
-// variable from the one for renders because the commit phase may run
-// concurrently to a render phase.
-let didIncludeCommitPhaseUpdate: boolean = false;
 // The most recent time we either committed a fallback, or when a fallback was
 // filled in with the resolved UI. This lets us throttle the appearance of new
 // content as it streams in, to minimize jank.
@@ -584,174 +557,8 @@ let workInProgressRootRenderTargetTime: number = Infinity;
 // suspense heuristics and opt out of rendering more content.
 const RENDER_TIMEOUT_MS = 500;
 
-let workInProgressTransitions: Array<Transition> | null = null;
-export function getWorkInProgressTransitions(): null | Array<Transition> {
-  return workInProgressTransitions;
-}
-
 // The first setState call that eventually caused the current render.
 let workInProgressUpdateTask: null | ConsoleTask = null;
-
-let currentPendingTransitionCallbacks: PendingTransitionCallbacks | null = null;
-let currentEndTime: number | null = null;
-
-export function addTransitionStartCallbackToPendingTransition(
-  transition: Transition,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: [],
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.transitionStart === null) {
-      currentPendingTransitionCallbacks.transitionStart =
-        [] as Array<Transition>;
-    }
-
-    currentPendingTransitionCallbacks.transitionStart.push(transition);
-  }
-}
-
-export function addMarkerProgressCallbackToPendingTransition(
-  markerName: string,
-  transitions: Set<Transition>,
-  pendingBoundaries: PendingBoundaries,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: new Map(),
-        markerIncomplete: null,
-        markerComplete: null,
-      } as PendingTransitionCallbacks;
-    }
-
-    if (currentPendingTransitionCallbacks.markerProgress === null) {
-      currentPendingTransitionCallbacks.markerProgress = new Map();
-    }
-
-    currentPendingTransitionCallbacks.markerProgress.set(markerName, {
-      pendingBoundaries,
-      transitions,
-    });
-  }
-}
-
-export function addMarkerIncompleteCallbackToPendingTransition(
-  markerName: string,
-  transitions: Set<Transition>,
-  aborts: Array<TransitionAbort>,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: new Map(),
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.markerIncomplete === null) {
-      currentPendingTransitionCallbacks.markerIncomplete = new Map();
-    }
-
-    currentPendingTransitionCallbacks.markerIncomplete.set(markerName, {
-      transitions,
-      aborts,
-    });
-  }
-}
-
-export function addMarkerCompleteCallbackToPendingTransition(
-  markerName: string,
-  transitions: Set<Transition>,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: new Map(),
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.markerComplete === null) {
-      currentPendingTransitionCallbacks.markerComplete = new Map();
-    }
-
-    currentPendingTransitionCallbacks.markerComplete.set(
-      markerName,
-      transitions,
-    );
-  }
-}
-
-export function addTransitionProgressCallbackToPendingTransition(
-  transition: Transition,
-  boundaries: PendingBoundaries,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: new Map(),
-        transitionComplete: null,
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.transitionProgress === null) {
-      currentPendingTransitionCallbacks.transitionProgress = new Map();
-    }
-
-    currentPendingTransitionCallbacks.transitionProgress.set(
-      transition,
-      boundaries,
-    );
-  }
-}
-
-export function addTransitionCompleteCallbackToPendingTransition(
-  transition: Transition,
-) {
-  if (enableTransitionTracing) {
-    if (currentPendingTransitionCallbacks === null) {
-      currentPendingTransitionCallbacks = {
-        transitionStart: null,
-        transitionProgress: null,
-        transitionComplete: [],
-        markerProgress: null,
-        markerIncomplete: null,
-        markerComplete: null,
-      };
-    }
-
-    if (currentPendingTransitionCallbacks.transitionComplete === null) {
-      currentPendingTransitionCallbacks.transitionComplete =
-        [] as Array<Transition>;
-    }
-
-    currentPendingTransitionCallbacks.transitionComplete.push(transition);
-  }
-}
 
 function resetRenderTimer() {
   workInProgressRootRenderTargetTime = now() + RENDER_TIMEOUT_MS;
@@ -784,7 +591,6 @@ let pendingEffectsRoot: FiberRoot = null as any;
 let pendingFinishedWork: Fiber = null as any;
 let pendingEffectsLanes: Lanes = NoLanes;
 let pendingEffectsRenderEndTime: number = -0; // Profiling-only
-let pendingPassiveTransitions: Array<Transition> | null = null;
 let pendingRecoverableErrors: null | Array<CapturedValue<mixed>> = null;
 let pendingViewTransition: null | RunningViewTransition = null;
 // Whether we already released the host environment (re-enabled the event
@@ -795,7 +601,6 @@ let pendingViewTransitionEvents: Array<
   (types: Array<string>) => void | (() => void),
 > | null = null;
 let pendingTransitionTypes: null | TransitionTypes = null;
-let pendingDidIncludeRenderPhaseUpdate: boolean = false;
 let pendingSuspendedCommitReason: SuspendedCommitReason = null; // Profiling-only
 let pendingDelayedCommitReason: DelayedCommitReason = IMMEDIATE_COMMIT; // Profiling-only
 let pendingSuspendedViewTransitionReason: null | string = null; // Profiling-only
@@ -810,11 +615,6 @@ let nestedUpdateCount: number = 0;
 let rootWithNestedUpdates: FiberRoot | null = null;
 let isFlushingPassiveEffects = false;
 let didScheduleUpdateDuringPassiveEffects = false;
-
-const NO_NESTED_UPDATE = 0;
-const NESTED_UPDATE_SYNC_LANE = 1;
-const NESTED_UPDATE_PHASE_SPAWN = 2;
-let nestedUpdateKind: 0 | 1 | 2 = NO_NESTED_UPDATE;
 
 const NESTED_PASSIVE_UPDATE_LIMIT = 50;
 let nestedPassiveUpdateCount: number = 0;
@@ -991,32 +791,30 @@ export function scheduleViewTransitionEvent(
   callback: any,
   gesture: boolean,
 ): void {
-  if (enableViewTransition) {
-    if (callback != null) {
-      if (enableGestureTransition && gesture) {
-        const applyingGesture = pendingEffectsRoot.pendingGestures;
-        if (applyingGesture === null) {
-          return;
-        }
-        const timeline: GestureTimeline = applyingGesture.provider;
-        const options: GestureOptionsRequired = {
-          rangeStart: applyingGesture.rangeStart,
-          rangeEnd: applyingGesture.rangeEnd,
-        };
-        callback = callback.bind(null, timeline, options);
+  if (callback != null) {
+    if (enableGestureTransition && gesture) {
+      const applyingGesture = pendingEffectsRoot.pendingGestures;
+      if (applyingGesture === null) {
+        return;
       }
-      const state: ViewTransitionState = fiber.stateNode;
-      let instance = state.ref;
-      if (instance === null) {
-        instance = state.ref = createViewTransitionInstance(
-          getViewTransitionName(fiber.memoizedProps, state),
-        );
-      }
-      if (pendingViewTransitionEvents === null) {
-        pendingViewTransitionEvents = [];
-      }
-      pendingViewTransitionEvents.push(callback.bind(null, instance));
+      const timeline: GestureTimeline = applyingGesture.provider;
+      const options: GestureOptionsRequired = {
+        rangeStart: applyingGesture.rangeStart,
+        rangeEnd: applyingGesture.rangeEnd,
+      };
+      callback = callback.bind(null, timeline, options);
     }
+    const state: ViewTransitionState = fiber.stateNode;
+    let instance = state.ref;
+    if (instance === null) {
+      instance = state.ref = createViewTransitionInstance(
+        getViewTransitionName(fiber.memoizedProps, state),
+      );
+    }
+    if (pendingViewTransitionEvents === null) {
+      pendingViewTransitionEvents = [];
+    }
+    pendingViewTransitionEvents.push(callback.bind(null, instance));
   }
 }
 
@@ -1092,17 +890,6 @@ export function scheduleUpdateOnFiber(
     }
 
     warnIfUpdatesNotWrappedWithActDEV(fiber);
-
-    if (enableTransitionTracing) {
-      const transition = ReactSharedInternals.T;
-      if (transition !== null && transition.name != null) {
-        if (transition.startTime === -1) {
-          transition.startTime = now();
-        }
-
-        addTransitionToLanesMap(root, transition, lane);
-      }
-    }
 
     if (root === workInProgressRoot) {
       // Received an update to a tree that's in the middle of rendering. Mark
@@ -1549,8 +1336,6 @@ function finishConcurrentRender(
       lanes,
       workInProgressRootEntangledRenderLanes,
       workInProgressRootRecoverableErrors,
-      workInProgressTransitions,
-      workInProgressRootDidIncludeRecursiveRenderUpdate,
       workInProgressDeferredLane,
       workInProgressRootInterleavedUpdatedLanes,
       workInProgressSuspendedRetryLanes,
@@ -1656,8 +1441,6 @@ function finishConcurrentRender(
             root,
             finishedWork,
             workInProgressRootRecoverableErrors,
-            workInProgressTransitions,
-            workInProgressRootDidIncludeRecursiveRenderUpdate,
             lanes,
             workInProgressRootEntangledRenderLanes,
             workInProgressDeferredLane,
@@ -1678,8 +1461,6 @@ function finishConcurrentRender(
       root,
       finishedWork,
       workInProgressRootRecoverableErrors,
-      workInProgressTransitions,
-      workInProgressRootDidIncludeRecursiveRenderUpdate,
       lanes,
       workInProgressRootEntangledRenderLanes,
       workInProgressDeferredLane,
@@ -1698,8 +1479,6 @@ function completeRootWhenReady(
   root: FiberRoot,
   finishedWork: Fiber,
   recoverableErrors: Array<CapturedValue<mixed>> | null,
-  transitions: Array<Transition> | null,
-  didIncludeRenderPhaseUpdate: boolean,
   lanes: Lanes,
   entangledLanes: Lanes,
   spawnedLane: Lane,
@@ -1718,7 +1497,7 @@ function completeRootWhenReady(
   const BothVisibilityAndMaySuspendCommit = Visibility | MaySuspendCommit;
   const subtreeFlags = finishedWork.subtreeFlags;
   const isViewTransitionEligible =
-    enableViewTransition && includesOnlyViewTransitionEligibleLanes(lanes); // TODO: Use a subtreeFlag to optimize.
+    includesOnlyViewTransitionEligibleLanes(lanes); // TODO: Use a subtreeFlag to optimize.
   const isGestureTransition = enableGestureTransition && isGestureRender(lanes);
   const maySuspendCommit =
     subtreeFlags & ShouldSuspendCommit ||
@@ -1781,8 +1560,6 @@ function completeRootWhenReady(
           lanes,
           entangledLanes,
           recoverableErrors,
-          transitions,
-          didIncludeRenderPhaseUpdate,
           spawnedLane,
           updatedLanes,
           suspendedRetryLanes,
@@ -1809,8 +1586,6 @@ function completeRootWhenReady(
     lanes,
     entangledLanes,
     recoverableErrors,
-    transitions,
-    didIncludeRenderPhaseUpdate,
     spawnedLane,
     updatedLanes,
     suspendedRetryLanes,
@@ -1884,36 +1659,10 @@ function pingLanesWhenActionsFinish(root: FiberRoot): void {
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
   pingLanesWhenActionsFinish(root);
-
-  if (enableInfiniteRenderLoopDetection) {
-    // Check for recursive updates
-    if (executionContext & RenderContext) {
-      workInProgressRootDidIncludeRecursiveRenderUpdate = true;
-    } else if (executionContext & CommitContext) {
-      didIncludeCommitPhaseUpdate = true;
-    }
-
-    throwIfInfiniteUpdateLoopDetected(true);
-  }
 }
 
 function markRootPinged(root: FiberRoot, pingedLanes: Lanes) {
   _markRootPinged(root, pingedLanes);
-
-  if (enableInfiniteRenderLoopDetection) {
-    // Check for recursive pings. Pings are conceptually different from updates in
-    // other contexts but we call it an "update" in this context because
-    // repeatedly pinging a suspended render can cause a recursive render loop.
-    // The relevant property is that it can result in a new render attempt
-    // being scheduled.
-    if (executionContext & RenderContext) {
-      workInProgressRootDidIncludeRecursiveRenderUpdate = true;
-    } else if (executionContext & CommitContext) {
-      didIncludeCommitPhaseUpdate = true;
-    }
-
-    throwIfInfiniteUpdateLoopDetected(true);
-  }
 }
 
 function markRootSuspended(
@@ -2500,7 +2249,6 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   workInProgressSuspendedRetryLanes = NoLanes;
   workInProgressRootConcurrentErrors = null;
   workInProgressRootRecoverableErrors = null;
-  workInProgressRootDidIncludeRecursiveRenderUpdate = false;
 
   // Get the lanes that are entangled with whatever we're about to render. We
   // track these separately so we can distinguish the priority of the render
@@ -2879,8 +2627,6 @@ function renderRoot(
       }
     }
 
-    workInProgressTransitions = getTransitionsForLanes(root, lanes);
-
     if (isConcurrent) {
       resetRenderTimer();
     }
@@ -3070,8 +2816,6 @@ function renderRoot(
         // can't trust the result of `shouldYield`, because the host I/O is
         // likely mocked.
         workLoopSync();
-      } else if (enableThrottledScheduling) {
-        workLoopConcurrent(includesNonIdleWork(lanes));
       } else {
         workLoopConcurrentByScheduler();
       }
@@ -3145,24 +2889,6 @@ export function canPauseRender(): boolean {
 
 export function shouldPauseRender(): boolean {
   return isRenderingConcurrently && shouldYield();
-}
-
-/** @noinline */
-function workLoopConcurrent(nonIdle: boolean) {
-  isRenderingConcurrently = true;
-  // We yield every other "frame" when rendering Transition or Retries. Those are blocking
-  // revealing new content. The purpose of this yield is not to avoid the overhead of yielding,
-  // which is very low, but rather to intentionally block any frequently occurring other main
-  // thread work like animations from starving our work. In other words, the purpose of this
-  // is to reduce the framerate of animations to 30 frames per second.
-  // For Idle work we yield every 5ms to keep animations going smooth.
-  if (workInProgress !== null) {
-    const yieldAfter = now() + (nonIdle ? 25 : 5);
-    do {
-      // $FlowFixMe[incompatible-type] flow doesn't know that now() is side-effect free
-      performUnitOfWork(workInProgress);
-    } while (workInProgress !== null && now() < yieldAfter);
-  }
 }
 
 /** @noinline */
@@ -3291,10 +3017,6 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
       // `defaultProps` :)
       const Component = unitOfWork.type;
       let context: any;
-      if (!disableLegacyContext) {
-        const unmaskedContext = getUnmaskedContext(unitOfWork, Component, true);
-        context = getMaskedContext(unitOfWork, unmaskedContext);
-      }
       next = replayFunctionComponent(
         current,
         unitOfWork,
@@ -3709,8 +3431,6 @@ function completeRoot(
   lanes: Lanes,
   entangledLanes: Lanes,
   recoverableErrors: null | Array<CapturedValue<mixed>>,
-  transitions: Array<Transition> | null,
-  didIncludeRenderPhaseUpdate: boolean,
   spawnedLane: Lane,
   updatedLanes: Lanes,
   suspendedRetryLanes: Lanes,
@@ -3848,9 +3568,7 @@ function completeRoot(
   pendingFinishedWork = finishedWork;
   pendingEffectsRoot = root;
   pendingEffectsLanes = lanes;
-  pendingPassiveTransitions = transitions;
   pendingRecoverableErrors = recoverableErrors;
-  pendingDidIncludeRenderPhaseUpdate = didIncludeRenderPhaseUpdate;
   if (enableProfilerTimer) {
     pendingEffectsRenderEndTime = completedRenderEndTime;
     pendingSuspendedCommitReason = suspendedCommitReason;
@@ -3902,8 +3620,6 @@ function completeRoot(
           lanes,
           entangledLanes,
           recoverableErrors,
-          transitions,
-          didIncludeRenderPhaseUpdate,
           spawnedLane,
           updatedLanes,
           suspendedRetryLanes,
@@ -3975,9 +3691,9 @@ function commitRoot(
 
   // Read the Transition Types for this commit before the root releases its
   // finished lanes below.
-  const transitionTypes = enableViewTransition
-    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
-    : null;
+  const transitionTypes = getTransitionTypesOfLanes(
+    mergeLanes(lanes, entangledLanes),
+  );
 
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
@@ -3995,7 +3711,6 @@ function commitRoot(
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
-  didIncludeCommitPhaseUpdate = false;
 
   // If there are pending passive effects, schedule a callback to process them.
   // Do this as early as possible, so it is queued before anything else that
@@ -4003,16 +3718,12 @@ function commitRoot(
   // TODO: Delete all other places that schedule the passive effect callback
   // They're redundant.
   let passiveSubtreeMask;
-  if (enableViewTransition) {
-    pendingViewTransitionEvents = null;
-    if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-      pendingTransitionTypes = transitionTypes;
-      passiveSubtreeMask = PassiveTransitionMask;
-    } else {
-      pendingTransitionTypes = null;
-      passiveSubtreeMask = PassiveMask;
-    }
+  pendingViewTransitionEvents = null;
+  if (includesOnlyViewTransitionEligibleLanes(lanes)) {
+    pendingTransitionTypes = transitionTypes;
+    passiveSubtreeMask = PassiveTransitionMask;
   } else {
+    pendingTransitionTypes = null;
     passiveSubtreeMask = PassiveMask;
   }
   if (
@@ -4117,7 +3828,7 @@ function commitRoot(
   }
 
   pendingEffectsStatus = PENDING_MUTATION_PHASE;
-  if (enableViewTransition && shouldStartViewTransition) {
+  if (shouldStartViewTransition) {
     if (subtreeHasBeforeMutationEffects || rootHasBeforeMutationEffect) {
       // The before-mutation phase disabled the event system. The mutation phase
       // is deferred until the browser calls the View Transition's update
@@ -4271,11 +3982,6 @@ function flushMutationEffects(): void {
       // The next phase is the mutation phase, where we mutate the host tree.
       commitMutationEffects(root, finishedWork, lanes);
 
-      if (enableCreateEventHandleAPI) {
-        if (shouldFireAfterActiveInstanceBlur) {
-          afterActiveInstanceBlur();
-        }
-      }
       resetAfterCommit(root.containerInfo);
     } finally {
       // Reset the priority to the previous non-sync value.
@@ -4470,12 +4176,10 @@ function flushSpawnedWork(): void {
   const finishedWork = pendingFinishedWork;
   const lanes = pendingEffectsLanes;
   const recoverableErrors = pendingRecoverableErrors;
-  const didIncludeRenderPhaseUpdate = pendingDidIncludeRenderPhaseUpdate;
 
-  const passiveSubtreeMask =
-    enableViewTransition && includesOnlyViewTransitionEligibleLanes(lanes)
-      ? PassiveTransitionMask
-      : PassiveMask;
+  const passiveSubtreeMask = includesOnlyViewTransitionEligibleLanes(lanes)
+    ? PassiveTransitionMask
+    : PassiveMask;
   const rootDidHavePassiveEffects = // If this subtree rendered with profiling this commit, we need to visit it to log it.
     (enableProfilerTimer &&
       enableComponentPerformanceTrack &&
@@ -4562,13 +4266,11 @@ function flushSpawnedWork(): void {
     }
   }
 
-  if (enableViewTransition) {
-    // We should now be after the startViewTransition's .ready call which is late enough
-    // to start animating any pseudo-elements. We do this before flushing any passive
-    // effects or spawned sync work since this is still part of the previous commit.
-    // Even though conceptually it's like its own task between layout effets and passive.
-    runViewTransitionEvents(committedViewTransition);
-  }
+  // We should now be after the startViewTransition's .ready call which is late enough
+  // to start animating any pseudo-elements. We do this before flushing any passive
+  // effects or spawned sync work since this is still part of the previous commit.
+  // Even though conceptually it's like its own task between layout effets and passive.
+  runViewTransitionEvents(committedViewTransition);
 
   // If the passive effects are the result of a discrete render, flush them
   // synchronously at the end of the current task so that the result is
@@ -4611,31 +4313,9 @@ function flushSpawnedWork(): void {
       nestedUpdateCount = 0;
       rootWithNestedUpdates = root;
     }
-    nestedUpdateKind = NESTED_UPDATE_SYNC_LANE;
-  } else if (
-    // Check if there was a recursive update spawned by this render, in either
-    // the render phase or the commit phase. We track these explicitly because
-    // we can't infer from the remaining lanes alone.
-    enableInfiniteRenderLoopDetection &&
-    (didIncludeRenderPhaseUpdate || didIncludeCommitPhaseUpdate)
-  ) {
-    if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
-      markNestedUpdateScheduled();
-    }
-
-    // Count the number of times the root synchronously re-renders without
-    // finishing. If there are too many, it indicates an infinite update loop.
-    if (root === rootWithNestedUpdates) {
-      nestedUpdateCount++;
-    } else {
-      nestedUpdateCount = 0;
-      rootWithNestedUpdates = root;
-    }
-    nestedUpdateKind = NESTED_UPDATE_PHASE_SPAWN;
   } else {
     nestedUpdateCount = 0;
     rootWithNestedUpdates = null;
-    nestedUpdateKind = NO_NESTED_UPDATE;
   }
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
@@ -4658,37 +4338,6 @@ function flushSpawnedWork(): void {
 
   if (enableSchedulingProfiler) {
     markCommitStopped();
-  }
-
-  if (enableTransitionTracing) {
-    // We process transitions during passive effects. However, passive effects can be
-    // processed synchronously during the commit phase as well as asynchronously after
-    // paint. At the end of the commit phase, we schedule a callback that will be called
-    // after the next paint. If the transitions have already been processed (passive
-    // effect phase happened synchronously), we will schedule a callback to process
-    // the transitions. However, if we don't have any pending transition callbacks, this
-    // means that the transitions have yet to be processed (passive effects processed after paint)
-    // so we will store the end time of paint so that we can process the transitions
-    // and then call the callback via the correct end time.
-    const prevRootTransitionCallbacks = root.transitionCallbacks;
-    if (prevRootTransitionCallbacks !== null) {
-      schedulePostPaintCallback(endTime => {
-        const prevPendingTransitionCallbacks =
-          currentPendingTransitionCallbacks;
-        if (prevPendingTransitionCallbacks !== null) {
-          currentPendingTransitionCallbacks = null;
-          scheduleCallback(IdleSchedulerPriority, () => {
-            processTransitionCallbacks(
-              prevPendingTransitionCallbacks,
-              endTime,
-              prevRootTransitionCallbacks,
-            );
-          });
-        } else {
-          currentEndTime = endTime;
-        }
-      });
-    }
   }
 }
 
@@ -4838,15 +4487,13 @@ function flushGestureAnimations(): void {
     ReactSharedInternals.T = prevTransition;
   }
 
-  if (enableViewTransition) {
-    // We should now be after the startGestureTransition's .ready call which is late enough
-    // to start animating any pseudo-elements. We have also already applied any adjustments
-    // we do to the built-in animations which can now be read by the refs.
-    const appliedGesture = root.pendingGestures;
-    runViewTransitionEvents(
-      appliedGesture !== null ? appliedGesture.running : null,
-    );
-  }
+  // We should now be after the startGestureTransition's .ready call which is late enough
+  // to start animating any pseudo-elements. We have also already applied any adjustments
+  // we do to the built-in animations which can now be read by the refs.
+  const appliedGesture = root.pendingGestures;
+  runViewTransitionEvents(
+    appliedGesture !== null ? appliedGesture.running : null,
+  );
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     finalizeRender(lanes, commitEndTime);
@@ -4885,7 +4532,7 @@ export function flushPendingEffectsDelayed(): boolean {
 
 export function flushPendingEffects(): boolean {
   // Returns whether passive effects were flushed.
-  if (enableViewTransition && pendingViewTransition !== null) {
+  if (pendingViewTransition !== null) {
     // If we forced a flush before the View Transition full started then we skip it.
     // This ensures that we're not running a partial animation.
     stopViewTransition(pendingViewTransition);
@@ -4936,10 +4583,6 @@ function flushPassiveEffects(): boolean {
 }
 
 function flushPassiveEffectsImpl() {
-  // Cache and clear the transitions flag
-  const transitions = pendingPassiveTransitions;
-  pendingPassiveTransitions = null;
-
   const root = pendingEffectsRoot;
   const lanes = pendingEffectsLanes;
   pendingEffectsStatus = NO_PENDING_EFFECTS;
@@ -5000,7 +4643,6 @@ function flushPassiveEffectsImpl() {
     root,
     root.current,
     lanes,
-    transitions,
     pendingEffectsRenderEndTime,
   );
 
@@ -5028,27 +4670,6 @@ function flushPassiveEffectsImpl() {
   settlePermanentTree();
 
   flushSyncWorkOnAllRoots();
-
-  if (enableTransitionTracing) {
-    const prevPendingTransitionCallbacks = currentPendingTransitionCallbacks;
-    const prevRootTransitionCallbacks = root.transitionCallbacks;
-    const prevEndTime = currentEndTime;
-    if (
-      prevPendingTransitionCallbacks !== null &&
-      prevRootTransitionCallbacks !== null &&
-      prevEndTime !== null
-    ) {
-      currentPendingTransitionCallbacks = null;
-      currentEndTime = null;
-      scheduleCallback(IdleSchedulerPriority, () => {
-        processTransitionCallbacks(
-          prevPendingTransitionCallbacks,
-          prevEndTime,
-          prevRootTransitionCallbacks,
-        );
-      });
-    }
-  }
 
   if (__DEV__) {
     // If additional passive effects were scheduled, increment a counter. If this
@@ -5464,91 +5085,19 @@ export function resolveRetryWakeable(
   retryTimedOutBoundary(boundaryFiber, retryLane);
 }
 
-function throwForcedInfiniteRenderLoopError(
-  root: FiberRoot | null,
-  renderLanes: Lanes,
-): empty {
-  if (root !== null) {
-    // Disable concurrent error recovery for the in-progress render so the thrown
-    // error reaches the nearest error boundary and breaks the infinite update
-    // loop instead of being silently retried by the recovery mechanism.
-    root.errorRecoveryDisabledLanes = mergeLanes(
-      root.errorRecoveryDisabledLanes,
-      renderLanes,
-    );
-  }
-  throw new Error(
-    'Maximum update depth exceeded. This could be an infinite loop. This can happen when a component ' +
-      'repeatedly calls setState during render phase or inside useLayoutEffect, ' +
-      'causing infinite render loop. React limits the number of nested updates to ' +
-      'prevent infinite loops.',
-  );
-}
-
-export function throwIfInfiniteUpdateLoopDetected(
-  isFromInfiniteRenderLoopDetectionInstrumentation: boolean,
-) {
+export function throwIfInfiniteUpdateLoopDetected() {
   if (nestedUpdateCount > NESTED_UPDATE_LIMIT) {
     nestedUpdateCount = 0;
     nestedPassiveUpdateCount = 0;
     rootWithNestedUpdates = null;
     rootWithPassiveNestedUpdates = null;
 
-    const updateKind = nestedUpdateKind;
-    nestedUpdateKind = NO_NESTED_UPDATE;
-
-    if (enableInfiniteRenderLoopDetection) {
-      if (updateKind === NESTED_UPDATE_SYNC_LANE) {
-        if (
-          isFromInfiniteRenderLoopDetectionInstrumentation ||
-          (executionContext & RenderContext) !== NoContext
-        ) {
-          // This loop was identified only because of the instrumentation gated with enableInfiniteRenderLoopDetection,
-          // warn instead of throwing, unless enableInfiniteRenderLoopDetectionForceThrow.
-          if (enableInfiniteRenderLoopDetectionForceThrow) {
-            throwForcedInfiniteRenderLoopError(
-              workInProgressRoot,
-              workInProgressRootRenderLanes,
-            );
-          } else if (__DEV__) {
-            console.error(
-              'Maximum update depth exceeded. This could be an infinite loop. This can happen when a component ' +
-                'repeatedly calls setState during render phase or inside useLayoutEffect, ' +
-                'causing infinite render loop. React limits the number of nested updates to ' +
-                'prevent infinite loops.',
-            );
-          }
-        } else {
-          throw new Error(
-            'Maximum update depth exceeded. This can happen when a component ' +
-              'repeatedly calls setState inside componentWillUpdate or ' +
-              'componentDidUpdate. React limits the number of nested updates to ' +
-              'prevent infinite loops.',
-          );
-        }
-      } else if (updateKind === NESTED_UPDATE_PHASE_SPAWN) {
-        if (enableInfiniteRenderLoopDetectionForceThrow) {
-          throwForcedInfiniteRenderLoopError(
-            workInProgressRoot,
-            workInProgressRootRenderLanes,
-          );
-        } else if (__DEV__) {
-          console.error(
-            'Maximum update depth exceeded. This could be an infinite loop. This can happen when a component ' +
-              'repeatedly calls setState during render phase or inside useLayoutEffect, ' +
-              'causing infinite render loop. React limits the number of nested updates to ' +
-              'prevent infinite loops.',
-          );
-        }
-      }
-    } else {
-      throw new Error(
-        'Maximum update depth exceeded. This can happen when a component ' +
-          'repeatedly calls setState inside componentWillUpdate or ' +
-          'componentDidUpdate. React limits the number of nested updates to ' +
-          'prevent infinite loops.',
-      );
-    }
+    throw new Error(
+      'Maximum update depth exceeded. This can happen when a component ' +
+        'repeatedly calls setState inside componentWillUpdate or ' +
+        'componentDidUpdate. React limits the number of nested updates to ' +
+        'prevent infinite loops.',
+    );
   }
 
   if (__DEV__) {
@@ -5597,7 +5146,7 @@ function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
     disappearLayoutEffectsForDEVValidation(fiber);
     disconnectPassiveEffect(fiber, false);
     reappearLayoutEffectsForDEVValidation(root, fiber.alternate, fiber);
-    reconnectPassiveEffects(root, fiber, NoLanes, null, false, 0);
+    reconnectPassiveEffects(root, fiber, NoLanes, false, 0);
   } finally {
     setIsStrictModeForDevtools(false);
   }

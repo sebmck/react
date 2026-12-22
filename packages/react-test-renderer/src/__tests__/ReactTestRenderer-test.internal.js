@@ -10,7 +10,6 @@
 
 'use strict';
 
-const ReactFeatureFlags = require('shared/ReactFeatureFlags');
 const React = require('react');
 const ReactTestRenderer = require('react-test-renderer');
 const {format: prettyFormat} = require('pretty-format');
@@ -56,13 +55,14 @@ function cleanNodeOrArray(node) {
 describe('ReactTestRenderer', () => {
   beforeEach(() => {
     jest.resetModules();
-    ReactFeatureFlags.enableReactTestRendererWarning = false;
+    // This is what React Native does. It turns off the warning, and uses a legacy root.
+    global.IS_REACT_NATIVE_TEST_ENVIRONMENT = true;
   });
 
   // @gate __DEV__
-  it('should warn if enableReactTestRendererWarning is enabled', () => {
+  it('should warn', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
-    ReactFeatureFlags.enableReactTestRendererWarning = true;
+    global.IS_REACT_NATIVE_TEST_ENVIRONMENT = false;
     ReactTestRenderer.create(<div />);
     expect(console.error).toHaveBeenCalledTimes(1);
     expect(console.error.mock.calls[0][0]).toContain(
@@ -71,10 +71,8 @@ describe('ReactTestRenderer', () => {
     console.error.mockRestore();
   });
 
-  it('should not warn if enableReactTestRendererWarning is enabled but the RN global is set', () => {
+  it('should not warn if the RN global is set', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
-    global.IS_REACT_NATIVE_TEST_ENVIRONMENT = true;
-    ReactFeatureFlags.enableReactTestRendererWarning = true;
     ReactTestRenderer.create(<div />);
     expect(console.error).toHaveBeenCalledTimes(0);
     console.error.mockRestore();

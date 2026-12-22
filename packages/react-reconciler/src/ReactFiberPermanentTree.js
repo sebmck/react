@@ -13,7 +13,6 @@ import type {Lanes} from './ReactFiberLane';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
-  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 
 import {
@@ -52,11 +51,6 @@ import {
 } from './ReactWorkTags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
 import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
-import {
-  hasContextChanged as hasLegacyContextChanged,
-  isContextProvider as isLegacyContextProvider,
-} from './ReactFiberLegacyContext';
-
 // Every node has one permanent fiber. A render creates temporary work fibers, and
 // once it has committed, and its effects have run, their content moves into the
 // permanent ones. React used to keep both, and take turns between them.
@@ -92,22 +86,19 @@ export function canRenderPartialChildren(
     !canHavePartialChildren(current) ||
     isInRevealedTree() ||
     // A gesture clones everything that's on the screen.
-    isGestureRender(renderLanes) ||
-    // Everything below renders again. A provider only marks that after it has
-    // rendered.
-    hasLegacyContextChanged() ||
-    (current.tag === ClassComponent && isLegacyContextProvider(current.type))
+    isGestureRender(renderLanes)
   ) {
     return false;
   }
   return !(
-    enableViewTransition &&
     // The same lanes that the commit checks. A deferred render is entangled with
     // others.
-    includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes) &&
-    // What didn't change can still move, and view transitions animate that.
-    ((current.mode & HasViewTransitionMode) !== NoMode ||
-      isDirectlyInViewTransition(current))
+    (
+      includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes) &&
+      // What didn't change can still move, and view transitions animate that.
+      ((current.mode & HasViewTransitionMode) !== NoMode ||
+        isDirectlyInViewTransition(current))
+    )
   );
 }
 

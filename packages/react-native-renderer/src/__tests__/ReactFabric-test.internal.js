@@ -221,11 +221,8 @@ describe('ReactFabric', () => {
         true,
       );
     });
-    const argIndex = gate(flags => flags.passChildrenWhenCloningPersistedNodes)
-      ? 2
-      : 1;
     expect(
-      fabricUIManager.cloneNodeWithNewChildrenAndProps.mock.calls[0][argIndex],
+      fabricUIManager.cloneNodeWithNewChildrenAndProps.mock.calls[0][1],
     ).toEqual({
       foo: 'b',
     });
@@ -263,18 +260,10 @@ describe('ReactFabric', () => {
     );
 
     expect(fabricUIManager.cloneNodeWithNewChildren).toHaveBeenCalledTimes(1);
-    if (gate(flags => flags.passChildrenWhenCloningPersistedNodes)) {
-      expect(fabricUIManager.cloneNodeWithNewChildren).toHaveBeenCalledWith(
-        expect.anything(),
-        [expect.objectContaining({props: {foo: false}})],
-      );
-      expect(fabricUIManager.appendChild).not.toHaveBeenCalled();
-    } else {
-      expect(fabricUIManager.cloneNodeWithNewChildren).toHaveBeenCalledWith(
-        expect.anything(),
-      );
-      expect(fabricUIManager.appendChild).toHaveBeenCalledTimes(1);
-    }
+    expect(fabricUIManager.cloneNodeWithNewChildren).toHaveBeenCalledWith(
+      expect.anything(),
+    );
+    expect(fabricUIManager.appendChild).toHaveBeenCalledTimes(1);
     expect(
       fabricUIManager.cloneNodeWithNewChildrenAndProps,
     ).not.toHaveBeenCalled();

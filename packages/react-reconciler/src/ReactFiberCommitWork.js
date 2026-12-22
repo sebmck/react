@@ -10,7 +10,6 @@
 import type {
   Instance,
   TextInstance,
-  ActivityInstance,
   SuspenseInstance,
   Container,
   HoistableRoot,
@@ -35,26 +34,15 @@ import type {
   OffscreenQueue,
 } from './ReactFiberOffscreenComponent';
 import type {RootState} from './ReactFiberRoot';
-import type {Transition} from 'react/src/ReactStartTransition';
-import type {
-  TracingMarkerInstance,
-  TransitionAbort,
-} from './ReactFiberTracingMarkerComponent';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 
 import {
   alwaysThrottleRetries,
   enableSuspenseThrottleConfig,
-  enableCreateEventHandleAPI,
   enableProfilerTimer,
   enableProfilerCommitHooks,
-  enableSuspenseCallback,
-  enableScopeAPI,
   enableUpdaterTracking,
-  enableTransitionTracing,
-  enableLegacyHidden,
   enableComponentPerformanceTrack,
-  enableViewTransition,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
 import {
@@ -84,10 +72,7 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   SuspenseListComponent,
-  ScopeComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
-  TracingMarkerComponent,
   ViewTransitionComponent,
   Fragment,
 } from './ReactWorkTags';
@@ -164,9 +149,7 @@ import {
   supportsSingletons,
   createContainerChildSet,
   clearContainer,
-  prepareScopeUpdate,
   prepareForCommit,
-  beforeActiveInstanceBlur,
   detachDeletedInstance,
   getHoistableRoot,
   acquireResource,
@@ -188,18 +171,11 @@ import {
 } from './ReactFiberConfig';
 import {hydration} from './ReactFiberHydrationContext';
 import {
-  captureCommitPhaseError,
   resolveRetryWakeable,
   attachContextPreservingListener,
   markCommitTimeOfFallback,
   markBoundaryFallback,
   restorePendingUpdaters,
-  addTransitionStartCallbackToPendingTransition,
-  addTransitionProgressCallbackToPendingTransition,
-  addTransitionCompleteCallbackToPendingTransition,
-  addMarkerProgressCallbackToPendingTransition,
-  addMarkerIncompleteCallbackToPendingTransition,
-  addMarkerCompleteCallbackToPendingTransition,
   scheduleViewTransitionEvent,
 } from './ReactFiberWorkLoop';
 import {
@@ -208,17 +184,11 @@ import {
   Insertion as HookInsertion,
   Passive as HookPassive,
 } from './ReactHookEffectTags';
-import {doesFiberContain} from './ReactFiberTreeReflection';
 import {isDevToolsPresent, onCommitUnmount} from './ReactFiberDevToolsHook';
-import {clearTransitionsForLanes} from './ReactFiberLane';
 import {
   OffscreenVisible,
   OffscreenPassiveEffectsConnected,
 } from './ReactFiberOffscreenComponent';
-import {
-  TransitionRoot,
-  TransitionTracingMarker,
-} from './ReactFiberTracingMarkerComponent';
 import {getViewTransitionClassName} from './ReactFiberViewTransitionComponent';
 import {
   commitHookLayoutEffects,
@@ -268,7 +238,6 @@ import {
   Added,
   DirectUpdateLength,
   Removed,
-  findRemovedParent,
   forEachDirectUpdate,
   getDirectUpdates,
   getEndOfUpdatesBefore,
@@ -336,9 +305,6 @@ let nextEffect: Fiber | null = null;
 let inProgressLanes: Lanes | null = null;
 let inProgressRoot: FiberRoot | null = null;
 
-let focusedInstanceHandle: null | Fiber = null;
-export let shouldFireAfterActiveInstanceBlur: boolean = false;
-
 // Used during the commit phase to track whether a parent ViewTransition component
 // might have been affected by any mutations / relayouts below.
 let viewTransitionContextChanged: boolean = false;
@@ -374,14 +340,9 @@ export function commitBeforeMutationEffects(
   firstChild: Fiber,
   committedLanes: Lanes,
 ): void {
-  focusedInstanceHandle = prepareForCommit(root.containerInfo);
-  shouldFireAfterActiveInstanceBlur = false;
-  if (enableCreateEventHandleAPI) {
-    checkIfFocusedIsRemovedDirectly(firstChild.renderId);
-  }
+  prepareForCommit(root.containerInfo);
 
   const isViewTransitionEligible =
-    enableViewTransition &&
     includesOnlyViewTransitionEligibleLanes(committedLanes) &&
     // If only the state of components changed, nothing on the page can move.
     ((firstChild.flags | firstChild.subtreeFlags) &
@@ -391,8 +352,6 @@ export function commitBeforeMutationEffects(
   nextEffect = firstChild;
   commitBeforeMutationEffects_begin(isViewTransitionEligible);
 
-  // We no longer need to track the active instance fiber
-  focusedInstanceHandle = null;
   // We've found any matched pairs and can now reset.
   resetAppearingViewTransitions();
 }
@@ -406,9 +365,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
   while (nextEffect !== null) {
     const fiber = nextEffect;
 
-    // This phase is only used for beforeActiveInstanceBlur.
-    // Let's skip the whole loop if it's off.
-    if (enableCreateEventHandleAPI || isViewTransitionEligible) {
+    if (isViewTransitionEligible) {
       // TODO: Should wrap this in flags check, too, as optimization
       const deletions = fiber.deletions;
       if (deletions !== null) {
@@ -429,11 +386,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
       }
     }
 
-    if (
-      enableViewTransition &&
-      fiber.alternate === null &&
-      (fiber.flags & Placement) !== NoFlags
-    ) {
+    if (fiber.alternate === null && (fiber.flags & Placement) !== NoFlags) {
       // Skip before mutation effects of the children because we don't want
       // to trigger updates of any nested view transitions and we shouldn't
       // have any other before mutation effects since snapshot effects are
@@ -446,7 +399,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
     }
 
     // TODO: This should really unify with the switch in commitBeforeMutationEffectsOnFiber recursively.
-    if (enableViewTransition && fiber.tag === OffscreenComponent) {
+    if (fiber.tag === OffscreenComponent) {
       const current = fiber.alternate;
       const isHidden = fiber.memoizedState !== null;
       if (isHidden) {
@@ -537,23 +490,6 @@ function commitBeforeMutationEffectsOnFiber(
   const current = finishedWork.alternate;
   const flags = finishedWork.flags;
 
-  if (enableCreateEventHandleAPI) {
-    if (!shouldFireAfterActiveInstanceBlur && focusedInstanceHandle !== null) {
-      // Check to see if the focused element was inside of a hidden (Suspense) subtree.
-      // TODO: Move this out of the hot path using a dedicated effect tag.
-      // TODO: This should consider Offscreen in general and not just SuspenseComponent.
-      if (
-        finishedWork.tag === SuspenseComponent &&
-        isSuspenseBoundaryBeingHidden(current, finishedWork) &&
-        // $FlowFixMe[incompatible-type] found when upgrading Flow
-        doesFiberContain(finishedWork, focusedInstanceHandle)
-      ) {
-        shouldFireAfterActiveInstanceBlur = true;
-        beforeActiveInstanceBlur(finishedWork);
-      }
-    }
-  }
-
   switch (finishedWork.tag) {
     case ClassComponent: {
       if ((flags & Snapshot) !== NoFlags) {
@@ -584,24 +520,22 @@ function commitBeforeMutationEffectsOnFiber(
       // Nothing to do for these component types
       break;
     case ViewTransitionComponent:
-      if (enableViewTransition) {
-        if (isViewTransitionEligible) {
-          if (current === null) {
-            // This is a new mount. We should have handled this as part of the
-            // Placement effect or it is deeper inside a entering transition.
-          } else {
-            // Something may have mutated within this subtree. This might need to cause
-            // a cross-fade of this parent. We first assign old names to the
-            // previous tree in the before mutation phase in case we need to.
-            // TODO: This walks the tree that we might continue walking anyway.
-            // We should just stash the parent ViewTransitionComponent and continue
-            // walking the tree until we find HostComponent but to do that we need
-            // to use a stack which requires refactoring this phase.
-            commitBeforeUpdateViewTransition(current, finishedWork);
-          }
+      if (isViewTransitionEligible) {
+        if (current === null) {
+          // This is a new mount. We should have handled this as part of the
+          // Placement effect or it is deeper inside a entering transition.
+        } else {
+          // Something may have mutated within this subtree. This might need to cause
+          // a cross-fade of this parent. We first assign old names to the
+          // previous tree in the before mutation phase in case we need to.
+          // TODO: This walks the tree that we might continue walking anyway.
+          // We should just stash the parent ViewTransitionComponent and continue
+          // walking the tree until we find HostComponent but to do that we need
+          // to use a stack which requires refactoring this phase.
+          commitBeforeUpdateViewTransition(current, finishedWork);
         }
-        break;
       }
+      break;
     // Fallthrough
     default: {
       if ((flags & Snapshot) !== NoFlags) {
@@ -614,45 +548,10 @@ function commitBeforeMutationEffectsOnFiber(
   }
 }
 
-// Elements that are removed without a fiber aren't in the deletions of their parent.
-function checkIfFocusedIsRemovedDirectly(finishedRenderId: number): void {
-  if (focusedInstanceHandle === null) {
-    return;
-  }
-  const focused = getPermanentFiber(focusedInstanceHandle);
-  let parent: Fiber | null = focused.return;
-  while (parent !== null) {
-    const work = parent.alternate;
-    if (
-      work !== null &&
-      work.renderId === finishedRenderId &&
-      hasDirectUpdates(work)
-    ) {
-      const removed = findRemovedParent(work, focused);
-      if (removed !== null) {
-        shouldFireAfterActiveInstanceBlur = true;
-        beforeActiveInstanceBlur(removed);
-        return;
-      }
-    }
-    parent = parent.return;
-  }
-}
-
 function commitBeforeMutationEffectsDeletion(
   deletion: Fiber,
   isViewTransitionEligible: boolean,
 ) {
-  if (enableCreateEventHandleAPI) {
-    // TODO (effects) It would be nice to avoid calling doesFiberContain()
-    // Maybe we can repurpose one of the subtreeFlags positions for this instead?
-    // Use it to store which part of the tree the focused instance is in?
-    // This assumes we can safely determine that instance during the "render" phase.
-    if (doesFiberContain(deletion, focusedInstanceHandle as any as Fiber)) {
-      shouldFireAfterActiveInstanceBlur = true;
-      beforeActiveInstanceBlur(deletion);
-    }
-  }
   if (isViewTransitionEligible) {
     commitExitViewTransitions(deletion);
   }
@@ -908,21 +807,18 @@ function commitLayoutEffectOnFiber(
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        if (__DEV__) {
-          if (flags & ViewTransitionNamedStatic) {
-            trackNamedViewTransition(finishedWork);
-          }
+      if (__DEV__) {
+        if (flags & ViewTransitionNamedStatic) {
+          trackNamedViewTransition(finishedWork);
         }
-        recursivelyTraverseLayoutEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-        );
-        if (flags & Ref) {
-          safelyAttachRef(finishedWork, finishedWork.return);
-        }
-        break;
+      }
+      recursivelyTraverseLayoutEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+      );
+      if (flags & Ref) {
+        safelyAttachRef(finishedWork, finishedWork.return);
       }
       break;
     }
@@ -985,272 +881,6 @@ function commitLayoutEffectOnFiber(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-function abortRootTransitions(
-  root: FiberRoot,
-  abort: TransitionAbort,
-  deletedTransitions: Set<Transition>,
-  deletedOffscreenInstance: OffscreenInstance | null,
-  isInDeletedTree: boolean,
-) {
-  if (enableTransitionTracing) {
-    const rootTransitions = root.incompleteTransitions;
-    deletedTransitions.forEach(transition => {
-      if (rootTransitions.has(transition)) {
-        const transitionInstance: TracingMarkerInstance = rootTransitions.get(
-          transition,
-        ) as any;
-        if (transitionInstance.aborts === null) {
-          transitionInstance.aborts = [];
-        }
-        transitionInstance.aborts.push(abort);
-
-        if (deletedOffscreenInstance !== null) {
-          if (
-            transitionInstance.pendingBoundaries !== null &&
-            transitionInstance.pendingBoundaries.has(deletedOffscreenInstance)
-          ) {
-            // $FlowFixMe[incompatible-use] found when upgrading Flow
-            transitionInstance.pendingBoundaries.delete(
-              deletedOffscreenInstance,
-            );
-          }
-        }
-      }
-    });
-  }
-}
-
-function abortTracingMarkerTransitions(
-  abortedFiber: Fiber,
-  abort: TransitionAbort,
-  deletedTransitions: Set<Transition>,
-  deletedOffscreenInstance: OffscreenInstance | null,
-  isInDeletedTree: boolean,
-) {
-  if (enableTransitionTracing) {
-    const markerInstance: TracingMarkerInstance = abortedFiber.stateNode;
-    const markerTransitions = markerInstance.transitions;
-    const pendingBoundaries = markerInstance.pendingBoundaries;
-    if (markerTransitions !== null) {
-      // TODO: Refactor this code. Is there a way to move this code to
-      // the deletions phase instead of calculating it here while making sure
-      // complete is called appropriately?
-      deletedTransitions.forEach(transition => {
-        // If one of the transitions on the tracing marker is a transition
-        // that was in an aborted subtree, we will abort that tracing marker
-        if (
-          // $FlowFixMe[invalid-compare]
-          abortedFiber !== null &&
-          markerTransitions.has(transition) &&
-          (markerInstance.aborts === null ||
-            !markerInstance.aborts.includes(abort))
-        ) {
-          if (markerInstance.transitions !== null) {
-            if (markerInstance.aborts === null) {
-              markerInstance.aborts = [abort];
-              addMarkerIncompleteCallbackToPendingTransition(
-                abortedFiber.memoizedProps.name,
-                markerInstance.transitions,
-                markerInstance.aborts,
-              );
-            } else {
-              markerInstance.aborts.push(abort);
-            }
-
-            // We only want to call onTransitionProgress when the marker hasn't been
-            // deleted
-            if (
-              deletedOffscreenInstance !== null &&
-              !isInDeletedTree &&
-              pendingBoundaries !== null &&
-              pendingBoundaries.has(deletedOffscreenInstance)
-            ) {
-              pendingBoundaries.delete(deletedOffscreenInstance);
-
-              addMarkerProgressCallbackToPendingTransition(
-                abortedFiber.memoizedProps.name,
-                deletedTransitions,
-                pendingBoundaries,
-              );
-            }
-          }
-        }
-      });
-    }
-  }
-}
-
-function abortParentMarkerTransitionsForDeletedFiber(
-  abortedFiber: Fiber,
-  abort: TransitionAbort,
-  deletedTransitions: Set<Transition>,
-  deletedOffscreenInstance: OffscreenInstance | null,
-  isInDeletedTree: boolean,
-) {
-  if (enableTransitionTracing) {
-    // Find all pending markers that are waiting on child suspense boundaries in the
-    // aborted subtree and cancels them
-    let fiber: null | Fiber = abortedFiber;
-    while (fiber !== null) {
-      switch (fiber.tag) {
-        case TracingMarkerComponent:
-          abortTracingMarkerTransitions(
-            fiber,
-            abort,
-            deletedTransitions,
-            deletedOffscreenInstance,
-            isInDeletedTree,
-          );
-          break;
-        case HostRoot:
-          const root = fiber.stateNode;
-          abortRootTransitions(
-            root,
-            abort,
-            deletedTransitions,
-            deletedOffscreenInstance,
-            isInDeletedTree,
-          );
-
-          break;
-        default:
-          break;
-      }
-
-      fiber = fiber.return;
-    }
-  }
-}
-
-function commitTransitionProgress(offscreenFiber: Fiber) {
-  if (enableTransitionTracing) {
-    // This function adds suspense boundaries to the root
-    // or tracing marker's pendingBoundaries map.
-    // When a suspense boundary goes from a resolved to a fallback
-    // state we add the boundary to the map, and when it goes from
-    // a fallback to a resolved state, we remove the boundary from
-    // the map.
-
-    // We use stateNode on the Offscreen component as a stable object
-    // that doesnt change from render to render. This way we can
-    // distinguish between different Offscreen instances (vs. the same
-    // Offscreen instance with different fibers)
-    const offscreenInstance: OffscreenInstance = offscreenFiber.stateNode;
-
-    let prevState: SuspenseState | null = null;
-    const previousFiber = offscreenFiber.alternate;
-    if (previousFiber !== null && previousFiber.memoizedState !== null) {
-      prevState = previousFiber.memoizedState;
-    }
-    const nextState: SuspenseState | null = offscreenFiber.memoizedState;
-
-    const wasHidden = prevState !== null;
-    const isHidden = nextState !== null;
-
-    const pendingMarkers = offscreenInstance._pendingMarkers;
-    // If there is a name on the suspense boundary, store that in
-    // the pending boundaries.
-    let name = null;
-    const parent = offscreenFiber.return;
-    if (
-      parent !== null &&
-      parent.tag === SuspenseComponent &&
-      parent.memoizedProps.name
-    ) {
-      name = parent.memoizedProps.name;
-    }
-
-    if (!wasHidden && isHidden) {
-      // The suspense boundaries was just hidden. Add the boundary
-      // to the pending boundary set if it's there
-      if (pendingMarkers !== null) {
-        pendingMarkers.forEach(markerInstance => {
-          const pendingBoundaries = markerInstance.pendingBoundaries;
-          const transitions = markerInstance.transitions;
-          const markerName = markerInstance.name;
-          if (
-            pendingBoundaries !== null &&
-            !pendingBoundaries.has(offscreenInstance)
-          ) {
-            pendingBoundaries.set(offscreenInstance, {
-              name,
-            });
-            if (transitions !== null) {
-              if (
-                markerInstance.tag === TransitionTracingMarker &&
-                markerName !== null
-              ) {
-                addMarkerProgressCallbackToPendingTransition(
-                  markerName,
-                  transitions,
-                  pendingBoundaries,
-                );
-              } else if (markerInstance.tag === TransitionRoot) {
-                transitions.forEach(transition => {
-                  addTransitionProgressCallbackToPendingTransition(
-                    transition,
-                    pendingBoundaries,
-                  );
-                });
-              }
-            }
-          }
-        });
-      }
-    } else if (wasHidden && !isHidden) {
-      // The suspense boundary went from hidden to visible. Remove
-      // the boundary from the pending suspense boundaries set
-      // if it's there
-      if (pendingMarkers !== null) {
-        pendingMarkers.forEach(markerInstance => {
-          const pendingBoundaries = markerInstance.pendingBoundaries;
-          const transitions = markerInstance.transitions;
-          const markerName = markerInstance.name;
-          if (
-            pendingBoundaries !== null &&
-            pendingBoundaries.has(offscreenInstance)
-          ) {
-            pendingBoundaries.delete(offscreenInstance);
-            if (transitions !== null) {
-              if (
-                markerInstance.tag === TransitionTracingMarker &&
-                markerName !== null
-              ) {
-                addMarkerProgressCallbackToPendingTransition(
-                  markerName,
-                  transitions,
-                  pendingBoundaries,
-                );
-
-                // If there are no more unresolved suspense boundaries, the interaction
-                // is considered finished
-                if (pendingBoundaries.size === 0) {
-                  if (markerInstance.aborts === null) {
-                    addMarkerCompleteCallbackToPendingTransition(
-                      markerName,
-                      transitions,
-                    );
-                  }
-                  markerInstance.transitions = null;
-                  markerInstance.pendingBoundaries = null;
-                  markerInstance.aborts = null;
-                }
-              } else if (markerInstance.tag === TransitionRoot) {
-                transitions.forEach(transition => {
-                  addTransitionProgressCallbackToPendingTransition(
-                    transition,
-                    pendingBoundaries,
-                  );
-                });
-              }
-            }
-          }
-        });
-      }
-    }
-  }
-}
-
 function hideOrUnhideAllChildren(parentFiber: Fiber, isHidden: boolean) {
   if (!supportsMutation) {
     return;
@@ -1294,8 +924,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       hydration.commitShowHideSuspenseBoundary(fiber, isHidden);
       return;
     }
-    case OffscreenComponent:
-    case LegacyHiddenComponent: {
+    case OffscreenComponent: {
       const offscreenState: OffscreenState | null = fiber.memoizedState;
       if (offscreenState !== null) {
         // Found a nested Offscreen component that is hidden.
@@ -1306,25 +935,21 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       return;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        // Showing or hiding the host instances of this boundary is its own
-        // enter or exit. It is not a mutation of the boundary around it, the
-        // same as when they are inserted or removed.
-        const prevMutationContext = pushMutationContext();
-        // A portal inside animates the root only if this boundary animates
-        // its updates, the same as when the portal is inserted or removed.
-        // This is only read by a commit that is a View Transition, so we
-        // don't check the lanes here.
-        const prevUpdate = inUpdateViewTransition;
-        const props = fiber.memoizedProps;
-        inUpdateViewTransition =
-          getViewTransitionClassName(props.default, props.update) !== 'none';
-        hideOrUnhideAllChildren(fiber, isHidden);
-        inUpdateViewTransition = prevUpdate;
-        popMutationContext(prevMutationContext);
-        return;
-      }
+      // Showing or hiding the host instances of this boundary is its own
+      // enter or exit. It is not a mutation of the boundary around it, the
+      // same as when they are inserted or removed.
+      const prevMutationContext = pushMutationContext();
+      // A portal inside animates the root only if this boundary animates
+      // its updates, the same as when the portal is inserted or removed.
+      // This is only read by a commit that is a View Transition, so we
+      // don't check the lanes here.
+      const prevUpdate = inUpdateViewTransition;
+      const props = fiber.memoizedProps;
+      inUpdateViewTransition =
+        getViewTransitionClassName(props.default, props.update) !== 'none';
       hideOrUnhideAllChildren(fiber, isHidden);
+      inUpdateViewTransition = prevUpdate;
+      popMutationContext(prevMutationContext);
       return;
     }
     case HostPortal: {
@@ -1381,18 +1006,14 @@ function hideOrUnhideNearestPortalsOnFiber(fiber: Fiber, isHidden: boolean) {
       return;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        // A portal inside animates the root only if this boundary animates
-        // its updates. See hideOrUnhideAllChildrenOnFiber.
-        const prevUpdate = inUpdateViewTransition;
-        const props = fiber.memoizedProps;
-        inUpdateViewTransition =
-          getViewTransitionClassName(props.default, props.update) !== 'none';
-        hideOrUnhideNearestPortals(fiber, isHidden);
-        inUpdateViewTransition = prevUpdate;
-        return;
-      }
+      // A portal inside animates the root only if this boundary animates
+      // its updates. See hideOrUnhideAllChildrenOnFiber.
+      const prevUpdate = inUpdateViewTransition;
+      const props = fiber.memoizedProps;
+      inUpdateViewTransition =
+        getViewTransitionClassName(props.default, props.update) !== 'none';
       hideOrUnhideNearestPortals(fiber, isHidden);
+      inUpdateViewTransition = prevUpdate;
       return;
     }
     default: {
@@ -1717,26 +1338,6 @@ function commitDeletionEffectsOnFiber(
       break;
     }
     case DehydratedFragment: {
-      if (enableSuspenseCallback) {
-        const hydrationCallbacks = finishedRoot.hydrationCallbacks;
-        if (hydrationCallbacks !== null) {
-          try {
-            const onDeleted = hydrationCallbacks.onDeleted;
-            if (onDeleted) {
-              onDeleted(
-                deletedFiber.stateNode as SuspenseInstance | ActivityInstance,
-              );
-            }
-          } catch (error) {
-            captureCommitPhaseError(
-              deletedFiber,
-              nearestMountedAncestor,
-              error,
-            );
-          }
-        }
-      }
-
       // Dehydrated fragments don't have any children
 
       // Delete the dehydrated suspense boundary and all of its content.
@@ -1825,19 +1426,6 @@ function commitDeletionEffectsOnFiber(
       );
       break;
     }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        if (!offscreenSubtreeWasHidden) {
-          safelyDetachRef(deletedFiber, nearestMountedAncestor);
-        }
-      }
-      recursivelyTraverseDeletionEffects(
-        finishedRoot,
-        nearestMountedAncestor,
-        deletedFiber,
-      );
-      break;
-    }
     case OffscreenComponent: {
       // If this offscreen component is hidden, we already unmounted it. Before
       // deleting the children, track that it's already unmounted so that we
@@ -1861,20 +1449,18 @@ function commitDeletionEffectsOnFiber(
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        if (__DEV__) {
-          if (deletedFiber.flags & ViewTransitionNamedStatic) {
-            untrackNamedViewTransition(deletedFiber);
-          }
+      if (__DEV__) {
+        if (deletedFiber.flags & ViewTransitionNamedStatic) {
+          untrackNamedViewTransition(deletedFiber);
         }
-        safelyDetachRef(deletedFiber, nearestMountedAncestor);
-        recursivelyTraverseDeletionEffects(
-          finishedRoot,
-          nearestMountedAncestor,
-          deletedFiber,
-        );
-        break;
       }
+      safelyDetachRef(deletedFiber, nearestMountedAncestor);
+      recursivelyTraverseDeletionEffects(
+        finishedRoot,
+        nearestMountedAncestor,
+        deletedFiber,
+      );
+      break;
       // Fallthrough
     }
     case Fragment: {
@@ -1922,24 +1508,6 @@ function commitDeletionEffectsOnFiber(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-function commitSuspenseCallback(finishedWork: Fiber) {
-  // TODO: Delete this feature. It's not properly covered by DEV features.
-  const newState: SuspenseState | null = finishedWork.memoizedState;
-  if (enableSuspenseCallback && newState !== null) {
-    const suspenseCallback = finishedWork.memoizedProps.suspenseCallback;
-    if (typeof suspenseCallback === 'function') {
-      const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
-      if (retryQueue !== null) {
-        suspenseCallback(new Set(retryQueue));
-      }
-    } else if (__DEV__) {
-      if (suspenseCallback !== undefined) {
-        console.error('Unexpected type for suspenseCallback.');
-      }
-    }
-  }
-}
-
 export function commitActivityHydrationCallbacks(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
@@ -1952,20 +1520,6 @@ export function commitActivityHydrationCallbacks(
       if (prevState !== null) {
         const activityInstance = prevState.dehydrated;
         commitHostHydratedActivity(activityInstance, finishedWork);
-        if (enableSuspenseCallback) {
-          try {
-            // TODO: Delete this feature. It's not properly covered by DEV features.
-            const hydrationCallbacks = finishedRoot.hydrationCallbacks;
-            if (hydrationCallbacks !== null) {
-              const onHydrated = hydrationCallbacks.onHydrated;
-              if (onHydrated) {
-                onHydrated(activityInstance);
-              }
-            }
-          } catch (error) {
-            captureCommitPhaseError(finishedWork, finishedWork.return, error);
-          }
-        }
       }
     }
   }
@@ -1984,20 +1538,6 @@ export function commitSuspenseHydrationCallbacks(
         const suspenseInstance = prevState.dehydrated;
         if (suspenseInstance !== null) {
           commitHostHydratedSuspense(suspenseInstance, finishedWork);
-          if (enableSuspenseCallback) {
-            try {
-              // TODO: Delete this feature. It's not properly covered by DEV features.
-              const hydrationCallbacks = finishedRoot.hydrationCallbacks;
-              if (hydrationCallbacks !== null) {
-                const onHydrated = hydrationCallbacks.onHydrated;
-                if (onHydrated) {
-                  onHydrated(suspenseInstance);
-                }
-              }
-            } catch (error) {
-              captureCommitPhaseError(finishedWork, finishedWork.return, error);
-            }
-          }
         }
       }
     }
@@ -2073,23 +1613,6 @@ function attachSuspenseRetryListeners(
       attachContextPreservingListener(wakeable, retry);
     }
   });
-}
-
-// This function detects when a Suspense boundary goes from visible to hidden.
-// It returns false if the boundary is already hidden.
-// TODO: Use an effect tag.
-function isSuspenseBoundaryBeingHidden(
-  current: Fiber | null,
-  finishedWork: Fiber,
-): boolean {
-  if (current !== null) {
-    const oldState: SuspenseState | null = current.memoizedState;
-    if (oldState === null || oldState.dehydrated !== null) {
-      const newState: SuspenseState | null = finishedWork.memoizedState;
-      return newState !== null && newState.dehydrated === null;
-    }
-  }
-  return false;
 }
 
 // For something that was removed without a fiber around it.
@@ -2647,11 +2170,6 @@ function commitMutationEffectsOnFiber(
       }
 
       if (flags & Update) {
-        try {
-          commitSuspenseCallback(finishedWork);
-        } catch (error) {
-          captureCommitPhaseError(finishedWork, finishedWork.return, error);
-        }
         const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
         if (retryQueue !== null) {
           finishedWork.updateQueue = null;
@@ -2805,67 +2323,40 @@ function commitMutationEffectsOnFiber(
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        if (flags & Ref) {
-          if (!offscreenSubtreeWasHidden && current !== null) {
-            if (__DEV__) {
-              // It also has this flag if its name changed. If it still has one, the
-              // layout phase tracks it again.
-              untrackNamedViewTransition(current);
-            }
-            safelyDetachRef(current, current.return);
+      if (flags & Ref) {
+        if (!offscreenSubtreeWasHidden && current !== null) {
+          if (__DEV__) {
+            // It also has this flag if its name changed. If it still has one, the
+            // layout phase tracks it again.
+            untrackNamedViewTransition(current);
           }
-        }
-        const prevMutationContext = pushMutationContext();
-        const prevUpdate = inUpdateViewTransition;
-        const isViewTransitionEligible =
-          // $FlowFixMe[constant-condition]
-          enableViewTransition &&
-          includesOnlyViewTransitionEligibleLanes(lanes);
-        const props = finishedWork.memoizedProps;
-        inUpdateViewTransition =
-          isViewTransitionEligible &&
-          getViewTransitionClassName(props.default, props.update) !== 'none';
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        commitReconciliationEffects(finishedWork, lanes);
-        if (isViewTransitionEligible) {
-          if (current === null) {
-            // This is a new mount. We should have handled this as part of the
-            // Placement effect or it is deeper inside a entering transition.
-          } else if (viewTransitionMutationContext) {
-            // Something mutated in this tree so we need to animate this regardless
-            // what the measurements say. We use the Update flag to track this.
-            // If diffing was done in the render phase, like we used, this could have
-            // been done in the render already.
-            finishedWork.flags |= Update;
-          }
-        }
-        inUpdateViewTransition = prevUpdate;
-        popMutationContext(prevMutationContext);
-        break;
-      }
-      break;
-    }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        commitReconciliationEffects(finishedWork, lanes);
-
-        // TODO: This is a temporary solution that allowed us to transition away
-        // from React Flare on www.
-        if (flags & Ref) {
-          if (!offscreenSubtreeWasHidden && current !== null) {
-            safelyDetachRef(finishedWork, finishedWork.return);
-          }
-          if (!offscreenSubtreeIsHidden) {
-            safelyAttachRef(finishedWork, finishedWork.return);
-          }
-        }
-        if (flags & Update) {
-          const scopeInstance = finishedWork.stateNode;
-          prepareScopeUpdate(scopeInstance, finishedWork);
+          safelyDetachRef(current, current.return);
         }
       }
+      const prevMutationContext = pushMutationContext();
+      const prevUpdate = inUpdateViewTransition;
+      const isViewTransitionEligible =
+        includesOnlyViewTransitionEligibleLanes(lanes);
+      const props = finishedWork.memoizedProps;
+      inUpdateViewTransition =
+        isViewTransitionEligible &&
+        getViewTransitionClassName(props.default, props.update) !== 'none';
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      commitReconciliationEffects(finishedWork, lanes);
+      if (isViewTransitionEligible) {
+        if (current === null) {
+          // This is a new mount. We should have handled this as part of the
+          // Placement effect or it is deeper inside a entering transition.
+        } else if (viewTransitionMutationContext) {
+          // Something mutated in this tree so we need to animate this regardless
+          // what the measurements say. We use the Update flag to track this.
+          // If diffing was done in the render phase, like we used, this could have
+          // been done in the render already.
+          finishedWork.flags |= Update;
+        }
+      }
+      inUpdateViewTransition = prevUpdate;
+      popMutationContext(prevMutationContext);
       break;
     }
     case Fragment:
@@ -2975,10 +2466,6 @@ export function commitAfterMutationEffects(
   finishedWork: Fiber,
   committedLanes: Lanes,
 ): void {
-  if (!enableViewTransition) {
-    // This phase is only used for view transitions.
-    return;
-  }
   commitAfterMutationEffectsOnFiber(finishedWork, root, committedLanes);
 }
 
@@ -3356,14 +2843,12 @@ function disappearLayoutEffects(
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        if (__DEV__) {
-          if (finishedWork.flags & ViewTransitionNamedStatic) {
-            untrackNamedViewTransition(finishedWork);
-          }
+      if (__DEV__) {
+        if (finishedWork.flags & ViewTransitionNamedStatic) {
+          untrackNamedViewTransition(finishedWork);
         }
-        safelyDetachRef(finishedWork, finishedWork.return);
       }
+      safelyDetachRef(finishedWork, finishedWork.return);
       recursivelyTraverseDisappearLayoutEffects(
         finishedWork,
         layoutEffectTraversalFlags,
@@ -3679,20 +3164,17 @@ function reappearLayoutEffects(
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        recursivelyTraverseReappearLayoutEffects(
-          finishedRoot,
-          finishedWork,
-          layoutEffectTraversalFlags,
-        );
-        if (__DEV__) {
-          if (flags & ViewTransitionNamedStatic) {
-            trackNamedViewTransition(finishedWork);
-          }
+      recursivelyTraverseReappearLayoutEffects(
+        finishedRoot,
+        finishedWork,
+        layoutEffectTraversalFlags,
+      );
+      if (__DEV__) {
+        if (flags & ViewTransitionNamedStatic) {
+          trackNamedViewTransition(finishedWork);
         }
-        safelyAttachRef(finishedWork, finishedWork.return);
-        break;
       }
+      safelyAttachRef(finishedWork, finishedWork.return);
       break;
     }
     case Fragment: {
@@ -3760,97 +3242,10 @@ function recursivelyTraverseReappearLayoutEffects(
   }
 }
 
-function commitOffscreenPassiveMountEffects(
-  finishedWork: Fiber,
-  instance: OffscreenInstance,
-) {
-  if (enableTransitionTracing) {
-    // TODO: Pre-rendering should not be counted as part of a transition. We
-    // may add separate logs for pre-rendering, but it's not part of the
-    // primary metrics.
-    const offscreenState: OffscreenState = finishedWork.memoizedState;
-    const queue: OffscreenQueue | null = finishedWork.updateQueue as any;
-
-    // $FlowFixMe[invalid-compare]
-    const isHidden = offscreenState !== null;
-    if (queue !== null) {
-      if (isHidden) {
-        const transitions = queue.transitions;
-        if (transitions !== null) {
-          transitions.forEach(transition => {
-            // Add all the transitions saved in the update queue during
-            // the render phase (ie the transitions associated with this boundary)
-            // into the transitions set.
-            if (instance._transitions === null) {
-              instance._transitions = new Set();
-            }
-            instance._transitions.add(transition);
-          });
-        }
-
-        const markerInstances = queue.markerInstances;
-        if (markerInstances !== null) {
-          markerInstances.forEach(markerInstance => {
-            const markerTransitions = markerInstance.transitions;
-            // There should only be a few tracing marker transitions because
-            // they should be only associated with the transition that
-            // caused them
-            if (markerTransitions !== null) {
-              markerTransitions.forEach(transition => {
-                if (instance._transitions === null) {
-                  instance._transitions = new Set();
-                } else if (instance._transitions.has(transition)) {
-                  if (markerInstance.pendingBoundaries === null) {
-                    markerInstance.pendingBoundaries = new Map();
-                  }
-                  if (instance._pendingMarkers === null) {
-                    instance._pendingMarkers = new Set();
-                  }
-
-                  instance._pendingMarkers.add(markerInstance);
-                }
-              });
-            }
-          });
-        }
-      }
-
-      finishedWork.updateQueue = null;
-    }
-
-    commitTransitionProgress(finishedWork);
-
-    // TODO: Refactor this into an if/else branch
-    if (!isHidden) {
-      instance._transitions = null;
-      instance._pendingMarkers = null;
-    }
-  }
-}
-
-function commitTracingMarkerPassiveMountEffect(finishedWork: Fiber) {
-  // Get the transitions that were initiatized during the render
-  // and add a start transition callback for each of them
-  // We will only call this on initial mount of the tracing marker
-  // only if there are no suspense children
-  const instance = finishedWork.stateNode;
-  if (instance.transitions !== null && instance.pendingBoundaries === null) {
-    addMarkerCompleteCallbackToPendingTransition(
-      finishedWork.memoizedProps.name,
-      instance.transitions,
-    );
-    instance.transitions = null;
-    instance.pendingBoundaries = null;
-    instance.aborts = null;
-    instance.name = null;
-  }
-}
-
 export function commitPassiveMountEffects(
   root: FiberRoot,
   finishedWork: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   renderEndTime: number, // Profiling-only
 ): void {
   resetComponentEffectTimers();
@@ -3859,7 +3254,6 @@ export function commitPassiveMountEffects(
     root,
     finishedWork,
     committedLanes,
-    committedTransitions,
     enableProfilerTimer && enableComponentPerformanceTrack ? renderEndTime : 0,
   );
 }
@@ -3899,7 +3293,6 @@ function commitDirectPassiveMountEffects(
   root: FiberRoot,
   finishedWork: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   start: number,
   beforeIndex: number,
 ): number {
@@ -3913,7 +3306,6 @@ function commitDirectPassiveMountEffects(
         root,
         leaf,
         committedLanes,
-        committedTransitions,
         enableProfilerTimer && enableComponentPerformanceTrack
           ? (leaf.actualStartTime as any) + (leaf.actualDuration as any)
           : 0,
@@ -3929,11 +3321,9 @@ function recursivelyTraversePassiveMountEffects(
   root: FiberRoot,
   parentFiber: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
 ) {
   const isViewTransitionEligible =
-    enableViewTransition &&
     includesOnlyViewTransitionEligibleLanes(committedLanes);
   // TODO: We could optimize this by marking these with the Passive subtree flag in the render phase.
   const subtreeMask = isViewTransitionEligible
@@ -3966,7 +3356,6 @@ function recursivelyTraversePassiveMountEffects(
           root,
           parentFiber,
           committedLanes,
-          committedTransitions,
           committed,
           child.index,
         );
@@ -3977,20 +3366,13 @@ function recursivelyTraversePassiveMountEffects(
           root,
           child,
           committedLanes,
-          committedTransitions,
           nextSibling !== null
             ? (nextSibling.actualStartTime as any as number)
             : endTime,
         );
         child = nextSibling;
       } else {
-        commitPassiveMountOnFiber(
-          root,
-          child,
-          committedLanes,
-          committedTransitions,
-          0,
-        );
+        commitPassiveMountOnFiber(root, child, committedLanes, 0);
         child = child.sibling;
       }
     }
@@ -4006,7 +3388,6 @@ function recursivelyTraversePassiveMountEffects(
       root,
       parentFiber,
       committedLanes,
-      committedTransitions,
       committed,
       Infinity,
     );
@@ -4025,7 +3406,6 @@ function commitPassiveMountOnFiber(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
 ): void {
   const prevEffectStart = pushComponentEffectStart();
@@ -4034,9 +3414,8 @@ function commitPassiveMountOnFiber(
   const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
   const prevDeepEquality = pushDeepEquality();
 
-  const isViewTransitionEligible = enableViewTransition
-    ? includesOnlyViewTransitionEligibleLanes(committedLanes)
-    : false;
+  const isViewTransitionEligible =
+    includesOnlyViewTransitionEligibleLanes(committedLanes);
 
   if (
     isViewTransitionEligible &&
@@ -4085,7 +3464,6 @@ function commitPassiveMountOnFiber(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         endTime,
       );
       if (flags & Passive) {
@@ -4131,7 +3509,6 @@ function commitPassiveMountOnFiber(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         endTime,
       );
       break;
@@ -4153,7 +3530,6 @@ function commitPassiveMountOnFiber(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         endTime,
       );
 
@@ -4168,32 +3544,6 @@ function commitPassiveMountOnFiber(
       }
 
       if (flags & Passive) {
-        if (enableTransitionTracing) {
-          // Get the transitions that were initiatized during the render
-          // and add a start transition callback for each of them
-          const root: FiberRoot = finishedWork.stateNode;
-          const incompleteTransitions = root.incompleteTransitions;
-          // Initial render
-          if (committedTransitions !== null) {
-            committedTransitions.forEach(transition => {
-              addTransitionStartCallbackToPendingTransition(transition);
-            });
-
-            clearTransitionsForLanes(finishedRoot, committedLanes);
-          }
-
-          incompleteTransitions.forEach((markerInstance, transition) => {
-            const pendingBoundaries = markerInstance.pendingBoundaries;
-            if (pendingBoundaries === null || pendingBoundaries.size === 0) {
-              if (markerInstance.aborts === null) {
-                addTransitionCompleteCallbackToPendingTransition(transition);
-              }
-              incompleteTransitions.delete(transition);
-            }
-          });
-
-          clearTransitionsForLanes(finishedRoot, committedLanes);
-        }
       }
       if (enableProfilerTimer && enableProfilerCommitHooks) {
         finishedRoot.passiveEffectDuration += popNestedEffectDurations(
@@ -4211,7 +3561,6 @@ function commitPassiveMountOnFiber(
           finishedRoot,
           finishedWork,
           committedLanes,
-          committedTransitions,
           endTime,
         );
 
@@ -4238,7 +3587,6 @@ function commitPassiveMountOnFiber(
           finishedRoot,
           finishedWork,
           committedLanes,
-          committedTransitions,
           endTime,
         );
       }
@@ -4289,7 +3637,6 @@ function commitPassiveMountOnFiber(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         endTime,
       );
 
@@ -4347,29 +3694,11 @@ function commitPassiveMountOnFiber(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         endTime,
       );
 
       if (enableProfilerTimer && enableComponentPerformanceTrack) {
         inHydratedSubtree = wasInHydratedSubtree;
-      }
-      break;
-    }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        recursivelyTraversePassiveMountEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          endTime,
-        );
-
-        if (flags & Passive) {
-          const instance: OffscreenInstance = finishedWork.stateNode;
-          commitOffscreenPassiveMountEffects(finishedWork, instance);
-        }
       }
       break;
     }
@@ -4398,7 +3727,6 @@ function commitPassiveMountOnFiber(
             finishedRoot,
             finishedWork,
             committedLanes,
-            committedTransitions,
             endTime,
           );
         } else {
@@ -4410,7 +3738,6 @@ function commitPassiveMountOnFiber(
             finishedRoot,
             finishedWork,
             committedLanes,
-            committedTransitions,
             endTime,
           );
         }
@@ -4432,7 +3759,6 @@ function commitPassiveMountOnFiber(
             finishedRoot,
             finishedWork,
             committedLanes,
-            committedTransitions,
             endTime,
           );
         } else {
@@ -4452,7 +3778,6 @@ function commitPassiveMountOnFiber(
             finishedRoot,
             finishedWork,
             committedLanes,
-            committedTransitions,
             includeWorkInProgressEffects,
             endTime,
           );
@@ -4484,58 +3809,35 @@ function commitPassiveMountOnFiber(
         }
       }
 
-      if (flags & Passive) {
-        commitOffscreenPassiveMountEffects(finishedWork, instance);
-      }
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        if (isViewTransitionEligible) {
-          const current = finishedWork.alternate;
-          if (current === null) {
-            // This is a new mount. We should have handled this as part of the
-            // Placement effect or it is deeper inside a entering transition.
-          } else {
-            // Something mutated within this subtree. This might have caused
-            // something to cross-fade if we didn't already cancel it.
-            // If not, restore it.
-            restoreUpdateViewTransition(current, finishedWork);
-          }
+      if (isViewTransitionEligible) {
+        const current = finishedWork.alternate;
+        if (current === null) {
+          // This is a new mount. We should have handled this as part of the
+          // Placement effect or it is deeper inside a entering transition.
+        } else {
+          // Something mutated within this subtree. This might have caused
+          // something to cross-fade if we didn't already cancel it.
+          // If not, restore it.
+          restoreUpdateViewTransition(current, finishedWork);
         }
-        recursivelyTraversePassiveMountEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          endTime,
-        );
-        break;
       }
+      recursivelyTraversePassiveMountEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        endTime,
+      );
+      break;
       // Fallthrough
-    }
-    case TracingMarkerComponent: {
-      if (enableTransitionTracing) {
-        recursivelyTraversePassiveMountEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          endTime,
-        );
-        if (flags & Passive) {
-          commitTracingMarkerPassiveMountEffect(finishedWork);
-        }
-        break;
-      }
-      // Intentional fallthrough to next branch
     }
     default: {
       recursivelyTraversePassiveMountEffects(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         endTime,
       );
       break;
@@ -4591,7 +3893,6 @@ function recursivelyTraverseReconnectPassiveEffects(
   finishedRoot: FiberRoot,
   parentFiber: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   includeWorkInProgressEffects: boolean,
   endTime: number,
 ) {
@@ -4616,7 +3917,6 @@ function recursivelyTraverseReconnectPassiveEffects(
         finishedRoot,
         child,
         committedLanes,
-        committedTransitions,
         childShouldIncludeWorkInProgressEffects,
         nextSibling !== null
           ? (nextSibling.actualStartTime as any as number)
@@ -4628,7 +3928,6 @@ function recursivelyTraverseReconnectPassiveEffects(
         finishedRoot,
         child,
         committedLanes,
-        committedTransitions,
         childShouldIncludeWorkInProgressEffects,
         endTime,
       );
@@ -4641,7 +3940,6 @@ export function reconnectPassiveEffects(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   // This function visits both newly finished work and nodes that were re-used
   // from a previously committed tree. We cannot check non-static flags if the
   // node was reused.
@@ -4675,7 +3973,6 @@ export function reconnectPassiveEffects(
     );
   }
 
-  const flags = finishedWork.flags;
   switch (finishedWork.tag) {
     case FunctionComponent:
     case ForwardRef:
@@ -4684,7 +3981,6 @@ export function reconnectPassiveEffects(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         includeWorkInProgressEffects,
         endTime,
       );
@@ -4698,24 +3994,6 @@ export function reconnectPassiveEffects(
     // case HostRoot: {
     //  ...
     // }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        recursivelyTraverseReconnectPassiveEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          includeWorkInProgressEffects,
-          endTime,
-        );
-
-        if (includeWorkInProgressEffects && flags & Passive) {
-          const instance: OffscreenInstance = finishedWork.stateNode;
-          commitOffscreenPassiveMountEffects(finishedWork, instance);
-        }
-      }
-      break;
-    }
     case OffscreenComponent: {
       const instance: OffscreenInstance = finishedWork.stateNode;
       const nextState: OffscreenState | null = finishedWork.memoizedState;
@@ -4729,7 +4007,6 @@ export function reconnectPassiveEffects(
             finishedRoot,
             finishedWork,
             committedLanes,
-            committedTransitions,
             includeWorkInProgressEffects,
             endTime,
           );
@@ -4742,7 +4019,6 @@ export function reconnectPassiveEffects(
             finishedRoot,
             finishedWork,
             committedLanes,
-            committedTransitions,
             endTime,
           );
         }
@@ -4760,40 +4036,18 @@ export function reconnectPassiveEffects(
           finishedRoot,
           finishedWork,
           committedLanes,
-          committedTransitions,
           includeWorkInProgressEffects,
           endTime,
         );
       }
 
-      if (includeWorkInProgressEffects && flags & Passive) {
-        commitOffscreenPassiveMountEffects(finishedWork, instance);
-      }
       break;
-    }
-    case TracingMarkerComponent: {
-      if (enableTransitionTracing) {
-        recursivelyTraverseReconnectPassiveEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-          committedTransitions,
-          includeWorkInProgressEffects,
-          endTime,
-        );
-        if (includeWorkInProgressEffects && flags & Passive) {
-          commitTracingMarkerPassiveMountEffect(finishedWork);
-        }
-        break;
-      }
-      // Intentional fallthrough to next branch
     }
     default: {
       recursivelyTraverseReconnectPassiveEffects(
         finishedRoot,
         finishedWork,
         committedLanes,
-        committedTransitions,
         includeWorkInProgressEffects,
         endTime,
       );
@@ -4830,7 +4084,6 @@ function recursivelyTraverseAtomicPassiveEffects(
   finishedRoot: FiberRoot,
   parentFiber: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
 ) {
   // "Atomic" effects are ones that need to fire on every commit, even during
@@ -4853,7 +4106,6 @@ function recursivelyTraverseAtomicPassiveEffects(
           finishedRoot,
           child,
           committedLanes,
-          committedTransitions,
           nextSibling !== null
             ? (nextSibling.actualStartTime as any as number)
             : endTime,
@@ -4864,7 +4116,6 @@ function recursivelyTraverseAtomicPassiveEffects(
           finishedRoot,
           child,
           committedLanes,
-          committedTransitions,
           endTime,
         );
         child = child.sibling;
@@ -4877,7 +4128,6 @@ function commitAtomicPassiveEffects(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
   committedLanes: Lanes,
-  committedTransitions: Array<Transition> | null,
   endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
 ) {
   const prevDeepEquality = pushDeepEquality();
@@ -4903,33 +4153,12 @@ function commitAtomicPassiveEffects(
   // "Atomic" effects are ones that need to fire on every commit, even during
   // pre-rendering. We call this function when traversing a hidden tree whose
   // regular effects are currently disconnected.
-  const flags = finishedWork.flags;
-  switch (finishedWork.tag) {
-    case OffscreenComponent: {
-      recursivelyTraverseAtomicPassiveEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        committedTransitions,
-        endTime,
-      );
-      if (flags & Passive) {
-        const instance: OffscreenInstance = finishedWork.stateNode;
-        commitOffscreenPassiveMountEffects(finishedWork, instance);
-      }
-      break;
-    }
-    default: {
-      recursivelyTraverseAtomicPassiveEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        committedTransitions,
-        endTime,
-      );
-      break;
-    }
-  }
+  recursivelyTraverseAtomicPassiveEffects(
+    finishedRoot,
+    finishedWork,
+    committedLanes,
+    endTime,
+  );
 
   popDeepEquality(prevDeepEquality);
 }
@@ -5090,27 +4319,25 @@ function accumulateSuspenseyCommitOnFiber(
       break;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        if ((fiber.flags & suspenseyCommitFlag) !== NoFlags) {
-          const props: ViewTransitionProps = fiber.memoizedProps;
-          const name: ?string | 'auto' = props.name;
-          if (name != null && name !== 'auto') {
-            // This is a named ViewTransition being mounted or reappearing. Let's add it to
-            // the map so we can match it with deletions later.
-            const state: ViewTransitionState = fiber.stateNode;
-            // Reset the pair in case we didn't end up restoring the instance in previous commits.
-            // This shouldn't really happen anymore but just in case. We could maybe add an invariant.
-            state.paired = null;
-            trackAppearingViewTransition(name, state);
-          }
+      if ((fiber.flags & suspenseyCommitFlag) !== NoFlags) {
+        const props: ViewTransitionProps = fiber.memoizedProps;
+        const name: ?string | 'auto' = props.name;
+        if (name != null && name !== 'auto') {
+          // This is a named ViewTransition being mounted or reappearing. Let's add it to
+          // the map so we can match it with deletions later.
+          const state: ViewTransitionState = fiber.stateNode;
+          // Reset the pair in case we didn't end up restoring the instance in previous commits.
+          // This shouldn't really happen anymore but just in case. We could maybe add an invariant.
+          state.paired = null;
+          trackAppearingViewTransition(name, state);
         }
-        recursivelyAccumulateSuspenseyCommit(
-          fiber,
-          committedLanes,
-          suspendedState,
-        );
-        break;
       }
+      recursivelyAccumulateSuspenseyCommit(
+        fiber,
+        committedLanes,
+        suspendedState,
+      );
+      break;
       // Fallthrough
     }
     default: {
@@ -5539,71 +4766,6 @@ function commitPassiveUnmountInsideDeletedTreeOnFiber(
       break;
     }
     case SuspenseComponent: {
-      if (enableTransitionTracing) {
-        // We need to mark this fiber's parents as deleted
-        const offscreenFiber: Fiber = current.child as any;
-        const instance: OffscreenInstance = offscreenFiber.stateNode;
-        const transitions = instance._transitions;
-        if (transitions !== null) {
-          const abortReason: TransitionAbort = {
-            reason: 'suspense',
-            name: current.memoizedProps.name || null,
-          };
-          if (
-            current.memoizedState === null ||
-            current.memoizedState.dehydrated === null
-          ) {
-            abortParentMarkerTransitionsForDeletedFiber(
-              offscreenFiber,
-              abortReason,
-              transitions,
-              instance,
-              true,
-            );
-
-            if (nearestMountedAncestor !== null) {
-              abortParentMarkerTransitionsForDeletedFiber(
-                nearestMountedAncestor,
-                abortReason,
-                transitions,
-                instance,
-                false,
-              );
-            }
-          }
-        }
-      }
-      break;
-    }
-    case TracingMarkerComponent: {
-      if (enableTransitionTracing) {
-        // We need to mark this fiber's parents as deleted
-        const instance: TracingMarkerInstance = current.stateNode;
-        const transitions = instance.transitions;
-        if (transitions !== null) {
-          const abortReason: TransitionAbort = {
-            reason: 'marker',
-            name: current.memoizedProps.name,
-          };
-          abortParentMarkerTransitionsForDeletedFiber(
-            current,
-            abortReason,
-            transitions,
-            null,
-            true,
-          );
-
-          if (nearestMountedAncestor !== null) {
-            abortParentMarkerTransitionsForDeletedFiber(
-              nearestMountedAncestor,
-              abortReason,
-              transitions,
-              null,
-              false,
-            );
-          }
-        }
-      }
       break;
     }
   }

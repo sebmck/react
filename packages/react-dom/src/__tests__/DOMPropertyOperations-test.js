@@ -10,7 +10,6 @@
 'use strict';
 
 // Set by `yarn test-fire`.
-const {disableInputAttributeSyncing} = require('shared/ReactFeatureFlags');
 
 describe('DOMPropertyOperations', () => {
   let React;
@@ -127,11 +126,7 @@ describe('DOMPropertyOperations', () => {
       await act(() => {
         root.render(<input value="" onChange={() => {}} />);
       });
-      if (disableInputAttributeSyncing) {
-        expect(container.firstChild.hasAttribute('value')).toBe(false);
-      } else {
-        expect(container.firstChild.getAttribute('value')).toBe('');
-      }
+      expect(container.firstChild.getAttribute('value')).toBe('');
       expect(container.firstChild.value).toBe('');
     });
 
@@ -1398,11 +1393,7 @@ describe('DOMPropertyOperations', () => {
           <input type="text" value="foo" onChange={function () {}} />,
         );
       });
-      if (disableInputAttributeSyncing) {
-        expect(container.firstChild.hasAttribute('value')).toBe(false);
-      } else {
-        expect(container.firstChild.getAttribute('value')).toBe('foo');
-      }
+      expect(container.firstChild.getAttribute('value')).toBe('foo');
       expect(container.firstChild.value).toBe('foo');
       await act(() => {
         root.render(<input type="text" onChange={function () {}} />);
@@ -1415,11 +1406,7 @@ describe('DOMPropertyOperations', () => {
           'More info: https://react.dev/link/controlled-components\n' +
           '    in input (at **)',
       ]);
-      if (disableInputAttributeSyncing) {
-        expect(container.firstChild.hasAttribute('value')).toBe(false);
-      } else {
-        expect(container.firstChild.getAttribute('value')).toBe('foo');
-      }
+      expect(container.firstChild.getAttribute('value')).toBe('foo');
       expect(container.firstChild.value).toBe('foo');
     });
 

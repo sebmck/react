@@ -17,7 +17,6 @@ import type {
   SuspenseListProps,
   SuspenseListRevealOrder,
   SuspenseListTailMode,
-  TracingMarkerProps,
   ProfilerProps,
 } from 'shared/ReactTypes';
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
@@ -30,16 +29,13 @@ import type {
   SuspenseListRenderState,
 } from './ReactFiberSuspenseComponent';
 import type {
-  LegacyHiddenProps,
   OffscreenProps,
   OffscreenState,
-  OffscreenQueue,
   OffscreenInstance,
   OffscreenVisibility,
 } from './ReactFiberOffscreenComponent';
 import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {RootState} from './ReactFiberRoot';
-import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 
 import {
@@ -67,10 +63,7 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   LazyComponent,
-  ScopeComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
-  TracingMarkerComponent,
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
@@ -99,17 +92,11 @@ import {
   HostUpdate,
 } from './ReactFiberFlags';
 import {
-  disableLegacyContext,
-  disableLegacyContextForFunctionComponents,
   enableProfilerCommitHooks,
   enableProfilerTimer,
-  enableScopeAPI,
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
-  enableTransitionTracing,
-  enableLegacyHidden,
   enableCPUSuspense,
-  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 import {validateSuspenseThrottle} from 'shared/ReactSuspenseThrottle';
 import shallowEqual from 'shared/shallowEqual';
@@ -205,7 +192,6 @@ import {
   pushFallbackTreeSuspenseHandler,
   pushDehydratedActivitySuspenseHandler,
   pushOffscreenSuspenseHandler,
-  pushVisibleLegacyHiddenSuspenseHandler,
   popSuspenseHandler,
 } from './ReactFiberSuspenseContext';
 import {
@@ -236,15 +222,6 @@ import {
   renderTransitionAwareHostComponentWithHooks,
 } from './ReactFiberHooks';
 import {stopProfilerTimerIfRunning} from './ReactProfilerTimer';
-import {
-  getMaskedContext,
-  getUnmaskedContext,
-  hasContextChanged as hasLegacyContextChanged,
-  pushContextProvider as pushLegacyContextProvider,
-  isContextProvider as isLegacyContextProvider,
-  pushTopLevelContextObject,
-  invalidateContextProvider,
-} from './ReactFiberLegacyContext';
 import {
   getIsHydrating,
   enterHydrationState,
@@ -297,17 +274,6 @@ import {
   initializeClassErrorUpdate,
 } from './ReactFiberThrow';
 import {getForksAtLevel, isForkedChild} from './ReactFiberTreeContext';
-import {
-  pushRootTransition,
-  pushTransition,
-  getPendingTransitions,
-} from './ReactFiberTransition';
-import {
-  getMarkerInstances,
-  pushMarkerInstance,
-  pushRootMarkerInstance,
-  TransitionTracingMarker,
-} from './ReactFiberTracingMarkerComponent';
 import {callComponentInDEV, callRenderInDEV} from './ReactFiberCallUserSpace';
 import {resolveLazy} from './ReactFiberThenable';
 
@@ -731,9 +697,7 @@ function createOffscreenInstance(
 ): OffscreenInstance {
   return {
     _visibility: visibility,
-    _pendingMarkers: null,
     _retryCache: null,
-    _transitions: null,
   };
 }
 
@@ -756,10 +720,7 @@ function updateOffscreenComponent(
     // can't wait for the first passive effects of the tree, because nothing visits
     // it until it has some, and by then it's too late to tell an update from a tree
     // that appears.
-    const isConnected =
-      nextProps.mode !== 'hidden' &&
-      nextProps.mode !== 'unstable-defer-without-hiding' &&
-      !isCurrentTreeHidden();
+    const isConnected = nextProps.mode !== 'hidden' && !isCurrentTreeHidden();
     workInProgress.stateNode = createOffscreenInstance(
       isConnected
         ? OffscreenVisible | OffscreenPassiveEffectsConnected
@@ -767,10 +728,7 @@ function updateOffscreenComponent(
     );
   }
 
-  if (
-    nextProps.mode === 'hidden' ||
-    (enableLegacyHidden && nextProps.mode === 'unstable-defer-without-hiding')
-  ) {
+  if (nextProps.mode === 'hidden') {
     // Rendering a hidden tree.
 
     const didSuspend = (workInProgress.flags & DidCapture) !== NoFlags;
@@ -864,7 +822,6 @@ function updateOffscreenComponent(
       if (current !== null) {
         // TODO: Consider if and how Offscreen pre-rendering should
         // be attributed to the transition that spawned it
-        pushTransition(workInProgress, null);
       }
 
       // Push the lanes that were skipped when we bailed out.
@@ -879,18 +836,6 @@ function updateOffscreenComponent(
     // Rendering a visible tree.
     if (prevState !== null) {
       // We're going from hidden -> visible.
-      let transitions = null;
-      if (enableTransitionTracing) {
-        // We have now gone from hidden to visible, so any transitions should
-        // be added to the stack to get added to any Offscreen/suspense children
-        const instance: OffscreenInstance | null = workInProgress.stateNode;
-        if (instance !== null && instance._transitions != null) {
-          transitions = Array.from(instance._transitions);
-        }
-      }
-
-      pushTransition(workInProgress, transitions);
-
       // Push the lanes that were skipped when we bailed out.
       let hiddenContext: OffscreenState = prevState;
       const lanesStillWaiting = getLanesStillWaiting(prevState.deferredLanes);
@@ -914,18 +859,13 @@ function updateOffscreenComponent(
       // special to do. Need to push to the stack regardless, though, to avoid
       // a push/pop misalignment.
       if (current !== null) {
-        pushTransition(workInProgress, null);
       }
 
       // We're about to bail out, but we need to push this to the stack anyway
       // to avoid a push/pop misalignment.
       reuseHiddenContextOnStack(workInProgress);
     }
-    if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
-      pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
-    } else {
-      pushFallbackTreeSuspenseHandler(workInProgress);
-    }
+    pushFallbackTreeSuspenseHandler(workInProgress);
     workInProgress.memoizedState = null;
   }
 
@@ -1018,12 +958,6 @@ function deferHiddenOffscreenComponent(
     laneStorage: getHiddenLaneStorage(workInProgress),
   };
   workInProgress.memoizedState = nextState;
-  // Push the transitions even though we're going to bail out because otherwise
-  // there'd be a context mismatch.
-  if (current !== null) {
-    pushTransition(workInProgress, null);
-  }
-
   // We're about to bail out, but we need to push this to the stack anyway
   // to avoid a push/pop misalignment.
   reuseHiddenContextOnStack(workInProgress);
@@ -1049,24 +983,6 @@ function deferHiddenOffscreenComponent(
   workInProgress.childLanes = remainingChildLanes;
 
   return null;
-}
-
-function updateLegacyHiddenComponent(
-  current: null | Fiber,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  const nextProps: LegacyHiddenProps = workInProgress.pendingProps;
-  // Note: These happen to have identical begin phases, for now. We shouldn't hold
-  // ourselves to this constraint, though. If the behavior diverges, we should
-  // fork the function.
-  // This just works today because it has the same Props.
-  return updateOffscreenComponent(
-    current,
-    workInProgress,
-    renderLanes,
-    nextProps,
-  );
 }
 
 function mountActivityChildren(
@@ -1429,58 +1345,6 @@ function updateActivityComponent(
   }
 }
 
-function updateTracingMarkerComponent(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  if (!enableTransitionTracing) {
-    return null;
-  }
-
-  const nextProps: TracingMarkerProps = workInProgress.pendingProps;
-
-  // TODO: (luna) Only update the tracing marker if it's newly rendered or it's name changed.
-  // A tracing marker is only associated with the transitions that rendered
-  // or updated it, so we can create a new set of transitions each time
-  if (current === null) {
-    const currentTransitions = getPendingTransitions();
-    if (currentTransitions !== null) {
-      const markerInstance: TracingMarkerInstance = {
-        tag: TransitionTracingMarker,
-        transitions: new Set(currentTransitions),
-        pendingBoundaries: null,
-        name: nextProps.name,
-        aborts: null,
-      };
-      workInProgress.stateNode = markerInstance;
-
-      // We call the marker complete callback when all child suspense boundaries resolve.
-      // We do this in the commit phase on Offscreen. If the marker has no child suspense
-      // boundaries, we need to schedule a passive effect to make sure we call the marker
-      // complete callback.
-      workInProgress.flags |= Passive;
-    }
-  } else {
-    if (__DEV__) {
-      if (current.memoizedProps.name !== nextProps.name) {
-        console.error(
-          'Changing the name of a tracing marker after mount is not supported. ' +
-            'To remount the tracing marker, pass it a new key.',
-        );
-      }
-    }
-  }
-
-  const instance: TracingMarkerInstance | null = workInProgress.stateNode;
-  if (instance !== null) {
-    pushMarkerInstance(workInProgress, instance);
-  }
-  const nextChildren = nextProps.children;
-  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  return workInProgress.child;
-}
-
 function updateFragment(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1600,11 +1464,6 @@ export function renderFunctionComponent(
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  let context;
-  if (!disableLegacyContext && !disableLegacyContextForFunctionComponents) {
-    const unmaskedContext = getUnmaskedContext(workInProgress, Component, true);
-    context = getMaskedContext(workInProgress, unmaskedContext);
-  }
   prepareToReadContext(workInProgress, renderLanes);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
@@ -1614,7 +1473,7 @@ export function renderFunctionComponent(
     workInProgress,
     thenables != null ? waitForThenables(Component, thenables) : Component,
     nextProps,
-    context,
+    undefined,
     renderLanes,
   );
   if (enableSchedulingProfiler) {
@@ -1662,21 +1521,12 @@ function updateFunctionComponent(
 
         if (!didWarnAboutContextTypes[componentName]) {
           didWarnAboutContextTypes[componentName] = true;
-          if (disableLegacyContext) {
-            console.error(
-              '%s uses the legacy contextTypes API which was removed in React 19. ' +
-                'Use React.createContext() with React.useContext() instead. ' +
-                '(https://react.dev/link/legacy-context)',
-              componentName,
-            );
-          } else {
-            console.error(
-              '%s uses the legacy contextTypes API which will be removed soon. ' +
-                'Use React.createContext() with React.useContext() instead. ' +
-                '(https://react.dev/link/legacy-context)',
-              componentName,
-            );
-          }
+          console.error(
+            '%s uses the legacy contextTypes API which was removed in React 19. ' +
+              'Use React.createContext() with React.useContext() instead. ' +
+              '(https://react.dev/link/legacy-context)',
+            componentName,
+          );
         }
       }
     }
@@ -1799,16 +1649,6 @@ function updateClassComponent(
     }
   }
 
-  // Push context providers early to prevent context stack mismatches.
-  // During mounting we don't know the child context yet as the instance doesn't exist.
-  // We will invalidate the child context right after rendering.
-  let hasContext;
-  if (isLegacyContextProvider(Component)) {
-    hasContext = true;
-    pushLegacyContextProvider(workInProgress);
-  } else {
-    hasContext = false;
-  }
   const nextChildren = renderOrTakeEarly(
     current,
     workInProgress,
@@ -1822,11 +1662,6 @@ function updateClassComponent(
   markRef(current, workInProgress);
 
   if (nextChildren === ClassDidBailOut) {
-    // Context providers should defer to sCU for rendering
-    if (hasContext) {
-      invalidateContextProvider(workInProgress, Component, false);
-    }
-
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1845,11 +1680,6 @@ function updateClassComponent(
     );
   } else {
     reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  }
-
-  // The context might have changed so we need to recalculate it.
-  if (hasContext) {
-    invalidateContextProvider(workInProgress, Component, true);
   }
 
   return workInProgress.child;
@@ -1954,18 +1784,6 @@ function callRender(workInProgress: Fiber, instance: any): any {
 
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
-  if (disableLegacyContext) {
-    // There's only the host context.
-  } else if (root.pendingContext) {
-    pushTopLevelContextObject(
-      workInProgress,
-      root.pendingContext,
-      root.pendingContext !== root.context,
-    );
-  } else if (root.context) {
-    // Should always be set
-    pushTopLevelContextObject(workInProgress, root.context, false);
-  }
   pushHostContainer(workInProgress, root.containerInfo);
 }
 
@@ -1987,12 +1805,6 @@ function updateHostRoot(
   processUpdateQueue(workInProgress, nextProps, null, renderLanes);
 
   const nextState: RootState = workInProgress.memoizedState;
-  const root: FiberRoot = workInProgress.stateNode;
-  pushRootTransition(workInProgress, root, renderLanes);
-
-  if (enableTransitionTracing) {
-    pushRootMarkerInstance(workInProgress);
-  }
 
   suspendIfUpdateReadFromEntangledAsyncAction();
 
@@ -2569,25 +2381,6 @@ function updateSuspenseComponent(
         renderLanes,
       );
       workInProgress.memoizedState = SUSPENDED_MARKER;
-      if (enableTransitionTracing) {
-        const currentTransitions = getPendingTransitions();
-        if (currentTransitions !== null) {
-          const parentMarkerInstances = getMarkerInstances();
-          const offscreenQueue: OffscreenQueue | null =
-            primaryChildFragment.updateQueue as any;
-          if (offscreenQueue === null) {
-            const newOffscreenQueue: OffscreenQueue = {
-              transitions: currentTransitions,
-              markerInstances: parentMarkerInstances,
-              retryQueue: null,
-            };
-            primaryChildFragment.updateQueue = newOffscreenQueue;
-          } else {
-            offscreenQueue.transitions = currentTransitions;
-            offscreenQueue.markerInstances = parentMarkerInstances;
-          }
-        }
-      }
 
       return bailoutOffscreenComponent(null, primaryChildFragment);
     } else if (enableCPUSuspense && nextProps.defer === true) {
@@ -2610,8 +2403,6 @@ function updateSuspenseComponent(
         renderLanes,
       );
       workInProgress.memoizedState = SUSPENDED_MARKER;
-
-      // TODO: Transition Tracing is not yet implemented for CPU Suspense.
 
       // Since nothing actually suspended, there will nothing to ping this to
       // get it started back up to attempt the next item. While in terms of
@@ -2688,39 +2479,6 @@ function updateSuspenseComponent(
         prevOffscreenState === null
           ? mountSuspenseOffscreenState(renderLanes)
           : updateSuspenseOffscreenState(prevOffscreenState, renderLanes);
-      if (enableTransitionTracing) {
-        const currentTransitions = getPendingTransitions();
-        if (currentTransitions !== null) {
-          const parentMarkerInstances = getMarkerInstances();
-          const offscreenQueue: OffscreenQueue | null =
-            primaryChildFragment.updateQueue as any;
-          const currentOffscreenQueue: OffscreenQueue | null =
-            current.updateQueue as any;
-          if (offscreenQueue === null) {
-            const newOffscreenQueue: OffscreenQueue = {
-              transitions: currentTransitions,
-              markerInstances: parentMarkerInstances,
-              retryQueue: null,
-            };
-            primaryChildFragment.updateQueue = newOffscreenQueue;
-          } else if (offscreenQueue === currentOffscreenQueue) {
-            // If the work-in-progress queue is the same object as current, we
-            // can't modify it without cloning it first.
-            const newOffscreenQueue: OffscreenQueue = {
-              transitions: currentTransitions,
-              markerInstances: parentMarkerInstances,
-              retryQueue:
-                currentOffscreenQueue !== null
-                  ? currentOffscreenQueue.retryQueue
-                  : null,
-            };
-            primaryChildFragment.updateQueue = newOffscreenQueue;
-          } else {
-            offscreenQueue.transitions = currentTransitions;
-            offscreenQueue.markerInstances = parentMarkerInstances;
-          }
-        }
-      }
       // Since the primary children will resume rendering in a separate
       // render, we need to propagate parent contexts now so we don't lose
       // track of which ones changed. This runs on every update that ends
@@ -3837,18 +3595,6 @@ function updateContextConsumer(
   return workInProgress.child;
 }
 
-function updateScopeComponent(
-  current: null | Fiber,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  const nextProps = workInProgress.pendingProps;
-  const nextChildren = nextProps.children;
-  markRef(current, workInProgress);
-  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  return workInProgress.child;
-}
-
 export function markWorkInProgressReceivedUpdate() {
   didReceiveUpdate = true;
 }
@@ -3998,11 +3744,6 @@ export function pushResumedWork(
   switch (workInProgress.tag) {
     case HostRoot: {
       pushHostRootContext(workInProgress);
-      const root: FiberRoot = workInProgress.stateNode;
-      pushRootTransition(workInProgress, root, renderLanes);
-      if (enableTransitionTracing) {
-        pushRootMarkerInstance(workInProgress);
-      }
       resetHydrationState();
       break;
     }
@@ -4014,16 +3755,12 @@ export function pushResumedWork(
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
     case ClassComponent:
-      if (isLegacyContextProvider(workInProgress.type)) {
-        pushLegacyContextProvider(workInProgress);
-      }
       break;
     case SuspenseComponent:
       pushPrimaryTreeSuspenseHandler(workInProgress);
       break;
     case OffscreenComponent:
       if (workInProgress.alternate !== null) {
-        pushTransition(workInProgress, null);
       }
       reuseHiddenContextOnStack(workInProgress);
       pushFallbackTreeSuspenseHandler(workInProgress);
@@ -4068,13 +3805,6 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
   switch (workInProgress.tag) {
     case HostRoot: {
       pushHostRootContext(workInProgress);
-      const root: FiberRoot = workInProgress.stateNode;
-      pushRootTransition(workInProgress, root, renderLanes);
-
-      if (enableTransitionTracing) {
-        pushRootMarkerInstance(workInProgress);
-      }
-
       resetHydrationState();
       break;
     }
@@ -4082,13 +3812,6 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
     case HostComponent:
       pushHostContext(workInProgress);
       break;
-    case ClassComponent: {
-      const Component = workInProgress.type;
-      if (isLegacyContextProvider(Component)) {
-        pushLegacyContextProvider(workInProgress);
-      }
-      break;
-    }
     case HostPortal:
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
@@ -4318,27 +4041,6 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         workInProgress.pendingProps,
       );
     }
-    case TracingMarkerComponent: {
-      if (enableTransitionTracing) {
-        const instance: TracingMarkerInstance | null = workInProgress.stateNode;
-        if (instance !== null) {
-          pushMarkerInstance(workInProgress, instance);
-        }
-        break;
-      }
-      // Fallthrough
-    }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        workInProgress.lanes = NoLanes;
-        return updateLegacyHiddenComponent(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      // Fallthrough
-    }
   }
   return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
 }
@@ -4373,7 +4075,6 @@ function beginWork(
 
     if (
       oldProps !== newProps ||
-      hasLegacyContextChanged() ||
       // Fragment's pendingProps is its children, so a ref change doesn't change props.
       (workInProgress.tag === Fragment && current.ref !== workInProgress.ref) ||
       // Force a re-render if the implementation changed due to hot reload:
@@ -4524,12 +4225,6 @@ function beginWork(
     case SuspenseListComponent: {
       return updateSuspenseListComponent(current, workInProgress, renderLanes);
     }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        return updateScopeComponent(current, workInProgress, renderLanes);
-      }
-      break;
-    }
     case ActivityComponent: {
       return updateActivityComponent(current, workInProgress, renderLanes);
     }
@@ -4541,31 +4236,8 @@ function beginWork(
         workInProgress.pendingProps,
       );
     }
-    case LegacyHiddenComponent: {
-      if (enableLegacyHidden) {
-        return updateLegacyHiddenComponent(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      break;
-    }
-    case TracingMarkerComponent: {
-      if (enableTransitionTracing) {
-        return updateTracingMarkerComponent(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      break;
-    }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        return updateViewTransition(current, workInProgress, renderLanes);
-      }
-      break;
+      return updateViewTransition(current, workInProgress, renderLanes);
     }
     case Throw: {
       // This represents a Component that threw in the reconciliation phase.

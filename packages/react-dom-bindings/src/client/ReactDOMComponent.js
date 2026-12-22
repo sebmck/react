@@ -36,7 +36,6 @@ import {
   restoreControlledInputState,
   toChecked,
 } from './ReactDOMInput';
-import {getToStringValue, toString} from './ToStringValue';
 import {isCheckable, resetTrackedValue} from './inputValueTracking';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {validateOptionProps} from './ReactDOMOption';
@@ -67,11 +66,9 @@ import noop from 'shared/noop';
 import {trackHostMutation} from 'react-reconciler/src/ReactFiberMutationTracking';
 
 import {
-  disableInputAttributeSyncing,
   enableHydrationChangeEvent,
   enableScrollEndPolyfill,
   enableSrcObject,
-  enableViewTransition,
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
 import {
@@ -2432,12 +2429,10 @@ export function diffHydratedProperties(
         case 'vt-share':
         case 'vt-parent-enter':
         case 'vt-parent-exit':
-          if (enableViewTransition) {
-            // View Transition annotations are expected from the Server Runtime.
-            // However, if they're also specified on the client and don't match
-            // that's an error.
-            break;
-          }
+          // View Transition annotations are expected from the Server Runtime.
+          // However, if they're also specified on the client and don't match
+          // that's an error.
+          break;
         // Fallthrough
         default:
           // Intentionally use the original name.
@@ -2530,11 +2525,6 @@ function prepareFormReset(form: HTMLFormElement): void {
         const option = field.options[j];
         option.defaultSelected = option.selected;
       }
-    } else if (disableInputAttributeSyncing && props.value != null) {
-      // $FlowFixMe[incompatible-type]
-      field.defaultValue = field.value = toString(
-        getToStringValue(props.value),
-      );
     }
     resetTrackedValue(field);
   }

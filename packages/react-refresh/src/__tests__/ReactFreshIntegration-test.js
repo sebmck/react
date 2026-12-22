@@ -404,33 +404,6 @@ describe('ReactFreshIntegration', () => {
     });
 
     // @gate __DEV__
-    it('ignores ref for Scope in hidden subtree', async () => {
-      const code = `
-        import {
-          Activity,
-          unstable_Scope as Scope,
-        } from 'react';
-
-        function hiddenRef(value) {
-          throw new Error('Unexpected hiddenRef() invocation.');
-        }
-
-        export default function App() {
-          return (
-            <Activity mode="hidden">
-              <Scope ref={hiddenRef}>
-                <div />
-              </Scope>
-            </Activity>
-          );
-        };
-      `;
-
-      await render(code);
-      await patch(code);
-    });
-
-    // @gate __DEV__
     it('ignores ref for functional component in hidden subtree', async () => {
       const code = `
         import {Activity} from 'react';

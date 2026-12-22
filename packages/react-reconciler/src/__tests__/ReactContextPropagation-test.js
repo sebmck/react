@@ -371,10 +371,7 @@ describe('ReactLazyContextPropagation', () => {
     expect(root).toMatchRenderedOutput('BBB');
   });
 
-  // @gate enableLegacyHidden
   it('context is propagated through offscreen trees', async () => {
-    const LegacyHidden = React.unstable_LegacyHidden;
-
     const root = ReactNoop.createRoot();
 
     const Context = React.createContext('A');
@@ -385,9 +382,9 @@ describe('ReactLazyContextPropagation', () => {
       setContext = setValue;
       return (
         <Context.Provider value={value}>
-          <LegacyHidden mode="hidden">
+          <React.Activity mode="hidden">
             <Indirection />
-          </LegacyHidden>
+          </React.Activity>
           <Text text={value} />
         </Context.Provider>
       );
@@ -408,20 +405,18 @@ describe('ReactLazyContextPropagation', () => {
       root.render(<App />);
     });
     assertLog(['A', 'A']);
-    expect(root).toMatchRenderedOutput('AA');
+    // The text in the hidden tree is hidden.
+    expect(root).toMatchRenderedOutput('A');
 
     await act(() => {
       setContext('B');
     });
     assertLog(['B', 'B']);
-    expect(root).toMatchRenderedOutput('BB');
+    expect(root).toMatchRenderedOutput('B');
   });
 
-  // @gate enableLegacyHidden
   it('multiple contexts are propagated across through offscreen trees', async () => {
     // Same as previous test, but with multiple context providers
-    const LegacyHidden = React.unstable_LegacyHidden;
-
     const root = ReactNoop.createRoot();
 
     const Context1 = React.createContext('A');
@@ -434,10 +429,10 @@ describe('ReactLazyContextPropagation', () => {
       return (
         <Context1.Provider value={value}>
           <Context2.Provider value={value}>
-            <LegacyHidden mode="hidden">
+            <React.Activity mode="hidden">
               <Indirection1 />
               <Indirection2 />
-            </LegacyHidden>
+            </React.Activity>
             <Text text={value} />
           </Context2.Provider>
         </Context1.Provider>
@@ -469,13 +464,14 @@ describe('ReactLazyContextPropagation', () => {
       root.render(<App />);
     });
     assertLog(['A', 'A', 'A']);
-    expect(root).toMatchRenderedOutput('AAA');
+    // The text in the hidden tree is hidden.
+    expect(root).toMatchRenderedOutput('A');
 
     await act(() => {
       setContext('B');
     });
     assertLog(['B', 'B', 'B']);
-    expect(root).toMatchRenderedOutput('BBB');
+    expect(root).toMatchRenderedOutput('B');
   });
 
   // @gate enableSuspenseList
@@ -647,12 +643,9 @@ describe('ReactLazyContextPropagation', () => {
     expect(root).toMatchRenderedOutput('BB');
   });
 
-  // @gate enableLegacyHidden
   it('nested bailouts through offscreen trees', async () => {
     // Lazy context propagation will stop propagating when it hits the first
     // match. If we bail out again inside that tree, we must resume propagating.
-
-    const LegacyHidden = React.unstable_LegacyHidden;
 
     const Context = React.createContext('A');
 
@@ -662,9 +655,9 @@ describe('ReactLazyContextPropagation', () => {
       setContext = setValue;
       return (
         <Context.Provider value={value}>
-          <LegacyHidden mode="hidden">
+          <React.Activity mode="hidden">
             <Child />
-          </LegacyHidden>
+          </React.Activity>
         </Context.Provider>
       );
     }
@@ -693,13 +686,14 @@ describe('ReactLazyContextPropagation', () => {
       root.render(<App />);
     });
     assertLog(['A', 'A']);
-    expect(root).toMatchRenderedOutput('AA');
+    // The text in the hidden tree is hidden.
+    expect(root).toMatchRenderedOutput('');
 
     await act(() => {
       setContext('B');
     });
     assertLog(['B', 'B']);
-    expect(root).toMatchRenderedOutput('BB');
+    expect(root).toMatchRenderedOutput('');
   });
 
   it('finds context consumers in multiple sibling branches', async () => {

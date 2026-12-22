@@ -1322,7 +1322,6 @@ describe('ReactDOMAsyncActions', () => {
       );
     }
 
-    // @gate enableViewTransition
     it('only apply to the Transition that added them', async () => {
       await render(
         <>
@@ -1341,7 +1340,6 @@ describe('ReactDOMAsyncActions', () => {
       expect(viewTransitionTypes).toEqual([['navigation'], ['slow save']]);
     });
 
-    // @gate enableViewTransition
     it('apply to an update after an await', async () => {
       await render(
         <>
@@ -1383,7 +1381,6 @@ describe('ReactDOMAsyncActions', () => {
       );
     }
 
-    // @gate enableViewTransition
     it('apply once to Transitions that are shown together', async () => {
       const Scheduler = require('scheduler');
       const waitFor = require('internal-test-utils').waitFor;
@@ -1421,7 +1418,6 @@ describe('ReactDOMAsyncActions', () => {
     });
 
     // Regression test for #37712
-    // @gate enableViewTransition
     it('are not used by content that loads before the Transition is shown', async () => {
       const {Suspense, ViewTransition, use} = React;
       function Text({data}) {
@@ -1461,7 +1457,6 @@ describe('ReactDOMAsyncActions', () => {
       expect(viewTransitionTypes.every(types => types === null)).toBe(true);
     });
 
-    // @gate enableViewTransition
     it('can be added after an await', async () => {
       await render(<TypeAfterAwaitButton />);
       await click('fast');
@@ -1470,7 +1465,6 @@ describe('ReactDOMAsyncActions', () => {
       expect(viewTransitionTypes).toEqual([['saved']]);
     });
 
-    // @gate enableViewTransition
     it('can be added after an await while another Action is running', async () => {
       function App() {
         const [toast, setToast] = useState('');
@@ -1494,7 +1488,6 @@ describe('ReactDOMAsyncActions', () => {
       expect(viewTransitionTypes).toEqual([['saved']]);
     });
 
-    // @gate enableViewTransition
     it('are combined when Actions finish together', async () => {
       await render(
         <>

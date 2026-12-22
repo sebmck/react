@@ -7,14 +7,13 @@
  * @flow
  */
 
-import type {DOMEventName} from '../events/DOMEventNames';
 import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {
   BoundingRect,
   IntersectionObserverOptions,
   ObserveVisibleRectsCallback,
 } from 'react-reconciler/src/ReactTestSelectors';
-import type {ReactContext, ReactScopeInstance} from 'shared/ReactTypes';
+import type {ReactContext} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 import type {
@@ -49,7 +48,6 @@ import {
   getFiberCurrentPropsFromNode,
   getInstanceFromNode,
   getClosestInstanceFromNode,
-  getFiberFromScopeInstance,
   getInstanceFromNode as getInstanceFromNodeDOMTree,
   isContainerMarkedAsRoot,
   detachDeletedInstance,
@@ -130,13 +128,8 @@ import {
 } from '../events/ReactDOMEventReplaying';
 
 import {
-  enableCreateEventHandleAPI,
-  enableScopeAPI,
   enableMoveBefore,
-  disableCommentsAsDOMContainers,
-  enableSuspenseyImages,
   enableSrcObject,
-  enableViewTransition,
   enableHydrationChangeEvent,
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
@@ -329,10 +322,7 @@ export function getRootHostContext(
       ? getOwnHostContext(root.namespaceURI)
       : HostContextNamespaceNone;
   } else {
-    const container: any =
-      !disableCommentsAsDOMContainers && nodeType === COMMENT_NODE
-        ? rootContainerInstance.parentNode
-        : rootContainerInstance;
+    const container: any = rootContainerInstance;
     type = container.tagName;
     context = getChildHostContextProd(
       getOwnHostContext(container.namespaceURI),
@@ -405,34 +395,8 @@ export function getPublicInstance(instance: Instance): Instance {
 export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   selectionInformation = getSelectionInformation(containerInfo);
-  let activeInstance = null;
-  if (enableCreateEventHandleAPI) {
-    const focusedElem = selectionInformation.focusedElem;
-    if (focusedElem !== null) {
-      activeInstance = getClosestInstanceFromNode(focusedElem);
-    }
-  }
   ReactBrowserEventEmitterSetEnabled(false);
-  return activeInstance;
-}
-
-export function beforeActiveInstanceBlur(internalInstanceHandle: Object): void {
-  if (enableCreateEventHandleAPI) {
-    ReactBrowserEventEmitterSetEnabled(true);
-    dispatchBeforeDetachedBlur(
-      (selectionInformation as any).focusedElem,
-      internalInstanceHandle,
-    );
-    ReactBrowserEventEmitterSetEnabled(false);
-  }
-}
-
-export function afterActiveInstanceBlur(): void {
-  if (enableCreateEventHandleAPI) {
-    ReactBrowserEventEmitterSetEnabled(true);
-    dispatchAfterDetachedBlur((selectionInformation as any).focusedElem);
-    ReactBrowserEventEmitterSetEnabled(false);
-  }
+  return null;
 }
 
 export function resetAfterCommit(containerInfo: Container): void {
@@ -854,24 +818,6 @@ export function preparePortalMount(portalInstance: Instance): void {
   listenToAllSupportedEvents(portalInstance);
 }
 
-export function prepareScopeUpdate(
-  scopeInstance: ReactScopeInstance,
-  internalInstanceHandle: Object,
-): void {
-  if (enableScopeAPI) {
-    precacheFiberNode(internalInstanceHandle, scopeInstance);
-  }
-}
-
-export function getInstanceFromScope(
-  scopeInstance: ReactScopeInstance,
-): null | Object {
-  if (enableScopeAPI) {
-    return getFiberFromScopeInstance(scopeInstance);
-  }
-  return null;
-}
-
 // -------------------
 //     Microtasks
 // -------------------
@@ -1094,9 +1040,6 @@ function getParentNodeInContainer(
   if (container.nodeType === DOCUMENT_NODE) {
     return (container as any).body;
   }
-  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
-    return container.parentNode as any;
-  }
   if (container.nodeName === 'HTML') {
     return container.ownerDocument.body as any;
   }
@@ -1111,10 +1054,6 @@ export function appendChildToContainer(
     warnForReactChildrenConflict(container);
   }
   const parentNode = getParentNodeInContainer(container);
-  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
-    insertBefore(parentNode as any, child, container as any);
-    return;
-  }
   appendChild(parentNode as any, child);
 
   // This container might be used for a portal.
@@ -1162,38 +1101,6 @@ export function insertInContainerBefore(
 
 export function isSingletonScope(type: string): boolean {
   return type === 'head';
-}
-
-function createEvent(type: DOMEventName, bubbles: boolean): Event {
-  const event = document.createEvent('Event');
-  event.initEvent(type as any as string, bubbles, false);
-  return event;
-}
-
-function dispatchBeforeDetachedBlur(
-  target: HTMLElement,
-  internalInstanceHandle: Object,
-): void {
-  if (enableCreateEventHandleAPI) {
-    const event = createEvent('beforeblur', true);
-    // Dispatch "beforeblur" directly on the target,
-    // so it gets picked up by the event system and
-    // can propagate through the React internal tree.
-    // $FlowFixMe[prop-missing]: internal field
-    event._detachedInterceptFiber = internalInstanceHandle;
-    target.dispatchEvent(event);
-  }
-}
-
-function dispatchAfterDetachedBlur(target: HTMLElement): void {
-  if (enableCreateEventHandleAPI) {
-    const event = createEvent('afterblur', false);
-    // So we know what was detached, make the relatedTarget the
-    // detached target on the "afterblur" event.
-    (event as any).relatedTarget = target;
-    // Dispatch the event on the document.
-    document.dispatchEvent(event);
-  }
 }
 
 export function removeChild(
@@ -1596,18 +1503,6 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
       : rootContainer.ownerDocument.documentElement;
 
   if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    if (__DEV__) {
-      console.warn(
-        'Cannot cancel root view transition on a comment node. All view transitions will be globally scoped.',
-      );
-    }
-    return;
-  }
-
-  if (
     documentElement !== null &&
     // $FlowFixMe[prop-missing]
     documentElement.style.viewTransitionName === ''
@@ -1630,12 +1525,6 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
 }
 
 export function restoreRootViewTransitionName(rootContainer: Container): void {
-  if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    return;
-  }
   // If the container is not the whole document, then we ideally should probably
   // clone the whole document outside of the React too.
   const containerInstance: Instance = getParentNodeInContainer(
@@ -1771,14 +1660,6 @@ export function cloneRootViewTransitionContainer(
     documentElement.style.viewTransitionName = 'none';
   }
 
-  if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    throw new Error(
-      'Cannot use a startGestureTransition() with a comment node root.',
-    );
-  }
   // If the container is not the whole document, then we ideally should probably
   // clone the whole document outside of the React too.
   const containerInstance: HTMLElement = getParentNodeInContainer(
@@ -6147,9 +6028,6 @@ export function isHostHoistableType(
 }
 
 export function maySuspendCommit(type: Type, props: Props): boolean {
-  if (!enableSuspenseyImages && !enableViewTransition) {
-    return false;
-  }
   // Suspensey images are the default, unless you opt-out of with either
   // loading="lazy" or onLoad={...} which implies you're ok waiting.
   return (
@@ -6257,9 +6135,6 @@ export function suspendInstance(
   type: Type,
   props: Props,
 ): void {
-  if (!enableSuspenseyImages && !enableViewTransition) {
-    return;
-  }
   if (
     // $FlowFixMe[prop-missing]
     typeof instance.decode === 'function'

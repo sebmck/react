@@ -871,7 +871,7 @@ describe('ReactErrorBoundaries', () => {
     assertLog(['ErrorBoundary componentWillUnmount']);
   });
 
-  // @gate !disableLegacyContext || !__DEV__
+  // @gate !__DEV__
   it('renders an error state if context provider throws in componentWillMount', async () => {
     class BrokenComponentWillMountWithContext extends React.Component {
       static childContextTypes = {foo: PropTypes.number};

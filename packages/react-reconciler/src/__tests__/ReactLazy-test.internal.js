@@ -976,7 +976,6 @@ describe('ReactLazy', () => {
     );
   });
 
-  // @gate enableViewTransition
   it('throws with a useful error when wrapping ViewTransition with lazy()', async () => {
     const BadLazy = lazy(() => fakeImport(React.ViewTransition));
 
@@ -1025,33 +1024,6 @@ describe('ReactLazy', () => {
     );
     await waitForThrow(
       'Element type is invalid. Received a promise that resolves to: Activity. ' +
-        'Lazy element type must resolve to a class or function.',
-    );
-  });
-
-  // @gate enableTransitionTracing
-  it('throws with a useful error when wrapping TracingMarker with lazy()', async () => {
-    const BadLazy = lazy(() => fakeImport(React.unstable_TracingMarker));
-
-    const root = ReactTestRenderer.create(
-      <Suspense fallback={<Text text="Loading..." />}>
-        <BadLazy />
-      </Suspense>,
-      {
-        unstable_isConcurrent: true,
-      },
-    );
-
-    await waitForAll(['Loading...']);
-
-    await resolveFakeImport(React.unstable_TracingMarker);
-    root.update(
-      <Suspense fallback={<Text text="Loading..." />}>
-        <BadLazy />
-      </Suspense>,
-    );
-    await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: TracingMarker. ' +
         'Lazy element type must resolve to a class or function.',
     );
   });

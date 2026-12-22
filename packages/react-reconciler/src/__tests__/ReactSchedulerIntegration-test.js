@@ -43,15 +43,10 @@ describe('ReactSchedulerIntegration', () => {
     waitFor = InternalTestUtils.waitFor;
   });
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -131,7 +126,6 @@ describe('ReactSchedulerIntegration', () => {
     await waitForAll(['D', 'E']);
   });
 
-  // @gate enableLegacyHidden
   it('idle updates are not blocked by offscreen work', async () => {
     function Text({text}) {
       Scheduler.log(text);
@@ -142,9 +136,11 @@ describe('ReactSchedulerIntegration', () => {
       return (
         <>
           <Text text={`Visible: ` + label} />
-          <LegacyHiddenDiv mode="hidden">
-            <Text text={`Hidden: ` + label} />
-          </LegacyHiddenDiv>
+          <HiddenDiv mode="hidden">
+            <span>
+              <Text text={`Hidden: ` + label} />
+            </span>
+          </HiddenDiv>
         </>
       );
     }
@@ -182,7 +178,10 @@ describe('ReactSchedulerIntegration', () => {
     assertLog(['Hidden: B']);
     expect(root).toMatchRenderedOutput(
       <>
-        Visible: B<div hidden={true}>Hidden: B</div>
+        Visible: B
+        <div hidden={true}>
+          <span hidden={true}>Hidden: B</span>
+        </div>
       </>,
     );
   });

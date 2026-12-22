@@ -20,15 +20,8 @@ function resolveFeatureFlags(target) {
     case 'core/standalone-oss':
       flagsPath = 'DevToolsFeatureFlags.core-oss';
       break;
-    case 'core/backend-fb':
-    case 'core/standalone-fb':
-      flagsPath = 'DevToolsFeatureFlags.core-fb';
-      break;
     case 'extension-oss':
       flagsPath = 'DevToolsFeatureFlags.extension-oss';
-      break;
-    case 'extension-fb':
-      flagsPath = 'DevToolsFeatureFlags.extension-fb';
       break;
     default:
       console.error(`Invalid target "${target}"`);

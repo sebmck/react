@@ -150,7 +150,7 @@ function extractEvents(
 
   const leave = queueEvent(
     dispatchQueue,
-    accumulateListeners(from, null, leaveEventType, common, false, null),
+    accumulateListeners(from, null, leaveEventType, common, false),
     SyntheticEventCtor,
     leaveEventType,
     eventTypePrefix + 'leave',
@@ -170,7 +170,7 @@ function extractEvents(
     const enter = queueEvent(
       dispatchQueue,
       // These are called from the outermost to the innermost element.
-      accumulateListeners(to, enterEventType, null, common, false, null),
+      accumulateListeners(to, enterEventType, null, common, false),
       SyntheticEventCtor,
       enterEventType,
       eventTypePrefix + 'enter',

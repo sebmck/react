@@ -11,13 +11,11 @@ import getVendorPrefixedEventName from './getVendorPrefixedEventName';
 
 export type DOMEventName =
   | 'abort'
-  | 'afterblur' // Not a real event. This is used by event experiments.
   // These are vendor-prefixed so you should use the exported constants instead:
   // 'animationcancel' |
   // 'animationiteration' |
   // 'animationend' |
   // 'animationstart' |
-  | 'beforeblur' // Not a real event. This is used by event experiments.
   | 'beforeinput'
   | 'beforetoggle'
   | 'blur'
