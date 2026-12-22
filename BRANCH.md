@@ -28,11 +28,11 @@ Compared to React today:
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
 - **It needs less memory.** 10,000 rows take less than half after an update, and 23% less after they mount.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
-- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 91 of the last 92 were the same. The other one shows an error that React today recovers from, and [we're fixing that](#known-gaps).
+- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. All of the last 60 were the same, and so were 200 pages that hydrate. Some others differ, but only [on purpose](#-decisions).
 
 ### ⚠️ What doesn't yet
 
-- **It's larger.** `react-dom/client` is 89.9 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 82.0 KB in an app that only uses `createRoot`, and 87.3 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **Small updates deep in a page are slower.** They take 1.2 to 1.4x as long as in React today. [We're working on it](#known-gaps).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
@@ -41,7 +41,7 @@ Compared to React today:
 ### 🚧 What we're working on
 
 1. **Small updates.** They have to be at least as fast as today, also deep in a page.
-2. **Size.** Simplify the rest of React's source, and add [ES modules](#-es-modules) next to the CommonJS files, so that an app only ships what it uses.
+2. **Size.** Simplify the rest of React's source, and let more apps [leave out what they don't use](#-es-modules), such as view transitions.
 3. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
 4. **React's own bugs.** 23 of its [open issues](ISSUES.md) are fixed here so far.
 5. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
@@ -162,6 +162,8 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
 
+- **Dec 22, 08:45:** Apps only ship the parts of React that they use, because there are [ES modules](#-es-modules) now. One that only calls `createRoot` gets [82.0 KB instead of 89.9](https://github.com/sebmck/react/commit/373dcf1bab), and one that hydrates 87.3. React today is 77.0. Four bugs are fixed too, for example an interrupted render that stayed in memory.
+- **Dec 22, 08:34:** A transition that waits for an action [can't get stuck](https://github.com/sebmck/react/commit/1f21e281d1) anymore.
 - **Dec 22, 08:27:** [Four features](https://github.com/sebmck/react/commit/5fc4ac659e) from React's experimental channel are [stable here](#features-that-are-stable-here): `optimisticKey`, files and streams as `src`, `onScrollEnd` in every browser, and `onChange` for what someone typed before React started. Bugs in all four are fixed, for example that React undid what someone had picked in a checkbox. They add 1.3 KB.
 - **Dec 22, 07:57:** Plain elements [don't have fibers](https://github.com/sebmck/react/commit/926e3d09d3) anymore. 10,000 rows take 8.9 MB after they mount instead of 11.7, and 9.6 MB after an update instead of 12.7. They also mount 12% faster. React today takes 11.7 and 21.0 MB. The bundle is 1.6 KB larger for it, now 89.8 KB.
 - **Dec 22, 07:53:** The bundle is [2.7 KB smaller](https://github.com/sebmck/react/commit/d933aabcb2), 88.2 KB instead of 90.9, because React DOM does many things in one place now instead of several. Updates that remove something on many levels at once [take half as long](https://github.com/sebmck/react/commit/214295eb30).
@@ -237,9 +239,10 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after an update. 10,000 rows | 21.0 MB | 9.5 MB | 🟢 2.2x less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
-| react-dom/client in an app. Minified and gzipped | 77.0 KB | 89.9 KB | 🔴 17% larger |
+| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 82.0 KB | 🔴 6% larger |
+| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 87.3 KB | 🔴 13% larger |
 
-Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c).
+Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`373dcf1`](https://github.com/sebmck/react/commit/373dcf1bab).
 
 <!-- /numbers -->
 
@@ -255,18 +258,16 @@ How well it behaves:
 | Bundle size, on three branches | 🧪 Two parts are merged. The largest one that's left is 2.4 KB in the reconciler, and it's being tested |
 | Mounting, hydrating and moving: what's still slower than it could be | 🔨 Measuring |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
-| [ES modules](#-es-modules) in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
 | An API for DevTools, so that they don't read or change fibers | 💤 Planned |
 | Updates after an `await` belong to their action in compiled code | 🔨 The compiler's part works. React's part is being built |
 
 ### Known gaps
 
 - **Two cases got slower with elements without fibers,** and we're fixing them. Adding the first element to every row of a long list takes 18.5 ms instead of 13.4, and hydrating a second time in the same page 19.2 instead of 16.8.
-- **An urgent update that fails can show an error** that React today recovers from, if a transition is waiting at the same time. We're fixing it.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **DevTools on this branch crash often,** and we're fixing it. In 198 of 200 random apps they had an error, for example when a visible `Suspense` boundary suspends again. Seven of their own tests fail because of it.
+- **DevTools on this branch crash often,** and we're fixing it. In 162 of 200 random apps they had an error, because they can't always tell which children an element had before. Seven of their own tests fail because of it.
 - **Small updates inside of a page are slower than in React today,** and we're fixing it. Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.15, 10,000 components that each set their state 3.5 instead of 2.6, and a context that 10,000 components read 2.9 instead of 2.3. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.17.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
@@ -282,7 +283,7 @@ Check every change for these:
 1. **React's semantics stay the same, and its test suite passes.** See above. Development and production also take the same path, so that what people test is what they ship.
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines, as long as it doesn't make React slower. A faster path next to the normal one is fine if the speed is worth its size.
-4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. Getting slightly larger is fine for a speedup that's worth it. A small one for a rare case isn't.
+4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 6% larger than React's today, or 13% if an app hydrates, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. Getting slightly larger is fine for a speedup that's worth it. A small one for a rare case isn't.
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
@@ -345,7 +346,7 @@ Don't change these without asking. If one changes, update it here.
 | Lists move the same rows as in React today | Moving fewer is faster, but then other rows move, and that can reset an iframe, a video or the focus |
 | A `ref` that changed doesn't count as a change to the page in a view transition | An inline `ref` is new in every render, so boundaries were animated although they look the same. This differs from React today |
 | If something suspends, what finished next to it doesn't render again | That's the point of keeping unfinished work. Some tests expect fewer renders because of it |
-| If an urgent update fails while a transition waits, the content stays | Rendering again to recover included the transition, which was still waiting for data. So fallbacks replaced what was on the page. This differs from React today |
+| If an urgent update fails while a transition waits, the content stays, unless the transition fixes the error | Rendering again to recover included the transition, which was still waiting for data. So fallbacks replaced what was on the page. This differs from React today |
 | `onChange` runs for what someone typed before hydration | Otherwise an app doesn't know about it, and can overwrite it. This differs from React today, where it's still experimental |
 | A `Profiler` only calls `onPostCommit` if something in it rendered | React today also calls it for some that didn't, with a duration of 0, depending on what's around them |
 | The `startTime` of a render that continued is when it first began | Its duration includes the work from before the pause |
@@ -390,20 +391,20 @@ Didn't work out:
 
 ## 🌳 ES modules
 
-They aren't merged yet. They work in [`sebmck/wip-pay-for-use`](https://github.com/sebmck/react/tree/sebmck/wip-pay-for-use), and we're testing them.
-
 React only ships CommonJS files today. Most bundlers can't tell which parts of those an app uses, so everyone gets all of it. With ES modules they can leave out the rest. For example, an app that only calls `createRoot` doesn't need the code for hydration.
 
-This is all the JavaScript of a small app, gzipped, in the stable channel. We measured it on an earlier version of this branch:
+This is all the JavaScript of a small app, gzipped, in the stable channel. It was measured shortly before the merge:
 
-| App | Bundler | React today | This branch, CommonJS | This branch, ES modules |
-| --- | --- | --- | --- | --- |
-| Only `createRoot` | esbuild | 68.9 KB | 82.0 KB | 74.6 KB |
-| Only `createRoot` | Vite 7 | 69.1 KB | 82.1 KB | 73.5 KB |
-| Only `createRoot` | Vite 8 | 67.1 KB | 75.1 KB | 72.8 KB |
-| `createRoot`, and a library that uses `require('react')` | Vite 8 | 67.1 KB | 75.1 KB | 76.2 KB |
-| `hydrateRoot` | esbuild | 68.9 KB | 82.0 KB | 79.5 KB |
-| Most of React's features | esbuild | 69.0 KB | 82.1 KB | 82.0 KB |
+| App | Bundler | This branch, CommonJS | This branch, ES modules |
+| --- | --- | --- | --- |
+| Only `createRoot` | esbuild | 83.0 KB | 🟢 75.5 KB |
+| Only `createRoot` | Vite 7 | 83.1 KB | 🟢 74.4 KB |
+| Only `createRoot` | Vite 8 | 76.0 KB | 🟢 73.8 KB |
+| `createRoot`, and a library that uses `require('react')` | esbuild | 83.0 KB | 🟢 78.9 KB |
+| `createRoot`, and a library that uses `require('react')` | Vite 8 | 76.0 KB | 🔴 77.4 KB |
+| `hydrateRoot` | esbuild | 83.0 KB | 🟢 80.5 KB |
+| `hydrateRoot` | Vite 8 | 80.9 KB | 🟢 78.7 KB |
+| Most of React's features | esbuild | 83.1 KB | ⚪ 83.1 KB |
 
 So it helps small apps the most, and does nearly nothing for one that uses all of React. It gets worse in one case: Vite 8 with a library that uses `require`.
 
@@ -412,6 +413,12 @@ So it helps small apps the most, and does nearly nothing for one that uses all o
 - **We checked that there's only one copy** with esbuild, Rollup, Rolldown, webpack, Vite and Node. Turbopack, Parcel, Metro and Bun haven't been tested.
 - **Old libraries still build.** Some import a name that React removed, like `createFactory`. That stays `undefined`, as it is today, instead of stopping the build.
 - **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions isn't noticed by code that imports that function by name.
+
+- **How to check that you get them:** search your production bundle for `$$reactFormReplay`. If your app never calls `hydrateRoot`, it shouldn't be there. Vite 8 and Rolldown already remove it without ES modules.
+- **How to turn them off:** in Vite, set `resolve.conditions` to `['browser', 'development|production']`. In esbuild, set `conditions: []`.
+- **In esbuild, import `createRoot` by name.** With `import ReactDOM from 'react-dom/client'`, it can't remove anything.
+- **If only a lazy chunk hydrates,** the code for that is still in the first one.
+- **How to build them:** `yarn build react/index,react/jsx-runtime,react/compiler-runtime,react-dom/index,react-dom/client --type=ESM`, together with the development and production files. `yarn check-es-modules <build>` in `fixtures/update-bench` checks that there's one copy of React.
 
 View transitions could be next. They're up to 5.5 KB, and most apps don't use them.
 
@@ -652,6 +659,7 @@ Wrong or lost updates:
 - A `memo` component with its own comparison could keep a prop from before an urgent update.
 - If an update added a function or symbol as a child, the page showed its source, or the whole root unmounted.
 - If something else updated while a transition waited for an action, [the transition could wait forever](https://github.com/sebmck/react/commit/1f21e281d1). \*
+- An urgent update that failed [could show an error](https://github.com/sebmck/react/commit/3b5faa01f2) although a waiting transition would have fixed it. \*
 - If a store changed while a transition was paused, content that appeared again [showed the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. \*
 - A component could wait for the wrong promise, or get its value, after something before it couldn't be added directly.
 
@@ -693,7 +701,7 @@ Speed and memory:
 - Each update that replaced an interrupted one took more memory, until one of them committed.
 - `SuspenseList` rendered its rows twice in every update where one suspended.
 - Elements kept the previous version of everything in them in memory after an update.
-- If a boundary was removed while it showed its fallback, [what's behind the fallback stayed in memory](https://github.com/sebmck/react/commit/4a30dd22a2).
+- If a boundary was removed while it showed its fallback, [what's behind the fallback stayed in memory](https://github.com/sebmck/react/commit/4a30dd22a2). So did [an earlier attempt of a render](https://github.com/sebmck/react/commit/56b0ee695b) that was interrupted.
 - Streaming HTML from the server encoded and copied each small piece by itself.
 - A `Profiler` counted attempts that weren't used.
 
