@@ -578,6 +578,90 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('adds and removes rows anywhere in a long list', async () => {
+    let log = [];
+    const Row = React.memo(({id}) => {
+      const [state] = React.useState(() => ({id}));
+      React.useLayoutEffect(() => {
+        log.push('+' + id);
+        return () => log.push('-' + id);
+      }, [id]);
+      return <li title={state.id}>{id}</li>;
+    });
+    const App = ({ids, hasKeys}) => (
+      <ul>
+        {ids.map((id, i) =>
+          id === null ? null : <Row key={hasKeys ? id : i} id={id} />,
+        )}
+      </ul>
+    );
+    let seed = 1;
+    const random = count => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % count;
+    };
+    let nextId = 100;
+    let ids = Array.from({length: 100}, (_, i) => i);
+    await render(<App ids={ids} hasKeys={true} />);
+    for (let i = 0; i < 60; i++) {
+      const previous = ids;
+      const previousNodes = Array.from(container.querySelectorAll('li'));
+      ids = ids.slice();
+      for (let j = random(6); j >= 0; j--) {
+        const at = random(ids.length);
+        switch (random(5)) {
+          case 0:
+            ids.splice(at, 1 + random(10));
+            break;
+          case 1:
+            ids.splice(at, 0, nextId++, null, nextId++);
+            break;
+          case 2:
+            ids[at] = nextId++;
+            break;
+          case 3:
+            ids.unshift(nextId++);
+            break;
+          default:
+            // One that moves.
+            if (i % 4 === 0) {
+              ids.push(...ids.splice(at, 1));
+            } else {
+              ids.push(nextId++);
+            }
+        }
+      }
+      log = [];
+      await render(<App ids={ids} hasKeys={true} />);
+      const nodes = Array.from(container.querySelectorAll('li'));
+      const rows = ids.filter(id => id !== null);
+      const previousRows = previous.filter(id => id !== null);
+      expect(nodes.map(node => node.textContent)).toEqual(rows.map(String));
+      // What stays keeps its state and its element.
+      expect(nodes.map(node => node.title)).toEqual(rows.map(String));
+      rows.forEach((id, index) => {
+        const before = previousRows.indexOf(id);
+        if (before !== -1) {
+          expect(nodes[index]).toBe(previousNodes[before]);
+        }
+      });
+      expect(log.sort()).toEqual(
+        [
+          ...previousRows.filter(id => !rows.includes(id)).map(id => '-' + id),
+          ...rows.filter(id => !previousRows.includes(id)).map(id => '+' + id),
+        ].sort(),
+      );
+    }
+    // Without keys, the ones at the same index are the same.
+    await render(<App ids={ids} hasKeys={false} />);
+    const first = container.querySelector('li');
+    await render(<App ids={[ids[0], null, ...ids]} hasKeys={false} />);
+    expect(container.querySelector('li')).toBe(first);
+    expect(container.textContent).toBe(
+      [ids[0], ...ids].filter(id => id !== null).join(''),
+    );
+  });
+
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
     const log = [];
     class Snapshot extends React.Component {

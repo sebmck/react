@@ -1019,8 +1019,38 @@ function isReplaced(child: Fiber, nextChild: any): boolean {
         (!__DEV__ || !isCompatibleFamilyForHotReloading(child, nextChild));
 }
 
-// To find out where everything is, it may have to look at all children for each of them.
-const MAX_CHILDREN_TO_SEARCH = 32;
+// What identifies a child in a list: its key, or its index if it has none.
+type ChildPlaces = {
+  // Those of the children that are left, and of the next ones.
+  existing: Set<string | number>,
+  next: Set<string | number>,
+};
+
+function getPlace(key: any, index: number): string | number {
+  return key === null ? index : key;
+}
+
+// Without this, a long list would be searched for each child that was added or removed.
+function findPlaces(
+  firstChild: Fiber,
+  nextChildren: Array<any>,
+  firstIndex: number,
+): ChildPlaces {
+  const existing: Set<string | number> = new Set();
+  const next: Set<string | number> = new Set();
+  let child: Fiber | null = firstChild;
+  while (child !== null) {
+    existing.add(getPlace(child.key, child.index));
+    child = child.sibling;
+  }
+  for (let i = firstIndex; i < nextChildren.length; i++) {
+    const nextChild = nextChildren[i];
+    if (!rendersNothing(nextChild) && nextChild !== '') {
+      next.add(getPlace(getKey(nextChild), i));
+    }
+  }
+  return {existing, next};
+}
 
 function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
   if (
@@ -1061,6 +1091,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
   let position = endOfUpdates;
   let removed = NONE;
   let reindexed = NONE;
+  let places: ChildPlaces | null = null;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
     if (rendersNothing(nextChild) || nextChild === '') {
@@ -1084,24 +1115,22 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
         // There was nothing in this place.
         existing = null;
       } else {
-        if (count > MAX_CHILDREN_TO_SEARCH) {
-          return NeedsFiber;
+        if (isList && places === null) {
+          places = findPlaces(child, nextChildren as any, i);
         }
-        existing = child.sibling;
+        const isNew =
+          places !== null &&
+          !places.existing.has(getPlace(getKey(nextChild), i));
+        // The ones before it are gone, unless they come later. Then they moved.
         while (
           existing !== null &&
           !isSamePlace(existing, nextChild, i, isList)
         ) {
-          existing = existing.sibling;
-        }
-        // The ones before it are gone, unless they come later. Then they moved.
-        while (existing !== null && child !== null && child !== existing) {
-          for (let j = i + 1; j < count; j++) {
-            if (isSamePlace(child, nextChildren[j], j, isList)) {
-              return NeedsFiber;
-            }
-          }
-          if (!canRemoveDirectly(child, parent)) {
+          if (
+            (places !== null &&
+              places.next.has(getPlace(child.key, child.index))) ||
+            !canRemoveDirectly(child, parent)
+          ) {
             return NeedsFiber;
           }
           removed = removed === NONE ? [] : removed;
