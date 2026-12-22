@@ -19,7 +19,10 @@ import shallowEqual from 'shared/shallowEqual';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
 import {getNodeFromInstance} from '../../client/ReactDOMComponentTree';
-import {hasSelectionCapabilities} from '../../client/ReactInputSelection';
+import {
+  hasSelectionCapabilities,
+  isEditingHost,
+} from '../../client/ReactInputSelection';
 import {DOCUMENT_NODE} from '../../client/HTMLNodeType';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 
@@ -147,10 +150,7 @@ function extractEvents(
   switch (domEventName) {
     // Track the input node that has focus.
     case 'focusin':
-      if (
-        isTextInputElement(targetNode as any) ||
-        targetNode.contentEditable === 'true'
-      ) {
+      if (isTextInputElement(targetNode as any) || isEditingHost(targetNode)) {
         activeElement = targetNode;
         activeElementInst = targetInst;
         lastSelection = null;

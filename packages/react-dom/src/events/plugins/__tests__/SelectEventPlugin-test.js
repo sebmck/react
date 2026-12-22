@@ -294,4 +294,25 @@ describe('SelectEventPlugin', () => {
       expect(onSelect).toHaveBeenCalledTimes(1);
     });
   });
+
+  // https://github.com/react/react/issues/29813
+  it('works if only plain text can be edited', async () => {
+    const onSelect = jest.fn();
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <div
+          contentEditable="plaintext-only"
+          tabIndex={0}
+          onSelect={onSelect}
+        />,
+      );
+    });
+    const node = container.firstChild;
+    // JSDOM doesn't have this property.
+    node.contentEditable = 'plaintext-only';
+    node.focus();
+    node.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true}));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
 });

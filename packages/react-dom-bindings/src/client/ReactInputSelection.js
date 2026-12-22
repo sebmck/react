@@ -64,6 +64,12 @@ function getActiveElementDeep(containerInfo) {
  * Input selection module for React.
  */
 
+// Whether the element itself is editable, and not only because a parent is.
+export function isEditingHost(elem) {
+  const contentEditable = elem.contentEditable;
+  return contentEditable === 'true' || contentEditable === 'plaintext-only';
+}
+
 /**
  * @hasSelectionCapabilities: we get the element types that support selection
  * from https://html.spec.whatwg.org/#do-not-apply, looking at `selectionStart`
@@ -80,7 +86,7 @@ export function hasSelectionCapabilities(elem) {
         elem.type === 'url' ||
         elem.type === 'password')) ||
       nodeName === 'textarea' ||
-      elem.contentEditable === 'true')
+      isEditingHost(elem))
   );
 }
 
