@@ -47,6 +47,7 @@ import {getIsHydrating} from './ReactFiberHydrationContext';
 import {
   checkIfContextChanged,
   hasChangedProvider,
+  providesChangedContext,
 } from './ReactFiberNewContext';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
@@ -1471,7 +1472,9 @@ export function getResumedWorkStatus(
     ((isShared ||
       hasPartialChildren(workInProgress) ||
       hasDirectUpdates(workInProgress)) &&
-      !canAddChildrenWithWork(workInProgress, renderLanes))
+      (!canAddChildrenWithWork(workInProgress, renderLanes) ||
+        // Something in a child that it left out may read the context since.
+        (changes.below > since && providesChangedContext(workInProgress))))
   ) {
     collectChildrenToReuse(workInProgress);
     renderedAt.set(workInProgress, lastChange);
