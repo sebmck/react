@@ -48,7 +48,7 @@ describe('ReactDOMPartialChildren', () => {
     );
   }
 
-  it('only visits possible readers on later context changes', async () => {
+  it('only visits possible readers when a context changes', async () => {
     const root = ReactDOMClient.createRoot(container);
     const A = React.createContext(0);
     const B = React.createContext(0);
@@ -89,7 +89,8 @@ describe('ReactDOMPartialChildren', () => {
     }
     await act(() => render(1, 0));
     expect(ul.textContent).toBe('01');
-    expect(reads).toBeGreaterThanOrEqual(500);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(50);
     reads = 0;
     await act(() => render(2, 1));
     expect(ul.textContent).toBe('12');
@@ -145,6 +146,116 @@ describe('ReactDOMPartialChildren', () => {
     await render(removed, 4);
     await render(removed, 5);
     expect(container.textContent).toBe('40:5');
+  });
+
+  describe('if only something deep inside reads a context', () => {
+    let Context;
+    let update;
+    let Outer;
+    let Reader;
+    let root;
+
+    beforeEach(() => {
+      root = ReactDOMClient.createRoot(container);
+      Context = React.createContext(0);
+      Reader = () => <b>{React.useContext(Context)}</b>;
+      // Nothing here renders if only the context changes.
+      Outer = React.memo(({children}) => {
+        const [state, setState] = React.useState(0);
+        update = setState;
+        return (
+          <div title={state}>
+            <section>
+              {state > 0 ? <u /> : null}
+              {children(state)}
+            </section>
+          </div>
+        );
+      });
+    });
+
+    const render = (value, children) =>
+      root.render(
+        <Context value={value}>
+          <main>
+            <Outer>{children}</Outer>
+          </main>
+        </Context>,
+      );
+
+    it('updates it if it reads that for the first time in an update', async () => {
+      const Changing = React.memo(() => {
+        const [reads, setReads] = React.useState(false);
+        update = setReads;
+        return <b>{reads ? React.use(Context) : 'nothing'}</b>;
+      });
+      const content = (
+        <p>
+          <Changing />
+        </p>
+      );
+      const children = () => content;
+      await act(() => render(0, children));
+      await act(() => update(true));
+      expect(container.textContent).toBe('0');
+      await act(() => render(1, children));
+      expect(container.textContent).toBe('1');
+    });
+
+    it('updates it if hidden content waits to render', async () => {
+      const content = (
+        <p>
+          <Reader />
+        </p>
+      );
+      const children = () => (
+        <React.Activity mode="hidden">{content}</React.Activity>
+      );
+      await act(() => render(0, children));
+      await act(() => {
+        ReactDOM.flushSync(() => update(1));
+        // The hidden content hasn't rendered since what's around it did.
+        ReactDOM.flushSync(() => render(1, children));
+      });
+      expect(container.textContent).toBe('1');
+    });
+
+    it('updates it behind a fallback inside of another one', async () => {
+      const promises = {};
+      const resolve = {};
+      ['outer', 'inner'].forEach(name => {
+        promises[name] = new Promise(r => (resolve[name] = r));
+      });
+      const Waits = ({name}) => {
+        React.use(promises[name]);
+        return null;
+      };
+      const content = (
+        <p>
+          <Reader />
+        </p>
+      );
+      const children = state => (
+        <React.Suspense fallback="outer">
+          <i>
+            <React.Suspense fallback="inner">
+              {content}
+              {state > 0 ? <Waits name="inner" /> : null}
+            </React.Suspense>
+          </i>
+          {state > 1 ? <Waits name="outer" /> : null}
+        </React.Suspense>
+      );
+      await act(() => render(0, children));
+      await act(() => update(1));
+      expect(container.textContent).toBe('0inner');
+      await act(() => update(2));
+      expect(container.textContent).toBe('0innerouter');
+      await act(() => render(1, children));
+      await act(() => resolve.outer());
+      await act(() => resolve.inner());
+      expect(container.textContent).toBe('1');
+    });
   });
 
   it('visits a few updated rows in tree order without scanning the list', async () => {

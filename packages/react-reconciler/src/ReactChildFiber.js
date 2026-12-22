@@ -96,7 +96,7 @@ import {
   releaseWork,
   takeMount,
 } from './ReactFiberEarlyRender';
-import {hasChangedProvider} from './ReactFiberNewContext';
+import {hasChangedProvider, mayReadContext} from './ReactFiberNewContext';
 import is from 'shared/objectIs';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import {includesSomeLane} from './ReactFiberLane';
@@ -2090,7 +2090,7 @@ function cloneChildrenWithWork(
       work.ref = outdated.ref;
       work.return = workInProgress;
     } else if (
-      (mayHaveContextChange ||
+      ((mayHaveContextChange && mayReadContext(child)) ||
         includesSomeLane(child.lanes | child.childLanes, renderLanes)) &&
       (updatedChildren === null || !updatedChildren.has(child))
     ) {
@@ -2467,7 +2467,7 @@ export function reconcileChildrenInPlace(
     const nextRef = refOfNextProps;
     const comparison =
       child.tag === HostText ||
-      (!mayHaveContextChange &&
+      (!(mayHaveContextChange && mayReadContext(child)) &&
         child.ref === nextRef &&
         !includesSomeLane(child.lanes | child.childLanes, lanes))
         ? compareWithProps(child, nextProps)

@@ -31,11 +31,13 @@ import {
   includesSomeLane,
 } from './ReactFiberLane';
 import {
+  PermanentFiberId,
   forgetChildrenWithWork,
   getParentOfChildren,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
 import {
+  ContextStatic,
   NoFlags,
   DidPropagateContext,
   NeedsPropagation,
@@ -104,6 +106,11 @@ function didProviderChange(providerFiber: Fiber): boolean {
 // could read. Then all children have to be visited, to find out if they do.
 export function hasChangedProvider(): boolean {
   return changedContexts.length > 0 || didHostTransitionChange();
+}
+
+// Whether a permanent fiber, or something in it, may have read a context.
+export function mayReadContext(fiber: Fiber): boolean {
+  return ((fiber.flags | fiber.subtreeFlags) & ContextStatic) !== NoFlags;
 }
 
 function didHostTransitionChange(): boolean {
@@ -254,6 +261,8 @@ function propagateContextChanges<T>(
   let fiber = workInProgress.child;
   // If the children are still the permanent ones, so is their parent.
   const parent = getParentOfChildren(workInProgress);
+  // What a render works on doesn't know yet what's in it.
+  const isPermanent = parent.renderId === PermanentFiberId;
   if (fiber !== null) {
     // Set the return pointer of the child to the work-in-progress fiber.
     fiber.return = parent;
@@ -341,7 +350,7 @@ function propagateContextChanges<T>(
       nextFiber = fiber.child;
     } else {
       // Traverse down.
-      nextFiber = fiber.child;
+      nextFiber = isPermanent && !mayReadContext(fiber) ? null : fiber.child;
     }
 
     if (nextFiber !== null) {
@@ -590,7 +599,7 @@ function readContextForConsumer<T>(
         {
           firstContext: contextItem,
         };
-    consumer.flags |= NeedsPropagation;
+    consumer.flags |= NeedsPropagation | ContextStatic;
   } else {
     // Append a new context item.
     // $FlowFixMe[incompatible-type]

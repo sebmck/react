@@ -58,6 +58,7 @@ import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {getChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
   checkIfContextChanged,
+  mayReadContext,
   popProvider,
   pushProvider,
 } from './ReactFiberNewContext';
@@ -327,7 +328,7 @@ function updateUnchanged(fiber: Fiber): DirectUpdateStatus {
 }
 
 function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
-  if (!didContextChange && !hasWork(fiber)) {
+  if (!hasWork(fiber) && !(didContextChange && mayReadContext(fiber))) {
     return Unchanged;
   }
   if (fiber.alternate !== null) {
