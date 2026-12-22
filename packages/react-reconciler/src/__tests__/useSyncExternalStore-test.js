@@ -559,7 +559,6 @@ describe('useSyncExternalStore', () => {
     assertLog([
       'A',
       'B',
-      ...(gate('enableSuspenseThrottleConfig') ? ['A'] : []),
       'B',
       'B',
       ...(gate('alwaysThrottleRetries') ? [] : ['B']),

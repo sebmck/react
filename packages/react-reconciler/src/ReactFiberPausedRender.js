@@ -132,6 +132,8 @@ export type PausedRender = {
   entangledLanes: Lanes,
   skippedLanes: Lanes,
   deferredLane: Lane,
+  // enableSuspenseThrottleConfig only. When the boundaries that finished can be shown.
+  revealTimes: RevealTimes | null,
   // The number of the last change when the tree was first paused.
   startedAt: number,
   // Nodes that rendered again after that, and the last change at that time. A render
@@ -161,6 +163,13 @@ export type PausedRender = {
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether something threw an error, or something changed that isn't tracked.
   mustStartOver: boolean,
+};
+
+export type RevealTimes = {
+  prewarm: number,
+  first: number,
+  last: number,
+  hasSuspenseListRetry: boolean,
 };
 
 type SuspenseBoundaryCheckpoint = {
@@ -252,6 +261,7 @@ export function getAttempt(): PausedRender {
       entangledLanes: NoLanes,
       skippedLanes: NoLanes,
       deferredLane: NoLane,
+      revealTimes: null,
       startedAt: lastChange,
       renderedAt: new WeakMap(),
       incomplete: new WeakSet(),

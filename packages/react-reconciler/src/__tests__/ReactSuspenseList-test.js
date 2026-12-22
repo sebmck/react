@@ -2451,12 +2451,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => B.resolve());
-    // With the throttle, the retry waits, and it renders again once it's over.
-    assertLog(
-      gate('enableSuspenseThrottleConfig')
-        ? ['B', 'Suspend! [C]', 'B', 'Suspend! [C]']
-        : ['B', 'Suspend! [C]', 'Suspend! [C]'],
-    );
+    assertLog(['B', 'Suspend! [C]', 'Suspend! [C]']);
 
     // Incremental loading is suspended.
     jest.advanceTimersByTime(500);
@@ -2474,7 +2469,7 @@ describe('ReactSuspenseList', () => {
     );
 
     await act(() => C.resolve());
-    assertLog(gate('enableSuspenseThrottleConfig') ? ['B', 'C'] : ['C']);
+    assertLog(['C']);
 
     expect(ReactNoop).toMatchRenderedOutput(
       <>
