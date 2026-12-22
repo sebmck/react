@@ -300,6 +300,33 @@ describe('FragmentRefs', () => {
     expect(logs).toEqual(['cleanup 0', 'attach 1']);
   });
 
+  // Regression test for https://github.com/react/react/issues/38701
+  it('attaches, changes and detaches a ref if the child is the same element', async () => {
+    const child = <div>Child</div>;
+    const first = React.createRef();
+    const second = React.createRef();
+    const root = ReactDOMClient.createRoot(container);
+    const render = ref =>
+      act(() =>
+        root.render(
+          <Fragment key="fragment" ref={ref}>
+            {child}
+          </Fragment>,
+        ),
+      );
+
+    await render(null);
+    const element = container.firstChild;
+    await render(first);
+    expect(first.current).not.toBe(null);
+    await render(second);
+    expect(first.current).toBe(null);
+    expect(second.current).not.toBe(null);
+    await render(null);
+    expect(second.current).toBe(null);
+    expect(container.firstChild).toBe(element);
+  });
+
   describe('focus methods', () => {
     describe('focus()', () => {
       it('focuses the first focusable child', async () => {
