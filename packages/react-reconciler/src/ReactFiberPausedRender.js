@@ -170,7 +170,7 @@ export type PausedRender = {
   earlyRenders: KeptEarlyRenders | null,
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
-  mountsWithHooks: Set<Fiber>,
+  mountsWithHooks: WeakSet<Fiber>,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether the root handled an error, or something changed that isn't tracked.
@@ -286,7 +286,7 @@ export function getAttempt(): PausedRender {
       didReadStore: false,
       behindFallback: new Map(),
       earlyRenders: null,
-      mountsWithHooks: new Set(),
+      mountsWithHooks: new WeakSet(),
       memoCaches: new WeakMap(),
       mustStartOver: false,
     };

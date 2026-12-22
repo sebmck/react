@@ -140,7 +140,6 @@ import {
   getKeptMemoCache,
   currentRenderId,
   lastUncommittedRenderId,
-  rendersWithKeptHooks,
   takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
@@ -549,9 +548,8 @@ export function renderWithHooks<Props, SecondArg>(
 
   if (__DEV__) {
     hookTypesDev =
-      current !== null || rendersWithKeptHooks(workInProgress)
-        ? ((current || workInProgress)
-            ._debugHookTypes as any as Array<HookType>)
+      current !== null
+        ? (current._debugHookTypes as any as Array<HookType>)
         : null;
     hookTypesUpdateIndexDev = -1;
     isRecordingHookTypesDev = hookTypesDev === null;
@@ -571,6 +569,8 @@ export function renderWithHooks<Props, SecondArg>(
   if (!hasKeptHooks) {
     workInProgress.memoizedState = null;
     workInProgress.updateQueue = null;
+  } else if (workInProgress.updateQueue !== null) {
+    resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
   }
   workInProgress.lanes = NoLanes;
 
@@ -613,12 +613,20 @@ export function renderWithHooks<Props, SecondArg>(
     __DEV__ && (workInProgress.mode & StrictLegacyMode) !== NoMode;
 
   shouldDoubleInvokeUserFnsInHooksDEV = shouldDoubleRenderDEV;
-  let children = hasKeptHooks
-    ? renderWithHooksAgain(workInProgress, Component, props, secondArg)
-    : __DEV__
-      ? callComponentInDEV(Component, props, secondArg)
-      : Component(props, secondArg);
+  let children = __DEV__
+    ? callComponentInDEV(Component, props, secondArg)
+    : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
+
+  if (hasKeptHooks) {
+    // It's still mounting, so it doesn't need to have the same number of hooks as
+    // before. If there are fewer, the others are gone.
+    if (workInProgressHook === null) {
+      workInProgress.memoizedState = null;
+    } else {
+      workInProgressHook.next = null;
+    }
+  }
 
   // Check if there was a render phase update
   if (didScheduleRenderPhaseUpdateDuringThisPass) {
@@ -2118,6 +2126,7 @@ function useActionStateImpl<S, P>(
     // to detect when the action function changes so we can update it in
     // an effect. If this is a rerender, it may have changed since the last one.
     actionQueueHook.memoizedState = action;
+    actionQueue.action = action;
   } else if (action !== actionQueueHook.memoizedState) {
     // A new action was passed. Update it in an effect.
     fiber.flags |= PassiveEffect;

@@ -188,4 +188,91 @@ describe('ReactResumingParents', () => {
       </div>,
     );
   });
+
+  it.each(['fewer', 'more'])(
+    'can have %s hooks when a new page is called again',
+    async kind => {
+      const hasFewer = kind === 'fewer';
+      const [row1, row2, row3] = [{id: 1}, {id: 2}, {id: 3}];
+      const Row = createRow();
+      let isReady = false;
+      let setCount;
+      function Page() {
+        const [count, _setCount] = useState(0);
+        setCount = _setCount;
+        let label = 'loading';
+        if (isReady && hasFewer) {
+          label = 'ready';
+        } else if (isReady || hasFewer) {
+          // It only changed before the page was on the screen, so this is fine.
+          [label] = useState('ready');
+        }
+        return (
+          <>
+            <u>{label + count}</u>
+            <Row row={row1} />
+            <Row row={row2} />
+            <Row row={row3} />
+          </>
+        );
+      }
+      const root = await renderApp(() => <Page />);
+      startTransition(() => setPage(1));
+      await waitFor(['Row 1']);
+      await waitFor(['Row 2']);
+      isReady = true;
+      ReactNoop.flushSync(() => setText('a'));
+      await waitForAll(['Row 3']);
+      await act(() => setCount(1));
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <i>a</i>
+          <u>ready1</u>
+          <b>1</b>
+          <b>2</b>
+          <b>3</b>
+        </div>,
+      );
+    },
+  );
+
+  it('runs the action that a new page had when it was called again', async () => {
+    const [row1, row2, row3] = [{id: 1}, {id: 2}, {id: 3}];
+    const Row = createRow();
+    let version = 'old';
+    let dispatch;
+    function Page() {
+      const currentVersion = version;
+      const [result, _dispatch] = React.useActionState(
+        () => currentVersion,
+        'none',
+      );
+      dispatch = _dispatch;
+      return (
+        <>
+          <u>{result}</u>
+          <Row row={row1} />
+          <Row row={row2} />
+          <Row row={row3} />
+        </>
+      );
+    }
+    const root = await renderApp(() => <Page />);
+    startTransition(() => setPage(1));
+    await waitFor(['Row 1']);
+    await waitFor(['Row 2']);
+    version = 'new';
+    ReactNoop.flushSync(() => setText('a'));
+    await waitForAll(['Row 3']);
+    await act(() => startTransition(() => dispatch()));
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <i>a</i>
+        <u>new</u>
+        <b>1</b>
+        <b>2</b>
+        <b>3</b>
+      </div>,
+    );
+  });
 });
