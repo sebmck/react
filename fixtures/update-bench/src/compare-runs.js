@@ -6,6 +6,7 @@
  * finds and prints the first step that was different.
  */
 
+const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 // This comes from the root of the repository.
@@ -50,6 +51,18 @@ async function loadVersion(name, folder) {
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
   return {name, folder, createReact: new Function(code)};
+}
+
+// Loads each build that `yarn build-decisions` made.
+async function loadDecisions(folder, load) {
+  if (folder === undefined) {
+    return [];
+  }
+  // The one with all of them comes last, because it says the least.
+  const names = fs
+    .readdirSync(folder)
+    .sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return Promise.all(names.map(name => load(name, path.resolve(folder, name))));
 }
 
 // React expects a browser, so this puts the globals it uses in place. Returns a
@@ -202,6 +215,7 @@ module.exports = {
   createRandom,
   createClock,
   loadVersion,
+  loadDecisions,
   installGlobals,
   compareStep,
   findDifference,

@@ -723,7 +723,29 @@ function getTransitionUpdateLaneAfter(lane: Lane): Lane {
     : nextLane;
 }
 
-export function claimNextTransitionDeferredLane(): Lane {
+// The lane for what a render defers. While it waits for data, a render can be attempted
+// several times. Each attempt has to use the same lane, or there would always be a new
+// deferred render that wasn't attempted yet.
+export function getTransitionDeferredLane(
+  root: FiberRoot,
+  entangledRenderLanes: Lanes,
+): Lane {
+  const updateLanes = entangledRenderLanes & UpdateLanes;
+  let lanes =
+    updateLanes !== NoLanes
+      ? root.pendingLanes & TransitionDeferredLanes
+      : NoLanes;
+  while (lanes !== NoLanes) {
+    const index = pickArbitraryLaneIndex(lanes);
+    if ((root.entanglements[index] & UpdateLanes) === updateLanes) {
+      return 1 << index;
+    }
+    lanes &= ~(1 << index);
+  }
+  return claimNextTransitionDeferredLane();
+}
+
+function claimNextTransitionDeferredLane(): Lane {
   const lane = nextTransitionDeferredLane;
   nextTransitionDeferredLane <<= 1;
   if ((nextTransitionDeferredLane & TransitionDeferredLanes) === NoLanes) {
@@ -1232,6 +1254,7 @@ export function markRootSuspended(
 ) {
   // TODO: Split this into separate functions for marking the root at the end of
   // a render attempt versus suspending while the root is still in progress.
+  const previouslySuspendedLanes = root.suspendedLanes & ~root.pingedLanes;
   root.suspendedLanes |= suspendedLanes;
   root.pingedLanes &= ~suspendedLanes;
 
@@ -1266,6 +1289,11 @@ export function markRootSuspended(
     includesSomeLane(suspendedLanes, UpdateLanes)
   ) {
     markSpawnedDeferredLane(root, spawnedLane, suspendedLanes);
+    if (isSubsetOfLanes(previouslySuspendedLanes, suspendedLanes)) {
+      // Nothing changed since the last attempt, so if the spawned task waited, it still
+      // does. If it was tried again, this one would be next after that, and so on.
+      root.suspendedLanes |= spawnedLane & previouslySuspendedLanes;
+    }
   }
 }
 

@@ -1,0 +1,122 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMInput.js b/packages/react-dom-bindings/src/client/ReactDOMInput.js
+index eb82596415..83fbcbfc0d 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMInput.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMInput.js
+@@ -17,6 +17,7 @@ import {
+   disableInputAttributeSyncing,
+   enableHydrationChangeEvent,
+ } from 'shared/ReactFeatureFlags';
++import {hasQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
+ import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
+ 
+ import type {ToStringValue} from './ToStringValue';
+@@ -117,8 +118,11 @@ export function updateInput(
+     node.removeAttribute('type');
+   }
+ 
++  const canWrite = !hasQueuedChangeEvent(node);
+   if (value != null) {
+-    if (type === 'number') {
++    if (!canWrite) {
++      // Someone changed it, and the app doesn't know yet.
++    } else if (type === 'number') {
+       if (
+         // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
+         // $FlowFixMe[incompatible-type]
+@@ -195,7 +199,7 @@ export function updateInput(
+     }
+   }
+ 
+-  if (checked != null) {
++  if (checked != null && canWrite) {
+     // Important to set this even if it's not a change in order to update input
+     // value tracking with radio buttons
+     // TODO: Should really update input value tracking for the whole radio
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMSelect.js b/packages/react-dom-bindings/src/client/ReactDOMSelect.js
+index 6553016fca..3b124c4d86 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMSelect.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMSelect.js
+@@ -12,7 +12,10 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
+ 
+ import {getToStringValue, toString} from './ToStringValue';
+ import isArray from 'shared/isArray';
+-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
++import {
++  hasQueuedChangeEvent,
++  queueChangeEvent,
++} from '../events/ReactDOMEventReplaying';
+ 
+ let didWarnValueDefaultValue;
+ 
+@@ -221,7 +224,9 @@ export function updateSelect(
+   const node: HTMLSelectElement = element as any;
+ 
+   if (value != null) {
+-    updateOptions(node, !!multiple, value, false);
++    if (!hasQueuedChangeEvent(node)) {
++      updateOptions(node, !!multiple, value, false);
++    }
+   } else if (!!wasMultiple !== !!multiple) {
+     // For simplicity, reapply `defaultValue` if `multiple` is toggled.
+     if (defaultValue != null) {
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMTextarea.js b/packages/react-dom-bindings/src/client/ReactDOMTextarea.js
+index be6b208068..501a518b45 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMTextarea.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMTextarea.js
+@@ -14,7 +14,10 @@ import {getToStringValue, toString} from './ToStringValue';
+ import {disableTextareaChildren} from 'shared/ReactFeatureFlags';
+ 
+ import {track, trackHydrated} from './inputValueTracking';
+-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
++import {
++  hasQueuedChangeEvent,
++  queueChangeEvent,
++} from '../events/ReactDOMEventReplaying';
+ 
+ let didWarnValDefaultVal = false;
+ 
+@@ -72,7 +75,7 @@ export function updateTextarea(
+     // browsers typically do this as necessary, jsdom doesn't.
+     const newValue = toString(getToStringValue(value));
+     // To avoid side effects (such as losing text selection), only set value if changed
+-    if (newValue !== node.value) {
++    if (newValue !== node.value && !hasQueuedChangeEvent(node)) {
+       node.value = newValue;
+     }
+     // TOOO: This should respect disableInputAttributeSyncing flag.
+diff --git a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
+index 971257a2ba..5e2c89cc42 100644
+--- a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
++++ b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
+@@ -466,10 +466,11 @@ function replayUnblockedEvents() {
+   queuedPointers.forEach(attemptReplayContinuousQueuedEventInMap);
+   queuedPointerCaptures.forEach(attemptReplayContinuousQueuedEventInMap);
+   if (enableHydrationChangeEvent) {
+-    for (let i = 0; i < queuedChangeEventTargets.length; i++) {
+-      replayChangeEvent(queuedChangeEventTargets[i]);
++    let target = queuedChangeEventTargets.shift();
++    while (target !== undefined) {
++      replayChangeEvent(target);
++      target = queuedChangeEventTargets.shift();
+     }
+-    queuedChangeEventTargets.length = 0;
+   }
+ }
+ 
+@@ -481,6 +482,16 @@ export function flushEventReplaying(): void {
+   }
+ }
+ 
++export function hasQueuedChangeEvent(node: any): boolean {
++  return queuedChangeEventTargets.some(
++    (target: any) =>
++      target === node ||
++      (target.type === 'radio' &&
++        node.type === 'radio' &&
++        target.name === node.name),
++  );
++}
++
+ export function queueChangeEvent(target: EventTarget): void {
+   if (enableHydrationChangeEvent) {
+     queuedChangeEventTargets.push(target);
