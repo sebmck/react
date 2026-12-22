@@ -40,6 +40,29 @@ function later(id, seed, kb) {
 }
 
 const head = <h1 data-region="header">Header</h1>;
+const image = (name, i) => (
+  <img
+    key={i}
+    src={`/images/${name}-${i}-640.jpg`}
+    srcSet={[320, 640, 960, 1280]
+      .map(width => `/images/${name}-${i}-${width}.jpg ${width}w`)
+      .join(', ')}
+    sizes="(max-width: 600px) 100vw, 320px"
+    width="320"
+    height="240"
+    alt=""
+  />
+);
+const gallery = (
+  <section data-region="gallery">
+    {Array.from({length: 24}, (_, i) => (
+      <div key={i}>
+        {image('product', i)}
+        <p>{getText(5000 + i, 200)}</p>
+      </div>
+    ))}
+  </section>
+);
 const PAGES = {
   // A large script in the head, and one small button. The page in issue 34966.
   'large head': () => ({
@@ -61,6 +84,9 @@ const PAGES = {
   // What the browser gets first is the least important.
   'large sidebar first': () => ({
     body: [head, later('sidebar', 9, 200), region('main', 10, 6)],
+  }),
+  images: () => ({
+    body: [head, region('main', 12, 4), gallery],
   }),
   'small page': () => ({body: [head, later('main', 11, 6)]}),
   '40 boundaries': () => ({

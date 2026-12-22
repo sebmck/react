@@ -8,6 +8,7 @@
 //
 //   BROWSER=firefox  Or webkit.
 //   ONLY=article     Only this page.
+//   NO_IMAGE_PRELOADS=1  Without the preload links for images.
 
 const http = require('http');
 const path = require('path');
@@ -59,8 +60,13 @@ async function look(page) {
 
 async function send(browser, html, clientScript, name) {
   let response;
+  let sentBytes = 0;
+  const imageRequests = [];
   const server = http.createServer((request, res) => {
     if (request.url !== '/') {
+      if (request.url.startsWith('/images/')) {
+        imageRequests.push(sentBytes);
+      }
       res.writeHead(404).end();
       return;
     }
@@ -84,6 +90,7 @@ async function send(browser, html, clientScript, name) {
   }
   const states = [];
   for (let sent = 0; sent < html.length; sent += STEP) {
+    sentBytes = Math.min(sent + STEP, html.length);
     response.write(html.subarray(sent, sent + STEP));
     await page.waitForTimeout(SETTLE_MS);
     const bytes = Math.min(sent + STEP, html.length);
@@ -126,6 +133,7 @@ async function send(browser, html, clientScript, name) {
     loading: states.filter(state => state.painted && state.fallbacks.length > 0)
       .length,
     shift: last.shift,
+    images: imageRequests.sort((a, b) => a - b),
     hydration,
   };
 }
@@ -152,7 +160,14 @@ async function main() {
       );
       await Promise.all(
         names.map(async name => {
-          const html = await server.render(name, 'onAllReady');
+          let html = await server.render(name, 'onAllReady');
+          if (process.env.NO_IMAGE_PRELOADS) {
+            html = Buffer.from(
+              html
+                .toString('utf8')
+                .replace(/<link rel="preload" as="image"[^>]*>/g, '')
+            );
+          }
           const result = await send(browser, html, client, name);
           const text = await readWithoutScripts(browser, html);
           const ids = Object.keys(result.starts);
@@ -169,8 +184,12 @@ async function main() {
               `steps with a fallback ${result.loading}`,
               `shift ${result.shift.toFixed(3)}`,
               `without scripts ${text.length} characters, ${(text.match(/Loading/g) || []).length} fallbacks`,
+              result.images.length > 0 &&
+                `images requested at ${result.images.map(kb).join(' ')}`,
               `hydration errors ${result.hydration.errors.length}, kept ${result.hydration.kept}`,
-            ].join(' | ')
+            ]
+              .filter(Boolean)
+              .join(' | ')
           );
         })
       );
