@@ -88,6 +88,48 @@ describe('ReactPerformanceTracks', () => {
   });
 
   // @gate __DEV__ && enableComponentPerformanceTrack
+  it('never reports a component that ends before it starts', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Waiting() {
+      Scheduler.unstable_advanceTime(5);
+      return React.use(data);
+    }
+    // This one is done before the data is there, and doesn't render again.
+    function Next({name}) {
+      Scheduler.unstable_advanceTime(5);
+      return name;
+    }
+    Scheduler.unstable_advanceTime(1);
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <React.Suspense fallback="loading">
+          <Waiting />
+          <Next name="next" />
+        </React.Suspense>,
+      ),
+    );
+    Scheduler.unstable_advanceTime(50);
+    await act(() => resolve('data '));
+    expect(root).toMatchRenderedOutput('data next');
+
+    const times = [
+      ...getConsoleTimestampEntries().map(call => call.slice(0, 3)),
+      ...performanceMeasureCalls.map(([name, {start, end}]) => [
+        name,
+        start,
+        end,
+      ]),
+    ].filter(([name]) => name.includes('Waiting') || name.includes('Next'));
+    expect(times.length).toBeGreaterThan(0);
+    // A browser throws if one is negative.
+    expect(times.filter(([, start, end]) => start < 0 || end < start)).toEqual(
+      [],
+    );
+  });
+
+  // @gate __DEV__ && enableComponentPerformanceTrack
   it('shows a hint if an update is triggered by a deeply equal object', async () => {
     const App = function App({items}) {
       Scheduler.unstable_advanceTime(10);
