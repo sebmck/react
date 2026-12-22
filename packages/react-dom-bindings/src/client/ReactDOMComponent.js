@@ -496,6 +496,10 @@ function setProp(
       // Noop
       return;
     }
+    case 'popover':
+      listenToNonDelegatedEvent('beforetoggle', domElement);
+      listenToNonDelegatedEvent('toggle', domElement);
+    // Fallthrough
     default: {
       if (isCustom) {
         if (!registrationNameDependencies.hasOwnProperty(key)) {
@@ -851,10 +855,6 @@ function setBuiltInProp(
       }
       break;
     }
-    case 'popover':
-      listenToNonDelegatedEvent('beforetoggle', domElement);
-      listenToNonDelegatedEvent('toggle', domElement);
-      break;
     case 'xlinkHref':
       setURLAttribute(domElement, key, value);
       return;
