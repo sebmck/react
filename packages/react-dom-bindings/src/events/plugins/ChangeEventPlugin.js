@@ -107,11 +107,11 @@ function extractEvents(
       return;
     case 'reset':
       if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
-        detachOutputs(nativeEventTarget as any);
         // The browser resets the fields after this event, but only if no handler
-        // prevents that.
+        // prevents that. Handlers can still find every field in the form.
         runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
           if (!nativeEvent.defaultPrevented) {
+            detachOutputs(nativeEventTarget as any);
             enqueueStateRestore(nativeEventTarget as any as Node);
           }
         });
