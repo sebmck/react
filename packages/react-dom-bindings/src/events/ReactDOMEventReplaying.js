@@ -262,7 +262,8 @@ function replayChangeEvent(target: EventTarget): void {
     // Checkboxes always fire a click event regardless of how the change was made.
     // The browser also changes the checkbox then, and fires the other events. So
     // first go back to how it was, or that would undo what the user did.
-    element.checked = !element.checked;
+    const checkbox: HTMLInputElement = element as any;
+    checkbox.checked = !checkbox.checked;
     element.dispatchEvent(
       new (PointerEvent || MouseEvent)('click', {
         bubbles: true,

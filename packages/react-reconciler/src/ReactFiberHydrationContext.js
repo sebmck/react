@@ -521,26 +521,38 @@ const serverNodes: ServerNodes = {
     if (typeof child !== 'object') {
       // eslint-disable-next-line react-internal/safe-string-coercion
       const text = '' + child;
-      const textInstance = canHydrateTextInstance(next, text, false);
+      const textInstance: null | TextInstance = canHydrateTextInstance(
+        next,
+        text,
+        false,
+      );
       return textInstance !== null &&
         (!__DEV__ ||
-          diffHydratedTextForDevWarnings(textInstance, text, parentProps) ===
-            null) &&
+          (diffHydratedTextForDevWarnings(
+            textInstance,
+            text,
+            parentProps,
+          ) as mixed) === null) &&
         hydrateTextInstance(textInstance, text, fiber, parentProps)
         ? textInstance
         : null;
     }
     const {type, props} = child;
-    const instance = canHydrateInstance(next, type, props, false);
+    const instance: null | Instance = canHydrateInstance(
+      next,
+      type,
+      props,
+      false,
+    );
     return instance !== null &&
       (!__DEV__ ||
         (validateHydratableInstance(type, props, hostContext) &&
-          diffHydratedPropsForDevWarnings(
+          (diffHydratedPropsForDevWarnings(
             instance,
             type,
             props,
             hostContext,
-          ) === null)) &&
+          ) as mixed) === null)) &&
       hydrateInstance(instance, type, props, hostContext, fiber)
       ? instance
       : null;

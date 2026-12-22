@@ -65,6 +65,7 @@ async function bundleWithBuild(build, file, options) {
     ...options,
     define,
     plugins: [
+      ...(options?.plugins ?? []),
       {
         name: 'react-from-build',
         setup(bundler) {
@@ -90,6 +91,14 @@ async function bundleWithBuild(build, file, options) {
 // Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this
 // version of Playwright would download another one, and returns null without any.
 async function launchBrowser(name = process.env.BROWSER || 'chromium') {
+  if (name === 'chrome') {
+    // Google's own build of what people use. It has to be chrome-headless-shell, because the
+    // Chrome that's installed shows up in the Dock each time that it starts.
+    return playwright.chromium.launch({
+      executablePath: process.env.CHROME,
+      args: ['--js-flags=--expose-gc'],
+    });
+  }
   const type = playwright[name];
   const options = {
     // Lets a page collect garbage before it measures something.
