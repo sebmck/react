@@ -1386,4 +1386,25 @@ describe('ReactDOMFiber', () => {
     expect(element.innerHTML).toBe('<b>content</b>');
     expect(recovered).toEqual([]);
   });
+
+  // Regression test for https://github.com/react/react/issues/38481
+  it('updates a portal to 0', async () => {
+    const portalContainer = document.createElement('div');
+    await act(() => root.render(ReactDOM.createPortal(1, portalContainer)));
+    await act(() => root.render(ReactDOM.createPortal(0, portalContainer)));
+    expect(portalContainer.innerHTML).toBe('0');
+
+    // The same between siblings.
+    function App({value}) {
+      return [
+        <i key="i" />,
+        ReactDOM.createPortal(value, portalContainer, 'p'),
+      ];
+    }
+    await act(() => root.render(<App value={1} />));
+    await act(() => root.render(<App value={0} />));
+    expect(portalContainer.innerHTML).toBe('0');
+    await act(() => root.render(<App value={null} />));
+    expect(portalContainer.innerHTML).toBe('');
+  });
 });

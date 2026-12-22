@@ -1094,9 +1094,7 @@ export function getNextProps(child: Fiber, nextChild: any): any {
     case HostText:
       return OtherNode;
     case HostPortal:
-      return isSamePortal(child, nextChild)
-        ? nextChild.children || []
-        : OtherNode;
+      return isSamePortal(child, nextChild) ? nextChild.children : OtherNode;
     case Fragment:
       return child.ref === null && isSameFragment(child, nextChild)
         ? isArray(nextChild)

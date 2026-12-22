@@ -875,8 +875,7 @@ export function createFiberFromPortal(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const pendingProps = portal.children !== null ? portal.children : [];
-  const fiber = createFiber(HostPortal, pendingProps, portal.key, mode);
+  const fiber = createFiber(HostPortal, portal.children, portal.key, mode);
   fiber.lanes = lanes;
   fiber.stateNode = {
     containerInfo: portal.containerInfo,
