@@ -1880,6 +1880,8 @@ function renderSuspenseBoundary(
       );
 
       untrackBoundary(request, newBoundary);
+      // The next rows don't wait for this one anymore.
+      stopBlockingRow(request, newBoundary);
 
       // We don't need to decrement any task numbers because we didn't spawn any new task.
       // We don't need to schedule any task because we know the parent has written yet.

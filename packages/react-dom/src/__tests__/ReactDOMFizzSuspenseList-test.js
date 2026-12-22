@@ -1284,6 +1284,50 @@ describe('ReactDOMFizzSuspenseList', () => {
     });
 
     // @gate enableSuspenseList
+    it.each([
+      ['forwards', 'at the root'],
+      ['forwards', 'in an element'],
+      ['backwards', 'at the root'],
+      ['backwards', 'in an element'],
+      ['together', 'at the root'],
+      ['together', 'in an element'],
+    ])(
+      'shows the next rows if one fails right away (%s, %s)',
+      async (revealOrder, place) => {
+        function Fails() {
+          throw new Error('failed');
+        }
+        const list = (
+          <SuspenseList
+            revealOrder={revealOrder}
+            tail={revealOrder === 'together' ? undefined : 'visible'}>
+            {[
+              <Suspense key="A" fallback={<i title="Loading A" />}>
+                <Fails />
+              </Suspense>,
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+            ]}
+          </SuspenseList>
+        );
+        await serverAct(async () => {
+          ReactDOMFizzServer.renderToPipeableStream(
+            place === 'at the root' ? list : <div>{list}</div>,
+            {
+              onError(error) {
+                errors.push(error.message);
+              },
+            },
+          ).pipe(writable);
+          await waitForEnd();
+        });
+        expect(errors).toEqual(['failed']);
+        expect(getShown()).toEqual(sort(revealOrder, ['Loading A', 'B']));
+      },
+    );
+
+    // @gate enableSuspenseList
     it('is sent if a part of a "together" list at the root fails', async () => {
       let reject;
       const promise = new Promise((_, rej) => (reject = rej));
