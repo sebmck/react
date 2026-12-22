@@ -4,6 +4,15 @@
 
 This is a personal experiment, and there are no plans to contribute it to React. It continues from [react/react#38863](https://github.com/react/react/pull/38863), which added two things: interrupted and suspended renders continue instead of starting over, and every node has one permanent fiber instead of two. There, both are behind flags. Here, they're the only way React works, and most updates don't create fibers at all.
 
+## This has to stay React
+
+**An app must not notice that it runs on this branch, except that it's faster and uses less memory.** This comes before everything else here, also before speed.
+
+- **React's semantics don't change.** The same updates give the same page, with the same effects, refs, lifecycles, events and errors, in the same order. Something may only differ if it's clearly better, and then it's listed under [Decisions](#decisions).
+- **React's tests decide.** Don't change what a test expects to make it pass. The only exception is a component that renders fewer times than before, because its work was kept.
+- **The tooling doesn't change.** That's the build, the test and lint setup, the release channels and all dependencies. Whoever knows how to work on React knows how to work on this. DevTools and the test renderer read fibers directly, so they had to learn about updates without one, but they work the same for the people who use them.
+- **No new APIs, options or flags** outside of [Experiments](#experiments).
+
 ## Goal
 
 An update is a list of changes, and there's one way to compare, render and commit, not a fast one and a slow one.
@@ -12,7 +21,7 @@ An update is a list of changes, and there's one way to compare, render and commi
 
 Check every change for these:
 
-1. **React's semantics stay the same, and its test suite passes.** Everything behaves as in React today, or clearly better, and development and production take the same path. If an existing test has to change, the commit says why. Renders that are left out on purpose are a reason, a different order of effects isn't.
+1. **React's semantics stay the same, and its test suite passes.** See above. Development and production also take the same path, so that what people test is what they ship.
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
 
