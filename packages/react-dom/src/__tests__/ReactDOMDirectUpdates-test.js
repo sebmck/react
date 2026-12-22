@@ -1022,6 +1022,90 @@ describe('ReactDOMDirectUpdates', () => {
     expect(other.textContent).toBe('default');
   });
 
+  it('reads the right context if one element is added in several places', async () => {
+    const Context = React.createContext('default');
+    const Reader = () => {
+      const value = React.useContext(Context);
+      const [first] = React.useState(value);
+      return value + first;
+    };
+    const reader = <Reader />;
+    const Waits = () => React.use(new Promise(() => {}));
+    const App = ({value}) => (
+      <main title={value}>
+        {value === 1
+          ? ['a', 'b', 'c'].map(name => (
+              <Context key={name} value={name}>
+                <i>{reader}</i>
+                {name === 'c' ? (
+                  <React.Suspense fallback="wait">
+                    <Waits />
+                  </React.Suspense>
+                ) : null}
+              </Context>
+            ))
+          : null}
+      </main>
+    );
+    await render(<App value={0} />);
+    await act(() => {
+      ReactDOM.flushSync(() => root.render(<App value={1} />));
+    });
+    expect(container.textContent).toBe('aabbccwait');
+  });
+
+  it('runs effects twice in a StrictMode that was added', async () => {
+    const log = [];
+    const Child = () => {
+      React.useEffect(() => {
+        log.push('effect');
+        return () => log.push('cleanup');
+      }, []);
+      return <b />;
+    };
+    const App = ({value}) => (
+      <main title={value}>
+        {value === 1 ? (
+          <div>
+            <React.StrictMode>
+              <Child />
+            </React.StrictMode>
+          </div>
+        ) : null}
+      </main>
+    );
+    await render(<App value={0} />);
+    await render(<App value={1} />);
+    expect(log).toEqual(__DEV__ ? ['effect', 'cleanup', 'effect'] : ['effect']);
+  });
+
+  it('does not leave rows with the same key in the page', async () => {
+    const Row = ({text}) => <li>{text}</li>;
+    const App = ({keys}) => (
+      <ul title={keys}>
+        {Array.from(keys, (key, i) => (
+          <Row key={key} text={key + i} />
+        ))}
+      </ul>
+    );
+    const update = async keys => {
+      await render(<App keys={keys} />);
+      return container.textContent;
+    };
+    // The duplicate keys are only a warning in development.
+    const {error} = console;
+    console.error = () => {};
+    try {
+      expect(await update('aab')).toBe('a0a1b2');
+      expect(await update('aabc')).toBe('a0a1b2c3');
+      expect(await update('aabcd')).toBe('a0a1b2c3d4');
+      expect(await update('aa')).toBe('a0a1');
+      expect(await update('a')).toBe('a0');
+    } finally {
+      console.error = error;
+    }
+  });
+
   it('stops at the first one if several elements cannot be created', async () => {
     class Boundary extends React.Component {
       state = {error: null};

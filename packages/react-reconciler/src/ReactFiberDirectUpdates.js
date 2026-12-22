@@ -1168,7 +1168,13 @@ function matchChildren(
     if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
       return null;
     }
-    existing.set(getPlace(child.key, child.index), child);
+    const place = getPlace(child.key, child.index);
+    if (existing.has(place)) {
+      // Only one of those with the same key would be found, and the others would stay in
+      // the page for good.
+      return null;
+    }
+    existing.set(place, child);
     child = child.sibling;
   }
   const matches: Array<Fiber | null> = [];
