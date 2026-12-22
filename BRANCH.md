@@ -42,10 +42,10 @@ Compared to React today:
 
 1. **No fibers for plain elements.** They have nothing to remember, so most of a page would need no fibers at all. That's less memory, and faster to mount.
 2. **Small updates.** They have to be at least as fast as today, also deep in a page.
-3. **Size.** Simplify the rest of React's source, and only ship what an app uses, with ES modules.
+3. **Size.** Simplify the rest of React's source, and add ES modules next to the CommonJS files, so that an app only ships what it uses.
 4. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
 5. **React's own bugs.** 23 of its [open issues](ISSUES.md) are fixed here so far.
-6. **Faster tools.** Tests, builds and checks that take seconds, so that all of this goes faster.
+6. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#experiments) has the questions we've looked into, with the answers we have.
 
