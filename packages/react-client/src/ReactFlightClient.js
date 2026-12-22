@@ -2971,7 +2971,7 @@ function getOutlinedCollection<T: Map<any, any> | Set<any>>(
   fill: (collection: T, model: any) => void,
 ): T {
   const chunk = getChunk(response, parseInt(reference, 16));
-  const value = getOutlinedModel(
+  const value: null | T = getOutlinedModel(
     response,
     reference,
     parentObject,

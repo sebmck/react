@@ -239,6 +239,7 @@ type BaseFiberRootProperties = {
   callbackNode: any,
   callbackPriority: Lane,
   expirationTimes: LaneMap<number>,
+  transitionOrders: LaneMap<number>,
   hiddenUpdates: LaneMap<Array<StateUpdate<any, any>> | null>,
 
   pendingLanes: Lanes,

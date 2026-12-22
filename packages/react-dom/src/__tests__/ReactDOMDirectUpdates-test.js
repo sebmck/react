@@ -3306,6 +3306,159 @@ describe('ReactDOMDirectUpdates', () => {
     });
   });
 
+  describe('if components read from a store in a transition', () => {
+    let value;
+    let Reader;
+    let committed;
+    let App;
+
+    beforeEach(() => {
+      value = 'a';
+      committed = [];
+      Reader = () => (
+        <b>{React.useSyncExternalStore(noSubscription, () => value)}</b>
+      );
+      const Slow = ({name, step}) => {
+        Scheduler.log(name + step);
+        return <i title={step} />;
+      };
+      App = ({step, count, hasLast = true}) => {
+        React.useLayoutEffect(() => {
+          committed.push(container.textContent);
+        });
+        return (
+          <main>
+            <section>
+              <p title={step}>
+                <Reader />
+                {count > 1 ? <Reader /> : null}
+              </p>
+            </section>
+            <Slow name="first" step={step} />
+            <Slow name="second" step={step} />
+            <Slow name="third" step={step} />
+            <Slow name="fourth" step={step} />
+            {hasLast ? <Reader /> : null}
+          </main>
+        );
+      };
+    });
+
+    const noSubscription = () => () => {};
+
+    it('updates them without fibers', async () => {
+      const List = ({step}) =>
+        [1, 2, 3].map(key => (
+          <p key={key}>
+            <Reader />
+            <Row step={step} />
+          </p>
+        ));
+      const Row = ({step}) => <u title={step} />;
+      await render(<List step={0} />);
+      const getFiber = node =>
+        node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
+      let fibers = 0;
+      container.querySelectorAll('b, u').forEach(node => {
+        const component = getFiber(node).return;
+        let alternate = component.alternate;
+        Object.defineProperty(component, 'alternate', {
+          get: () => alternate,
+          set(next) {
+            if (next !== null) {
+              fibers++;
+            }
+            alternate = next;
+          },
+        });
+      });
+      value = 'b';
+      await act(() =>
+        React.startTransition(() => root.render(<List step={1} />)),
+      );
+      expect(container.textContent).toBe('bbb');
+      expect(container.querySelectorAll('u[title="1"]').length).toBe(3);
+      expect(fibers).toBe(0);
+    });
+
+    it('does not compare what they had read before this update', async () => {
+      // If that changed since, it would render everything again without a pause.
+      const steps = [];
+      const ReaderOfStep = ({step}) => {
+        React.useSyncExternalStore(noSubscription, () => {
+          steps.push(step);
+          return value;
+        });
+        return <b title={step} />;
+      };
+      const Page = ({step}) => (
+        <p>
+          <ReaderOfStep step={step} />
+        </p>
+      );
+      await render(<Page step={0} />);
+      await act(() =>
+        React.startTransition(() => root.render(<Page step={1} />)),
+      );
+      steps.length = 0;
+      value = 'b';
+      await act(() =>
+        React.startTransition(() => root.render(<Page step={2} />)),
+      );
+      expect(container.innerHTML).toBe('<p><b title="2"></b></p>');
+      expect(new Set(steps)).toEqual(new Set([2]));
+    });
+
+    [1, 2].forEach(count => {
+      it(`never shows two values if it ${
+        count === 1 ? 'updates' : 'adds'
+      } one`, async () => {
+        await render(<App step={0} count={1} />);
+        Scheduler.unstable_clearLog();
+        committed = [];
+        React.startTransition(() =>
+          root.render(<App step={1} count={count} />),
+        );
+        await waitFor(['first1']);
+        value = 'b';
+        await waitForAll(['second1', 'third1', 'fourth1']);
+        expect(committed).toEqual([count === 1 ? 'bb' : 'bbb']);
+      });
+
+      it(`never shows an old value if it ${
+        count === 1 ? 'updates' : 'adds'
+      } one and something else interrupts it`, async () => {
+        let setOther;
+        const Other = () => {
+          const [other, _setOther] = React.useState(0);
+          setOther = _setOther;
+          return <em title={other} />;
+        };
+        const other = <Other />;
+        const Page = props => (
+          <>
+            <App {...props} />
+            {other}
+          </>
+        );
+        await render(<Page step={0} count={1} hasLast={false} />);
+        Scheduler.unstable_clearLog();
+        committed = [];
+        React.startTransition(() =>
+          root.render(<Page step={1} count={count} hasLast={false} />),
+        );
+        await waitFor(['first1']);
+        // Now the element around them has a fiber, with a list.
+        await waitFor(['second1']);
+        ReactDOM.flushSync(() => setOther(1));
+        await waitFor(['third1']);
+        value = 'b';
+        await waitForAll(['fourth1']);
+        expect(committed).toEqual([count === 1 ? 'b' : 'bb']);
+      });
+    });
+  });
+
   it('throws if an element that cannot have children gets some', async () => {
     async function checkElement(props, noChildren) {
       const testRoot = ReactDOMClient.createRoot(document.createElement('div'));

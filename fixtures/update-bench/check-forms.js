@@ -256,6 +256,27 @@ const checks = [
     {select: 'b'},
   ],
   [
+    'parentRendersFirst',
+    '#31358',
+    async page => {
+      await type(page, '#text', 'abc');
+      await page.click('#checkbox');
+      await page.click('#radio-b');
+      await settle(page);
+      return [await readFields(page), await readLog(page)];
+    },
+    [
+      {
+        text: 'abc',
+        checkbox: true,
+        'radio-a': false,
+        'radio-b': true,
+        'radio-c': false,
+      },
+      ['text=a', 'text=ab', 'text=abc', 'checkbox=true', 'radio=b'],
+    ],
+  ],
+  [
     'ignoredRadios',
     '#19860',
     async page => {
@@ -591,6 +612,31 @@ const checks = [
       return readFields(page);
     },
     {checkbox: false},
+  ],
+  [
+    'movedEditor',
+    'the selection stays, also if it goes backwards',
+    page =>
+      page.evaluate(() => {
+        const editor = document.querySelector('#editor');
+        const selection = document.getSelection();
+        editor.focus();
+        selection.setBaseAndExtent(
+          editor.lastChild,
+          4,
+          editor.firstChild.firstChild,
+          1
+        );
+        window.move();
+        return [
+          document.activeElement === editor,
+          selection.anchorNode.nodeValue,
+          selection.anchorOffset,
+          selection.focusNode.nodeValue,
+          selection.focusOffset,
+        ];
+      }),
+    [true, ' tw', 3, 'one', 1],
   ],
   [
     'hydrated',

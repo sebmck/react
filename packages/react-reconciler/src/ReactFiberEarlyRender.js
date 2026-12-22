@@ -40,6 +40,7 @@ import {
   PerformedWork,
   Snapshot,
   StaticMask,
+  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {
@@ -170,13 +171,11 @@ export function getEarlyRenderedWork(
   current: Fiber,
   nextProps: any,
 ): Fiber | null {
-  if (!isEarlyRenderedType(current)) {
-    return null;
-  }
   const work = current.alternate;
   if (work === null || work.renderId !== currentRenderId) {
     return null;
   }
+  // It's null for everything that isn't a component.
   const render = getEarlyRender(work);
   return render !== null &&
     (work.pendingProps === nextProps ||
@@ -372,14 +371,6 @@ export function keepUpdate(work: Fiber): void {
   if (render !== null && !render.isKept) {
     render.isKept = true;
     updatedEarly.push(work);
-  }
-}
-
-// Called when it doesn't need a fiber after all.
-export function forgetUpdate(work: Fiber): void {
-  const render = getEarlyRender(work);
-  if (render !== null) {
-    render.isKept = false;
   }
 }
 
@@ -591,7 +582,9 @@ export function needsFiberForEffects(work: Fiber): boolean {
   if (flags === NoFlags) {
     return false;
   }
-  return (flags & ~(Update | Passive | Snapshot)) !== NoFlags;
+  return (
+    (flags & ~(Update | Passive | Snapshot | StoreConsistency)) !== NoFlags
+  );
 }
 
 // Whether there's more to do than to move its state.

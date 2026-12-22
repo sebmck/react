@@ -303,6 +303,17 @@ export const cases = {
       </div>
     );
   },
+  parentRendersFirst() {
+    const [, setCount] = useState(0);
+    const update = () => flushSync(() => setCount(old => old + 1));
+    return (
+      <div onInput={update} onClick={update}>
+        <Controlled name="text" />
+        <Checkbox name="checkbox" />
+        <Radios />
+      </div>
+    );
+  },
   ignoredRadios: () => <Radios ignore={true} />,
   uppercaseRadios: () => <Radios ignore={true} type="RADIO" />,
   number: () => <Controlled name="number" type="number" />,
@@ -498,6 +509,22 @@ export const cases = {
         <button id="toggle" onClick={() => setChecked(!checked)} />
       </>
     );
+  },
+  movedEditor() {
+    const [moved, setMoved] = useState(false);
+    window.move = () => flushSync(() => setMoved(true));
+    const editor = (
+      <p
+        key="editor"
+        id="editor"
+        contentEditable={true}
+        suppressContentEditableWarning={true}>
+        <b>one</b>
+        {moved ? ' tw' : ' two'}
+      </p>
+    );
+    const line = <hr key="line" />;
+    return <div>{moved ? [line, editor] : [editor, line]}</div>;
   },
   hydrated: () => (
     <form>

@@ -52,6 +52,7 @@ import {
   Ref,
   RefStatic,
   StaticMask,
+  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
@@ -394,7 +395,7 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
     if ((flags & (Update | Ref)) !== NoFlags) {
       workInProgress.flags |= Callback;
     }
-    workInProgress.flags |= flags & Passive;
+    workInProgress.flags |= flags & (Passive | StoreConsistency);
     workInProgress.subtreeFlags |= flags & StaticMask;
   });
   return didCreateAll;

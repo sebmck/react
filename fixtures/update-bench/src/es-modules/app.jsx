@@ -2,6 +2,12 @@ import React, {Component, StrictMode, useState} from 'react';
 import * as ReactNamespace from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
+import {
+  c,
+  captureAction,
+  pauseAction,
+  resumeAction,
+} from 'react/compiler-runtime';
 import * as commonjs from 'commonjs-library';
 import * as old from 'old-library';
 import * as patching from 'patching-library';
@@ -10,7 +16,27 @@ import {React as ReactOfLibrary, useMemoInLibrary} from 'es-module-library';
 
 const Lazy = React.lazy(() => import('./lazy.jsx'));
 
+// What compiled code calls while it renders: directly, from a library that was
+// compiled to CommonJS, and through react-compiler-runtime, which reads the last one.
+const getCaches = [
+  c,
+  commonjs.compilerRuntime.c,
+  React.__COMPILER_RUNTIME.c,
+  commonjs.React.__COMPILER_RUNTIME.c,
+];
+let caches = null;
+const hasSameActionFunctions = Object.entries({
+  captureAction,
+  pauseAction,
+  resumeAction,
+}).every(
+  ([name, value]) =>
+    typeof value === 'function' && commonjs.compilerRuntime[name] === value
+);
+
 function Reader() {
+  caches = getCaches.map(getCache => getCache(1));
+  caches.forEach((cache, i) => (cache[0] = i));
   const [state] = useState('app');
   return (
     <p>
@@ -83,6 +109,12 @@ window.getResult = () => {
     )
   ) {
     problems.push("require('react') has names that it doesn't have in Node.");
+  }
+  if (
+    !hasSameActionFunctions ||
+    JSON.stringify(caches) !== '[[0],[1],[2],[3]]'
+  ) {
+    problems.push(`The compiler runtime is wrong: ${JSON.stringify(caches)}`);
   }
   // This only works if react-dom and react-dom/client know each other.
   flushSync(() => root.render(<Reader />));

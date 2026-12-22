@@ -970,6 +970,35 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    it('keeps the overlay of a transition in the top left corner of the page', async () => {
+      const keyframesOf = {};
+      const mockAnimate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        keyframesOf[options.pseudoElement] = keyframes;
+        return mockAnimate.call(this, keyframes, options);
+      };
+      try {
+        const App = ({text}) => (
+          <ViewTransition>
+            <div>{text}</div>
+          </ViewTransition>
+        );
+        const root = ReactDOMClient.createRoot(container);
+        await act(() => startTransition(() => root.render(<App text="a" />)));
+        await act(() => startTransition(() => root.render(<App text="b" />)));
+        // It has no size, but would still be attached to all sides. From right to left,
+        // that moves it, and everything in it, to the right side of the page.
+        expect(keyframesOf['::view-transition']).toEqual({
+          width: [0, 0],
+          height: [0, 0],
+          right: ['auto', 'auto'],
+          bottom: ['auto', 'auto'],
+        });
+      } finally {
+        Element.prototype.animate = mockAnimate;
+      }
+    });
+
     it('fires onShare for paired named transitions instead of onEnter/onExit', async () => {
       const onShareA = jest.fn();
       const onExitA = jest.fn();

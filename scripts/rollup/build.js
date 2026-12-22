@@ -1,6 +1,7 @@
 'use strict';
 
 const closure = require('./plugins/closure-plugin');
+const shortenHydrationNames = require('./plugins/hydration-names-plugin');
 const {
   groupFunctions,
   simplify,
@@ -432,6 +433,7 @@ function getPlugins(
             ),
           ]
         : getFileTransforms()),
+      needsCompression && shortenHydrationNames(),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),
       {
