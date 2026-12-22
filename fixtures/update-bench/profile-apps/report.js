@@ -31,7 +31,7 @@ function addRounds(rounds, phase, counter) {
   const addTo = (target, source) => {
     for (const [key, value] of Object.entries(source)) {
       if (typeof value === 'number') {
-        target[key] = (target[key] ?? 0) + value;
+        target[key] = (Object.hasOwn(target, key) ? target[key] : 0) + value;
       } else {
         addTo((target[key] ??= {}), value);
       }

@@ -4,8 +4,9 @@
 
 const {readSamples} = require('./samples');
 
+// A function can also be called `constructor`, which every object already has.
 const add = (object, key, amount = 1) => {
-  object[key] = (object[key] ?? 0) + amount;
+  object[key] = (Object.hasOwn(object, key) ? object[key] : 0) + amount;
 };
 
 // Everything that React did for the app, by which of its functions is the innermost.
