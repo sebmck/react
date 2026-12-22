@@ -92,6 +92,7 @@ import {
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
+  listenToCustomEvents,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -106,6 +107,7 @@ import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import setTextContent from './setTextContent';
+import isCustomElement from '../shared/isCustomElement';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -690,7 +692,7 @@ export function finalizeHydratedChildren(
     case 'img':
       return true;
     default:
-      return false;
+      return isCustomElement(type, props);
   }
 }
 
@@ -1000,6 +1002,10 @@ export function commitHydratedInstance(
     case 'img':
       // TODO: Should we replay onLoad events?
       break;
+    default:
+      if (isCustomElement(type, props)) {
+        listenToCustomEvents(domElement, props);
+      }
   }
 }
 

@@ -2417,6 +2417,21 @@ export function hydrateProperties(
   return true;
 }
 
+// Adds the listeners for a custom element's own events. React doesn't listen to these at
+// the root, because it only knows their names once an element uses them.
+export function listenToCustomEvents(domElement: Element, props: Object): void {
+  for (const propKey in props) {
+    if (
+      propKey.startsWith('on') &&
+      typeof props[propKey] === 'function' &&
+      props.hasOwnProperty(propKey) &&
+      !registrationNameDependencies.hasOwnProperty(propKey)
+    ) {
+      setValueForPropertyOnCustomComponent(domElement, propKey, props[propKey]);
+    }
+  }
+}
+
 export function diffHydratedProperties(
   domElement: Element,
   tag: string,
