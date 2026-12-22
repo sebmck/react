@@ -257,19 +257,22 @@ let isInPortal: boolean = false;
 // If something has the same props as before, there's nothing to do for it, unless
 // something in it reads a context that changed. Those get a fiber.
 function getStatusOfUnchanged(fiber: Fiber): DirectUpdateStatus {
-  return didContextChange && mayReadChangedContext(fiber)
+  return didContextChange && mayReadChangedContext(fiber, 0)
     ? NeedsFiber
     : Unchanged;
 }
 
 // The same if only its children are unchanged.
 function getStatusOfUnchangedChildren(parent: Fiber): DirectUpdateStatus {
-  return didContextChange && mayChildrenReadChangedContext(parent)
+  return didContextChange && mayChildrenReadChangedContext(parent, 0)
     ? NeedsFiber
     : Unchanged;
 }
 
-function mayReadChangedContext(fiber: Fiber): boolean {
+function mayReadChangedContext(fiber: Fiber, depth: number): boolean {
+  if (depth > MAX_COMPARED_DEPTH) {
+    return true;
+  }
   if (
     fiber.dependencies !== null &&
     checkIfContextChanged(fiber.dependencies)
@@ -291,7 +294,7 @@ function mayReadChangedContext(fiber: Fiber): boolean {
       // What's in it reads this one instead.
       const context: ReactContext<any> = fiber.type;
       pushProvider(fiber, context, fiber.memoizedProps.value);
-      const mayRead = mayChildrenReadChangedContext(fiber);
+      const mayRead = mayChildrenReadChangedContext(fiber, depth + 1);
       popProvider(context, fiber);
       return mayRead;
     }
@@ -300,13 +303,13 @@ function mayReadChangedContext(fiber: Fiber): boolean {
         return fiber.tag !== HostText;
       }
   }
-  return mayChildrenReadChangedContext(fiber);
+  return mayChildrenReadChangedContext(fiber, depth + 1);
 }
 
-function mayChildrenReadChangedContext(fiber: Fiber): boolean {
+function mayChildrenReadChangedContext(fiber: Fiber, depth: number): boolean {
   let child = fiber.child;
   while (child !== null) {
-    if (mayReadChangedContext(child)) {
+    if (mayReadChangedContext(child, depth)) {
       return true;
     }
     child = child.sibling;
@@ -331,6 +334,18 @@ function canUpdateDirectly(fiber: Fiber): boolean {
   }
 }
 
+// This is recursive, but a tree can be deeper than the stack. The same for what's added.
+export const MAX_COMPARED_DEPTH = 100;
+let comparedDepth: number = 0;
+
+export function getComparedDepth(): number {
+  return comparedDepth;
+}
+
+export function setComparedDepth(depth: number): void {
+  comparedDepth = depth;
+}
+
 // Compares an element with its permanent fiber, and adds what changed to the list.
 // The caller has made sure that it has the same type and key.
 function updateElement(
@@ -350,6 +365,12 @@ function updateElement(
     fiber.mode &= ~NeedsFiberOnceMode;
     return NeedsFiber;
   }
+  if (comparedDepth >= MAX_COMPARED_DEPTH) {
+    // It goes on from the fiber of this one.
+    fiber.mode &= ~NeedsFiberOnceMode;
+    return NeedsFiber;
+  }
+  comparedDepth++;
   let status: DirectUpdateStatus;
   if (!canUpdateRefDirectly(fiber, nextRef)) {
     status = AlwaysNeedsFiber;
@@ -379,6 +400,7 @@ function updateElement(
   } else {
     status = updateComponent(fiber, prevProps, nextProps, nextRef, updates);
   }
+  comparedDepth--;
   if (status === AlwaysNeedsFiber) {
     fiber.mode |= NeedsFiberMode;
   } else if (status === NeedsFiber) {
@@ -1221,6 +1243,7 @@ export function updateDirectly(
   didContextChange = mayHaveContextChange;
   didCompareProps = areDifferent;
   ownerOfList = workInProgress.alternate as any;
+  comparedDepth = 0;
   const isFirst = !hasDirectUpdates(workInProgress);
   const updates = isFirst ? unusedList : getDirectUpdates(workInProgress);
   const length = isFirst ? 0 : updates.length;

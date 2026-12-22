@@ -23,9 +23,12 @@ import {
 } from './ReactChildFiber';
 import {
   Added,
+  MAX_COMPARED_DEPTH,
   canAddElement,
   forEachDirectUpdate,
+  getComparedDepth,
   isText,
+  setComparedDepth,
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
@@ -235,9 +238,15 @@ function mount(
   container: Container,
   renderLanes: Lanes,
 ): boolean {
+  const depth = getComparedDepth();
+  if (depth >= MAX_COMPARED_DEPTH) {
+    return false;
+  }
+  setComparedDepth(depth + 1);
   if (!mountNode(fiber, hostContext, container, renderLanes)) {
     return false;
   }
+  setComparedDepth(depth);
   let node = fiber.child;
   let subtreeFlags: Flags = NoFlags;
   while (node !== null) {
@@ -484,6 +493,7 @@ export function createDirectly(
   const hostContext = getHostContextInside(parent, parentWithFiber);
   const container = getRootHostContainer();
   let didMount = false;
+  const depth = getComparedDepth();
   try {
     didMount = __DEV__
       ? runWithFiberInDEV(
@@ -498,6 +508,7 @@ export function createDirectly(
   } catch {
     // It throws again when it renders with a fiber.
   }
+  setComparedDepth(depth);
   if (!didMount) {
     // It may still have the promises that it unwrapped, for a next attempt. But the one
     // that comes next is for something else.

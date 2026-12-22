@@ -612,6 +612,32 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.textContent).toBe('has a ref');
   });
 
+  it('updates and adds a lot of nested components', async () => {
+    const depth = 1000;
+    const Nested = ({level, value}) =>
+      level === 0 ? <i>{value}</i> : <Nested level={level - 1} value={value} />;
+    const Context = React.createContext(0);
+    const Reader = () => React.useContext(Context);
+    let reader = <Reader />;
+    for (let i = 0; i < depth; i++) {
+      reader = <b>{reader}</b>;
+    }
+    const App = ({value}) => (
+      <Context value={value}>
+        <div>
+          <Nested level={depth} value={value} />
+          <p>{value > 0 ? <Nested level={depth} value={value} /> : null}</p>
+          {reader}
+        </div>
+      </Context>
+    );
+    await render(<App value={0} />);
+    expect(container.textContent).toBe('00');
+    await render(<App value={1} />);
+    expect(container.textContent).toBe('111');
+    await render(<App value={2} />);
+    expect(container.textContent).toBe('222');
+  });
 
   it('finds the place of many removed children without starting over', async () => {
     const App = ({count, value}) => (
