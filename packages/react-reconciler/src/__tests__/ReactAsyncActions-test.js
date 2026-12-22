@@ -2450,4 +2450,100 @@ describe('ReactAsyncActions', () => {
       expect(root).toMatchRenderedOutput('1');
     },
   );
+
+  // The random apps of ReactResumingFuzz found this (seed 20342).
+  it('shows an update that waits for an action if what it rendered with is gone', async () => {
+    let setText;
+    let setChild;
+    function Child() {
+      const [child, _setChild] = useState('');
+      setChild = _setChild;
+      return child;
+    }
+    function App() {
+      const [text, _setText] = useState('');
+      setText = _setText;
+      return (
+        <div>
+          {text}
+          {text === '-urgent' ? null : <Child />}
+        </div>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+
+    // The queue of the child has updates of two transitions, so they're shown
+    // together. The other update waits for the action.
+    let finishAction;
+    await act(async () => {
+      React.startTransition(() => setChild('first'));
+      await null;
+      React.startTransition(async () => {
+        setChild('second');
+        await new Promise(resolve => (finishAction = resolve));
+      });
+      await null;
+      React.startTransition(() => setText(text => text + '-transition'));
+    });
+    // This removes the child, and with it the update of the first transition.
+    await act(() =>
+      ReactNoop.flushSync(() => setText(text => text + '-urgent')),
+    );
+    expect(root).toMatchRenderedOutput(<div>-urgent</div>);
+
+    await act(() => finishAction());
+    expect(root).toMatchRenderedOutput(<div>-transition-urgent</div>);
+  });
+
+  it('shows an update that waited for data before it had to wait for an action', async () => {
+    const never = new Promise(() => {});
+    const set = {};
+    function Data() {
+      return React.use(never);
+    }
+    function App({name}) {
+      const [text, setText] = useState('before');
+      const [hasData, setHasData] = useState(true);
+      set[name] = {setText, setHasData};
+      return (
+        <div>
+          {text}
+          {text !== 'before' && hasData ? <Data /> : null}
+        </div>
+      );
+    }
+    const rootA = ReactNoop.createRoot();
+    const rootB = ReactNoop.createRoot();
+    await act(() => {
+      rootA.render(<App name="a" />);
+      rootB.render(<App name="b" />);
+    });
+
+    // One transition updates both roots, and both wait for data.
+    await act(() =>
+      React.startTransition(() => {
+        set.a.setText('transition');
+        set.b.setText('after');
+      }),
+    );
+    // Then an action updates the same state in one of them. The updates are applied in
+    // order, so the transition waits for the action now.
+    let finishAction;
+    await act(() => {
+      React.startTransition(async () => {
+        await new Promise(resolve => (finishAction = resolve));
+      });
+    });
+    await act(() => React.startTransition(() => set.a.setText('action')));
+    // The other root doesn't need the data anymore.
+    await act(() => set.b.setHasData(false));
+    expect(rootB).toMatchRenderedOutput(<div>before</div>);
+
+    await act(() => finishAction());
+    expect(rootB).toMatchRenderedOutput(<div>after</div>);
+    expect(rootA).toMatchRenderedOutput(<div>before</div>);
+    await act(() => set.a.setHasData(false));
+    expect(rootA).toMatchRenderedOutput(<div>action</div>);
+  });
 });

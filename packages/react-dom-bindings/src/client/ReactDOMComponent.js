@@ -1031,6 +1031,27 @@ function setChangedProps(
   }
 }
 
+// These only look at one prop at a time, so they come before the props are set.
+function validateControlTypesInDevelopment(
+  domElement: Element,
+  tag: string,
+  props: Object,
+): void {
+  if (__DEV__) {
+    switch (tag) {
+      case 'input':
+      case 'select':
+      case 'textarea':
+        checkControlledValueProps(tag, props);
+        break;
+      case 'option':
+        validateOptionProps(domElement, props);
+        break;
+    }
+  }
+}
+
+// If one of the props throws, there are no warnings about how they're combined.
 function validateControlInDevelopment(
   domElement: Element,
   tag: string,
@@ -1039,18 +1060,12 @@ function validateControlInDevelopment(
   if (__DEV__) {
     switch (tag) {
       case 'input':
-        checkControlledValueProps(tag, props);
         validateInputProps(domElement, props);
         break;
-      case 'option':
-        validateOptionProps(domElement, props);
-        break;
       case 'select':
-        checkControlledValueProps(tag, props);
         validateSelectProps(domElement, props);
         break;
       case 'textarea':
-        checkControlledValueProps(tag, props);
         validateTextareaProps(domElement, props);
         break;
     }
@@ -1064,12 +1079,15 @@ export function setInitialProperties(
 ): void {
   if (__DEV__) {
     validatePropertiesInDevelopment(tag, props);
-    validateControlInDevelopment(domElement, tag, props);
+    validateControlTypesInDevelopment(domElement, tag, props);
   }
 
   // TODO: Make sure that we check isMounted before firing any of these events.
   listenToNonDelegatedEventsOfTag(tag, domElement);
   setChangedProps(domElement, tag, null, props);
+  if (__DEV__) {
+    validateControlInDevelopment(domElement, tag, props);
+  }
 
   switch (tag) {
     case 'input':
@@ -2316,6 +2334,7 @@ export function hydrateProperties(
 ): boolean {
   if (__DEV__) {
     validatePropertiesInDevelopment(tag, props);
+    validateControlTypesInDevelopment(domElement, tag, props);
     validateControlInDevelopment(domElement, tag, props);
   }
 

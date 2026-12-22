@@ -23,6 +23,9 @@
     "compare-apps": "node compare-apps.js",
     "check-fixtures": "node check-fixtures.js",
     "check-devtools": "node check-devtools.js",
-    "compare-hydration": "node compare-hydration.js"
+    "compare-hydration": "node compare-hydration.js",
+    "test-without": "node test-without.js",
+    "trace-app": "node trace-app.js",
+    "test-all": "node test-all.js"
   }
 }

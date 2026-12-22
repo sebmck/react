@@ -26,25 +26,26 @@ describe('ReactClassEquivalence', () => {
 });
 
 function runJest(testFile) {
-  const cwd = process.cwd();
-  const extension = process.platform === 'win32' ? '.cmd' : '';
-  const command = process.env.npm_lifecycle_event;
-  const defaultReporter = '--reporters=default';
-  const equivalenceReporter =
-    '--reporters=<rootDir>/scripts/jest/spec-equivalence-reporter/equivalenceReporter.js';
-  if (!command.startsWith('test')) {
-    throw new Error(
-      'Expected this test to run as a result of one of test commands.',
-    );
+  const config = process.env.JEST_CONFIG;
+  if (config === undefined) {
+    throw new Error('Expected this test to run with scripts/jest/jest-cli.js.');
   }
+  // The release channel and the other options are in our environment already.
   const result = spawnSync(
-    'yarn' + extension,
-    [command, testFile, defaultReporter, equivalenceReporter],
+    process.execPath,
+    [
+      'scripts/jest/jest.js',
+      '--config',
+      config,
+      testFile,
+      '--reporters=default',
+      '--reporters=<rootDir>/scripts/jest/spec-equivalence-reporter/equivalenceReporter.js',
+    ],
     {
-      cwd,
-      env: Object.assign({}, process.env, {
+      env: {
+        ...process.env,
         REACT_CLASS_EQUIVALENCE_TEST: 'true',
-      }),
+      },
     },
   );
 

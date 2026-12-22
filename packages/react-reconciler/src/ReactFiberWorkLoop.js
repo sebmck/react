@@ -200,6 +200,8 @@ import {
   DeferredLane,
   getLanesToRetrySynchronouslyOnError,
   upgradePendingLanesToSync,
+  lanesOfRunningActions,
+  peekRunningActionThenable,
   markRootSuspended as _markRootSuspended,
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
@@ -1892,8 +1894,22 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
 // avoid this problem. Perhaps all the root-marking functions should move into
 // the work loop.
 
+// Lanes that wait for an async action stay suspended when something else updates or
+// commits. So the action has to ping them, whatever they had suspended on before. A
+// listener from the render isn't enough: that can be for a lane that they rendered
+// together with, and which has finished since.
+function pingLanesWhenActionsFinish(root: FiberRoot): void {
+  let lanes = root.suspendedLanes & lanesOfRunningActions;
+  while (lanes !== NoLanes) {
+    const lane = pickArbitraryLane(lanes);
+    lanes = removeLanes(lanes, lane);
+    addPingListener(root, peekRunningActionThenable(lane) as any, lane);
+  }
+}
+
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
+  pingLanesWhenActionsFinish(root);
 
   if (enableInfiniteRenderLoopDetection) {
     // Check for recursive updates
@@ -4156,6 +4172,7 @@ function commitRoot(
     updatedLanes,
     suspendedRetryLanes,
   );
+  pingLanesWhenActionsFinish(root);
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
@@ -5365,6 +5382,17 @@ export function attachPingListener(
   wakeable: Wakeable,
   lanes: Lanes,
 ) {
+  if (addPingListener(root, wakeable, lanes)) {
+    workInProgressRootDidAttachPingListener = true;
+  }
+}
+
+// Returns false if there's one already.
+function addPingListener(
+  root: FiberRoot,
+  wakeable: Wakeable,
+  lanes: Lanes,
+): boolean {
   // Attach a ping listener
   //
   // The data might resolve before we have a chance to commit the fallback. Or,
@@ -5390,20 +5418,20 @@ export function attachPingListener(
       pingCache.set(wakeable, threadIDs);
     }
   }
-  if (!threadIDs.has(lanes)) {
-    workInProgressRootDidAttachPingListener = true;
-
-    // Memoize using the thread ID to prevent redundant listeners.
-    threadIDs.add(lanes);
-    const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
-    if (enableUpdaterTracking) {
-      if (isDevToolsPresent) {
-        // If we have pending work still, restore the original updaters
-        restorePendingUpdaters(root, lanes);
-      }
-    }
-    attachContextPreservingListener(wakeable, ping);
+  if (threadIDs.has(lanes)) {
+    return false;
   }
+  // Memoize using the thread ID to prevent redundant listeners.
+  threadIDs.add(lanes);
+  const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
+  if (enableUpdaterTracking) {
+    if (isDevToolsPresent) {
+      // If we have pending work still, restore the original updaters
+      restorePendingUpdaters(root, lanes);
+    }
+  }
+  attachContextPreservingListener(wakeable, ping);
+  return true;
 }
 
 // Attaches a listener that runs in the async context of the caller, not the

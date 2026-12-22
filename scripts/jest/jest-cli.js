@@ -285,26 +285,29 @@ function validateOptions() {
   }
 }
 
-function getCommandArgs() {
-  // Add the correct Jest config.
-  const args = ['./scripts/jest/jest.js', '--config'];
+function getConfig() {
   if (argv.project === 'devtools') {
-    args.push(devToolsConfig);
+    return devToolsConfig;
   } else if (argv.build) {
-    args.push(buildConfig);
+    return buildConfig;
   } else if (argv.persistent) {
-    args.push(persistentConfig);
+    return persistentConfig;
   } else if (isWWWConfig()) {
-    args.push(wwwConfig);
+    return wwwConfig;
   } else if (isXplatConfig()) {
-    args.push(xplatConfig);
+    return xplatConfig;
   } else if (isOSSConfig()) {
-    args.push(ossConfig);
+    return ossConfig;
   } else {
     // We should not get here.
     logError('Unrecognized release channel');
     process.exit(1);
   }
+}
+
+function getCommandArgs() {
+  // Add the correct Jest config.
+  const args = ['./scripts/jest/jest.js', '--config', getConfig()];
 
   // Set the debug options, if necessary.
   if (argv.debug) {
@@ -342,6 +345,9 @@ function getEnvars() {
     // Pass this flag through to the config environment
     // so the base config can conditionally load the console setup file.
     compactConsole: argv.compactConsole,
+
+    // For tests that run Jest themselves, with the same setup.
+    JEST_CONFIG: getConfig(),
   };
 
   if (argv.prod) {

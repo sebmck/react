@@ -2615,146 +2615,154 @@ describe('ReactFresh', () => {
     }
   });
 
+  const STRESS_TEST_TREE_COUNT = 13;
+
+  function createStressTestTrees() {
+    const HelloV1 = prepare(() => {
+      function Hello() {
+        return null;
+      }
+      $RefreshReg$(Hello, 'Hello');
+      $RefreshSig$(Hello, '1');
+      return Hello;
+    });
+
+    const Bailout = React.memo(({children}) => {
+      return children;
+    });
+
+    // Each of those renders three instances of HelloV1,
+    // but in different ways.
+    return [
+      <div>
+        <HelloV1 />
+        <div>
+          <HelloV1 />
+          <Bailout>
+            <HelloV1 />
+          </Bailout>
+        </div>
+      </div>,
+      <div>
+        <div>
+          <HelloV1>
+            <HelloV1 />
+          </HelloV1>
+          <HelloV1 />
+        </div>
+      </div>,
+      <div>
+        <span />
+        <HelloV1 />
+        <HelloV1 />
+        <HelloV1 />
+      </div>,
+      <div>
+        <HelloV1 />
+        <span />
+        <HelloV1 />
+        <HelloV1 />
+      </div>,
+      <div>
+        <div>foo</div>
+        <HelloV1 />
+        <div>
+          <HelloV1 />
+        </div>
+        <HelloV1 />
+        <span />
+      </div>,
+      <div>
+        <HelloV1>
+          <span />
+          Hello
+          <span />
+        </HelloV1>
+        ,
+        <HelloV1>
+          <>
+            <HelloV1 />
+          </>
+        </HelloV1>
+        ,
+      </div>,
+      <HelloV1>
+        <HelloV1>
+          <Bailout>
+            <span />
+            <HelloV1>
+              <span />
+            </HelloV1>
+            <span />
+          </Bailout>
+        </HelloV1>
+      </HelloV1>,
+      <div>
+        <span />
+        <HelloV1 key="0" />
+        <HelloV1 key="1" />
+        <HelloV1 key="2" />
+        <span />
+      </div>,
+      <div>
+        <span />
+        {null}
+        <HelloV1 key="1" />
+        {null}
+        <HelloV1 />
+        <HelloV1 />
+        <span />
+      </div>,
+      <div>
+        <HelloV1 key="2" />
+        <span />
+        <HelloV1 key="0" />
+        <span />
+        <HelloV1 key="1" />
+      </div>,
+      <div>
+        {[[<HelloV1 key="2" />]]}
+        <span>
+          <HelloV1 key="0" />
+          {[null]}
+          <HelloV1 key="1" />
+        </span>
+      </div>,
+      <div>
+        {['foo', <HelloV1 key="hi" />, null, <HelloV1 key="2" />]}
+        <span>
+          {[null]}
+          <HelloV1 key="x" />
+        </span>
+      </div>,
+      <HelloV1>
+        <HelloV1>
+          <span />
+          <Bailout>
+            <HelloV1>hi</HelloV1>
+            <span />
+          </Bailout>
+        </HelloV1>
+      </HelloV1>,
+    ];
+  }
+
   it('keeps a valid tree when forcing remount', async () => {
     if (__DEV__) {
-      const HelloV1 = prepare(() => {
-        function Hello() {
-          return null;
-        }
-        $RefreshReg$(Hello, 'Hello');
-        $RefreshSig$(Hello, '1');
-        return Hello;
-      });
-
-      const Bailout = React.memo(({children}) => {
-        return children;
-      });
-
-      // Each of those renders three instances of HelloV1,
-      // but in different ways.
-      const trees = [
-        <div>
-          <HelloV1 />
-          <div>
-            <HelloV1 />
-            <Bailout>
-              <HelloV1 />
-            </Bailout>
-          </div>
-        </div>,
-        <div>
-          <div>
-            <HelloV1>
-              <HelloV1 />
-            </HelloV1>
-            <HelloV1 />
-          </div>
-        </div>,
-        <div>
-          <span />
-          <HelloV1 />
-          <HelloV1 />
-          <HelloV1 />
-        </div>,
-        <div>
-          <HelloV1 />
-          <span />
-          <HelloV1 />
-          <HelloV1 />
-        </div>,
-        <div>
-          <div>foo</div>
-          <HelloV1 />
-          <div>
-            <HelloV1 />
-          </div>
-          <HelloV1 />
-          <span />
-        </div>,
-        <div>
-          <HelloV1>
-            <span />
-            Hello
-            <span />
-          </HelloV1>
-          ,
-          <HelloV1>
-            <>
-              <HelloV1 />
-            </>
-          </HelloV1>
-          ,
-        </div>,
-        <HelloV1>
-          <HelloV1>
-            <Bailout>
-              <span />
-              <HelloV1>
-                <span />
-              </HelloV1>
-              <span />
-            </Bailout>
-          </HelloV1>
-        </HelloV1>,
-        <div>
-          <span />
-          <HelloV1 key="0" />
-          <HelloV1 key="1" />
-          <HelloV1 key="2" />
-          <span />
-        </div>,
-        <div>
-          <span />
-          {null}
-          <HelloV1 key="1" />
-          {null}
-          <HelloV1 />
-          <HelloV1 />
-          <span />
-        </div>,
-        <div>
-          <HelloV1 key="2" />
-          <span />
-          <HelloV1 key="0" />
-          <span />
-          <HelloV1 key="1" />
-        </div>,
-        <div>
-          {[[<HelloV1 key="2" />]]}
-          <span>
-            <HelloV1 key="0" />
-            {[null]}
-            <HelloV1 key="1" />
-          </span>
-        </div>,
-        <div>
-          {['foo', <HelloV1 key="hi" />, null, <HelloV1 key="2" />]}
-          <span>
-            {[null]}
-            <HelloV1 key="x" />
-          </span>
-        </div>,
-        <HelloV1>
-          <HelloV1>
-            <span />
-            <Bailout>
-              <HelloV1>hi</HelloV1>
-              <span />
-            </Bailout>
-          </HelloV1>
-        </HelloV1>,
-      ];
-
-      await act(() => {
-        root.render(null);
-      });
-
+      const trees = createStressTestTrees();
+      expect(trees.length).toBe(STRESS_TEST_TREE_COUNT);
       for (let i = 0; i < trees.length; i++) {
         await runRemountingStressTest(trees[i]);
       }
+    }
+  });
 
-      // Then check that each tree is resilient to updates from another tree.
-      for (let i = 0; i < trees.length; i++) {
+  // Check that each tree is resilient to updates from another tree. This is a lot
+  // of work, so each tree is its own test to stay far from the time limit.
+  for (let i = 0; i < STRESS_TEST_TREE_COUNT; i++) {
+    it(`keeps a valid tree when forcing remount of other trees (${i})`, async () => {
+      if (__DEV__) {
+        const trees = createStressTestTrees();
         for (let j = 0; j < trees.length; j++) {
           await act(() => {
             root.render(null);
@@ -2766,8 +2774,8 @@ describe('ReactFresh', () => {
           await runRemountingStressTest(trees[i]);
         }
       }
-    }
-  }, 10000);
+    });
+  }
 
   async function runRemountingStressTest(tree) {
     await patch(() => {

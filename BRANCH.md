@@ -92,7 +92,7 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [can still crash](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [crash often](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
@@ -103,9 +103,9 @@ React has these too, but some of them only in its experimental channel. They'll 
 - **Input from before hydration isn't lost.** Someone types into a field of a page that was rendered on the server, before React has started. In React today, `onChange` never runs for that, and the next render can throw the text away. Here, `onChange` runs once React has started. It also works for checkboxes, radio buttons, selects and textareas, and there's nothing to turn on. `onChange` can also run while the page loads if the browser filled in a form. The React team [built this](https://github.com/react/react/pull/33129).
 - **`SuspenseList`** decides in which order the `Suspense` boundaries in it appear, so that content doesn't jump around while it loads.
 - **`Activity` and `ViewTransition`** are stable in React as well.
-- **`optimisticKey`** is a key for a list item that has no id yet. The item keeps its state when it gets the real one.
-- **`srcObject`** shows a camera or another stream in a `<video>`, without a ref.
-- **`onScrollEnd`** also works in browsers that don't have that event.
+- **`optimisticKey`** is a key for a list item that has no id yet, for example until a server has saved it. The item keeps its state when it gets the real one.
+- **Files and streams as `src`.** You can pass a `Blob` or `File` as the `src` of an `<img>`, `<video>` or `<audio>`, and React creates the URL and cleans it up. `<video>` and `<audio>` also take a stream, such as a camera, as in `<video src={stream} />`.
+- **`onScrollEnd`** also works in browsers that don't have that event. There, it runs 200 ms after scrolling stopped, once the mouse or finger is up.
 
 The old names `unstable_SuspenseList`, `unstable_Activity` and `unstable_ViewTransition` still work.
 
@@ -162,6 +162,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
 
+- **Dec 22, 08:27:** [Four features](https://github.com/sebmck/react/commit/5fc4ac659e) from React's experimental channel are [stable here](#features-that-are-stable-here): `optimisticKey`, files and streams as `src`, `onScrollEnd` in every browser, and `onChange` for what someone typed before React started. Bugs in all four are fixed, for example that React undid what someone had picked in a checkbox. They add 1.3 KB.
 - **Dec 22, 07:57:** Plain elements [don't have fibers](https://github.com/sebmck/react/commit/926e3d09d3) anymore. 10,000 rows take 8.9 MB after they mount instead of 11.7, and 9.6 MB after an update instead of 12.7. They also mount 12% faster. React today takes 11.7 and 21.0 MB. The bundle is 1.6 KB larger for it, now 89.8 KB.
 - **Dec 22, 07:53:** The bundle is [2.7 KB smaller](https://github.com/sebmck/react/commit/d933aabcb2), 88.2 KB instead of 90.9, because React DOM does many things in one place now instead of several. Updates that remove something on many levels at once [take half as long](https://github.com/sebmck/react/commit/214295eb30).
 - **Dec 22, 07:19:** Showing the fallbacks of 2,000 `Suspense` boundaries [takes 4.9 ms instead of 9.8](https://github.com/sebmck/react/commit/b0f18ce441), and [typing in a form with 1,000 inputs](https://github.com/sebmck/react/commit/d5260049bb) 0.007 ms instead of 0.064. React today takes 3.9 and 0.134. A memory leak and an error in a `<textarea>` are fixed too.
@@ -265,7 +266,7 @@ How well it behaves:
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **DevTools on this branch can still crash** when a `Suspense` boundary that was visible suspends again, and in the Profiler. Seven of their own tests fail because of that.
+- **DevTools on this branch crash often,** and we're fixing it. In 198 of 200 random apps they had an error, for example when a visible `Suspense` boundary suspends again. Seven of their own tests fail because of it.
 - **Small updates inside of a page are slower than in React today.** Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.16, a context that 1 of 2,000 rows reads 0.14 instead of 0.11, and a store that 4,000 components read 2.3 instead of 1.9. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.20.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
@@ -538,7 +539,6 @@ Most of the tests that used to fail here only did so with Node 26. They pass wit
 | Test | What goes wrong |
 | --- | --- |
 | `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
-| `ReactClassEquivalence` | It passes, but only if you start it with `yarn test` |
 | Two tests with very deep trees, in `ReactDOMFizzShellHydration` and `ReactDOMFizzServer` | Only with Node 26. Once the stack is used up, `__DEV__` "is not defined" |
 
 Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
@@ -651,6 +651,7 @@ Wrong or lost updates:
 - An element that became the only child was created again, so an input lost its text. Also found by the authors of T3 Code.
 - A `memo` component with its own comparison could keep a prop from before an urgent update.
 - If an update added a function or symbol as a child, the page showed its source, or the whole root unmounted.
+- If something else updated while a transition waited for an action, [the transition could wait forever](https://github.com/sebmck/react/commit/1f21e281d1). \*
 - If a store changed while a transition was paused, content that appeared again [showed the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. \*
 - A component could wait for the wrong promise, or get its value, after something before it couldn't be added directly.
 
