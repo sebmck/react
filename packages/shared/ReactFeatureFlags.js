@@ -121,6 +121,10 @@ export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
 // unstable_throttle={ms}>`.
 export const enableSuspenseThrottleConfig = __EXPERIMENTAL__;
 
+// `<Activity unstable_lazyHydration>` keeps the HTML from the server, and only
+// hydrates once something needs it: an event, an update or a context change.
+export const enableLazyHydration = __EXPERIMENTAL__;
+
 export const enableOptimisticKey = __EXPERIMENTAL__;
 
 /**

@@ -108,6 +108,7 @@ import {
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
   enableTransitionTracing,
+  enableLazyHydration,
   enableLegacyHidden,
   enableCPUSuspense,
   enableViewTransition,
@@ -1135,6 +1136,15 @@ function mountDehydratedActivityComponent(
 ): null | Fiber {
   // During the first pass, we'll bail out and not drill into the children.
   // Instead, we'll leave the content in place and try to hydrate it later.
+  if (
+    enableLazyHydration &&
+    workInProgress.pendingProps.unstable_lazyHydration === true
+  ) {
+    // There's nothing to do until something needs it. Events, updates and
+    // context changes schedule work on dehydrated boundaries themselves.
+    workInProgress.lanes = NoLanes;
+    return null;
+  }
   // We'll continue hydrating the rest at offscreen priority since we'll already
   // be showing the right content coming from the server, it is no rush.
   workInProgress.lanes = laneToLanes(OffscreenLane);

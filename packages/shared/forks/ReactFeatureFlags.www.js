@@ -105,6 +105,7 @@ export const enableDefaultTransitionIndicator: boolean = true;
 export const ownerStackLimit = 1e4;
 
 export const enableOptimisticKey: boolean = false;
+export const enableLazyHydration: boolean = false;
 
 // These flags are only used by eslint-plugin-react-hooks, which has its own
 // fork at ReactFeatureFlags.eslint-plugin.www.js with the www-specific values.

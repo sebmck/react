@@ -398,6 +398,7 @@ export type ActivityProps = {
   mode?: 'hidden' | 'visible' | null | void,
   children?: ReactNodeList,
   name?: string,
+  unstable_lazyHydration?: boolean,
 };
 
 export type SuspenseProps = {
