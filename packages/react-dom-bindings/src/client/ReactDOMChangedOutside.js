@@ -73,8 +73,11 @@ const initialLanguage = canUseDOM ? (document.documentElement as any).lang : '';
 // These are only about the current commit. It's null until something needs to know.
 let isTranslated: boolean | null = null;
 let checkedTexts = 0;
+// Texts can also be in a portal in an iframe, but what matters is the page of the root.
+let containerOfRoot: any = null;
 
-export function startCheckingTexts(): void {
+export function startCheckingTexts(container: any): void {
+  containerOfRoot = container;
   isTranslated = null;
   checkedTexts = 0;
 }
@@ -82,7 +85,9 @@ export function startCheckingTexts(): void {
 // Chrome and Firefox change the root element before they translate anything.
 function isPageTranslated(node: Node): boolean {
   if (isTranslated === null) {
-    const root = node.ownerDocument.documentElement;
+    const container = containerOfRoot || node;
+    // A document has no ownerDocument.
+    const root = (container.ownerDocument || container).documentElement;
     isTranslated =
       // It's null while an app that renders the whole document replaces it.
       root !== null &&
@@ -174,7 +179,7 @@ function repairParent(key: Fiber, hasFailed: boolean): boolean {
   );
   const fonts = others.filter(node => node.nodeName === 'FONT');
   // This forgets that a text was missing.
-  startCheckingTexts();
+  startCheckingTexts(parent);
   if (
     !hasFailed &&
     !isPageTranslated(parent) &&
@@ -242,6 +247,7 @@ setRepairPage(previousErrors => {
     }
   });
   changedParents.clear();
+  startCheckingTexts(null);
   restoreSelection(selection, null);
   setEnabled(wasEnabled);
   return errors;

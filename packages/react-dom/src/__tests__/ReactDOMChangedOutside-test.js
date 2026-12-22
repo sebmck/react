@@ -468,6 +468,35 @@ describe('ReactDOMChangedOutside', () => {
     );
   });
 
+  it('updates a translated page if texts in an iframe change first', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    const App = ({count}) => {
+      const rows = Array.from({length: 12}, (_, i) => (
+        <p key={i}>
+          {'Row '}
+          {count}
+        </p>
+      ));
+      return (
+        <>
+          {ReactDOM.createPortal(rows, iframe.contentDocument.body)}
+          {rows}
+        </>
+      );
+    };
+    try {
+      await render(<App count={1} />);
+      // This doesn't translate the iframe.
+      translators.Chrome(container);
+      await render(<App count={2} />);
+      expect(getText()).toBe('Row 2'.repeat(12));
+      expect(errors).toEqual([]);
+    } finally {
+      iframe.remove();
+    }
+  });
+
   // Random updates, with random changes from outside in between. With only one seed, it
   // prints the page after each step.
   const firstSeed = +(process.env.CHANGED_OUTSIDE_SEED || 1);

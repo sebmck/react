@@ -419,7 +419,7 @@ export function prepareForCommit(
 ): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   ReactBrowserEventEmitterSetEnabled(false);
-  startCheckingTexts();
+  startCheckingTexts(containerInfo);
   containerOfFocus = containerInfo;
   if (mayRunCallbacks !== false) {
     rememberFocus();
@@ -442,6 +442,8 @@ export function resetAfterCommit(containerInfo: Container): void {
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
+  // This doesn't keep the container in memory.
+  startCheckingTexts(null);
   stylesheetIndexes = null;
 }
 
