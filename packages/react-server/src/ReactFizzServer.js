@@ -415,6 +415,7 @@ export opaque type Request = {
   // onBrowserBailout is called when Fizz recovers by intentionally deferring
   // rendering to the browser.
   onBrowserBailout: (error: mixed, errorInfo: ThrownInfo) => void,
+  isAllReady: boolean, // whether onAllReady was called.
   // onAllReady is called when all pending task is done but it may not have flushed yet.
   // This is a good time to start writing if you want only HTML and no intermediate steps.
   onAllReady: () => void,
@@ -584,6 +585,7 @@ function RequestInstance(
   this.onError = onError === undefined ? defaultErrorHandler : onError;
   this.onBrowserBailout =
     onBrowserBailout === undefined ? noop : onBrowserBailout;
+  this.isAllReady = false;
   this.onAllReady = onAllReady === undefined ? noop : onAllReady;
   this.onShellReady = onShellReady === undefined ? noop : onShellReady;
   this.onShellError = onShellError === undefined ? noop : onShellError;
@@ -5418,8 +5420,25 @@ function completeAll(request: Request) {
   // the Preamble here in case it is ready for flushing
   preparePreamble(request);
 
+  request.isAllReady = true;
   const onAllReady = request.onAllReady;
   onAllReady();
+  if (request.status === CLOSED) {
+    // onShellReady has sent everything already.
+    releaseCallbacks(request);
+  }
+}
+
+// Async work that was started during the render, like a timer, can keep the request
+// in memory long after it's done. So we let go of the callbacks, because they often
+// hold on to the whole HTTP request and response.
+function releaseCallbacks(request: Request): void {
+  request.onError = defaultErrorHandler;
+  request.onBrowserBailout = noop;
+  request.onAllReady = noop;
+  request.onShellReady = noop;
+  request.onShellError = noop;
+  request.onFatalError = noop;
 }
 
 function queueCompletedSegment(
@@ -6689,15 +6708,9 @@ function flushCompletedQueues(
       // We need to stop flowing now because we do not want any async contexts which might call
       // float methods to initiate any flushes after this point
       stopFlowing(request);
-      // Async work that was started during the render, like a timer, can keep
-      // the request in memory long after this. So we let go of the callbacks,
-      // because they often hold on to the whole HTTP request and response.
-      request.onError = defaultErrorHandler;
-      request.onBrowserBailout = noop;
-      request.onAllReady = noop;
-      request.onShellReady = noop;
-      request.onShellError = noop;
-      request.onFatalError = noop;
+      if (request.isAllReady) {
+        releaseCallbacks(request);
+      }
     } else {
       completeWriting(destination);
       flushBuffered(destination);
