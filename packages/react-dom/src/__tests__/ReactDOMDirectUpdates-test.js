@@ -3527,8 +3527,6 @@ describe('ReactDOMDirectUpdates', () => {
       return children(count);
     }
 
-    // Not even for the lane, as long as nothing is stored in it. The next update uses that
-    // again.
     // @gate !__DEV__
     it('creates no collections', async () => {
       const created = [];
@@ -3560,6 +3558,53 @@ describe('ReactDOMDirectUpdates', () => {
         ReactDOM.flushSync(() => testRoot.unmount());
       } finally {
         Object.assign(global, originals);
+      }
+    });
+
+    it('uses the object of the lane again', async () => {
+      const {Session} = require('inspector');
+      const session = new Session();
+      session.connect();
+      // How many bytes this created in the function that takes a lane.
+      const measure = callback => {
+        let bytes = 0;
+        session.post('HeapProfiler.startSampling', {
+          samplingInterval: 1,
+          includeObjectsCollectedByMinorGC: true,
+          includeObjectsCollectedByMajorGC: true,
+        });
+        callback();
+        session.post('HeapProfiler.stopSampling', (error, result) => {
+          const nodes = [result.profile.head];
+          while (nodes.length > 0) {
+            const node = nodes.pop();
+            if (node.callFrame.functionName === 'holdLane') {
+              bytes += node.selfSize;
+            }
+            nodes.push(...node.children);
+          }
+        });
+        return bytes;
+      };
+      try {
+        await render(<Counter>{count => <b>{count}</b>}</Counter>);
+        ReactDOM.flushSync(() => update(1));
+        const bytes = measure(() => {
+          ReactDOM.flushSync(() => update(2));
+          ReactDOM.flushSync(() => update(3));
+        });
+        expect(container.innerHTML).toBe('<b>3</b>');
+        expect(bytes).toBe(0);
+        // Several at the same time need their own.
+        await act(() => {
+          const bytesOfTransitions = measure(() => {
+            React.startTransition(() => update(4));
+            ReactDOM.flushSync(() => update(5));
+          });
+          expect(bytesOfTransitions).toBeGreaterThan(0);
+        });
+      } finally {
+        session.disconnect();
       }
     });
 
