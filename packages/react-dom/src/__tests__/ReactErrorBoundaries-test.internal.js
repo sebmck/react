@@ -2617,6 +2617,80 @@ describe('ReactErrorBoundaries', () => {
     ]);
   });
 
+  // Each way of rendering again after an error, with what's around the boundary and in it.
+  it.each([
+    ['in an element', children => <div>{children}</div>],
+    ['at the top', children => children],
+    ['next to others', children => [<i key="a" />, children, <b key="b" />]],
+  ])(
+    'shows a message each time if the boundary only has componentDidCatch (%s)',
+    async (_, renderAround) => {
+      class DidCatchBoundary extends React.Component {
+        state = {error: null};
+        componentDidCatch(error) {
+          this.setState({error});
+        }
+        componentDidUpdate(prevProps) {
+          if (prevProps.count !== this.props.count && this.state.error) {
+            this.setState({error: null});
+          }
+        }
+        render() {
+          const {error} = this.state;
+          return error !== null
+            ? this.props.renderError(error)
+            : this.props.children;
+        }
+      }
+      const Throws = ({count}) => {
+        if (count % 3 !== 0) {
+          throw new Error('Error ' + count);
+        }
+        return 'Fine ' + count;
+      };
+      const Before = () => <span>Before</span>;
+      const messages = [
+        error => error.message,
+        error => <p>{error.message}</p>,
+        error => ['Failed: ', <p key="p">{error.message}</p>],
+      ];
+      for (let i = 0; i < messages.length; i++) {
+        let setCount;
+        const App = () => {
+          const [count, _setCount] = React.useState(0);
+          setCount = _setCount;
+          return renderAround(
+            <DidCatchBoundary
+              key="boundary"
+              count={count}
+              renderError={messages[i]}>
+              {[<Before key="before" />]}
+              <Throws count={count} />
+            </DidCatchBoundary>,
+          );
+        };
+        const container = document.createElement('div');
+        const root = ReactDOMClient.createRoot(container);
+        await act(() => root.render(<App />));
+        for (let count = 1; count < 10; count++) {
+          const update = () => setCount(count);
+          await act(() => {
+            if (count % 2 === 0) {
+              ReactDOM.flushSync(update);
+            } else {
+              update();
+            }
+          });
+          expect(container.textContent).toBe(
+            count % 3 === 0
+              ? 'BeforeFine ' + count
+              : (i === 2 ? 'Failed: ' : '') + 'Error ' + count,
+          );
+        }
+      }
+    },
+  );
+
   it('should warn if an error boundary with only componentDidCatch does not update state', async () => {
     class InvalidErrorBoundary extends React.Component {
       componentDidCatch(error, info) {

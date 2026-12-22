@@ -1738,12 +1738,9 @@ function connectUpdates(first: ListedUpdate | null): void {
 function clearDirectUpdates(workInProgress: Fiber): void {
   if ((workInProgress.flags & DirectUpdate) !== NoFlags) {
     workInProgress.deletions = null;
-    workInProgress.flags &= ~(
-      DirectUpdate |
-      HostUpdate |
-      Callback |
-      ChildDeletion
-    );
+    // It can have callbacks and effects of its own, like componentDidCatch. The flags for
+    // those stay, because it doesn't always render again after this.
+    workInProgress.flags &= ~(DirectUpdate | HostUpdate | ChildDeletion);
   }
 }
 
