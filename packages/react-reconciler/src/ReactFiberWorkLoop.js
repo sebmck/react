@@ -7,6 +7,14 @@
  * @flow
  */
 
+import {
+  MovesAreValid,
+  RenderHiddenTrees,
+  WaitForNewPlace,
+  checkMoves,
+  resetClaims,
+  resetUnmovable,
+} from './ReactFiberMovable';
 import {REACT_STRICT_MODE_TYPE} from 'shared/ReactSymbols';
 
 import type {
@@ -260,6 +268,7 @@ import {
   commitPassiveMountEffects,
   commitPassiveUnmountEffects,
   disappearLayoutEffectsForDEVValidation,
+  setIsRunningStrictEffects,
   reconnectPassiveEffects,
   reappearLayoutEffectsForDEVValidation,
   disconnectPassiveEffect,
@@ -1363,6 +1372,27 @@ export function performWorkOnRoot(
         break;
       }
 
+      if (exitStatus !== RootSuspendedAtTheShell) {
+        const moveStatus = checkMoves(
+          root,
+          finishedWork,
+          lanes,
+          exitStatus === RootSuspended,
+        );
+        if (moveStatus === WaitForNewPlace) {
+          // It's on the page already, so a transition waits, the same as if it had
+          // suspended without moving.
+          exitStatus = RootSuspendedWithDelay;
+        } else if (moveStatus !== MovesAreValid) {
+          if (moveStatus === RenderHiddenTrees) {
+            lanes = mergeLanes(lanes, OffscreenLane);
+          }
+          exitStatus = renderRootSync(root, lanes, false);
+          renderWasConcurrent = false;
+          continue;
+        }
+      }
+
       // We now have a consistent tree. The next step is either to commit it,
       // or, if something suspended, wait to commit it after a timeout.
       finishConcurrentRender(
@@ -1376,6 +1406,7 @@ export function performWorkOnRoot(
     break;
   } while (true);
 
+  resetUnmovable();
   ensureRootIsScheduled(root);
 }
 
@@ -2198,6 +2229,8 @@ function pauseUncommittedRenders(root: FiberRoot): void {
 }
 
 function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
+  resetClaims();
+  root.moves = null;
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
     // effects of another one still run.
@@ -4106,6 +4139,10 @@ function commitRoot(
   completedRenderEndTime: number, // Profiling-only
 ) {
   root.finishedRender = null;
+  if (root.moves !== null) {
+    // These still have it in its old place.
+    discardPausedRenders(root);
+  }
   if (__DEV__ && hasPotentialUseWarnings()) {
     clearUseWarningsOfRoot(root);
   }
@@ -5751,12 +5788,14 @@ function recursivelyTraverseAndDoubleInvokeEffectsInDEV(
 // Unconditionally disconnects and connects passive and layout effects.
 function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
   setIsStrictModeForDevtools(true);
+  setIsRunningStrictEffects(true);
   try {
     disappearLayoutEffectsForDEVValidation(fiber);
     disconnectPassiveEffect(fiber, false);
     reappearLayoutEffectsForDEVValidation(root, fiber.alternate, fiber);
     reconnectPassiveEffects(root, fiber, NoLanes, null, false, 0);
   } finally {
+    setIsRunningStrictEffects(false);
     setIsStrictModeForDevtools(false);
   }
 }

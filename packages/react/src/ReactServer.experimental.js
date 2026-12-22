@@ -18,6 +18,7 @@ import {
   REACT_SUSPENSE_LIST_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
+  REACT_MOVABLE_TYPE,
   REACT_OPTIMISTIC_KEY,
 } from 'shared/ReactSymbols';
 import {
@@ -67,6 +68,7 @@ export {
 export {
   Children,
   REACT_ACTIVITY_TYPE as Activity,
+  REACT_MOVABLE_TYPE as unstable_Movable,
   REACT_FRAGMENT_TYPE as Fragment,
   REACT_PROFILER_TYPE as Profiler,
   REACT_STRICT_MODE_TYPE as StrictMode,

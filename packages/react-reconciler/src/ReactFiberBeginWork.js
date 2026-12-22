@@ -43,6 +43,7 @@ import type {RootState} from './ReactFiberRoot';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 
+import {claimMovable, getContextsChangedByMove} from './ReactFiberMovable';
 import {
   markComponentRenderStarted,
   markComponentRenderStopped,
@@ -75,6 +76,7 @@ import {
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
+  MovableComponent,
 } from './ReactWorkTags';
 import {
   NoFlags,
@@ -223,6 +225,7 @@ import {
   hasChangedProvider,
   pushProvider,
   lazilyPropagateParentContextChanges,
+  propagateContextsChangedByMove,
   propagateParentContextChangesToDeferredTree,
   checkIfContextChanged,
   readContext,
@@ -1463,6 +1466,37 @@ function updateFragment(
 ) {
   const nextChildren = workInProgress.pendingProps;
   markRef(current, workInProgress);
+  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
+  return workInProgress.child;
+}
+
+function updateMovable(
+  prevCurrent: Fiber | null,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+) {
+  let current = prevCurrent;
+  const nextChildren = workInProgress.pendingProps.children;
+  if (current === null) {
+    const root: FiberRoot = getWorkInProgressRoot() as any;
+    current = claimMovable(root, workInProgress);
+    if (current === null) {
+      // The commit remembers where it is.
+      workInProgress.flags |= Update;
+    } else {
+      const contexts = getContextsChangedByMove(current, workInProgress);
+      if (contexts !== null) {
+        propagateContextsChangedByMove(workInProgress, contexts, renderLanes);
+      }
+      if (current.memoizedProps.children === nextChildren) {
+        return bailoutOnAlreadyFinishedWork(
+          current,
+          workInProgress,
+          renderLanes,
+        );
+      }
+    }
+  }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }
@@ -4483,6 +4517,8 @@ function beginWork(
     }
     case Fragment:
       return updateFragment(current, workInProgress, renderLanes);
+    case MovableComponent:
+      return updateMovable(current, workInProgress, renderLanes);
     case Mode:
       return updateMode(current, workInProgress, renderLanes);
     case Profiler:

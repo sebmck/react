@@ -285,6 +285,11 @@ export const suspendResource = $$$config.suspendResource;
 //     Singletons
 //     (optional)
 // -------------------
+export const supportsMoves = $$$config.supportsMoves;
+export const isSameKindOfHostContext = $$$config.isSameKindOfHostContext;
+export const createHoldingParent = $$$config.createHoldingParent;
+export const removeHoldingParent = $$$config.removeHoldingParent;
+export const setPreserveStateOnMove = $$$config.setPreserveStateOnMove;
 export const supportsSingletons = $$$config.supportsSingletons;
 export const resolveSingletonInstance = $$$config.resolveSingletonInstance;
 export const acquireSingletonInstance = $$$config.acquireSingletonInstance;

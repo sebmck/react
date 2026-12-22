@@ -1041,12 +1041,67 @@ const supportsMoveBefore =
   typeof window !== 'undefined' &&
   typeof window.Element.prototype.moveBefore === 'function';
 
+export const supportsMoves: boolean = true;
+
+// While a Movable moves, its nodes keep things like the content of an iframe if the
+// browser can do that. That only works if they're on the page before and after.
+let shouldPreserveState = false;
+
+export function setPreserveStateOnMove(shouldPreserve: boolean): void {
+  shouldPreserveState = shouldPreserve;
+}
+
+function canMoveBefore(
+  parentNode: Element | DocumentFragment,
+  child: Instance | TextInstance,
+): boolean {
+  return (
+    (supportsMoveBefore && child.parentNode !== null) ||
+    (shouldPreserveState &&
+      // $FlowFixMe[prop-missing]: We're doing the feature detection here.
+      typeof parentNode.moveBefore === 'function' &&
+      child.isConnected &&
+      parentNode.isConnected &&
+      child.ownerDocument === parentNode.ownerDocument)
+  );
+}
+
+export function isSameKindOfHostContext(
+  a: HostContext,
+  b: HostContext,
+): boolean {
+  return __DEV__
+    ? (a as any as HostContextDev).context ===
+        (b as any as HostContextDev).context
+    : a === b;
+}
+
+// Where the nodes are between their old parent and their new one. That may only be added
+// in the same commit, but they can't leave the page. If the browser can't move them
+// without that, this isn't on the page, so that they're only added once.
+export function createHoldingParent(rootContainer: Container): Instance {
+  const ownerDocument = getOwnerDocumentFromRootContainer(rootContainer);
+  const body: any = ownerDocument.body;
+  const holdingParent = ownerDocument.createElement('div');
+  if (body !== null && typeof body.moveBefore === 'function') {
+    body.appendChild(holdingParent);
+  }
+  return holdingParent;
+}
+
+export function removeHoldingParent(holdingParent: Instance): void {
+  const parentNode = holdingParent.parentNode;
+  if (parentNode !== null) {
+    parentNode.removeChild(holdingParent);
+  }
+}
+
 export function appendChild(
   parentInstance: Instance,
   child: Instance | TextInstance,
 ): void {
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+  if (canMoveBefore(parentInstance, child)) {
+    // $FlowFixMe[prop-missing]: We've checked this with canMoveBefore.
     parentInstance.moveBefore(child, null);
   } else {
     parentInstance.appendChild(child);
@@ -1106,8 +1161,8 @@ export function appendChildToContainer(
     container.nodeType === COMMENT_NODE
   ) {
     parentNode = container.parentNode as any;
-    if (supportsMoveBefore && child.parentNode !== null) {
-      // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+    if (canMoveBefore(parentNode, child)) {
+      // $FlowFixMe[prop-missing]: We've checked this with canMoveBefore.
       parentNode.moveBefore(child, container);
     } else {
       parentNode.insertBefore(child, container);
@@ -1118,8 +1173,8 @@ export function appendChildToContainer(
   } else {
     parentNode = container as any;
   }
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+  if (canMoveBefore(parentNode, child)) {
+    // $FlowFixMe[prop-missing]: We've checked this with canMoveBefore.
     parentNode.moveBefore(child, null);
   } else {
     parentNode.appendChild(child);
@@ -1149,8 +1204,8 @@ export function insertBefore(
   child: Instance | TextInstance,
   beforeChild: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+  if (canMoveBefore(parentInstance, child)) {
+    // $FlowFixMe[prop-missing]: We've checked this with canMoveBefore.
     parentInstance.moveBefore(child, beforeChild);
   } else {
     parentInstance.insertBefore(child, beforeChild);
@@ -1178,8 +1233,8 @@ export function insertInContainerBefore(
   } else {
     parentNode = container as any;
   }
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
+  if (canMoveBefore(parentNode, child)) {
+    // $FlowFixMe[prop-missing]: We've checked this with canMoveBefore.
     parentNode.moveBefore(child, beforeChild);
   } else {
     parentNode.insertBefore(child, beforeChild);

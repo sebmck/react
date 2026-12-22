@@ -48,6 +48,7 @@ export {
   startTransition,
   unstable_LegacyHidden,
   Activity,
+  unstable_Movable,
   unstable_Scope,
   unstable_SuspenseList,
   unstable_TracingMarker,

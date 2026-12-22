@@ -43,6 +43,7 @@ import {
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
+  MovableComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
 import {REACT_STRICT_MODE_TYPE} from 'shared/ReactSymbols';
@@ -95,6 +96,8 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
       return getWrappedName(type, type.render, 'ForwardRef');
     case Fragment:
       return 'Fragment';
+    case MovableComponent:
+      return 'Movable';
     case HostHoistable:
     case HostSingleton:
     case HostComponent:

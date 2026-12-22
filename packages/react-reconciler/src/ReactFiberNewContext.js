@@ -18,12 +18,14 @@ import type {Lanes} from './ReactFiberLane';
 import type {TransitionStatus} from './ReactFiberConfig';
 import type {Hook} from './ReactFiberHooks';
 
+import {isMovingWork} from './ReactFiberMovable';
 import {isPrimaryRenderer, HostTransitionContext} from './ReactFiberConfig';
 import {createCursor, push, pop} from './ReactFiberStack';
 import {
   ContextProvider,
   DehydratedFragment,
   SuspenseComponent,
+  MovableComponent,
 } from './ReactWorkTags';
 import {
   NoLanes,
@@ -380,6 +382,15 @@ function propagateContextChanges<T>(
   }
 }
 
+// Called if something has other parents than before.
+export function propagateContextsChangedByMove(
+  workInProgress: Fiber,
+  contexts: Array<ReactContext<any>>,
+  renderLanes: Lanes,
+): void {
+  propagateContextChanges(workInProgress, contexts, renderLanes, true);
+}
+
 export function lazilyPropagateParentContextChanges(
   current: Fiber,
   workInProgress: Fiber,
@@ -481,6 +492,10 @@ function propagateParentContextChanges(
           contexts = [HostTransitionContext];
         }
       }
+    }
+    if (parent.tag === MovableComponent && isMovingWork(parent)) {
+      // It had other parents before. This was compared when it began.
+      break;
     }
     parent = parent.return;
   }

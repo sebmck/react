@@ -92,6 +92,7 @@ import {
   OffscreenComponent,
   SimpleMemoComponent,
   SuspenseComponent,
+  MovableComponent,
 } from './ReactWorkTags';
 
 // Most of what components return are elements like `<div><b /><i /></div>`. They
@@ -1121,6 +1122,14 @@ export function getNextProps(child: Fiber, nextChild: any): any {
           ? nextChild
           : nextChild.props.children
         : OtherNode;
+    case MovableComponent:
+      if (
+        nextChild.props !== undefined &&
+        nextChild.props.name !== child.memoizedProps.name
+      ) {
+        return OtherNode;
+      }
+      break;
   }
   if (
     nextChild.$$typeof !== REACT_ELEMENT_TYPE ||

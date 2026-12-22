@@ -20,6 +20,7 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 
+import {getHoldingParent} from './ReactFiberMovable';
 import {
   MemoComponent,
   ClassComponent,
@@ -31,6 +32,7 @@ import {
   HostPortal,
   DehydratedFragment,
   SuspenseComponent,
+  MovableComponent,
 } from './ReactWorkTags';
 import {
   Callback,
@@ -552,7 +554,7 @@ export function commitShowHideHostTextInstance(node: Fiber, isHidden: boolean) {
   }
 }
 
-function isHostParent(fiber: Fiber): boolean {
+export function isHostParent(fiber: Fiber): boolean {
   return (
     fiber.tag === HostComponent ||
     fiber.tag === HostRoot ||
@@ -560,7 +562,8 @@ function isHostParent(fiber: Fiber): boolean {
     (supportsSingletons
       ? fiber.tag === HostSingleton && isSingletonScope(fiber.type)
       : false) ||
-    fiber.tag === HostPortal
+    fiber.tag === HostPortal ||
+    getHoldingParent(fiber) !== null
   );
 }
 
@@ -660,10 +663,10 @@ function insertOrAppendPlacementNodeIntoContainer(
     commitNewChildToFragmentInstances(node, parentFragmentInstances);
     trackHostMutation();
     return;
-  } else if (tag === HostPortal) {
+  } else if (tag === HostPortal || getHoldingParent(node) !== null) {
     // If the insertion itself is a portal, then we don't want to traverse
     // down its children. Instead, we'll get insertions from each child in
-    // the portal directly.
+    // the portal directly. What moves is inserted when that's finished.
     return;
   }
 
@@ -878,10 +881,10 @@ function insertOrAppendPlacementNode(
     commitNewChildToFragmentInstances(node, parentFragmentInstances);
     trackHostMutation();
     return;
-  } else if (tag === HostPortal) {
+  } else if (tag === HostPortal || getHoldingParent(node) !== null) {
     // If the insertion itself is a portal, then we don't want to traverse
     // down its children. Instead, we'll get insertions from each child in
-    // the portal directly.
+    // the portal directly. What moves is inserted when that's finished.
     return;
   }
 
@@ -935,6 +938,15 @@ function commitPlacement(finishedWork: Fiber): void {
   }
 
   switch (hostParentFiber.tag) {
+    case MovableComponent: {
+      insertOrAppendPlacementNode(
+        finishedWork,
+        getInsertionPoint(finishedWork),
+        getHoldingParent(hostParentFiber) as any,
+        parentFragmentInstances,
+      );
+      break;
+    }
     case HostSingleton: {
       if (supportsSingletons) {
         const parent: Instance = hostParentFiber.stateNode;

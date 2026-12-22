@@ -10,6 +10,7 @@
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
+import {takeNewParentsOfMoves} from './ReactFiberMovable';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
@@ -257,6 +258,30 @@ function settleChildren(
   }
 }
 
+// Everything in a parent that mounted is permanent already, except for what moved there.
+function settleMovedChildren(parent: Fiber): void {
+  let previous: Fiber | null = null;
+  let child = parent.child;
+  while (child !== null) {
+    const next: Fiber | null = child.sibling;
+    const permanent = child.alternate;
+    if (permanent !== null) {
+      settle(child, permanent, 0);
+      permanent.return = parent;
+      permanent.sibling = next;
+      if (previous === null) {
+        parent.child = permanent;
+      } else {
+        previous.sibling = permanent;
+      }
+      previous = permanent;
+    } else {
+      previous = child;
+    }
+    child = next;
+  }
+}
+
 // Called when the effects of a commit are done, and before anything renders. If a
 // callback like onRecoverableError renders right away, that has to start from
 // the permanent tree as well.
@@ -271,6 +296,10 @@ export function settlePermanentTree(): void {
     return;
   }
   settle(work, permanent, 0);
+  const newParents = takeNewParentsOfMoves();
+  if (newParents !== null) {
+    newParents.forEach(settleMovedChildren);
+  }
   while (deepWork.length > 0) {
     const deepPermanent: Fiber = deepWork.pop() as any;
     const deep: Fiber = deepWork.pop() as any;

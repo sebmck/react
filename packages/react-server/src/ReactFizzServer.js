@@ -178,6 +178,7 @@ import {
   REACT_SCOPE_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
+  REACT_MOVABLE_TYPE,
   REACT_OPTIMISTIC_KEY,
   REACT_RECOVERABLE_TYPE,
 } from 'shared/ReactSymbols';
@@ -3240,6 +3241,8 @@ function renderElement(
     case REACT_STRICT_MODE_TYPE:
     // $FlowFixMe[invalid-compare] -- falls through
     case REACT_PROFILER_TYPE:
+    // $FlowFixMe[invalid-compare] -- falls through
+    case REACT_MOVABLE_TYPE:
     // $FlowFixMe[invalid-compare] -- falls through
     case REACT_FRAGMENT_TYPE: {
       const prevKeyPath = task.keyPath;

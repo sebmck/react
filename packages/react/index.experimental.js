@@ -31,6 +31,7 @@ export {
   startTransition,
   optimisticKey,
   Activity,
+  unstable_Movable,
   Activity as unstable_Activity,
   unstable_SuspenseList,
   ViewTransition,

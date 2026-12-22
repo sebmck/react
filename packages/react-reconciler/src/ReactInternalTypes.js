@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {Move} from './ReactFiberMovable';
 import type {
   RefObject,
   ReactContext,
@@ -310,6 +311,11 @@ type BaseFiberRootProperties = {
   finishedRender: null | PausedRender,
   // What changed since, by permanent fiber.
   changedNodes: null | WeakMap<Fiber, NodeChanges>,
+
+  // What's mounted, by name.
+  movables: null | Map<string, Array<Fiber>>,
+  // What moves when the finished render commits.
+  moves: null | Array<Move>,
 };
 
 // The following attributes are only used by DevTools and are only present in DEV builds.

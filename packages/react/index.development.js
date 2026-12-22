@@ -47,6 +47,7 @@ export {
   startTransition,
   unstable_LegacyHidden,
   Activity,
+  unstable_Movable,
   ViewTransition,
   addTransitionType,
   unstable_Scope,

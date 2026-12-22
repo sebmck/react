@@ -73,6 +73,7 @@ import {
   Throw,
   ViewTransitionComponent,
   ActivityComponent,
+  MovableComponent,
 } from './ReactWorkTags';
 import {getComponentNameFromOwner} from 'react-reconciler/src/getComponentNameFromFiber';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
@@ -106,6 +107,7 @@ import {
   REACT_ELEMENT_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
+  REACT_MOVABLE_TYPE,
 } from 'shared/ReactSymbols';
 import {TransitionTracingMarker} from './ReactFiberTracingMarkerComponent';
 import {getHostContext} from './ReactFiberHostContext';
@@ -550,6 +552,10 @@ export function createFiberFromTypeAndProps(
       // $FlowFixMe[invalid-compare]
       case REACT_FRAGMENT_TYPE:
         return createFiberFromFragment(pendingProps.children, mode, lanes, key);
+      // $FlowFixMe[invalid-compare]
+      case REACT_MOVABLE_TYPE:
+        fiberTag = MovableComponent;
+        break;
       // $FlowFixMe[invalid-compare]
       case REACT_STRICT_MODE_TYPE:
         fiberTag = Mode;

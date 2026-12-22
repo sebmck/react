@@ -114,6 +114,8 @@ function FiberRootNode(
   this.pausedRenders = null;
   this.finishedRender = null;
   this.changedNodes = null;
+  this.movables = null;
+  this.moves = null;
 
   if (enableSuspenseThrottleConfig) {
     this.pendingRevealThrottleCutoff = -1;

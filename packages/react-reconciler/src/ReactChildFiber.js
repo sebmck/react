@@ -23,6 +23,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ThenableState} from './ReactFiberThenable';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
+import {isOtherMovable} from './ReactFiberMovable';
 import {createAddedInstances} from './ReactFiberDirectChildren';
 
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
@@ -677,7 +678,8 @@ function createChildReconciler(
     }
     if (current !== null) {
       if (
-        current.elementType === elementType ||
+        (current.elementType === elementType &&
+          !isOtherMovable(current, element.props)) ||
         // Keep this check inline so it only runs on the false path:
         (__DEV__
           ? isCompatibleFamilyForHotReloading(current, element)
@@ -1814,7 +1816,8 @@ function createChildReconciler(
           }
         } else {
           if (
-            child.elementType === elementType ||
+            (child.elementType === elementType &&
+              !isOtherMovable(child, element.props)) ||
             // Keep this check inline so it only runs on the false path:
             (__DEV__
               ? isCompatibleFamilyForHotReloading(child, element)

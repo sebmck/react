@@ -21,6 +21,16 @@ import type {
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import {
+  arePassiveEffectsDisconnected,
+  finishMoving,
+  getHoldingParent,
+  getMove,
+  startMoving,
+  trackMounted,
+  trackUnmounted,
+} from './ReactFiberMovable';
+import {
+  NoLanes,
   includesLoadingIndicatorLanes,
   includesOnlySuspenseyCommitEligibleLanes,
   includesOnlyViewTransitionEligibleLanes,
@@ -90,6 +100,7 @@ import {
   TracingMarkerComponent,
   ViewTransitionComponent,
   Fragment,
+  MovableComponent,
 } from './ReactWorkTags';
 import {
   NoFlags,
@@ -914,6 +925,28 @@ function commitLayoutEffectOnFiber(
       }
       break;
     }
+    case MovableComponent: {
+      const move = getMove(finishedWork);
+      if (move !== null && move.wasHidden) {
+        const prevOffscreenSubtreeWasHidden = offscreenSubtreeWasHidden;
+        offscreenSubtreeWasHidden = true;
+        recursivelyTraverseReappearLayoutEffects(
+          finishedRoot,
+          finishedWork,
+          supportsSingletons
+            ? IncludeHostSingletons | IncludeWorkInProgressEffects
+            : IncludeWorkInProgressEffects,
+        );
+        offscreenSubtreeWasHidden = prevOffscreenSubtreeWasHidden;
+        break;
+      }
+      recursivelyTraverseLayoutEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+      );
+      break;
+    }
     case Fragment:
       if (flags & Ref) {
         safelyAttachRef(finishedWork, finishedWork.return);
@@ -1514,6 +1547,15 @@ function commitDeletionEffects(
           hostParentIsContainer = false;
           break findParent;
         }
+        case MovableComponent: {
+          const holdingParent = getHoldingParent(parent);
+          if (holdingParent !== null) {
+            hostParent = holdingParent;
+            hostParentIsContainer = false;
+            break findParent;
+          }
+          break;
+        }
         case HostRoot:
         case HostPortal: {
           hostParent = parent.stateNode.containerInfo;
@@ -1868,6 +1910,15 @@ function commitDeletionEffectsOnFiber(
       }
       // Fallthrough
     }
+    case MovableComponent: {
+      trackUnmounted(finishedRoot, deletedFiber);
+      recursivelyTraverseDeletionEffects(
+        finishedRoot,
+        nearestMountedAncestor,
+        deletedFiber,
+      );
+      break;
+    }
     case Fragment: {
       if (!offscreenSubtreeWasHidden) {
         safelyDetachRef(deletedFiber, nearestMountedAncestor);
@@ -2111,7 +2162,10 @@ export function commitMutationEffects(
 
   resetComponentEffectTimers();
 
+  startMoving(root);
   commitMutationEffectsOnFiber(finishedWork, root, committedLanes);
+  resetInsertionPoints();
+  finishMoving(root, hideOrUnhideAllChildren);
   resetInsertionPoints();
 
   inProgressLanes = null;
@@ -2848,6 +2902,33 @@ function commitMutationEffectsOnFiber(
       }
       break;
     }
+    case MovableComponent: {
+      const move = getMove(finishedWork);
+      if (move === null) {
+        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+        commitReconciliationEffects(finishedWork, lanes);
+        if (current === null && flags & Update) {
+          trackMounted(root, finishedWork);
+        }
+        break;
+      }
+      // It's inserted after everything else, see finishMoving.
+      const prevOffscreenSubtreeWasHidden = offscreenSubtreeWasHidden;
+      offscreenSubtreeWasHidden = move.wasHidden;
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      offscreenSubtreeWasHidden = prevOffscreenSubtreeWasHidden;
+      move.isHidden = offscreenSubtreeIsHidden;
+      move.hasHiddenNodes = offscreenDirectParentIsHidden;
+      if (move.isHidden && !move.wasHidden) {
+        recursivelyTraverseDisappearLayoutEffects(
+          finishedWork,
+          supportsSingletons
+            ? IncludeHostSingletons
+            : NoLayoutEffectTraversalFlags,
+        );
+      }
+      break;
+    }
     case Fragment:
       if (flags & Ref) {
         if (!offscreenSubtreeWasHidden && current !== null) {
@@ -3168,6 +3249,13 @@ function recursivelyTraverseLayoutEffects(
   }
 }
 
+// StrictMode runs the effects of what mounted twice. What moved into it didn't mount.
+let isRunningStrictEffects: boolean = false;
+
+export function setIsRunningStrictEffects(isRunning: boolean): void {
+  isRunningStrictEffects = isRunning;
+}
+
 export function disappearLayoutEffectsForDEVValidation(finishedWork: Fiber) {
   if (__DEV__) {
     disappearLayoutEffects(finishedWork, NoLayoutEffectTraversalFlags);
@@ -3300,6 +3388,17 @@ function disappearLayoutEffects(
           }
         }
         safelyDetachRef(finishedWork, finishedWork.return);
+      }
+      recursivelyTraverseDisappearLayoutEffects(
+        finishedWork,
+        layoutEffectTraversalFlags,
+      );
+      break;
+    }
+    case MovableComponent: {
+      if (getMove(finishedWork) !== null) {
+        // It has already done that itself if it has to.
+        break;
       }
       recursivelyTraverseDisappearLayoutEffects(
         finishedWork,
@@ -3620,6 +3719,29 @@ function reappearLayoutEffects(
         safelyAttachRef(finishedWork, finishedWork.return);
         break;
       }
+      break;
+    }
+    case MovableComponent: {
+      const move = getMove(finishedWork);
+      if (move !== null && (isRunningStrictEffects || !move.wasHidden)) {
+        // It comes from a place where it was visible, so it's only updated.
+        if (!isRunningStrictEffects) {
+          const prevOffscreenSubtreeWasHidden = offscreenSubtreeWasHidden;
+          offscreenSubtreeWasHidden = false;
+          recursivelyTraverseLayoutEffects(
+            finishedRoot,
+            finishedWork,
+            inProgressLanes || NoLanes,
+          );
+          offscreenSubtreeWasHidden = prevOffscreenSubtreeWasHidden;
+        }
+        break;
+      }
+      recursivelyTraverseReappearLayoutEffects(
+        finishedRoot,
+        finishedWork,
+        layoutEffectTraversalFlags,
+      );
       break;
     }
     case Fragment: {
@@ -4432,6 +4554,32 @@ function commitPassiveMountOnFiber(
       }
       // Intentional fallthrough to next branch
     }
+    case MovableComponent: {
+      const move = getMove(finishedWork);
+      if (
+        move !== null &&
+        move.wasDisconnected &&
+        !arePassiveEffectsDisconnected(finishedWork)
+      ) {
+        recursivelyTraverseReconnectPassiveEffects(
+          finishedRoot,
+          finishedWork,
+          committedLanes,
+          committedTransitions,
+          true,
+          endTime,
+        );
+        break;
+      }
+      recursivelyTraversePassiveMountEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        committedTransitions,
+        endTime,
+      );
+      break;
+    }
     default: {
       recursivelyTraversePassiveMountEffects(
         finishedRoot,
@@ -4689,6 +4837,31 @@ export function reconnectPassiveEffects(
         break;
       }
       // Intentional fallthrough to next branch
+    }
+    case MovableComponent: {
+      const move = getMove(finishedWork);
+      if (move !== null && (isRunningStrictEffects || !move.wasDisconnected)) {
+        // It comes from a place where they were connected, so they're only updated.
+        if (!isRunningStrictEffects) {
+          recursivelyTraversePassiveMountEffects(
+            finishedRoot,
+            finishedWork,
+            committedLanes,
+            committedTransitions,
+            endTime,
+          );
+        }
+        break;
+      }
+      recursivelyTraverseReconnectPassiveEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        committedTransitions,
+        includeWorkInProgressEffects,
+        endTime,
+      );
+      break;
     }
     default: {
       recursivelyTraverseReconnectPassiveEffects(
@@ -5201,6 +5374,19 @@ function commitPassiveUnmountOnFiber(finishedWork: Fiber): void {
 
       break;
     }
+    case MovableComponent: {
+      const move = getMove(finishedWork);
+      if (
+        move !== null &&
+        !move.wasDisconnected &&
+        arePassiveEffectsDisconnected(finishedWork)
+      ) {
+        recursivelyTraverseDisconnectPassiveEffects(finishedWork, true);
+      } else {
+        recursivelyTraversePassiveUnmountEffects(finishedWork);
+      }
+      break;
+    }
     default: {
       recursivelyTraversePassiveUnmountEffects(finishedWork);
       break;
@@ -5333,6 +5519,16 @@ export function disconnectPassiveEffect(
       } else {
         // The effects are already disconnected.
       }
+      break;
+    }
+    case MovableComponent: {
+      if (isRunningStrictEffects && getMove(finishedWork) !== null) {
+        break;
+      }
+      recursivelyTraverseDisconnectPassiveEffects(
+        finishedWork,
+        includeWorkInProgressEffects,
+      );
       break;
     }
     default: {

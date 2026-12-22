@@ -72,6 +72,7 @@ import {
   TracingMarkerComponent,
   ViewTransitionComponent,
   ActivityComponent,
+  MovableComponent,
 } from './ReactWorkTags';
 import {
   Added,
@@ -271,6 +272,12 @@ function appendAllChildren(
         // down its children. Instead, we'll get insertions from each child in
         // the portal directly.
         // If we have a HostSingleton it will be placed independently
+      } else if (
+        node.tag === MovableComponent &&
+        (node.flags & Placement) !== NoFlags
+      ) {
+        // It's moving here, but until this commits, it's still in its old place. Nothing
+        // else in a new parent is placed on its own.
       } else if (node.child !== null) {
         node.child.return = node;
         node = node.child;
@@ -1282,6 +1289,7 @@ function completeWork(
     case Profiler:
     case ContextConsumer:
     case MemoComponent:
+    case MovableComponent:
       bubbleProperties(workInProgress);
       return null;
     case ClassComponent: {
