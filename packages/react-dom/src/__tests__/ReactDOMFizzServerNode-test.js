@@ -1219,4 +1219,46 @@ describe('ReactDOMFizzServerNode', () => {
     ).toEqual([]);
     expect(resource).not.toBe(undefined);
   });
+
+  it('keeps everything in a deep tree if the stack overflows several times', async () => {
+    if (__DEV__) {
+      // Reading __DEV__ throws a ReferenceError in Jest if the stack is full.
+      return;
+    }
+    // Overflows at a different place every time, also while React handles one.
+    function Leaf({id}) {
+      function recurse(depth) {
+        return depth === 0 ? id : recurse(depth - 1);
+      }
+      return <i>{recurse(id % 50)}</i>;
+    }
+    const count = 3000;
+    let tree = null;
+    for (let i = count - 1; i >= 0; i--) {
+      tree = (
+        <div>
+          <Leaf id={i} />
+          {tree}
+          <b>{i}</b>
+        </div>
+      );
+    }
+    const errors = [];
+    const {writable, output, completed} = getTestWritable();
+    await act(() => {
+      ReactDOMFizzServer.renderToPipeableStream(tree, {
+        onError(error) {
+          errors.push(error.message);
+        },
+      }).pipe(writable);
+    });
+    await completed;
+    expect(errors).toEqual([]);
+    const ids = Array.from({length: count}, (_, i) => i);
+    // A comment can follow the text if the stack overflowed there.
+    const getIds = regex =>
+      Array.from(output.result.matchAll(regex), match => +match[1]);
+    expect(getIds(/<i>(\d+)/g)).toEqual(ids);
+    expect(getIds(/<b>(\d+)/g)).toEqual(ids.reverse());
+  });
 });
