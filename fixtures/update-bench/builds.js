@@ -84,7 +84,7 @@ async function bundleWithBuild(build, file, options) {
         name: 'react-from-build',
         setup(bundler) {
           bundler.onResolve(
-            {filter: /^(react|react-dom|scheduler)(\/|$)/},
+            {filter: /^(react|react-dom|react-refresh|scheduler)(\/|$)/},
             args => ({
               path: resolveInBuild(
                 build,

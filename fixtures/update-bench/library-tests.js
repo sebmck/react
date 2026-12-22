@@ -1,0 +1,467 @@
+'use strict';
+
+// Runs the tests of many libraries with a build of React, and prints what fails, but
+// not with React today and not on purpose. It needs Linux.
+//
+//   LIBRARIES=/tmp/libraries node library-tests.js /tmp/after
+//
+// The libraries aren't a part of this repository. This downloads and installs those
+// that aren't in the folder yet, without running the scripts of their packages. They're
+// other people's code, so their tests can't use the network, and only see their own
+// folder. See library-tests/sandbox.sh. It uses `aube` and `yarn` 1, and the browsers
+// that Playwright has installed:
+//
+//   LIBRARIES=/tmp/libraries node library-tests.js --install
+//
+// They need more packages than other scripts, for development and production:
+//
+//   COMPLETE=1 CHANNEL=stable yarn build-react /tmp/after
+//
+//   --only radix mui   Only some libraries.
+//   --save             The build is React today: remember what fails with it.
+//   CORES=32           How many cores it can use. Without this, all of them.
+//
+// If a test fails, its file runs two more times, and it only counts if it fails each
+// time. A suite also fails if it runs fewer tests than before, or none.
+
+const {execFileSync, spawn, spawnSync} = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const libraries = require('./library-tests/libraries');
+
+const HERE = path.join(__dirname, 'library-tests');
+const TODAY_FILE = path.join(HERE, 'today.json');
+const ATTEMPTS = 3;
+const TIME_LIMIT = 10 * 60 * 1000;
+// Versions that are older than these don't work with these packages of React today.
+const OLDEST_REACT = {
+  react: 18,
+  'react-dom': 18,
+  'react-is': 19,
+  'react-test-renderer': 18,
+  scheduler: 0.23,
+};
+
+const folder = path.resolve(process.env.LIBRARIES || 'libraries');
+const cores = Number(process.env.CORES || os.availableParallelism());
+
+function findTools() {
+  const find = name => {
+    const {stdout, status} = spawnSync('which', [name], {encoding: 'utf8'});
+    if (status !== 0) {
+      throw new Error(`Install ${name} first.`);
+    }
+    return path.dirname(fs.realpathSync(stdout.trim()));
+  };
+  const upFromBin = tool =>
+    path.basename(tool) === 'bin' ? path.dirname(tool) : tool;
+  return [find('node'), find('aube'), find('yarn')].map(upFromBin).join('\n');
+}
+
+// The sandbox leaves a folder that nobody can read, and fs.rmSync never ends then.
+function removeFolder(name) {
+  execFileSync('rm', ['-rf', name]);
+}
+
+const running = new Set();
+
+// Several of these scripts can run at once.
+function getRunFolder(run) {
+  return path.join(folder, 'runs', `${process.pid}-${run}`);
+}
+
+// Resolves to whether it succeeded.
+function runInSandbox(library, run, command, {suiteCores = 4, ...env}) {
+  const runFolder = getRunFolder(run);
+  removeFolder(runFolder);
+  fs.mkdirSync(path.join(runFolder, 'tmp'), {recursive: true});
+  fs.copyFileSync(
+    path.join(HERE, 'jest-reporter.js'),
+    path.join(runFolder, 'tmp/jest-reporter.js')
+  );
+  const log = fs.openSync(path.join(folder, 'logs', `${run}.txt`), 'w');
+  return new Promise(resolve => {
+    const child = spawn(path.join(HERE, 'sandbox.sh'), [], {
+      stdio: ['ignore', log, log],
+      detached: true,
+      env: {
+        PATH: process.env.PATH,
+        HOME: os.homedir(),
+        FOLDER: folder,
+        LIBRARY: library,
+        RUN: path.basename(runFolder),
+        COMMAND: command,
+        CORES: String(suiteCores),
+        TOOLS: tools,
+        BROWSERS:
+          process.env.PLAYWRIGHT_BROWSERS_PATH ||
+          path.join(os.homedir(), '.cache/ms-playwright'),
+        ...env,
+      },
+    });
+    running.add(child);
+    const stop = () => process.kill(-child.pid, 'SIGKILL');
+    const timer = setTimeout(stop, TIME_LIMIT);
+    child.on('close', code => {
+      running.delete(child);
+      clearTimeout(timer);
+      fs.closeSync(log);
+      resolve(code === 0);
+    });
+  });
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    for (const child of running) {
+      process.kill(-child.pid, 'SIGKILL');
+    }
+    process.exit(1);
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Installing
+// -----------------------------------------------------------------------------
+
+function findCopiesOfReact(source) {
+  const copies = [];
+  const search = parent => {
+    for (const entry of fs.readdirSync(parent, {withFileTypes: true})) {
+      const child = path.join(parent, entry.name);
+      if (!entry.isDirectory() || entry.name === '.git') {
+        continue;
+      }
+      if (
+        path.basename(parent) === 'node_modules' &&
+        OLDEST_REACT.hasOwnProperty(entry.name)
+      ) {
+        const manifest = path.join(child, 'package.json');
+        const {version} = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        if (parseFloat(version) >= OLDEST_REACT[entry.name]) {
+          copies.push(path.relative(source, child));
+        }
+        continue;
+      }
+      search(child);
+    }
+  };
+  search(source);
+  return copies;
+}
+
+async function install(name) {
+  const {repository, tag, commit, edits = [], ...library} = libraries[name];
+  const source = path.join(folder, 'sources', name);
+  const marker = path.join(folder, 'copies', `${name}-${commit}.txt`);
+  if (fs.existsSync(marker)) {
+    return true;
+  }
+  console.log(`${name}: installing ${tag}`);
+  removeFolder(source);
+  const git = args => execFileSync('git', args, {encoding: 'utf8'}).trim();
+  git([
+    ...['-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth=1'],
+    ...['--branch', tag, `https://github.com/${repository}`, source],
+  ]);
+  const actual = git(['-C', source, 'rev-parse', 'HEAD']);
+  if (actual !== commit) {
+    console.log(`${name}: ${tag} is another commit now, ${actual}`);
+    return false;
+  }
+  for (const [file, from, to] of edits) {
+    const fullPath = path.join(source, file);
+    const code = from === null ? '' : fs.readFileSync(fullPath, 'utf8');
+    const edited = from === null ? to : code.replace(from, to);
+    if (edited === code) {
+      throw new Error(`There's nothing to replace in ${file} of ${name}.`);
+    }
+    fs.writeFileSync(fullPath, edited);
+  }
+  const steps = [['install', library.install, {NETWORK: '1', WRITE: '1'}]];
+  if (library.build !== undefined) {
+    steps.push(['build', `${ADD_COMMANDS} ${library.build}`, {WRITE: '1'}]);
+  }
+  for (const [step, command, options] of steps) {
+    const run = `${name}-${step}`;
+    const succeeded = await runInSandbox(name, run, command, options);
+    removeFolder(getRunFolder(run));
+    if (!succeeded) {
+      console.log(`${name}: ${step} failed, see ${folder}/logs/${run}.txt`);
+      return false;
+    }
+  }
+  fs.writeFileSync(marker, findCopiesOfReact(source).join('\n'));
+  return true;
+}
+
+// Makes the commands of the packages available that the current folder has, like a
+// package manager.
+const ADD_COMMANDS =
+  'export PATH=node_modules/.bin:/mnt/library/node_modules/.bin:$PATH;';
+
+// -----------------------------------------------------------------------------
+// Running
+// -----------------------------------------------------------------------------
+
+// Vitest and Jest write the same kind of report. Returns the status of each test, with
+// its file and name.
+function readReport(run) {
+  const file = path.join(getRunFolder(run), 'tmp/result.json');
+  const tests = new Map();
+  if (!fs.existsSync(file)) {
+    return tests;
+  }
+  const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const add = (testFile, name, status, message) =>
+    tests.set(`${testFile} > ${name}`, {file: testFile, name, status, message});
+  for (const result of report.testResults || []) {
+    const testFile = result.name.replace('/mnt/library/', '');
+    if (result.status === 'failed' && result.assertionResults.length === 0) {
+      add(testFile, '(the whole file)', 'failed', result.message);
+    }
+    for (const test of result.assertionResults) {
+      add(testFile, test.fullName, test.status, test.failureMessages?.[0]);
+    }
+  }
+  // Playwright has groups in groups.
+  const addGroup = (group, names) => {
+    for (const spec of group.specs || []) {
+      const error = spec.tests[0]?.results[0]?.error;
+      add(
+        spec.file,
+        [...names, spec.title].join(' '),
+        spec.ok ? 'passed' : 'failed',
+        error?.message
+      );
+    }
+    for (const inner of group.suites || []) {
+      addGroup(inner, [...names, inner.title]);
+    }
+  };
+  for (const group of report.suites || []) {
+    addGroup(group, []);
+  }
+  return tests;
+}
+
+function getFailed(tests) {
+  return [...tests].filter(([, test]) => test.status === 'failed');
+}
+
+async function runSuite({library, suite, name}, build, today) {
+  const different = Object.values(suite.different || {}).flat();
+  const isKnown = (id, test) =>
+    today !== undefined &&
+    (today.failed.includes(id) ||
+      different.some(name =>
+        name.endsWith(' ') ? test.name.startsWith(name) : test.name === name
+      ));
+  const copies = fs.readFileSync(
+    path.join(folder, 'copies', `${library}-${libraries[library].commit}.txt`),
+    'utf8'
+  );
+  const command =
+    ADD_COMMANDS +
+    (suite.folder ? ` cd ${suite.folder};` : '') +
+    ` ${suite.command}`;
+  let all;
+  // The failures so far, with the message of the first time.
+  let failures;
+  let files = '';
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const run = `${name.replace(/\W+/g, '-')}-${attempt}`;
+    await runInSandbox(library, run, command, {
+      REACT: build,
+      COPIES: copies,
+      FILES: files,
+      suiteCores: suite.cores,
+    });
+    const tests = readReport(run);
+    removeFolder(getRunFolder(run));
+    const failed = getFailed(tests).filter(([id, test]) => !isKnown(id, test));
+    if (attempt === 1) {
+      all = tests;
+      failures = new Map(failed);
+    } else {
+      for (const id of failures.keys()) {
+        if (tests.has(id) && tests.get(id).status !== 'failed') {
+          failures.delete(id);
+        }
+      }
+    }
+    if (failures.size === 0) {
+      break;
+    }
+    // Only the names of the files, because these are patterns, and are in a folder.
+    files = [...new Set([...failures.values()].map(test => test.file))]
+      .map(file => path.basename(file))
+      .join(' ');
+  }
+  return {tests: all.size, failures};
+}
+
+// Starts the ones that use the most cores first, as long as there are enough.
+async function runAll(jobs, onDone) {
+  const waiting = [...jobs].sort((a, b) => b.cores - a.cores);
+  let free = Math.max(cores, 8);
+  await new Promise(resolve => {
+    let active = 0;
+    const next = () => {
+      if (waiting.length === 0 && active === 0) {
+        resolve();
+      }
+      for (let i = 0; i < waiting.length; ) {
+        if (waiting[i].cores > free) {
+          i++;
+          continue;
+        }
+        const [job] = waiting.splice(i, 1);
+        free -= job.cores;
+        active++;
+        job
+          .run()
+          .catch(error => ({error}))
+          .then(result => {
+            free += job.cores;
+            active--;
+            onDone(job, result);
+            next();
+          });
+      }
+    };
+    next();
+  });
+}
+
+let tools;
+
+async function main() {
+  const args = process.argv.slice(2);
+  const flags = ['--install', '--save'].filter(flag => args.includes(flag));
+  const rest = args.filter(arg => !flags.includes(arg));
+  const only = rest.includes('--only')
+    ? rest.splice(rest.indexOf('--only')).slice(1)
+    : Object.keys(libraries);
+  const unknown = only.filter(name => !libraries.hasOwnProperty(name));
+  const [build] = rest;
+  if (
+    unknown.length > 0 ||
+    (build === undefined && !flags.includes('--install'))
+  ) {
+    console.error(
+      unknown.length > 0
+        ? `There's no library ${unknown.join(', ')}.`
+        : 'Usage: LIBRARIES=<folder> node library-tests.js <build>'
+    );
+    process.exit(2);
+  }
+  if (process.platform !== 'linux') {
+    console.error('This needs Linux, because the tests run in a sandbox.');
+    process.exit(2);
+  }
+  for (const name of ['react-dom/test-utils.js', 'react-test-renderer']) {
+    if (build !== undefined && !fs.existsSync(path.join(build, name))) {
+      console.error(`${build} doesn't have ${name}. Build it with COMPLETE=1.`);
+      process.exit(2);
+    }
+  }
+  tools = findTools();
+  for (const name of ['sources', 'homes', 'runs', 'logs', 'copies']) {
+    fs.mkdirSync(path.join(folder, name), {recursive: true});
+  }
+
+  let hasFailed = false;
+  const installed = [];
+  await runAll(
+    only.map(name => ({name, cores: 8, run: () => install(name)})),
+    ({name}, result) => {
+      if (result === true) {
+        installed.push(name);
+      } else {
+        console.log(`${name}: ${result ? result.error : "it isn't installed"}`);
+        hasFailed = true;
+      }
+    }
+  );
+
+  if (build !== undefined) {
+    const isSaving = flags.includes('--save');
+    const today = JSON.parse(fs.readFileSync(TODAY_FILE, 'utf8'));
+    const jobs = [];
+    for (const library of installed) {
+      for (const [name, suite] of Object.entries(libraries[library].suites)) {
+        const known = isSaving ? undefined : today[name];
+        jobs.push({
+          name,
+          cores: suite.cores || 4,
+          run: () =>
+            runSuite(
+              {library, suite, name},
+              fs.realpathSync(build),
+              known || {failed: [], tests: 0}
+            ),
+        });
+      }
+    }
+    let count = 0;
+    let known = 0;
+    let suites = 0;
+    await runAll(jobs, ({name}, {tests, failures, error}) => {
+      if (error) {
+        throw error;
+      }
+      suites++;
+      count += tests;
+      if (isSaving) {
+        today[name] = {tests, failed: [...failures.keys()].sort()};
+        console.log(`${name}: ${tests} tests, ${failures.size} fail`);
+        return;
+      }
+      const expected = today[name]?.tests || 0;
+      known += today[name]?.failed.length || 0;
+      if (tests === 0 || tests < expected) {
+        hasFailed = true;
+        console.log(
+          `\n${name}: only ${tests} of ${expected} tests ran.` +
+            ` See ${folder}/logs/${name.replace(/\W+/g, '-')}-1.txt`
+        );
+      }
+      if (failures.size > 0) {
+        hasFailed = true;
+        const log = path.join(
+          folder,
+          `logs/${name.replace(/\W+/g, '-')}-failures.txt`
+        );
+        fs.writeFileSync(
+          log,
+          [...failures]
+            .map(([id, test]) => `${id}\n${test.message}\n`)
+            .join('\n')
+        );
+        console.log(`\n${name}: ${failures.size} new, see ${log}`);
+        for (const [id, {message = ''}] of failures) {
+          const line = message
+            .split('\n')
+            .find(text => /\S/.test(text) && !text.includes('failed to run'));
+          console.log(`  ${id}\n    ${(line || '').trim().slice(0, 200)}`);
+        }
+      }
+    });
+    if (isSaving) {
+      const sorted = Object.fromEntries(
+        Object.entries(today).sort(([a], [b]) => (a < b ? -1 : 1))
+      );
+      fs.writeFileSync(TODAY_FILE, JSON.stringify(sorted, null, 2) + '\n');
+    } else {
+      console.log(
+        `\n${count} tests in ${suites} suites, ${known} of them fail with React today.` +
+          (hasFailed ? '' : ' Nothing new failed.')
+      );
+    }
+  }
+  process.exit(hasFailed ? 1 : 0);
+}
+
+main();
