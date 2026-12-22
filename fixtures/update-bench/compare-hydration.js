@@ -50,9 +50,16 @@
  *   only counted. That's why the first build has to be the one that is known to
  *   be right.
  *
+ *   It searches for at most 20 seconds for each app, and says which ones took longer.
+ *   If only one build has an uncaught error, it doesn't search.
+ *
  *   What's left can still be fine, for example if one build does in one commit
  *   what the other one does in two. So look at each difference before you call it
  *   a bug.
+ *
+ * If an app never ends
+ *
+ *   After 60 seconds in one step, it says which app and which build are stuck, and stops.
  *
  * What it can't check
  *
@@ -66,6 +73,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const {Worker} = require('worker_threads');
 // This comes from the root of the repository.
 const {JSDOM} = require('jsdom');
 const {findBuilds} = require('./builds');
@@ -94,6 +102,10 @@ const TIME_BETWEEN_ATTEMPTS = 600;
 // has to be more than an app has, for a build that had almost nothing left.
 const MAX_STOP_DISTANCE = 200;
 const MAX_ATTEMPTS = 500;
+// If every app is different, that would take hours. So this ends the search for one app.
+const MAX_SEARCH_TIME = 20 * 1000;
+// If one step of an app takes this long, it never ends.
+const MAX_STEP_TIME = 60 * 1000;
 
 const ERROR_MESSAGES = require('../../scripts/error-codes/codes.json');
 
@@ -236,6 +248,32 @@ function workOnComponents(session, componentCount) {
 // run, and did something else.
 const NOT_AS_EXPECTED = new Error('This run is not as expected.');
 
+// If React never ends a loop, nothing else runs in this thread. So another one waits for
+// a message after each step, and ends everything if there's none.
+function startWatching() {
+  const worker = new Worker(
+    `
+      const fs = require('fs');
+      const {parentPort, workerData} = require('worker_threads');
+      let timer = null;
+      parentPort.on('message', what => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          fs.writeSync(2, '\\nThis is stuck: ' + what + '\\n');
+          process.kill(process.pid, 'SIGKILL');
+        }, workerData);
+      });
+    `,
+    {eval: true, workerData: MAX_STEP_TIME}
+  );
+  worker.unref();
+  return worker;
+}
+
+function reportProgress({watcher, name, seed, steps}) {
+  watcher.postMessage(`seed ${seed} with build ${name}, step ${steps.length}`);
+}
+
 // What's compared after each step. This also empties the logs for the next one.
 function saveStep(session, description) {
   const {app, window, root, reportedErrors, serverElements} = session;
@@ -253,6 +291,7 @@ function saveStep(session, description) {
     errors: reportedErrors.splice(0),
   };
   session.steps.push(step);
+  reportProgress(session);
   if (session.expectedRun !== null) {
     const expectedStep = session.expectedRun.steps[session.steps.length - 1];
     if (compareStep(step, expectedStep) !== null) {
@@ -666,6 +705,7 @@ function createCounts() {
 }
 
 async function runApp(
+  watcher,
   version,
   seed,
   tree,
@@ -697,6 +737,9 @@ async function runApp(
     app,
     // The app was made with the same seed, so continue with other numbers.
     random: createRandom(seed + 100000),
+    watcher,
+    name: version.name,
+    seed,
     reportedErrors,
     didCrash: false,
     laterHTML: [...page.laterHTML],
@@ -719,6 +762,7 @@ async function runApp(
   Object.defineProperty(window.document, 'readyState', {
     get: () => (session.isLoading ? 'loading' : 'complete'),
   });
+  reportProgress(session);
   try {
     await runSteps(session, createComponents(react, app), tree, page);
   } catch (error) {
@@ -746,15 +790,32 @@ async function runApp(
   };
 }
 
+function hasUncaughtError(run, stepIndex) {
+  const step = run.steps[stepIndex];
+  return (
+    step !== undefined &&
+    (step.errors.length > 0 ||
+      step.log.some(line => line.startsWith('uncaught ')))
+  );
+}
+
 // Finds what the second build does that the first one never does, see "What isn't
 // a difference" at the top. It goes through the steps that are different, and
 // looks for other places to stop the first build in each of them.
 async function findRealDifference(firstRunA, runB, runAgain) {
   let runA = firstRunA;
+  const endTime = Date.now() + MAX_SEARCH_TIME;
+  let didGiveUp = false;
   let otherCounts = new Map();
   let difference = findDifference(runA, runB);
   while (difference !== null) {
     const {stepIndex} = difference;
+    if (
+      hasUncaughtError(runA, stepIndex) !== hasUncaughtError(runB, stepIndex)
+    ) {
+      // That never depends on where it was stopped.
+      break;
+    }
     const indexes = [...runA.stops.keys()].filter(
       i => runA.stops[i].stepIndex === stepIndex
     );
@@ -777,7 +838,8 @@ async function findRealDifference(firstRunA, runB, runAgain) {
         componentCount,
         ...getNearbyCounts(componentCount),
       ]) {
-        if (betterCounts !== null || attemptsLeft === 0) {
+        didGiveUp = didGiveUp || Date.now() > endTime;
+        if (betterCounts !== null || attemptsLeft === 0 || didGiveUp) {
           return;
         }
         let nextCounts = counts;
@@ -806,7 +868,7 @@ async function findRealDifference(firstRunA, runB, runAgain) {
     runA = await runAgain(otherCounts, null);
     difference = findDifference(runA, runB);
   }
-  return {difference, runA, hasMovedStops: otherCounts.size > 0};
+  return {difference, runA, hasMovedStops: otherCounts.size > 0, didGiveUp};
 }
 
 function getNearbyCounts(componentCount) {
@@ -951,7 +1013,9 @@ async function main() {
   console.log(`server: ${serverFolder}`);
   console.log(`seeds: ${firstSeed} to ${lastSeed}\n`);
 
+  const watcher = startWatching();
   const differences = [];
+  const seedsWithoutEnd = [];
   const totals = {
     apps: 0,
     steps: 0,
@@ -966,14 +1030,12 @@ async function main() {
     const random = createRandom(seed);
     const tree = createRandomTree(random);
     const page = await renderPage(server, tree, random);
-    const firstRunA = await runApp(versionA, seed, tree, page);
-    const runB = await runApp(versionB, seed, tree, page);
-    const {difference, runA, hasMovedStops} = await findRealDifference(
-      firstRunA,
-      runB,
-      (otherCounts, expectedRun) =>
-        runApp(versionA, seed, tree, page, otherCounts, expectedRun)
-    );
+    const firstRunA = await runApp(watcher, versionA, seed, tree, page);
+    const runB = await runApp(watcher, versionB, seed, tree, page);
+    const {difference, runA, hasMovedStops, didGiveUp} =
+      await findRealDifference(firstRunA, runB, (otherCounts, expectedRun) =>
+        runApp(watcher, versionA, seed, tree, page, otherCounts, expectedRun)
+      );
     totals.apps++;
     totals.steps += runA.steps.length;
     totals.crashes += runA.didCrash ? 1 : 0;
@@ -990,10 +1052,19 @@ async function main() {
     }
     if (difference !== null) {
       differences.push({seed, ...difference});
+      if (didGiveUp) {
+        seedsWithoutEnd.push(seed);
+      }
     }
   }
 
   printSummary(totals, differences);
+  if (seedsWithoutEnd.length > 0) {
+    console.log(
+      `\nThe search for the same order took too long for these seeds, so they may ` +
+        `be the same: ${seedsWithoutEnd.join(', ')}`
+    );
+  }
   printDifferences(differences, options.maxShown);
   process.exitCode = differences.length > 0 ? 1 : 0;
 }
