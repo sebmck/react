@@ -5588,7 +5588,9 @@ function getStyleKey(href: string) {
 function getStyleTagSelector(href: string) {
   const limitedEscapedHref =
     escapeSelectorAttributeValueInsideDoubleQuotes(href);
-  return `style[data-href~="${limitedEscapedHref}"]`;
+  // With media="not all", it belongs to a boundary that isn't shown yet. If that failed
+  // on the server, nothing ever turns it on.
+  return `style[data-href~="${limitedEscapedHref}"]:not([media="not all"])`;
 }
 
 function getStylesheetSelectorFromKey(key: string) {

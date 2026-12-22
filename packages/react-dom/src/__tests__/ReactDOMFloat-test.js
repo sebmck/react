@@ -8750,6 +8750,49 @@ background-color: green;
       );
     });
 
+    it('adds the styles of a boundary that failed on the server after they were sent', async () => {
+      const css = '.a { color: red; }';
+      let isServer = true;
+      function ThrowsOnServer() {
+        if (isServer) {
+          throw new Error('Oops');
+        }
+        return null;
+      }
+      const app = (
+        <html>
+          <body>
+            <Suspense fallback="loading">
+              <BlockedOn value="first">
+                <div>content</div>
+                <style href="foo" precedence="default">
+                  {css}
+                </style>
+              </BlockedOn>
+              <BlockedOn value="second">
+                <ThrowsOnServer />
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>
+      );
+      await act(() => {
+        renderToPipeableStream(app, {onError() {}}).pipe(writable);
+      });
+      await act(() => resolveText('first'));
+      await act(() => resolveText('second'));
+      expect(document.querySelector('style').media).toBe('not all');
+
+      isServer = false;
+      ReactDOMClient.hydrateRoot(document, app, {onRecoverableError() {}});
+      await waitForAll([]);
+      expect(document.body.textContent).toContain('content');
+      const style = document.querySelector(
+        'style[data-href="foo"]:not([media])',
+      );
+      expect(style.textContent).toBe(css);
+    });
+
     it('can emit styles early when a partial boundary flushes', async () => {
       const css = 'body { background-color: red; }';
       await act(() => {
