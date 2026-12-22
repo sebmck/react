@@ -120,10 +120,13 @@ function setOrRemoveAttribute(
 export function updateInput(
   element: Element,
   {value, defaultValue, checked, defaultChecked, type, name}: Object,
-  lastDefaultValue: mixed,
+  lastProps: Object,
 ) {
   const node: HTMLInputElement = element as any;
-  const canWrite = !isChanging(node);
+  const canWrite = !isChanging(
+    node,
+    value !== lastProps.value || checked !== lastProps.checked,
+  );
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value
@@ -171,7 +174,7 @@ export function updateInput(
     // React does nothing
     if (defaultValue != null) {
       setDefaultValue(node, getToStringValue(defaultValue));
-    } else if (lastDefaultValue != null) {
+    } else if (lastProps.defaultValue != null) {
       node.removeAttribute('value');
     }
   } else {
@@ -197,7 +200,7 @@ export function updateInput(
       }
     } else if (defaultValue != null) {
       setDefaultValue(node, getToStringValue(defaultValue));
-    } else if (lastDefaultValue != null) {
+    } else if (lastProps.defaultValue != null) {
       node.removeAttribute('value');
     }
   }
@@ -381,7 +384,7 @@ export function hydrateInput(
 
 export function restoreControlledInputState(element: Element, props: Object) {
   const rootNode: HTMLInputElement = element as any;
-  updateInput(rootNode, props, props.defaultValue);
+  updateInput(rootNode, props, props);
   const name = props.name;
   if (rootNode.type === 'radio' && name != null) {
     // The other radio buttons can be outside of a form, or in it only because of
@@ -416,7 +419,7 @@ export function restoreControlledInputState(element: Element, props: Object) {
       // If this is a controlled radio button group, forcing the input that
       // was previously checked to update will cause it to be come re-checked
       // as appropriate.
-      updateInput(otherNode, otherProps, otherProps.defaultValue);
+      updateInput(otherNode, otherProps, otherProps);
     }
 
     // If any updateInput() call set .checked to true, an input in this group

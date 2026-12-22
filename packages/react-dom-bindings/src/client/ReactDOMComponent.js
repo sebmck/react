@@ -1191,15 +1191,15 @@ export function updateProperties(
       // Update the wrapper around inputs *after* updating props. This has to
       // happen after updating the rest of props. Otherwise HTML5 input validations
       // raise warnings and prevent the new value from being assigned.
-      updateInput(domElement, nextProps, lastProps.defaultValue);
+      updateInput(domElement, nextProps, lastProps);
       break;
     case 'select':
       // <select> value update needs to occur after <option> children
       // reconciliation
-      updateSelect(domElement, nextProps, lastProps.multiple);
+      updateSelect(domElement, nextProps, lastProps);
       break;
     case 'textarea':
-      updateTextarea(domElement, nextProps);
+      updateTextarea(domElement, nextProps, lastProps);
       break;
   }
 }
@@ -2525,7 +2525,7 @@ function prepareFormReset(form: HTMLFormElement): void {
         field.defaultChecked = field.checked = toChecked(props.checked);
       }
     } else if (props.value != null && field.options) {
-      updateSelect(field, props, props.multiple);
+      updateSelect(field, props, props);
       for (let j = 0; j < field.options.length; j++) {
         const option = field.options[j];
         option.defaultSelected = option.selected;
@@ -2550,11 +2550,11 @@ export function restoreControlledState(
       restoreControlledInputState(domElement, props);
       return;
     case 'textarea':
-      updateTextarea(domElement, props);
+      updateTextarea(domElement, props, props);
       return;
     case 'select':
       // It can't have changed between one and multiple options.
-      updateSelect(domElement, props, props.multiple);
+      updateSelect(domElement, props, props);
       return;
     case 'form':
       prepareFormReset(domElement as any);

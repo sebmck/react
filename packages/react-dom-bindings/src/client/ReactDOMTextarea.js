@@ -64,11 +64,16 @@ export function validateTextareaProps(element: Element, props: Object) {
 export function updateTextarea(
   element: Element,
   {value, defaultValue}: Object,
+  lastProps: Object,
 ): void {
   const node: HTMLTextAreaElement = element as any;
   const stringValue = value != null ? toString(getToStringValue(value)) : null;
   // To avoid side effects (such as losing text selection), only set value if changed
-  if (stringValue !== null && stringValue !== node.value && !isChanging(node)) {
+  if (
+    stringValue !== null &&
+    stringValue !== node.value &&
+    !isChanging(node, value !== lastProps.value)
+  ) {
     node.value = stringValue;
   }
   // TOOO: This should respect disableInputAttributeSyncing flag.

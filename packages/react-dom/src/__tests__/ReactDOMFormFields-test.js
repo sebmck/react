@@ -593,4 +593,43 @@ describe('ReactDOMFormFields', () => {
       }
     },
   );
+
+  it('shows the state if another listener stops the event', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      const [count, setCount] = React.useState(0);
+      const ref = React.useRef(null);
+      React.useEffect(() => {
+        ref.current.addEventListener('input', event => {
+          event.stopPropagation();
+          ReactDOM.flushSync(() => {
+            if (event.target.value === 'reject') {
+              setCount(n => n + 1);
+            } else {
+              setValue(event.target.value.toUpperCase());
+            }
+          });
+          log.push(event.target.value);
+        });
+      }, []);
+      return (
+        <input
+          id="text"
+          ref={ref}
+          value={value}
+          data-count={count}
+          onChange={() => log.push('onChange')}
+        />
+      );
+    }
+    await act(() => root.render(<App />));
+    const node = find('text');
+    await act(() => typeText(node, 'a'));
+    expect(log).toEqual(['A']);
+    expect(node.value).toBe('A');
+    await act(() => typeText(node, 'reject'));
+    jest.runAllTimers();
+    expect(node.value).toBe('A');
+    expect(log).not.toContain('onChange');
+  });
 });

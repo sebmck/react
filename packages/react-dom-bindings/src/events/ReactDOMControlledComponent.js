@@ -26,6 +26,17 @@ export function enqueueStateRestore(target: Node): void {
   }
 }
 
+// If something stops the event of a field that wasn't written because of it, React never
+// hears the event, and the field still has to show its state.
+export function restoreAfterEvent(target: Node, event: any): void {
+  setTimeout(() => {
+    if (!event._reactHandled) {
+      enqueueStateRestore(target);
+      restoreStateIfNeeded();
+    }
+  });
+}
+
 export function needsStateRestore(): boolean {
   return restoreQueue !== null;
 }

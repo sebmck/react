@@ -158,7 +158,7 @@ function observeOptions(node: HTMLSelectElement) {
       selects.forEach(select => {
         const props = select && getFiberCurrentPropsFromNode(select);
         if (props) {
-          updateSelect(select, props, props.multiple);
+          updateSelect(select, props, props);
         }
       });
     });
@@ -253,16 +253,19 @@ export function hydrateSelect(
 export function updateSelect(
   element: Element,
   {value, defaultValue, multiple}: Object,
-  wasMultiple: ?boolean,
+  lastProps: Object,
 ): void {
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (!isChanging(node)) {
+    const hasNewValue =
+      toString(getToStringValue(value)) !==
+      toString(getToStringValue(lastProps.value));
+    if (!isChanging(node, hasNewValue)) {
       updateOptions(node, !!multiple, value, false);
     }
     observeOptions(node);
-  } else if (!!wasMultiple !== !!multiple) {
+  } else if (!!lastProps.multiple !== !!multiple) {
     // For simplicity, reapply `defaultValue` if `multiple` is toggled.
     if (defaultValue != null) {
       updateOptions(node, !!multiple, defaultValue, true);

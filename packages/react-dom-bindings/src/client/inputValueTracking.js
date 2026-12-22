@@ -9,6 +9,7 @@
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
+import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
 import {waitForQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
 
 type ValueTracker = {
@@ -124,14 +125,17 @@ export function isSameField(target: any, node: any): boolean {
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. React restores the field after the event anyway.
+ * or the change is lost. The field is restored after the event.
+ *
+ * An update with another value than before does know what it wants, unless the event
+ * is from before hydration.
  */
-export function isChanging(node: any): boolean {
+export function isChanging(node: any, hasNewValue: boolean): boolean {
   if (waitForQueuedChangeEvent(node)) {
     return true;
   }
   const event: any = window.event;
-  if (!event || event._reactHandled) {
+  if (hasNewValue || !event || event._reactHandled) {
     return false;
   }
   switch (event.type) {
@@ -140,13 +144,16 @@ export function isChanging(node: any): boolean {
     case 'change':
       const target = event.target;
       const tracker = node._valueTracker;
-      return (
+      const changing =
         isSameField(target, node) &&
         // A select has no tracker. It gets both an input and a change event.
         (tracker
           ? tracker.getValue() !== getTrackedValue(node)
-          : event.type !== 'click')
-      );
+          : event.type !== 'click');
+      if (changing && (tracker || event.type === 'change')) {
+        restoreAfterEvent(node, event);
+      }
+      return changing;
     default:
       return false;
   }
