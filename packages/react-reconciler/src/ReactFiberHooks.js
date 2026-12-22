@@ -929,6 +929,16 @@ export function bailoutHooks(
   lanes: Lanes,
 ): void {
   workInProgress.updateQueue = current.updateQueue;
+  // The state didn't change, but the dependencies of effects or memos can be new.
+  // These effects won't run, so if we kept their dependencies, the next render
+  // would skip them as well.
+  let hook: Hook | null = workInProgress.memoizedState;
+  let currentHookToKeep: Hook | null = current.memoizedState;
+  while (hook !== null && currentHookToKeep !== null) {
+    hook.memoizedState = currentHookToKeep.memoizedState;
+    hook = hook.next;
+    currentHookToKeep = currentHookToKeep.next;
+  }
   // TODO: Don't need to reset the flags here, because they're reset in the
   // complete phase (bubbleProperties).
   if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
