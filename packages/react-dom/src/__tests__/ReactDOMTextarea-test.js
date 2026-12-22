@@ -1131,4 +1131,19 @@ describe('ReactDOMTextarea', () => {
         '    in textarea (at **)',
     ]);
   });
+
+  it('warns about its other props before it warns about its children', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(<textarea action="/a">text</textarea>);
+    });
+    assertConsoleErrorDev([
+      'You can only pass the action prop to <form>.\n' +
+        '    in textarea (at **)',
+      'Use the `defaultValue` or `value` props instead of setting ' +
+        'children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+  });
 });
