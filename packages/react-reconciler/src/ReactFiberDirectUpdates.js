@@ -767,6 +767,8 @@ function updateChangedElement(
   // would look unchanged if the previous ones are rendered again.
   if (
     status === UpdatedDirectly ||
+    // That it rendered counts as a change then.
+    mayAnimateMoves ||
     fiber.ref !== nextRef ||
     // It does more than to update its attributes.
     !canSkipUpdate(fiber.type) ||
@@ -790,9 +792,6 @@ function updateChangedElement(
     // same as the previous ones. But if they render again, it has to know that nothing
     // rendered since, or that would count as an update.
     fiber.pendingProps = fiber.memoizedProps = nextProps;
-    if (mayAnimateMoves) {
-      flagsOfUpdates |= HostUpdate;
-    }
   }
   return Unchanged;
 }
