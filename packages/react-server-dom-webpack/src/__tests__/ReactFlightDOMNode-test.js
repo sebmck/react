@@ -3251,4 +3251,39 @@ describe('ReactFlightDOMNode', () => {
       AsyncLocalStorage.snapshot = snapshot;
     }
   });
+
+  it('does not keep the callbacks of a finished render while async work from it is pending', async () => {
+    const {AsyncResource} = require('async_hooks');
+    let resource;
+    function App() {
+      // Keeps the async context of the render, like a timer does.
+      resource = new AsyncResource('test');
+      return null;
+    }
+    let onErrorRef;
+    async function render() {
+      const onError = () => {};
+      onErrorRef = new WeakRef(onError);
+      const {pipe} = await serverAct(() =>
+        ReactServerDOMServer.renderToPipeableStream(
+          {root: ReactServer.createElement(App)},
+          webpackMap,
+          {onError},
+        ),
+      );
+      const writable = new Stream.PassThrough();
+      writable.resume();
+      await serverAct(() => pipe(writable));
+    }
+    await render();
+
+    require('v8').setFlagsFromString('--expose-gc');
+    const gc = require('vm').runInNewContext('gc');
+    for (let i = 0; i < 3; i++) {
+      await require('timers/promises').setImmediate();
+      gc();
+    }
+    expect(onErrorRef.deref()).toBe(undefined);
+    expect(resource).not.toBe(undefined);
+  });
 });

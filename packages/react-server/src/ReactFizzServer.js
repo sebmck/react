@@ -6630,6 +6630,15 @@ function flushCompletedQueues(
       // We need to stop flowing now because we do not want any async contexts which might call
       // float methods to initiate any flushes after this point
       stopFlowing(request);
+      // Async work that was started during the render, like a timer, can keep
+      // the request in memory long after this. So we let go of the callbacks,
+      // because they often hold on to the whole HTTP request and response.
+      request.onError = defaultErrorHandler;
+      request.onBrowserBailout = noop;
+      request.onAllReady = noop;
+      request.onShellReady = noop;
+      request.onShellError = noop;
+      request.onFatalError = noop;
     } else {
       completeWriting(destination);
       flushBuffered(destination);

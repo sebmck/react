@@ -796,6 +796,19 @@ function cleanupTaintQueue(request: Request): void {
   cleanupQueue.length = 0;
 }
 
+// Async work that was started during the render, like a timer, can keep the
+// request in memory long after it's done. So we let go of everything that isn't
+// needed anymore. The cache stays, because that work can still read it.
+function releaseRequest(request: Request): void {
+  request.onError = defaultErrorHandler;
+  request.onAllReady = noop;
+  request.onFatalError = noop;
+  request.writtenServerReferences = new Map();
+  request.writtenObjects = new WeakMap();
+  if (__DEV__) {
+    request.writtenDebugObjects = new WeakMap();
+  }
+}
 export type RequestContext = <R>(
   callback: (request: Request) => R,
   request: Request,
@@ -8311,6 +8324,9 @@ function flushCompletedChunks(request: Request): void {
     if (__DEV__ && request.debugDestination !== null) {
       close(request.debugDestination);
       request.debugDestination = null;
+    }
+    if (request.status === CLOSED) {
+      releaseRequest(request);
     }
   }
 }
