@@ -83,6 +83,173 @@ describe('ReactDOMResumingHydration', () => {
     Scheduler.unstable_clearLog();
   });
 
+  it.each(['Suspense', 'Activity'])(
+    'hydrates %s although something interrupts it all the time',
+    async kind => {
+      const Boundary = React[kind];
+      let setFrame;
+      let didHydrate = false;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        Scheduler.unstable_advanceTime(10);
+        Scheduler.log(name);
+        return <i>{name}</i>;
+      }
+      function Page() {
+        React.useEffect(() => {
+          didHydrate = true;
+        }, []);
+        return ['A', 'B', 'C'].map(name => <Row key={name} name={name} />);
+      }
+      function App() {
+        return (
+          <>
+            <Animation />
+            <Boundary>
+              <Page />
+            </Boundary>
+            <Boundary>
+              <Row name="D" />
+            </Boundary>
+          </>
+        );
+      }
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      const row = container.querySelector('i');
+      ReactDOMClient.hydrateRoot(container, <App />);
+
+      let frame = 0;
+      const interrupt = () => ReactDOM.flushSync(() => setFrame(++frame));
+      // It starts over each time.
+      await waitFor(['A', 'B']);
+      interrupt();
+      await waitFor(['A', 'B']);
+      interrupt();
+      expect(didHydrate).toBe(false);
+
+      Scheduler.unstable_advanceTime(5000);
+      // It still pauses before the next one.
+      await waitFor(['A'], {additionalLogsAfterAttemptingToYield: ['B', 'C']});
+      interrupt();
+      await waitForAll(['D']);
+      expect(didHydrate).toBe(true);
+      expect(container.querySelector('i')).toBe(row);
+      expect(container.querySelector('b').textContent).toBe('3');
+    },
+  );
+
+  it.each(['waits for data', 'throws', 'gets a click', 'arrives later'])(
+    'hydrates a boundary that %s while something interrupts it all the time',
+    async kind => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      let isClient = false;
+      let setFrame;
+      let didHydrate = false;
+      const errors = [];
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const [count, setCount] = React.useState(0);
+        const isHydrating = React.useSyncExternalStore(
+          () => () => {},
+          () => false,
+          () => true,
+        );
+        Scheduler.unstable_advanceTime(10);
+        Scheduler.log(name);
+        if (isClient && name === 'B') {
+          if (kind === 'waits for data') {
+            React.use(data);
+          } else if (kind === 'throws' && isHydrating) {
+            throw new Error('Only while it hydrates');
+          }
+        }
+        return <i onClick={() => setCount(count + 1)}>{name + count}</i>;
+      }
+      function Page() {
+        React.useEffect(() => {
+          didHydrate = true;
+        }, []);
+        return ['A', 'B', 'C'].map(name => <Row key={name} name={name} />);
+      }
+      const app = (
+        <>
+          <Animation />
+          <React.Suspense fallback={<u>loading</u>}>
+            <Page />
+          </React.Suspense>
+        </>
+      );
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      Scheduler.unstable_clearLog();
+      const rows = Array.from(container.querySelectorAll('i'));
+      const start = Array.from(container.childNodes).find(
+        node => node.data === '$',
+      );
+      if (kind === 'arrives later') {
+        start.data = '$?';
+        rows.forEach(row => row.remove());
+      }
+      isClient = true;
+      ReactDOMClient.hydrateRoot(container, app, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+
+      const runFrames = async count => {
+        for (let i = 0; i < count; i++) {
+          await null;
+          Scheduler.unstable_flushNumberOfYields(2);
+          Scheduler.unstable_clearLog();
+          Scheduler.unstable_advanceTime(100);
+          ReactDOM.flushSync(() => setFrame(frame => frame + 1));
+          Scheduler.unstable_clearLog();
+        }
+      };
+      await runFrames(20);
+      if (kind === 'arrives later') {
+        start.data = '$';
+        const end = start.nextSibling;
+        rows.forEach(row => end.before(row));
+        start._reactRetry();
+      }
+      await runFrames(10);
+      expect(didHydrate).toBe(false);
+      if (kind === 'gets a click') {
+        // That hydrates it right away.
+        rows[1].click();
+        for (let i = 0; i < 10; i++) {
+          await null;
+        }
+        Scheduler.unstable_clearLog();
+        expect(rows[1].textContent).toBe('B1');
+        expect(didHydrate).toBe(true);
+      }
+      await runFrames(60);
+      resolve();
+      await runFrames(60);
+      expect(didHydrate).toBe(true);
+      expect(errors.length).toBe(kind === 'throws' ? 1 : 0);
+      const nextRows = Array.from(container.querySelectorAll('i'));
+      expect(nextRows.length).toBe(3);
+      if (kind !== 'throws') {
+        expect(new Set(nextRows)).toEqual(new Set(rows));
+      }
+      expect(container.querySelector('u')).toBe(null);
+      await act(() => nextRows[2].click());
+      Scheduler.unstable_clearLog();
+      expect(nextRows[2].textContent).toMatch(/1$/);
+    },
+  );
+
   it.each(['nothing', 'a context', 'a click'])(
     'keeps the boundaries that hydrated before an interruption, unless %s changed them',
     async change => {

@@ -522,6 +522,27 @@ function isDehydrated(boundary: Fiber | null): boolean {
   );
 }
 
+// Whether a render works on a boundary that isn't hydrated yet. If something went wrong in
+// it, it renders on the client instead, which also starts over after an interruption.
+export function isInDehydratedBoundary(fiber: Fiber | null): boolean {
+  // If it's a boundary itself, it only counts if something in it failed or suspended.
+  // Otherwise, it's the next one, and React can pause before that.
+  let node =
+    fiber !== null && (fiber.flags & DidCapture) === NoFlags
+      ? fiber.return
+      : fiber;
+  while (node !== null) {
+    if (
+      (node.tag === SuspenseComponent || node.tag === ActivityComponent) &&
+      isDehydrated(node.alternate)
+    ) {
+      return true;
+    }
+    node = node.return;
+  }
+  return false;
+}
+
 // What was mounting in a boundary doesn't have to do that again once it's shown.
 function keepMountedContent(boundary: Fiber): void {
   const {behindFallback} = getAttempt();

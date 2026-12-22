@@ -490,6 +490,18 @@ function computeExpirationTime(lane: Lane, currentTime: number) {
   return NoTimestamp;
 }
 
+// A boundary can't continue to hydrate after an interruption, and starts over. If something
+// on the page updates all the time, it would do that forever.
+export function isHydrationStarved(
+  root: FiberRoot,
+  currentTime: number,
+): boolean {
+  return (
+    root.hydrationInterruptedAt !== NoTimestamp &&
+    root.hydrationInterruptedAt + transitionLaneExpirationMs <= currentTime
+  );
+}
+
 export function markStarvedLanesAsExpired(
   root: FiberRoot,
   currentTime: number,
@@ -1339,6 +1351,10 @@ export function markRootFinished(
   }
 
   root.expiredLanes &= remainingLanes;
+  if (!includesSomeLane(remainingLanes, HydrationLanes | OffscreenLane)) {
+    // All boundaries are hydrated, or wait for something.
+    root.hydrationInterruptedAt = NoTimestamp;
+  }
   root.replacedLanes &= remainingLanes;
 
   root.entangledLanes &= remainingLanes;

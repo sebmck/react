@@ -180,6 +180,8 @@ import {
   includesRetryLane,
   includesIdleGroupLanes,
   includesExpiredLane,
+  isHydrationStarved,
+  NoTimestamp,
   getNextLanes,
   getEntangledLanes,
   DeferredLane,
@@ -428,6 +430,7 @@ import {
   markThrew,
   markUnwound,
   pauseRender,
+  isInDehydratedBoundary,
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
@@ -2028,6 +2031,13 @@ function pauseUncommittedRenders(root: FiberRoot): void {
     if (interrupted !== null) {
       pauseRender(interruptedRoot, interrupted, workInProgress);
     }
+    if (
+      isInDehydratedBoundary(workInProgress) &&
+      workInProgressSuspendedReason === NotSuspended &&
+      interruptedRoot.hydrationInterruptedAt === NoTimestamp
+    ) {
+      interruptedRoot.hydrationInterruptedAt = now();
+    }
   }
   const finished = root.finishedRender;
   if (finished !== null) {
@@ -2972,15 +2982,26 @@ export function canPauseRender(): boolean {
   return isRenderingConcurrently;
 }
 
+function shouldFinishHydrating(): boolean {
+  return (
+    workInProgressRoot !== null &&
+    isHydrationStarved(workInProgressRoot, now()) &&
+    isInDehydratedBoundary(workInProgress)
+  );
+}
+
 export function shouldPauseRender(): boolean {
-  return isRenderingConcurrently && shouldYield();
+  return isRenderingConcurrently && shouldYield() && !shouldFinishHydrating();
 }
 
 /** @noinline */
 function workLoopConcurrentByScheduler() {
   isRenderingConcurrently = true;
   // Perform work until Scheduler asks us to yield
-  while (workInProgress !== null && !shouldYield()) {
+  while (
+    workInProgress !== null &&
+    (!shouldYield() || shouldFinishHydrating())
+  ) {
     // $FlowFixMe[incompatible-type] flow doesn't know that shouldYield() is side-effect free
     performUnitOfWork(workInProgress);
   }
