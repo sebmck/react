@@ -82,15 +82,25 @@ function hasJava() {
   return spawnSync('java', ['-version']).status === 0;
 }
 
-// Runs React's build in a temporary copy, and calls `callback` with the result.
-function buildInCopy(commit, options, env, callback) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
+// Calls `callback` with a temporary copy of the repository, that has everything to
+// build or test it.
+function withCopy(commit, callback) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-copy-'));
   try {
     copySource(folder, commit);
     linkPackages(
       path.join(REPOSITORY, 'node_modules'),
       path.join(folder, 'node_modules')
     );
+    return callback(folder);
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true});
+  }
+}
+
+// Runs React's build in a temporary copy, and calls `callback` with the result.
+function buildInCopy(commit, options, env, callback) {
+  return withCopy(commit, folder => {
     execFileSync(
       process.execPath,
       ['./scripts/rollup/build-all-release-channels.js', ...options],
@@ -114,9 +124,7 @@ function buildInCopy(commit, options, env, callback) {
       }
     );
     return callback(path.join(folder, 'build'));
-  } finally {
-    fs.rmSync(folder, {recursive: true, force: true});
-  }
+  });
 }
 
 function main() {
@@ -149,4 +157,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = {REPOSITORY, buildInCopy};
+module.exports = {REPOSITORY, withCopy, buildInCopy};
