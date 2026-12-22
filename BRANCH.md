@@ -18,6 +18,14 @@ Check every change for these:
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
+What we work on, in this order:
+
+1. Bugs, and anything that behaves differently than React today without a reason
+2. Slowdowns, and work that grows faster than the tree
+3. Bundle size, by removing code that isn't needed anymore
+4. One way to compare children, and one way to commit
+5. Experiments that this design makes possible
+
 ## How it works
 
 1. **One permanent fiber per node.** It's what's on the page. React keeps two today, and takes turns between them.
@@ -38,20 +46,34 @@ These are all in `packages/react-reconciler/src`. Start with the first two:
 
 ## Status
 
-As of December 22, 2026:
+Last updated December 22, 2026. Update this in the same commit as the work that changes it.
 
-- **Speed:** all 36 kinds of rows in the benchmark were faster than in React today, most recently measured in separate runs while this was being written. They haven't all been measured again on the latest code. Filling an empty list with 16,000 rows takes 4 ms instead of 207 ms.
-- **Memory:** 10,000 rows take 15.7 MB after a few updates instead of 21.0 MB, and about the same as in React today while a render is paused.
-- **Tests:** the last full run, in all release channels, had one outdated test that has been fixed since. The other failures are listed under [Tests](#tests).
+| Compared to React today                 | Result                                 | Measured on the latest code?                     |
+| --------------------------------------- | -------------------------------------- | ------------------------------------------------ |
+| Updating 4,000 rows                     | Faster for all 36 kinds of rows        | No, has to be repeated with nothing else running |
+| Filling an empty list with 16,000 rows  | About 50 times faster                  | No, same                                         |
+| Opening a page while someone types      | 0.98 s instead of 5.9 s                | Yes                                              |
+| Hydrating 10,000 rows                   | About the same                         | No, only a short run                             |
+| Memory after updating 10,000 rows       | 15.7 MB instead of 21.0 MB             | Yes                                              |
+| Memory after 10 interruptions           | 22.3 MB instead of 21.3 MB             | Yes                                              |
+| `react-dom/client` in an app, gzipped   | 90.5 KB instead of 77.0 KB, 17% larger | Yes                                              |
+| Random apps without view transitions    | 130 of 131 behave the same             | Yes                                              |
+| Full test suite in all release channels | Only [known failures](#tests)          | No, related tests only since the last fixes      |
 
-Known gaps:
+### In progress
 
-- `react-dom/client` in an app is 90.5 KB gzipped instead of 77.0 KB, so 17% larger.
-- With every feature turned on, 1 of 8 random apps ended up with a different DOM than in React today. It only happens with view transitions, and the cause isn't known yet.
+| Work                                                                                                  | State                                     |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Effects that mount twice or aren't cleaned up in some boundaries, and leftover view transition styles | Fix written, needs a review               |
+| Effects in a different order when several boundaries get their data at once                           | Looking for the cause, may only be timing |
+| Bundle size                                                                                           | 0.4 KB saved so far, not merged           |
+| Mounting, hydrating and moving: what's still slower than it could be                                  | Measuring                                 |
+| Random apps for hydration                                                                             | Being written                             |
+
+### Known gaps
+
 - Hydrating a `SuspenseList` still renders its rows twice.
-- Random apps don't cover hydration yet.
-- In about 1 of 100 random apps without view transitions, effects run in a different order when several boundaries get their data at once. It may only be timing, which isn't confirmed yet.
-- The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit. All of that should become simpler.
+- The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - React Native was only tested with its test suites, not in an app.
 
 ## Fuzzing
