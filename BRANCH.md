@@ -370,7 +370,7 @@ How well it behaves:
 | --- | --- |
 | Small updates as cheap as today: one element, a menu that opens, a click | 🔨 The most important one now. [Known gaps](#known-gaps) has the numbers |
 | Need less memory on ordinary pages too, not only in long lists | 🧪 The next step saves 0.06 MB of 2.67 on an ordinary page, and makes the bundle 0.1 to 0.3 KB smaller. We tell Chrome which functions are rare, so that it doesn't compile them into others |
-| Be as fast as today the first time something happens, not only after a warm-up | 🧪 Opening a page takes 3% more instructions than today instead of 11%, and going to another page 7% instead of 12%. It's being timed |
+| Be as fast as today the first time something happens, not only after a warm-up | 🔨 The first version took fewer instructions, but going to another page took 7 to 11% longer with it, so it isn't merged. We're looking for the reason |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
 | Make the bundle smaller, above all in real apps | 🔨 Comparing without fibers never gives up anymore, so React no longer needs two ways for the same thing. The prototype is 1.3 KB smaller, and makes long lists faster in transitions. But components that set their own state take 6% more instructions, and keys that shift 43% more, so that has to be solved first. We also measure what each feature costs, and remove what isn't worth it |
 | A build without concurrent rendering | 🔨 Every render would run to its end, with the same API. We want to know how small React gets then |
