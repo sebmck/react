@@ -7290,17 +7290,6 @@ export type PostponedState = {
 // Returns the state of a postponed request or null if nothing was postponed.
 export function getPostponedState(request: Request): null | PostponedState {
   const trackedPostpones = request.trackedPostpones;
-  if (
-    trackedPostpones === null ||
-    (trackedPostpones.rootNodes.length === 0 &&
-      trackedPostpones.rootSlots === null)
-  ) {
-    // Reset. Let the flushing behave as if we completed the whole document.
-    request.trackedPostpones = null;
-    return null;
-  }
-  let replaySlots: ResumeSlots;
-  let nextSegmentId: number;
   // True only when we postponed with a real shell (as opposed to postponing the
   // root itself). Only in that case does the prelude flush outline completed
   // boundaries and advance nextSegmentId past the value we capture here.
@@ -7310,6 +7299,21 @@ export function getPostponedState(request: Request): null | PostponedState {
     (request.completedRootSegment.status !== POSTPONED &&
       // the Preamble was available
       request.completedPreambleSegments !== null);
+  if (
+    trackedPostpones === null ||
+    // Without a shell, nothing is written. For example if a boundary failed that could
+    // contain the <html>, and one in its fallback was aborted. That isn't tracked, but
+    // has to be rendered again.
+    (hasFlushableShell &&
+      trackedPostpones.rootNodes.length === 0 &&
+      trackedPostpones.rootSlots === null)
+  ) {
+    // Reset. Let the flushing behave as if we completed the whole document.
+    request.trackedPostpones = null;
+    return null;
+  }
+  let replaySlots: ResumeSlots;
+  let nextSegmentId: number;
   if (!hasFlushableShell) {
     nextSegmentId = 0;
     // We need to ensure that on resume we retry the root. We use a number

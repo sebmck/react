@@ -703,4 +703,54 @@ describe('ReactDOMFizzStaticNode', () => {
       );
     },
   );
+
+  it('can be resumed if a boundary at the root failed and one in its fallback was aborted', async () => {
+    let isDone = false;
+    function Fails() {
+      throw new Error('failed');
+    }
+    function Fallback() {
+      if (!isDone) {
+        React.use(new Promise(() => {}));
+      }
+      return <i>Loading</i>;
+    }
+    const app = (
+      <Suspense
+        fallback={
+          <Suspense fallback="Waiting">
+            <Fallback />
+          </Suspense>
+        }>
+        <Fails />
+      </Suspense>
+    );
+    const errors = [];
+    const options = {
+      onError(error) {
+        errors.push(error.message);
+      },
+    };
+    const controller = new AbortController();
+    const pending = ReactDOMFizzStatic.prerenderToNodeStream(app, {
+      ...options,
+      signal: controller.signal,
+    });
+    await new Promise(r => setImmediate(r));
+    controller.abort(new Error('aborted'));
+    const {prelude, postponed} = await pending;
+    expect(errors).toEqual(['failed', 'aborted']);
+    // The boundary could contain the <html>, so it can't be written without it.
+    expect(await readContent(prelude)).toBe('');
+    expect(postponed).not.toBe(null);
+
+    isDone = true;
+    const resumed = await ReactDOMFizzStatic.resumeAndPrerenderToNodeStream(
+      app,
+      JSON.parse(JSON.stringify(postponed)),
+      options,
+    );
+    expect(resumed.postponed).toBe(null);
+    expect(await readContent(resumed.prelude)).toContain('<i>Loading</i>');
+  });
 });
