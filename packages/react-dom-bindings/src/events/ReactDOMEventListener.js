@@ -70,7 +70,7 @@ type EventReplaying = {
 };
 
 // Null until something hydrates. Before that, nothing can block an event.
-let eventReplaying: EventReplaying = null as any;
+let eventReplaying: null | EventReplaying = null;
 
 export function setEventReplaying(implementation: EventReplaying): void {
   eventReplaying = implementation;
@@ -87,7 +87,7 @@ export function isEnabled(): boolean {
 }
 
 export function createEventListenerWrapperWithPriority(
-  targetContainer: null | EventTarget,
+  targetContainer: EventTarget,
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
 ): Function {
@@ -136,7 +136,7 @@ export function dispatchEvent(
       const target = nativeEvent.target;
       queueMicrotask(() => {
         // Chromium removes the target once the browser has dispatched the event.
-        Object.defineProperty(nativeEvent, 'target', {
+        Object.defineProperty(nativeEvent as any, 'target', {
           configurable: true,
           value: target,
         });
@@ -153,7 +153,7 @@ export function dispatchEvent(
 
   const blockedOn = findInstanceBlockingEvent(nativeEvent);
   if (blockedOn !== null) {
-    eventReplaying.dispatchBlockedEvent(
+    (eventReplaying as any as EventReplaying).dispatchBlockedEvent(
       blockedOn,
       domEventName,
       eventSystemFlags,

@@ -139,7 +139,7 @@ function extractEvents(
   let from;
   let to;
   if (isOutEvent) {
-    const related = nativeEvent.relatedTarget;
+    const related = (nativeEvent as any).relatedTarget;
     nextTargets[domEventName] = related;
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;

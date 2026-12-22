@@ -341,7 +341,7 @@ export function listenToNonDelegatedEvent(
   if (listener === undefined) {
     listener = createEventListenerWrapperWithPriority(
       // Only delegated events need to know where they were caught.
-      null,
+      null as any,
       domEventName,
       IS_NON_DELEGATED,
     );
@@ -463,7 +463,7 @@ function getHostParentOfContainer(container: Node): null | Fiber {
     ) {
       return inst;
     }
-    node = node.parentNode;
+    node = node.parentNode as any as null | Node;
   }
   return null;
 }

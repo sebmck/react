@@ -368,13 +368,13 @@ function updateChildren(
     const hasNode = !hasNoNode(nextChild);
     let childStatus: PlainStatus = PlainUnchanged;
     if (hadNode && hasNode && isSameChild(prevChild, nextChild)) {
-      const node = step === Comparing ? null : prevNodes[prevPosition++];
+      const node: any = step === Comparing ? null : prevNodes[prevPosition++];
       if (step === Creating) {
         mountingNodes.push(node);
       } else if (step === Committing) {
         nextPosition++;
         while (added !== null && added.length > 0) {
-          insertBefore(parent, added.shift(), node);
+          insertBefore(parent, added.shift() as any, node);
         }
       }
       childStatus = updateChild(
@@ -433,7 +433,7 @@ function updateChildren(
     }
   }
   while (added !== null && added.length > 0) {
-    appendChild(parent, added.shift());
+    appendChild(parent, added.shift() as any);
   }
   return status;
 }
@@ -587,7 +587,7 @@ export function comparePlainChildren(
   addedNodes = canAddChildren ? nodes.length : -1;
   step = Comparing;
   const status = canCompare
-    ? updateChildren(null, prevChildren, nextChildren, null, fiber)
+    ? updateChildren(null, prevChildren, nextChildren, null as any, fiber)
     : PlainNeedsFibers;
   if (status === PlainUnchanged || (canUpdate && status === PlainUpdated)) {
     return status;
@@ -640,7 +640,13 @@ export function commitPlainChildren(
   nextNodes = after;
   prevPosition = nextPosition = 0;
   step = Committing;
-  updateChildren(fiber.stateNode, prevChildren, nextChildren, null, fiber);
+  updateChildren(
+    fiber.stateNode,
+    prevChildren,
+    nextChildren,
+    null as any,
+    fiber,
+  );
   if (before !== after) {
     const standIns = standInsOfNodes.get(before);
     if (standIns !== undefined) {
