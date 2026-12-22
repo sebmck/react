@@ -14,6 +14,9 @@
 //   JSON=file   Also save them, with the apps.
 //   CHECK=file  Count the instructions for causes that JSON saved, to see how much of it
 //               is real. This needs what process-counters.py says.
+//   CASES=1     Compare the apps in src/slow-cases.js, with the functions that do more
+//               work than today. CASES=3. only takes those with that in their name.
+//               With CHECK=1 it counts instructions instead.
 //   APP='{...}' Only run this app, and show the work of each function.
 
 const fs = require('fs');
@@ -36,6 +39,7 @@ const {
   describeStep,
   getSmallerApps,
 } = require('./src/slow-apps');
+const slowCases = require('./src/slow-cases');
 const {PAGE, installClock, startApp} = require('./src/run-slow-app');
 
 // Less than this is only code that's split up differently.
@@ -247,7 +251,7 @@ async function countInstructions(counters, script, app) {
   }
 }
 
-async function checkInstructions(folders, file) {
+async function checkInstructions(folders, cases) {
   const scripts = [];
   for (const folder of folders) {
     const build = findBuilds([folder])[0];
@@ -265,7 +269,6 @@ async function checkInstructions(folders, file) {
     });
     scripts.push(text);
   }
-  const causes = JSON.parse(fs.readFileSync(file, 'utf8'));
   const count = async app => {
     const counters = startCounters();
     const results = [];
@@ -296,15 +299,15 @@ async function checkInstructions(folders, file) {
     );
   };
   console.log('Instructions of a step, the first 10 times and after 1,500:');
-  const waiting = [...causes];
+  const waiting = [...cases];
   const work = async () => {
     while (waiting.length > 0) {
-      const {key, app} = waiting.shift();
+      const {name, app} = waiting.shift();
       const results = await count(app);
       console.log(
         format(results, 'first') +
           format(results, 'later') +
-          `${key}: ${describeNode(app.tree)}`
+          `${name}: ${describeNode(app.tree)}`
       );
     }
   };
@@ -313,6 +316,12 @@ async function checkInstructions(folders, file) {
 
 const getCores = () =>
   Number(process.env.CORES ?? Math.max(1, os.cpus().length >> 1));
+
+const formatExtra = extra =>
+  extra
+    .slice(0, 6)
+    .map(({name, operations}) => `${name} +${operations}`)
+    .join(', ');
 
 const formatRatio = ([today, ours]) =>
   ((ours / Math.max(1, today)).toFixed(1) + 'x').padStart(7);
@@ -327,8 +336,32 @@ async function main() {
     );
     return;
   }
-  if (process.env.CHECK) {
-    await checkInstructions([today, ours], process.env.CHECK);
+  const {CASES, CHECK} = process.env;
+  const cases = slowCases.filter(
+    ({name}) => CASES === '1' || name.includes(CASES)
+  );
+  if (CHECK) {
+    await checkInstructions(
+      [today, ours],
+      CASES
+        ? cases
+        : JSON.parse(fs.readFileSync(CHECK, 'utf8')).map(({key, app}) => ({
+            name: key,
+            app,
+          }))
+    );
+    return;
+  }
+  if (CASES) {
+    const versions = await loadVersions([today, ours]);
+    for (const {name, app} of cases) {
+      const {operations, extra} = (await compareApp(versions, app)).at(-1);
+      console.log(
+        `${formatRatio(operations)}  ${name}, ` +
+          `${operations.join(' -> ')} operations`
+      );
+      console.log(`${' '.repeat(9)}${formatExtra(extra)}`);
+    }
     return;
   }
   const [from, to = from] = seeds.split('-').map(Number);
@@ -408,11 +441,7 @@ async function main() {
           app.steps.map(describeStep).join(', ')
       );
       console.log(
-        indent +
-          result.extra
-            .slice(0, 6)
-            .map(({name, operations}) => `${name} +${operations}`)
-            .join(', ')
+        indent + formatExtra(result.extra)
       );
     });
   if (process.env.JSON !== undefined) {
