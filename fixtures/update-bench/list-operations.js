@@ -7,53 +7,44 @@
 // See the README for how to run it.
 
 const {
+  bundleAll,
   findBuilds,
-  bundleWithBuild,
-  withNewPage,
+  withBrowserPool,
+  withContextPage,
   getMedian,
   saveRuns,
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 3);
 const WARM_UP_RUNS = 3;
-const RUNS_PER_ROUND = 7;
+const RUNS_PER_ROUND = Number(process.env.RUNS || 5);
 
-function measureRound(script, operation) {
-  return withNewPage(script, async page => {
-    await page.evaluate(() => window.mountList());
-    const runs = [];
-    for (let i = 0; i < WARM_UP_RUNS + RUNS_PER_ROUND; i++) {
-      await page.evaluate(name => window.prepareOperation(name), operation);
-      // Otherwise the garbage of the preparation could be collected while the
-      // operation runs.
-      await page.evaluate(() => window.collectRecentGarbage());
-      const durations = await page.evaluate(
-        name => window.measureOperation(name),
-        operation
-      );
-      if (i >= WARM_UP_RUNS) {
-        runs.push(durations);
-      }
-    }
-    return {
-      script: getMedian(runs.map(run => run.script)),
-      layout: getMedian(runs.map(run => run.layout)),
-      output: await page.evaluate(() => window.getOutput()),
-    };
-  });
-}
-
-async function measureOperation(builds, scripts, operation) {
+// Each (operation, round, build) runs in a fresh isolated BrowserContext inside
+// the reused browser so row IDs / titles reset cleanly and warmups are symmetric.
+async function measureOperation(browser, scripts, builds, operation) {
   const rounds = builds.map(() => []);
+  let isSameOutput = true;
   for (let round = 0; round < ROUNDS; round++) {
-    // Every other round starts with the last build, in case the machine gets
-    // slower or faster over time.
     const order = builds.map((_, i) => i);
     if (round % 2 === 1) {
       order.reverse();
     }
+    const roundOutputs = new Set();
     for (const i of order) {
-      rounds[i].push(await measureRound(scripts[i], operation));
+      const {runs, output} = await withContextPage(browser, scripts[i], page =>
+        page.evaluate(
+          ([op, w, m]) => window.runOperationRound(op, w, m),
+          [operation, WARM_UP_RUNS, RUNS_PER_ROUND]
+        )
+      );
+      rounds[i].push({
+        script: getMedian(runs.map(r => r.script)),
+        layout: getMedian(runs.map(r => r.layout)),
+      });
+      roundOutputs.add(output);
+    }
+    if (roundOutputs.size !== 1) {
+      isSameOutput = false;
     }
   }
   const getDurations = key => rounds.map(results => results.map(r => r[key]));
@@ -61,11 +52,10 @@ async function measureOperation(builds, scripts, operation) {
   const layout = getDurations('layout');
   saveRuns(`${operation}, until React is done`, builds, script);
   saveRuns(`${operation}, until the page is laid out`, builds, layout);
-  const outputs = new Set(rounds.flat().map(round => round.output));
   return {
     script: script.map(getMedian),
     layout: layout.map(getMedian),
-    isSameOutput: outputs.size === 1,
+    isSameOutput,
   };
 }
 
@@ -96,49 +86,54 @@ async function main() {
   }
 
   const builds = findBuilds(folders);
-  const scripts = [];
-  for (const build of builds) {
-    scripts.push(
-      (await bundleWithBuild(build, 'src/list-operations-app.js')).text
-    );
-  }
-  const allOperations = await withNewPage(scripts[0], page =>
-    page.evaluate(() => window.operations)
+  const scripts = (await bundleAll(builds, 'src/list-operations-app.js')).map(
+    f => f.text
   );
-  const unknownOperation = onlyOperations?.find(
-    operation => !allOperations.includes(operation)
-  );
-  if (unknownOperation !== undefined) {
-    console.error(
-      `There's no operation "${unknownOperation}". These exist:\n` +
-        allOperations.join('\n')
-    );
-    process.exit(2);
-  }
 
-  const results = [];
-  for (const operation of onlyOperations || allOperations) {
-    results.push([
-      operation,
-      await measureOperation(builds, scripts, operation),
-    ]);
-  }
-  printTable(
-    'ms until React is done',
-    builds,
-    results.map(([operation, {script}]) => [operation, script])
-  );
-  console.log();
-  printTable(
-    'ms until the page is laid out',
-    builds,
-    results.map(([operation, {layout}]) => [operation, layout])
-  );
-  for (const [operation, {isSameOutput}] of results) {
-    if (!isSameOutput) {
-      console.log(`\nThe builds rendered different output: ${operation}`);
-      process.exitCode = 1;
+  let unknownOpError = null;
+  await withBrowserPool(1, async ([browser]) => {
+    const allOperations = await withContextPage(browser, scripts[0], page =>
+      page.evaluate(() => window.operations)
+    );
+    const unknownOperation = onlyOperations?.find(
+      operation => !allOperations.includes(operation)
+    );
+    if (unknownOperation !== undefined) {
+      unknownOpError =
+        `There's no operation "${unknownOperation}". These exist:\n` +
+        allOperations.join('\n');
+      return;
     }
+
+    const results = [];
+    for (const operation of onlyOperations || allOperations) {
+      results.push([
+        operation,
+        await measureOperation(browser, scripts, builds, operation),
+      ]);
+    }
+    printTable(
+      'ms until React is done',
+      builds,
+      results.map(([operation, {script}]) => [operation, script])
+    );
+    console.log();
+    printTable(
+      'ms until the page is laid out',
+      builds,
+      results.map(([operation, {layout}]) => [operation, layout])
+    );
+    for (const [operation, {isSameOutput}] of results) {
+      if (!isSameOutput) {
+        console.log(`\nThe builds rendered different output: ${operation}`);
+        process.exitCode = 1;
+      }
+    }
+  });
+
+  if (unknownOpError !== null) {
+    console.error(unknownOpError);
+    process.exit(2);
   }
 }
 

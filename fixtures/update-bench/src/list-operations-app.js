@@ -119,4 +119,28 @@ window.measureOperation = name => {
   return {script: scriptEnd - start, layout: layoutEnd - start};
 };
 
-window.getOutput = () => container.innerHTML;
+window.getOutput = () =>
+  window.hashString
+    ? window.hashString(container.innerHTML)
+    : container.innerHTML;
+
+window.runOperationRound = async (operation, warmUpRuns, measuredRuns) => {
+  if (!container) {
+    window.mountList();
+  }
+  const runs = [];
+  for (let i = 0; i < warmUpRuns + measuredRuns; i++) {
+    window.prepareOperation(operation);
+    if (window.collectRecentGarbage) {
+      window.collectRecentGarbage();
+    }
+    const durations = window.measureOperation(operation);
+    if (i >= warmUpRuns) {
+      runs.push(durations);
+    }
+    if (window.nextMacrotask) {
+      await window.nextMacrotask();
+    }
+  }
+  return {runs, output: window.getOutput()};
+};

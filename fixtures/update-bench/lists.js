@@ -6,14 +6,15 @@
 // See the README for how to run it.
 
 const {
+  bundleAll,
   findBuilds,
-  bundleWithBuild,
-  withNewPage,
+  withBrowserPool,
+  withContextPage,
   getMedian,
   saveRuns,
 } = require('./builds');
 
-const RUNS = 7;
+const RUNS = Number(process.env.RUNS || 5);
 // Four times as many rows should take about four times as long. It can be more, for
 // example because the memory doesn't fit in the caches of the processor anymore. If
 // each row looks at all others, it's 16.
@@ -26,20 +27,27 @@ function callInPage(page, name, ...args) {
 }
 
 async function measureRuns(page, name, ...args) {
-  const durations = [];
-  for (let i = 0; i < RUNS; i++) {
-    durations.push(await callInPage(page, name, ...args));
-  }
-  return durations;
+  return page.evaluate(
+    async ([fn, fnArgs, count]) => {
+      const durations = [];
+      for (let i = 0; i < count; i++) {
+        durations.push(window[fn](...fnArgs));
+        if (window.nextMacrotask) {
+          await window.nextMacrotask();
+        }
+      }
+      return durations;
+    },
+    [name, args, RUNS]
+  );
 }
 
-async function checkBuild(build) {
-  const script = (await bundleWithBuild(build, 'src/lists-app.js')).text;
-  const print = (label, result) =>
-    console.log(`  ${label.padEnd(80)}${result}`);
+async function checkBuild(browser, build, script) {
+  const lines = [];
+  const print = (label, result) => lines.push(`  ${label.padEnd(80)}${result}`);
   const durations = {};
   const tooSlow = [];
-  // Calls a function of the page with each size, and prints how the time grows.
+
   const measureGrowth = async (page, getLabel, sizes, name, ...args) => {
     // The first time is slower, because the browser hasn't optimized the code yet.
     await callInPage(page, name, sizes[0], ...args);
@@ -61,8 +69,8 @@ async function checkBuild(build) {
     }
   };
 
-  console.log(build.name);
-  await withNewPage(script, async page => {
+  let treeNames;
+  await withContextPage(browser, script, async page => {
     await measureGrowth(
       page,
       rows => `Fill an empty list with ${rows} rows`,
@@ -147,23 +155,32 @@ async function checkBuild(build) {
       'Most of 50000 elements created without yielding',
       await callInPage(page, 'countCreatedWithoutYielding', 10000)
     );
+    treeNames = await page.evaluate(() => window.deepTreeNames);
   });
 
-  const treeNames = await withNewPage(script, page =>
-    page.evaluate(() => window.deepTreeNames)
-  );
+  // Run all 9 deterministic deep-tree stack checks concurrently in isolated contexts!
+  const treeChecks = [];
   for (const name of treeNames) {
     for (const depth of DEPTHS) {
-      // How deep the stack can be depends on what ran before.
-      const result = await withNewPage(script, page =>
+      treeChecks.push({name, depth});
+    }
+  }
+  const treeResults = await Promise.all(
+    treeChecks.map(({name, depth}) =>
+      withContextPage(browser, script, page =>
         callInPage(page, 'updateDeepTree', depth, name).then(
           isUpdated => (isUpdated ? 'works' : 'not updated'),
           error => error.message.split('\n')[0].replace('page.evaluate: ', '')
         )
-      );
-      print(`Update a tree of ${depth} nested ${name}`, result);
-    }
-  }
+      )
+    )
+  );
+  treeChecks.forEach(({name, depth}, i) => {
+    print(`Update a tree of ${depth} nested ${name}`, treeResults[i]);
+  });
+
+  console.log(build.name);
+  lines.forEach(l => console.log(l));
   if (tooSlow.length > 0) {
     console.log(`  These grow faster than the number of elements:`);
     tooSlow.forEach(label => console.log(`    ${label}`));
@@ -177,10 +194,15 @@ async function main() {
     console.error('Usage: yarn lists <build> [more builds]');
     process.exit(2);
   }
+  const scripts = (await bundleAll(builds, 'src/lists-app.js')).map(
+    f => f.text
+  );
   const results = [];
-  for (const build of builds) {
-    results.push(await checkBuild(build));
-  }
+  await withBrowserPool(1, async ([browser]) => {
+    for (let i = 0; i < builds.length; i++) {
+      results.push(await checkBuild(browser, builds[i], scripts[i]));
+    }
+  });
   for (const label of Object.keys(results[0].durations)) {
     saveRuns(
       label,

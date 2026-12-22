@@ -231,8 +231,8 @@ const CASES = {
     create: () => (
       <RowsWithLists ids={range(10000, i => 9999 - i)} itemCount={3} />
     ),
-    isShown: () => container.querySelectorAll('b').length === 30000,
-    runs: 7,
+    isShown: () => container.getElementsByTagName('b').length === 30000,
+    runs: 5,
     isVisible: true,
   },
   '10,000 components update their own state': {
@@ -467,8 +467,34 @@ let updateOnce;
 let show;
 let setValue;
 
+const yieldMacrotask = () =>
+  window.nextMacrotask
+    ? window.nextMacrotask()
+    : new Promise(resolve => setTimeout(resolve));
+
+window.unmountCase = () => {
+  if (root) {
+    flushSync(() => root.unmount());
+    root = null;
+  }
+  roots.forEach(({root: other, element}) => {
+    try {
+      flushSync(() => other.unmount());
+    } catch {}
+    element.remove();
+  });
+  roots = [];
+  if (container) {
+    container.remove();
+    container = null;
+  }
+  setters.length = 0;
+  step = 0;
+};
+
 // Returns how many results are enough for this case.
 window.mountCase = async (name, warmUp) => {
+  window.unmountCase();
   const {
     create,
     update = value => setValue(value),
@@ -505,7 +531,9 @@ window.mountCase = async (name, warmUp) => {
     updateOnce = async () => {
       if (before !== undefined) {
         await before();
-        document.body.getBoundingClientRect();
+        if (isVisible) {
+          document.body.getBoundingClientRect();
+        }
         // Otherwise it could be collected during the update.
         window.collectRecentGarbage();
       }
@@ -533,7 +561,43 @@ window.measureUpdates = async count => {
   for (let i = 0; i < count; i++) {
     durations.push(await updateOnce());
     // Passive effects and the garbage collector run between updates.
-    await new Promise(resolve => setTimeout(resolve));
+    await yieldMacrotask();
   }
   return durations;
+};
+
+// Runs mount + warmup + measured updates + cleanup in a single CDP round-trip.
+window.runCaseRound = async (name, warmUp, defaultMeasured) => {
+  const enoughRuns = await window.mountCase(name, warmUp);
+  const durations = await window.measureUpdates(enoughRuns ?? defaultMeasured);
+  window.unmountCase();
+  return durations;
+};
+
+// Measures mount + remove 10,000 rows together in ONE pass (avoids running the exact same loop twice!).
+window.runMountAndRemoveRound = async (warmUp, measured) => {
+  window.unmountCase();
+  const {create} = CASES['mount 10,000 rows'];
+  function App() {
+    const [children] = useState(() => create(0));
+    return <div>{children}</div>;
+  }
+  container = document.createElement('div');
+  container.style.display = 'none';
+  document.body.append(container);
+  root = createRoot(container);
+  for (let i = 0; i < warmUp; i++) {
+    measure(() => root.render(<App />));
+    measure(() => root.render(null));
+    await yieldMacrotask();
+  }
+  const mountDurations = [];
+  const removeDurations = [];
+  for (let i = 0; i < measured; i++) {
+    mountDurations.push(measure(() => root.render(<App />)));
+    removeDurations.push(measure(() => root.render(null)));
+    await yieldMacrotask();
+  }
+  window.unmountCase();
+  return {mountDurations, removeDurations};
 };

@@ -7,6 +7,7 @@ const ROW_COUNT = 4000;
 const WARM_UP_UPDATES = 30;
 
 let container;
+let currentRoot;
 let setAppValue;
 let value = 0;
 let onCommit = () => {};
@@ -31,6 +32,11 @@ function RowsApp({kind}) {
   );
 }
 
+const yieldMacrotask = () =>
+  window.nextMacrotask
+    ? window.nextMacrotask()
+    : new Promise(resolve => setTimeout(resolve));
+
 // Returns how long it took to render and commit, in ms.
 async function updateEveryRow(kind) {
   const nextValue = ++value;
@@ -45,20 +51,34 @@ async function updateEveryRow(kind) {
   }
   const duration = performance.now() - start;
   // Passive effects and the garbage collector run between updates.
-  await new Promise(resolve => setTimeout(resolve));
+  await yieldMacrotask();
   return duration;
 }
 
 window.kinds = Object.keys(ROW_KINDS);
 
-window.mountRows = async kind => {
+window.unmountRows = () => {
+  if (currentRoot) {
+    flushSync(() => currentRoot.unmount());
+    currentRoot = null;
+  }
+  if (container) {
+    container.remove();
+    container = null;
+  }
+  value = 0;
+  onCommit = () => {};
+};
+
+window.mountRows = async (kind, warmUpCount = WARM_UP_UPDATES) => {
+  window.unmountRows();
   container = document.createElement('div');
   // Layout and painting would be the same for each build.
   container.style.display = 'none';
   document.body.append(container);
-  const root = createRoot(container);
-  flushSync(() => root.render(<RowsApp kind={kind} />));
-  for (let i = 0; i < WARM_UP_UPDATES; i++) {
+  currentRoot = createRoot(container);
+  flushSync(() => currentRoot.render(<RowsApp kind={kind} />));
+  for (let i = 0; i < warmUpCount; i++) {
     await updateEveryRow(kind);
   }
 };
@@ -72,3 +92,7 @@ window.measureUpdates = async (kind, count) => {
 };
 
 window.getOutput = () => container.innerHTML;
+window.getOutputHash = () =>
+  window.hashString
+    ? window.hashString(container.innerHTML)
+    : container.innerHTML;

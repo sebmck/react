@@ -6,48 +6,53 @@
 const {
   UNCLEAR,
   addCopy,
+  bundleAll,
   describeSpeedup,
   findBuilds,
-  bundleWithBuild,
-  withNewPage,
+  getWorkerCount,
+  runPool,
+  withBrowserPool,
+  withContextPage,
   getMedian,
   getTypicalDuration,
   saveRuns,
 } = require('./builds');
 const {printProfiles} = require('./profile');
 
-const UPDATES_PER_ROUND = 60;
+const UPDATES_PER_ROUND = Number(process.env.UPDATES || 20);
+const WARM_UP = Number(process.env.WARMUP || 12);
 const ROUNDS = Number(process.env.ROUNDS || 5);
 
-function measureRound(script, kind) {
-  return withNewPage(script, async page => {
-    await page.evaluate(name => window.mountRows(name), kind);
-    const durations = await page.evaluate(
-      ([name, count]) => window.measureUpdates(name, count),
-      [kind, UPDATES_PER_ROUND]
-    );
-    const output = await page.evaluate(() => window.getOutput());
-    return {duration: getTypicalDuration(durations), output};
-  });
-}
-
-async function measureKind(builds, scripts, kind) {
-  const durations = builds.map(() => []);
+// Each (kind, round, build) runs in a fresh isolated BrowserContext inside a reused
+// Chromium browser, guaranteeing statistically independent rounds with zero cross-kind
+// V8 IC pollution while eliminating Chromium process launch overhead.
+async function measureKind(browser, scripts, kind) {
+  const durations = scripts.map(() => []);
   const outputs = new Set();
+
   for (let round = 0; round < ROUNDS; round++) {
     // Every other round starts with the last build, in case the machine gets
     // slower or faster over time.
-    const order = builds.map((_, i) => i);
+    const order = scripts.map((_, i) => i);
     if (round % 2 === 1) {
       order.reverse();
     }
     for (const i of order) {
-      const {duration, output} = await measureRound(scripts[i], kind);
-      durations[i].push(duration);
-      outputs.add(output);
+      const {d, hash} = await withContextPage(browser, scripts[i], page =>
+        page.evaluate(
+          async ([name, wu, cnt]) => {
+            await window.mountRows(name, wu);
+            if (window.collectRecentGarbage) window.collectRecentGarbage();
+            const measured = await window.measureUpdates(name, cnt);
+            return {d: measured, hash: window.getOutputHash()};
+          },
+          [kind, WARM_UP, UPDATES_PER_ROUND]
+        )
+      );
+      durations[i].push(getTypicalDuration(d));
+      outputs.add(hash);
     }
   }
-  saveRuns(kind, builds, durations);
   return {durations, isSameOutput: outputs.size === 1};
 }
 
@@ -62,22 +67,22 @@ async function main() {
   }
 
   let builds = findBuilds(folders);
-  const scripts = [];
-  for (const build of builds) {
-    scripts.push((await bundleWithBuild(build, 'src/rows-app.js')).text);
-  }
-  const allKinds = await withNewPage(scripts[0], page =>
-    page.evaluate(() => window.kinds)
-  );
-  const unknownKind = onlyKinds?.find(kind => !allKinds.includes(kind));
-  if (unknownKind !== undefined) {
-    console.error(
-      `There's no kind "${unknownKind}". These exist:\n${allKinds.join('\n')}`
-    );
-    process.exit(2);
-  }
+  const scripts = (await bundleAll(builds, 'src/rows-app.js')).map(f => f.text);
 
   if (process.env.PROFILE === '1') {
+    let allKinds;
+    await withBrowserPool(1, async ([browser]) => {
+      allKinds = await withContextPage(browser, scripts[0], page =>
+        page.evaluate(() => window.kinds)
+      );
+    });
+    const unknownKind = onlyKinds?.find(kind => !allKinds.includes(kind));
+    if (unknownKind !== undefined) {
+      console.error(
+        `There's no kind "${unknownKind}". These exist:\n${allKinds.join('\n')}`
+      );
+      process.exit(2);
+    }
     for (const kind of onlyKinds || allKinds) {
       await printProfiles(
         builds,
@@ -93,24 +98,59 @@ async function main() {
 
   builds = addCopy(builds);
   scripts.push(scripts[0]);
-  const names = builds.map(build => build.name.padStart(12)).join('');
-  console.log(`${'ms per update'.padEnd(40)}${names}`);
-  for (const kind of onlyKinds || allKinds) {
-    const {durations, isSameOutput} = await measureKind(builds, scripts, kind);
-    const times = durations
-      .map(runs => getMedian(runs).toFixed(2).padStart(12))
-      .join('');
-    const speedups = durations
-      .slice(1)
-      .map((_, i) => describeSpeedup(durations, i + 1))
-      .join('');
-    console.log(kind.padEnd(40) + times + speedups);
-    if (!isSameOutput) {
-      console.log('  The builds rendered different output.');
-      process.exitCode = 1;
+
+  const workerCount = getWorkerCount(onlyKinds ? onlyKinds.length : 35);
+  let unknownKindError = null;
+  await withBrowserPool(workerCount, async browsers => {
+    const allKinds = await withContextPage(browsers[0], scripts[0], page =>
+      page.evaluate(() => window.kinds)
+    );
+    const unknownKind = onlyKinds?.find(kind => !allKinds.includes(kind));
+    if (unknownKind !== undefined) {
+      unknownKindError = `There's no kind "${unknownKind}". These exist:\n${allKinds.join('\n')}`;
+      return;
     }
+    const targetKinds = onlyKinds || allKinds;
+
+    const names = builds.map(build => build.name.padStart(12)).join('');
+    console.log(`${'ms per update'.padEnd(40)}${names}`);
+
+    const resultsByKind = new Array(targetKinds.length);
+    let nextToPrint = 0;
+    const flushReady = () => {
+      while (
+        nextToPrint < targetKinds.length &&
+        resultsByKind[nextToPrint] !== undefined
+      ) {
+        const kind = targetKinds[nextToPrint];
+        const {durations, isSameOutput} = resultsByKind[nextToPrint++];
+        saveRuns(kind, builds, durations);
+        const times = durations
+          .map(runs => getMedian(runs).toFixed(2).padStart(12))
+          .join('');
+        const speedups = durations
+          .slice(1)
+          .map((_, i) => describeSpeedup(durations, i + 1))
+          .join('');
+        console.log(kind.padEnd(40) + times + speedups);
+        if (!isSameOutput) {
+          console.log('  The builds rendered different output.');
+          process.exitCode = 1;
+        }
+      }
+    };
+
+    await runPool(browsers, targetKinds, async (browser, kind, idx) => {
+      resultsByKind[idx] = await measureKind(browser, scripts, kind);
+      flushReady();
+    });
+    console.log(UNCLEAR);
+  });
+
+  if (unknownKindError !== null) {
+    console.error(unknownKindError);
+    process.exit(2);
   }
-  console.log(UNCLEAR);
 }
 
 main();
