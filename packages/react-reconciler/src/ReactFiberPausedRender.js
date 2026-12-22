@@ -1333,6 +1333,9 @@ function findOutdatedChildren(
           // Something in it may read the context since, and only knows the old value.
           (changes.below > since &&
             fiber.tag === ContextProvider &&
+            nextProps !== null &&
+            // If it was removed since, it has no props anymore.
+            fiber.memoizedProps !== null &&
             !is(fiber.memoizedProps.value, nextProps.value)))) ||
       includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
     );
