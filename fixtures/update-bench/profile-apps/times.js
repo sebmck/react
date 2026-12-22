@@ -14,8 +14,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // The first two are on their own, because people do most things only a few times in a
 // page. An even and an odd one together leave the app as it was.
-const TIMES = {first: 2, more: 4, later: 8};
-const SETTLE_MS = 120;
+const TIMES = {first: 2, more: 2, later: 4};
+const SETTLE_MS = 100;
 
 const PAGE = `<!doctype html><link rel="stylesheet" href="/app.css"><body><script>
 let seed = 1;
@@ -179,6 +179,7 @@ function readTrace(file) {
   const tasks = complete.filter(
     event => event.tid === tid && event.name === 'RunTask'
   );
+  tasks.sort((a, b) => a.ts - b.ts);
   const marks = new Map();
   const inputs = [];
   for (const event of events) {
@@ -246,14 +247,21 @@ function readTrace(file) {
         ),
       };
     },
-    // Until then, a click has to wait for something longer than 10 ms.
-    getEndOfWork: (from, to) =>
-      Math.max(
-        from,
-        ...tasks
-          .filter(({ts, dur}) => ts >= from && ts < to && dur > 10e3)
-          .map(({ts, dur}) => ts + dur)
-      ),
+    // The end of the work before the first 50 ms without any, once the content is there.
+    // A click before that may have to wait.
+    getEndOfWork(content) {
+      let last = content;
+      for (const {ts, dur} of tasks) {
+        if (ts > last + 50e3) {
+          break;
+        }
+        // Even an idle page has some short ones.
+        if (dur > 1e3) {
+          last = Math.max(last, ts + dur);
+        }
+      }
+      return last;
+    },
   };
 }
 
@@ -266,10 +274,36 @@ const CATEGORIES = [
   'v8',
 ];
 
+// Only a Mac says how much energy a process needs, and what all of its threads did.
+function startEnergyCounters() {
+  if (os.platform() !== 'darwin') {
+    return null;
+  }
+  const counters = startCounters('all');
+  return {
+    stop: counters.stop,
+    // Without `before`, it's everything that the process did until now.
+    async read(browser) {
+      return counters.read(await findRendererProcess(browser));
+    },
+    compare(before, after, times) {
+      const get = key => (after[key] - (before?.[key] ?? 0)) / 1e6 / times;
+      return {
+        processorTime: get('nanoseconds'),
+        energy: get('nanojoules'),
+        allInstructions: get('instructions'),
+        allCycles: get('cycles'),
+      };
+    },
+  };
+}
+
 // Returns {open: {metric: number}, 'typing, first': {metric: number}, ...}.
 function measureTimes(app, files, actions) {
   return withPage(app, files, async (page, url, browser) => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'times-'));
+    const energy = startEnergyCounters();
+    const energyOf = new Map();
     const file = path.join(folder, 'trace.json');
     const mark = name =>
       page.evaluate(text => performance.mark(`mark:${text}`), name);
@@ -286,10 +320,15 @@ function measureTimes(app, files, actions) {
         now: performance.getEntriesByName('mark:opened')[0].startTime,
       };
     });
+    energyOf.set(
+      'open',
+      energy?.compare(null, await energy.read(browser), 1) ?? {}
+    );
     const shown = new Map();
     const measured = [];
     await useApp(page, app, actions, async (name, phase, times, run) => {
       const waiting = [];
+      const before = await energy?.read(browser);
       await mark(`${name}:start`);
       await run(async input => {
         if (input.shows === undefined) {
@@ -311,6 +350,10 @@ function measureTimes(app, files, actions) {
         return () => page.waitForFunction(it => it.time !== null, result);
       });
       await mark(`${name}:end`);
+      energyOf.set(
+        name,
+        energy?.compare(before, await energy.read(browser), times) ?? {}
+      );
       if (phase !== 'more') {
         measured.push([name, times]);
         for (const handle of waiting) {
@@ -319,6 +362,7 @@ function measureTimes(app, files, actions) {
         }
       }
     });
+    energy?.stop();
     await browser.stopTracing();
     const trace = readTrace(file);
     fs.rmSync(folder, {recursive: true});
@@ -329,8 +373,10 @@ function measureTimes(app, files, actions) {
       open: {
         firstPaint: opened.firstPaint,
         content: opened.content,
-        reacts: (trace.getEndOfWork(start, end) - start) / 1e3,
+        reacts:
+          (trace.getEndOfWork(start + opened.content * 1e3) - start) / 1e3,
         ...trace.getWork(start, end, 1),
+        ...energyOf.get('open'),
       },
     };
     for (const [name, times] of measured) {
@@ -346,43 +392,11 @@ function measureTimes(app, files, actions) {
         nextPaint: getMean(inputs),
         ...(shown.has(name) && {shown: getMean(shown.get(name))}),
         ...trace.getWork(from, to, times),
+        ...energyOf.get(name),
       };
     }
     return results;
   });
 }
 
-// For all threads of the page. It's without a trace, because that needs energy too.
-function measureEnergy(app, files, actions) {
-  return withPage(app, files, async (page, url, browser) => {
-    const counters = startCounters('all');
-    try {
-      const results = {};
-      // The page can get a new process when it opens, so opening is everything that the
-      // process did until then.
-      await openPage(page, url);
-      const processId = await findRendererProcess(browser);
-      const measure = async (name, times, run) => {
-        const before = run === null ? null : await counters.read(processId);
-        await run?.();
-        const after = await counters.read(processId);
-        const get = key => (after[key] - (before?.[key] ?? 0)) / 1e6 / times;
-        results[name] = {
-          processorTime: get('nanoseconds'),
-          energy: get('nanojoules'),
-          allInstructions: get('instructions'),
-          allCycles: get('cycles'),
-        };
-      };
-      await measure('open', 1, null);
-      await useApp(page, app, actions, (name, phase, times, run) =>
-        phase === 'more' ? run() : measure(name, times, run)
-      );
-      return results;
-    } finally {
-      counters.stop();
-    }
-  });
-}
-
-module.exports = {measureTimes, measureEnergy};
+module.exports = {measureTimes};

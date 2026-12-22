@@ -230,8 +230,13 @@ function printEvents(title, results, select) {
 function printResults(selected) {
   const read = (...job) => JSON.parse(fs.readFileSync(getFile(job), 'utf8'));
   const everything = [];
-  const work = new Changes();
-  const parts = new Changes();
+  // An improvement of later times can hide that the first ones got slower.
+  const byPhase = Object.fromEntries(
+    Object.keys(PHASES).map(phase => [
+      phase,
+      {work: new Changes(), parts: new Changes()},
+    ])
+  );
   const functions = new Changes();
   const engine = [];
   const browser = [];
@@ -272,6 +277,7 @@ function printResults(selected) {
         if (phase !== 'open') {
           everything.push({label, total, b, copy: (a2 - a) / total});
         }
+        const {work, parts} = byPhase[phase];
         work.add(label, select(selectWork), total, each);
         parts.add(label, select(selectParts), total, each);
         functions.add(label, select(selectFunctions), total, each);
@@ -315,8 +321,10 @@ function printResults(selected) {
     '\nEverything below is in percent of an average action, with the two actions where ' +
       'it changed most.'
   );
-  printChanges('What the page does', work, 12);
-  printChanges('Parts of React', parts, 12);
+  for (const [phase, {work, parts}] of Object.entries(byPhase)) {
+    printChanges(`What the page does, ${PHASES[phase]}`, work, 8);
+    printChanges(`Parts of React, ${PHASES[phase]}`, parts, 8);
+  }
   printChanges(
     'Functions of React, with what they call in the browser',
     functions,

@@ -15,7 +15,7 @@
 //
 //   OUTPUT=/tmp/metrics   The folder. What's in there already isn't measured again.
 //   MAX_SECONDS=220       Doesn't start another round after this. Rounds are complete.
-//   ROUNDS=5              For counts.
+//   ROUNDS=5              At most 12 if it's not set, for times.
 //   TIMES=1              Measure times on Linux too, to try it.
 //   PRINT=1               Only print the report.
 
@@ -35,6 +35,7 @@ const {compare} = require('./numbers');
 const FOLDER = path.resolve(process.env.OUTPUT || '/tmp/metrics');
 const SCRIPTS = path.join(FOLDER, 'apps');
 const ROUNDS = Number(process.env.ROUNDS || 5);
+const MAX_ROUNDS = Number(process.env.ROUNDS || 12);
 const MAX_SECONDS = Number(process.env.MAX_SECONDS || Infinity);
 const IS_MAC = os.platform() === 'darwin';
 const VERSIONS = ['a', 'b', 'a2'];
@@ -89,38 +90,32 @@ const isSaved = (...parts) =>
 // on the machine doesn't always hit the same one.
 const getOrder = round => VERSIONS.map((_, i) => VERSIONS[(i + round) % 3]);
 
-async function measureTimesAndEnergy(selected) {
-  const {measureTimes, measureEnergy} = require('./times');
+async function measureOnScreen(selected) {
+  const {measureTimes} = require('./times');
   const start = Date.now();
+  // The first browser takes longer to start than all others.
+  const [warmUp] = selected.keys();
+  await measureTimes(warmUp, readApp(SCRIPTS, warmUp, 'a'), []);
   let longest = 0;
-  for (let round = 0; ; round++) {
+  for (let round = 0; round < MAX_ROUNDS; round++) {
     const roundStart = Date.now();
+    const load = os.loadavg()[0].toFixed(1);
     for (const [app, all] of selected) {
       const actions = all.filter(action => INPUTS[app][action] !== undefined);
-      for (const [kind, measure] of [
-        ['times', measureTimes],
-        // Only a Mac says how much energy a process needs.
-        ...(IS_MAC ? [['energy', measureEnergy]] : []),
-      ]) {
-        for (const version of getOrder(round)) {
-          if (!isSaved(app, 'all', kind, version, round)) {
-            const files = readApp(SCRIPTS, app, version);
-            const result = await measure(app, files, actions);
-            save(app, 'all', kind, version, round, result);
-          }
+      for (const version of getOrder(round)) {
+        if (!isSaved(app, 'all', 'times', version, round)) {
+          const files = readApp(SCRIPTS, app, version);
+          const result = await measureTimes(app, files, actions);
+          save(app, 'all', 'times', version, round, result);
         }
       }
     }
-    const seconds = (Date.now() - roundStart) / 1000;
-    longest = Math.max(longest, seconds);
+    const now = Date.now();
+    longest = Math.max(longest, now - roundStart);
     console.log(
-      `round ${round + 1}: ${seconds.toFixed(0)} s, load ${os.loadavg()[0].toFixed(1)}`
+      `round ${round + 1}: ${((now - roundStart) / 1000).toFixed(0)} s, load ${load}`
     );
-    if (
-      round + 1 >= 20 ||
-      (Date.now() - start) / 1000 + longest > MAX_SECONDS ||
-      (MAX_SECONDS === Infinity && round + 1 >= ROUNDS)
-    ) {
+    if ((now - start + longest) / 1000 > MAX_SECONDS) {
       return;
     }
   }
@@ -333,7 +328,7 @@ async function main() {
   }
   if (process.env.PRINT !== '1') {
     await (IS_MAC || process.env.TIMES === '1'
-      ? measureTimesAndEnergy(selected)
+      ? measureOnScreen(selected)
       : measureCounters(selected));
   }
   const names = fs.readFileSync(namesFile, 'utf8').split('\n');
