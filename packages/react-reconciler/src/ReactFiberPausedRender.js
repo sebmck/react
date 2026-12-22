@@ -16,6 +16,7 @@ import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {
   disableLegacyContext,
+  enableOptimisticKey,
   enableProfilerTimer,
   enableViewTransition,
 } from 'shared/ReactFeatureFlags';
@@ -1234,6 +1235,10 @@ function replaceCreatedChild(created: Fiber, mounted: Fiber): void {
   mounted.return = created.return;
   mounted.sibling = created.sibling;
   mounted.index = created.index;
+  if (enableOptimisticKey) {
+    // An optimistic key goes by its index, and so does an element without one.
+    mounted.key = created.key;
+  }
   mounted.flags =
     (mounted.flags & ~flagsFromParent) | (created.flags & flagsFromParent);
   if (__DEV__) {

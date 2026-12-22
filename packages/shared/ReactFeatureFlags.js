@@ -121,7 +121,7 @@ export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
 // unstable_throttle={ms}>`.
 export const enableSuspenseThrottleConfig = __EXPERIMENTAL__;
 
-export const enableOptimisticKey = __EXPERIMENTAL__;
+export const enableOptimisticKey: boolean = true;
 
 /**
  * Switches Fiber creation to a simple object instead of a constructor.

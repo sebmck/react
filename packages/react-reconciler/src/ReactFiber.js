@@ -41,7 +41,6 @@ import {
   enableObjectFiber,
   enableViewTransition,
   enableSuspenseyImages,
-  enableOptimisticKey,
 } from 'shared/ReactFeatureFlags';
 import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
 import {
@@ -469,12 +468,6 @@ export function resetWorkInProgress(
   } else {
     // Reset to the cloned values that createWorkInProgress would've.
     copyCurrent(workInProgress, current);
-
-    if (enableOptimisticKey) {
-      // For optimistic keys, the Fibers can have different keys if one is optimistic
-      // and the other one is filled in.
-      workInProgress.key = current.key;
-    }
   }
 
   return workInProgress;

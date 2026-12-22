@@ -17,6 +17,7 @@ import {
   REACT_STRICT_MODE_TYPE,
   REACT_SUSPENSE_TYPE,
   REACT_SUSPENSE_LIST_TYPE,
+  REACT_OPTIMISTIC_KEY,
   REACT_VIEW_TRANSITION_TYPE,
 } from 'shared/ReactSymbols';
 import {
@@ -51,6 +52,7 @@ export {
   REACT_SUSPENSE_TYPE as Suspense,
   REACT_SUSPENSE_LIST_TYPE as SuspenseList,
   REACT_SUSPENSE_LIST_TYPE as unstable_SuspenseList,
+  REACT_OPTIMISTIC_KEY as optimisticKey,
   REACT_VIEW_TRANSITION_TYPE as ViewTransition,
   REACT_VIEW_TRANSITION_TYPE as unstable_ViewTransition,
   cloneElement,
