@@ -288,6 +288,15 @@ describe('CSSPropertyOperations', () => {
     expect(container.children[0].style.getPropertyValue('--foo')).toEqual('5');
   });
 
+  // Safari supports these, and a number was always a length.
+  it('should add units to the lengths of a mask border', () => {
+    expect(
+      ReactDOMServer.renderToStaticMarkup(
+        <div style={{maskBorderOutset: 1, maskBorderWidth: 2}} />,
+      ),
+    ).toBe('<div style="mask-border-outset:1px;mask-border-width:2px"></div>');
+  });
+
   // https://github.com/react/react/issues/38042
   // https://github.com/react/react/issues/38351
   it('should not add units to properties that only accept plain numbers', async () => {
@@ -296,9 +305,7 @@ describe('CSSPropertyOperations', () => {
       hyphenateLimitChars: 6,
       hyphenateLimitLines: 2,
       initialLetter: 3,
-      maskBorderOutset: 1,
       maskBorderSlice: 30,
-      maskBorderWidth: 2,
       mathDepth: 1,
       readingOrder: 1,
       shapeImageThreshold: 0.5,
@@ -306,8 +313,8 @@ describe('CSSPropertyOperations', () => {
     };
     expect(ReactDOMServer.renderToStaticMarkup(<div style={style} />)).toBe(
       '<div style="font-size-adjust:0.5;hyphenate-limit-chars:6;' +
-        'hyphenate-limit-lines:2;initial-letter:3;mask-border-outset:1;' +
-        'mask-border-slice:30;mask-border-width:2;math-depth:1;' +
+        'hyphenate-limit-lines:2;initial-letter:3;' +
+        'mask-border-slice:30;math-depth:1;' +
         'reading-order:1;shape-image-threshold:0.5;-webkit-initial-letter:3"></div>',
     );
 
