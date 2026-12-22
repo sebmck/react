@@ -7,7 +7,7 @@
  * @flow
  */
 
-import type {Fiber} from './ReactInternalTypes';
+import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {SuspenseInstance} from './ReactFiberConfig';
 
 import {
@@ -50,6 +50,12 @@ import {
   tryToClaimNextHydratableTextInstance,
   upgradeHydrationErrorsToRecoverable,
 } from './ReactFiberHydrationContext';
+import {DidCapture, NoFlags} from './ReactFiberFlags';
+import {NoTimestamp, transitionLaneExpirationMs} from './ReactFiberLane';
+import {
+  getBoundariesHydratedBeforePause,
+  isDehydrated,
+} from './ReactFiberPausedRender';
 import {getPermanentFiber} from './ReactFiberPermanentFiber';
 import {throwWhileHydrating} from './ReactFiberThrow';
 import {
@@ -57,7 +63,12 @@ import {
   pushMaterializedTreeId,
   pushTreeId,
 } from './ReactFiberTreeContext';
-import {retryDehydratedSuspenseBoundary} from './ReactFiberWorkLoop';
+import {
+  queueRecoverableErrors,
+  retryDehydratedSuspenseBoundary,
+} from './ReactFiberWorkLoop';
+import {ActivityComponent, SuspenseComponent} from './ReactWorkTags';
+import {now} from './Scheduler';
 
 function commitDehydratedFragmentDeletion(
   hostParent: Fiber,
@@ -83,6 +94,64 @@ function registerDehydratedSuspenseRetry(
   );
 }
 
+// Whether a render works on a boundary that isn't hydrated yet. If something went wrong in
+// it, it renders on the client instead, which also starts over after an interruption.
+function isInDehydratedBoundary(fiber: Fiber | null): boolean {
+  // If it's a boundary itself, it only counts if something in it failed or suspended.
+  // Otherwise, it's the next one, and React can pause before that.
+  let node =
+    fiber !== null && (fiber.flags & DidCapture) === NoFlags
+      ? fiber.return
+      : fiber;
+  while (node !== null) {
+    if (
+      (node.tag === SuspenseComponent || node.tag === ActivityComponent) &&
+      isDehydrated(node.alternate)
+    ) {
+      return true;
+    }
+    node = node.return;
+  }
+  return false;
+}
+
+function markInterrupted(root: FiberRoot, workInProgress: Fiber | null): void {
+  if (
+    root.hydrationInterruptedAt === NoTimestamp &&
+    isInDehydratedBoundary(workInProgress)
+  ) {
+    root.hydrationInterruptedAt = now();
+  }
+}
+
+// A boundary can't continue to hydrate after an interruption, and starts over. If something
+// on the page updates all the time, it would do that forever. So after as long as a
+// transition can be interrupted, nothing interrupts it anymore until it's done.
+function isStarved(
+  root: FiberRoot | null,
+  workInProgress: Fiber | null,
+): boolean {
+  return (
+    root !== null &&
+    root.hydrationInterruptedAt !== NoTimestamp &&
+    root.hydrationInterruptedAt + transitionLaneExpirationMs <= now() &&
+    isInDehydratedBoundary(workInProgress)
+  );
+}
+
+// What went wrong in boundaries that finished before a pause, and that this render keeps.
+function queueErrorsBeforePause(): void {
+  const boundaries = getBoundariesHydratedBeforePause();
+  if (boundaries !== null) {
+    boundaries.forEach(({memoizedState}) => {
+      // Another render may have hydrated it since, and reported them.
+      if (memoizedState !== null && memoizedState.hydrationErrors) {
+        queueRecoverableErrors(memoizedState.hydrationErrors);
+      }
+    });
+  }
+}
+
 export type HydrationImplementation = {
   claimHydratableSingleton: typeof claimHydratableSingleton,
   commitActivityHydrationCallbacks: typeof commitActivityHydrationCallbacks,
@@ -96,6 +165,8 @@ export type HydrationImplementation = {
   flushHydrationEvents: typeof flushHydrationEvents,
   getTreeId: typeof getTreeId,
   hydratePlainChildren: typeof hydratePlainChildren,
+  isStarved: typeof isStarved,
+  markInterrupted: typeof markInterrupted,
   mountHydratingActivityComponent: typeof mountHydratingActivityComponent,
   mountHydratingSuspenseComponent: typeof mountHydratingSuspenseComponent,
   popHydrationParent: typeof popHydrationParent,
@@ -104,6 +175,7 @@ export type HydrationImplementation = {
   prepareToHydrateHostTextInstance: typeof prepareToHydrateHostTextInstance,
   pushMaterializedTreeId: typeof pushMaterializedTreeId,
   pushTreeId: typeof pushTreeId,
+  queueErrorsBeforePause: typeof queueErrorsBeforePause,
   registerDehydratedSuspenseRetry: typeof registerDehydratedSuspenseRetry,
   throwWhileHydrating: typeof throwWhileHydrating,
   tryToClaimNextHydratableFormMarkerInstance: typeof tryToClaimNextHydratableFormMarkerInstance,
@@ -131,6 +203,8 @@ function createHydrationImplementation(): HydrationImplementation {
     flushHydrationEvents,
     getTreeId,
     hydratePlainChildren,
+    isStarved,
+    markInterrupted,
     mountHydratingActivityComponent,
     mountHydratingSuspenseComponent,
     popHydrationParent,
@@ -139,6 +213,7 @@ function createHydrationImplementation(): HydrationImplementation {
     prepareToHydrateHostTextInstance,
     pushMaterializedTreeId,
     pushTreeId,
+    queueErrorsBeforePause,
     registerDehydratedSuspenseRetry,
     throwWhileHydrating,
     tryToClaimNextHydratableFormMarkerInstance,

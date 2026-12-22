@@ -490,7 +490,7 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
 }
 
 const syncLaneExpirationMs = 250;
-const transitionLaneExpirationMs = 5000;
+export const transitionLaneExpirationMs = 5000;
 
 function computeExpirationTime(lane: Lane, currentTime: number) {
   if (
@@ -529,18 +529,6 @@ function computeExpirationTime(lane: Lane, currentTime: number) {
   //
   // Anything idle priority or lower should never expire.
   return NoTimestamp;
-}
-
-// A boundary can't continue to hydrate after an interruption, and starts over. If something
-// on the page updates all the time, it would do that forever.
-export function isHydrationStarved(
-  root: FiberRoot,
-  currentTime: number,
-): boolean {
-  return (
-    root.hydrationInterruptedAt !== NoTimestamp &&
-    root.hydrationInterruptedAt + transitionLaneExpirationMs <= currentTime
-  );
 }
 
 export function markStarvedLanesAsExpired(

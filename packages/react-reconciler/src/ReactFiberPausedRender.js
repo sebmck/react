@@ -159,9 +159,10 @@ export type PausedRender = {
   // different now. Those that suspended, but can't go back to a checkpoint. And those
   // that handled an error, because it may be gone, or has to be reported again.
   boundariesToRestart: Set<Fiber>,
-  // Boundaries that finished hydrating. If something in one changed since, all of it
-  // hydrates again, because nothing in it can be used for another place in the HTML.
-  hydratedBoundaries: WeakSet<Fiber>,
+  // Permanent fibers of boundaries that finished hydrating before a pause. If something in
+  // one changed since, all of it hydrates again, because nothing in it can be used for
+  // another place in the HTML.
+  hydratedBoundaries: Set<Fiber>,
   // Contexts that another tree changed since, and whether external stores were
   // read. Those can have changed without a change to the nodes that read them.
   changedContexts: Set<ReactContext<any>>,
@@ -286,7 +287,7 @@ export function getAttempt(): PausedRender {
       deletions: new Map(),
       boundaries: new Map(),
       boundariesToRestart: new Set(),
-      hydratedBoundaries: new WeakSet(),
+      hydratedBoundaries: new Set(),
       changedContexts: new Set(),
       didReadStore: false,
       behindFallback: new Map(),
@@ -514,33 +515,12 @@ function markNotStarted(firstSibling: Fiber | null): void {
   }
 }
 
-function isDehydrated(boundary: Fiber | null): boolean {
+export function isDehydrated(boundary: Fiber | null): boolean {
   return (
     boundary !== null &&
     boundary.memoizedState !== null &&
     boundary.memoizedState.dehydrated !== null
   );
-}
-
-// Whether a render works on a boundary that isn't hydrated yet. If something went wrong in
-// it, it renders on the client instead, which also starts over after an interruption.
-export function isInDehydratedBoundary(fiber: Fiber | null): boolean {
-  // If it's a boundary itself, it only counts if something in it failed or suspended.
-  // Otherwise, it's the next one, and React can pause before that.
-  let node =
-    fiber !== null && (fiber.flags & DidCapture) === NoFlags
-      ? fiber.return
-      : fiber;
-  while (node !== null) {
-    if (
-      (node.tag === SuspenseComponent || node.tag === ActivityComponent) &&
-      isDehydrated(node.alternate)
-    ) {
-      return true;
-    }
-    node = node.return;
-  }
-  return false;
 }
 
 // What was mounting in a boundary doesn't have to do that again once it's shown.
@@ -659,8 +639,13 @@ export function pauseRender(
     isDeferredRender(paused.lanes, paused.entangledLanes),
   );
   boundariesToRestart.forEach(boundary => {
-    if (isDehydrated(boundary.alternate) && boundary.memoizedState === null) {
-      paused.hydratedBoundaries.add(boundary);
+    const permanent = boundary.alternate;
+    if (
+      permanent !== null &&
+      isDehydrated(permanent) &&
+      boundary.memoizedState === null
+    ) {
+      paused.hydratedBoundaries.add(permanent);
       return;
     }
     boundary.mode |= NotStartedMode;
@@ -818,8 +803,26 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
 }
 
 // Called when a boundary that isn't hydrated yet begins.
-export function markDehydratedBoundary(workInProgress: Fiber): void {
-  getAttempt().boundariesToRestart.add(workInProgress);
+export function markDehydratedBoundary(
+  current: Fiber,
+  workInProgress: Fiber,
+): void {
+  const {boundariesToRestart, hydratedBoundaries} = getAttempt();
+  boundariesToRestart.add(workInProgress);
+  hydratedBoundaries.delete(current);
+  // It may not go wrong again.
+  current.memoizedState.hydrationErrors = null;
+}
+
+function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {
+  return (
+    boundary.alternate !== null &&
+    resumed.hydratedBoundaries.has(boundary.alternate)
+  );
+}
+
+export function getBoundariesHydratedBeforePause(): Set<Fiber> | null {
+  return attempt !== null ? attempt.hydratedBoundaries : null;
 }
 
 // Called when a component reads from an external store.
@@ -947,7 +950,7 @@ function collectChildrenToReuse(
   if (
     child === null ||
     child.renderId !== workInProgress.renderId ||
-    resumed.hydratedBoundaries.has(workInProgress) ||
+    didHydrateBefore(resumed, workInProgress) ||
     // They're already in an instance that is going to be replaced.
     (hasUnmountedInstance(workInProgress) &&
       !canMoveInitialChildren(workInProgress.type))
@@ -1737,7 +1740,7 @@ export function getResumedWorkStatus(
     !isIncomplete &&
     changes.below <= since &&
     // What's left in a boundary that hydrated are others, which come after the commit.
-    (resumed.hydratedBoundaries.has(workInProgress) ||
+    (didHydrateBefore(resumed, workInProgress) ||
       !forgetRetries(workInProgress, renderLanes))
   ) {
     return AlreadyComplete;

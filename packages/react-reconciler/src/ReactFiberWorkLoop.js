@@ -180,8 +180,6 @@ import {
   includesRetryLane,
   includesIdleGroupLanes,
   includesExpiredLane,
-  isHydrationStarved,
-  NoTimestamp,
   getNextLanes,
   getEntangledLanes,
   DeferredLane,
@@ -430,7 +428,6 @@ import {
   markThrew,
   markUnwound,
   pauseRender,
-  isInDehydratedBoundary,
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
@@ -1332,7 +1329,8 @@ function recoverFromConcurrentError(
 
 export function queueRecoverableErrors(errors: Array<CapturedValue<mixed>>) {
   if (workInProgressRootRecoverableErrors === null) {
-    workInProgressRootRecoverableErrors = errors;
+    // The array also belongs to a boundary.
+    workInProgressRootRecoverableErrors = errors.slice();
   } else {
     // $FlowFixMe[method-unbinding]
     workInProgressRootRecoverableErrors.push.apply(
@@ -1971,13 +1969,13 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     includesBlockingLane(entangledLanes) ||
     isGestureRender(lanes) ||
     workInProgressSuspendedReason === SuspendedOnError ||
-    workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
     // Some boundaries wait for the next retry, and that has to look at all of them.
     (enableSuspenseThrottleConfig &&
       workInProgressRootRevealThrottleCutoff !== -1) ||
     // A boundary that's hydrating starts over, but the page around it doesn't.
-    (getIsHydrating() && isRootDehydrated(root))
+    ((getIsHydrating() || workInProgressRootRecoverableErrors !== null) &&
+      isRootDehydrated(root))
   ) {
     return null;
   }
@@ -2001,6 +1999,10 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // The render got to the end. It may still not commit, for example because
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
+  // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
+  if (hydration !== null) {
+    hydration.queueErrorsBeforePause();
+  }
   root.finishedRender =
     // After an error, all of it renders again.
     workInProgressRootConcurrentErrors === null
@@ -2050,12 +2052,9 @@ function pauseUncommittedRenders(root: FiberRoot): void {
     if (interrupted !== null) {
       pauseRender(interruptedRoot, interrupted, workInProgress);
     }
-    if (
-      isInDehydratedBoundary(workInProgress) &&
-      workInProgressSuspendedReason === NotSuspended &&
-      interruptedRoot.hydrationInterruptedAt === NoTimestamp
-    ) {
-      interruptedRoot.hydrationInterruptedAt = now();
+    // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
+    if (hydration !== null && workInProgressSuspendedReason === NotSuspended) {
+      hydration.markInterrupted(interruptedRoot, workInProgress);
     }
   }
   const finished = root.finishedRender;
@@ -3003,9 +3002,9 @@ export function canPauseRender(): boolean {
 
 function shouldFinishHydrating(): boolean {
   return (
-    workInProgressRoot !== null &&
-    isHydrationStarved(workInProgressRoot, now()) &&
-    isInDehydratedBoundary(workInProgress)
+    // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
+    hydration !== null &&
+    hydration.isStarved(workInProgressRoot, workInProgress)
   );
 }
 
