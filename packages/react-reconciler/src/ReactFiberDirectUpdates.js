@@ -64,6 +64,7 @@ import {
   currentRenderId,
   hasViewTransitions,
   isPausedRenderId,
+  rememberReplacedWork,
   mayAnimateMoves,
 } from './ReactFiberPausedRender';
 import {
@@ -735,6 +736,7 @@ function updateComponent(
   if (work === null) {
     return NeedsFiber;
   }
+  rememberReplacedWork(previousWork);
   if (needsFiberAfterRender(work)) {
     keepUpdate(work);
     return NeedsFiber;
@@ -1398,6 +1400,7 @@ export function getAddedStaticFlags(
 // While a component is in the list, updates inside of it only reach its permanent fiber.
 function connectWork(fiber: Fiber, work: Fiber): void {
   work.childLanes = fiber.childLanes;
+  rememberReplacedWork(fiber.alternate);
   fiber.alternate = work;
 }
 

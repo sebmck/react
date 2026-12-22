@@ -3256,6 +3256,21 @@ export function commitPassiveMountEffects(
   );
 }
 
+// A component is done when the next one next to it begins. Those that didn't render this
+// time don't count: they have no time, or the one of an earlier render.
+function getEndTimeOfRender(child: Fiber, endTimeOfParent: number): number {
+  const startTime: number = child.actualStartTime as any;
+  let sibling = startTime >= 0 ? child.sibling : null;
+  while (sibling !== null) {
+    const nextStartTime: number = sibling.actualStartTime as any;
+    if (nextStartTime >= startTime) {
+      return nextStartTime;
+    }
+    sibling = sibling.sibling;
+  }
+  return endTimeOfParent;
+}
+
 // The ones that rendered without being a part of the tree.
 function logEarlyRenders(parentFiber: Fiber, committedLanes: Lanes): void {
   forEachDirectUpdate(parentFiber, (permanent, previousProps, work) => {
@@ -3364,9 +3379,7 @@ function recursivelyTraversePassiveMountEffects(
           root,
           child,
           committedLanes,
-          nextSibling !== null
-            ? (nextSibling.actualStartTime as any as number)
-            : endTime,
+          getEndTimeOfRender(child, endTime),
         );
         child = nextSibling;
       } else {
@@ -3916,9 +3929,7 @@ function recursivelyTraverseReconnectPassiveEffects(
         child,
         committedLanes,
         childShouldIncludeWorkInProgressEffects,
-        nextSibling !== null
-          ? (nextSibling.actualStartTime as any as number)
-          : endTime,
+        getEndTimeOfRender(child, endTime),
       );
       child = nextSibling;
     } else {
@@ -4104,9 +4115,7 @@ function recursivelyTraverseAtomicPassiveEffects(
           finishedRoot,
           child,
           committedLanes,
-          nextSibling !== null
-            ? (nextSibling.actualStartTime as any as number)
-            : endTime,
+          getEndTimeOfRender(child, endTime),
         );
         child = nextSibling;
       } else {

@@ -469,7 +469,7 @@ function updateForwardRef(
   const hasId = checkDidRenderIdHook();
 
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1538,7 +1538,7 @@ function updateFunctionComponent(
   const hasId = checkDidRenderIdHook();
 
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1581,7 +1581,7 @@ export function replayFunctionComponent(
   }
 
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+    bailoutHooks(current, workInProgress);
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 

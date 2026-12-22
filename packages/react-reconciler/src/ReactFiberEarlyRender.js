@@ -52,6 +52,7 @@ import {
   isMountOutdated,
   isRenderOutdated,
   lastChange,
+  rememberReplacedWork,
 } from './ReactFiberPausedRender';
 import {
   SuspenseActionException,
@@ -417,6 +418,7 @@ export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
       (permanent.alternate === null ||
         permanent.alternate.renderId !== currentRenderId)
     ) {
+      rememberReplacedWork(permanent.alternate);
       permanent.alternate = work;
       work.childLanes = permanent.childLanes;
     }

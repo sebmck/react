@@ -1,0 +1,1997 @@
+diff --git a/packages/react-dom-bindings/src/events/ReactDOMUpdateBatching.js b/packages/react-dom-bindings/src/events/ReactDOMUpdateBatching.js
+index c886418145..6bb016723a 100644
+--- a/packages/react-dom-bindings/src/events/ReactDOMUpdateBatching.js
++++ b/packages/react-dom-bindings/src/events/ReactDOMUpdateBatching.js
+@@ -11,9 +11,9 @@ import {
+ } from './ReactDOMControlledComponent';
+ 
+ import {
+-  batchedUpdates as batchedUpdatesImpl,
+   discreteUpdates as discreteUpdatesImpl,
+   flushSyncWork,
++  runEventHandlers,
+ } from 'react-reconciler/src/ReactFiberReconciler';
+ 
+ // Used as a way to call batchedUpdates when we don't have a reference to
+@@ -51,7 +51,7 @@ export function batchedUpdates(fn, a, b) {
+   }
+   isInsideEventHandler = true;
+   try {
+-    return batchedUpdatesImpl(fn, a, b);
++    return runEventHandlers(fn, a, b);
+   } finally {
+     isInsideEventHandler = false;
+     finishEventHandler();
+diff --git a/packages/react-native-renderer/src/ReactFabric.js b/packages/react-native-renderer/src/ReactFabric.js
+index c519e68de8..2f196d1c69 100644
+--- a/packages/react-native-renderer/src/ReactFabric.js
++++ b/packages/react-native-renderer/src/ReactFabric.js
+@@ -21,7 +21,7 @@ import type {RenderRootOptions} from './ReactNativeTypes';
+ import 'react-native/setup-env';
+ 
+ import {
+-  batchedUpdates as batchedUpdatesImpl,
++  runEventHandlers,
+   discreteUpdates,
+   createContainer,
+   updateContainer,
+@@ -224,7 +224,7 @@ function getPublicInstanceFromRootTag(
+   return null;
+ }
+ 
+-setBatchingImplementation(batchedUpdatesImpl, discreteUpdates);
++setBatchingImplementation(runEventHandlers, discreteUpdates);
+ 
+ const roots = new Map<number, FiberRoot>();
+ 
+diff --git a/packages/react-reconciler/src/ReactFiberAsyncAction.js b/packages/react-reconciler/src/ReactFiberAsyncAction.js
+index c0f895a285..c32732e625 100644
+--- a/packages/react-reconciler/src/ReactFiberAsyncAction.js
++++ b/packages/react-reconciler/src/ReactFiberAsyncAction.js
+@@ -12,14 +12,22 @@ import type {
+   FulfilledThenable,
+   RejectedThenable,
+ } from 'shared/ReactTypes';
+-import type {Lane} from './ReactFiberLane';
++import type {FiberRoot} from './ReactInternalTypes';
++import type {Lane, Lanes} from './ReactFiberLane';
+ import type {Transition} from 'react/src/ReactStartTransition';
+ 
++import {requestTransitionLane} from './ReactFiberRootScheduler';
+ import {
+-  requestTransitionLane,
+-  ensureScheduleIsScheduled,
+-} from './ReactFiberRootScheduler';
+-import {NoLane, holdLanes, releaseLanes} from './ReactFiberLane';
++  NoLane,
++  NoLanes,
++  addLaneToQueue,
++  combineLanes,
++  holdLanes,
++  isTransitionLane,
++  markRootEntangled,
++  pickArbitraryLane,
++  releaseLanes,
++} from './ReactFiberLane';
+ import {
+   hasScheduledTransitionWork,
+   clearAsyncTransitionTimer,
+@@ -29,29 +37,46 @@ import {
+   enableProfilerTimer,
+   enableDefaultTransitionIndicator,
+ } from 'shared/ReactFeatureFlags';
+-import {clearEntangledAsyncTransitionTypes} from './ReactFiberTransitionTypes';
+ 
+ import noop from 'shared/noop';
+ import reportGlobalError from 'shared/reportGlobalError';
+ 
+-// If there are multiple, concurrent async actions, they are entangled. All
+-// transition updates that occur while the async action is still in progress
+-// are treated as part of the action.
++// Updates that are part of an async action are held until the action has
++// finished, so that they are all shown at once. Each async action has a scope,
++// identified by the lane of its updates.
+ //
+-// The ideal behavior would be to treat each async function as an independent
+-// action. However, without a mechanism like AsyncContext, we can't tell which
+-// action an update corresponds to. So instead, we entangle them all into one.
++// Two actions are independent if they started in different events: an update in
++// an event handler can't be part of an action that was already running. But
++// when an update is scheduled outside of an event, like after an `await`, we
++// can't tell which of the running actions it is part of without a mechanism
++// like AsyncContext. So we entangle all the actions that are running at that
++// point into one group, which finishes when the last of them does. See
++// requestTransitionLane.
++//
++// Updates in the same queue have to be applied in order. So if a transition
++// updates a queue that is waiting for an action, it joins the group, too. See
++// entangleTransitionsOfQueue.
++export type AsyncActionScope = {
++  +lane: Lane,
++  // Resolves when the group that the scope is in has finished. It does not
++  // resolve to a particular value because it's only used for suspending the UI
++  // until then.
++  +thenable: Thenable<void>,
++  +listeners: Array<() => mixed>,
++  group: AsyncActionGroup,
++  // Whether nothing on the screen shows that the action is running, so that we
++  // have to show the default indicator (enableDefaultTransitionIndicator only).
++  needsIndicator: boolean,
++};
++
++type AsyncActionGroup = {
++  // The number of actions in the group that are still running.
++  pendingCount: number,
++};
+ 
+-// The listeners to notify once the entangled scope completes.
+-let currentEntangledListeners: Array<() => mixed> | null = null;
+-// The number of pending async actions in the entangled scope.
+-let currentEntangledPendingCount: number = 0;
+-// The transition lane shared by all updates in the entangled scope.
+-let currentEntangledLane: Lane = NoLane;
+-// A thenable that resolves when the entangled scope completes. It does not
+-// resolve to a particular value because it's only used for suspending the UI
+-// until the async action scope has completed.
+-let currentEntangledActionThenable: Thenable<void> | null = null;
++// The scopes of all the groups that haven't finished, oldest first.
++let pendingScopes: Array<AsyncActionScope> = [];
++let pendingScopeLanes: Lanes = NoLanes;
+ 
+ // Track the default indicator for every root. undefined means we haven't
+ // had any roots registered yet. null means there's more than one callback.
+@@ -66,43 +91,69 @@ let pendingIsomorphicIndicator: null | (() => void) = null;
+ // The number of roots that have pending Transitions that depend on the
+ // started isomorphic indicator.
+ let pendingEntangledRoots: number = 0;
+-let needsIsomorphicIndicator: boolean = false;
+ 
++function getPendingScope(lane: Lane): AsyncActionScope | null {
++  if ((pendingScopeLanes & lane) !== NoLanes) {
++    for (let i = 0; i < pendingScopes.length; i++) {
++      const scope = pendingScopes[i];
++      if (scope.lane === lane) {
++        return scope;
++      }
++    }
++  }
++  return null;
++}
++
++function createScope(lane: Lane, isAction: boolean): AsyncActionScope {
++  const listeners: Array<() => mixed> = [];
++  const thenable: Thenable<void> = {
++    status: 'pending',
++    value: undefined,
++    then(resolve: void => mixed) {
++      listeners.push(resolve);
++    },
++  };
++  holdLanes(lane);
++  const scope: AsyncActionScope = {
++    lane,
++    thenable,
++    listeners,
++    group: {pendingCount: 0},
++    needsIndicator: enableDefaultTransitionIndicator && isAction,
++  };
++  pendingScopes.push(scope);
++  pendingScopeLanes |= lane;
++  return scope;
++}
++
++// Holds the updates in the current transition lane until the action finishes.
+ export function entangleAsyncAction<S>(
+   transition: Transition,
+   thenable: Thenable<S>,
+-): Thenable<S> {
+-  // `thenable` is the return value of the async action scope function. Create
+-  // a combined thenable that resolves once every entangled scope function
+-  // has finished.
+-  if (currentEntangledListeners === null) {
+-    // There's no outer async action scope. Create a new one.
+-    const entangledListeners = (currentEntangledListeners = []);
+-    currentEntangledPendingCount = 0;
+-    currentEntangledLane = requestTransitionLane(transition);
+-    holdLanes(currentEntangledLane);
+-    const entangledThenable: Thenable<void> = {
+-      status: 'pending',
+-      value: undefined,
+-      then(resolve: void => mixed) {
+-        entangledListeners.push(resolve);
+-      },
+-    };
+-    currentEntangledActionThenable = entangledThenable;
+-    if (enableDefaultTransitionIndicator) {
+-      needsIsomorphicIndicator = true;
+-      // We'll check if we need a default indicator in a microtask. Ensure
+-      // we have this scheduled even if no root is scheduled.
+-      ensureScheduleIsScheduled();
++): void {
++  const lane = requestTransitionLane(transition);
++  const scope = getPendingScope(lane) || createScope(lane, true);
++  scope.group.pendingCount++;
++  const onActionFinish = () => {
++    // Read the group now. It may have changed since the action started.
++    const group = scope.group;
++    if (--group.pendingCount === 0) {
++      finishActionGroup(group);
+     }
+-  }
+-  currentEntangledPendingCount++;
+-  thenable.then(pingEngtangledActionScope, pingEngtangledActionScope);
+-  return thenable;
++  };
++  thenable.then(onActionFinish, onActionFinish);
+ }
+ 
+-function pingEngtangledActionScope() {
+-  if (--currentEntangledPendingCount === 0) {
++function finishActionGroup(group: AsyncActionGroup): void {
++  const finishedScopes = pendingScopes.filter(scope => scope.group === group);
++  pendingScopes = pendingScopes.filter(scope => scope.group !== group);
++  for (let i = 0; i < finishedScopes.length; i++) {
++    const lane = finishedScopes[i].lane;
++    pendingScopeLanes &= ~lane;
++    releaseLanes(lane);
++  }
++
++  if (pendingScopes.length === 0) {
+     if (enableProfilerTimer && enableComponentPerformanceTrack) {
+       if (!hasScheduledTransitionWork()) {
+         // If we have received no updates since we started the entangled Actions
+@@ -114,31 +165,104 @@ function pingEngtangledActionScope() {
+         clearAsyncTransitionTimer();
+       }
+     }
+-    clearEntangledAsyncTransitionTypes();
+-    if (pendingEntangledRoots === 0) {
+-      stopIsomorphicDefaultIndicator();
++  }
++  stopIsomorphicDefaultIndicatorIfNotNeeded();
++
++  // Mark every scope as finished before notifying anyone.
++  for (let i = 0; i < finishedScopes.length; i++) {
++    const fulfilledThenable: FulfilledThenable<void> = finishedScopes[i]
++      .thenable as any;
++    fulfilledThenable.status = 'fulfilled';
++  }
++  for (let i = 0; i < finishedScopes.length; i++) {
++    const listeners = finishedScopes[i].listeners;
++    for (let j = 0; j < listeners.length; j++) {
++      const listener = listeners[j];
++      listener();
+     }
+-    if (currentEntangledListeners !== null) {
+-      // All the actions have finished. Close the entangled async action scope
+-      // and notify all the listeners.
+-      if (currentEntangledActionThenable !== null) {
+-        const fulfilledThenable: FulfilledThenable<void> =
+-          currentEntangledActionThenable as any;
+-        fulfilledThenable.status = 'fulfilled';
+-      }
+-      const listeners = currentEntangledListeners;
+-      currentEntangledListeners = null;
+-      const lane = currentEntangledLane;
+-      currentEntangledLane = NoLane;
+-      releaseLanes(lane);
+-      currentEntangledActionThenable = null;
+-      needsIsomorphicIndicator = false;
+-      for (let i = 0; i < listeners.length; i++) {
+-        const listener = listeners[i];
+-        listener();
++  }
++}
++
++// The lane that joinPendingActions would return.
++export function peekPendingActionLane(): Lane {
++  return pendingScopes.length === 0 ? NoLane : pendingScopes[0].lane;
++}
++
++// Returns a lane for an update that may be part of any action that is running,
++// or NoLane if there are none. Since we can't tell which one, none of them can
++// be shown before the others from now on.
++export function joinPendingActions(): Lane {
++  if (pendingScopes.length === 0) {
++    return NoLane;
++  }
++  joinActions(pendingScopeLanes);
++  return pendingScopes[0].lane;
++}
++
++// None of these lanes can be shown before the others anymore. At least one of
++// them is part of an action that is running.
++function joinActions(lanesToJoin: Lanes): void {
++  let group: AsyncActionGroup | null = null;
++  let didJoin = false;
++  let lanes = lanesToJoin;
++  while (lanes !== NoLanes) {
++    const lane = pickArbitraryLane(lanes);
++    lanes &= ~lane;
++    const scope = getPendingScope(lane) || createScope(lane, false);
++    const otherGroup = scope.group;
++    if (group === null) {
++      group = otherGroup;
++    } else if (otherGroup !== group) {
++      didJoin = true;
++      group.pendingCount += otherGroup.pendingCount;
++      for (let i = 0; i < pendingScopes.length; i++) {
++        if (pendingScopes[i].group === otherGroup) {
++          pendingScopes[i].group = group;
++        }
+       }
+     }
+   }
++  if (didJoin) {
++    combineLanes(lanesToJoin);
++  }
++}
++
++// Updates in the same queue have to be applied in order, so a transition can't
++// be shown before earlier ones that updated the same queue. The caller has
++// already scheduled the update on the root.
++export function entangleTransitionsOfQueue(
++  root: FiberRoot,
++  queue: interface {},
++  lane: Lane,
++): void {
++  if (!isTransitionLane(lane)) {
++    return;
++  }
++  // The lane of an action may not be pending on the root if the queue is in a
++  // hidden tree.
++  const lanesOfQueue = addLaneToQueue(
++    queue,
++    lane,
++    root.pendingLanes | pendingScopeLanes,
++  );
++  if (lanesOfQueue !== lane) {
++    if ((lanesOfQueue & pendingScopeLanes) !== NoLanes) {
++      joinActions(lanesOfQueue);
++    } else {
++      markRootEntangled(root, lanesOfQueue);
++    }
++  }
++}
++
++// If the lane is part of an action that hasn't finished, returns a thenable to
++// suspend on until it has.
++export function peekPendingActionThenable(lane: Lane): Thenable<void> | null {
++  const scope = getPendingScope(lane);
++  return scope === null ? null : scope.thenable;
++}
++
++export function getPendingActionScopes(): Array<AsyncActionScope> {
++  return pendingScopes;
+ }
+ 
+ export function chainThenableValue<T>(
+@@ -189,14 +313,6 @@ export function chainThenableValue<T>(
+   return thenableWithOverride;
+ }
+ 
+-export function peekEntangledActionLane(): Lane {
+-  return currentEntangledLane;
+-}
+-
+-export function peekEntangledActionThenable(): Thenable<void> | null {
+-  return currentEntangledActionThenable;
+-}
+-
+ export function registerDefaultIndicator(
+   onDefaultTransitionIndicator: () => void | (() => void),
+ ): void {
+@@ -218,7 +334,7 @@ export function startIsomorphicDefaultIndicatorIfNeeded() {
+   if (!enableDefaultTransitionIndicator) {
+     return;
+   }
+-  if (!needsIsomorphicIndicator) {
++  if (!pendingScopes.some(scope => scope.needsIndicator)) {
+     return;
+   }
+   if (
+@@ -247,7 +363,15 @@ function stopIsomorphicDefaultIndicator() {
+ }
+ 
+ function releaseIsomorphicIndicator() {
+-  if (--pendingEntangledRoots === 0) {
++  pendingEntangledRoots--;
++  stopIsomorphicDefaultIndicatorIfNotNeeded();
++}
++
++function stopIsomorphicDefaultIndicatorIfNotNeeded() {
++  if (
++    pendingEntangledRoots === 0 &&
++    !pendingScopes.some(scope => scope.needsIndicator)
++  ) {
+     stopIsomorphicDefaultIndicator();
+   }
+ }
+@@ -261,6 +385,11 @@ export function retainIsomorphicIndicator(): () => void {
+   return releaseIsomorphicIndicator;
+ }
+ 
+-export function markIsomorphicIndicatorHandled(): void {
+-  needsIsomorphicIndicator = false;
++export function markIsomorphicIndicatorHandled(lanes: Lanes): void {
++  for (let i = 0; i < pendingScopes.length; i++) {
++    const scope = pendingScopes[i];
++    if ((scope.lane & lanes) !== NoLanes) {
++      scope.needsIndicator = false;
++    }
++  }
+ }
+diff --git a/packages/react-reconciler/src/ReactFiberBeginWork.js b/packages/react-reconciler/src/ReactFiberBeginWork.js
+index 190d80de4d..4a27db9b05 100644
+--- a/packages/react-reconciler/src/ReactFiberBeginWork.js
++++ b/packages/react-reconciler/src/ReactFiberBeginWork.js
+@@ -19,12 +19,12 @@ import type {
+   SuspenseListTailMode,
+   TracingMarkerProps,
+   ProfilerProps,
+-  Thenable,
+ } from 'shared/ReactTypes';
+ import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
+ import type {Fiber, FiberRoot} from './ReactInternalTypes';
+ import type {TypeOfMode} from './ReactTypeOfMode';
+ import type {Lanes, Lane} from './ReactFiberLane';
++import type {AsyncActionScope} from './ReactFiberAsyncAction';
+ import type {ActivityState} from './ReactFiberActivityComponent';
+ import type {
+   SuspenseState,
+@@ -195,10 +195,7 @@ import {
+   getLaneStorageOfPosition,
+   getHiddenLaneStorage,
+ } from './ReactFiberLaneStorage';
+-import {
+-  peekEntangledActionLane,
+-  peekEntangledActionThenable,
+-} from './ReactFiberAsyncAction';
++import {getPendingActionScopes} from './ReactFiberAsyncAction';
+ import {
+   pushHiddenContext,
+   reuseHiddenContextOnStack,
+@@ -778,7 +775,7 @@ function updateOffscreenComponent(
+       // Rendering at offscreen, so we can clear the base lanes.
+       const nextState: OffscreenState = {
+         baseLanes: NoLanes,
+-        deferredAction: null,
++        deferredActions: null,
+         laneStorage: getHiddenLaneStorage(workInProgress),
+       };
+       workInProgress.memoizedState = nextState;
+@@ -814,24 +811,18 @@ function updateOffscreenComponent(
+ 
+       // Push the lanes that were skipped when we bailed out.
+       let hiddenContext: OffscreenState = prevState;
+-      const deferredAction = prevState.deferredAction;
+-      if (
+-        deferredAction !== null &&
+-        deferredAction === peekEntangledActionThenable()
+-      ) {
++      const deferredLanes = getLanesOfPendingActions(prevState.deferredActions);
++      if (deferredLanes !== NoLanes) {
+         // The base lanes are the lanes that were rendered around this tree
+-        // while it was hidden. One of them is there only because of an action
+-        // that has not finished (see getDeferredAction). Nothing outside of
+-        // this tree shows the updates of that lane yet: a component that reads
+-        // one suspends until the action finishes. So the lane is not added to
+-        // the render lanes. The updates in it are skipped, and they render
+-        // when the root renders that lane.
++        // while it was hidden. Some of them are there only because of actions
++        // that have not finished (see getDeferredActions). Nothing outside of
++        // this tree shows the updates of those lanes yet: a component that
++        // reads one suspends until the action finishes. So the lanes are not
++        // added to the render lanes. The updates in them are skipped, and they
++        // render when the root renders those lanes.
+         hiddenContext = {
+-          baseLanes: removeLanes(
+-            prevState.baseLanes,
+-            peekEntangledActionLane(),
+-          ),
+-          deferredAction: null,
++          baseLanes: removeLanes(prevState.baseLanes, deferredLanes),
++          deferredActions: null,
+           laneStorage: null,
+         };
+       }
+@@ -881,32 +872,48 @@ function bailoutOffscreenComponent(
+ }
+ 
+ // The lanes that render around a hidden tree are added to its base lanes, so
+-// that they render inside the tree when it is revealed. One of them may be the
+-// lane of an action that is still running. This returns that action if its
+-// lane is in the base lanes only because of it, so that a tree that is
+-// revealed while the action is still running can leave the lane out. See
+-// updateOffscreenComponent.
++// that they render inside the tree when it is revealed. Some of them may be the
++// lanes of actions that have not finished. This returns the actions whose lanes
++// are in the base lanes only because of them, so that a tree that is revealed
++// before they finish can leave the lanes out. See updateOffscreenComponent.
+ //
+-// A lane number is not enough to tell. Lanes are reused, so the lane of the
++// A lane number is not enough to tell. Lanes are reused, so the lane of an
+ // action may already be in the base lanes because of an earlier transition
+ // that has committed around this tree. Then the tree has to render that lane
+-// to catch up with the rest of the screen, and we return null.
+-function getDeferredAction(
++// to catch up with the rest of the screen, and we don't return the action.
++function getDeferredActions(
+   prevState: OffscreenState | null,
+   renderLanes: Lanes,
+-): Thenable<void> | null {
+-  const action = peekEntangledActionThenable();
+-  if (action === null) {
+-    return null;
++): Array<AsyncActionScope> | null {
++  let deferredActions: Array<AsyncActionScope> | null = null;
++  const actions = getPendingActionScopes();
++  for (let i = 0; i < actions.length; i++) {
++    const action = actions[i];
++    if (isActionDeferred(action, prevState, renderLanes)) {
++      if (deferredActions === null) {
++        deferredActions = [action];
++      } else {
++        deferredActions.push(action);
++      }
++    }
+   }
++  return deferredActions;
++}
++
++function isActionDeferred(
++  action: AsyncActionScope,
++  prevState: OffscreenState | null,
++  renderLanes: Lanes,
++): boolean {
+   if (prevState !== null) {
+-    if (prevState.deferredAction === action) {
++    const prevActions = prevState.deferredActions;
++    if (prevActions !== null && prevActions.indexOf(action) !== -1) {
+       // We already know that the lane is there because of this action.
+-      return action;
++      return true;
+     }
+-    if (includesSomeLane(prevState.baseLanes, peekEntangledActionLane())) {
++    if (includesSomeLane(prevState.baseLanes, action.lane)) {
+       // The lane was rendered around this tree before this action had it.
+-      return null;
++      return false;
+     }
+   }
+   if (isCurrentTreeHidden()) {
+@@ -916,11 +923,23 @@ function getDeferredAction(
+     // a fallback when it is revealed while the action is running. To tell the
+     // two cases apart here, the parent would have to track which of its base
+     // lanes it has to catch up with.
+-    return null;
++    return false;
++  }
++  return includesSomeLane(renderLanes, action.lane);
++}
++
++function getLanesOfPendingActions(
++  actions: Array<AsyncActionScope> | null,
++): Lanes {
++  let lanes: Lanes = NoLanes;
++  if (actions !== null) {
++    for (let i = 0; i < actions.length; i++) {
++      if (actions[i].thenable.status === 'pending') {
++        lanes = mergeLanes(lanes, actions[i].lane);
++      }
++    }
+   }
+-  return includesSomeLane(renderLanes, peekEntangledActionLane())
+-    ? action
+-    : null;
++  return lanes;
+ }
+ 
+ function deferHiddenOffscreenComponent(
+@@ -932,7 +951,7 @@ function deferHiddenOffscreenComponent(
+ ) {
+   const nextState: OffscreenState = {
+     baseLanes: nextBaseLanes,
+-    deferredAction: getDeferredAction(
++    deferredActions: getDeferredActions(
+       current !== null ? current.memoizedState : null,
+       renderLanes,
+     ),
+@@ -2246,7 +2265,7 @@ const SUSPENDED_MARKER: SuspenseState = {
+ function mountSuspenseOffscreenState(renderLanes: Lanes): OffscreenState {
+   return {
+     baseLanes: renderLanes,
+-    deferredAction: getDeferredAction(null, renderLanes),
++    deferredActions: getDeferredActions(null, renderLanes),
+     // Hold the current position's storage so retries pick up the same entries.
+     laneStorage: getLaneStorageOfPosition(),
+   };
+@@ -2258,7 +2277,7 @@ function updateSuspenseOffscreenState(
+ ): OffscreenState {
+   return {
+     baseLanes: mergeLanes(prevOffscreenState.baseLanes, renderLanes),
+-    deferredAction: getDeferredAction(prevOffscreenState, renderLanes),
++    deferredActions: getDeferredActions(prevOffscreenState, renderLanes),
+     laneStorage: prevOffscreenState.laneStorage,
+   };
+ }
+diff --git a/packages/react-reconciler/src/ReactFiberClassUpdateQueue.js b/packages/react-reconciler/src/ReactFiberClassUpdateQueue.js
+index a9b09d16f4..d0de7ac645 100644
+--- a/packages/react-reconciler/src/ReactFiberClassUpdateQueue.js
++++ b/packages/react-reconciler/src/ReactFiberClassUpdateQueue.js
+@@ -84,6 +84,7 @@
+ // regardless of priority. Intermediate state may vary according to system
+ // resources, but the final state is always the same.
+ 
++import type {Thenable} from 'shared/ReactTypes';
+ import type {Fiber, FiberRoot} from './ReactInternalTypes';
+ import type {Lanes, Lane} from './ReactFiberLane';
+ 
+@@ -94,9 +95,6 @@ import {
+   isSubsetOfLanes,
+   mergeLanes,
+   removeLanes,
+-  isTransitionLane,
+-  intersectLanes,
+-  markRootEntangled,
+ } from './ReactFiberLane';
+ import {
+   enterDisallowedContextReadInDEV,
+@@ -124,8 +122,8 @@ import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
+ 
+ import assign from 'shared/assign';
+ import {
+-  peekEntangledActionLane,
+-  peekEntangledActionThenable,
++  entangleTransitionsOfQueue,
++  peekPendingActionThenable,
+ } from './ReactFiberAsyncAction';
+ 
+ export type Update<State> = {
+@@ -140,7 +138,6 @@ export type Update<State> = {
+ 
+ export type SharedQueue<State> = {
+   pending: Update<State> | null,
+-  lanes: Lanes,
+   hiddenCallbacks: Array<() => mixed> | null,
+ };
+ 
+@@ -180,7 +177,6 @@ export function initializeUpdateQueue<State>(fiber: Fiber): void {
+     lastBaseUpdate: null,
+     shared: {
+       pending: null,
+-      lanes: NoLanes,
+       hiddenCallbacks: null,
+     },
+     callbacks: null,
+@@ -281,24 +277,7 @@ export function entangleTransitions(root: FiberRoot, fiber: Fiber, lane: Lane) {
+   }
+ 
+   const sharedQueue: SharedQueue<mixed> = (updateQueue as any).shared;
+-  if (isTransitionLane(lane)) {
+-    let queueLanes = sharedQueue.lanes;
+-
+-    // If any entangled lanes are no longer pending on the root, then they must
+-    // have finished. We can remove them from the shared queue, which represents
+-    // a superset of the actually pending lanes. In some cases we may entangle
+-    // more than we need to, but that's OK. In fact it's worse if we *don't*
+-    // entangle when we should.
+-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
+-
+-    // Entangle the new transition lane with the other transition lanes.
+-    const newQueueLanes = mergeLanes(queueLanes, lane);
+-    sharedQueue.lanes = newQueueLanes;
+-    // Even if queue.lanes already include lane, we don't know for certain if
+-    // the lane finished since the last time we entangled it. So we need to
+-    // entangle it again, just to be sure.
+-    markRootEntangled(root, newQueueLanes);
+-  }
++  entangleTransitionsOfQueue(root, sharedQueue, lane);
+ }
+ 
+ export function enqueueCapturedUpdate<State>(
+@@ -460,7 +439,8 @@ function getStateFromUpdate<State>(
+   return prevState;
+ }
+ 
+-let didReadFromEntangledAsyncAction: boolean = false;
++// The async action that is still running, if we read one of its updates.
++let pendingActionThenable: Thenable<void> | null = null;
+ 
+ // Each call to processUpdateQueue should be accompanied by a call to this. It's
+ // only in a separate function because in updateHostRoot, it must happen after
+@@ -473,14 +453,11 @@ export function suspendIfUpdateReadFromEntangledAsyncAction() {
+   // TODO: Once we support hooks inside useMemo (or an equivalent
+   // memoization boundary like Forget), hoist this logic so that it only
+   // suspends if the memo boundary produces a new value.
+-  if (didReadFromEntangledAsyncAction) {
+-    const entangledActionThenable = peekEntangledActionThenable();
+-    if (entangledActionThenable !== null) {
+-      // TODO: Instead of the throwing the thenable directly, throw a
+-      // special object like `use` does so we can detect if it's captured
+-      // by userspace.
+-      throw entangledActionThenable;
+-    }
++  if (pendingActionThenable !== null) {
++    // TODO: Instead of the throwing the thenable directly, throw a
++    // special object like `use` does so we can detect if it's captured
++    // by userspace.
++    throw pendingActionThenable;
+   }
+ }
+ 
+@@ -490,7 +467,7 @@ export function processUpdateQueue<State>(
+   instance: any,
+   renderLanes: Lanes,
+ ): void {
+-  didReadFromEntangledAsyncAction = false;
++  pendingActionThenable = null;
+ 
+   // This is always non-null on a ClassComponent or HostRoot
+   const queue: UpdateQueue<State> = workInProgress.updateQueue as any;
+@@ -599,8 +576,9 @@ export function processUpdateQueue<State>(
+         // Check if this update is part of a pending async action. If so,
+         // we'll need to suspend until the action has finished, so that it's
+         // batched together with future updates in the same action.
+-        if (updateLane !== NoLane && updateLane === peekEntangledActionLane()) {
+-          didReadFromEntangledAsyncAction = true;
++        const actionThenable = peekPendingActionThenable(updateLane);
++        if (actionThenable !== null) {
++          pendingActionThenable = actionThenable;
+         }
+ 
+         if (newLastBaseUpdate !== null) {
+@@ -675,13 +653,6 @@ export function processUpdateQueue<State>(
+     queue.firstBaseUpdate = newFirstBaseUpdate;
+     queue.lastBaseUpdate = newLastBaseUpdate;
+ 
+-    // $FlowFixMe[invalid-compare]
+-    if (firstBaseUpdate === null) {
+-      // `queue.lanes` is used for entangling transitions. We can set it back to
+-      // zero once the queue is empty.
+-      queue.shared.lanes = NoLanes;
+-    }
+-
+     // Set the remaining expiration time to be whatever is remaining in the queue.
+     // This should be fine because the only two other things that contribute to
+     // expiration time are props and context. We're already in the middle of the
+diff --git a/packages/react-reconciler/src/ReactFiberGestureScheduler.js b/packages/react-reconciler/src/ReactFiberGestureScheduler.js
+index 024885d371..90a6ffb23f 100644
+--- a/packages/react-reconciler/src/ReactFiberGestureScheduler.js
++++ b/packages/react-reconciler/src/ReactFiberGestureScheduler.js
+@@ -15,7 +15,6 @@ import type {Lane} from './ReactFiberLane';
+ 
+ import {
+   GestureLane,
+-  markRootEntangled,
+   markRootFinished,
+   markRootGestureFinished,
+   NoLane,
+@@ -23,7 +22,7 @@ import {
+ } from './ReactFiberLane';
+ import {
+   ensureRootIsScheduled,
+-  requestTransitionLane,
++  entangleCurrentEvent,
+ } from './ReactFiberRootScheduler';
+ import {getCurrentGestureOffset, stopViewTransition} from './ReactFiberConfig';
+ import {pingGestureRoot, restartGestureRoot} from './ReactFiberWorkLoop';
+@@ -139,8 +138,7 @@ export function cancelScheduledGesture(
+   // Entangle any Transitions started in this event with the revertLane of the gesture
+   // so that we commit them all together.
+   if (gesture.revertLane !== NoLane) {
+-    const entangledLanes = gesture.revertLane | requestTransitionLane(null);
+-    markRootEntangled(root, entangledLanes);
++    entangleCurrentEvent(root, gesture.revertLane);
+   }
+ 
+   gesture.count--;
+diff --git a/packages/react-reconciler/src/ReactFiberHooks.js b/packages/react-reconciler/src/ReactFiberHooks.js
+index 9fc7b69693..e8f7bc17e8 100644
+--- a/packages/react-reconciler/src/ReactFiberHooks.js
++++ b/packages/react-reconciler/src/ReactFiberHooks.js
+@@ -60,9 +60,6 @@ import {
+   includesOnlyNonUrgentLanes,
+   mergeLanes,
+   removeLanes,
+-  intersectLanes,
+-  isTransitionLane,
+-  markRootEntangled,
+   includesSomeLane,
+   isGestureRender,
+   GestureLane,
+@@ -141,11 +138,16 @@ import {
+ import type {ThenableState} from './ReactFiberThenable';
+ import type {Transition} from 'react/src/ReactStartTransition';
+ import {
+-  peekEntangledActionLane,
+-  peekEntangledActionThenable,
++  entangleAsyncAction,
++  entangleTransitionsOfQueue,
++  peekPendingActionThenable,
+   chainThenableValue,
+ } from './ReactFiberAsyncAction';
+-import {requestTransitionLane} from './ReactFiberRootScheduler';
++import {
++  peekExistingTransitionLane,
++  requestTransitionLane,
++  runQueuedAction,
++} from './ReactFiberRootScheduler';
+ import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
+ import {requestCurrentTransition} from './ReactFiberTransition';
+ 
+@@ -165,7 +167,6 @@ export type Update<S, A> = {
+ 
+ export type UpdateQueue<S, A> = {
+   pending: Update<S, A> | null,
+-  lanes: Lanes,
+   dispatch: (A => mixed) | null,
+   lastRenderedReducer: ((S, A) => S) | null,
+   lastRenderedState: S | null,
+@@ -1312,7 +1313,6 @@ function mountReducer<S, I, A>(
+   hook.memoizedState = hook.baseState = initialState;
+   const queue: UpdateQueue<S, A> = {
+     pending: null,
+-    lanes: NoLanes,
+     dispatch: null,
+     lastRenderedReducer: reducer,
+     lastRenderedState: initialState as any,
+@@ -1398,7 +1398,8 @@ function updateReducerImpl<S, A>(
+     let newBaseQueueFirst = null;
+     let newBaseQueueLast: Update<S, A> | null = null;
+     let update = first;
+-    let didReadFromEntangledAsyncAction = false;
++    // The async action that is still running, if we read one of its updates.
++    let pendingActionThenable: Thenable<void> | null = null;
+     // How many updates are in the queue, and how many of them we applied
+     // without changing the state. See below.
+     let updateCount = 0;
+@@ -1512,8 +1513,9 @@ function updateReducerImpl<S, A>(
+           // Check if this update is part of a pending async action. If so,
+           // we'll need to suspend until the action has finished, so that it's
+           // batched together with future updates in the same action.
+-          if (updateLane === peekEntangledActionLane()) {
+-            didReadFromEntangledAsyncAction = true;
++          const actionThenable = peekPendingActionThenable(updateLane);
++          if (actionThenable !== null) {
++            pendingActionThenable = actionThenable;
+           }
+         } else {
+           // This is an optimistic update. If the "revert" priority is
+@@ -1531,11 +1533,9 @@ function updateReducerImpl<S, A>(
+             // We do this even if reverting would not change the state now:
+             // the update has to stay in the queue, because the passthrough
+             // may change before the action has finished.
+-            if (revertLane === peekEntangledActionLane()) {
+-              const entangledActionThenable = peekEntangledActionThenable();
+-              if (entangledActionThenable !== null) {
+-                throw entangledActionThenable;
+-              }
++            const actionThenable = peekPendingActionThenable(revertLane);
++            if (actionThenable !== null) {
++              throw actionThenable;
+             }
+             continue;
+           } else {
+@@ -1631,14 +1631,11 @@ function updateReducerImpl<S, A>(
+       // TODO: Once we support hooks inside useMemo (or an equivalent
+       // memoization boundary like Forget), hoist this logic so that it only
+       // suspends if the memo boundary produces a new value.
+-      if (didReadFromEntangledAsyncAction) {
+-        const entangledActionThenable = peekEntangledActionThenable();
+-        if (entangledActionThenable !== null) {
+-          // TODO: Instead of the throwing the thenable directly, throw a
+-          // special object like `use` does so we can detect if it's captured
+-          // by userspace.
+-          throw entangledActionThenable;
+-        }
++      if (pendingActionThenable !== null) {
++        // TODO: Instead of the throwing the thenable directly, throw a
++        // special object like `use` does so we can detect if it's captured
++        // by userspace.
++        throw pendingActionThenable;
+       }
+     }
+ 
+@@ -1649,14 +1646,6 @@ function updateReducerImpl<S, A>(
+     queue.lastRenderedState = newState;
+   }
+ 
+-  if (baseQueue === null) {
+-    // `queue.lanes` is used for entangling transitions. We can set it back to
+-    // zero once the queue is empty. Keep the lanes of updates that were
+-    // dispatched during this render. Those may be for this queue, and they
+-    // are not in it yet: they are added later.
+-    queue.lanes = intersectLanes(queue.lanes, getLanesUpdatedDuringRender());
+-  }
+-
+   const dispatch: Dispatch<A> = queue.dispatch as any;
+   return [hook.memoizedState, dispatch];
+ }
+@@ -2040,7 +2029,6 @@ function mountStateImpl<S>(initialState: (() => S) | S): Hook {
+   hook.memoizedState = hook.baseState = initialState;
+   const queue: UpdateQueue<S, BasicStateAction<S>> = {
+     pending: null,
+-    lanes: NoLanes,
+     dispatch: null,
+     lastRenderedReducer: basicStateReducer,
+     lastRenderedState: initialState as any,
+@@ -2083,7 +2071,6 @@ function mountOptimistic<S, A>(
+   hook.memoizedState = hook.baseState = passthrough;
+   const queue: UpdateQueue<S, A> = {
+     pending: null,
+-    lanes: NoLanes,
+     dispatch: null,
+     // Optimistic state does not use the eager update optimization.
+     lastRenderedReducer: null,
+@@ -2192,11 +2179,10 @@ type ActionStateQueueNode<S, P> = {
+   // This is never null because it's part of a circular linked list.
+   next: ActionStateQueueNode<S, P>,
+ 
+-  // Whether or not the action was dispatched as part of a transition. We use
+-  // this to restore the transition context when the queued action is run. Once
+-  // we're able to track parallel async actions, this should be updated to
+-  // represent the specific transition instance the action is associated with.
+-  isTransition: boolean,
++  // The lane of the transition that the action was dispatched in, or NoLane if
++  // it wasn't part of one. We use this to restore the transition context when
++  // the queued action is run.
++  transitionLane: Lane,
+ 
+   // Implements the Thenable interface. We use it to suspend until the action
+   // finishes.
+@@ -2224,11 +2210,15 @@ function dispatchActionState<S, P>(
+     return;
+   }
+ 
++  // Check if we're inside a transition. If so, we'll need to restore the
++  // transition context when the action is run.
++  const prevTransition = ReactSharedInternals.T;
+   const actionNode: ActionStateQueueNode<S, P> = {
+     payload,
+     action: currentAction,
+     next: null as any, // circular
+-    isTransition: true,
++    transitionLane:
++      prevTransition !== null ? requestTransitionLane(prevTransition) : NoLane,
+ 
+     status: 'pending',
+     value: null,
+@@ -2243,21 +2233,13 @@ function dispatchActionState<S, P>(
+     },
+   };
+ 
+-  // Check if we're inside a transition. If so, we'll need to restore the
+-  // transition context when the action is run.
+-  const prevTransition = ReactSharedInternals.T;
+   if (prevTransition !== null) {
+     // Optimistically update the pending state, similar to useTransition.
+     // This will be reverted automatically when all actions are finished.
+     setPendingState(true);
+-    // `actionNode` is a thenable that resolves to the return value of
+-    // the action.
+-    setState(actionNode);
+-  } else {
+-    // This is not a transition.
+-    actionNode.isTransition = false;
+-    setState(actionNode);
+   }
++  // `actionNode` is a thenable that resolves to the return value of the action.
++  setState(actionNode);
+ 
+   const last = actionQueue.pending;
+   if (last === null) {
+@@ -2267,6 +2249,11 @@ function dispatchActionState<S, P>(
+     runActionStateAction(actionQueue, actionNode);
+   } else {
+     // There's already an action running. Add to the queue.
++    if (prevTransition !== null) {
++      // The transition is waiting for this action, even though it's not
++      // running yet.
++      entangleAsyncAction(prevTransition, actionNode as any);
++    }
+     const first = last.next;
+     actionNode.next = first;
+     actionQueue.pending = last.next = actionNode;
+@@ -2287,7 +2274,7 @@ function runActionStateAction<S, P>(
+   const payload = node.payload;
+   const prevState = actionQueue.state;
+ 
+-  if (node.isTransition) {
++  if (node.transitionLane !== NoLane) {
+     // The original dispatch was part of a transition. We restore its
+     // transition context here.
+ 
+@@ -2398,7 +2385,7 @@ function handleActionReturnValue<S, P>(
+     );
+ 
+     if (__DEV__) {
+-      if (!node.isTransition) {
++      if (node.transitionLane === NoLane) {
+         console.error(
+           'An async function with useActionState was called outside of a transition. ' +
+             'This is likely not what you intended (for example, isPending will not update ' +
+@@ -2439,7 +2426,16 @@ function onActionSuccess<S, P>(
+       last.next = next;
+ 
+       // Run the next action.
+-      runActionStateAction(actionQueue, next);
++      if (next.transitionLane !== NoLane) {
++        runQueuedAction(
++          next.transitionLane,
++          runActionStateAction,
++          actionQueue,
++          next,
++        );
++      } else {
++        runActionStateAction(actionQueue, next);
++      }
+     }
+   }
+ }
+@@ -2511,7 +2507,6 @@ function mountActionState<S, P>(
+   // const stateQueue: UpdateQueue<S | Awaited<S>, S | Awaited<S>> = {
+   const stateQueue = {
+     pending: null,
+-    lanes: NoLanes,
+     dispatch: null as any,
+     lastRenderedReducer: actionStateReducer,
+     lastRenderedState: initialState,
+@@ -3474,7 +3469,6 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
+     BasicStateAction<Thenable<TransitionStatus> | TransitionStatus>,
+   > = {
+     pending: null,
+-    lanes: NoLanes,
+     // We're going to cheat and intentionally not create a bound dispatch
+     // method, because we can call it directly in startTransition.
+     dispatch: null as any,
+@@ -3497,7 +3491,6 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
+   const initialResetState = {};
+   const newResetStateQueue: UpdateQueue<Object, Object> = {
+     pending: null,
+-    lanes: NoLanes,
+     // We're going to cheat and intentionally not create a bound dispatch
+     // method, because we can call it directly in startTransition.
+     dispatch: null as any,
+@@ -3703,7 +3696,7 @@ function dispatchReducerAction<S, A>(
+     if (root !== null) {
+       startUpdateTimerByLane(lane, 'dispatch()', fiber);
+       scheduleUpdateOnFiber(root, fiber, lane);
+-      entangleTransitionUpdate(root, queue, lane);
++      entangleTransitionsOfQueue(root, queue, lane);
+     }
+   }
+ 
+@@ -3812,7 +3805,7 @@ function dispatchSetStateInternal<S, A>(
+     const root = enqueueConcurrentHookUpdate(fiber, queue, update, lane);
+     if (root !== null) {
+       scheduleUpdateOnFiber(root, fiber, lane);
+-      entangleTransitionUpdate(root, queue, lane);
++      entangleTransitionsOfQueue(root, queue, lane);
+       return true;
+     }
+   }
+@@ -3850,8 +3843,8 @@ function dispatchOptimisticSetState<S, A>(
+ 
+       // Once AsyncContext starts landing in browsers, we will provide better
+       // warnings in development for these cases.
+-      if (peekEntangledActionLane() !== NoLane) {
+-        // There is a pending async action. Don't warn.
++      if (peekPendingActionThenable(peekExistingTransitionLane()) !== null) {
++        // The update will be part of a pending async action. Don't warn.
+       } else {
+         // There's no pending async action. The most likely cause is that we're
+         // inside a regular event handler (e.g. onSubmit) instead of an action.
+@@ -3916,7 +3909,7 @@ function dispatchOptimisticSetState<S, A>(
+         scheduleUpdateOnFiber(root, fiber, revertLane);
+       }
+       // Optimistic updates are always synchronous, so we don't need to call
+-      // entangleTransitionUpdate here.
++      // entangleTransitionsOfQueue here.
+       if (enableGestureTransition && transition !== null) {
+         const provider = transition.gesture;
+         if (provider !== null) {
+@@ -3966,32 +3959,6 @@ function enqueueRenderPhaseUpdate<S, A>(
+   queue.pending = update;
+ }
+ 
+-// TODO: Move to ReactFiberConcurrentUpdates?
+-function entangleTransitionUpdate<S, A>(
+-  root: FiberRoot,
+-  queue: UpdateQueue<S, A>,
+-  lane: Lane,
+-): void {
+-  if (isTransitionLane(lane)) {
+-    let queueLanes = queue.lanes;
+-
+-    // If any entangled lanes are no longer pending on the root, then they
+-    // must have finished. We can remove them from the shared queue, which
+-    // represents a superset of the actually pending lanes. In some cases we
+-    // may entangle more than we need to, but that's OK. In fact it's worse if
+-    // we *don't* entangle when we should.
+-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
+-
+-    // Entangle the new transition lane with the other transition lanes.
+-    const newQueueLanes = mergeLanes(queueLanes, lane);
+-    queue.lanes = newQueueLanes;
+-    // Even if queue.lanes already include lane, we don't know for certain if
+-    // the lane finished since the last time we entangled it. So we need to
+-    // entangle it again, just to be sure.
+-    markRootEntangled(root, newQueueLanes);
+-  }
+-}
+-
+ function markUpdateInDevTools<A>(fiber: Fiber, lane: Lane, action: A): void {
+   if (enableSchedulingProfiler) {
+     markStateUpdateScheduled(fiber, lane);
+diff --git a/packages/react-reconciler/src/ReactFiberLane.js b/packages/react-reconciler/src/ReactFiberLane.js
+index 003d6ee143..58dc538cc0 100644
+--- a/packages/react-reconciler/src/ReactFiberLane.js
++++ b/packages/react-reconciler/src/ReactFiberLane.js
+@@ -9,6 +9,7 @@
+ 
+ import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
+ import type {Transition} from 'react/src/ReactStartTransition';
++import type {TransitionTypes} from 'react/src/ReactTransitionType';
+ import type {ConcurrentUpdate} from './ReactFiberConcurrentUpdates';
+ 
+ // TODO: Ideally these types would be opaque but that doesn't work well with
+@@ -28,7 +29,6 @@ import {
+   retryLaneExpirationMs,
+   enableDefaultTransitionIndicator,
+   enableGestureTransition,
+-  disableClientCache,
+ } from 'shared/ReactFeatureFlags';
+ import {isDevToolsPresent} from './ReactFiberDevToolsHook';
+ import {clz32} from './clz32';
+@@ -452,19 +452,25 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
+   // For those exceptions where entanglement is semantically important,
+   // we should ensure that there is no partial work at the
+   // time we apply the entanglement.
+-  const allEntangledLanes = root.entangledLanes;
+-  if (allEntangledLanes !== NoLanes) {
+-    const entanglements = root.entanglements;
+-    let lanes = entangledLanes & allEntangledLanes;
++  let prevLanes;
++  do {
++    prevLanes = entangledLanes;
++    let lanes = entangledLanes & root.entangledLanes;
+     while (lanes > 0) {
+       const index = pickArbitraryLaneIndex(lanes);
+       const lane = 1 << index;
+ 
+-      entangledLanes |= entanglements[index];
++      entangledLanes |= root.entanglements[index];
+ 
+       lanes &= ~lane;
+     }
+-  }
++    // Async actions can entangle lanes on every root. If that added any lanes,
++    // those may be entangled with others on this root.
++    entangledLanes = getLanesInSameGroups(entangledLanes);
++  } while (
++    entangledLanes !== prevLanes &&
++    (entangledLanes & combinedLanes) !== NoLanes
++  );
+ 
+   return entangledLanes;
+ }
+@@ -718,22 +724,30 @@ export function isGestureRender(lanes: Lanes): boolean {
+   return lanes === GestureLane;
+ }
+ 
+-export function peekNextTransitionUpdateLane(): Lane {
+-  return nextTransitionUpdateLane;
+-}
+-
+ export function claimNextTransitionUpdateLane(): Lane {
+   // Cycle through the lanes, assigning each new transition to the next lane.
+-  // In most cases, this means every transition gets its own lane, until we
+-  // run out of lanes and cycle back to the beginning.
+-  const lane = nextTransitionUpdateLane;
+-  nextTransitionUpdateLane <<= 1;
+-  if ((nextTransitionUpdateLane & TransitionUpdateLanes) === NoLanes) {
+-    nextTransitionUpdateLane = TransitionLane1;
++  // Skip the lanes that are still in use, because the new transition would have
++  // to wait for whatever they are waiting for. An async action can use a lane
++  // for much longer than it takes to cycle through all of them. If they are all
++  // in use, share the next one.
++  let lane = nextTransitionUpdateLane;
++  while (laneInstances[laneToIndex(lane)] !== null) {
++    lane = getTransitionUpdateLaneAfter(lane);
++    if (lane === nextTransitionUpdateLane) {
++      break;
++    }
+   }
++  nextTransitionUpdateLane = getTransitionUpdateLaneAfter(lane);
+   return lane;
+ }
+ 
++function getTransitionUpdateLaneAfter(lane: Lane): Lane {
++  const nextLane = lane << 1;
++  return (nextLane & TransitionUpdateLanes) === NoLanes
++    ? TransitionLane1
++    : nextLane;
++}
++
+ export function claimNextTransitionDeferredLane(): Lane {
+   const lane = nextTransitionDeferredLane;
+   nextTransitionDeferredLane <<= 1;
+@@ -821,38 +835,179 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
+   return laneMap;
+ }
+ 
+-// A bit names one lane until its last hold is released. Wrapping around to
+-// a bit that's still in use joins the existing lane, even on another root.
++// A bit names one lane until nothing uses it anymore. Wrapping around to a bit
++// that's still in use joins the existing lane, even on another root.
+ type LaneInstance = {
+   holds: number,
+   storage: LaneStorage | null,
++  // The queues that have received an update in this lane.
++  queues: WeakSet<interface {}> | Set<interface {}> | null,
++  group: LaneGroup,
++};
++
++// The lanes in a group always render in the same batch, on every root. A lane
++// starts in its own group.
++type LaneGroup = {
++  lanes: Lanes,
++  // The Transition types that apply to the updates in the lanes.
++  transitionTypes: null | TransitionTypes,
+ };
++
++const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
++
+ const laneInstances: LaneMap<LaneInstance | null> = createLaneMap(null);
+ let lanesWithStorage = NoLanes;
++// The lanes that are in a group with other lanes.
++let combinedLanes = NoLanes;
+ 
+-function holdLane(index: number): LaneInstance {
+-  const lane = laneInstances[index];
+-  if (lane !== null) {
+-    lane.holds++;
+-    return lane;
++function holdLane(index: number): void {
++  const instance = laneInstances[index];
++  if (instance !== null) {
++    instance.holds++;
++    return;
+   }
+-  const instance: LaneInstance = {holds: 1, storage: null};
+-  laneInstances[index] = instance;
+-  return instance;
++  laneInstances[index] = {
++    holds: 1,
++    storage: null,
++    queues: null,
++    group: {lanes: 1 << index, transitionTypes: null},
++  };
+ }
+ 
+ function releaseLane(index: number): void {
+-  const lane = laneInstances[index];
+-  if (lane !== null && --lane.holds === 0) {
++  const instance = laneInstances[index];
++  if (instance !== null && --instance.holds === 0) {
+     laneInstances[index] = null;
+-    lanesWithStorage &= ~(1 << index);
++    const lane = 1 << index;
++    lanesWithStorage &= ~lane;
++    combinedLanes &= ~lane;
++    // The next update to use this lane has nothing to do with the other lanes.
++    instance.group.lanes &= ~lane;
++  }
++}
++
++// From now on, these lanes render in the same batch. Unlike markRootEntangled,
++// this applies to every root, and to updates in hidden trees. The caller holds
++// the lanes.
++export function combineLanes(lanesToCombine: Lanes): void {
++  const group: LaneGroup = {lanes: NoLanes, transitionTypes: null};
++  let lanes = getLanesInSameGroups(lanesToCombine);
++  combinedLanes |= lanes;
++  while (lanes !== NoLanes) {
++    const index = pickArbitraryLaneIndex(lanes);
++    const lane = 1 << index;
++    lanes &= ~lane;
++    const instance: LaneInstance = laneInstances[index] as any;
++    const prevTypes = instance.group.transitionTypes;
++    if (prevTypes !== null) {
++      group.transitionTypes = mergeTransitionTypes(
++        group.transitionTypes,
++        prevTypes,
++      );
++    }
++    group.lanes |= lane;
++    instance.group = group;
++  }
++}
++
++// Returns the given lanes and all lanes that are in a group with them.
++function getLanesInSameGroups(lanes: Lanes): Lanes {
++  let allLanes = lanes;
++  let lanesInGroups = lanes & combinedLanes;
++  while (lanesInGroups !== NoLanes) {
++    const index = pickArbitraryLaneIndex(lanesInGroups);
++    const instance: LaneInstance = laneInstances[index] as any;
++    allLanes |= instance.group.lanes;
++    lanesInGroups &= ~instance.group.lanes;
++  }
++  return allLanes;
++}
++
++// Records that the queue received an update in this lane. Returns the lane and
++// the ones among the given lanes that also have an update in the queue. We can't
++// store the lanes on the queue because we wouldn't know when they are reused.
++export function addLaneToQueue(
++  queue: interface {},
++  lane: Lane,
++  otherLanes: Lanes,
++): Lanes {
++  let lanesOfQueue: Lanes = lane;
++  let lanes = otherLanes & TransitionLanes & ~lane;
++  while (lanes !== NoLanes) {
++    const index = pickArbitraryLaneIndex(lanes);
++    const otherLane = 1 << index;
++    lanes &= ~otherLane;
++    const otherInstance = laneInstances[index];
++    if (
++      otherInstance !== null &&
++      otherInstance.queues !== null &&
++      otherInstance.queues.has(queue)
++    ) {
++      lanesOfQueue |= otherLane;
++    }
++  }
++  const instance = laneInstances[laneToIndex(lane)];
++  if (instance !== null) {
++    if (instance.queues === null) {
++      instance.queues = new PossiblyWeakSet();
++    }
++    instance.queues.add(queue);
++  }
++  return lanesOfQueue;
++}
++
++export function addTransitionTypesToLane(
++  lane: Lane,
++  transitionTypes: TransitionTypes,
++): void {
++  const instance = laneInstances[laneToIndex(lane)];
++  // If nothing holds the lane, there are no updates that the types apply to.
++  if (instance !== null) {
++    const group = instance.group;
++    group.transitionTypes = mergeTransitionTypes(
++      group.transitionTypes,
++      transitionTypes,
++    );
+   }
+ }
+ 
++export function getTransitionTypesOfLanes(
++  lanes: Lanes,
++): null | TransitionTypes {
++  let transitionTypes: null | TransitionTypes = null;
++  let transitionLanes = lanes & TransitionLanes;
++  while (transitionLanes !== NoLanes) {
++    // Lanes are assigned in this order, so the types are, too.
++    const lane = getHighestPriorityLane(transitionLanes);
++    transitionLanes &= ~lane;
++    const instance = laneInstances[laneToIndex(lane)];
++    if (instance !== null && instance.group.transitionTypes !== null) {
++      transitionTypes = mergeTransitionTypes(
++        transitionTypes,
++        instance.group.transitionTypes,
++      );
++    }
++  }
++  return transitionTypes;
++}
++
++function mergeTransitionTypes(
++  existingTypes: null | TransitionTypes,
++  newTypes: TransitionTypes,
++): TransitionTypes {
++  const mergedTypes = existingTypes === null ? [] : existingTypes;
++  for (let i = 0; i < newTypes.length; i++) {
++    const transitionType = newTypes[i];
++    if (mergedTypes.indexOf(transitionType) === -1) {
++      mergedTypes.push(transitionType);
++    }
++  }
++  return mergedTypes;
++}
++
+ // Each root holds a lane once, regardless of how many updates it receives.
+ // Events, async actions, and commits can hold a lane without a pending root.
+ function holdRootLanes(root: FiberRoot, lanes: Lanes): void {
+-  if (disableClientCache) return;
+   lanes &= ~root.pendingLanes;
+   while (lanes !== NoLanes) {
+     const index = pickArbitraryLaneIndex(lanes);
+@@ -862,12 +1017,10 @@ function holdRootLanes(root: FiberRoot, lanes: Lanes): void {
+ }
+ 
+ function releaseRootLane(index: number): void {
+-  if (disableClientCache) return;
+   releaseLane(index);
+ }
+ 
+ export function holdLanes(lanes: Lanes): void {
+-  if (disableClientCache) return;
+   while (lanes !== NoLanes) {
+     const index = pickArbitraryLaneIndex(lanes);
+     lanes &= ~(1 << index);
+@@ -876,7 +1029,6 @@ export function holdLanes(lanes: Lanes): void {
+ }
+ 
+ export function releaseLanes(lanes: Lanes): void {
+-  if (disableClientCache) return;
+   while (lanes !== NoLanes) {
+     const index = pickArbitraryLaneIndex(lanes);
+     lanes &= ~(1 << index);
+@@ -1025,6 +1177,15 @@ export function markRootFinished(
+   const expirationTimes = root.expirationTimes;
+   const hiddenUpdates = root.hiddenUpdates;
+ 
++  // A lane that has finished may be given to an unrelated transition later, so
++  // remove it from the entanglements of the other lanes.
++  let entangledLanes = root.entangledLanes;
++  while (entangledLanes !== NoLanes) {
++    const index = pickArbitraryLaneIndex(entangledLanes);
++    entangledLanes &= ~(1 << index);
++    entanglements[index] &= ~noLongerPendingLanes;
++  }
++
+   // Clear the lanes that no longer have pending work, and the hidden updates
+   // of the lanes that we just rendered.
+   let lanes = noLongerPendingLanes | finishedEntangledLanes;
+@@ -1157,10 +1318,12 @@ export function markRootEntangled(root: FiberRoot, entangledLanes: Lanes) {
+   while (lanes) {
+     const index = pickArbitraryLaneIndex(lanes);
+     const lane = 1 << index;
+-    // Leave out the lanes that have finished. Their own entanglements were
+-    // cleared, but other lanes may still list them, and a finished lane may
+-    // be given to an unrelated transition later.
+-    entangledLanes |= entanglements[index] & root.pendingLanes;
++    if ((root.entangledLanes & lane) !== NoLanes) {
++      entangledLanes |= entanglements[index];
++    } else {
++      // These are left over from an earlier use of the lane.
++      entanglements[index] = NoLanes;
++    }
+     lanes &= ~lane;
+   }
+ 
+diff --git a/packages/react-reconciler/src/ReactFiberOffscreenComponent.js b/packages/react-reconciler/src/ReactFiberOffscreenComponent.js
+index df65776be3..21cf112f0c 100644
+--- a/packages/react-reconciler/src/ReactFiberOffscreenComponent.js
++++ b/packages/react-reconciler/src/ReactFiberOffscreenComponent.js
+@@ -7,8 +7,9 @@
+  * @flow
+  */
+ 
+-import type {ReactNodeList, Thenable, Wakeable} from 'shared/ReactTypes';
++import type {ReactNodeList, Wakeable} from 'shared/ReactTypes';
+ import type {Lanes} from './ReactFiberLane';
++import type {AsyncActionScope} from './ReactFiberAsyncAction';
+ import type {Transition} from 'react/src/ReactStartTransition';
+ import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
+ import type {RetryQueue} from './ReactFiberSuspenseComponent';
+@@ -39,10 +40,10 @@ export type OffscreenState = {
+   // will represent the pending work that must be included in the render in
+   // order to unhide the component.
+   baseLanes: Lanes,
+-  // An action that was running when its lane was added to the base lanes. The
+-  // lane is left out if the tree is revealed while that action is still
+-  // running. See getDeferredAction.
+-  deferredAction: Thenable<void> | null,
++  // The actions that hadn't finished when their lanes were added to the base
++  // lanes. The lanes are left out if the tree is revealed while they still
++  // haven't. See getDeferredActions.
++  deferredActions: Array<AsyncActionScope> | null,
+   // Storage held while hidden (captured by a suspended Suspense boundary, or
+   // dedicated to hidden Activity content). Cleared when visible commits.
+   laneStorage: HeldLaneStorage | null,
+diff --git a/packages/react-reconciler/src/ReactFiberReconciler.js b/packages/react-reconciler/src/ReactFiberReconciler.js
+index 1391a67676..830c79f7c1 100644
+--- a/packages/react-reconciler/src/ReactFiberReconciler.js
++++ b/packages/react-reconciler/src/ReactFiberReconciler.js
+@@ -75,6 +75,7 @@ import {
+   discreteUpdates,
+   flushPendingEffects,
+ } from './ReactFiberWorkLoop';
++import {runEventHandlers} from './ReactFiberRootScheduler';
+ import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
+ import {
+   createUpdate,
+@@ -456,6 +457,7 @@ export {
+   flushSyncWork,
+   isAlreadyRendering,
+   flushPendingEffects as flushPassiveEffects,
++  runEventHandlers,
+ };
+ 
+ export function getPublicRootInstance(
+diff --git a/packages/react-reconciler/src/ReactFiberRoot.js b/packages/react-reconciler/src/ReactFiberRoot.js
+index a617a9c3d1..7b0c73441f 100644
+--- a/packages/react-reconciler/src/ReactFiberRoot.js
++++ b/packages/react-reconciler/src/ReactFiberRoot.js
+@@ -30,7 +30,6 @@ import {
+   enableProfilerTimer,
+   enableUpdaterTracking,
+   enableTransitionTracing,
+-  enableViewTransition,
+   enableGestureTransition,
+   enableDefaultTransitionIndicator,
+   enableSuspenseThrottleConfig,
+@@ -106,9 +105,6 @@ function FiberRootNode(
+ 
+   this.formState = formState;
+ 
+-  if (enableViewTransition) {
+-    this.transitionTypes = null;
+-  }
+ 
+   if (enableSuspenseThrottleConfig) {
+     this.pendingRevealThrottleCutoff = -1;
+diff --git a/packages/react-reconciler/src/ReactFiberRootScheduler.js b/packages/react-reconciler/src/ReactFiberRootScheduler.js
+index 5e2403a93f..a25fd34555 100644
+--- a/packages/react-reconciler/src/ReactFiberRootScheduler.js
++++ b/packages/react-reconciler/src/ReactFiberRootScheduler.js
+@@ -31,7 +31,7 @@ import {
+   includesSyncLane,
+   markStarvedLanesAsExpired,
+   claimNextTransitionUpdateLane,
+-  peekNextTransitionUpdateLane,
++  markRootEntangled,
+   getNextLanesToFlushSync,
+   checkIfRootIsPrerendering,
+   isGestureRender,
+@@ -80,7 +80,10 @@ import {
+   resetNestedUpdateFlag,
+   syncNestedUpdateFlag,
+ } from './ReactProfilerTimer';
+-import {peekEntangledActionLane} from './ReactFiberAsyncAction';
++import {
++  joinPendingActions,
++  peekPendingActionLane,
++} from './ReactFiberAsyncAction';
+ 
+ import noop from 'shared/noop';
+ import reportGlobalError from 'shared/reportGlobalError';
+@@ -111,8 +114,20 @@ let mightHavePendingSyncWork: boolean = false;
+ 
+ let isFlushingWork: boolean = false;
+ 
++// The lane shared by the transitions that started in the current event.
+ let currentEventTransitionLane: Lane = NoLane;
+ 
++// Every transition lane that was updated in the current event. Other than the
++// lane above, it includes the lanes of actions that started in earlier events.
++let currentEventUpdatedTransitionLanes: Lanes = NoLanes;
++
++// The lane that the transitions in the current event will get once there are
++// any, if we already had to know.
++let currentEventReservedLane: Lane = NoLane;
++
++// The lane of the queued action that is being called, if any.
++let currentQueuedActionLane: Lane = NoLane;
++
+ export function ensureRootIsScheduled(root: FiberRoot): void {
+   // This function is called whenever a root receives an update. It does two
+   // things 1) it ensures the root is in the root schedule, and 2) it ensures
+@@ -240,12 +255,12 @@ function processRootScheduleInMicrotask() {
+   mightHavePendingSyncWork = false;
+ 
+   let syncTransitionLanes = NoLanes;
+-  if (currentEventTransitionLane !== NoLane) {
++  if (currentEventUpdatedTransitionLanes !== NoLanes) {
+     if (shouldAttemptEagerTransition()) {
+       // A transition was scheduled during an event, but we're going to try to
+       // render it synchronously anyway. We do this during a popstate event to
+       // preserve the scroll position of the previous page.
+-      syncTransitionLanes = currentEventTransitionLane;
++      syncTransitionLanes = currentEventUpdatedTransitionLanes;
+     } else if (enableDefaultTransitionIndicator) {
+       // If we have a Transition scheduled by this event it might be paired
+       // with Default lane scheduled loading indicators. To unbatch it from
+@@ -312,9 +327,11 @@ function processRootScheduleInMicrotask() {
+     flushSyncWorkAcrossRoots_impl(syncTransitionLanes);
+   }
+ 
+-  if (currentEventTransitionLane !== NoLane) {
++  currentEventReservedLane = NoLane;
++  if (currentEventUpdatedTransitionLanes !== NoLanes) {
+     // Reset Event Transition Lane so that we allocate a new one next time.
+     currentEventTransitionLane = NoLane;
++    currentEventUpdatedTransitionLanes = NoLanes;
+     startDefaultTransitionIndicatorIfNeeded();
+   }
+ 
+@@ -668,20 +685,88 @@ function scheduleImmediateRootScheduleTask() {
+   }
+ }
+ 
+-// All transitions within the same event share a lane. Reuse the lane
+-// already assigned to this event, or an enclosing async action's lane.
+-function getExistingTransitionLane(): Lane {
+-  return currentEventTransitionLane !== NoLane
+-    ? currentEventTransitionLane
+-    : peekEntangledActionLane();
++// Calls event handlers. Renderers should use this for every event that they
++// dispatch, so that the transitions that start in it don't wait for the async
++// actions that were already running.
++export function runEventHandlers<A, B, R>(
++  fn: (a: A, b: B) => R,
++  a: A,
++  b: B,
++): R {
++  // This is shared by all renderers, because an event handler can update more
++  // than one of them.
++  const prevIsInsideEventHandler = ReactSharedInternals.E;
++  ReactSharedInternals.E = true;
++  try {
++    return fn(a, b);
++  } finally {
++    ReactSharedInternals.E = prevIsInsideEventHandler;
++  }
++}
++
++// Calls a queued action. It's as if we call it in the event that it was
++// dispatched in: its transitions get the lane of that event.
++export function runQueuedAction<A, B>(
++  lane: Lane,
++  fn: (a: A, b: B) => void,
++  a: A,
++  b: B,
++): void {
++  const prevQueuedActionLane = currentQueuedActionLane;
++  currentQueuedActionLane = lane;
++  try {
++    runEventHandlers(fn, a, b);
++  } finally {
++    currentQueuedActionLane = prevQueuedActionLane;
++  }
+ }
+ 
+-// Peek at the lane a transition update would receive without claiming it,
+-// so reading lane storage alone doesn't advance the transition lane or
+-// make a form submission look pending.
++// The lane that a transition update would receive if there is one already, or
++// NoLane if it would have to claim a new one.
++export function peekExistingTransitionLane(): Lane {
++  if (currentQueuedActionLane !== NoLane) {
++    return currentQueuedActionLane;
++  }
++  if (!ReactSharedInternals.E) {
++    const actionLane = peekPendingActionLane();
++    if (actionLane !== NoLane) {
++      return actionLane;
++    }
++  }
++  return currentEventTransitionLane;
++}
++
++// Peek at the lane a transition update would receive without marking it as
++// updated, so reading lane storage alone doesn't make a form submission look
++// pending.
+ export function peekTransitionLane(): Lane {
+-  const lane = getExistingTransitionLane();
+-  return lane !== NoLane ? lane : peekNextTransitionUpdateLane();
++  const lane = peekExistingTransitionLane();
++  return lane !== NoLane ? lane : reserveCurrentEventLane();
++}
++
++// Shows the transitions that start in the current event together with the
++// updates in the given lane of this root.
++export function entangleCurrentEvent(root: FiberRoot, lane: Lane): void {
++  const existingLane = peekExistingTransitionLane();
++  if (existingLane !== NoLane) {
++    markRootEntangled(root, existingLane | lane);
++  } else if (currentEventReservedLane !== NoLane) {
++    markRootEntangled(root, currentEventReservedLane | lane);
++  } else {
++    // Nothing started yet. If something does, it can use the same lane.
++    currentEventReservedLane = lane;
++    ensureScheduleIsScheduled();
++  }
++}
++
++function reserveCurrentEventLane(): Lane {
++  if (currentEventReservedLane === NoLane) {
++    currentEventReservedLane = claimNextTransitionUpdateLane();
++    // The lane is reset when we process the schedule. Ensure that happens even
++    // if nothing is updated, so that the next event doesn't reuse the lane.
++    ensureScheduleIsScheduled();
++  }
++  return currentEventReservedLane;
+ }
+ 
+ export function requestTransitionLane(
+@@ -690,10 +775,25 @@ export function requestTransitionLane(
+   // TODO: Make this non-nullable. Requires a tweak to useOptimistic.
+   transition: Transition | null,
+ ): Lane {
+-  const lane = getExistingTransitionLane();
+-  currentEventTransitionLane =
+-    lane !== NoLane ? lane : claimNextTransitionUpdateLane();
+-  return currentEventTransitionLane;
++  let lane = currentQueuedActionLane;
++  if (lane === NoLane && !ReactSharedInternals.E) {
++    // This is not an event handler. We may be after an `await` in an async
++    // action, so the update has to be shown together with that action. There is
++    // no way to tell whether that's the case, or which action it is.
++    lane = joinPendingActions();
++  }
++  if (lane === NoLane) {
++    // All transitions within the same event share a lane.
++    if (currentEventTransitionLane === NoLane) {
++      currentEventTransitionLane = reserveCurrentEventLane();
++    }
++    lane = currentEventTransitionLane;
++  }
++  currentEventUpdatedTransitionLanes |= lane;
++  // We start the default indicator and reset these lanes when we process the
++  // schedule, even if no root is updated.
++  ensureScheduleIsScheduled();
++  return lane;
+ }
+ 
+ export function didCurrentEventScheduleTransition(): boolean {
+@@ -703,9 +803,9 @@ export function didCurrentEventScheduleTransition(): boolean {
+ export function markIndicatorHandled(root: FiberRoot): void {
+   if (enableDefaultTransitionIndicator) {
+     // The current transition event rendered a synchronous loading state.
+-    // Clear it from the indicator lanes. We don't need to show a separate
+-    // loading state for this lane.
+-    root.indicatorLanes &= ~currentEventTransitionLane;
+-    markIsomorphicIndicatorHandled();
++    // Clear its lanes from the indicator lanes. We don't need to show a
++    // separate loading state for them.
++    root.indicatorLanes &= ~currentEventUpdatedTransitionLanes;
++    markIsomorphicIndicatorHandled(currentEventUpdatedTransitionLanes);
+   }
+ }
+diff --git a/packages/react-reconciler/src/ReactFiberTransition.js b/packages/react-reconciler/src/ReactFiberTransition.js
+index fb7048a305..20f56c686d 100644
+--- a/packages/react-reconciler/src/ReactFiberTransition.js
++++ b/packages/react-reconciler/src/ReactFiberTransition.js
+@@ -12,7 +12,7 @@ import type {
+   GestureProvider,
+   GestureOptions,
+ } from 'shared/ReactTypes';
+-import {NoLane, type Lanes} from './ReactFiberLane';
++import {NoLane, addTransitionTypesToLane, type Lanes} from './ReactFiberLane';
+ import type {StackCursor} from './ReactFiberStack';
+ import type {Transition} from 'react/src/ReactStartTransition';
+ import type {ScheduledGesture} from './ReactFiberGestureScheduler';
+@@ -27,19 +27,15 @@ import {
+   getWorkInProgressTransitions,
+   markTransitionStarted,
+ } from './ReactFiberWorkLoop';
+-import {
+-  queueTransitionTypes,
+-  entangleAsyncTransitionTypes,
+-  entangledTransitionTypes,
+-} from './ReactFiberTransitionTypes';
+ 
+ import ReactSharedInternals from 'shared/ReactSharedInternals';
+-import {
+-  entangleAsyncAction,
+-  peekEntangledActionLane,
+-} from './ReactFiberAsyncAction';
++import {entangleAsyncAction} from './ReactFiberAsyncAction';
+ import {startAsyncTransitionTimer} from './ReactProfilerTimer';
+-import {firstScheduledRoot} from './ReactFiberRootScheduler';
++import {
++  firstScheduledRoot,
++  peekExistingTransitionLane,
++  requestTransitionLane,
++} from './ReactFiberRootScheduler';
+ import {
+   startScheduledGesture,
+   cancelScheduledGesture,
+@@ -90,30 +86,17 @@ ReactSharedInternals.S = function onStartTransitionFinishForReconciler(
+     entangleAsyncAction(transition, thenable);
+   }
+   if (enableViewTransition) {
+-    if (entangledTransitionTypes !== null) {
+-      // If we scheduled work on any new roots, we need to add any entangled async
+-      // transition types to those roots too.
+-      let root = firstScheduledRoot;
+-      while (root !== null) {
+-        queueTransitionTypes(root, entangledTransitionTypes);
+-        root = root.next;
+-      }
+-    }
+     const transitionTypes = transition.types;
+-    if (transitionTypes !== null) {
+-      // Within this Transition we should've now scheduled any roots we have updates
+-      // to work on. If there are no updates on a root, then the Transition type won't
+-      // be applied to that root.
+-      let root = firstScheduledRoot;
+-      while (root !== null) {
+-        queueTransitionTypes(root, transitionTypes);
+-        root = root.next;
+-      }
+-      if (peekEntangledActionLane() !== NoLane) {
+-        // If we have entangled, async actions going on, the update associated with
+-        // these types might come later. We need to save them for later.
+-        entangleAsyncTransitionTypes(transitionTypes);
+-      }
++    if (
++      transitionTypes !== null &&
++      // If there is no lane yet, then nothing was updated that the types could
++      // apply to.
++      peekExistingTransitionLane() !== NoLane
++    ) {
++      addTransitionTypesToLane(
++        requestTransitionLane(transition),
++        transitionTypes,
++      );
+     }
+   }
+   if (prevOnStartTransitionFinish !== null) {
+diff --git a/packages/react-reconciler/src/ReactFiberTransitionTypes.js b/packages/react-reconciler/src/ReactFiberTransitionTypes.js
+deleted file mode 100644
+index 95233a1341..0000000000
+--- a/packages/react-reconciler/src/ReactFiberTransitionTypes.js
++++ /dev/null
+@@ -1,70 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- *
+- * @flow
+- */
+-
+-import type {FiberRoot} from './ReactInternalTypes';
+-import type {TransitionTypes} from 'react/src/ReactTransitionType';
+-
+-import {enableViewTransition} from 'shared/ReactFeatureFlags';
+-import {includesTransitionLane} from './ReactFiberLane';
+-
+-export function queueTransitionTypes(
+-  root: FiberRoot,
+-  transitionTypes: TransitionTypes,
+-): void {
+-  if (enableViewTransition) {
+-    // TODO: We should really store transitionTypes per lane in a LaneMap on
+-    // the root. Then merge it when we commit. We currently assume that all
+-    // Transitions are entangled.
+-    if (includesTransitionLane(root.pendingLanes)) {
+-      let queued = root.transitionTypes;
+-      if (queued === null) {
+-        queued = root.transitionTypes = [];
+-      }
+-      for (let i = 0; i < transitionTypes.length; i++) {
+-        const transitionType = transitionTypes[i];
+-        if (queued.indexOf(transitionType) === -1) {
+-          queued.push(transitionType);
+-        }
+-      }
+-    }
+-  }
+-}
+-
+-// Store all types while we're entangled with an async Transition.
+-export let entangledTransitionTypes: null | TransitionTypes = null;
+-
+-export function entangleAsyncTransitionTypes(
+-  transitionTypes: TransitionTypes,
+-): void {
+-  if (enableViewTransition) {
+-    let queued = entangledTransitionTypes;
+-    if (queued === null) {
+-      queued = entangledTransitionTypes = [];
+-    }
+-    for (let i = 0; i < transitionTypes.length; i++) {
+-      const transitionType = transitionTypes[i];
+-      if (queued.indexOf(transitionType) === -1) {
+-        queued.push(transitionType);
+-      }
+-    }
+-  }
+-}
+-
+-export function clearEntangledAsyncTransitionTypes() {
+-  // Called when all Async Actions are done.
+-  entangledTransitionTypes = null;
+-}
+-
+-export function claimQueuedTransitionTypes(
+-  root: FiberRoot,
+-): null | TransitionTypes {
+-  const claimed = root.transitionTypes;
+-  root.transitionTypes = null;
+-  return claimed;
+-}
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 2e042f34fc..53afd33481 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -205,6 +205,7 @@ import {
+   markRootUpdated as _markRootUpdated,
+   markRootPinged as _markRootPinged,
+   markRootFinished,
++  getTransitionTypesOfLanes,
+   holdLanes,
+   releaseLanes,
+   addFiberToLanesMap,
+@@ -409,7 +410,6 @@ import {
+   scheduleGestureCommit,
+   stopCommittedGesture,
+ } from './ReactFiberGestureScheduler';
+-import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
+ 
+ const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
+ 
+@@ -3839,6 +3839,12 @@ function commitRoot(
+     remainingLanes &= ~GestureLane;
+   }
+ 
++  // Read the Transition Types for this commit before the root releases its
++  // finished lanes below.
++  const transitionTypes = enableViewTransition
++    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
++    : null;
++
+   // The root releases its finished lanes below. Hold them through layout,
+   // which a View Transition may defer until after the current task.
+   holdLanes(lanes);
+@@ -3864,8 +3870,7 @@ function commitRoot(
+   if (enableViewTransition) {
+     pendingViewTransitionEvents = null;
+     if (includesOnlyViewTransitionEligibleLanes(lanes)) {
+-      // Claim any pending Transition Types for this commit.
+-      pendingTransitionTypes = claimQueuedTransitionTypes(root);
++      pendingTransitionTypes = transitionTypes;
+       passiveSubtreeMask = PassiveTransitionMask;
+     } else {
+       pendingTransitionTypes = null;
+diff --git a/packages/react-reconciler/src/ReactInternalTypes.js b/packages/react-reconciler/src/ReactInternalTypes.js
+index d6733942b4..caa322d60f 100644
+--- a/packages/react-reconciler/src/ReactInternalTypes.js
++++ b/packages/react-reconciler/src/ReactInternalTypes.js
+@@ -19,7 +19,6 @@ import type {
+   ReactDebugInfo,
+   ReactKey,
+ } from 'shared/ReactTypes';
+-import type {TransitionTypes} from 'react/src/ReactTransitionType';
+ import type {Ledger} from 'react-server/src/ReactFlightLedgers';
+ import type {WorkTag} from './ReactWorkTags';
+ import type {TypeOfMode} from './ReactTypeOfMode';
+@@ -292,8 +291,6 @@ type BaseFiberRootProperties = {
+ 
+   formState: ReactFormState<any, any> | null,
+ 
+-  // enableViewTransition only
+-  transitionTypes: null | TransitionTypes, // TODO: Make this a LaneMap.
+   // enableGestureTransition only
+   pendingGestures: null | ScheduledGesture,
+   gestureClone: null | Instance,
+diff --git a/packages/react/src/ReactSharedInternalsClient.js b/packages/react/src/ReactSharedInternalsClient.js
+index 97418cd3f5..22d3632802 100644
+--- a/packages/react/src/ReactSharedInternalsClient.js
++++ b/packages/react/src/ReactSharedInternalsClient.js
+@@ -31,6 +31,7 @@ export type SharedStateClient = {
+   T: null | Transition, // ReactCurrentBatchConfig for Transitions
+   S: null | onStartTransitionFinish,
+   G: null | onStartGestureTransitionFinish,
++  E: boolean, // Whether a renderer is calling event handlers
+   // The renderer that owns the current async work, if any.
+   asyncContext: null | FizzAsyncContext,
+   // Outside-render client cache, chained across client renderers on the page.
+@@ -70,6 +71,7 @@ const ReactSharedInternals: SharedStateClient = {
+   A: null,
+   T: null,
+   S: null,
++  E: false,
+   C: null,
+   asyncContext: null,
+ } as any;
