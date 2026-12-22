@@ -52,6 +52,7 @@ import {
   Ref,
   RefStatic,
   StaticMask,
+  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
@@ -394,7 +395,7 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
     if ((flags & (Update | Ref)) !== NoFlags) {
       workInProgress.flags |= Callback;
     }
-    workInProgress.flags |= flags & Passive;
+    workInProgress.flags |= flags & (Passive | StoreConsistency);
     workInProgress.subtreeFlags |= flags & StaticMask;
   });
   return didCreateAll;
@@ -510,7 +511,9 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  previousSiblings.clear();
+  if (previousSiblings.size !== 0) {
+    previousSiblings.clear();
+  }
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }

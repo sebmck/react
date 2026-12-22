@@ -566,4 +566,37 @@ describe('ReactFlightDOMReplyEdge', () => {
       globalThis.eval = previousEval;
     }
   });
+
+  it('can pass a Map or Set twice if its content arrives later', async () => {
+    const map = new Map([['bytes', new Uint8Array([1, 2])]]);
+    const set = new Set([new Blob(['text'])]);
+    const body = await ReactServerDOMClient.encodeReply({
+      first: {map, set},
+      map,
+      set,
+    });
+    const result = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(result.first.map.get('bytes')).toEqual(new Uint8Array([1, 2]));
+    expect(result.map).toBe(result.first.map);
+    expect(await Array.from(result.set)[0].text()).toBe('text');
+    expect(result.set).toBe(result.first.set);
+  });
+
+  it('can transport a Map with an object that refers back to it before another argument', async () => {
+    const map = new Map();
+    map.set('item', {map});
+    const body = await ReactServerDOMClient.encodeReply([
+      map,
+      new Uint8Array([1]),
+    ]);
+    const [decodedMap, bytes] = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(decodedMap.get('item').map).toBe(decodedMap);
+    expect(bytes).toEqual(new Uint8Array([1]));
+  });
 });

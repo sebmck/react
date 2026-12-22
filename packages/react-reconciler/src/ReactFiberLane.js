@@ -167,12 +167,55 @@ let nextTransitionUpdateLane: Lane = TransitionLane1;
 let nextTransitionDeferredLane: Lane = TransitionLane11;
 let nextRetryLane: Lane = RetryLane1;
 
-function getHighestPriorityLanes(lanes: Lanes | Lane): Lanes {
+// Transitions that are pending have the same priority, but each renders on its own. Which
+// lane they got says nothing about who was first, because lanes are used again. So each
+// root remembers in which order it started to wait for them.
+let lastTransitionOrder = 0;
+
+function getOldestTransitionLane(
+  root: FiberRoot,
+  transitionLanes: Lanes,
+): Lane {
+  const {transitionOrders} = root;
+  let oldestLane = NoLane;
+  let oldestOrder = Infinity;
+  let lanes = transitionLanes;
+  while (lanes > 0) {
+    const index = pickArbitraryLaneIndex(lanes);
+    if (transitionOrders[index] < oldestOrder) {
+      oldestOrder = transitionOrders[index];
+      oldestLane = 1 << index;
+    }
+    lanes &= ~(1 << index);
+  }
+  return oldestLane;
+}
+
+// Whether to stop working on a render to start with something else.
+function hasHigherPriority(nextLanes: Lanes, wipLanes: Lanes): boolean {
+  const nextLane = getHighestPriorityLane(nextLanes);
+  const wipLane = getHighestPriorityLane(wipLanes);
+  // The bits decrease in priority as you go left.
+  return (
+    nextLane < wipLane &&
+    // Default updates don't interrupt transitions, and neither do other transitions.
+    !(nextLane === DefaultLane && (wipLane & TransitionLanes) !== NoLanes) &&
+    !(
+      (nextLane & TransitionUpdateLanes) !== NoLanes &&
+      (wipLane & TransitionUpdateLanes) !== NoLanes
+    )
+  );
+}
+
+function getHighestPriorityLanes(root: FiberRoot, lanes: Lanes | Lane): Lanes {
   const pendingSyncLanes = lanes & SyncUpdateLanes;
   if (pendingSyncLanes !== 0) {
     return pendingSyncLanes;
   }
   const lane = getHighestPriorityLane(lanes);
+  if (lane & TransitionUpdateLanes) {
+    return getOldestTransitionLane(root, lanes & TransitionUpdateLanes);
+  }
   if (lane & TransitionDeferredLanes) {
     return lanes & TransitionDeferredLanes;
   }
@@ -182,6 +225,17 @@ function getHighestPriorityLanes(lanes: Lanes | Lane): Lanes {
   // Deferred work is always entangled with other work, so there's always another
   // lane before this one.
   return lane === DeferredLane ? NoLanes : lane;
+}
+
+// The lane that says how important a root's task is. If that changes, the task starts again
+// behind those of other roots. A transition begins with its oldest lane and is joined by
+// others that it renders with, so any of them stands for the same task.
+export function getLaneOfTask(nextLanes: Lanes, existingLane: Lane): Lane {
+  const lane = getHighestPriorityLane(nextLanes);
+  return (lane & TransitionUpdateLanes) !== NoLanes &&
+    (existingLane & nextLanes) !== NoLanes
+    ? existingLane
+    : lane;
 }
 
 export function getNextLanes(
@@ -228,7 +282,7 @@ export function getNextLanes(
   const unblockedLanes =
     candidateLanes & ~suspendedLanes || candidateLanes & pingedLanes;
   if (unblockedLanes !== NoLanes) {
-    nextLanes = getHighestPriorityLanes(unblockedLanes);
+    nextLanes = getHighestPriorityLanes(root, unblockedLanes);
   } else if (!rootHasPendingCommit) {
     // Nothing has been pinged. Check for lanes that need to be prewarmed.
     const lanesToPrewarm = candidateLanes & ~warmLanes;
@@ -243,7 +297,7 @@ export function getNextLanes(
         nextLanes |= lanesToPrewarm & SyncUpdateLanes;
       }
     } else {
-      nextLanes = getHighestPriorityLanes(lanesToPrewarm);
+      nextLanes = getHighestPriorityLanes(root, lanesToPrewarm);
     }
   }
 
@@ -254,10 +308,7 @@ export function getNextLanes(
   }
 
   const newerLanes = getNewerTransitionLanes(root, wipLanes);
-  if (
-    newerLanes !== NoLanes &&
-    getHighestPriorityLane(nextLanes) >= getHighestPriorityLane(wipLanes)
-  ) {
+  if (newerLanes !== NoLanes && !hasHigherPriority(nextLanes, wipLanes)) {
     return wipLanes | newerLanes;
   }
 
@@ -271,17 +322,7 @@ export function getNextLanes(
     // bother waiting until the root is complete.
     (wipLanes & suspendedLanes) === NoLanes
   ) {
-    const nextLane = getHighestPriorityLane(nextLanes);
-    const wipLane = getHighestPriorityLane(wipLanes);
-    if (
-      // Tests whether the next lane is equal or lower priority than the wip
-      // one. This works because the bits decrease in priority as you go left.
-      nextLane >= wipLane ||
-      // Default priority updates should not interrupt transition updates. The
-      // only difference between default updates and transition updates is that
-      // default updates do not support refresh transitions.
-      (nextLane === DefaultLane && (wipLane & TransitionLanes) !== NoLanes)
-    ) {
+    if (!hasHigherPriority(nextLanes, wipLanes)) {
       // Keep working on the existing in-progress tree. Do not interrupt.
       return wipLanes;
     }
@@ -552,9 +593,10 @@ export function markStarvedLanesAsExpired(
 // This returns the highest priority pending lanes regardless of whether they
 // are suspended.
 export function getHighestPriorityPendingLanes(root: FiberRoot): Lanes {
-  return getHighestPriorityLanes(root.pendingLanes);
+  return getHighestPriorityLanes(root, root.pendingLanes);
 }
 
+/** @noinline */
 export function getLanesToRetrySynchronouslyOnError(
   root: FiberRoot,
   originallyAttemptedLanes: Lanes,
@@ -1117,6 +1159,7 @@ export function addLaneToQueue(
   return lanesOfQueue;
 }
 
+/** @noinline */
 export function addTransitionTypesToLane(
   lane: Lane,
   transitionTypes: TransitionTypes,
@@ -1174,6 +1217,7 @@ function holdRootLanes(root: FiberRoot, lanes: Lanes): void {
     const index = pickArbitraryLaneIndex(lanes);
     lanes &= ~(1 << index);
     holdLane(index);
+    root.transitionOrders[index] = ++lastTransitionOrder;
   }
 }
 
@@ -1388,6 +1432,12 @@ export function markRootFinished(
       expirationTimes[index] = NoTimestamp;
     }
 
+    if ((finishedLanes & remainingLanes & lane) !== NoLanes) {
+      // What's left in it is newer. If it kept its place, a lane that gets updates all
+      // the time would always go first, and the others would never render.
+      root.transitionOrders[index] = ++lastTransitionOrder;
+    }
+
     const hiddenUpdatesForLane = hiddenUpdates[index];
     if (hiddenUpdatesForLane !== null) {
       hiddenUpdates[index] = null;
@@ -1536,6 +1586,7 @@ export function markRootEntangled(root: FiberRoot, entangledLanes: Lanes) {
   }
 }
 
+/** @noinline */
 export function upgradePendingLanesToSync(
   root: FiberRoot,
   lanesToUpgrade: Lanes,
@@ -1554,6 +1605,7 @@ export function upgradePendingLanesToSync(
   }
 }
 
+/** @noinline */
 export function markHiddenUpdate(
   root: FiberRoot,
   update: StateUpdate<any, any>,
@@ -1570,6 +1622,7 @@ export function markHiddenUpdate(
   update.lane = lane | OffscreenLane;
 }
 
+/** @noinline */
 export function getLanesWithHiddenUpdates(
   root: FiberRoot,
   lanes: Lanes,

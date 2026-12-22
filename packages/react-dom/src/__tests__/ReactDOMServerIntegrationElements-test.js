@@ -611,6 +611,38 @@ describe('ReactDOMServerIntegration', () => {
           expect(e.textContent).toBe('\nHello');
         },
       );
+      itRenders(
+        'a newline-eating tag with several children starting with \\n',
+        async render => {
+          const e = await render(
+            <pre>
+              {null}
+              {['', ['\n', 'Hello']]}
+              {'\n'}
+            </pre>,
+          );
+          expect(e.textContent).toBe('\nHello\n');
+        },
+      );
+      itRenders(
+        'a newline-eating tag with several children where \\n is not first',
+        async render => {
+          const e = await render(
+            <pre>
+              <b>Hello</b>
+              {'\nWorld'}
+            </pre>,
+          );
+          expect(e.textContent).toBe('Hello\nWorld');
+        },
+      );
+      itRenders(
+        'a newline-eating tag with content starting with \\r\\n',
+        async render => {
+          const e = await render(<pre>{'\r\nHello'}</pre>);
+          expect(e.textContent.replace('\r\n', '\n')).toBe('\nHello');
+        },
+      );
       itRenders('a normal tag with content starting with \\n', async render => {
         const e = await render(<div>{'\nHello'}</div>);
         expect(e.textContent).toBe('\nHello');

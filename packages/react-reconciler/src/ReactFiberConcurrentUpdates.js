@@ -59,7 +59,9 @@ function isStillWaiting({queue, update}: WaitingUpdate): boolean {
 }
 
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
-  queuedFibers.clear();
+  if (queuedFibers.size !== 0) {
+    queuedFibers.clear();
+  }
   queuedFibersIndex = 0;
   const updates = waitingUpdates;
   waitingUpdates = [];

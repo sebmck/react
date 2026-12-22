@@ -121,6 +121,7 @@ function isDirectlyInViewTransition(fiber: Fiber): boolean {
 }
 
 // Called when a ViewTransition mounts.
+/** @noinline */
 export function markViewTransitionInParents(viewTransition: Fiber): void {
   let parent = viewTransition.return;
   while (parent !== null && (parent.mode & HasViewTransitionMode) === NoMode) {

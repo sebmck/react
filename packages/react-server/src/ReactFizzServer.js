@@ -1742,6 +1742,12 @@ function renderSuspenseBoundary(
       replaceSuspenseComponentStackWithSuspenseFallbackStack(
         suspenseComponentStack,
       );
+    const parentAbortSet = task.abortSet;
+    addFallbackAbortSet(parentAbortSet, fallbackAbortSet);
+    task.abortSet = fallbackAbortSet;
+    // The row waits for the content. The fallback might never be written, and then
+    // neither are the boundaries in it.
+    task.row = null;
     try {
       renderNode(request, task, fallback, -1);
       pushSegmentFinale(
@@ -1760,6 +1766,8 @@ function renderSuspenseBoundary(
       }
       throw thrownValue;
     } finally {
+      task.abortSet = parentAbortSet;
+      task.row = prevRow;
       task.blockedSegment = parentSegment;
       task.blockedPreamble = parentPreamble;
       task.keyPath = prevKeyPath;
@@ -1815,6 +1823,9 @@ function renderSuspenseBoundary(
       prevContext,
     );
     task.row = null;
+    // What's in here can finish before all of it is rendered. That can't complete this
+    // boundary yet.
+    newBoundary.pendingTasks++;
     try {
       // We use the safe form because we don't handle suspending here. Only error handling.
       renderNode(request, task, content, -1);
@@ -1827,6 +1838,7 @@ function renderSuspenseBoundary(
       contentRootSegment.status = COMPLETED;
       finishedSegment(request, newBoundary, contentRootSegment);
       queueCompletedSegment(newBoundary, contentRootSegment);
+      newBoundary.pendingTasks--;
       if (newBoundary.pendingTasks === 0 && newBoundary.status === PENDING) {
         // This must have been the last segment we were waiting on. This boundary is now complete.
         newBoundary.status = COMPLETED;
@@ -1854,6 +1866,7 @@ function renderSuspenseBoundary(
         }
       }
     } catch (thrownValue: mixed) {
+      newBoundary.pendingTasks--;
       newBoundary.status = CLIENT_RENDERED;
       let error: mixed;
       if (request.aborted) {
@@ -1924,7 +1937,7 @@ function renderSuspenseBoundary(
       ),
       task.context,
       task.treeContext,
-      task.row,
+      null, // Same as in a prerender. The row only waits for the content.
       replaceSuspenseComponentStackWithSuspenseFallbackStack(
         task.componentStack,
       ),
@@ -2007,6 +2020,8 @@ function replaySuspenseBoundary(
   );
   task.row = null;
   task.replay = {nodes: childNodes, slots: childSlots, pendingTasks: 1};
+  // Same as in renderSuspenseBoundary.
+  resumedBoundary.pendingTasks++;
 
   try {
     // We use the safe form because we don't handle suspending here. Only error handling.
@@ -2019,6 +2034,7 @@ function replaySuspenseBoundary(
       );
     }
     task.replay.pendingTasks--;
+    resumedBoundary.pendingTasks--;
     if (
       resumedBoundary.pendingTasks === 0 &&
       resumedBoundary.status === PENDING
@@ -2058,6 +2074,7 @@ function replaySuspenseBoundary(
     );
 
     task.replay.pendingTasks--;
+    resumedBoundary.pendingTasks--;
 
     // The parent already flushed in the prerender so we need to schedule this to be emitted.
     request.clientRenderedBoundaries.push(resumedBoundary);
@@ -2099,7 +2116,7 @@ function replaySuspenseBoundary(
     ),
     task.context,
     task.treeContext,
-    task.row,
+    null, // Same as in renderSuspenseBoundary.
     replaceSuspenseComponentStackWithSuspenseFallbackStack(task.componentStack),
     __DEV__ ? task.debugTask : null,
   );
@@ -2616,6 +2633,9 @@ function renderSuspenseList(
     renderNodeDestructive(request, task, children, -1);
     if (--newRow.pendingTasks === 0) {
       finishSuspenseListRow(request, newRow);
+    } else {
+      // If only its boundaries are left, they don't need their fallbacks.
+      tryToResolveTogetherRow(request, newRow);
     }
     task.keyPath = prevKeyPath;
     task.row = prevRow;
@@ -5225,6 +5245,10 @@ function abortRemainingReplayNodes(
       if (boundary.parentFlushed) {
         request.clientRenderedBoundaries.push(boundary);
       }
+      // Same as in erroredTask.
+      request.allPendingTasks++;
+      stopBlockingRow(request, boundary);
+      request.allPendingTasks--;
     }
     // Empty the set
     if (typeof slots === 'object') {
@@ -6424,6 +6448,21 @@ function flushSubtree(
 // flushing root or completed boundary.
 let flushedByteSize = 0;
 
+// The boundary around a fallback waits for the stylesheets in it. If the fallback isn't
+// done yet, what's still missing adds them there directly.
+function hoistFallbackHoistables(
+  boundary: SuspenseBoundary,
+  parentState: HoistableState,
+): void {
+  const fallbackState = boundary.fallbackState;
+  hoistHoistables(parentState, fallbackState);
+  forEachAbortableTask(boundary.fallbackAbortableTasks, task => {
+    if (task.hoistableState === fallbackState) {
+      task.hoistableState = parentState;
+    }
+  });
+}
+
 function flushSegment(
   request: Request,
   destination: Destination,
@@ -6471,6 +6510,9 @@ function flushSegment(
         null,
       );
     }
+    if (hoistableState) {
+      hoistFallbackHoistables(boundary, hoistableState);
+    }
     // Flush the fallback.
     flushSubtree(request, destination, segment, hoistableState);
 
@@ -6496,7 +6538,7 @@ function flushSegment(
     writeStartPendingSuspenseBoundary(destination, request.renderState, id);
 
     if (hoistableState) {
-      hoistHoistables(hoistableState, boundary.fallbackState);
+      hoistFallbackHoistables(boundary, hoistableState);
     }
     // Flush the fallback.
     flushSubtree(request, destination, segment, hoistableState);
@@ -7276,17 +7318,6 @@ export type PostponedState = {
 // Returns the state of a postponed request or null if nothing was postponed.
 export function getPostponedState(request: Request): null | PostponedState {
   const trackedPostpones = request.trackedPostpones;
-  if (
-    trackedPostpones === null ||
-    (trackedPostpones.rootNodes.length === 0 &&
-      trackedPostpones.rootSlots === null)
-  ) {
-    // Reset. Let the flushing behave as if we completed the whole document.
-    request.trackedPostpones = null;
-    return null;
-  }
-  let replaySlots: ResumeSlots;
-  let nextSegmentId: number;
   // True only when we postponed with a real shell (as opposed to postponing the
   // root itself). Only in that case does the prelude flush outline completed
   // boundaries and advance nextSegmentId past the value we capture here.
@@ -7296,6 +7327,21 @@ export function getPostponedState(request: Request): null | PostponedState {
     (request.completedRootSegment.status !== POSTPONED &&
       // the Preamble was available
       request.completedPreambleSegments !== null);
+  if (
+    trackedPostpones === null ||
+    // Without a shell, nothing is written. For example if a boundary failed that could
+    // contain the <html>, and one in its fallback was aborted. That isn't tracked, but
+    // has to be rendered again.
+    (hasFlushableShell &&
+      trackedPostpones.rootNodes.length === 0 &&
+      trackedPostpones.rootSlots === null)
+  ) {
+    // Reset. Let the flushing behave as if we completed the whole document.
+    request.trackedPostpones = null;
+    return null;
+  }
+  let replaySlots: ResumeSlots;
+  let nextSegmentId: number;
   if (!hasFlushableShell) {
     nextSegmentId = 0;
     // We need to ensure that on resume we retry the root. We use a number
@@ -7311,7 +7357,11 @@ export function getPostponedState(request: Request): null | PostponedState {
     // before it reads the shell.
     nextSegmentId = request.nextSegmentId + request.segmentCount;
     replaySlots = trackedPostpones.rootSlots;
-    completeResumableState(request.resumableState);
+    completeResumableState(
+      request.resumableState,
+      request.renderState,
+      request.completedRootSegment === null,
+    );
   }
   const postponedState: PostponedState = {
     nextSegmentId,

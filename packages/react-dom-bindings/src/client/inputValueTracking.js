@@ -92,17 +92,24 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
 /**
  * Returns whether a person changed the field before it hydrated. Then the value
  * that React knows is still the one from the server.
+ *
+ * Otherwise, the field shows what it would if it mounted in the browser. The HTML
+ * can have another value, for example if it was made from the current time.
  */
 export function trackHydrated(
   node: ElementWithValueTracker,
   serverValue: string,
+  defaultValue: null | string,
 ): boolean {
-  const value = getTrackedValue(node);
   const changed =
     !node._valueTracker &&
-    value !== serverValue &&
+    getTrackedValue(node) !== serverValue &&
     wasChangedBeforeHydration(node);
-  track(node, changed ? serverValue : value);
+  if (defaultValue !== null && node.defaultValue !== defaultValue) {
+    // This doesn't change what a person typed.
+    node.defaultValue = defaultValue;
+  }
+  track(node, changed ? serverValue : getTrackedValue(node));
   return changed;
 }
 
@@ -188,8 +195,11 @@ export function isChanging(
   if (waitForQueuedChangeEvent(node)) {
     return true;
   }
+  if (hasNewValue) {
+    return false;
+  }
   const event: any = window.event;
-  if (hasNewValue || !event || event._reactHandled) {
+  if (!event || event._reactHandled) {
     return false;
   }
   // Which event it is doesn't matter. In Firefox for example, it can also be
@@ -204,7 +214,12 @@ export function isChanging(
     if (type !== 'change') {
       return true;
     }
-  } else if (!target || !isSameField(target, node) || !wasChanged(node)) {
+  } else if (
+    !target ||
+    !isSameField(target, node) ||
+    // It's false once React has heard the event, but hasn't called onChange yet.
+    (event._reactHandled !== false && !wasChanged(node))
+  ) {
     return false;
   }
   restoreAfterEvent(node, event);
