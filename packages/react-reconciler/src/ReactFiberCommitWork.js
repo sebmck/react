@@ -2114,11 +2114,13 @@ export function commitMutationEffects(
 
   resetComponentEffectTimers();
 
-  commitMutationEffectsOnFiber(finishedWork, root, committedLanes);
-  resetInsertionPoints();
-
-  inProgressLanes = null;
-  inProgressRoot = null;
+  try {
+    commitMutationEffectsOnFiber(finishedWork, root, committedLanes);
+  } finally {
+    resetInsertionPoints();
+    inProgressLanes = null;
+    inProgressRoot = null;
+  }
 }
 
 function recursivelyTraverseMutationEffects(

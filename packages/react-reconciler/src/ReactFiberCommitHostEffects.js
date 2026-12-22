@@ -574,10 +574,17 @@ function isHostParent(fiber: Fiber): boolean {
   );
 }
 
+// When several empty components gain their first child, each insertion looks
+// past the remaining empty siblings. Mutations run from left to right, so
+// those searches share the same next host node until this commit finishes.
+let emptySiblingTargets: Map<Fiber, Instance | null> | null = null;
+
 function getHostSibling(fiber: Fiber): ?Instance {
   // We're going to search forward into the tree until we find a sibling host
   // node. If multiple insertions are done in a row, we have to search past them.
   // getInsertionPoint makes sure that this only happens once for all of them.
+  let empty: Array<Fiber> | null = null;
+  let before = null;
   let node: Fiber = fiber;
   let parent: Fiber | null = fiber.return;
   // The parents between a node and the one that has the sibling.
@@ -586,12 +593,12 @@ function getHostSibling(fiber: Fiber): ?Instance {
     let sibling = null;
     while (sibling === null) {
       if (parent === null) {
-        return null;
+        break siblings;
       }
       sibling = getSiblingInFinishedTree(node, parent);
       if (sibling === null) {
         if (isHostParent(parent)) {
-          return null;
+          break siblings;
         }
         node = parent;
         parent = parents.length > 0 ? (parents.pop() as any) : node.return;
@@ -613,7 +620,24 @@ function getHostSibling(fiber: Fiber): ?Instance {
         continue siblings;
       }
       const child = getFirstChildInFinishedTree(node);
-      if (child === null) {
+      // A direct insertion hasn't added the child yet. For an update on
+      // the component itself, its new child is already marked for placement.
+      if (
+        child === null ||
+        ((child.flags & Placement) !== NoFlags &&
+          getSiblingInFinishedTree(child, node) === null)
+      ) {
+        if (emptySiblingTargets !== null) {
+          const target = emptySiblingTargets.get(node);
+          if (target !== undefined) {
+            before = target;
+            break siblings;
+          }
+        }
+        if (empty === null) {
+          empty = [];
+        }
+        empty.push(node);
         continue siblings;
       }
       parents.push(parent);
@@ -621,9 +645,19 @@ function getHostSibling(fiber: Fiber): ?Instance {
       node = child;
     }
     if (!(node.flags & Placement)) {
-      return node.stateNode;
+      before = node.stateNode;
+      break;
     }
   }
+  if (empty !== null && empty.length > 1) {
+    if (emptySiblingTargets === null) {
+      emptySiblingTargets = new Map();
+    }
+    for (let i = 0; i < empty.length; i++) {
+      emptySiblingTargets.set(empty[i], before);
+    }
+  }
+  return before;
 }
 
 // If several children in a row are inserted, all of them go before the same node.
@@ -650,6 +684,7 @@ function getInsertionPoint(finishedWork: Fiber): ?Instance {
 // Called when everything is inserted. Some may be left if an effect threw.
 export function resetInsertionPoints(): void {
   nextInsertions.length = 0;
+  emptySiblingTargets = null;
 }
 
 function insertOrAppendPlacementNodeIntoContainer(
@@ -762,7 +797,7 @@ export function commitDirectSnapshots(
   const updates = getDirectUpdates(finishedWork);
   // The traversal goes down into each child between calls. Resume the
   // parent's list where it stopped, even if that child had a list too.
-  let i = afterIndex === -1 ? 0 : offsets.pop() ?? 0;
+  let i = afterIndex === -1 ? 0 : (offsets.pop() ?? 0);
   for (; i < updates.length; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
