@@ -1157,7 +1157,8 @@ function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
   ) {
     return false;
   }
-  flagsOfUpdates |= HostUpdate;
+  // It can have refs and effects that have to be cleaned up.
+  flagsOfUpdates |= HostUpdate | Callback;
   if ((getFlagsOfTree(removed) & PassiveStatic) !== NoFlags) {
     flagsOfUpdates |= Passive;
   }
