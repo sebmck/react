@@ -398,6 +398,41 @@ describe('ReactConcurrentErrorRecovery', () => {
       expect(root).toMatchRenderedOutput('BOops!');
     });
 
+    it('does not show an error that the suspended transition fixes', async () => {
+      let setIsFixed;
+      let setIsBroken;
+      function Broken() {
+        const [isFixed, _setIsFixed] = React.useState(false);
+        const [isBroken, _setIsBroken] = React.useState(false);
+        setIsFixed = _setIsFixed;
+        setIsBroken = _setIsBroken;
+        if (isBroken && !isFixed) {
+          throw new Error('Oops!');
+        }
+        return isFixed ? 'fixed' : 'ok';
+      }
+      await act(() => {
+        setOther(
+          <ErrorBoundary>
+            <Broken />
+          </ErrorBoundary>,
+        );
+      });
+      expect(root).toMatchRenderedOutput('Aok');
+      await act(() => {
+        startTransition(() => {
+          setContent(<Async text="C" />);
+          setIsFixed(true);
+        });
+      });
+      expect(root).toMatchRenderedOutput('Aok');
+      await act(() => setIsBroken(true));
+      // A fallback is better than an error that stays.
+      expect(root).toMatchRenderedOutput('[Loading content]fixed');
+      await act(() => resolves.C());
+      expect(root).toMatchRenderedOutput('Cfixed');
+    });
+
     it('shows the error of an urgent update if a transition suspends in the shell', async () => {
       await act(() => {
         startTransition(() => setShell(<Async text="C" />));

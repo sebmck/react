@@ -3,6 +3,8 @@
  *
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
+ *
+ * @jest-environment node
  */
 'use strict';
 
@@ -35,5 +37,16 @@ describe('transform-prevent-infinite-loops', () => {
     expect(global.infiniteLoopError).not.toBe(null);
     // Clear the flag since otherwise *this* test would fail.
     global.infiniteLoopError = null;
+  });
+
+  it('does not hide a stack overflow', () => {
+    function overflow() {
+      for (let i = 0; i < 1; i++) {
+        // do nothing
+      }
+      return overflow() + 1;
+    }
+    expect(overflow).toThrow('Maximum call stack size exceeded');
+    expect(global.infiniteLoopError).toBe(null);
   });
 });

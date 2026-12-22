@@ -505,6 +505,22 @@ function isSameType(fiber: Fiber, element: ReactElement): boolean {
   );
 }
 
+// Whether an only child can be what had an optimistic key before. If another one
+// has the key already, it's that one.
+function canHaveKey(child: Fiber, key: ReactKey): boolean {
+  if (child.key !== REACT_OPTIMISTIC_KEY) {
+    return false;
+  }
+  let sibling = child.sibling;
+  while (sibling !== null) {
+    if (key !== null && sibling.key === key) {
+      return false;
+    }
+    sibling = sibling.sibling;
+  }
+  return true;
+}
+
 function createChildReconciler(
   shouldTrackSideEffects: boolean,
 ): ChildReconciler {
@@ -1774,7 +1790,7 @@ function createChildReconciler(
       // the first item in the list.
       if (
         child.key === key ||
-        (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY)
+        (enableOptimisticKey && canHaveKey(child, key))
       ) {
         const elementType = element.type;
         if (elementType === REACT_FRAGMENT_TYPE) {
@@ -1861,7 +1877,7 @@ function createChildReconciler(
       // the first item in the list.
       if (
         child.key === key ||
-        (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY)
+        (enableOptimisticKey && canHaveKey(child, key))
       ) {
         if (
           child.tag === HostPortal &&

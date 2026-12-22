@@ -440,5 +440,123 @@ describe('ReactDOMServerIntegrationUserInteraction', () => {
       );
       expect(changeCount).toBe(1);
     });
+
+    // @gate enableHydrationChangeEvent
+    it('replays the events of a checkbox and a radio button without undoing them', async () => {
+      // JSDOM may not have it. In browsers, it changes a checkbox like a MouseEvent.
+      window.PointerEvent ??= class PointerEvent extends MouseEvent {};
+      global.PointerEvent = window.PointerEvent;
+      const log = [];
+      function Field({name, initial, ...props}) {
+        const [checked, setChecked] = React.useState(initial);
+        return (
+          <input
+            {...props}
+            name={name}
+            checked={checked}
+            onClick={e => log.push(`${name} click ${e.target.checked}`)}
+            onInput={e => log.push(`${name} input ${e.target.checked}`)}
+            onChange={e => {
+              log.push(`${name} change ${e.target.checked}`);
+              setChecked(e.target.checked);
+            }}
+          />
+        );
+      }
+      const app = (
+        <div>
+          <Field type="checkbox" name="on" initial={false} />
+          <Field type="checkbox" name="off" initial={true} />
+          <input type="radio" name="radio" value="1" defaultChecked={true} />
+          <input
+            type="radio"
+            name="radio"
+            value="2"
+            onChange={e => log.push(`radio change ${e.target.checked}`)}
+          />
+        </div>
+      );
+      const element = await serverRender(app);
+      const fields = Array.from(element.childNodes);
+      const container = element.parentNode;
+      document.body.appendChild(container);
+      try {
+        fields[0].checked = true;
+        fields[1].checked = false;
+        fields[3].checked = true;
+        resetModules();
+        await renderIntoDom(app, container, true);
+        expect(fields.map(field => field.checked)).toEqual([
+          true,
+          false,
+          false,
+          true,
+        ]);
+        expect(log).toEqual([
+          'on click true',
+          'on change true',
+          'on input true',
+          'off click false',
+          'off change false',
+          'off input false',
+          'radio change true',
+        ]);
+      } finally {
+        document.body.removeChild(container);
+      }
+    });
+
+    it('does not fire events for what the browser changed', async () => {
+      const log = [];
+      const onChange = e => log.push(e.target.id + ' ' + e.target.value);
+      const app = (
+        <div>
+          <input id="range" type="range" onChange={onChange} />
+          <input
+            id="range-step"
+            type="range"
+            max={10}
+            defaultValue={0.4}
+            onChange={onChange}
+          />
+          <input id="color" type="color" onChange={onChange} />
+          <input
+            id="color-case"
+            type="color"
+            defaultValue="#FFFFFF"
+            onChange={onChange}
+          />
+          <textarea
+            id="textarea"
+            defaultValue={'line\r\nline'}
+            onChange={onChange}
+          />
+          <select id="listbox" size={2} onChange={onChange}>
+            <option>1</option>
+            <option>2</option>
+          </select>
+          <select id="missing" value="missing" onChange={onChange}>
+            <option>1</option>
+            <option>2</option>
+          </select>
+          <select id="twice" defaultValue="1" onChange={onChange}>
+            <option>1</option>
+            <option>1</option>
+          </select>
+        </div>
+      );
+      const element = await serverRender(app);
+      const getState = () =>
+        Array.from(element.childNodes).map(field =>
+          field.options
+            ? Array.from(field.options).map(option => option.selected)
+            : field.value,
+        );
+      const state = getState();
+      resetModules();
+      await renderIntoDom(app, element.parentNode, true);
+      expect(log).toEqual([]);
+      expect(getState()).toEqual(state);
+    });
   });
 });

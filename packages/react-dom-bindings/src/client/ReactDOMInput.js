@@ -18,6 +18,7 @@ import {
   isCheckable,
   isChanging,
   track,
+  trackHydrated,
   updateValueIfChanged,
 } from './inputValueTracking';
 import {
@@ -368,8 +369,7 @@ export function hydrateInput(
       ? 'true'
       : 'false'
     : initialValue;
-  track(node, knownValue);
-  if (getTrackedValue(node) !== knownValue) {
+  if (trackHydrated(node, knownValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     // For radio buttons the change event only fires on the selected one.

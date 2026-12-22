@@ -8,6 +8,8 @@
   },
   "scripts": {
     "build-react": "node build.js",
+    "build-decisions": "node build-decisions.js",
+    "check-es-modules": "node check-es-modules.js",
     "pack-react": "node pack.js",
     "rows": "node rows.js",
     "instructions": "node instructions.js",
@@ -23,6 +25,9 @@
     "compare-apps": "node compare-apps.js",
     "check-fixtures": "node check-fixtures.js",
     "check-devtools": "node check-devtools.js",
-    "compare-hydration": "node compare-hydration.js"
+    "compare-hydration": "node compare-hydration.js",
+    "test-without": "node test-without.js",
+    "trace-app": "node trace-app.js",
+    "test-all": "node test-all.js"
   }
 }

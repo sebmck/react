@@ -1154,9 +1154,19 @@ function updateChild(child: Fiber, nextChild: any): DirectUpdateStatus {
     return NeedsFiber;
   }
   const nextProps = getNextProps(child, nextChild);
-  return nextProps === OtherNode
-    ? NeedsFiber
-    : updateNode(child, nextProps, refOfNextProps);
+  if (nextProps === OtherNode) {
+    return NeedsFiber;
+  }
+  const status = updateNode(child, nextProps, refOfNextProps);
+  if (
+    status <= UpdatedDirectly &&
+    child.alternate !== null &&
+    child.alternate.renderId === currentRenderId
+  ) {
+    // An earlier attempt of this render paused in here, and it doesn't need that anymore.
+    releaseWork(child);
+  }
+  return status;
 }
 
 function updateNode(

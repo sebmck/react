@@ -15,6 +15,7 @@ import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isChanging} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 let didWarnValueDefaultValue;
 
@@ -226,7 +227,10 @@ export function hydrateSelect(
     value != null ? value : defaultValue,
   );
   for (let i = 0; i < options.length; i++) {
-    if (options[i].selected !== expected.has(options[i])) {
+    if (
+      options[i].selected !== expected.has(options[i]) &&
+      wasChangedBeforeHydration(node)
+    ) {
       // If the current selection is different than our initial that suggests that the user
       // changed it before hydration. Queue a replay of the change event.
       queueChangeEvent(node);

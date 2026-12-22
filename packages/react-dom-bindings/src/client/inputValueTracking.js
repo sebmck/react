@@ -8,6 +8,7 @@
  */
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
+import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 type ValueTracker = {
   getValue(): string,
@@ -73,6 +74,23 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     },
     setValue,
   };
+}
+
+/**
+ * Returns whether a person changed the field before it hydrated. Then the value
+ * that React knows is still the one from the server.
+ */
+export function trackHydrated(
+  node: ElementWithValueTracker,
+  serverValue: string,
+): boolean {
+  const value = getTrackedValue(node);
+  const changed =
+    !node._valueTracker &&
+    value !== serverValue &&
+    wasChangedBeforeHydration(node);
+  track(node, changed ? serverValue : value);
+  return changed;
 }
 
 export function updateValueIfChanged(node: ElementWithValueTracker): boolean {

@@ -21,8 +21,14 @@ const MAX_TEST_ITERATIONS = 5000;
 module.exports = ({types: t, template}) => {
   // We set a global so that we can later fail the test
   // even if the error ends up being caught by the code.
+  //
+  // Only read other globals after too many iterations. They can be missing when
+  // the stack is almost full, see transform-inline-dev.
   const buildGuard = template(`
-    if (%%iterator%%++ > %%maxIterations%%) {
+    if (
+      %%iterator%%++ > %%maxIterations%% &&
+      %%iterator%% > (global.__MAX_ITERATIONS__ || 0)
+    ) {
       global.infiniteLoopError = new RangeError(
         'Potential infinite loop: exceeded ' +
         %%maxIterations%% +
@@ -36,17 +42,10 @@ module.exports = ({types: t, template}) => {
     visitor: {
       'WhileStatement|ForStatement|DoWhileStatement': (path, file) => {
         const filename = file.file.opts.filename;
-        const maxIterations = t.logicalExpression(
-          '||',
-          t.memberExpression(
-            t.identifier('global'),
-            t.identifier('__MAX_ITERATIONS__')
-          ),
-          t.numericLiteral(
-            filename.indexOf('__tests__') === -1
-              ? MAX_SOURCE_ITERATIONS
-              : MAX_TEST_ITERATIONS
-          )
+        const maxIterations = t.numericLiteral(
+          filename.indexOf('__tests__') === -1
+            ? MAX_SOURCE_ITERATIONS
+            : MAX_TEST_ITERATIONS
         );
 
         // An iterator that is incremented with each iteration

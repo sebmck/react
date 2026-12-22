@@ -792,7 +792,11 @@ export function accumulateListeners(
           addDispatchListener(listeners, instance, listener, stateNode, true);
         }
       }
-      if (bubbleName !== null) {
+      if (
+        bubbleName !== null &&
+        // This one doesn't bubble. It's still captured by every parent.
+        (bubbleName !== 'onScrollEnd' || instance === targetFiber)
+      ) {
         const listener = getListener(instance, bubbleName);
         if (listener != null) {
           addDispatchListener(listeners, instance, listener, stateNode, false);

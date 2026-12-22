@@ -61,7 +61,6 @@ import {
   enableYieldingBeforePassive,
   enableThrottledScheduling,
   enableViewTransition,
-  enableOptimisticKey,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
@@ -201,6 +200,8 @@ import {
   DeferredLane,
   getLanesToRetrySynchronouslyOnError,
   upgradePendingLanesToSync,
+  lanesOfRunningActions,
+  peekRunningActionThenable,
   markRootSuspended as _markRootSuspended,
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
@@ -1321,12 +1322,23 @@ export function performWorkOnRoot(
             exitStatus === RootSuspendedWithDelay &&
             errorRetryLanes !== lanesThatJustErrored
           ) {
-            // Another update may have suspended, so it can't fix the error. If
-            // that's a transition, it has to wait, and not show fallbacks only
-            // because it rendered together with something urgent. So leave out
-            // everything that didn't error.
+            // Another update has suspended. If that's a transition, it has to
+            // wait, and not show fallbacks only because it rendered together with
+            // something urgent. So leave out everything that didn't error.
+            const didFixError = workInProgressRootConcurrentErrors === null;
+            const recoverableErrors = workInProgressRootRecoverableErrors;
+            const interleavedLanes = workInProgressRootInterleavedUpdatedLanes;
             lanes = lanesThatJustErrored;
             exitStatus = recoverFromConcurrentError(root, lanes, lanes);
+            if (exitStatus === RootErrored && didFixError) {
+              // It only works together with the others. A fallback is better than
+              // an error that stays. So go back to what that rendered.
+              lanes = errorRetryLanes;
+              discardUncommittedRenders(root);
+              exitStatus = renderRootSync(root, lanes, false);
+              workInProgressRootRecoverableErrors = recoverableErrors;
+              workInProgressRootInterleavedUpdatedLanes = interleavedLanes;
+            }
           }
           renderWasConcurrent = false;
           // Need to check the exit status again.
@@ -1882,8 +1894,22 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
 // avoid this problem. Perhaps all the root-marking functions should move into
 // the work loop.
 
+// Lanes that wait for an async action stay suspended when something else updates or
+// commits. So the action has to ping them, whatever they had suspended on before. A
+// listener from the render isn't enough: that can be for a lane that they rendered
+// together with, and which has finished since.
+function pingLanesWhenActionsFinish(root: FiberRoot): void {
+  let lanes = root.suspendedLanes & lanesOfRunningActions;
+  while (lanes !== NoLanes) {
+    const lane = pickArbitraryLane(lanes);
+    lanes = removeLanes(lanes, lane);
+    addPingListener(root, peekRunningActionThenable(lane) as any, lane);
+  }
+}
+
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
+  pingLanesWhenActionsFinish(root);
 
   if (enableInfiniteRenderLoopDetection) {
     // Check for recursive updates
@@ -3679,15 +3705,12 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags, key} = unitOfWork;
+  const {flags} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
-  // The parent set these, and may not render again.
+  // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
-  if (enableOptimisticKey) {
-    unitOfWork.key = key;
-  }
 }
 
 // A provider tells a boundary if its value changed, because what's in the boundary
@@ -4149,6 +4172,7 @@ function commitRoot(
     updatedLanes,
     suspendedRetryLanes,
   );
+  pingLanesWhenActionsFinish(root);
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
@@ -5358,6 +5382,17 @@ export function attachPingListener(
   wakeable: Wakeable,
   lanes: Lanes,
 ) {
+  if (addPingListener(root, wakeable, lanes)) {
+    workInProgressRootDidAttachPingListener = true;
+  }
+}
+
+// Returns false if there's one already.
+function addPingListener(
+  root: FiberRoot,
+  wakeable: Wakeable,
+  lanes: Lanes,
+): boolean {
   // Attach a ping listener
   //
   // The data might resolve before we have a chance to commit the fallback. Or,
@@ -5383,20 +5418,20 @@ export function attachPingListener(
       pingCache.set(wakeable, threadIDs);
     }
   }
-  if (!threadIDs.has(lanes)) {
-    workInProgressRootDidAttachPingListener = true;
-
-    // Memoize using the thread ID to prevent redundant listeners.
-    threadIDs.add(lanes);
-    const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
-    if (enableUpdaterTracking) {
-      if (isDevToolsPresent) {
-        // If we have pending work still, restore the original updaters
-        restorePendingUpdaters(root, lanes);
-      }
-    }
-    attachContextPreservingListener(wakeable, ping);
+  if (threadIDs.has(lanes)) {
+    return false;
   }
+  // Memoize using the thread ID to prevent redundant listeners.
+  threadIDs.add(lanes);
+  const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
+  if (enableUpdaterTracking) {
+    if (isDevToolsPresent) {
+      // If we have pending work still, restore the original updaters
+      restorePendingUpdaters(root, lanes);
+    }
+  }
+  attachContextPreservingListener(wakeable, ping);
+  return true;
 }
 
 // Attaches a listener that runs in the async context of the caller, not the

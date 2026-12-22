@@ -8,6 +8,7 @@
 // committed. It works in a temporary copy, so the `build` folder and the files
 // of this checkout stay as they are.
 //
+//   PATCHES=a.patch,b.patch   Apply these first.
 //   DEV=1            Make a development build.
 //   SERVER=1         Also build react-dom/server for Node, for compare-hydration.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
@@ -82,15 +83,30 @@ function hasJava() {
   return spawnSync('java', ['-version']).status === 0;
 }
 
-// Runs React's build in a temporary copy, and calls `callback` with the result.
-function buildInCopy(commit, options, env, callback) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
+// Calls `callback` with a temporary copy of the repository, that has everything to
+// build or test it.
+function withCopy(commit, callback) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-copy-'));
   try {
     copySource(folder, commit);
+    for (const patch of (process.env.PATCHES || '')
+      .split(',')
+      .filter(Boolean)) {
+      execFileSync('git', ['apply', path.resolve(patch)], {cwd: folder});
+    }
     linkPackages(
       path.join(REPOSITORY, 'node_modules'),
       path.join(folder, 'node_modules')
     );
+    return callback(folder);
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true});
+  }
+}
+
+// Runs React's build in a temporary copy, and calls `callback` with the result.
+function buildInCopy(commit, options, env, callback) {
+  return withCopy(commit, folder => {
     execFileSync(
       process.execPath,
       ['./scripts/rollup/build-all-release-channels.js', ...options],
@@ -114,9 +130,7 @@ function buildInCopy(commit, options, env, callback) {
       }
     );
     return callback(path.join(folder, 'build'));
-  } finally {
-    fs.rmSync(folder, {recursive: true, force: true});
-  }
+  });
 }
 
 function main() {
@@ -134,7 +148,7 @@ function main() {
     commit,
     [
       ENTRY_POINTS,
-      `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
+      `--type=ESM,${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
       `--release-channel=${CHANNEL}`,
     ],
     {RELEASE_CHANNEL: CHANNEL},
@@ -149,4 +163,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = {REPOSITORY, buildInCopy};
+module.exports = {REPOSITORY, withCopy, buildInCopy};

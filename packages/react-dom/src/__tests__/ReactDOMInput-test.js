@@ -3133,4 +3133,46 @@ describe('ReactDOMInput', () => {
     expect(log).toEqual(['']);
     expect(node.value).toBe('a');
   });
+
+  // Some environments only have a window, and not its constructors as globals. And in
+  // a frame, the globals belong to another window.
+  // @gate enableHydrationChangeEvent
+  it('replays changes with the events of the window that the field is in', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    const frameWindow = iframe.contentWindow;
+    const element = frameWindow.document.createElement('div');
+    frameWindow.document.body.appendChild(element);
+    const log = [];
+    const onChange = event => {
+      const {target, nativeEvent} = event;
+      log.push([target.id, nativeEvent instanceof frameWindow.Event]);
+    };
+    const app = (
+      <>
+        <input id="checkbox" type="checkbox" onChange={onChange} />
+        <input id="input" onChange={onChange} />
+        <textarea id="textarea" onChange={onChange} />
+        <select id="select" onChange={onChange}>
+          <option>1</option>
+          <option>2</option>
+        </select>
+      </>
+    );
+    element.innerHTML = ReactDOMServer.renderToString(app);
+    const [checkbox, input, textarea, select] = element.childNodes;
+    checkbox.checked = true;
+    input.value = 'typed';
+    textarea.value = 'typed';
+    select.value = '2';
+    await act(() => ReactDOMClient.hydrateRoot(element, app));
+    expect(log).toEqual([
+      ['checkbox', true],
+      ['input', true],
+      ['textarea', true],
+      ['select', true],
+    ]);
+    expect(checkbox.checked).toBe(true);
+    iframe.remove();
+  });
 });

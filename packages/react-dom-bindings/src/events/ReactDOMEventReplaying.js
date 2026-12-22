@@ -249,25 +249,29 @@ function replayChangeEvent(target: EventTarget): void {
   // Dispatch a fake "change" event for the input.
   const element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =
     target as any;
-  if (element.nodeName === 'INPUT') {
-    if (element.type === 'checkbox' || element.type === 'radio') {
-      // Checkboxes always fire a click event regardless of how the change was made.
-      const EventCtr =
-        typeof PointerEvent === 'function' ? PointerEvent : Event;
-      target.dispatchEvent(new EventCtr('click', {bubbles: true}));
-      // For checkboxes the input event uses the Event constructor instead of InputEvent.
-      target.dispatchEvent(new Event('input', {bubbles: true}));
-    } else {
-      if (typeof InputEvent === 'function') {
-        target.dispatchEvent(new InputEvent('input', {bubbles: true}));
-      }
-    }
-  } else if (element.nodeName === 'TEXTAREA') {
-    if (typeof InputEvent === 'function') {
-      target.dispatchEvent(new InputEvent('input', {bubbles: true}));
-    }
+  // An element only takes events of its own window.
+  const {Event, InputEvent, PointerEvent, MouseEvent}: any =
+    element.ownerDocument.defaultView || window;
+  if (
+    element.nodeName === 'INPUT' &&
+    (element.type === 'checkbox' || element.type === 'radio')
+  ) {
+    // Checkboxes always fire a click event regardless of how the change was made.
+    // The browser also changes the checkbox then, and fires the other events. So
+    // first go back to how it was, or that would undo what the user did.
+    element.checked = !element.checked;
+    element.dispatchEvent(
+      new (PointerEvent || MouseEvent)('click', {
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    return;
   }
-  target.dispatchEvent(new Event('change', {bubbles: true}));
+  if (element.nodeName !== 'SELECT') {
+    element.dispatchEvent(new InputEvent('input', {bubbles: true}));
+  }
+  element.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
 function replayUnblockedEvents() {
@@ -281,10 +285,12 @@ function replayUnblockedEvents() {
     });
   });
   if (enableHydrationChangeEvent) {
-    for (let i = 0; i < queuedChangeEventTargets.length; i++) {
-      replayChangeEvent(queuedChangeEventTargets[i]);
+    // An event can hydrate more, and then this runs again before the first is done.
+    let target = queuedChangeEventTargets.shift();
+    while (target !== undefined) {
+      replayChangeEvent(target);
+      target = queuedChangeEventTargets.shift();
     }
-    queuedChangeEventTargets.length = 0;
   }
 }
 

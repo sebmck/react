@@ -39,8 +39,30 @@
  *   SHOW=10           Print the first 10 differences, instead of 3.
  *   VERBOSE=1         Print every step of every app.
  *   INTERRUPT_TWICE=1 Interrupt about half of the transitions a second time.
+ *   DECISIONS=<folder>
+ *                     Some differences are on purpose, see Decisions in BRANCH.md.
+ *                     This has builds of the first version with those changes, made
+ *                     by `yarn build-decisions`. If an app is the same with one of
+ *                     them, that's what explains it, and it's only counted.
  *   DEV=1             Use the development build, with StrictMode around the app.
- *                     Make the builds with --type=NODE_DEV for this.
+ *                     Make the builds with DEV=1 for this.
+ *   DEVTOOLS=<file>   Install DevTools for b, and inspect a few components after
+ *                     each step. React has to do the same as without it, and
+ *                     DevTools mustn't throw. The file is dist/backend.js of
+ *                     react-devtools-core. For the version in this repository,
+ *                     from its root:
+ *
+ *     yarn build-for-devtools
+ *     cd packages/react-devtools-core && yarn build:backend
+ *
+ *                     Released versions don't attach to this branch on purpose, but
+ *                     they do to React without it:
+ *
+ *     mkdir /tmp/devtools
+ *     curl https://registry.npmjs.org/react-devtools-core/-/react-devtools-core-8.0.1.tgz \
+ *       | tar -xz -C /tmp/devtools
+ *
+ *                     Then the file is /tmp/devtools/package/dist/backend.js.
  *
  *   It exits with 1 if anything was different.
  *
@@ -74,11 +96,13 @@
  *     render can be stopped after an exact number of components.
  */
 
+const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 // These come from the root of the repository.
 const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
+const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {findBuilds} = require('./builds');
 const {createClock} = require('./src/compare-runs');
 
@@ -1122,6 +1146,19 @@ async function loadVersion(name, folder) {
   return {name, folder, createReact: new Function(code)};
 }
 
+async function loadDecisions(folder) {
+  if (folder === undefined) {
+    return [];
+  }
+  // The one with all of them comes last, because it says the least.
+  const names = fs
+    .readdirSync(folder)
+    .sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return Promise.all(
+    names.map(name => loadVersion(name, path.resolve(folder, name)))
+  );
+}
+
 // React expects a browser, so this puts the globals it uses in place. Returns a
 // function that puts the previous ones back.
 function installGlobals(window, clock, reportError) {
@@ -1177,7 +1214,13 @@ async function finishAllWork({Scheduler, clock}) {
 
 // What's compared after each step. This also empties the logs for the next one.
 function saveStep(session, description) {
-  const {app, window, reportedErrors} = session;
+  const {app, window, reportedErrors, devTools} = session;
+  if (devTools !== null) {
+    inspectComponents(devTools, session.devToolsRandom);
+    reportedErrors.push(
+      ...devTools.errors.splice(0).map(error => `DevTools, ${error}`)
+    );
+  }
   const inputs = [...window.document.querySelectorAll('input')];
   session.steps.push({
     description,
@@ -1250,6 +1293,8 @@ async function interruptTransition(session, pickIds, update) {
   await waitForMicrotasks();
   const renderCountBefore = app.renderCount;
   const componentCount = 1 + random(14);
+  // It counts what was logged since the last time this was cleared.
+  Scheduler.unstable_clearLog();
   Scheduler.unstable_flushNumberOfYields(componentCount);
   if (
     Scheduler.unstable_hasPendingWork() &&
@@ -1266,6 +1311,8 @@ async function interruptTransition(session, pickIds, update) {
   if (interruptAgain) {
     const nextComponentCount = 1 + random(14);
     await waitForMicrotasks();
+    // It counts what was logged since the last time this was cleared.
+    Scheduler.unstable_clearLog();
     Scheduler.unstable_flushNumberOfYields(nextComponentCount);
     const nextUrgentIds = pickIds(1);
     ReactDOM.flushSync(() => update(nextUrgentIds));
@@ -1336,7 +1383,9 @@ async function runSteps(session, tree) {
   };
   const Tails = () => {
     const [state, setState] = React.useState(0);
-    session.updateTail = () => setState(count => count + 1);
+    // Only the first one, because DevTools also calls this to find its hooks, and
+    // then setState does nothing.
+    session.updateTail ??= () => setState(count => count + 1);
     return Array.from({length: 40}, (_, i) =>
       React.createElement(Tail, {key: i, value: state})
     );
@@ -1499,12 +1548,22 @@ async function runApp(version, seed, options) {
   const restoreGlobals = installGlobals(window, clock, error => {
     reportedErrors.push(String((error && error.message) || error));
   });
+  // Before React, because React looks for it when it starts.
+  const devTools =
+    version.devToolsFile === undefined
+      ? null
+      : installDevTools(window, version.devToolsFile);
+  if (devTools !== null) {
+    globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = devTools.hook;
+  }
   const random = createRandom(seed);
   const tree = createRandomTree(random, getComponentKinds(options.features));
   const session = {
     ...version.createReact(),
     window,
     clock,
+    devTools,
+    devToolsRandom: createRandom(seed),
     // The steps continue with the random numbers that come after the app's.
     random,
     options,
@@ -1516,6 +1575,9 @@ async function runApp(version, seed, options) {
   if (options.features.includes('viewtransition')) {
     installViewTransitions(window, line => session.app.log.push(line));
   }
+  if (options.onStart) {
+    options.onStart(session);
+  }
   try {
     await runSteps(session, tree);
   } catch (error) {
@@ -1524,9 +1586,16 @@ async function runApp(version, seed, options) {
     saveStep(session, 'an error stopped the app');
   } finally {
     restoreGlobals();
+    delete globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     window.close();
   }
+  if (devTools !== null && devTools.updateCount === 0) {
+    throw new Error(
+      "DevTools didn't notice any update. It may not support this build of React."
+    );
+  }
   return {
+    inspectedCount: devTools === null ? 0 : devTools.inspectedCount,
     steps: session.steps,
     renderCount: session.app.renderCount,
     interruptedCount: session.interruptedCount,
@@ -1587,6 +1656,17 @@ function findDifference(runA, runB) {
   return null;
 }
 
+// Returns the decision that explains why an app is different, or null.
+async function findDecision(runB, decisions, seed, options) {
+  for (const version of decisions) {
+    const run = await runApp(version, seed, options);
+    if (findDifference(run, runB) === null) {
+      return version.name;
+    }
+  }
+  return null;
+}
+
 // -----------------------------------------------------------------------------
 // Printing the result
 // -----------------------------------------------------------------------------
@@ -1641,7 +1721,17 @@ function printSummary(totals, differences) {
     counts.set(kind, (counts.get(kind) || 0) + 1);
   }
   const kinds = [...counts].map(([kind, count]) => `${count} ${kind}`);
-  console.log(`apps that were the same: ${totals.apps - differences.length}`);
+  const explained = [...totals.explained];
+  const explainedCount = explained.reduce(
+    (sum, [, seeds]) => sum + seeds.length,
+    0
+  );
+  console.log(
+    `apps that were the same: ${totals.apps - differences.length - explainedCount}`
+  );
+  for (const [decision, seeds] of explained) {
+    console.log(`  different because of "${decision}": ${seeds.join(', ')}`);
+  }
   console.log(
     `apps that were different: ${differences.length}` +
       (kinds.length > 0 ? ` (${kinds.join(', ')})` : '')
@@ -1651,6 +1741,9 @@ function printSummary(totals, differences) {
   console.log(`effects, refs, lifecycles and events: ${totals.logged}`);
   console.log(`components rendered by a: ${totals.rendersA}`);
   console.log(`components rendered by b: ${totals.rendersB}`);
+  if (totals.inspected > 0) {
+    console.log(`components inspected with DevTools: ${totals.inspected}`);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -1703,6 +1796,7 @@ function parseArguments() {
     interruptTwice: process.env.INTERRUPT_TWICE === '1',
     verbose: process.env.VERBOSE === '1',
     maxShown: Number(process.env.SHOW || 3),
+    decisionsFolder: process.env.DECISIONS,
   };
 }
 
@@ -1722,6 +1816,8 @@ async function main() {
   checkMeasuredTimes();
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
+  versionB.devToolsFile = process.env.DEVTOOLS;
+  const decisions = await loadDecisions(options.decisionsFolder);
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];
@@ -1732,6 +1828,8 @@ async function main() {
     logged: 0,
     rendersA: 0,
     rendersB: 0,
+    inspected: 0,
+    explained: new Map(),
   };
 
   for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
@@ -1742,6 +1840,7 @@ async function main() {
     totals.interrupted += runA.interruptedCount;
     totals.rendersA += runA.renderCount;
     totals.rendersB += runB.renderCount;
+    totals.inspected += runB.inspectedCount;
     for (const step of runA.steps) {
       totals.logged += step.log.length;
     }
@@ -1750,7 +1849,13 @@ async function main() {
     }
     const difference = findDifference(runA, runB);
     if (difference !== null) {
-      differences.push({seed, ...difference});
+      const decision = await findDecision(runB, decisions, seed, options);
+      if (decision === null) {
+        differences.push({seed, ...difference});
+      } else {
+        const seeds = totals.explained.get(decision) || [];
+        totals.explained.set(decision, [...seeds, seed]);
+      }
     }
   }
 
@@ -1765,4 +1870,14 @@ async function main() {
   process.exitCode = differences.length > 0 ? 1 : 0;
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  loadVersion,
+  runApp,
+  findDifference,
+  printDifference,
+  parseFeatures,
+};

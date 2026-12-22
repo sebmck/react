@@ -41,7 +41,6 @@ import {
   enableObjectFiber,
   enableViewTransition,
   enableSuspenseyImages,
-  enableOptimisticKey,
 } from 'shared/ReactFeatureFlags';
 import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
 import {
@@ -85,7 +84,9 @@ import {
   StrictLegacyMode,
   StrictEffectsMode,
   SuspenseyImagesMode,
+  IncompleteMode,
   ModesOfOneFiber,
+  NotStartedMode,
   PartialChildrenMode,
 } from './ReactTypeOfMode';
 import {
@@ -383,7 +384,7 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
   markFiberOwner(current, workInProgress);
 
   // A new fiber only has the modes that are for everything below it.
-  workInProgress.mode = current.mode;
+  workInProgress.mode = current.mode & ~(IncompleteMode | NotStartedMode);
 
   // Reset all effects except static ones.
   // Static effects are not specific to a render.
@@ -469,12 +470,6 @@ export function resetWorkInProgress(
   } else {
     // Reset to the cloned values that createWorkInProgress would've.
     copyCurrent(workInProgress, current);
-
-    if (enableOptimisticKey) {
-      // For optimistic keys, the Fibers can have different keys if one is optimistic
-      // and the other one is filled in.
-      workInProgress.key = current.key;
-    }
   }
 
   return workInProgress;

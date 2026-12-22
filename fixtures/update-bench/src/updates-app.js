@@ -286,6 +286,24 @@ const CASES = {
     create: value =>
       range(100, i => <Nested key={i} depth={300} value={value} />),
   },
+  // Only every other update removes something. That one was slow while the other wasn't.
+  'add to and remove from 45 elements around 8,000 rows': {
+    create: value => {
+      let children = range(8000, i => <li key={i}>{value}</li>);
+      for (let i = 0; i < 45; i++) {
+        children = (
+          <div>
+            {value % 2 === 0 ? <i /> : null}
+            <p>{children}</p>
+          </div>
+        );
+      }
+      return children;
+    },
+    isShown: value =>
+      container.querySelector('li').textContent === String(value) &&
+      container.querySelectorAll('i').length === (value % 2 === 0 ? 45 : 0),
+  },
   '200 nested providers with 10,000 readers of one': {
     create: value =>
       nestedContexts.reduceRight(

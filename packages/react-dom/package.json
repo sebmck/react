@@ -46,15 +46,28 @@
     "unstable_testing.js",
     "unstable_testing.react-server.js",
     "unstable_server-external-runtime.js",
-    "cjs/"
+    "cjs/",
+    "esm/"
   ],
   "exports": {
     ".": {
       "react-server": "./react-dom.react-server.js",
+      "module": {
+        "development": "./index.js",
+        "require": "./cjs/react-dom.bundler.js",
+        "production": "./esm/react-dom.production.js",
+        "default": "./esm/react-dom.js"
+      },
       "default": "./index.js"
     },
     "./client": {
       "react-server": "./client.react-server.js",
+      "module": {
+        "development": "./client.js",
+        "require": "./cjs/react-dom-client.bundler.js",
+        "production": "./esm/react-dom-client.production.js",
+        "default": "./esm/react-dom-client.js"
+      },
       "default": "./client.js"
     },
     "./server": {
