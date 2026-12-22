@@ -613,6 +613,37 @@ describe('ReactDOMDirectUpdates', () => {
   });
 
 
+  it('finds the place of many removed children without starting over', async () => {
+    const App = ({count, value}) => (
+      <div>
+        <ul>
+          {Array.from({length: count}, (_, i) => (
+            <li key={i}>{i === 0 ? value : null}</li>
+          ))}
+        </ul>
+      </div>
+    );
+    await render(<App count={1000} value={0} />);
+    const list = container.querySelector('ul');
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    // Counts how often it looks at the first child to get to the others.
+    const first = list[key].child;
+    let sibling = first.sibling;
+    let reads = 0;
+    Object.defineProperty(first, 'sibling', {
+      get() {
+        reads++;
+        return sibling;
+      },
+      set(next) {
+        sibling = next;
+      },
+      configurable: true,
+    });
+    await render(<App count={500} value={1} />);
+    expect(container.querySelectorAll('li').length).toBe(500);
+    expect(reads).toBeLessThan(50);
+  });
 
   it('ignores functions and symbols that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');

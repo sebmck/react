@@ -481,28 +481,33 @@ function pushAdded(updates: DirectUpdates, added: Fiber, parent: Fiber): void {
 
 // What a parent removes goes before everything else in it, followed by the ones that have
 // another index now. So what it adds after that can go by the index.
-function insertUpdate(
+function insertChangedChildren(
   updates: DirectUpdates,
-  position: number,
-  fiber: Fiber,
+  start: number,
   parent: Fiber,
-  change: 2 | 3,
-  nextIndex: number | void,
+  removed: Array<Fiber>,
+  // Each one is followed by its next index.
+  reindexed: Array<any>,
 ): void {
-  for (let i = endOfUpdates - 1; i >= position; i--) {
-    updates[i + DirectUpdateLength] = updates[i];
+  const length = (removed.length + reindexed.length / 2) * DirectUpdateLength;
+  for (let i = endOfUpdates - 1; i >= start; i--) {
+    updates[i + length] = updates[i];
   }
-  endOfUpdates += DirectUpdateLength;
-  updates[position] = fiber;
-  updates[position + 1] = parent;
-  updates[position + 2] = null;
-  updates[position + 3] = change;
-  updates[position + 4] = nextIndex;
-  if (change === Removed) {
-    flagsOfUpdates |= HostUpdate;
-    if ((getFlagsOfTree(fiber) & PassiveStatic) !== NoFlags) {
-      flagsOfUpdates |= Passive;
-    }
+  endOfUpdates += length;
+  let position = start;
+  for (let i = 0; i < removed.length; i++) {
+    updates[position++] = removed[i];
+    updates[position++] = parent;
+    updates[position++] = null;
+    updates[position++] = Removed;
+    updates[position++] = undefined;
+  }
+  for (let i = 0; i < reindexed.length; i += 2) {
+    updates[position++] = reindexed[i];
+    updates[position++] = parent;
+    updates[position++] = null;
+    updates[position++] = Reindexed;
+    updates[position++] = reindexed[i + 1];
   }
 }
 
@@ -933,12 +938,7 @@ function isReplaced(child: Fiber, nextChild: any): boolean {
 // To find out where everything is, it may have to look at all children for each of them.
 const MAX_CHILDREN_TO_SEARCH = 32;
 
-function removeDirectly(
-  updates: DirectUpdates,
-  removed: Fiber,
-  parent: Fiber,
-  position: number,
-): boolean {
+function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
   if (
     !canChangeChildrenDirectly(parent) ||
     // It could be the same as one with another key.
@@ -947,9 +947,14 @@ function removeDirectly(
   ) {
     return false;
   }
-  insertUpdate(updates, position, removed, parent, Removed);
+  flagsOfUpdates |= HostUpdate;
+  if ((getFlagsOfTree(removed) & PassiveStatic) !== NoFlags) {
+    flagsOfUpdates |= Passive;
+  }
   return true;
 }
+
+const NONE: Array<any> = [];
 
 function updateChildren(
   parent: Fiber,
@@ -961,20 +966,18 @@ function updateChildren(
   const count = isList ? nextChildren.length : 1;
   let status: DirectUpdateStatus = Unchanged;
   let child = parent.child;
-  // Where the entries of this parent start, after what it removes, and after those that
-  // have another index now.
-  let endOfRemoved = endOfUpdates;
-  let endOfReindexed = endOfUpdates;
+  const start = endOfUpdates;
+  let removed = NONE;
+  let reindexed = NONE;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
     if (rendersNothing(nextChild) || nextChild === '') {
       if (child !== null && child.key === null && child.index === i) {
-        if (!removeDirectly(updates, child, parent, endOfRemoved)) {
+        if (!canRemoveDirectly(child, parent)) {
           return NeedsFiber;
         }
-        endOfRemoved += DirectUpdateLength;
-        endOfReindexed += DirectUpdateLength;
-        status = UpdatedDirectly;
+        removed = removed === NONE ? [] : removed;
+        removed.push(child);
         child = child.sibling;
       }
       continue;
@@ -1003,23 +1006,21 @@ function updateChildren(
               return NeedsFiber;
             }
           }
-          if (!removeDirectly(updates, child, parent, endOfRemoved)) {
+          if (!canRemoveDirectly(child, parent)) {
             return NeedsFiber;
           }
-          endOfRemoved += DirectUpdateLength;
-          endOfReindexed += DirectUpdateLength;
-          status = UpdatedDirectly;
+          removed = removed === NONE ? [] : removed;
+          removed.push(child);
           child = child.sibling;
         }
       }
     }
     if (existing !== null && isReplaced(existing, nextChild)) {
-      if (!removeDirectly(updates, existing, parent, endOfRemoved)) {
+      if (!canRemoveDirectly(existing, parent)) {
         return NeedsFiber;
       }
-      endOfRemoved += DirectUpdateLength;
-      endOfReindexed += DirectUpdateLength;
-      status = UpdatedDirectly;
+      removed = removed === NONE ? [] : removed;
+      removed.push(existing);
       child = existing.sibling;
       existing = null;
     }
@@ -1043,9 +1044,8 @@ function updateChildren(
       return NeedsFiber;
     }
     if (existing.index !== i) {
-      insertUpdate(updates, endOfReindexed, existing, parent, Reindexed, i);
-      endOfReindexed += DirectUpdateLength;
-      status = UpdatedDirectly;
+      reindexed = reindexed === NONE ? [] : reindexed;
+      reindexed.push(existing, i);
     }
     const childStatus = updateChild(existing, nextChild, updates);
     if (childStatus > UpdatedDirectly) {
@@ -1058,13 +1058,16 @@ function updateChildren(
   }
   // All of the next ones are there already, so what's left was removed.
   while (child !== null) {
-    if (!removeDirectly(updates, child, parent, endOfRemoved)) {
+    if (!canRemoveDirectly(child, parent)) {
       return NeedsFiber;
     }
-    endOfRemoved += DirectUpdateLength;
-    endOfReindexed += DirectUpdateLength;
-    status = UpdatedDirectly;
+    removed = removed === NONE ? [] : removed;
+    removed.push(child);
     child = child.sibling;
+  }
+  if (removed !== NONE || reindexed !== NONE) {
+    insertChangedChildren(updates, start, parent, removed, reindexed);
+    return UpdatedDirectly;
   }
   return status;
 }
