@@ -976,6 +976,9 @@ export function commitUpdate(
 export function resetTextContent(domElement: Instance): void {
   if (domElement.nodeName === 'SCRIPT') {
     setScriptText(domElement, '');
+  } else if (domElement.nodeName === 'HEAD') {
+    // Titles and stylesheets of other components are in here too.
+    clearHead(domElement);
   } else {
     setTextContent(domElement, '');
   }

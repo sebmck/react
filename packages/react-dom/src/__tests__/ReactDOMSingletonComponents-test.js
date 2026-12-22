@@ -296,6 +296,62 @@ describe('ReactDOM HostSingleton', () => {
     expect(body.textContent).toBe('');
   });
 
+  it('keeps what other components have in the head when its dangerouslySetInnerHTML is removed', async () => {
+    const root = ReactDOMClient.createRoot(document);
+    const resources = [
+      <title key="title">Title</title>,
+      <link key="author" rel="author" href="author" />,
+      <link
+        key="stylesheet"
+        rel="stylesheet"
+        href="styles.css"
+        precedence="default"
+      />,
+    ];
+    const render = async (head, children) => {
+      root.render(
+        <html>
+          {head}
+          <body>{children}</body>
+        </html>,
+      );
+      // First a preload can load, and then the stylesheet.
+      for (let i = 0; i < 3; i++) {
+        await waitForAll([]);
+        document
+          .querySelectorAll('link')
+          .forEach(link =>
+            link.dispatchEvent(new document.defaultView.Event('load')),
+          );
+      }
+      return Array.from(
+        document.head.querySelectorAll(':not([rel="preload"])'),
+        node => node.outerHTML,
+      ).sort();
+    };
+    const others = [
+      '<link rel="author" href="author">',
+      '<link rel="stylesheet" href="styles.css" data-precedence="default">',
+      '<title>Title</title>',
+    ];
+    const oldHead = (
+      <head dangerouslySetInnerHTML={{__html: '<meta name="old">'}} />
+    );
+
+    expect(await render(oldHead, null)).toEqual(['<meta name="old">']);
+    expect(await render(oldHead, resources)).toEqual(
+      [...others, '<meta name="old">'].sort(),
+    );
+    const newHead = (
+      <head>
+        <meta name="new" itemProp="new" />
+      </head>
+    );
+    expect(await render(newHead, resources)).toEqual(
+      [...others, '<meta name="new" itemprop="new">'].sort(),
+    );
+  });
+
   it('clears dangerouslySetInnerHTML when __html becomes undefined', async () => {
     const root = ReactDOMClient.createRoot(document);
     const body = document.body;
