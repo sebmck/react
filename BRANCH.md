@@ -121,6 +121,7 @@ When the branch got somewhere, in Central Time. The numbers are from that day, s
 - **Dec 22, 03:40:** The [first packages](https://github.com/sebmck/react/releases/tag/one-update-path-e9f3e9fd74) that an app can install are out, with `react-dom/client` at 90.5 KB instead of today's 77.0.
 - **Dec 22, 03:52:** The [first pull request from someone else](https://github.com/sebmck/react/commit/dcb2d48ec2) is merged, by Suvesh Moza.
 - **Dec 22, 04:49:** Released React DevTools [don't attach anymore](https://github.com/sebmck/react/commit/fa97c0c5f6), because they could break the page.
+- **Dec 22, 05:25:** [Streaming HTML from the server](https://github.com/sebmck/react/commit/5d56a26208) is about 1.2 to 1.6x faster, because it's encoded in large parts.
 
 ## Not in scope
 
@@ -275,18 +276,20 @@ Worth continuing:
 
 | Idea | What we know |
 | --- | --- |
-| No fibers at all for plain elements like `<li><b /></li>` ([`sebmck/elements-without-fibers`](https://github.com/sebmck/react/tree/sebmck/elements-without-fibers)) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger |
+| No fibers at all for plain elements like `<li><b /></li>` ([`sebmck/elements-without-fibers`](https://github.com/sebmck/react/tree/sebmck/elements-without-fibers)) | It's being finished in [`sebmck/wip-elements-without-fibers-2`](https://github.com/sebmck/react/tree/sebmck/wip-elements-without-fibers-2), and will be merged. 10,000 rows need 9.0 MB instead of 11.7 after mounting, and mount 12% faster. The bundle gets 1.4 to 1.9 KB larger, which comes after |
 
 Worth continuing, but not on this branch, because they need a compiler:
 
 | Idea | What we know |
 | --- | --- |
-| A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | Faster in every case, for example updating every row in 5.8 instead of 10.6 ms. A prototype |
+| A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | It was faster in all the cases we tried. Updating every row, for example, took 5.8 ms instead of 10.6. It's only a prototype so far |
 
 Didn't work out:
 
 | Idea | Why not |
 | --- | --- |
+| Skip the bookkeeping of server rendering if nothing suspends | No difference that could be measured |
+| Shorter markers in server HTML, such as `<!$>` | Saves 0.4% once it's compressed, and changes what tests expect |
 | Reuse temporary fibers from a pool | 6.5 instead of 6.6 ms, and it keeps 0.4 MB |
 | Smaller permanent fibers | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
 | Start a render at the component that changed | The way down only takes about 10 µs in a normal app, and it would need another way to commit |
@@ -317,7 +320,7 @@ These have nothing to do with async rendering:
 | Can React skip renders that return the same, without `memo` everywhere and without a compiler? | [`sebmck/wip-fewer-renders`](https://github.com/sebmck/react/tree/sebmck/wip-fewer-renders) | Open |
 | Can forms and inputs work with less code and fewer bugs, such as a cursor that jumps? | [`sebmck/wip-better-forms`](https://github.com/sebmck/react/tree/sebmck/wip-better-forms) | Open |
 | Why is React so much slower in development, and does it have to be? | [`sebmck/wip-faster-development`](https://github.com/sebmck/react/tree/sebmck/wip-faster-development) | Open |
-| Can server rendering take less time and send less HTML? | [`sebmck/wip-faster-server`](https://github.com/sebmck/react/tree/sebmck/wip-faster-server) | Open |
+| Can server rendering take less time and send less HTML? | [`sebmck/wip-faster-server`](https://github.com/sebmck/react/tree/sebmck/wip-faster-server) | Less time, yes, and it's merged. Half of a streamed render was measuring, encoding and copying thousands of small pieces of HTML. Now a whole segment is encoded at once, so streams are about 1.2 to 1.6x faster, and the server files are 3% smaller. Those timings were noisy. Less HTML isn't worth it: what's only there for React is small once it's compressed |
 
 ## Fuzzing
 
@@ -415,6 +418,7 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 - `ReactDOMServerPartialHydration`: the gated `LegacyHidden` test
 - `ReactFlightDOMNode`: `Buffer` pool
 - `ReactFlightAsyncDebugInfo`: file reads
+- `ReactFlightDOMEdge`: large sync components, but only if the path of your checkout is long, about 78 characters. The test counts bytes that include file paths
 
 ## Tooling
 
@@ -545,6 +549,7 @@ Speed and memory:
 - A transition that added many elements didn't pause.
 - Each update that replaced an interrupted one took more memory, until one of them committed.
 - `SuspenseList` rendered its rows twice in every update where one suspended.
+- Streaming HTML from the server encoded and copied each small piece by itself.
 - A `Profiler` counted attempts that weren't used.
 
 ## React issues that this fixes
@@ -561,6 +566,10 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#37762](https://github.com/react/react/issues/37762) | "Cannot commit the same tree as before" when Suspense shows its content |
 | [#37610](https://github.com/react/react/issues/37610), [#38252](https://github.com/react/react/issues/38252) | A Fragment's ref gives another answer after every other render, or finds what a suspended transition had rendered |
 | [#38232](https://github.com/react/react/issues/38232) | Filling a list takes time quadratic to its length |
+| [#38322](https://github.com/react/react/issues/38322) | Error 390 while HTML streams over a slow connection |
+| [#35056](https://github.com/react/react/issues/35056) | The script that shows streamed content throws |
+| [#22214](https://github.com/react/react/issues/22214), [#16416](https://github.com/react/react/issues/16416) | Hooks fail after a nested `renderToString` |
+| [#37288](https://github.com/react/react/issues/37288) | Server Components keep finished renders in memory |
 
 [One commit on `sebmck/issues-b`](https://github.com/sebmck/react/commit/b81158b4c2) has fixes for five more bugs that don't need this branch: [#38389](https://github.com/react/react/issues/38389), [#38253](https://github.com/react/react/issues/38253), [#38478](https://github.com/react/react/issues/38478), [#38481](https://github.com/react/react/issues/38481) and [#37866](https://github.com/react/react/issues/37866).
 
