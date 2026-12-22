@@ -279,4 +279,30 @@ describe('ReactDOMFizzServerEdge', () => {
     }
     expect(errors3.length).toBe(0);
   });
+
+  // @gate enableSrcObject
+  it('can turn a large Blob into a data URL without Buffer', async () => {
+    const {Blob: NodeBlob} = require('buffer');
+    const bytes = new Uint8Array(300000).map((_, i) => i);
+    const blob = new NodeBlob([bytes], {type: 'image/png'});
+    const NodeBuffer = global.Buffer;
+    let result;
+    global.Blob = NodeBlob;
+    global.Buffer = undefined;
+    try {
+      const stream = await ReactDOMFizzServer.renderToReadableStream(
+        <img src={blob} />,
+      );
+      await stream.allReady;
+      global.Buffer = NodeBuffer;
+      result = await readResult(stream);
+    } finally {
+      global.Buffer = NodeBuffer;
+    }
+    expect(result).toContain(
+      'src="data:image/png;base64,' +
+        NodeBuffer.from(bytes).toString('base64') +
+        '"',
+    );
+  });
 });
