@@ -12,7 +12,6 @@
 
 let React;
 let ReactDOMServer;
-let PropTypes;
 let ReactSharedInternals;
 let assertConsoleErrorDev;
 
@@ -20,7 +19,6 @@ describe('ReactDOMServer', () => {
   beforeEach(() => {
     jest.resetModules();
     React = require('react');
-    PropTypes = require('prop-types');
     ReactDOMServer = require('react-dom/server');
     assertConsoleErrorDev =
       require('internal-test-utils').assertConsoleErrorDev;
@@ -360,54 +358,6 @@ describe('ReactDOMServer', () => {
       const markup = ReactDOMServer.renderToStaticMarkup(
         <Component text="hello, world" />,
       );
-      expect(markup).toContain('hello, world');
-    });
-
-    // @gate !disableLegacyContext
-    it('renders with context when using custom constructor', () => {
-      class Component extends React.Component {
-        constructor() {
-          super();
-        }
-
-        render() {
-          return <div>{this.context.text}</div>;
-        }
-      }
-
-      Component.contextTypes = {
-        text: PropTypes.string.isRequired,
-      };
-
-      class ContextProvider extends React.Component {
-        getChildContext() {
-          return {
-            text: 'hello, world',
-          };
-        }
-
-        render() {
-          return this.props.children;
-        }
-      }
-
-      ContextProvider.childContextTypes = {
-        text: PropTypes.string,
-      };
-
-      const markup = ReactDOMServer.renderToStaticMarkup(
-        <ContextProvider>
-          <Component />
-        </ContextProvider>,
-      );
-      assertConsoleErrorDev([
-        'ContextProvider uses the legacy childContextTypes API which will soon be removed. ' +
-          'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-          '    in ContextProvider (at **)',
-        'Component uses the legacy contextTypes API which will soon be removed. ' +
-          'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Component (at **)',
-      ]);
       expect(markup).toContain('hello, world');
     });
 

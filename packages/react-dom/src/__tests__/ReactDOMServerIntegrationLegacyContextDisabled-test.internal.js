@@ -14,7 +14,6 @@ const ReactDOMServerIntegrationUtils = require('./utils/ReactDOMServerIntegratio
 
 let React;
 let ReactDOMClient;
-let ReactFeatureFlags;
 let ReactDOMServer;
 
 function initModules() {
@@ -23,9 +22,6 @@ function initModules() {
   React = require('react');
   ReactDOMClient = require('react-dom/client');
   ReactDOMServer = require('react-dom/server');
-
-  ReactFeatureFlags = require('shared/ReactFeatureFlags');
-  ReactFeatureFlags.disableLegacyContext = true;
 
   // Make them available to the helpers.
   return {

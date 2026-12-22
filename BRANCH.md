@@ -433,6 +433,10 @@ Didn't work out:
 | Start a render at the component that changed | The way down only takes about 10 µs in a normal app, and it would need another way to commit |
 | Remember what components returned, and render from that | It creates all DOM nodes again, so it isn't faster |
 | Clear a list in one step | No difference if every row is still cleaned up |
+| One loop to compare children, instead of one for a node with a fiber and one for what's in it | Only 19 bytes smaller, for more branches in the hottest loop |
+| Compare all props of a child with `shallowEqual` | 63 bytes smaller, but 4.2% more instructions when 10,000 components update their own state |
+| Decide once per render whether moves are animated | 57 bytes smaller, but a transition over 2,000 rows took 3.2 instead of 2.9 ms if there was a ViewTransition anywhere else |
+| Unlink abandoned work when a boundary commits its fallback, to drop the checks for it | Not tried. If a render goes straight to the children with work, nothing unlinks the others either, so the checks are needed for that too |
 | Clean up removed rows when the browser is idle | Saves at most 2.5 of 16 ms, and keeps them in memory for longer |
 | One fiber for a component and the element it returns | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean |
 

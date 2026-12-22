@@ -12,19 +12,12 @@ import type {EventSystemFlags} from './EventSystemFlags';
 import type {AnyNativeEvent} from './PluginModuleType';
 import type {ReactSyntheticEvent} from './ReactSyntheticEventType';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactScopeInstance} from 'shared/ReactTypes';
-
 import {allNativeEvents} from './EventRegistry';
 import {
-  SHOULD_NOT_DEFER_CLICK_FOR_FB_SUPPORT_MODE,
-  IS_LEGACY_FB_SUPPORT_MODE,
   SHOULD_NOT_PROCESS_POLYFILL_EVENT_PLUGINS,
   IS_CAPTURE_PHASE,
-  IS_EVENT_HANDLE_NON_MANAGED_NODE,
   IS_NON_DELEGATED,
 } from './EventSystemFlags';
-import {isReplayingEvent} from './CurrentReplayingEvent';
-
 import {
   HostRoot,
   HostPortal,
@@ -32,28 +25,16 @@ import {
   HostHoistable,
   HostSingleton,
   HostText,
-  ScopeComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 
 import getEventTarget from './getEventTarget';
-import {
-  getClosestInstanceFromNode,
-  getEventListenerSet,
-  getEventHandlerListeners,
-} from '../client/ReactDOMComponentTree';
-import {COMMENT_NODE, DOCUMENT_NODE} from '../client/HTMLNodeType';
+import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
+import {DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
 import getListener from './getListener';
 
-import {
-  enableLegacyFBSupport,
-  enableCreateEventHandleAPI,
-  enableScopeAPI,
-  disableCommentsAsDOMContainers,
-  enableScrollEndPolyfill,
-} from 'shared/ReactFeatureFlags';
+import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
 import {createEventListenerWrapperWithPriority} from './ReactDOMEventListener';
-import {addEventListener, removeEventListener} from './EventListener';
 import * as BeforeInputEventPlugin from './plugins/BeforeInputEventPlugin';
 import * as ChangeEventPlugin from './plugins/ChangeEventPlugin';
 import * as EnterLeaveEventPlugin from './plugins/EnterLeaveEventPlugin';
@@ -366,7 +347,7 @@ export function listenToNonDelegatedEvent(
     );
     nonDelegatedListeners.set(domEventName, listener);
   }
-  addEventListener(targetElement, domEventName, listener, false);
+  targetElement.addEventListener(domEventName, listener, false);
 }
 
 export function listenToNativeEvent(
@@ -394,33 +375,6 @@ export function listenToNativeEvent(
     eventSystemFlags,
     isCapturePhaseListener,
   );
-}
-
-// This is only used by createEventHandle when the
-// target is not a DOM element. E.g. window.
-export function listenToNativeEventForNonManagedEventTarget(
-  domEventName: DOMEventName,
-  isCapturePhaseListener: boolean,
-  target: EventTarget,
-): void {
-  let eventSystemFlags: number = IS_EVENT_HANDLE_NON_MANAGED_NODE;
-  const listenerSet = getEventListenerSet(target);
-  const listenerSetKey = getListenerSetKey(
-    domEventName,
-    isCapturePhaseListener,
-  );
-  if (!listenerSet.has(listenerSetKey)) {
-    if (isCapturePhaseListener) {
-      eventSystemFlags |= IS_CAPTURE_PHASE;
-    }
-    addTrappedEventListener(
-      target,
-      domEventName,
-      eventSystemFlags,
-      isCapturePhaseListener,
-    );
-    listenerSet.add(listenerSetKey);
-  }
 }
 
 const randomKey = Math.random().toString(36).slice(2);
@@ -462,9 +416,8 @@ function addTrappedEventListener(
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
   isCapturePhaseListener: boolean,
-  isDeferredListenerForLegacyFBSupport?: boolean,
 ) {
-  let listener = createEventListenerWrapperWithPriority(
+  const listener = createEventListenerWrapperWithPriority(
     targetContainer,
     domEventName,
     eventSystemFlags,
@@ -484,74 +437,12 @@ function addTrappedEventListener(
     isPassiveListener = true;
   }
 
-  targetContainer =
-    enableLegacyFBSupport && isDeferredListenerForLegacyFBSupport
-      ? // A Document container's ownerDocument is null, so it must be used
-        // as the deferral target itself.
-        (targetContainer as any).nodeType === DOCUMENT_NODE
-        ? targetContainer
-        : (targetContainer as any).ownerDocument
-      : targetContainer;
-
-  // When legacyFBSupport is enabled, it's for when we
-  // want to add a one time event listener to a container.
-  // This should only be used with enableLegacyFBSupport
-  // due to requirement to provide compatibility with
-  // internal FB www event tooling. This works by removing
-  // the event listener as soon as it is invoked. We could
-  // also attempt to use the {once: true} param on
-  // addEventListener, but that requires support and some
-  // browsers do not support this today, and given this is
-  // to support legacy code patterns, it's likely they'll
-  // need support for such browsers.
-  if (enableLegacyFBSupport && isDeferredListenerForLegacyFBSupport) {
-    const originalListener = listener;
-    // $FlowFixMe[missing-this-annot]
-    listener = function (...p) {
-      removeEventListener(
-        targetContainer,
-        domEventName,
-        unsubscribeListener,
-        isCapturePhaseListener,
-      );
-      return originalListener.apply(this, p);
-    };
-  }
-  const unsubscribeListener = addEventListener(
-    targetContainer,
+  targetContainer.addEventListener(
     domEventName,
     listener,
-    isCapturePhaseListener,
-    isPassiveListener,
-  );
-}
-
-function deferClickToDocumentForLegacyFBSupport(
-  domEventName: DOMEventName,
-  targetContainer: EventTarget,
-): void {
-  // We defer all click events with legacy FB support mode on.
-  // This means we add a one time event listener to trigger
-  // after the FB delegated listeners fire.
-  const isDeferredListenerForLegacyFBSupport = true;
-  addTrappedEventListener(
-    targetContainer,
-    domEventName,
-    IS_LEGACY_FB_SUPPORT_MODE,
-    false,
-    isDeferredListenerForLegacyFBSupport,
-  );
-}
-
-function isMatchingRootContainer(
-  grandContainer: Element,
-  targetContainer: EventTarget,
-): boolean {
-  return (
-    grandContainer === targetContainer ||
-    (!disableCommentsAsDOMContainers &&
-      grandContainer.nodeType === COMMENT_NODE &&
-      grandContainer.parentNode === targetContainer)
+    isPassiveListener === undefined
+      ? isCapturePhaseListener
+      : {capture: isCapturePhaseListener, passive: isPassiveListener},
   );
 }
 
@@ -612,7 +503,6 @@ export function dispatchEventForPluginEventSystem(
 ): void {
   let ancestorInst = targetInst;
   if (
-    (eventSystemFlags & IS_EVENT_HANDLE_NON_MANAGED_NODE) === 0 &&
     (eventSystemFlags & IS_NON_DELEGATED) === 0 &&
     // All of the roots in a document share this listener. SelectEventPlugin knows
     // which element has the focus.
@@ -620,23 +510,6 @@ export function dispatchEventForPluginEventSystem(
   ) {
     const targetContainerNode = targetContainer as any as Node;
 
-    // If we are using the legacy FB support flag, we
-    // defer the event to the null with a one
-    // time event listener so we can defer the event.
-    if (
-      enableLegacyFBSupport &&
-      // If our event flags match the required flags for entering
-      // FB legacy mode and we are processing the "click" event,
-      // then we can defer the event to the "document", to allow
-      // for legacy FB support, where the expected behavior was to
-      // match React < 16 behavior of delegated clicks to the doc.
-      domEventName === 'click' &&
-      (eventSystemFlags & SHOULD_NOT_DEFER_CLICK_FOR_FB_SUPPORT_MODE) === 0 &&
-      !isReplayingEvent(nativeEvent)
-    ) {
-      deferClickToDocumentForLegacyFBSupport(domEventName, targetContainer);
-      return;
-    }
     if (targetInst !== null) {
       // The below logic attempts to work out if we need to change
       // the target fiber to a different ancestor. We had similar logic
@@ -659,7 +532,7 @@ export function dispatchEventForPluginEventSystem(
         const nodeTag = node.tag;
         if (nodeTag === HostRoot || nodeTag === HostPortal) {
           const container = node.stateNode.containerInfo;
-          if (isMatchingRootContainer(container, targetContainerNode)) {
+          if (container === targetContainerNode) {
             break;
           }
           if (nodeTag === HostPortal) {
@@ -672,9 +545,7 @@ export function dispatchEventForPluginEventSystem(
               const grandTag = grandNode.tag;
               if (grandTag === HostRoot || grandTag === HostPortal) {
                 const grandContainer = grandNode.stateNode.containerInfo;
-                if (
-                  isMatchingRootContainer(grandContainer, targetContainerNode)
-                ) {
+                if (grandContainer === targetContainerNode) {
                   // This is the rootContainer we're looking for and we found it as
                   // a parent of the Portal. That means we can ignore it because the
                   // Portal will bubble through to us.
@@ -759,30 +630,6 @@ function addDispatchListener(
   }
 }
 
-function addEventHandleListeners(
-  listeners: Array<DispatchListener>,
-  instance: null | Fiber,
-  target: EventTarget | ReactScopeInstance,
-  currentTarget: EventTarget,
-  eventType: string,
-  inCapturePhase: boolean,
-): void {
-  const eventHandlerListeners = getEventHandlerListeners(target);
-  if (eventHandlerListeners !== null) {
-    eventHandlerListeners.forEach(entry => {
-      if (entry.type === eventType && entry.capture === inCapturePhase) {
-        addDispatchListener(
-          listeners,
-          instance,
-          entry.callback,
-          currentTarget,
-          inCapturePhase,
-        );
-      }
-    });
-  }
-}
-
 // Finds the listeners between a target and its root, in the order in which they're
 // called. A plugin that emulates both phases passes the names for both.
 export function accumulateListeners(
@@ -790,37 +637,15 @@ export function accumulateListeners(
   captureName: string | null,
   bubbleName: string | null,
   accumulateTargetOnly: boolean,
-  nativeEvent: AnyNativeEvent | null,
 ): Array<DispatchListener> {
-  let listeners: Array<DispatchListener> = [];
+  const listeners: Array<DispatchListener> = [];
   let instance = targetFiber;
-  let lastHostComponent = null;
 
   while (instance !== null) {
     const {stateNode, tag} = instance;
     // Handle listeners that are on HostComponents (i.e. <div>)
     const isHost =
       tag === HostComponent || tag === HostHoistable || tag === HostSingleton;
-    if (isHost && stateNode !== null) {
-      lastHostComponent = stateNode;
-    }
-    if (
-      enableCreateEventHandleAPI &&
-      nativeEvent !== null &&
-      stateNode !== null &&
-      lastHostComponent !== null &&
-      (isHost || (enableScopeAPI && tag === ScopeComponent))
-    ) {
-      // createEventHandle listeners, also those of scopes
-      addEventHandleListeners(
-        listeners,
-        instance,
-        stateNode,
-        lastHostComponent as any,
-        nativeEvent.type,
-        bubbleName === null && captureName !== null,
-      );
-    }
 
     // Standard React on* listeners, i.e. onClick or onClickCapture
     if (isHost && stateNode !== null) {
@@ -846,27 +671,6 @@ export function accumulateListeners(
     // listeners.
     if (accumulateTargetOnly || tag === HostRoot) {
       return listeners;
-    }
-    // If we are processing the onBeforeBlur event, then we need to take
-    // into consideration that part of the React tree might have been hidden
-    // or deleted (as we're invoking this event during commit). We can find
-    // this out by checking if intercept fiber set on the event matches the
-    // current instance fiber. In which case, we should clear all existing
-    // listeners.
-    if (
-      enableCreateEventHandleAPI &&
-      nativeEvent !== null &&
-      nativeEvent.type === 'beforeblur'
-    ) {
-      // $FlowFixMe[prop-missing] internal field
-      const detachedInterceptFiber = nativeEvent._detachedInterceptFiber;
-      if (
-        detachedInterceptFiber !== null &&
-        (detachedInterceptFiber === instance ||
-          detachedInterceptFiber === instance.alternate)
-      ) {
-        listeners = [];
-      }
     }
     instance = instance.return;
   }
@@ -894,13 +698,7 @@ export function queueTwoPhaseEvent(
 ): null | $FlowFixMe {
   return queueEvent(
     dispatchQueue,
-    accumulateListeners(
-      targetInst,
-      reactName + 'Capture',
-      reactName,
-      false,
-      null,
-    ),
+    accumulateListeners(targetInst, reactName + 'Capture', reactName, false),
     EventCtor,
     reactName,
     reactEventType,
@@ -954,29 +752,4 @@ export function accumulateEnterLeaveListeners(
     instance = getParent(instance);
   }
   return listeners;
-}
-
-export function accumulateEventHandleNonManagedNodeListeners(
-  reactEventType: DOMEventName,
-  currentTarget: EventTarget,
-  inCapturePhase: boolean,
-): Array<DispatchListener> {
-  const listeners: Array<DispatchListener> = [];
-
-  addEventHandleListeners(
-    listeners,
-    null,
-    currentTarget,
-    currentTarget,
-    reactEventType,
-    inCapturePhase,
-  );
-  return listeners;
-}
-
-export function getListenerSetKey(
-  domEventName: DOMEventName,
-  capture: boolean,
-): string {
-  return `${domEventName}__${capture ? 'capture' : 'bubble'}`;
 }

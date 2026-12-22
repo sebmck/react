@@ -13,7 +13,6 @@ import type {PriorityLevel} from 'scheduler/src/SchedulerPriorities';
 import type {Transition} from 'react/src/ReactStartTransition';
 
 import {
-  disableSchedulerTimeoutInWorkLoop,
   enableProfilerTimer,
   enableProfilerNestedUpdatePhase,
   enableComponentPerformanceTrack,
@@ -606,8 +605,7 @@ function performWorkOnRootViaSchedulerTask(
   // TODO: We only check `didTimeout` defensively, to account for a Scheduler
   // bug we're still investigating. Once the bug in Scheduler is fixed,
   // we can remove this, since we track expiration ourselves.
-  const forceSync = !disableSchedulerTimeoutInWorkLoop && didTimeout;
-  performWorkOnRoot(root, lanes, forceSync, false);
+  performWorkOnRoot(root, lanes, didTimeout, false);
 
   // The work loop yielded, but there may or may not be work left at the current
   // priority. Need to determine whether we need to schedule a continuation.

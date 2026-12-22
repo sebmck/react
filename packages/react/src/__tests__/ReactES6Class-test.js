@@ -9,7 +9,6 @@
 
 'use strict';
 
-let PropTypes;
 let React;
 let ReactDOM;
 let ReactDOMClient;
@@ -28,7 +27,6 @@ describe('ReactES6Class', () => {
   let renderedName = null;
 
   beforeEach(() => {
-    PropTypes = require('prop-types');
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
@@ -264,52 +262,6 @@ describe('ReactES6Class', () => {
     runTest(<Foo update={true} />, 'DIV', 'updated');
   });
 
-  if (!require('shared/ReactFeatureFlags').disableLegacyContext) {
-    it('renders based on context in the constructor', () => {
-      class Foo extends React.Component {
-        constructor(props, context) {
-          super(props, context);
-          this.state = {tag: context.tag, className: this.context.className};
-        }
-
-        render() {
-          const Tag = this.state.tag;
-          return <Tag className={this.state.className} />;
-        }
-      }
-
-      Foo.contextTypes = {
-        tag: PropTypes.string,
-        className: PropTypes.string,
-      };
-
-      class Outer extends React.Component {
-        getChildContext() {
-          return {tag: 'span', className: 'foo'};
-        }
-
-        render() {
-          return <Foo />;
-        }
-      }
-
-      Outer.childContextTypes = {
-        tag: PropTypes.string,
-        className: PropTypes.string,
-      };
-      runTest(<Outer />, 'SPAN', 'foo');
-
-      assertConsoleErrorDev([
-        'Outer uses the legacy childContextTypes API which will soon be removed. ' +
-          'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Outer (at **)',
-        'Foo uses the legacy contextTypes API which will soon be removed. ' +
-          'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Outer (at **)',
-      ]);
-    });
-  }
-
   it('renders only once when setting state in componentWillMount', () => {
     let renderCount = 0;
     class Foo extends React.Component {
@@ -471,51 +423,6 @@ describe('ReactES6Class', () => {
     expect(lifeCycles).toEqual(['will-unmount']);
   });
 
-  if (!require('shared/ReactFeatureFlags').disableLegacyContext) {
-    it('warns when classic properties are defined on the instance, but does not invoke them.', () => {
-      let getDefaultPropsWasCalled = false;
-      let getInitialStateWasCalled = false;
-      class Foo extends React.Component {
-        constructor() {
-          super();
-          this.contextTypes = {};
-          this.contextType = {};
-        }
-        getInitialState() {
-          getInitialStateWasCalled = true;
-          return {};
-        }
-        getDefaultProps() {
-          getDefaultPropsWasCalled = true;
-          return {};
-        }
-        render() {
-          return <span className="foo" />;
-        }
-      }
-
-      runTest(<Foo />, 'SPAN', 'foo');
-      assertConsoleErrorDev([
-        'getInitialState was defined on Foo, a plain JavaScript class. ' +
-          'This is only supported for classes created using React.createClass. ' +
-          'Did you mean to define a state property instead?\n' +
-          '    in Foo (at **)',
-        'getDefaultProps was defined on Foo, a plain JavaScript class. ' +
-          'This is only supported for classes created using React.createClass. ' +
-          'Use a static property to define defaultProps instead.\n' +
-          '    in Foo (at **)',
-        'contextType was defined as an instance property on Foo. ' +
-          'Use a static property to define contextType instead.\n' +
-          '    in Foo (at **)',
-        'contextTypes was defined as an instance property on Foo. ' +
-          'Use a static property to define contextTypes instead.\n' +
-          '    in Foo (at **)',
-      ]);
-      expect(getInitialStateWasCalled).toBe(false);
-      expect(getDefaultPropsWasCalled).toBe(false);
-    });
-  }
-
   it('does not warn about getInitialState() on class components if state is also defined.', () => {
     class Foo extends React.Component {
       state = this.getInitialState();
@@ -600,37 +507,4 @@ describe('ReactES6Class', () => {
         'componentWillUnmount to prevent memory leaks.',
     ]);
   });
-
-  if (!require('shared/ReactFeatureFlags').disableLegacyContext) {
-    it('supports this.context passed via getChildContext', () => {
-      class Bar extends React.Component {
-        render() {
-          return <div className={this.context.bar} />;
-        }
-      }
-
-      Bar.contextTypes = {bar: PropTypes.string};
-
-      class Foo extends React.Component {
-        getChildContext() {
-          return {bar: 'bar-through-context'};
-        }
-
-        render() {
-          return <Bar />;
-        }
-      }
-
-      Foo.childContextTypes = {bar: PropTypes.string};
-      runTest(<Foo />, 'DIV', 'bar-through-context');
-      assertConsoleErrorDev([
-        'Foo uses the legacy childContextTypes API which will soon be removed. ' +
-          'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Foo (at **)',
-        'Bar uses the legacy contextTypes API which will soon be removed. ' +
-          'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-          '    in Foo (at **)',
-      ]);
-    });
-  }
 });

@@ -24,24 +24,8 @@ export function checkConditions(
       filePath = new URL(sourceURL).pathname;
     } else if (sourceURL.includes('://')) {
       // $FlowFixMe[cannot-resolve-name]
-      if (!__IS_INTERNAL_VERSION__) {
-        // In this case, we can't really determine the path to a file, disable a button
-        return {url: null, shouldDisableButton: true};
-      } else {
-        const endOfSourceMapURLPattern = '.js/';
-        const endOfSourceMapURLIndex = sourceURL.lastIndexOf(
-          endOfSourceMapURLPattern,
-        );
-
-        if (endOfSourceMapURLIndex === -1) {
-          return {url: null, shouldDisableButton: true};
-        } else {
-          filePath = sourceURL.slice(
-            endOfSourceMapURLIndex + endOfSourceMapURLPattern.length,
-            sourceURL.length,
-          );
-        }
-      }
+      // In this case, we can't really determine the path to a file, disable a button
+      return {url: null, shouldDisableButton: true};
     } else {
       filePath = sourceURL;
     }

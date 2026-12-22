@@ -2,8 +2,8 @@ let React;
 let ReactNoop;
 let Scheduler;
 let act;
-let LegacyHidden;
 let Activity;
+let ViewTransition;
 let Suspense;
 let useState;
 let useEffect;
@@ -23,8 +23,8 @@ describe('Activity Suspense', () => {
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
-    LegacyHidden = React.unstable_LegacyHidden;
     Activity = React.Activity;
+    ViewTransition = React.ViewTransition;
     Suspense = React.Suspense;
     useState = React.useState;
     useEffect = React.useEffect;
@@ -126,40 +126,6 @@ describe('Activity Suspense', () => {
       <>
         <span>Visible</span>
         <span hidden={true}>Hidden</span>
-      </>,
-    );
-  });
-
-  // @gate enableLegacyHidden
-  test('LegacyHidden does not handle suspense', async () => {
-    const root = ReactNoop.createRoot();
-
-    function App() {
-      return (
-        <Suspense fallback={<Text text="Loading..." />}>
-          <span>
-            <Text text="Visible" />
-          </span>
-          <LegacyHidden mode="hidden">
-            <span>
-              <AsyncText text="Hidden" />
-            </span>
-          </LegacyHidden>
-        </Suspense>
-      );
-    }
-
-    // Unlike Activity, LegacyHidden never captures if something suspends
-    await act(() => {
-      root.render(<App />);
-    });
-    assertLog(['Visible', 'Suspend! [Hidden]', 'Loading...']);
-    // Nearest Suspense boundary switches to a fallback even though the
-    // suspended content is hidden.
-    expect(root).toMatchRenderedOutput(
-      <>
-        <span hidden={true}>Visible</span>
-        Loading...
       </>,
     );
   });
@@ -1485,7 +1451,7 @@ describe('Activity Suspense', () => {
     );
   });
 
-  // @gate enableSuspenseyImages
+  // @gate !persistent
   test('detect updates to a hidden tree during a concurrent event, when another root renders before the commit', async () => {
     // The same as the test with idle updates, but the commit that hides the
     // tree has to wait, and another root renders in the meantime. This must
@@ -1516,7 +1482,11 @@ describe('Activity Suspense', () => {
           <span>
             <Text text={'Sibling: ' + outer} />
           </span>
-          {image ? <suspensey-thing src="A" timeout={100} /> : null}
+          {image ? (
+            <ViewTransition>
+              <suspensey-thing src="A" timeout={100} />
+            </ViewTransition>
+          ) : null}
         </>
       );
     }

@@ -408,4 +408,62 @@ describe('EnterLeaveEventPlugin', () => {
       ]);
     });
   });
+
+  // Regression test for https://github.com/react/react/issues/13956
+  // and https://github.com/react/react/issues/16566
+  it('enters what is below an element that was removed', async () => {
+    const log = [];
+    const listen = name => ({
+      onMouseEnter: () => log.push('enter ' + name),
+      onMouseLeave: () => log.push('leave ' + name),
+    });
+    function App({isCovered}) {
+      return (
+        <div id="parent" {...listen('parent')}>
+          <div id="below" {...listen('below')} />
+          {isCovered ? <div id="cover" {...listen('cover')} /> : null}
+        </div>
+      );
+    }
+    const move = (from, to, types) =>
+      act(() => {
+        types.forEach(type => {
+          const [target, relatedTarget] =
+            type === 'mouseout' ? [from, to] : [to, from];
+          target.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              relatedTarget,
+            }),
+          );
+        });
+      });
+    const both = ['mouseout', 'mouseover'];
+
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App isCovered={true} />));
+    const parent = container.firstChild;
+    const [below, cover] = parent.childNodes;
+    await move(document.body, cover, both);
+    expect(log).toEqual(['enter parent', 'enter cover']);
+
+    log.length = 0;
+    await act(() => root.render(<App isCovered={false} />));
+    // Firefox only sends one event if the element under the mouse was removed.
+    await move(parent, below, ['mouseover']);
+    expect(log).toEqual(['enter below']);
+
+    log.length = 0;
+    await move(below, parent, both);
+    expect(log).toEqual(['leave below']);
+
+    // Chrome sends both, but from the parent.
+    log.length = 0;
+    await move(parent, below, both);
+    expect(log).toEqual(['enter below']);
+    log.length = 0;
+    await move(below, document.body, both);
+    expect(log).toEqual(['leave below', 'leave parent']);
+  });
 });

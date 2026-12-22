@@ -8,7 +8,6 @@
  */
 
 export * from './ReactFiberConfigNoopHydration';
-export * from './ReactFiberConfigNoopScopes';
 export * from './ReactFiberConfigNoopTestSelectors';
 export * from './ReactFiberConfigNoopResources';
 export * from './ReactFiberConfigNoopSingletons';

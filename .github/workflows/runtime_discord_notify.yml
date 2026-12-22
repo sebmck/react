@@ -5,8 +5,6 @@ on:
     types: [opened, ready_for_review]
     paths-ignore:
       - packages/react-devtools**
-      - compiler/**
-      - .github/workflows/compiler_**.yml
       - .github/workflows/devtools**.yml
 
 permissions: {}

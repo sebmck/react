@@ -31,15 +31,10 @@ describe('ReactIncrementalSideEffects', () => {
     waitForPaint = InternalTestUtils.waitForPaint;
   });
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -481,7 +476,6 @@ describe('ReactIncrementalSideEffects', () => {
     );
   });
 
-  // @gate enableLegacyHidden
   it('preserves a previously rendered node when deprioritized', async () => {
     function Middle(props) {
       Scheduler.log('Middle');
@@ -492,9 +486,9 @@ describe('ReactIncrementalSideEffects', () => {
       Scheduler.log('Foo');
       return (
         <div>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Middle>{props.text}</Middle>
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         </div>
       );
     }
@@ -505,7 +499,7 @@ describe('ReactIncrementalSideEffects', () => {
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div>
         <div hidden={true}>
-          <span prop="foo" />
+          <span hidden={true} prop="foo" />
         </div>
       </div>,
     );
@@ -515,7 +509,7 @@ describe('ReactIncrementalSideEffects', () => {
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div>
         <div hidden={true}>
-          <span prop="foo" />
+          <span hidden={true} prop="foo" />
         </div>
       </div>,
     );
@@ -524,13 +518,12 @@ describe('ReactIncrementalSideEffects', () => {
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div>
         <div hidden={true}>
-          <span prop="bar" />
+          <span hidden={true} prop="bar" />
         </div>
       </div>,
     );
   });
 
-  // @gate enableLegacyHidden
   it('can reuse side-effects after being preempted', async () => {
     function Bar(props) {
       Scheduler.log('Bar');
@@ -547,7 +540,7 @@ describe('ReactIncrementalSideEffects', () => {
     function Foo(props) {
       Scheduler.log('Foo');
       return (
-        <LegacyHiddenDiv mode="hidden">
+        <HiddenDiv mode="hidden">
           {props.step === 0 ? (
             <div>
               <Bar>Hi</Bar>
@@ -556,7 +549,7 @@ describe('ReactIncrementalSideEffects', () => {
           ) : (
             middleContent
           )}
-        </LegacyHiddenDiv>
+        </HiddenDiv>
       );
     }
 
@@ -566,7 +559,7 @@ describe('ReactIncrementalSideEffects', () => {
 
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <div>
+        <div hidden={true}>
           <span prop="Hi" />
           <span prop="foo" />
         </div>
@@ -583,7 +576,7 @@ describe('ReactIncrementalSideEffects', () => {
     // The tree remains unchanged.
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <div>
+        <div hidden={true}>
           <span prop="Hi" />
           <span prop="foo" />
         </div>
@@ -602,7 +595,7 @@ describe('ReactIncrementalSideEffects', () => {
 
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <div>
+        <div hidden={true}>
           <span prop="Hello" />
           <span prop="World" />
         </div>
@@ -610,7 +603,6 @@ describe('ReactIncrementalSideEffects', () => {
     );
   });
 
-  // @gate enableLegacyHidden
   it('can reuse side-effects after being preempted, if shouldComponentUpdate is false', async () => {
     class Bar extends React.Component {
       shouldComponentUpdate(nextProps) {
@@ -640,9 +632,9 @@ describe('ReactIncrementalSideEffects', () => {
     function Foo(props) {
       Scheduler.log('Foo');
       return (
-        <LegacyHiddenDiv mode="hidden">
+        <HiddenDiv mode="hidden">
           <Content step={props.step} text={props.text} />
-        </LegacyHiddenDiv>
+        </HiddenDiv>
       );
     }
 
@@ -652,7 +644,7 @@ describe('ReactIncrementalSideEffects', () => {
 
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <div>
+        <div hidden={true}>
           <span prop="Hi" />
           <span prop="foo" />
         </div>
@@ -667,7 +659,7 @@ describe('ReactIncrementalSideEffects', () => {
     // The tree remains unchanged.
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <div>
+        <div hidden={true}>
           <span prop="Hi" />
           <span prop="foo" />
         </div>
@@ -686,7 +678,7 @@ describe('ReactIncrementalSideEffects', () => {
 
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <div>
+        <div hidden={true}>
           <span prop="Hello" />
           <span prop="World" />
         </div>
@@ -739,13 +731,12 @@ describe('ReactIncrementalSideEffects', () => {
     expect(ReactNoop.getChildrenAsJSX()).toEqual(<span prop={3} />);
   });
 
-  // @gate enableLegacyHidden
   it('updates a child even though the old props is empty', async () => {
     function Foo(props) {
       return (
-        <LegacyHiddenDiv mode="hidden">
+        <HiddenDiv mode="hidden">
           <span prop={1} />
-        </LegacyHiddenDiv>
+        </HiddenDiv>
       );
     }
 
@@ -753,7 +744,7 @@ describe('ReactIncrementalSideEffects', () => {
     await waitForAll([]);
     expect(ReactNoop.getChildrenAsJSX()).toEqual(
       <div hidden={true}>
-        <span prop={1} />
+        <span hidden={true} prop={1} />
       </div>,
     );
   });
@@ -992,7 +983,6 @@ describe('ReactIncrementalSideEffects', () => {
     expect(ops).toEqual(['Bar', 'Baz', 'Bar', 'Bar']);
   });
 
-  // @gate enableLegacyHidden
   it('deprioritizes setStates that happens within a deprioritized tree', async () => {
     const barInstances = [];
 
@@ -1015,11 +1005,11 @@ describe('ReactIncrementalSideEffects', () => {
       return (
         <div>
           <span prop={props.tick} />
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Bar idx={props.idx} />
             <Bar idx={props.idx} />
             <Bar idx={props.idx} />
-          </LegacyHiddenDiv>
+          </HiddenDiv>
         </div>
       );
     }
@@ -1029,9 +1019,9 @@ describe('ReactIncrementalSideEffects', () => {
       <div>
         <span prop={0} />
         <div hidden={true}>
-          <span prop={0} />
-          <span prop={0} />
-          <span prop={0} />
+          <span hidden={true} prop={0} />
+          <span hidden={true} prop={0} />
+          <span hidden={true} prop={0} />
         </div>
       </div>,
     );
@@ -1043,9 +1033,9 @@ describe('ReactIncrementalSideEffects', () => {
         {/* Updated */}
         <span prop={1} />
         <div hidden={true}>
-          <span prop={0} />
-          <span prop={0} />
-          <span prop={0} />
+          <span hidden={true} prop={0} />
+          <span hidden={true} prop={0} />
+          <span hidden={true} prop={0} />
         </div>
       </div>,
     );
@@ -1062,9 +1052,9 @@ describe('ReactIncrementalSideEffects', () => {
         <span prop={1} />
         <div hidden={true}>
           {/* Still not updated */}
-          <span prop={0} />
-          <span prop={0} />
-          <span prop={0} />
+          <span hidden={true} prop={0} />
+          <span hidden={true} prop={0} />
+          <span hidden={true} prop={0} />
         </div>
       </div>,
     );
@@ -1077,9 +1067,9 @@ describe('ReactIncrementalSideEffects', () => {
         <span prop={1} />
         <div hidden={true}>
           {/* Now we had enough time to finish the spans. */}
-          <span prop="X" />
-          <span prop={1} />
-          <span prop={1} />
+          <span hidden={true} prop="X" />
+          <span hidden={true} prop={1} />
+          <span hidden={true} prop={1} />
         </div>
       </div>,
     );

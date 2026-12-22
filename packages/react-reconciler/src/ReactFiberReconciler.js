@@ -7,12 +7,7 @@
  * @flow
  */
 
-import type {
-  Fiber,
-  FiberRoot,
-  SuspenseHydrationCallbacks,
-  TransitionTracingCallbacks,
-} from './ReactInternalTypes';
+import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {RootTag} from './ReactRootTags';
 import type {
   Container,
@@ -32,7 +27,6 @@ import {get as getInstance} from 'shared/ReactInstanceMap';
 import {
   HostComponent,
   HostSingleton,
-  ClassComponent,
   FunctionComponent,
   ForwardRef,
   SimpleMemoComponent,
@@ -43,10 +37,7 @@ import {
 import {getCurrentFirstChild} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import isArray from 'shared/isArray';
-import {
-  disableLegacyContext,
-  enableSchedulingProfiler,
-} from 'shared/ReactFeatureFlags';
+import {enableSchedulingProfiler} from 'shared/ReactFeatureFlags';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
   getPublicInstance,
@@ -54,12 +45,6 @@ import {
   rendererPackageName,
   extraDevToolsConfig,
 } from './ReactFiberConfig';
-import {
-  findCurrentUnmaskedContext,
-  processChildContext,
-  emptyContextObject,
-  isContextProvider as isLegacyContextProvider,
-} from './ReactFiberLegacyContext';
 import {createFiberRoot} from './ReactFiberRoot';
 import {isRootDehydrated} from './ReactFiberShellHydration';
 import {enableHydration} from './ReactFiberHydration';
@@ -144,26 +129,6 @@ if (__DEV__) {
   didWarnAboutFindNodeInStrictMode = {} as {[string]: boolean};
 }
 
-function getContextForSubtree(
-  parentComponent: ?component(...props: any),
-): Object {
-  if (!parentComponent) {
-    return emptyContextObject;
-  }
-
-  const fiber = getInstance(parentComponent);
-  const parentContext = findCurrentUnmaskedContext(fiber);
-
-  if (fiber.tag === ClassComponent) {
-    const Component = fiber.type;
-    if (isLegacyContextProvider(Component)) {
-      return processChildContext(fiber, Component, parentContext);
-    }
-  }
-
-  return parentContext;
-}
-
 function findHostInstance(component: Object): PublicInstance | null {
   const fiber = getInstance(component);
   if (fiber === undefined) {
@@ -242,7 +207,8 @@ function findHostInstanceWithWarning(
 export function createContainer(
   containerInfo: Container,
   tag: RootTag,
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
+  // TODO: Remove `hydrationCallbacks`. It is ignored.
+  hydrationCallbacks: null,
   isStrictMode: boolean,
   // TODO: Remove `concurrentUpdatesByDefaultOverride`. It is now ignored.
   concurrentUpdatesByDefaultOverride: null | boolean,
@@ -263,7 +229,8 @@ export function createContainer(
     errorInfo: {+componentStack?: ?string},
   ) => void,
   onDefaultTransitionIndicator: () => void | (() => void),
-  transitionCallbacks: null | TransitionTracingCallbacks,
+  // TODO: Remove `transitionCallbacks`. It is ignored.
+  transitionCallbacks: null,
 ): OpaqueRoot {
   const hydrate = false;
   const initialChildren = null;
@@ -271,7 +238,6 @@ export function createContainer(
     containerInfo,
     hydrate,
     initialChildren,
-    hydrationCallbacks,
     isStrictMode,
     identifierPrefix,
     null,
@@ -279,7 +245,6 @@ export function createContainer(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
   );
   registerDefaultIndicator(onDefaultTransitionIndicator);
   return root;
@@ -291,7 +256,8 @@ export function createHydrationContainer(
   callback: ?Function,
   containerInfo: Container,
   tag: RootTag,
-  hydrationCallbacks: null | SuspenseHydrationCallbacks,
+  // TODO: Remove `hydrationCallbacks`. It is ignored.
+  hydrationCallbacks: null,
   isStrictMode: boolean,
   // TODO: Remove `concurrentUpdatesByDefaultOverride`. It is now ignored.
   concurrentUpdatesByDefaultOverride: null | boolean,
@@ -312,7 +278,8 @@ export function createHydrationContainer(
     errorInfo: {+componentStack?: ?string},
   ) => void,
   onDefaultTransitionIndicator: () => void | (() => void),
-  transitionCallbacks: null | TransitionTracingCallbacks,
+  // TODO: Remove `transitionCallbacks`. It is ignored.
+  transitionCallbacks: null,
   formState: ReactFormState<any, any> | null,
 ): OpaqueRoot {
   enableHydration();
@@ -321,7 +288,6 @@ export function createHydrationContainer(
     containerInfo,
     hydrate,
     initialChildren,
-    hydrationCallbacks,
     isStrictMode,
     identifierPrefix,
     formState,
@@ -329,15 +295,9 @@ export function createHydrationContainer(
     onCaughtError,
     onRecoverableError,
     onDefaultTransitionIndicator,
-    transitionCallbacks,
   );
 
   registerDefaultIndicator(onDefaultTransitionIndicator);
-
-  // TODO: Move this to FiberRoot constructor
-  if (!disableLegacyContext) {
-    root.context = getContextForSubtree(null);
-  }
 
   // Schedule the initial render. In a hydration root, this is different from
   // a regular update because the initial render must match was was rendered
@@ -361,37 +321,25 @@ export function createHydrationContainer(
 export function updateContainer(
   element: ReactNodeList,
   container: OpaqueRoot,
+  // TODO: Remove `parentComponent`. It is ignored.
   parentComponent: ?component(...props: any),
   callback: ?Function,
 ): Lane {
   const current = container.current;
   const lane = requestUpdateLane(current);
-  updateContainerImpl(
-    current,
-    lane,
-    element,
-    container,
-    parentComponent,
-    callback,
-  );
+  updateContainerImpl(current, lane, element, container, callback);
   return lane;
 }
 
 export function updateContainerSync(
   element: ReactNodeList,
   container: OpaqueRoot,
+  // TODO: Remove `parentComponent`. It is ignored.
   parentComponent: ?component(...props: any),
   callback: ?Function,
 ): Lane {
   const current = container.current;
-  updateContainerImpl(
-    current,
-    SyncLane,
-    element,
-    container,
-    parentComponent,
-    callback,
-  );
+  updateContainerImpl(current, SyncLane, element, container, callback);
   return SyncLane;
 }
 
@@ -400,7 +348,6 @@ function updateContainerImpl(
   lane: Lane,
   element: ReactNodeList,
   container: OpaqueRoot,
-  parentComponent: ?component(...props: any),
   callback: ?Function,
 ): void {
   if (__DEV__) {
@@ -409,15 +356,6 @@ function updateContainerImpl(
 
   if (enableSchedulingProfiler) {
     markRenderScheduled(lane);
-  }
-
-  if (!disableLegacyContext) {
-    const context = getContextForSubtree(parentComponent);
-    if (container.context === null) {
-      container.context = context;
-    } else {
-      container.pendingContext = context;
-    }
   }
 
   if (__DEV__) {

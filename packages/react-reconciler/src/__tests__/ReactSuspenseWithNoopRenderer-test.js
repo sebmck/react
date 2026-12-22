@@ -59,15 +59,10 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     return Promise.resolve().then(() => {});
   }
 
-  // Note: This is based on a similar component we use in www. We can delete
-  // once the extra div wrapper is no longer necessary.
-  function LegacyHiddenDiv({children, mode}) {
+  function HiddenDiv({children, mode}) {
     return (
       <div hidden={mode === 'hidden'}>
-        <React.unstable_LegacyHidden
-          mode={mode === 'hidden' ? 'unstable-defer-without-hiding' : mode}>
-          {children}
-        </React.unstable_LegacyHidden>
+        <React.Activity mode={mode}>{children}</React.Activity>
       </div>
     );
   }
@@ -1458,81 +1453,6 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     expect(ReactNoop).toMatchRenderedOutput('Loading...');
   });
 
-  // @gate enableSuspenseAvoidThisFallback
-  it('shows the parent fallback if the inner fallback should be avoided', async () => {
-    function Foo({showC}) {
-      Scheduler.log('Foo');
-      return (
-        <Suspense fallback={<Text text="Initial load..." />}>
-          <Suspense
-            unstable_avoidThisFallback={true}
-            fallback={<Text text="Updating..." />}>
-            <AsyncText text="A" />
-            {showC ? <AsyncText text="C" /> : null}
-          </Suspense>
-          <Text text="B" />
-        </Suspense>
-      );
-    }
-
-    ReactNoop.render(<Foo />);
-    await waitForAll([
-      'Foo',
-      'Suspend! [A]',
-      'Initial load...',
-      // pre-warming
-      'Suspend! [A]',
-      'B',
-    ]);
-    expect(ReactNoop).toMatchRenderedOutput(<span prop="Initial load..." />);
-
-    // Eventually we resolve and show the data.
-    await act(() => resolveText('A'));
-    assertLog(['A']);
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="A" />
-        <span prop="B" />
-      </>,
-    );
-
-    // Update to show C
-    ReactNoop.render(<Foo showC={true} />);
-    await waitForAll([
-      'Foo',
-      'A',
-      'Suspend! [C]',
-      'Updating...',
-      'B',
-      // pre-warming
-      'A',
-      'Suspend! [C]',
-    ]);
-    // Flush to skip suspended time.
-    Scheduler.unstable_advanceTime(600);
-    await advanceTimers(600);
-    // Since the optional suspense boundary is already showing its content,
-    // we have to use the inner fallback instead.
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="A" hidden={true} />
-        <span prop="Updating..." />
-        <span prop="B" />
-      </>,
-    );
-
-    // Later we load the data.
-    await act(() => resolveText('C'));
-    assertLog(['A', 'C']);
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="A" />
-        <span prop="C" />
-        <span prop="B" />
-      </>,
-    );
-  });
-
   it('does not show the parent fallback if the inner fallback is not defined', async () => {
     function Foo({showC}) {
       Scheduler.log('Foo');
@@ -1600,80 +1520,6 @@ describe('ReactSuspenseWithNoopRenderer', () => {
         <span prop="B" />
       </>,
     );
-  });
-
-  it('favors showing the inner fallback for nested top level avoided fallback', async () => {
-    function Foo({showB}) {
-      Scheduler.log('Foo');
-      return (
-        <Suspense
-          unstable_avoidThisFallback={true}
-          fallback={<Text text="Loading A..." />}>
-          <Text text="A" />
-          <Suspense
-            unstable_avoidThisFallback={true}
-            fallback={<Text text="Loading B..." />}>
-            <AsyncText text="B" />
-          </Suspense>
-        </Suspense>
-      );
-    }
-
-    ReactNoop.render(<Foo />);
-    await waitForAll([
-      'Foo',
-      'A',
-      'Suspend! [B]',
-      'Loading B...',
-      // pre-warming
-      'Suspend! [B]',
-    ]);
-    // Flush to skip suspended time.
-    Scheduler.unstable_advanceTime(600);
-    await advanceTimers(600);
-
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="A" />
-        <span prop="Loading B..." />
-      </>,
-    );
-  });
-
-  // @gate enableSuspenseAvoidThisFallback
-  it('keeps showing an avoided parent fallback if it is already showing', async () => {
-    function Foo({showB}) {
-      Scheduler.log('Foo');
-      return (
-        <Suspense fallback={<Text text="Initial load..." />}>
-          <Suspense
-            unstable_avoidThisFallback={true}
-            fallback={<Text text="Loading A..." />}>
-            <Text text="A" />
-            {showB ? (
-              <Suspense
-                unstable_avoidThisFallback={true}
-                fallback={<Text text="Loading B..." />}>
-                <AsyncText text="B" />
-              </Suspense>
-            ) : null}
-          </Suspense>
-        </Suspense>
-      );
-    }
-
-    ReactNoop.render(<Foo />);
-    await waitForAll(['Foo', 'A']);
-    expect(ReactNoop).toMatchRenderedOutput(<span prop="A" />);
-
-    React.startTransition(() => {
-      ReactNoop.render(<Foo showB={true} />);
-    });
-
-    await waitForAll(['Foo', 'A', 'Suspend! [B]', 'Loading B...']);
-
-    // Transitions never fall back.
-    expect(ReactNoop).toMatchRenderedOutput(<span prop="A" />);
   });
 
   it('keeps showing an undefined fallback if it is already showing', async () => {
@@ -2079,133 +1925,6 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     });
   });
 
-  // @gate enableSuspenseAvoidThisFallback
-  it('do not show placeholder when updating an avoided boundary with startTransition', async () => {
-    function App({page}) {
-      return (
-        <Suspense fallback={<Text text="Loading..." />}>
-          <Text text="Hi!" />
-          <Suspense
-            fallback={<Text text={'Loading ' + page + '...'} />}
-            unstable_avoidThisFallback={true}>
-            <AsyncText text={page} />
-          </Suspense>
-        </Suspense>
-      );
-    }
-
-    // Initial render.
-    ReactNoop.render(<App page="A" />);
-    await waitForAll([
-      'Hi!',
-      'Suspend! [A]',
-      'Loading...',
-      // pre-warming
-      ...[],
-      'Suspend! [A]',
-    ]);
-    await act(() => resolveText('A'));
-    assertLog(['A']);
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="A" />
-      </>,
-    );
-
-    // Start transition.
-    React.startTransition(() => ReactNoop.render(<App page="B" />));
-
-    await waitForAll(['Hi!', 'Suspend! [B]', 'Loading B...']);
-
-    // Suspended
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="A" />
-      </>,
-    );
-    Scheduler.unstable_advanceTime(1800);
-    await advanceTimers(1800);
-    await waitForAll([]);
-    // We should still be suspended here because this loading state should be avoided.
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="A" />
-      </>,
-    );
-    await resolveText('B');
-    await waitForAll(['B']);
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="B" />
-      </>,
-    );
-  });
-
-  // @gate enableSuspenseAvoidThisFallback
-  it('do not show placeholder when mounting an avoided boundary with startTransition', async () => {
-    function App({page}) {
-      return (
-        <Suspense fallback={<Text text="Loading..." />}>
-          <Text text="Hi!" />
-          {page === 'A' ? (
-            <Text text="A" />
-          ) : (
-            <Suspense
-              fallback={<Text text={'Loading ' + page + '...'} />}
-              unstable_avoidThisFallback={true}>
-              <AsyncText text={page} />
-            </Suspense>
-          )}
-        </Suspense>
-      );
-    }
-
-    // Initial render.
-    ReactNoop.render(<App page="A" />);
-    await waitForAll(['Hi!', 'A']);
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="A" />
-      </>,
-    );
-
-    // Start transition.
-    React.startTransition(() => ReactNoop.render(<App page="B" />));
-
-    await waitForAll(['Hi!', 'Suspend! [B]', 'Loading B...']);
-
-    // Suspended
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="A" />
-      </>,
-    );
-    Scheduler.unstable_advanceTime(1800);
-    await advanceTimers(1800);
-    await waitForAll([]);
-    // We should still be suspended here because this loading state should be avoided.
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="A" />
-      </>,
-    );
-    await resolveText('B');
-    await waitForAll(['B']);
-    expect(ReactNoop).toMatchRenderedOutput(
-      <>
-        <span prop="Hi!" />
-        <span prop="B" />
-      </>,
-    );
-  });
-
   it('regression test: resets current "debug phase" after suspending', async () => {
     function App() {
       return (
@@ -2259,11 +1978,10 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     expect(root).toMatchRenderedOutput(<span prop="Foo" />);
   });
 
-  // @gate enableLegacyHidden
   it('should not render hidden content while suspended on higher pri', async () => {
     function Offscreen() {
       Scheduler.log('Offscreen');
-      return 'Offscreen';
+      return <span prop="Offscreen" />;
     }
     function App({showContent}) {
       React.useLayoutEffect(() => {
@@ -2271,9 +1989,9 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       });
       return (
         <>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <Offscreen />
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           <Suspense fallback={<Text text="Loading..." />}>
             {showContent ? <AsyncText text="A" /> : null}
           </Suspense>
@@ -2303,17 +2021,18 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     await waitForAll(['Offscreen']);
     expect(ReactNoop).toMatchRenderedOutput(
       <>
-        <div hidden={true}>Offscreen</div>
+        <div hidden={true}>
+          <span hidden={true} prop="Offscreen" />
+        </div>
         <span prop="A" />
       </>,
     );
   });
 
-  // @gate enableLegacyHidden
   it('should be able to unblock higher pri content before suspended hidden', async () => {
     function Offscreen() {
       Scheduler.log('Offscreen');
-      return 'Offscreen';
+      return <span prop="Offscreen" />;
     }
     function App({showContent}) {
       React.useLayoutEffect(() => {
@@ -2321,10 +2040,10 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       });
       return (
         <Suspense fallback={<Text text="Loading..." />}>
-          <LegacyHiddenDiv mode="hidden">
+          <HiddenDiv mode="hidden">
             <AsyncText text="A" />
             <Offscreen />
-          </LegacyHiddenDiv>
+          </HiddenDiv>
           {showContent ? <AsyncText text="A" /> : null}
         </Suspense>
       );
@@ -2356,8 +2075,8 @@ describe('ReactSuspenseWithNoopRenderer', () => {
     expect(ReactNoop).toMatchRenderedOutput(
       <>
         <div hidden={true}>
-          <span prop="A" />
-          Offscreen
+          <span hidden={true} prop="A" />
+          <span hidden={true} prop="Offscreen" />
         </div>
         <span prop="A" />
       </>,

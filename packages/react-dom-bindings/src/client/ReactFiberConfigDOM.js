@@ -7,14 +7,13 @@
  * @flow
  */
 
-import type {DOMEventName} from '../events/DOMEventNames';
 import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {
   BoundingRect,
   IntersectionObserverOptions,
   ObserveVisibleRectsCallback,
 } from 'react-reconciler/src/ReactTestSelectors';
-import type {ReactContext, ReactScopeInstance} from 'shared/ReactTypes';
+import type {ReactContext} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 import type {
@@ -50,7 +49,6 @@ import {
   getFiberCurrentPropsFromNode,
   getInstanceFromNode,
   getClosestInstanceFromNode,
-  getFiberFromScopeInstance,
   getInstanceFromNode as getInstanceFromNodeDOMTree,
   isContainerMarkedAsRoot,
   detachDeletedInstance,
@@ -136,13 +134,8 @@ import {
 } from '../events/ReactDOMEventReplaying';
 
 import {
-  enableCreateEventHandleAPI,
-  enableScopeAPI,
   enableMoveBefore,
-  disableCommentsAsDOMContainers,
-  enableSuspenseyImages,
   enableSrcObject,
-  enableViewTransition,
   enableHydrationChangeEvent,
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
@@ -335,10 +328,7 @@ export function getRootHostContext(
       ? getOwnHostContext(root.namespaceURI)
       : HostContextNamespaceNone;
   } else {
-    const container: any =
-      !disableCommentsAsDOMContainers && nodeType === COMMENT_NODE
-        ? rootContainerInstance.parentNode
-        : rootContainerInstance;
+    const container: any = rootContainerInstance;
     type = container.tagName;
     context = getChildHostContextProd(
       getOwnHostContext(container.namespaceURI),
@@ -411,34 +401,8 @@ export function getPublicInstance(instance: Instance): Instance {
 export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   selectionInformation = getSelectionInformation(containerInfo);
-  let activeInstance = null;
-  if (enableCreateEventHandleAPI) {
-    const focusedElem = selectionInformation.focusedElem;
-    if (focusedElem !== null) {
-      activeInstance = getClosestInstanceFromNode(focusedElem);
-    }
-  }
   ReactBrowserEventEmitterSetEnabled(false);
-  return activeInstance;
-}
-
-export function beforeActiveInstanceBlur(internalInstanceHandle: Object): void {
-  if (enableCreateEventHandleAPI) {
-    ReactBrowserEventEmitterSetEnabled(true);
-    dispatchBeforeDetachedBlur(
-      (selectionInformation as any).focusedElem,
-      internalInstanceHandle,
-    );
-    ReactBrowserEventEmitterSetEnabled(false);
-  }
-}
-
-export function afterActiveInstanceBlur(): void {
-  if (enableCreateEventHandleAPI) {
-    ReactBrowserEventEmitterSetEnabled(true);
-    dispatchAfterDetachedBlur((selectionInformation as any).focusedElem);
-    ReactBrowserEventEmitterSetEnabled(false);
-  }
+  return null;
 }
 
 export function resetAfterCommit(containerInfo: Container): void {
@@ -850,24 +814,6 @@ export function preparePortalMount(portalInstance: Instance): void {
   listenToAllSupportedEvents(portalInstance);
 }
 
-export function prepareScopeUpdate(
-  scopeInstance: ReactScopeInstance,
-  internalInstanceHandle: Object,
-): void {
-  if (enableScopeAPI) {
-    precacheFiberNode(internalInstanceHandle, scopeInstance);
-  }
-}
-
-export function getInstanceFromScope(
-  scopeInstance: ReactScopeInstance,
-): null | Object {
-  if (enableScopeAPI) {
-    return getFiberFromScopeInstance(scopeInstance);
-  }
-  return null;
-}
-
 // -------------------
 //     Microtasks
 // -------------------
@@ -1106,9 +1052,6 @@ function getParentNodeInContainer(
   if (container.nodeType === DOCUMENT_NODE) {
     return (container as any).body;
   }
-  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
-    return container.parentNode as any;
-  }
   if (container.nodeName === 'HTML') {
     return container.ownerDocument.body as any;
   }
@@ -1123,10 +1066,6 @@ export function appendChildToContainer(
     warnForReactChildrenConflict(container);
   }
   const parentNode = getParentNodeInContainer(container);
-  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
-    insertBefore(parentNode as any, child, container as any);
-    return;
-  }
   appendChild(parentNode as any, child);
 
   // This container might be used for a portal.
@@ -1174,38 +1113,6 @@ export function insertInContainerBefore(
 
 export function isSingletonScope(type: string): boolean {
   return type === 'head';
-}
-
-function createEvent(type: DOMEventName, bubbles: boolean): Event {
-  const event = document.createEvent('Event');
-  event.initEvent(type as any as string, bubbles, false);
-  return event;
-}
-
-function dispatchBeforeDetachedBlur(
-  target: HTMLElement,
-  internalInstanceHandle: Object,
-): void {
-  if (enableCreateEventHandleAPI) {
-    const event = createEvent('beforeblur', true);
-    // Dispatch "beforeblur" directly on the target,
-    // so it gets picked up by the event system and
-    // can propagate through the React internal tree.
-    // $FlowFixMe[prop-missing]: internal field
-    event._detachedInterceptFiber = internalInstanceHandle;
-    target.dispatchEvent(event);
-  }
-}
-
-function dispatchAfterDetachedBlur(target: HTMLElement): void {
-  if (enableCreateEventHandleAPI) {
-    const event = createEvent('afterblur', false);
-    // So we know what was detached, make the relatedTarget the
-    // detached target on the "afterblur" event.
-    (event as any).relatedTarget = target;
-    // Dispatch the event on the document.
-    document.dispatchEvent(event);
-  }
 }
 
 export function removeChild(
@@ -1480,69 +1387,117 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
-// Inline elements that we show as a block or inline-block during a transition.
-const inlineViewTransitionInstances: WeakSet<Instance> = new WeakSet();
+type PendingViewTransitionName = {
+  name: string,
+  className: ?string,
+  // Only for an inline element that is shown as a block or inline-block.
+  display: null | string,
+  marginTop: string,
+  marginBottom: string,
+};
+
+// After writing a name, the browser has to calculate styles again before the next
+// element can be measured. With hundreds of names that takes seconds. So we collect
+// them while we measure, and then write them all at once.
+const pendingViewTransitionNames: Map<HTMLElement, PendingViewTransitionName> =
+  new Map();
+
+// How many names the old or the new state of the current transition has.
+let viewTransitionNameCount: number = 0;
+
+// Inline elements that are shown as a block or inline-block during a transition.
+const inlineViewTransitionInstances: WeakSet<HTMLElement> = new WeakSet();
 
 export function applyViewTransitionName(
   instance: Instance,
   name: string,
   className: ?string,
 ): void {
-  instance = instance as any as HTMLElement;
-  // If the name isn't valid CSS identifier, base64 encode the name instead.
-  // This doesn't let you select it in custom CSS selectors but it does work in current
-  // browsers.
-  const escapedName =
-    CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name;
-  // $FlowFixMe[prop-missing]
-  instance.style.viewTransitionName = escapedName;
-  if (className != null) {
-    // $FlowFixMe[prop-missing]
-    instance.style.viewTransitionClass = className;
+  const element: HTMLElement = instance as any;
+  if (className == null) {
+    // If an element gets two names, it keeps the class of the first.
+    const previous = pendingViewTransitionNames.get(element);
+    className = previous && previous.className;
   }
-  const computedStyle = getComputedStyle(instance);
-  if (computedStyle.display === 'inline') {
-    // WebKit has a bug where assigning a name to display: inline elements errors
-    // if they have display: block children. We try to work around this bug in the
-    // simple case by converting it automatically to display: inline-block.
-    // https://bugs.webkit.org/show_bug.cgi?id=290923
-    const rects = instance.getClientRects();
-    if (
-      // $FlowFixMe[incompatible-type]
-      countClientRects(rects) === 1
-    ) {
-      // If the instance has a single client rect, that means that it can be
-      // expressed as a display: inline-block or block.
-      // This will cause layout thrash but we live with it since inline view transitions
-      // are unusual.
-      const style = instance.style;
-      inlineViewTransitionInstances.add(instance);
-      // If there's literally only one rect, then it's likely on a single line like an
-      // inline-block. If it's multiple rects but all but one of them are empty it's
-      // likely because it's a single block that caused a line break.
-      style.display = rects.length === 1 ? 'inline-block' : 'block';
-      // Margin doesn't apply to inline so should be zero. However, padding top/bottom
-      // applies to inline-block positioning which we can offset by setting the margin
-      // to the negative padding to get it back into original position.
-      style.marginTop = '-' + computedStyle.paddingTop;
-      style.marginBottom = '-' + computedStyle.paddingBottom;
-    } else {
-      // This case cannot be easily fixed if it has blocks but it's also fine if
-      // it doesn't have blocks. So we only warn in DEV about this being an issue.
-      warnForBlockInsideInline(instance);
+  pendingViewTransitionNames.set(element, {
+    name,
+    className,
+    display: null,
+    marginTop: '',
+    marginBottom: '',
+  });
+}
+
+function flushViewTransitionNames(): void {
+  // First read from all of the elements, and then write to them.
+  pendingViewTransitionNames.forEach((pendingName, element) => {
+    const computedStyle = getComputedStyle(element);
+    if (computedStyle.display === 'inline') {
+      // WebKit has a bug where assigning a name to display: inline elements errors
+      // if they have display: block children. We try to work around this bug in the
+      // simple case by converting it automatically to display: inline-block.
+      // https://bugs.webkit.org/show_bug.cgi?id=290923
+      const rects = element.getClientRects();
+      if (
+        // $FlowFixMe[incompatible-type]
+        countClientRects(rects) === 1
+      ) {
+        // If the instance has a single client rect, that means that it can be
+        // expressed as a display: inline-block or block.
+        // If there's literally only one rect, then it's likely on a single line like an
+        // inline-block. If it's multiple rects but all but one of them are empty it's
+        // likely because it's a single block that caused a line break.
+        pendingName.display = rects.length === 1 ? 'inline-block' : 'block';
+        // Margin doesn't apply to inline so should be zero. However, padding top/bottom
+        // applies to inline-block positioning which we can offset by setting the margin
+        // to the negative padding to get it back into original position.
+        pendingName.marginTop = '-' + computedStyle.paddingTop;
+        pendingName.marginBottom = '-' + computedStyle.paddingBottom;
+      } else {
+        // This case cannot be easily fixed if it has blocks but it's also fine if
+        // it doesn't have blocks. So we only warn in DEV about this being an issue.
+        warnForBlockInsideInline(element);
+      }
     }
-  }
+  });
+  pendingViewTransitionNames.forEach((pendingName, element) => {
+    const {name, className, display} = pendingName;
+    const style = element.style;
+    // If the name isn't valid CSS identifier, base64 encode the name instead.
+    // This doesn't let you select it in custom CSS selectors but it does work in current
+    // browsers.
+    // $FlowFixMe[prop-missing]
+    style.viewTransitionName =
+      CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name;
+    if (className != null) {
+      // $FlowFixMe[prop-missing]
+      style.viewTransitionClass = className;
+    }
+    if (display !== null) {
+      inlineViewTransitionInstances.add(element);
+      style.display = display;
+      style.marginTop = pendingName.marginTop;
+      style.marginBottom = pendingName.marginBottom;
+    }
+  });
+  viewTransitionNameCount = Math.max(
+    viewTransitionNameCount,
+    pendingViewTransitionNames.size,
+  );
+  pendingViewTransitionNames.clear();
 }
 
 export function restoreViewTransitionName(
   instance: Instance,
   props: Props,
 ): void {
-  const style: any = (instance as any as HTMLElement).style;
+  const element: HTMLElement = instance as any;
+  const style: any = element.style;
   const styleProp = props[STYLE];
+  pendingViewTransitionNames.delete(element);
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
-  if (inlineViewTransitionInstances.delete(instance)) {
+  if (inlineViewTransitionInstances.delete(element)) {
     // Reset what we've overridden to what it should be.
     style.display = style.marginTop = style.marginBottom = '';
     for (const styleName in styleProp) {
@@ -1556,16 +1511,21 @@ export function restoreViewTransitionName(
   }
 }
 
+// The ones we started ourselves for the current transition.
+let startedViewTransitionAnimations: Array<Animation> = [];
+
 // Keeps something at its end state while the view transition runs.
 function setDuringViewTransition(
   documentElement: Element,
   pseudoElement: string,
   keyframes: any,
 ): void {
-  documentElement.animate(
-    keyframes,
-    // $FlowFixMe[incompatible-type]
-    {duration: 0, fill: 'forwards', pseudoElement},
+  startedViewTransitionAnimations.push(
+    documentElement.animate(
+      keyframes,
+      // $FlowFixMe[incompatible-type]
+      {duration: 0, fill: 'forwards', pseudoElement},
+    ),
   );
 }
 
@@ -1602,18 +1562,6 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
       : rootContainer.ownerDocument.documentElement;
 
   if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    if (__DEV__) {
-      console.warn(
-        'Cannot cancel root view transition on a comment node. All view transitions will be globally scoped.',
-      );
-    }
-    return;
-  }
-
-  if (
     documentElement !== null &&
     // $FlowFixMe[prop-missing]
     documentElement.style.viewTransitionName === ''
@@ -1636,12 +1584,6 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
 }
 
 export function restoreRootViewTransitionName(rootContainer: Container): void {
-  if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    return;
-  }
   // If the container is not the whole document, then we ideally should probably
   // clone the whole document outside of the React too.
   const containerInstance: Instance = getParentNodeInContainer(
@@ -1777,14 +1719,6 @@ export function cloneRootViewTransitionContainer(
     documentElement.style.viewTransitionName = 'none';
   }
 
-  if (
-    !disableCommentsAsDOMContainers &&
-    rootContainer.nodeType === COMMENT_NODE
-  ) {
-    throw new Error(
-      'Cannot use a startGestureTransition() with a comment node root.',
-    );
-  }
   // If the container is not the whole document, then we ideally should probably
   // clone the whole document outside of the React too.
   const containerInstance: HTMLElement = getParentNodeInContainer(
@@ -2094,6 +2028,12 @@ function waitForImageToLoad(this: HTMLImageElement, resolve: () => void) {
   this.addEventListener('error', resolve);
 }
 
+// Below, we read all animations of a transition to make them cheaper. In Chrome, that
+// takes time cubic to their number: 13 ms for 50 names, and 5 s for 400. Then it's
+// better to leave them as they are. They look the same.
+// https://issues.chromium.org/issues/591290408
+const MAX_NAMES_TO_OPTIMIZE = 50;
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2111,7 +2051,14 @@ export function startViewTransition(
     rootContainer.nodeType === DOCUMENT_NODE
       ? (rootContainer as any)
       : rootContainer.ownerDocument;
+  const nameNewState = () => {
+    afterMutationCallback();
+    flushViewTransitionNames();
+  };
   try {
+    startedViewTransitionAnimations = [];
+    viewTransitionNameCount = 0;
+    flushViewTransitionNames();
     // $FlowFixMe[prop-missing]
     const transition = ownerDocument.startViewTransition({
       update() {
@@ -2188,16 +2135,13 @@ export function startViewTransition(
           const allReady = pendingNavigation
             ? Promise.allSettled([pendingNavigation.finished, blockingReady])
             : blockingReady;
-          return allReady.then(afterMutationCallback, afterMutationCallback);
+          return allReady.then(nameNewState, nameNewState);
         }
         layoutCallback();
         if (pendingNavigation) {
-          return pendingNavigation.finished.then(
-            afterMutationCallback,
-            afterMutationCallback,
-          );
+          return pendingNavigation.finished.then(nameNewState, nameNewState);
         } else {
-          afterMutationCallback();
+          nameNewState();
         }
       },
       types: transitionTypes,
@@ -2205,9 +2149,17 @@ export function startViewTransition(
     // $FlowFixMe[prop-missing]
     ownerDocument.__reactViewTransition = transition;
 
-    const viewTransitionAnimations: Array<Animation> = [];
+    let viewTransitionAnimations: Array<Animation> = [];
 
     const readyCallback = () => {
+      if (
+        viewTransitionNameCount > MAX_NAMES_TO_OPTIMIZE &&
+        navigator.userAgent.indexOf('Chrome') !== -1
+      ) {
+        viewTransitionAnimations = startedViewTransitionAnimations;
+        spawnedWorkCallback();
+        return;
+      }
       const documentElement: Element = ownerDocument.documentElement as any;
       // Loop through all View Transition Animations.
       // $FlowFixMe[prop-missing]
@@ -2544,13 +2496,18 @@ export function startGestureTransition(
       ? (rootContainer as any)
       : rootContainer.ownerDocument;
   try {
+    startedViewTransitionAnimations = [];
+    flushViewTransitionNames();
     // Force layout before we start the Transition. This works around a bug in Safari
     // if one of the clones end up being a stylesheet that isn't loaded or uncached.
     // https://bugs.webkit.org/show_bug.cgi?id=290146
     forceLayout(ownerDocument);
     // $FlowFixMe[prop-missing]
     const transition = ownerDocument.startViewTransition({
-      update: mutationCallback,
+      update() {
+        mutationCallback();
+        flushViewTransitionNames();
+      },
       types: transitionTypes,
     });
     // $FlowFixMe[prop-missing]
@@ -6196,9 +6153,6 @@ export function isHostHoistableType(
 }
 
 export function maySuspendCommit(type: Type, props: Props): boolean {
-  if (!enableSuspenseyImages && !enableViewTransition) {
-    return false;
-  }
   // Suspensey images are the default, unless you opt-out of with either
   // loading="lazy" or onLoad={...} which implies you're ok waiting.
   return (
@@ -6306,9 +6260,6 @@ export function suspendInstance(
   type: Type,
   props: Props,
 ): void {
-  if (!enableSuspenseyImages && !enableViewTransition) {
-    return;
-  }
   if (
     // $FlowFixMe[prop-missing]
     typeof instance.decode === 'function'

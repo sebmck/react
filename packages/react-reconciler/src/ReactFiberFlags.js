@@ -7,8 +7,6 @@
  * @flow
  */
 
-import {enableCreateEventHandleAPI} from 'shared/ReactFeatureFlags';
-
 export type Flags = number;
 
 // Don't change these values. They're used by React Dev Tools.
@@ -99,15 +97,7 @@ export const MountPassiveDev = /*              */ 0b0100000000000000000000000000
 // Groups of flags that are used in the commit phase to skip over trees that
 // don't contain effects, by checking subtreeFlags.
 
-export const BeforeMutationMask: number =
-  Snapshot |
-  (enableCreateEventHandleAPI
-    ? // createEventHandle needs to visit deleted and hidden trees to
-      // fire beforeblur
-      // TODO: Only need to visit Deletions during BeforeMutation phase if an
-      // element is focused.
-      Update | ChildDeletion | Visibility
-    : 0);
+export const BeforeMutationMask: number = Snapshot;
 
 // For View Transition support we use the snapshot phase to scan the tree for potentially
 // affected ViewTransition components.

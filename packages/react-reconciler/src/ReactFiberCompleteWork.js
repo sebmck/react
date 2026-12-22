@@ -7,10 +7,10 @@
  * @flow
  */
 
-import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {Fiber} from './ReactInternalTypes';
 import type {RootState} from './ReactFiberRoot';
 import type {Lanes, Lane} from './ReactFiberLane';
-import type {ReactScopeInstance, ReactContext} from 'shared/ReactTypes';
+import type {ReactContext} from 'shared/ReactTypes';
 import type {
   Instance,
   Type,
@@ -29,19 +29,10 @@ import type {
   OffscreenState,
   OffscreenQueue,
 } from './ReactFiberOffscreenComponent';
-import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import {
-  disableLegacyContext,
-  enableLegacyHidden,
-  enableSuspenseCallback,
-  enableScopeAPI,
   enableProfilerTimer,
-  enableTransitionTracing,
-  passChildrenWhenCloningPersistedNodes,
-  enableViewTransition,
   disableClientCache,
   enableViewTransitionParentEnterExit,
-  enableSuspenseyImages,
   enableSuspenseThrottleConfig,
 } from 'shared/ReactFeatureFlags';
 
@@ -67,10 +58,7 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   LazyComponent,
-  ScopeComponent,
   OffscreenComponent,
-  LegacyHiddenComponent,
-  TracingMarkerComponent,
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
@@ -88,7 +76,6 @@ import {
   Snapshot,
   ChildDeletion,
   StaticMask,
-  Passive,
   ForceClientRender,
   MaySuspendCommit,
   ScheduleRetry,
@@ -119,7 +106,6 @@ import {
   appendChildToContainerChildSet,
   finalizeContainerChildren,
   preparePortalMount,
-  prepareScopeUpdate,
   maySuspendCommit,
   maySuspendCommitOnUpdate,
   maySuspendCommitInSyncRender,
@@ -142,11 +128,6 @@ import {
 import {isCurrentTreeHidden, popHiddenContext} from './ReactFiberHiddenContext';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
-import {
-  isContextProvider as isLegacyContextProvider,
-  popContext as popLegacyContext,
-  popTopLevelContextObject as popTopLevelLegacyContextObject,
-} from './ReactFiberLegacyContext';
 import {popProvider} from './ReactFiberNewContext';
 import {
   prepareToHydrateHostActivityInstance,
@@ -161,7 +142,6 @@ import {
 import {
   renderHasNotSuspendedYet,
   getRenderTargetTime,
-  getWorkInProgressTransitions,
   shouldRemainOnPreviousScreen,
   markSpawnedRetryLane,
   trackSuspenseBoundaryRetry,
@@ -177,7 +157,6 @@ import {
   includesOnlySuspenseyCommitEligibleLanes,
 } from './ReactFiberLane';
 import {resetChildFibers} from './ReactChildFiber';
-import {createScopeInstance} from './ReactFiberScope';
 import {
   rememberOwnDuration,
   transferActualDuration,
@@ -188,11 +167,6 @@ import {
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {popTreeContext, pushTreeFork} from './ReactFiberTreeContext';
-import {popRootTransition, popTransition} from './ReactFiberTransition';
-import {
-  popMarkerInstance,
-  popRootMarkerInstance,
-} from './ReactFiberTracingMarkerComponent';
 import {suspendCommit} from './ReactFiberThenable';
 import type {Flags} from './ReactFiberFlags';
 
@@ -366,12 +340,7 @@ function appendAllChildrenToContainer(
   workInProgress: Fiber,
   needsVisibilityToggle: boolean,
   isHidden: boolean,
-): boolean {
-  // Host components that have their visibility toggled by an OffscreenComponent
-  // do not support passChildrenWhenCloningPersistedNodes. To inform the callee
-  // about their presence, we track and return if they were added to the
-  // child set.
-  let hasOffscreenComponentChild = false;
+): void {
   if (supportsPersistence) {
     // We only have the top Fiber that was created but we need recurse down its
     // children to find all the terminal nodes.
@@ -415,8 +384,6 @@ function appendAllChildrenToContainer(
           /* needsVisibilityToggle */ true,
           /* isHidden */ true,
         );
-
-        hasOffscreenComponentChild = true;
       } else if (node.child !== null) {
         const child = node.child;
         const childrenParent = getParentOfChildren(node);
@@ -425,26 +392,22 @@ function appendAllChildrenToContainer(
           node = child;
           continue;
         }
-        if (
-          appendAllChildrenToContainer(
-            containerChildSet,
-            childrenParent,
-            needsVisibilityToggle,
-            isHidden,
-          )
-        ) {
-          hasOffscreenComponentChild = true;
-        }
+        appendAllChildrenToContainer(
+          containerChildSet,
+          childrenParent,
+          needsVisibilityToggle,
+          isHidden,
+        );
       }
       node = node as Fiber;
       if (node === workInProgress) {
-        return hasOffscreenComponentChild;
+        return;
       }
       // $FlowFixMe[incompatible-use] found when upgrading Flow
       while (node.sibling === null) {
         // $FlowFixMe[incompatible-use] found when upgrading Flow
         if (node.return === null || node.return === workInProgress) {
-          return hasOffscreenComponentChild;
+          return;
         }
         node = node.return;
       }
@@ -453,8 +416,6 @@ function appendAllChildrenToContainer(
       node = node.sibling;
     }
   }
-
-  return hasOffscreenComponentChild;
 }
 
 function updateHostContainer(current: null | Fiber, workInProgress: Fiber) {
@@ -513,27 +474,13 @@ function updateHostComponent(
     }
     const currentHostContext = getHostContext();
 
-    let newChildSet = null;
-    let hasOffscreenComponentChild = false;
-    if (requiresClone && passChildrenWhenCloningPersistedNodes) {
-      markCloned(workInProgress);
-      newChildSet = createContainerChildSet();
-      // If children might have changed, we have to add them all to the set.
-      hasOffscreenComponentChild = appendAllChildrenToContainer(
-        newChildSet,
-        workInProgress,
-        /* needsVisibilityToggle */ false,
-        /* isHidden */ false,
-      );
-    }
-
     const newInstance = cloneInstance(
       currentInstance,
       type,
       oldProps,
       newProps,
       !requiresClone,
-      !hasOffscreenComponentChild ? newChildSet : undefined,
+      null,
     );
     if (newInstance === currentInstance) {
       // No changes, just reuse the existing instance.
@@ -553,10 +500,7 @@ function updateHostComponent(
       markUpdate(workInProgress);
     }
     workInProgress.stateNode = newInstance;
-    if (
-      requiresClone &&
-      (!passChildrenWhenCloningPersistedNodes || hasOffscreenComponentChild)
-    ) {
+    if (requiresClone) {
       // If children have changed, we have to add them all to the set.
       appendAllChildren(
         newInstance,
@@ -584,8 +528,7 @@ function preloadInstanceAndSuspendIfNeeded(
   renderLanes: Lanes,
 ) {
   const maySuspend =
-    (enableSuspenseyImages ||
-      (workInProgress.mode & SuspenseyImagesMode) !== NoMode) &&
+    (workInProgress.mode & SuspenseyImagesMode) !== NoMode &&
     maySuspendCommit(type, newProps);
 
   if (!maySuspend) {
@@ -905,181 +848,101 @@ function bubbleDurationsOfPartialChildren(
 
 let renderLanesOfCompletedWork: Lanes = NoLanes;
 
-function bubbleProperties(completedWork: Fiber) {
-  if (completedWork.alternate !== null) {
-    const current: Fiber = completedWork.alternate;
-    const isPartial = hasPartialChildren(completedWork);
-    if (
-      isPartial ||
-      (current.child === completedWork.child &&
-        canHavePartialChildren(completedWork))
-    ) {
-      // Start from what's known about all the children, and add the ones that
-      // were worked on.
-      let lanes = current.childLanes;
-      let flags = current.subtreeFlags & StaticMask;
-      if (
-        isPartial
-          ? // Usually there's nothing else.
-            removeLanes(lanes, renderLanesOfCompletedWork) !== NoLanes
-          : // An update to something that never mounted. None of the children has it.
-            includesSomeLane(lanes, renderLanesOfCompletedWork)
-      ) {
-        // Find out what's left from the children that weren't worked on.
-        lanes = NoLanes;
-        let child = current.child;
-        while (child !== null) {
-          const childWork = child.alternate;
-          if (
-            childWork === null ||
-            childWork.return !== completedWork ||
-            childWork.renderId !== completedWork.renderId
-          ) {
-            lanes = mergeLanes(
-              lanes,
-              mergeLanes(child.lanes, child.childLanes),
-            );
-          }
-          child = child.sibling;
-        }
-      } else if (isPartial) {
-        lanes = NoLanes;
-      }
-      if (isPartial) {
-        let work = completedWork.child;
-        while (work !== null) {
-          lanes = mergeLanes(lanes, mergeLanes(work.lanes, work.childLanes));
-          flags |= work.subtreeFlags | work.flags;
-          work = work.sibling;
-        }
-      }
-      if (
-        enableProfilerTimer &&
-        (completedWork.mode & ProfileMode) !== NoMode
-      ) {
-        bubbleDurationsOfPartialChildren(current, completedWork, isPartial);
-      }
-      completedWork.subtreeFlags |= flags;
-      completedWork.childLanes = lanes;
-      return !isPartial;
-    }
-  }
-
-  const didBailout =
-    completedWork.alternate !== null &&
-    completedWork.alternate.child === completedWork.child;
-
-  let newChildLanes: Lanes = NoLanes;
-  let subtreeFlags: Flags = NoFlags;
-
+function bubbleDurations(completedWork: Fiber, didBailout: boolean): void {
+  let actualDuration: number = completedWork.actualDuration as any;
   if (!didBailout) {
-    // Bubble up the earliest expiration time.
-    if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
-      // In profiling mode, resetChildExpirationTime is also used to reset
-      // profiler durations.
-      rememberOwnDuration(completedWork);
-      let actualDuration = completedWork.actualDuration;
-      let treeBaseDuration = completedWork.selfBaseDuration as any as number;
-
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        subtreeFlags |= child.subtreeFlags;
-        subtreeFlags |= child.flags;
-
-        // When a fiber is cloned, its actualDuration is reset to 0. This value will
-        // only be updated if work is done on the fiber (i.e. it doesn't bailout).
-        // When work is done, it should bubble to the parent's actualDuration. If
-        // the fiber has not been cloned though, (meaning no work was done), then
-        // this value will reflect the amount of time spent working on a previous
-        // render. In that case it should not bubble. We determine whether it was
-        // cloned by comparing the child pointer.
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        actualDuration += child.actualDuration;
-
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        treeBaseDuration += child.treeBaseDuration;
-        child = child.sibling;
-      }
-
-      completedWork.actualDuration = actualDuration;
-      completedWork.treeBaseDuration = treeBaseDuration;
-    } else {
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        subtreeFlags |= child.subtreeFlags;
-        subtreeFlags |= child.flags;
-
-        // Update the return pointer so the tree is consistent. This is a code
-        // smell because it assumes the commit phase is never concurrent with
-        // the render phase. Will address during refactor to alternate model.
-        child.return = completedWork;
-
-        child = child.sibling;
-      }
-    }
-
-    completedWork.subtreeFlags |= subtreeFlags;
-  } else {
-    // Bubble up the earliest expiration time.
-    if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
-      // In profiling mode, resetChildExpirationTime is also used to reset
-      // profiler durations.
-      let treeBaseDuration = completedWork.selfBaseDuration as any as number;
-
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        // "Static" flags share the lifetime of the fiber/hook they belong to,
-        // so we should bubble those up even during a bailout. All the other
-        // flags have a lifetime only of a single render + commit, so we should
-        // ignore them.
-        subtreeFlags |= child.subtreeFlags & StaticMask;
-        subtreeFlags |= child.flags & StaticMask;
-
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        treeBaseDuration += child.treeBaseDuration;
-        child = child.sibling;
-      }
-
-      completedWork.treeBaseDuration = treeBaseDuration;
-    } else {
-      let child = completedWork.child;
-      while (child !== null) {
-        newChildLanes = mergeLanes(
-          newChildLanes,
-          mergeLanes(child.lanes, child.childLanes),
-        );
-
-        // "Static" flags share the lifetime of the fiber/hook they belong to,
-        // so we should bubble those up even during a bailout. All the other
-        // flags have a lifetime only of a single render + commit, so we should
-        // ignore them.
-        subtreeFlags |= child.subtreeFlags & StaticMask;
-        subtreeFlags |= child.flags & StaticMask;
-
-        child = child.sibling;
-      }
-    }
-
-    completedWork.subtreeFlags |= subtreeFlags;
+    rememberOwnDuration(completedWork);
   }
+  let treeBaseDuration: number = completedWork.selfBaseDuration as any;
+  let child = completedWork.child;
+  while (child !== null) {
+    if (!didBailout) {
+      // When a fiber is cloned, its actualDuration is reset to 0. This value will
+      // only be updated if work is done on the fiber (i.e. it doesn't bailout).
+      // When work is done, it should bubble to the parent's actualDuration. If
+      // the fiber has not been cloned though, (meaning no work was done), then
+      // this value will reflect the amount of time spent working on a previous
+      // render. In that case it should not bubble. We determine whether it was
+      // cloned by comparing the child pointer.
+      actualDuration += child.actualDuration as any;
+    }
+    treeBaseDuration += child.treeBaseDuration as any;
+    child = child.sibling;
+  }
+  completedWork.actualDuration = actualDuration;
+  completedWork.treeBaseDuration = treeBaseDuration;
+}
 
-  completedWork.childLanes = newChildLanes;
+// The lanes of the children that this render didn't work on.
+function getLanesOfOtherChildren(current: Fiber, completedWork: Fiber): Lanes {
+  let lanes = NoLanes;
+  let child = current.child;
+  while (child !== null) {
+    const work = child.alternate;
+    if (
+      work === null ||
+      work.return !== completedWork ||
+      work.renderId !== completedWork.renderId
+    ) {
+      lanes = mergeLanes(lanes, mergeLanes(child.lanes, child.childLanes));
+    }
+    child = child.sibling;
+  }
+  return lanes;
+}
 
+function bubbleProperties(completedWork: Fiber) {
+  const current = completedWork.alternate;
+  const didBailout = current !== null && current.child === completedWork.child;
+  const isPartial = hasPartialChildren(completedWork);
+  // If it shares its children, there's no need to go through them.
+  const isShared = didBailout && canHavePartialChildren(completedWork);
+  let lanes: Lanes = NoLanes;
+  let flags: Flags = NoFlags;
+
+  if (current !== null && (isPartial || isShared)) {
+    // Start from what's known about all the children, and add the ones that
+    // were worked on.
+    flags = current.subtreeFlags & StaticMask;
+    if (
+      isPartial
+        ? // Usually there's nothing else.
+          removeLanes(current.childLanes, renderLanesOfCompletedWork) !==
+          NoLanes
+        : // An update to something that never mounted. None of the children has it.
+          includesSomeLane(current.childLanes, renderLanesOfCompletedWork)
+    ) {
+      lanes = getLanesOfOtherChildren(current, completedWork);
+    } else if (isShared) {
+      lanes = current.childLanes;
+    }
+  }
+  if (!isShared) {
+    // "Static" flags share the lifetime of the fiber/hook they belong to,
+    // so we should bubble those up even during a bailout. All the other
+    // flags have a lifetime only of a single render + commit, so we should
+    // ignore them.
+    const mask = didBailout ? StaticMask : ~NoFlags;
+    let child = completedWork.child;
+    while (child !== null) {
+      lanes = mergeLanes(lanes, mergeLanes(child.lanes, child.childLanes));
+      flags |= (child.subtreeFlags | child.flags) & mask;
+      if (!didBailout) {
+        // Update the return pointer so the tree is consistent.
+        child.return = completedWork;
+      }
+      child = child.sibling;
+    }
+  }
+  if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
+    if (current !== null && (isPartial || isShared)) {
+      bubbleDurationsOfPartialChildren(current, completedWork, isPartial);
+    } else {
+      bubbleDurations(completedWork, didBailout);
+    }
+  }
+  completedWork.subtreeFlags |= flags;
+  completedWork.childLanes = lanes;
   return didBailout;
 }
 
@@ -1274,37 +1137,11 @@ function completeWork(
       bubbleProperties(workInProgress);
       return null;
     case ClassComponent: {
-      const Component = workInProgress.type;
-      if (isLegacyContextProvider(Component)) {
-        popLegacyContext(workInProgress);
-      }
       bubbleProperties(workInProgress);
       return null;
     }
     case HostRoot: {
-      const fiberRoot = workInProgress.stateNode as FiberRoot;
-
-      if (enableTransitionTracing) {
-        const transitions = getWorkInProgressTransitions();
-        // We set the Passive flag here because if there are new transitions,
-        // we will need to schedule callbacks and process the transitions,
-        // which we do in the passive phase
-        if (transitions !== null) {
-          workInProgress.flags |= Passive;
-        }
-      }
-
-      if (enableTransitionTracing) {
-        popRootMarkerInstance(workInProgress);
-      }
-
-      popRootTransition(workInProgress, fiberRoot, renderLanes);
       popHostContainer(workInProgress);
-      popTopLevelLegacyContextObject(workInProgress);
-      if (!disableLegacyContext && fiberRoot.pendingContext) {
-        fiberRoot.context = fiberRoot.pendingContext;
-        fiberRoot.pendingContext = null;
-      }
       if (current === null || current.child === null) {
         // If we hydrated, pop so that we can delete any remaining children
         // that weren't hydrated.
@@ -1343,14 +1180,6 @@ function completeWork(
       }
       updateHostContainer(current, workInProgress);
       bubbleProperties(workInProgress);
-      if (enableTransitionTracing) {
-        if ((workInProgress.subtreeFlags & Visibility) !== NoFlags) {
-          // If any of our suspense children toggle visibility, this means that
-          // the pending boundaries array needs to be updated, which we only
-          // do in the passive phase.
-          workInProgress.flags |= Passive;
-        }
-      }
       return null;
     }
     case HostHoistable: {
@@ -1484,11 +1313,9 @@ function completeWork(
 
             // This can happen when we abort work.
             bubbleProperties(workInProgress);
-            if (enableViewTransition) {
-              // Host Components act as their own View Transitions which doesn't run enter/exit animations.
-              // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
-              workInProgress.subtreeFlags &= ~ViewTransitionStatic;
-            }
+            // Host Components act as their own View Transitions which doesn't run enter/exit animations.
+            // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
+            workInProgress.subtreeFlags &= ~ViewTransitionStatic;
             return null;
           }
 
@@ -1517,11 +1344,9 @@ function completeWork(
           }
         }
         bubbleProperties(workInProgress);
-        if (enableViewTransition) {
-          // Host Components act as their own View Transitions which doesn't run enter/exit animations.
-          // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
-          workInProgress.subtreeFlags &= ~ViewTransitionStatic;
-        }
+        // Host Components act as their own View Transitions which doesn't run enter/exit animations.
+        // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
+        workInProgress.subtreeFlags &= ~ViewTransitionStatic;
         return null;
       }
       // Fall through
@@ -1548,11 +1373,9 @@ function completeWork(
 
           // This can happen when we abort work.
           bubbleProperties(workInProgress);
-          if (enableViewTransition) {
-            // Host Components act as their own View Transitions which doesn't run enter/exit animations.
-            // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
-            workInProgress.subtreeFlags &= ~ViewTransitionStatic;
-          }
+          // Host Components act as their own View Transitions which doesn't run enter/exit animations.
+          // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
+          workInProgress.subtreeFlags &= ~ViewTransitionStatic;
           return null;
         }
 
@@ -1619,11 +1442,9 @@ function completeWork(
         }
       }
       bubbleProperties(workInProgress);
-      if (enableViewTransition) {
-        // Host Components act as their own View Transitions which doesn't run enter/exit animations.
-        // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
-        workInProgress.subtreeFlags &= ~ViewTransitionStatic;
-      }
+      // Host Components act as their own View Transitions which doesn't run enter/exit animations.
+      // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
+      workInProgress.subtreeFlags &= ~ViewTransitionStatic;
 
       // This must come at the very end of the complete phase, because it might
       // throw to suspend, and if the resource immediately loads, the work loop
@@ -1776,11 +1597,6 @@ function completeWork(
       // If the suspended state of the boundary changes, we need to schedule
       // a passive effect, which is when we process the transitions
       if (nextDidTimeout !== prevDidTimeout) {
-        if (enableTransitionTracing) {
-          const offscreenFiber: Fiber = workInProgress.child as any;
-          offscreenFiber.flags |= Passive;
-        }
-
         // If the suspended state of the boundary changes, we need to schedule
         // an effect to toggle the subtree's visibility. When we switch from
         // fallback -> primary, the inner Offscreen fiber schedules this effect
@@ -1812,15 +1628,6 @@ function completeWork(
       const retryQueue: RetryQueue | null = workInProgress.updateQueue as any;
       scheduleRetryEffect(workInProgress, retryQueue);
 
-      if (
-        enableSuspenseCallback &&
-        workInProgress.updateQueue !== null &&
-        workInProgress.memoizedProps.suspenseCallback != null
-      ) {
-        // Always notify the callback
-        // TODO: Move to passive phase
-        workInProgress.flags |= Update;
-      }
       bubbleProperties(workInProgress);
       if (enableProfilerTimer) {
         if ((workInProgress.mode & ProfileMode) !== NoMode) {
@@ -2086,52 +1893,24 @@ function completeWork(
       completeSuspenseList(workInProgress, renderState);
       return null;
     }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        if (current === null) {
-          const scopeInstance: ReactScopeInstance = createScopeInstance();
-          workInProgress.stateNode = scopeInstance;
-          prepareScopeUpdate(scopeInstance, workInProgress);
-          if (workInProgress.ref !== null) {
-            // Scope components always do work in the commit phase if there's a
-            // ref attached.
-            markUpdate(workInProgress);
-          }
-        } else {
-          if (workInProgress.ref !== null) {
-            // Scope components always do work in the commit phase if there's a
-            // ref attached.
-            markUpdate(workInProgress);
-          }
-        }
-        bubbleProperties(workInProgress);
-        return null;
-      }
-      break;
-    }
-    case OffscreenComponent:
-    case LegacyHiddenComponent: {
+    case OffscreenComponent: {
       popSuspenseHandler(workInProgress);
       popHiddenContext(workInProgress);
       const nextState: OffscreenState | null = workInProgress.memoizedState;
       const nextIsHidden = nextState !== null;
 
       // Schedule a Visibility effect if the visibility has changed
-      if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
-        // LegacyHidden doesn't do any hiding — it only pre-renders.
+      if (current !== null) {
+        const prevState: OffscreenState | null = current.memoizedState;
+        const prevIsHidden = prevState !== null;
+        if (prevIsHidden !== nextIsHidden) {
+          workInProgress.flags |= Visibility;
+        }
       } else {
-        if (current !== null) {
-          const prevState: OffscreenState | null = current.memoizedState;
-          const prevIsHidden = prevState !== null;
-          if (prevIsHidden !== nextIsHidden) {
-            workInProgress.flags |= Visibility;
-          }
-        } else {
-          // On initial mount, we only need a Visibility effect if the tree
-          // is hidden.
-          if (nextIsHidden) {
-            workInProgress.flags |= Visibility;
-          }
+        // On initial mount, we only need a Visibility effect if the tree
+        // is hidden.
+        if (nextIsHidden) {
+          workInProgress.flags |= Visibility;
         }
       }
 
@@ -2149,11 +1928,7 @@ function completeWork(
           // Check if there was an insertion or update in the hidden subtree.
           // If so, we need to hide those nodes in the commit phase, so
           // schedule a visibility effect.
-          if (
-            (!enableLegacyHidden ||
-              workInProgress.tag !== LegacyHiddenComponent) &&
-            workInProgress.subtreeFlags & (Placement | Update | HostUpdate)
-          ) {
+          if (workInProgress.subtreeFlags & (Placement | Update | HostUpdate)) {
             workInProgress.flags |= Visibility;
           }
         }
@@ -2166,43 +1941,29 @@ function completeWork(
         scheduleRetryEffect(workInProgress, retryQueue);
       }
 
-      popTransition(workInProgress, current);
-
-      return null;
-    }
-    case TracingMarkerComponent: {
-      if (enableTransitionTracing) {
-        const instance: TracingMarkerInstance | null = workInProgress.stateNode;
-        if (instance !== null) {
-          popMarkerInstance(workInProgress);
-        }
-        bubbleProperties(workInProgress);
-      }
       return null;
     }
     case ViewTransitionComponent: {
-      if (enableViewTransition) {
-        // We're a component that might need an exit transition. This flag will
-        // bubble up to the parent tree to indicate that there's a child that
-        // might need an exit View Transition upon unmount.
-        workInProgress.flags |= ViewTransitionStatic;
-        if (enableViewTransitionParentEnterExit) {
-          const props = workInProgress.pendingProps;
-          if (
-            props.parentEnter !== undefined ||
-            props.parentExit !== undefined ||
-            props.onParentEnter != null ||
-            props.onParentExit != null ||
-            props.onGestureParentEnter != null ||
-            props.onGestureParentExit != null
-          ) {
-            workInProgress.flags |= ViewTransitionStaticParent;
-          } else {
-            workInProgress.flags &= ~ViewTransitionStaticParent;
-          }
+      // We're a component that might need an exit transition. This flag will
+      // bubble up to the parent tree to indicate that there's a child that
+      // might need an exit View Transition upon unmount.
+      workInProgress.flags |= ViewTransitionStatic;
+      if (enableViewTransitionParentEnterExit) {
+        const props = workInProgress.pendingProps;
+        if (
+          props.parentEnter !== undefined ||
+          props.parentExit !== undefined ||
+          props.onParentEnter != null ||
+          props.onParentExit != null ||
+          props.onGestureParentEnter != null ||
+          props.onGestureParentExit != null
+        ) {
+          workInProgress.flags |= ViewTransitionStaticParent;
+        } else {
+          workInProgress.flags &= ~ViewTransitionStaticParent;
         }
-        bubbleProperties(workInProgress);
       }
+      bubbleProperties(workInProgress);
       return null;
     }
   }

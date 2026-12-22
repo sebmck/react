@@ -240,8 +240,6 @@ export function getRetryQueueOfBoundary(boundary: Fiber): RetryQueue {
     let offscreenQueue: OffscreenQueue | null = boundary.updateQueue as any;
     if (offscreenQueue === null) {
       offscreenQueue = boundary.updateQueue = {
-        transitions: null,
-        markerInstances: null,
         retryQueue: null,
       };
     }

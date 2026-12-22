@@ -5,39 +5,19 @@ const path = require('path');
 
 const {execFileAsync, repoRoot, noopLogger} = require('./utils');
 
-function readChangelogSnippet(preferredPackage) {
-  const cacheKey =
-    preferredPackage === 'eslint-plugin-react-hooks'
-      ? preferredPackage
-      : 'root';
-  if (!readChangelogSnippet.cache) {
-    readChangelogSnippet.cache = new Map();
-  }
-  const cache = readChangelogSnippet.cache;
-  if (cache.has(cacheKey)) {
-    return cache.get(cacheKey);
-  }
+let changelogSnippet = null;
 
-  const targetPath =
-    preferredPackage === 'eslint-plugin-react-hooks'
-      ? path.join(
-          repoRoot,
-          'packages',
-          'eslint-plugin-react-hooks',
-          'CHANGELOG.md'
-        )
-      : path.join(repoRoot, 'CHANGELOG.md');
-
-  let content = '';
-  try {
-    content = fs.readFileSync(targetPath, 'utf8');
-  } catch {
-    content = '';
+function readChangelogSnippet() {
+  if (changelogSnippet === null) {
+    try {
+      changelogSnippet = fs
+        .readFileSync(path.join(repoRoot, 'CHANGELOG.md'), 'utf8')
+        .slice(0, 4000);
+    } catch {
+      changelogSnippet = '';
+    }
   }
-
-  const snippet = content.slice(0, 4000);
-  cache.set(cacheKey, snippet);
-  return snippet;
+  return changelogSnippet;
 }
 
 function sanitizeSummary(text) {
@@ -104,17 +84,12 @@ async function summarizePackageCommits({
     return {packageName: spec.name, summaries};
   }
 
-  const rootStyle = readChangelogSnippet('root');
-  const hooksStyle = readChangelogSnippet('eslint-plugin-react-hooks');
   const targetList = allPackageSpecs.map(
     targetSpec =>
       `${targetSpec.name}@${targetSpec.displayVersion || targetSpec.version}`
   );
   const payload = commits.map(commit => {
     const packages = Array.from(commit.packages || []).sort();
-    const usesHooksStyle = (commit.packages || new Set()).has(
-      'eslint-plugin-react-hooks'
-    );
     const packagesWithVersions = packages.map(pkgName => {
       const targetSpec = packageTargets.get(pkgName);
       if (!targetSpec) {
@@ -126,7 +101,6 @@ async function summarizePackageCommits({
       sha: commit.sha,
       packages,
       packagesWithVersions,
-      style: usesHooksStyle ? 'eslint-plugin-react-hooks' : 'root',
       subject: commit.subject,
       body: commit.body || '',
     };
@@ -140,17 +114,12 @@ async function summarizePackageCommits({
     ...targetList.map(line => `- ${line}`),
     '',
     'For each commit payload, write a single concise sentence without a leading bullet.',
-    'Match the tone and formatting of the provided style samples. Do not mention commit hashes.',
+    'Match the tone and formatting of the provided style sample. Do not mention commit hashes.',
     'Return a JSON array where each element has the shape `{ "sha": "<sha>", "summary": "<text>" }`.',
     'The JSON must contain one entry per commit in the same order they are provided.',
-    'Use `"root"` style unless the payload specifies `"eslint-plugin-react-hooks"`, in which case use that style sample.',
     '',
-    '--- STYLE: root ---',
-    rootStyle,
-    '--- END STYLE ---',
-    '',
-    '--- STYLE: eslint-plugin-react-hooks ---',
-    hooksStyle,
+    '--- STYLE ---',
+    readChangelogSnippet(),
     '--- END STYLE ---',
     '',
     `Commits affecting ${spec.name}:`,
@@ -160,7 +129,6 @@ async function summarizePackageCommits({
     promptParts.push(
       `Commit ${index + 1}:`,
       `sha: ${item.sha}`,
-      `style: ${item.style}`,
       `packages: ${item.packagesWithVersions.join(', ') || 'none'}`,
       `subject: ${item.subject}`,
       'body:',

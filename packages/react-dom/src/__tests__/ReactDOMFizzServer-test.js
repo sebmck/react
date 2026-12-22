@@ -32,7 +32,6 @@ let useSyncExternalStore;
 let useSyncExternalStoreWithSelector;
 let use;
 let useActionState;
-let PropTypes;
 let textCache;
 let writable;
 let CSPnonce = null;
@@ -101,7 +100,6 @@ describe('ReactDOMFizzServer', () => {
     if (gate(flags => flags.enableSuspenseList)) {
       SuspenseList = React.SuspenseList;
     }
-    PropTypes = require('prop-types');
     useActionState = React.useActionState;
 
     ({
@@ -2652,93 +2650,6 @@ describe('ReactDOMFizzServer', () => {
           <span>Hello</span>
           <span>World</span>
         </div>
-      </div>,
-    );
-  });
-
-  // @gate !disableLegacyContext
-  it('should can suspend in a class component with legacy context', async () => {
-    class TestProvider extends React.Component {
-      static childContextTypes = {
-        test: PropTypes.string,
-      };
-      state = {ctxToSet: null};
-      static getDerivedStateFromProps(props, state) {
-        return {ctxToSet: props.ctx};
-      }
-      getChildContext() {
-        return {
-          test: this.state.ctxToSet,
-        };
-      }
-      render() {
-        return this.props.children;
-      }
-    }
-
-    class TestConsumer extends React.Component {
-      static contextTypes = {
-        test: PropTypes.string,
-      };
-      render() {
-        const child = (
-          <b>
-            <Text text={this.context.test} />
-          </b>
-        );
-        if (this.props.prefix) {
-          return (
-            <>
-              {readText(this.props.prefix)}
-              {child}
-            </>
-          );
-        }
-        return child;
-      }
-    }
-
-    await act(() => {
-      const {pipe} = renderToPipeableStream(
-        <TestProvider ctx="A">
-          <div>
-            <Suspense
-              fallback={
-                <>
-                  <Text text="Loading: " />
-                  <TestConsumer />
-                </>
-              }>
-              <TestProvider ctx="B">
-                <TestConsumer prefix="Hello: " />
-              </TestProvider>
-              <TestConsumer />
-            </Suspense>
-          </div>
-        </TestProvider>,
-      );
-      pipe(writable);
-    });
-    assertConsoleErrorDev([
-      'TestProvider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)\n' +
-        '    in TestProvider (at **)',
-      'TestConsumer uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)\n' +
-        '    in TestConsumer (at **)',
-    ]);
-    expect(getVisibleChildren(container)).toEqual(
-      <div>
-        Loading: <b>A</b>
-      </div>,
-    );
-    await act(() => {
-      resolveText('Hello: ');
-    });
-    expect(getVisibleChildren(container)).toEqual(
-      <div>
-        Hello: <b>B</b>
-        <b>A</b>
       </div>,
     );
   });

@@ -10,7 +10,6 @@
 import {emptyContextObject} from './ReactFizzLegacyContext';
 import {readContext} from './ReactFizzNewContext';
 
-import {disableLegacyContext} from 'shared/ReactFeatureFlags';
 import {get as getInstance, set as setInstance} from 'shared/ReactInstanceMap';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
 import {REACT_CONTEXT_TYPE, REACT_CONSUMER_TYPE} from 'shared/ReactSymbols';
@@ -25,7 +24,6 @@ let didWarnAboutGetSnapshotBeforeUpdateWithoutDidUpdate;
 let didWarnAboutLegacyLifecyclesAndDerivedState;
 let didWarnAboutUndefinedDerivedState;
 let didWarnAboutDirectlyAssigningPropsToState;
-let didWarnAboutContextTypeAndContextTypes;
 let didWarnAboutContextTypes;
 let didWarnAboutChildContextTypes;
 let didWarnAboutInvalidateContextType;
@@ -37,7 +35,6 @@ if (__DEV__) {
   didWarnAboutLegacyLifecyclesAndDerivedState = new Set<string>();
   didWarnAboutDirectlyAssigningPropsToState = new Set<string>();
   didWarnAboutUndefinedDerivedState = new Set<string>();
-  didWarnAboutContextTypeAndContextTypes = new Set<mixed>();
   didWarnAboutContextTypes = new Set<mixed>();
   didWarnAboutChildContextTypes = new Set<mixed>();
   didWarnAboutInvalidateContextType = new Set<mixed>();
@@ -167,11 +164,7 @@ function applyDerivedStateFromProps(
   return newState;
 }
 
-export function constructClassInstance(
-  ctor: any,
-  props: any,
-  maskedLegacyContext: any,
-): any {
+export function constructClassInstance(ctor: any, props: any): any {
   let context = emptyContextObject;
   const contextType = ctor.contextType;
 
@@ -215,8 +208,6 @@ export function constructClassInstance(
 
   if (typeof contextType === 'object' && contextType !== null) {
     context = readContext(contextType as any);
-  } else if (!disableLegacyContext) {
-    context = maskedLegacyContext;
   }
 
   const instance = new ctor(props, context);
@@ -362,62 +353,22 @@ function checkClassInstance(instance: any, ctor: any, newProps: any) {
       );
     }
 
-    if (disableLegacyContext) {
-      if (ctor.childContextTypes && !didWarnAboutChildContextTypes.has(ctor)) {
-        didWarnAboutChildContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy childContextTypes API which was removed in React 19. ' +
-            'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-      if (ctor.contextTypes && !didWarnAboutContextTypes.has(ctor)) {
-        didWarnAboutContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy contextTypes API which was removed in React 19. ' +
-            'Use React.createContext() with static contextType instead. ' +
-            '(https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-    } else {
-      if (instance.contextTypes) {
-        console.error(
-          'contextTypes was defined as an instance property on %s. Use a static ' +
-            'property to define contextTypes instead. (https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-
-      if (
-        ctor.contextType &&
-        ctor.contextTypes &&
-        !didWarnAboutContextTypeAndContextTypes.has(ctor)
-      ) {
-        didWarnAboutContextTypeAndContextTypes.add(ctor);
-        console.error(
-          '%s declares both contextTypes and contextType static properties. ' +
-            'The legacy contextTypes property will be ignored.',
-          name,
-        );
-      }
-      if (ctor.childContextTypes && !didWarnAboutChildContextTypes.has(ctor)) {
-        didWarnAboutChildContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy childContextTypes API which will soon be removed. ' +
-            'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
-      if (ctor.contextTypes && !didWarnAboutContextTypes.has(ctor)) {
-        didWarnAboutContextTypes.add(ctor);
-        console.error(
-          '%s uses the legacy contextTypes API which will soon be removed. ' +
-            'Use React.createContext() with static contextType instead. ' +
-            '(https://react.dev/link/legacy-context)',
-          name,
-        );
-      }
+    if (ctor.childContextTypes && !didWarnAboutChildContextTypes.has(ctor)) {
+      didWarnAboutChildContextTypes.add(ctor);
+      console.error(
+        '%s uses the legacy childContextTypes API which was removed in React 19. ' +
+          'Use React.createContext() instead. (https://react.dev/link/legacy-context)',
+        name,
+      );
+    }
+    if (ctor.contextTypes && !didWarnAboutContextTypes.has(ctor)) {
+      didWarnAboutContextTypes.add(ctor);
+      console.error(
+        '%s uses the legacy contextTypes API which was removed in React 19. ' +
+          'Use React.createContext() with static contextType instead. ' +
+          '(https://react.dev/link/legacy-context)',
+        name,
+      );
     }
 
     if (typeof instance.componentShouldUpdate === 'function') {
@@ -587,7 +538,6 @@ function processUpdateQueue(
   internalInstance: InternalInstance,
   inst: any,
   props: any,
-  maskedLegacyContext: any,
 ): void {
   if (internalInstance.queue !== null && internalInstance.queue.length > 0) {
     const oldQueue = internalInstance.queue;
@@ -604,7 +554,7 @@ function processUpdateQueue(
         const partial = oldQueue[i];
         const partialState =
           typeof partial === 'function'
-            ? partial.call(inst, nextState, props, maskedLegacyContext)
+            ? partial.call(inst, nextState, props)
             : partial;
         if (partialState != null) {
           if (dontMutate) {
@@ -627,7 +577,6 @@ export function mountClassInstance(
   instance: any,
   ctor: any,
   newProps: any,
-  maskedLegacyContext: any,
 ): void {
   if (__DEV__) {
     checkClassInstance(instance, ctor, newProps);
@@ -650,10 +599,8 @@ export function mountClassInstance(
   const contextType = ctor.contextType;
   if (typeof contextType === 'object' && contextType !== null) {
     instance.context = readContext(contextType);
-  } else if (disableLegacyContext) {
-    instance.context = emptyContextObject;
   } else {
-    instance.context = maskedLegacyContext;
+    instance.context = emptyContextObject;
   }
 
   if (__DEV__) {
@@ -693,11 +640,6 @@ export function mountClassInstance(
     callComponentWillMount(ctor, instance);
     // If we had additional state updates during this life-cycle, let's
     // process them now.
-    processUpdateQueue(
-      internalInstance,
-      instance,
-      newProps,
-      maskedLegacyContext,
-    );
+    processUpdateQueue(internalInstance, instance, newProps);
   }
 }

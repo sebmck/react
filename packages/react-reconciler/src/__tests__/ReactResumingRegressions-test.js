@@ -16,7 +16,6 @@ let React;
 let ReactNoop;
 let Scheduler;
 let act;
-let assertConsoleErrorDev;
 let assertLog;
 let waitFor;
 let waitForAll;
@@ -37,7 +36,6 @@ describe('ReactResumingRegressions', () => {
 
     const InternalTestUtils = require('internal-test-utils');
     act = InternalTestUtils.act;
-    assertConsoleErrorDev = InternalTestUtils.assertConsoleErrorDev;
     assertLog = InternalTestUtils.assertLog;
     waitFor = InternalTestUtils.waitFor;
     waitForAll = InternalTestUtils.waitForAll;
@@ -854,67 +852,6 @@ describe('ReactResumingRegressions', () => {
     expect(refB.current).not.toBe(null);
   });
 
-  // @gate !disableLegacyContext
-  it('renders again if a legacy context changed', async () => {
-    let setTheme;
-    class Provider extends React.Component {
-      state = {theme: 'light'};
-      static childContextTypes = {theme() {}};
-      getChildContext() {
-        return {theme: this.state.theme};
-      }
-      render() {
-        setTheme = theme => this.setState({theme});
-        return this.props.children;
-      }
-    }
-    class Themed extends React.Component {
-      static contextTypes = {theme() {}};
-      render() {
-        Scheduler.log(this.context.theme);
-        return this.context.theme;
-      }
-    }
-    function Text({text}) {
-      Scheduler.log(text);
-      return text;
-    }
-    let setShow;
-    function Page() {
-      const [show, _setShow] = useState(false);
-      setShow = _setShow;
-      return show ? (
-        <>
-          <Themed />
-          <Text text="A" />
-        </>
-      ) : null;
-    }
-    const root = ReactNoop.createRoot();
-    await act(() =>
-      root.render(
-        <Provider>
-          <Page />
-        </Provider>,
-      ),
-    );
-    assertConsoleErrorDev([
-      'Provider uses the legacy childContextTypes API which will soon be removed. ' +
-        'Use React.createContext() instead. (https://react.dev/link/legacy-context)' +
-        '\n    in Provider (at **)',
-    ]);
-    startTransition(() => setShow(true));
-    await waitFor(['light']);
-    assertConsoleErrorDev([
-      'Themed uses the legacy contextTypes API which will soon be removed. ' +
-        'Use React.createContext() with static contextType instead. (https://react.dev/link/legacy-context)' +
-        '\n    in Page (at **)',
-    ]);
-    ReactNoop.flushSync(() => setTheme('dark'));
-    await waitForAll(['dark', 'A']);
-    expect(root).toMatchRenderedOutput('darkA');
-  });
-
   describe('with several paused renders or updates in between', () => {
     function createApp() {
       const app = {log: [], suspended: new Map()};
@@ -1312,7 +1249,9 @@ describe('ReactResumingRegressions', () => {
         startTransition(() =>
           second.render([
             <Other key="a" />,
-            <suspensey-thing key="b" src="A" timeout={100} />,
+            <React.ViewTransition key="b">
+              <suspensey-thing src="A" timeout={100} />
+            </React.ViewTransition>,
           ]),
         ),
       );
@@ -1320,7 +1259,6 @@ describe('ReactResumingRegressions', () => {
       first = ReactNoop.createRoot();
     }
 
-    // @gate enableSuspenseyImages
     it('still cleans up what was deleted', async () => {
       await createRoots();
       function Child() {
@@ -1346,7 +1284,6 @@ describe('ReactResumingRegressions', () => {
       expect(log).toEqual(['cleanup']);
     });
 
-    // @gate enableSuspenseyImages
     it('does not create what is next to a deleted component again', async () => {
       await createRoots();
       function Child() {
@@ -1371,7 +1308,6 @@ describe('ReactResumingRegressions', () => {
       );
     });
 
-    // @gate enableSuspenseyImages
     it('calls componentDidUpdate with the previous props', async () => {
       await createRoots();
       function Notifier({count}) {

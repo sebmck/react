@@ -13,19 +13,10 @@ import type {AnyNativeEvent} from '../../events/PluginModuleType';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import {simpleEvents, registerSimpleEvents} from '../DOMEventProperties';
-import {
-  accumulateListeners,
-  accumulateEventHandleNonManagedNodeListeners,
-  queueEvent,
-} from '../DOMPluginEventSystem';
-import {
-  IS_EVENT_HANDLE_NON_MANAGED_NODE,
-  IS_CAPTURE_PHASE,
-} from '../EventSystemFlags';
+import {accumulateListeners, queueEvent} from '../DOMPluginEventSystem';
+import {IS_CAPTURE_PHASE} from '../EventSystemFlags';
 
 import getEventCharCode from '../getEventCharCode';
-
-import {enableCreateEventHandleAPI} from 'shared/ReactFeatureFlags';
 
 function extractEvents(
   dispatchQueue: DispatchQueue,
@@ -60,43 +51,27 @@ function extractEvents(
   const {reactName, type, EventCtor} = simpleEvent;
 
   const inCapturePhase = (eventSystemFlags & IS_CAPTURE_PHASE) !== 0;
-  let listeners;
-  if (
-    enableCreateEventHandleAPI &&
-    eventSystemFlags & IS_EVENT_HANDLE_NON_MANAGED_NODE
-  ) {
-    listeners = accumulateEventHandleNonManagedNodeListeners(
-      // TODO: this cast may not make sense for events like
-      // "focus" where React listens to e.g. "focusin".
-      type as any as DOMEventName,
-      targetContainer,
-      inCapturePhase,
-    );
-  } else {
-    // Some events don't bubble in the browser.
-    // In the past, React has always bubbled them, but this can be surprising.
-    // We're going to try aligning closer to the browser behavior by not bubbling
-    // them in React either. We'll start by not bubbling onScroll, and then expand.
-    const accumulateTargetOnly =
-      !inCapturePhase &&
-      // TODO: ideally, we'd eventually add all events from
-      // nonDelegatedEvents list in DOMPluginEventSystem.
-      // Then we can remove this special list.
-      // This is a breaking change that can wait until React 18.
-      (domEventName === 'scroll' ||
-        domEventName === 'scrollend' ||
-        domEventName === 'toggle' ||
-        domEventName === 'beforetoggle');
+  // Some events don't bubble in the browser.
+  // In the past, React has always bubbled them, but this can be surprising.
+  // We're going to try aligning closer to the browser behavior by not bubbling
+  // them in React either. We'll start by not bubbling onScroll, and then expand.
+  const accumulateTargetOnly =
+    !inCapturePhase &&
+    // TODO: ideally, we'd eventually add all events from
+    // nonDelegatedEvents list in DOMPluginEventSystem.
+    // Then we can remove this special list.
+    // This is a breaking change that can wait until React 18.
+    (domEventName === 'scroll' ||
+      domEventName === 'scrollend' ||
+      domEventName === 'toggle' ||
+      domEventName === 'beforetoggle');
 
-    listeners = accumulateListeners(
-      targetInst,
-      // If the event has no props, there's no prop with this name either.
-      inCapturePhase ? (reactName || '') + 'Capture' : null,
-      inCapturePhase ? null : reactName,
-      accumulateTargetOnly,
-      nativeEvent,
-    );
-  }
+  const listeners = accumulateListeners(
+    targetInst,
+    inCapturePhase ? reactName + 'Capture' : null,
+    inCapturePhase ? null : reactName,
+    accumulateTargetOnly,
+  );
   queueEvent(
     dispatchQueue,
     listeners,

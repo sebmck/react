@@ -14,7 +14,6 @@ describe('ReactDOMComponent', () => {
   let ReactDOM;
   let ReactDOMClient;
   let ReactDOMServer;
-  const ReactFeatureFlags = require('shared/ReactFeatureFlags');
 
   let act;
   let assertLog;
@@ -3832,27 +3831,14 @@ describe('ReactDOMComponent', () => {
 
       innerRef.current.click();
 
-      if (ReactFeatureFlags.enableLegacyFBSupport) {
-        // The order will change here, as the legacy FB support adds
-        // the event listener onto the document after the one above has.
-        expect(eventOrder).toEqual([
-          'document capture',
-          'outer capture',
-          'inner capture',
-          'document bubble',
-          'inner bubble',
-          'outer bubble',
-        ]);
-      } else {
-        expect(eventOrder).toEqual([
-          'document capture',
-          'outer capture',
-          'inner capture',
-          'inner bubble',
-          'outer bubble',
-          'document bubble',
-        ]);
-      }
+      expect(eventOrder).toEqual([
+        'document capture',
+        'outer capture',
+        'inner capture',
+        'inner bubble',
+        'outer bubble',
+        'document bubble',
+      ]);
     } finally {
       document.body.removeChild(container);
     }

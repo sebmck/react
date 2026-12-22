@@ -337,10 +337,8 @@ function reactPromiseThen<T>(
   // might put us back into one of the other states.
   switch (chunk.status) {
     case RESOLVED_MODEL:
-      initializeModelChunk(chunk);
-      break;
     case RESOLVED_MODULE:
-      initializeModuleChunk(chunk);
+      readResolvedChunk(chunk);
       break;
     case RESOLVED_LEDGER:
       initializeLedgerChunk(chunk);
@@ -518,10 +516,8 @@ function readChunk<T>(chunk: SomeChunk<T>): T {
   // might put us back into one of the other states.
   switch (chunk.status) {
     case RESOLVED_MODEL:
-      initializeModelChunk(chunk);
-      break;
     case RESOLVED_MODULE:
-      initializeModuleChunk(chunk);
+      readResolvedChunk(chunk);
       break;
     case RESOLVED_LEDGER:
       initializeLedgerChunk(chunk);
@@ -1118,6 +1114,26 @@ type InitializationHandler =
 let initializingHandler: null | InitializationHandler = null;
 let initializingChunk: null | BlockedChunk<any> = null;
 let isInitializingDebugInfo: boolean = false;
+// Whether a chunk is being read by something that can already be deep in the
+// stack, like a component. If the stack overflows then, the chunk isn't at fault,
+// and reading it again from higher up works. Fizz does that.
+let isReadingChunk: boolean = false;
+
+function readResolvedChunk<T>(
+  chunk: ResolvedModelChunk<T> | ResolvedModuleChunk<T>,
+): void {
+  const prevIsReadingChunk = isReadingChunk;
+  isReadingChunk = true;
+  try {
+    if (chunk.status === RESOLVED_MODEL) {
+      initializeModelChunk(chunk);
+    } else {
+      initializeModuleChunk(chunk);
+    }
+  } finally {
+    isReadingChunk = prevIsReadingChunk;
+  }
+}
 
 function initializeDebugChunk(
   response: Response,
@@ -1193,6 +1209,15 @@ function initializeDebugChunk(
         }
       }
     } catch (error) {
+      if (
+        isReadingChunk &&
+        typeof error === 'object' &&
+        error !== null &&
+        error.message === 'Maximum call stack size exceeded'
+      ) {
+        // It can be read again.
+        throw error;
+      }
       triggerErrorOnChunk(response, chunk, error);
     } finally {
       isInitializingDebugInfo = prevIsInitializingDebugInfo;
@@ -1342,20 +1367,41 @@ function completeChunkInitialization<T>(
 function initializeModelChunk<T>(chunk: ResolvedModelChunk<T>): void {
   const prevHandler = initializingHandler;
   const prevChunk = initializingChunk;
+  const canReadAgain = isReadingChunk;
 
   const resolvedModel = chunk.value;
-  const response = chunk.reason[RESPONSE_SYMBOL];
-
-  const cyclicChunk = beginChunkInitialization(response, chunk);
+  const resolvedReason = chunk.reason;
+  const response = resolvedReason[RESPONSE_SYMBOL];
 
   try {
+    const cyclicChunk = beginChunkInitialization(response, chunk);
     const value: T = parseModel(response, resolvedModel);
+    // This can continue with other chunks, and each of them has to get a result.
+    isReadingChunk = false;
     completeChunkInitialization(response, cyclicChunk, value);
   } catch (error) {
+    // This can't call anything, since that could overflow the stack again.
+    if (
+      canReadAgain &&
+      typeof error === 'object' &&
+      error !== null &&
+      error.message === 'Maximum call stack size exceeded' &&
+      ((chunk as any).status === RESOLVED_MODEL ||
+        // If something waits for this chunk already, it needs a result.
+        ((chunk as any).status === BLOCKED &&
+          (chunk as any).value === null &&
+          (chunk as any).reason === null))
+    ) {
+      chunk.status = RESOLVED_MODEL;
+      chunk.value = resolvedModel;
+      chunk.reason = resolvedReason;
+      throw error;
+    }
     const erroredChunk: ErroredChunk<T> = chunk as any;
     erroredChunk.status = ERRORED;
     erroredChunk.reason = error;
   } finally {
+    isReadingChunk = canReadAgain;
     initializingHandler = prevHandler;
     if ((enableProfilerTimer && enableComponentPerformanceTrack) || __DEV__) {
       initializingChunk = prevChunk;
@@ -1533,6 +1579,15 @@ function initializeModuleChunk<T>(chunk: ResolvedModuleChunk<T>): void {
     initializedChunk.value = value;
     initializedChunk.reason = null;
   } catch (error) {
+    if (
+      isReadingChunk &&
+      typeof error === 'object' &&
+      error !== null &&
+      error.message === 'Maximum call stack size exceeded'
+    ) {
+      // It can be read again.
+      throw error;
+    }
     const erroredChunk: ErroredChunk<T> = chunk as any;
     erroredChunk.status = ERRORED;
     erroredChunk.reason = error;

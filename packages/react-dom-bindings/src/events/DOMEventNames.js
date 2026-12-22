@@ -9,12 +9,10 @@
 
 export type DOMEventName =
   | 'abort'
-  | 'afterblur' // Not a real event. This is used by event experiments.
   | 'animationcancel'
   | 'animationend'
   | 'animationiteration'
   | 'animationstart'
-  | 'beforeblur' // Not a real event. This is used by event experiments.
   | 'beforeinput'
   | 'beforetoggle'
   | 'blur'

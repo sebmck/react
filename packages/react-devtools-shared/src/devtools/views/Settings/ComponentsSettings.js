@@ -39,8 +39,6 @@ import {
   ElementTypeOtherOrUnknown,
   ElementTypeProfiler,
   ElementTypeSuspense,
-  ElementTypeActivity,
-  ElementTypeViewTransition,
 } from 'react-devtools-shared/src/frontend/types';
 
 import styles from './SettingsShared.css';
@@ -54,8 +52,6 @@ import type {
   RegExpComponentFilter,
   EnvironmentNameComponentFilter,
 } from 'react-devtools-shared/src/frontend/types';
-import {isInternalFacebookBuild} from 'react-devtools-feature-flags';
-
 export default function ComponentsSettings({
   environmentNames,
 }: {
@@ -448,9 +444,6 @@ export default function ComponentsSettings({
                         parseInt(currentTarget.value, 10) as any as ElementType,
                       )
                     }>
-                    {isInternalFacebookBuild && (
-                      <option value={ElementTypeActivity}>activity</option>
-                    )}
                     <option value={ElementTypeClass}>class</option>
                     <option value={ElementTypeContext}>context</option>
                     <option value={ElementTypeFunction}>function</option>
@@ -464,11 +457,6 @@ export default function ComponentsSettings({
                     <option value={ElementTypeOtherOrUnknown}>other</option>
                     <option value={ElementTypeProfiler}>profiler</option>
                     <option value={ElementTypeSuspense}>suspense</option>
-                    {isInternalFacebookBuild && (
-                      <option value={ElementTypeViewTransition}>
-                        view transition
-                      </option>
-                    )}
                   </select>
                 )}
                 {(componentFilter.type === ComponentFilterLocation ||

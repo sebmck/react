@@ -601,55 +601,6 @@ describe('ReactResumingFeatures', () => {
         </>,
       );
     });
-
-    // @gate !disableLegacyContext
-    it('gets the legacy context from when it is shown', async () => {
-      const {Data, resolve} = createData();
-      let provider;
-      class Provider extends React.Component {
-        static childContextTypes = {theme: () => null};
-        state = {theme: 'light'};
-        getChildContext() {
-          return {theme: this.state.theme};
-        }
-        render() {
-          provider = this;
-          return this.props.children;
-        }
-      }
-      class Consumer extends React.Component {
-        static contextTypes = {theme: () => null};
-        render() {
-          return <b>{this.context.theme}</b>;
-        }
-      }
-      if (__DEV__) {
-        // Legacy context is deprecated.
-        spyOnDev(console, 'error').mockImplementation(() => {});
-      }
-      const root = ReactNoop.createRoot();
-      await act(() =>
-        root.render(
-          <Provider>
-            <React.Suspense fallback="loading">
-              <Consumer />
-              <Data />
-            </React.Suspense>
-          </Provider>,
-        ),
-      );
-      await act(() => provider.setState({theme: 'dark'}));
-      await act(() => resolve());
-      if (__DEV__) {
-        console.error.mockRestore();
-      }
-      expect(root).toMatchRenderedOutput(
-        <>
-          <b>dark</b>
-          <i>data</i>
-        </>,
-      );
-    });
   });
 
   // @gate enableProfilerTimer && enableProfilerCommitHooks

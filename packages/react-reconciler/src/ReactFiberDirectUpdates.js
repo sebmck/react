@@ -1522,25 +1522,6 @@ export function discardDirectUpdates(workInProgress: Fiber): void {
   }
 }
 
-// If a node is inside of something that this list removes, returns that.
-export function findRemovedParent(
-  finishedWork: Fiber,
-  node: Fiber,
-): Fiber | null {
-  const updates = getDirectUpdates(finishedWork);
-  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
-    const removed: Fiber = updates[i];
-    let parent: Fiber | null = updates[i + 3] === Removed ? node : null;
-    while (parent !== null) {
-      if (parent === removed) {
-        return removed;
-      }
-      parent = parent.return;
-    }
-  }
-  return null;
-}
-
 export function clearDirectUpdates(workInProgress: Fiber): void {
   if (hasDirectUpdates(workInProgress)) {
     setDirectUpdates(workInProgress, null);

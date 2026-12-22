@@ -108,11 +108,6 @@ import {
   mountClassInstance,
 } from './ReactFizzClassComponent';
 import {
-  getMaskedContext,
-  processChildContext,
-  emptyContextObject,
-} from './ReactFizzLegacyContext';
-import {
   readContext,
   rootContextSnapshot,
   switchContext,
@@ -164,7 +159,6 @@ import {
   REACT_PORTAL_TYPE,
   REACT_LAZY_TYPE,
   REACT_SUSPENSE_TYPE,
-  REACT_LEGACY_HIDDEN_TYPE,
   REACT_STRICT_MODE_TYPE,
   REACT_PROFILER_TYPE,
   REACT_SUSPENSE_LIST_TYPE,
@@ -173,7 +167,6 @@ import {
   REACT_MEMO_TYPE,
   REACT_CONTEXT_TYPE,
   REACT_CONSUMER_TYPE,
-  REACT_SCOPE_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
   REACT_OPTIMISTIC_KEY,
@@ -182,11 +175,7 @@ import {
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
   disableClientCache,
-  disableLegacyContext,
-  disableLegacyContextForFunctionComponents,
-  enableScopeAPI,
   enableAsyncIterableChildren,
-  enableViewTransition,
   enableViewTransitionParentEnterExit,
   enableFizzBlockingRender,
   enableCPUSuspense,
@@ -249,10 +238,6 @@ type PostponedHoles = {
   rootSlots: ResumeSlots,
 };
 
-type LegacyContext = {
-  [key: string]: any,
-};
-
 type SuspenseListRow = {
   pendingTasks: number, // The number of tasks, previous rows and inner suspense boundaries blocking this row.
   boundaries: null | Array<SuspenseBoundary>, // The boundaries in this row waiting to be unblocked by the previous row. (null means this row is not blocked)
@@ -313,7 +298,6 @@ type RenderTask = {
   row: null | SuspenseListRow, // the current SuspenseList row that this is rendering inside
   componentStack: null | ComponentStackNode, // stack frame description of the currently rendering component
   thenableState: null | ThenableState,
-  legacyContext: LegacyContext, // the current legacy context that this task is executing in
   debugTask: null | ConsoleTask, // DEV only
   // DON'T ANY MORE FIELDS. We at 16 in prod already which otherwise requires converting to a constructor.
   // Consider splitting into multiple objects or consolidating some fields.
@@ -344,7 +328,6 @@ type ReplayTask = {
   row: null | SuspenseListRow, // the current SuspenseList row that this is rendering inside
   componentStack: null | ComponentStackNode, // stack frame description of the currently rendering component
   thenableState: null | ThenableState,
-  legacyContext: LegacyContext, // the current legacy context that this task is executing in
   debugTask: null | ConsoleTask, // DEV only
 };
 
@@ -683,7 +666,6 @@ export function createRequest(
     emptyTreeContext,
     null,
     null,
-    emptyContextObject,
     null,
   );
   pushComponentStack(rootTask);
@@ -787,7 +769,6 @@ export function resumeRequest(
       emptyTreeContext,
       null,
       null,
-      emptyContextObject,
       null,
     );
     pushComponentStack(rootTask);
@@ -815,7 +796,6 @@ export function resumeRequest(
     emptyTreeContext,
     null,
     null,
-    emptyContextObject,
     null,
   );
   pushComponentStack(rootTask);
@@ -1021,7 +1001,6 @@ function createRenderTask(
   treeContext: TreeContext,
   row: null | SuspenseListRow,
   componentStack: null | ComponentStackNode,
-  legacyContext: LegacyContext,
   debugTask: null | ConsoleTask,
 ): RenderTask {
   request.allPendingTasks++;
@@ -1054,9 +1033,6 @@ function createRenderTask(
     componentStack,
     thenableState,
   } as any;
-  if (!disableLegacyContext) {
-    task.legacyContext = legacyContext;
-  }
   if (__DEV__) {
     task.debugTask = debugTask;
   }
@@ -1079,7 +1055,6 @@ function createReplayTask(
   treeContext: TreeContext,
   row: null | SuspenseListRow,
   componentStack: null | ComponentStackNode,
-  legacyContext: LegacyContext,
   debugTask: null | ConsoleTask,
 ): ReplayTask {
   request.allPendingTasks++;
@@ -1113,9 +1088,6 @@ function createReplayTask(
     componentStack,
     thenableState,
   } as any;
-  if (!disableLegacyContext) {
-    task.legacyContext = legacyContext;
-  }
   if (__DEV__) {
     task.debugTask = debugTask;
   }
@@ -1743,7 +1715,6 @@ function renderSuspenseBoundary(
       task.treeContext,
       null, // The row gets reset inside the Suspense boundary.
       suspenseComponentStack,
-      !disableLegacyContext ? task.legacyContext : emptyContextObject,
       __DEV__ ? task.debugTask : null,
     );
     pushComponentStack(suspendedPrimaryTask);
@@ -1883,7 +1854,6 @@ function renderSuspenseBoundary(
       replaceSuspenseComponentStackWithSuspenseFallbackStack(
         task.componentStack,
       ),
-      !disableLegacyContext ? task.legacyContext : emptyContextObject,
       __DEV__ ? task.debugTask : null,
     );
     pushComponentStack(suspendedFallbackTask);
@@ -2049,7 +2019,6 @@ function replaySuspenseBoundary(
     task.treeContext,
     task.row,
     replaceSuspenseComponentStackWithSuspenseFallbackStack(task.componentStack),
-    !disableLegacyContext ? task.legacyContext : emptyContextObject,
     __DEV__ ? task.debugTask : null,
   );
 
@@ -2714,23 +2683,6 @@ function finishClassComponent(
     }
   }
 
-  if (!disableLegacyContext) {
-    const childContextTypes = Component.childContextTypes;
-    if (childContextTypes !== null && childContextTypes !== undefined) {
-      const previousContext = task.legacyContext;
-      const mergedContext = processChildContext(
-        instance,
-        Component,
-        previousContext,
-        childContextTypes,
-      );
-      task.legacyContext = mergedContext;
-      renderNodeDestructive(request, task, nextChildren, -1);
-      task.legacyContext = previousContext;
-      return;
-    }
-  }
-
   const prevKeyPath = task.keyPath;
   task.keyPath = keyPath;
   renderNodeDestructive(request, task, nextChildren, -1);
@@ -2772,13 +2724,9 @@ export function resolveClassComponentProps(
   return newProps;
 }
 
-function createClassInstance(
-  Component: any,
-  props: any,
-  maskedContext: any,
-): any {
-  const instance = constructClassInstance(Component, props, maskedContext);
-  mountClassInstance(instance, Component, props, maskedContext);
+function createClassInstance(Component: any, props: any): any {
+  const instance = constructClassInstance(Component, props);
+  mountClassInstance(instance, Component, props);
   return instance;
 }
 
@@ -2790,15 +2738,12 @@ function renderClassComponent(
   props: any,
 ): void {
   const resolvedProps = resolveClassComponentProps(Component, props);
-  const maskedContext = !disableLegacyContext
-    ? getMaskedContext(Component, task.legacyContext)
-    : undefined;
   const instance = __DEV__
     ? runInDebugTaskDEV(
         task,
-        createClassInstance.bind(null, Component, resolvedProps, maskedContext),
+        createClassInstance.bind(null, Component, resolvedProps),
       )
-    : createClassInstance(Component, resolvedProps, maskedContext);
+    : createClassInstance(Component, resolvedProps);
   finishClassComponent(
     request,
     task,
@@ -2824,10 +2769,6 @@ function renderFunctionComponent(
   Component: any,
   props: any,
 ): void {
-  let legacyContext;
-  if (!disableLegacyContext && !disableLegacyContextForFunctionComponents) {
-    legacyContext = getMaskedContext(Component, task.legacyContext);
-  }
   if (__DEV__) {
     if (
       Component.prototype &&
@@ -2853,7 +2794,7 @@ function renderFunctionComponent(
     keyPath,
     Component,
     props,
-    legacyContext,
+    undefined,
   );
   if (request.aborted) {
     // eslint-disable-next-line no-throw-literal
@@ -2869,21 +2810,12 @@ function renderFunctionComponent(
       const componentName = getComponentNameFromType(Component) || 'Unknown';
       if (!didWarnAboutContextTypes[componentName]) {
         didWarnAboutContextTypes[componentName] = true;
-        if (disableLegacyContext) {
-          console.error(
-            '%s uses the legacy contextTypes API which was removed in React 19. ' +
-              'Use React.createContext() with React.useContext() instead. ' +
-              '(https://react.dev/link/legacy-context)',
-            componentName,
-          );
-        } else {
-          console.error(
-            '%s uses the legacy contextTypes API which will be removed soon. ' +
-              'Use React.createContext() with React.useContext() instead. ' +
-              '(https://react.dev/link/legacy-context)',
-            componentName,
-          );
-        }
+        console.error(
+          '%s uses the legacy contextTypes API which was removed in React 19. ' +
+            'Use React.createContext() with React.useContext() instead. ' +
+            '(https://react.dev/link/legacy-context)',
+          componentName,
+        );
       }
     }
   }
@@ -3278,18 +3210,7 @@ function renderElement(
   }
 
   switch (type) {
-    // LegacyHidden acts the same as a fragment. This only works because we
-    // currently assume that every instance of LegacyHidden is accompanied by a
-    // host component wrapper. In the hidden mode, the host component is given a
-    // `hidden` attribute, which ensures that the initial HTML is not visible.
-    // To support the use of LegacyHidden as a true fragment, without an extra
-    // DOM node, we would have to hide the initial HTML in some other way.
-    // TODO: Delete in LegacyHidden. It's an unstable API only used in the
-    // www build. As a migration step, we could add a special prop to Offscreen
-    // that simulates the old behavior (no hiding, no change to effects).
     // $FlowFixMe[invalid-compare]
-    case REACT_LEGACY_HIDDEN_TYPE:
-    // $FlowFixMe[invalid-compare] -- falls through
     case REACT_STRICT_MODE_TYPE:
     // $FlowFixMe[invalid-compare] -- falls through
     case REACT_PROFILER_TYPE:
@@ -3313,22 +3234,9 @@ function renderElement(
     }
     // $FlowFixMe[invalid-compare]
     case REACT_VIEW_TRANSITION_TYPE: {
-      if (enableViewTransition) {
-        renderViewTransition(request, task, keyPath, props);
-        return;
-      }
+      renderViewTransition(request, task, keyPath, props);
+      return;
       // Fallthrough
-    }
-    // $FlowFixMe[invalid-compare]
-    case REACT_SCOPE_TYPE: {
-      if (enableScopeAPI) {
-        const prevKeyPath = task.keyPath;
-        task.keyPath = keyPath;
-        renderNodeDestructive(request, task, props.children, -1);
-        task.keyPath = prevKeyPath;
-        return;
-      }
-      throw new Error('ReactDOMServer does not yet support scope components.');
     }
     // $FlowFixMe[invalid-compare]
     case REACT_SUSPENSE_TYPE: {
@@ -4535,7 +4443,6 @@ function spawnNewSuspendedReplayTask(
     task.treeContext,
     task.row,
     task.componentStack,
-    !disableLegacyContext ? task.legacyContext : emptyContextObject,
     __DEV__ ? task.debugTask : null,
   );
 }
@@ -4577,7 +4484,6 @@ function spawnNewSuspendedRenderTask(
     task.treeContext,
     task.row,
     task.componentStack,
-    !disableLegacyContext ? task.legacyContext : emptyContextObject,
     __DEV__ ? task.debugTask : null,
   );
 }
@@ -4610,9 +4516,6 @@ function renderNode(
   // Snapshot the current context in case something throws to interrupt the
   // process.
   const previousFormatContext = task.formatContext;
-  const previousLegacyContext = !disableLegacyContext
-    ? task.legacyContext
-    : emptyContextObject;
   const previousContext = task.context;
   const previousKeyPath = task.keyPath;
   const previousTreeContext = task.treeContext;
@@ -4660,9 +4563,6 @@ function renderNode(
           // Restore the context. We assume that this will be restored by the inner
           // functions in case nothing throws so we don't use "finally" here.
           task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
           task.context = previousContext;
           task.keyPath = previousKeyPath;
           task.treeContext = previousTreeContext;
@@ -4697,9 +4597,6 @@ function renderNode(
           // Restore the context. We assume that this will be restored by the inner
           // functions in case nothing throws so we don't use "finally" here.
           task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
           task.context = previousContext;
           task.keyPath = previousKeyPath;
           task.treeContext = previousTreeContext;
@@ -4734,9 +4631,6 @@ function renderNode(
           // Restore the context. We assume that this will be restored by the inner
           // functions in case nothing throws so we don't use "finally" here.
           task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
           task.context = previousContext;
           task.keyPath = previousKeyPath;
           task.treeContext = previousTreeContext;
@@ -4757,9 +4651,73 @@ function renderNode(
     // Render
     const childrenLength = segment.children.length;
     const chunkLength = segment.chunks.length;
+    const previousLastPushedText = segment.lastPushedText;
     try {
       return renderNodeDestructive(request, task, node, childIndex);
     } catch (thrownValue) {
+      if (
+        typeof thrownValue === 'object' &&
+        thrownValue !== null &&
+        thrownValue.message === 'Maximum call stack size exceeded' &&
+        !request.aborted
+      ) {
+        // This was a stack overflow. We do a lot of recursion in React by default for
+        // performance but it can lead to stack overflows in extremely deep trees.
+        // We do have the ability to create a trampoline if this happens which makes
+        // this kind of zero-cost.
+        //
+        // The new task starts with this node again. What the task says it's at can
+        // be anything inside of this node, because the overflow can happen in any
+        // call. Restore it before calling anything, because that can overflow too.
+        // Then the renderNode above us does the same with its own node.
+        segment.children.length = childrenLength;
+        segment.chunks.length = chunkLength;
+        segment.lastPushedText = previousLastPushedText;
+        task.node = node;
+        task.childIndex = childIndex;
+        task.formatContext = previousFormatContext;
+        task.context = previousContext;
+        task.keyPath = previousKeyPath;
+        task.treeContext = previousTreeContext;
+        task.componentStack = previousComponentStack;
+        if (__DEV__) {
+          task.debugTask = previousDebugTask;
+        }
+        const boundary = task.blockedBoundary;
+        const row = task.row;
+        const allPendingTasks = request.allPendingTasks;
+        const pendingRootTasks = request.pendingRootTasks;
+        const boundaryPendingTasks =
+          boundary === null ? 0 : boundary.pendingTasks;
+        const rowPendingTasks = row === null ? 0 : row.pendingTasks;
+        try {
+          resetHooksState();
+          // Restore all active ReactContexts to what they were before.
+          switchContext(previousContext);
+          const newTask = spawnNewSuspendedRenderTask(
+            request,
+            // $FlowFixMe[incompatible-type]: Refined.
+            task,
+            null,
+          );
+          // Immediately schedule the task for retrying.
+          request.pingedTasks.push(newTask);
+          return;
+        } catch (error) {
+          segment.children.length = childrenLength;
+          segment.lastPushedText = previousLastPushedText;
+          request.allPendingTasks = allPendingTasks;
+          request.pendingRootTasks = pendingRootTasks;
+          if (boundary !== null) {
+            boundary.pendingTasks = boundaryPendingTasks;
+          }
+          if (row !== null) {
+            row.pendingTasks = rowPendingTasks;
+          }
+          throw thrownValue;
+        }
+      }
+
       resetHooksState();
 
       // Reset the write pointers to where we started.
@@ -4800,9 +4758,6 @@ function renderNode(
           // Restore the context. We assume that this will be restored by the inner
           // functions in case nothing throws so we don't use "finally" here.
           task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
           task.context = previousContext;
           task.keyPath = previousKeyPath;
           task.treeContext = previousTreeContext;
@@ -4838,45 +4793,6 @@ function renderNode(
           // Restore the context. We assume that this will be restored by the inner
           // functions in case nothing throws so we don't use "finally" here.
           task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
-          task.context = previousContext;
-          task.keyPath = previousKeyPath;
-          task.treeContext = previousTreeContext;
-          task.componentStack = previousComponentStack;
-          if (__DEV__) {
-            task.debugTask = previousDebugTask;
-          }
-          // Restore all active ReactContexts to what they were before.
-          switchContext(previousContext);
-          return;
-        }
-        if (x.message === 'Maximum call stack size exceeded') {
-          // This was a stack overflow. We do a lot of recursion in React by default for
-          // performance but it can lead to stack overflows in extremely deep trees.
-          // We do have the ability to create a trampoile if this happens which makes
-          // this kind of zero-cost.
-          const thenableState =
-            thrownValue === SuspenseException
-              ? getThenableStateAfterSuspending()
-              : null;
-          const newTask = spawnNewSuspendedRenderTask(
-            request,
-            // $FlowFixMe[incompatible-type]: Refined.
-            task,
-            thenableState,
-          );
-
-          // Immediately schedule the task for retrying.
-          request.pingedTasks.push(newTask);
-
-          // Restore the context. We assume that this will be restored by the inner
-          // functions in case nothing throws so we don't use "finally" here.
-          task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
           task.context = previousContext;
           task.keyPath = previousKeyPath;
           task.treeContext = previousTreeContext;
@@ -4895,9 +4811,6 @@ function renderNode(
   // Restore the context. We assume that this will be restored by the inner
   // functions in case nothing throws so we don't use "finally" here.
   task.formatContext = previousFormatContext;
-  if (!disableLegacyContext) {
-    task.legacyContext = previousLegacyContext;
-  }
   task.context = previousContext;
   task.keyPath = previousKeyPath;
   task.treeContext = previousTreeContext;

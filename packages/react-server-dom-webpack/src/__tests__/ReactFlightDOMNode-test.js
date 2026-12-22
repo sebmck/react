@@ -3380,4 +3380,80 @@ describe('ReactFlightDOMNode', () => {
     expect(onErrorRef.deref()).toBe(undefined);
     expect(resource).not.toBe(undefined);
   });
+
+  it.each(['a lazy element', 'a promise'])(
+    'can render %s again if the stack overflowed while it was read',
+    async kind => {
+      if (__DEV__) {
+        // Reading __DEV__ throws a ReferenceError in Jest if the stack is full.
+        return;
+      }
+      const count = 1000;
+      const items = [];
+      async function Item({item}) {
+        await 0;
+        return item;
+      }
+      for (let i = 0; i < count; i++) {
+        // Reading this takes more of the stack than anything that Fizz does.
+        let data = {};
+        for (let j = 0; j < 200; j++) {
+          data = {data};
+        }
+        const item = ReactServer.createElement(
+          'i',
+          {'data-x': data, key: i},
+          i,
+        );
+        items.push(
+          kind === 'a promise'
+            ? Promise.resolve(item)
+            : ReactServer.createElement(Item, {item, key: i}),
+        );
+      }
+      const {pipe} = await serverAct(() =>
+        ReactServerDOMServer.renderToPipeableStream({items}, webpackMap),
+      );
+      const readable = new Stream.PassThrough(streamOptions);
+      const response = ReactServerDOMClient.createFromNodeStream(readable, {
+        moduleMap: {},
+        moduleLoading: webpackModuleLoading,
+      });
+      await serverAct(() => pipe(readable));
+      const model = await response;
+
+      function Read({item}) {
+        return kind === 'a promise' ? use(item) : item;
+      }
+      let tree = null;
+      for (let i = count - 1; i >= 0; i--) {
+        tree = (
+          <div>
+            <Read item={model.items[i]} />
+            {tree}
+          </div>
+        );
+      }
+      const errors = [];
+      const stream = await serverAct(() =>
+        ReactDOMServer.renderToPipeableStream(tree, {
+          onError(error) {
+            errors.push(error.message);
+          },
+        }),
+      );
+      const writable = new Stream.PassThrough();
+      let html = '';
+      writable.setEncoding('utf8');
+      writable.on('data', chunk => {
+        html += chunk;
+      });
+      const ended = new Promise(resolve => writable.on('end', resolve));
+      await serverAct(() => stream.pipe(writable));
+      await ended;
+      expect(errors).toEqual([]);
+      expect(html.match(/<i /g).length).toBe(count);
+      expect(html).toContain('>' + (count - 1));
+    },
+  );
 });
