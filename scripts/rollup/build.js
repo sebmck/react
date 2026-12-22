@@ -1,15 +1,7 @@
 'use strict';
 
-const closure = require('./plugins/closure-plugin');
 const shortenHydrationNames = require('./plugins/hydration-names-plugin');
-const {
-  groupFunctions,
-  simplify,
-  declareVariablesOnce,
-} = require('./plugins/compression-plugins');
-const replace = require('@rollup/plugin-replace');
 const chalk = require('chalk');
-const resolve = require('@rollup/plugin-node-resolve').nodeResolve;
 const fs = require('fs');
 const {performance} = require('perf_hooks');
 const argv = require('minimist')(process.argv.slice(2));
@@ -25,7 +17,6 @@ const externalRuntime = require('./plugins/external-runtime-plugin');
 const Packaging = require('./packaging');
 const {selectShard, writeShardTimings} = require('./sharding');
 const {asyncRimRaf} = require('./utils');
-const codeFrame = require('@babel/code-frame').default;
 const Wrappers = require('./wrappers');
 const {
   isESModuleOfApp,
@@ -132,7 +123,7 @@ const babelPlugins = [
   // TODO: Remove array destructuring from the source. Requires runtime.
   ['@babel/plugin-transform-destructuring', {loose: true, useBuiltIns: true}],
   // Transform Object spread to shared/assign
-  require('../babel/transform-object-assign'),
+  require.resolve('../babel/transform-object-assign'),
 ];
 
 const babelToES5Plugins = [
@@ -342,6 +333,7 @@ function getPlugins(
     const getFileTransforms = () => {
       const babel = require('@rollup/plugin-babel').babel;
       const flowRemoveTypes = require('flow-remove-types');
+      const replace = require('@rollup/plugin-replace');
       const stripBanner = require('rollup-plugin-strip-banner');
       return [
         {
@@ -415,7 +407,7 @@ function getPlugins(
       resolveOwnPackages(),
       // Use Node resolution mechanism. Rolldown can do this itself, and faster.
       !IS_FAST_BUILD &&
-        resolve({
+        require('@rollup/plugin-node-resolve').nodeResolve({
           // `external` rollup config takes care of marking builtins as externals
           preferBuiltins: false,
         }),
@@ -449,7 +441,8 @@ function getPlugins(
           );
         },
       },
-      needsCompression && groupFunctions(),
+      needsCompression &&
+        require('./plugins/compression-plugins').groupFunctions(),
       // For production builds, compile with Closure. We do this even for the
       // "non-minified" production builds because Closure is much better at
       // minification than what most applications use. During this step, we do
@@ -466,7 +459,7 @@ function getPlugins(
       // are only for whitespace and symbol renaming; they don't map back to
       // before Closure was applied.
       needsMinifiedByClosure &&
-        closure({
+        require('./plugins/closure-plugin')({
           compilation_level: 'SIMPLE',
           language_in: 'ECMASCRIPT_2020',
           language_out:
@@ -499,8 +492,9 @@ function getPlugins(
           // takes care of it.
           renaming: false,
         }),
-      needsCompression && simplify(),
-      needsCompression && declareVariablesOnce(),
+      needsCompression && require('./plugins/compression-plugins').simplify(),
+      needsCompression &&
+        require('./plugins/compression-plugins').declareVariablesOnce(),
       needsMinifiedByClosure &&
         // Add the whitespace back
         require('rollup-plugin-prettier')({
@@ -835,6 +829,7 @@ function handleRollupError(error) {
     const rawLines = fs.readFileSync(file, 'utf-8');
     // column + 1 is required due to rollup counting column start position from 0
     // whereas babel-code-frame counts from 1
+    const codeFrame = require('@babel/code-frame').default;
     const frame = codeFrame(rawLines, line, column + 1, {
       highlightCode: true,
     });
