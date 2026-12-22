@@ -4622,4 +4622,28 @@ describe('ReactFlight', () => {
       expect(info).not.toBe(null);
     },
   );
+
+  // @gate __DEV__
+  it('turns file paths from a server on Windows into file URLs', async () => {
+    const error = new Error('hi');
+    error.stack =
+      'Error: hi\n' +
+      '    at one (C:\\my app\\index.js:10:5)\n' +
+      '    at two (d:/app/index.js:10:5)';
+    function App() {
+      throw error;
+    }
+    const transport = ReactNoopFlightServer.render(
+      ReactServer.createElement(App),
+      {onError() {}},
+    );
+    let clientError;
+    try {
+      await ReactNoopFlightClient.read(transport);
+    } catch (x) {
+      clientError = x;
+    }
+    expect(clientError.stack).toContain('file:///C:/my%20app/index.js');
+    expect(clientError.stack).toContain('file:///d:/app/index.js');
+  });
 });

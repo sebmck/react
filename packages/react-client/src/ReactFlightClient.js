@@ -76,6 +76,8 @@ import {
 
 import {readTemporaryReference} from './ReactFlightTemporaryReferences';
 
+import {getFileURL} from './ReactFlightFileURL';
+
 import {
   markAllTracksInOrder,
   logComponentRender,
@@ -4873,13 +4875,7 @@ function createFakeFunction<T>(
     code = comment + code;
   }
 
-  if (filename.startsWith('/')) {
-    // If the filename starts with `/` we assume that it is a file system file
-    // rather than relative to the current host. Since on the server fully qualified
-    // stack traces use the file path.
-    // TODO: What does this look like on Windows?
-    filename = 'file://' + filename;
-  }
+  filename = getFileURL(filename);
 
   if (sourceMap) {
     // We use the prefix about://React/ to separate these from other files listed in
