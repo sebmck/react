@@ -119,6 +119,52 @@ describe('ReactDOMSkippedRenders', () => {
     expect(container.textContent).toBe('a,b');
   });
 
+  it('shows an object in a memo component that was changed and then copied', async () => {
+    // The previous object has the same content by now, but the page doesn't show it.
+    let person = {name: 'A'};
+    const Name = React.memo(function Name({value}) {
+      return value.name;
+    });
+    const App = () => <Name value={person} />;
+    await renderTwice(App, () => {
+      person.name = 'B';
+      person = {...person};
+    });
+    expect(container.textContent).toBe('B');
+  });
+
+  it('shows an item in a memo component that was changed before its list was copied', async () => {
+    const List = React.memo(function List({items}) {
+      return items.map(item => (item.isDone ? 'x' : '-')).join('');
+    });
+    let items = [{isDone: false}, {isDone: false}];
+    const App = () => <List items={items} />;
+    await renderTwice(App, () => {
+      items[0].isDone = true;
+      items = [...items];
+    });
+    expect(container.textContent).toBe('x-');
+  });
+
+  it('runs an effect in a memo component that depends on elements', async () => {
+    let runs = 0;
+    const Panel = React.memo(function Panel({children}) {
+      React.useEffect(() => {
+        runs++;
+      }, [children]);
+      return children;
+    });
+    await renderTwice(
+      () => (
+        <Panel>
+          <b>Same</b>
+        </Panel>
+      ),
+      () => {},
+    );
+    expect(runs).toBe(2);
+  });
+
   it('renders a component inside of elements that are equal to the previous ones', async () => {
     let now = 1;
     function Clock() {
