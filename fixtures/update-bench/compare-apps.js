@@ -101,7 +101,8 @@
  *
  *   - Bugs that both versions have. It only knows that they do the same, not that
  *     it's right.
- *   - Anything jsdom doesn't have, like layout and painting.
+ *   - Anything jsdom doesn't have, like layout and painting. Run the same apps with
+ *     compare-apps-in-browser.js for that.
  *   - Server rendering and hydration.
  *   - How long anything takes. Scheduler is replaced with its mock, so that a
  *     render can be stopped after an exact number of components.
@@ -1429,7 +1430,7 @@ async function loadVersion(name, folder) {
     globalName: 'version',
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
-  return {name, folder, createReact: new Function(code)};
+  return {name, folder, code, createReact: new Function(code)};
 }
 
 async function loadDecisions(folder) {
@@ -1452,11 +1453,14 @@ function installGlobals(window, clock, reportError) {
   const globals = {
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
-    window,
-    self: window,
-    document: window.document,
-    navigator: window.navigator,
     reportError,
+    // compare-apps-in-browser.js runs this in a page that has all of these.
+    ...(window !== globalThis && {
+      window,
+      self: window,
+      document: window.document,
+      navigator: window.navigator,
+    }),
   };
   const previous = new Map();
   for (const name in globals) {
