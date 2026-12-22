@@ -33,7 +33,6 @@ export {
 } from 'ReactFeatureFlagsDynamic';
 
 // Static flags can be edited here for a custom experimental build.
-export const disableSchedulerTimeoutInWorkLoop: boolean = false;
 export const enableSuspenseCallback: boolean = false;
 export const enableScopeAPI: boolean = false;
 export const enableCreateEventHandleAPI: boolean = false;

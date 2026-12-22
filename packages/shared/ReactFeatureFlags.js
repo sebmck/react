@@ -31,9 +31,6 @@
 // like migrating internal callers or performance testing.
 // -----------------------------------------------------------------------------
 
-// Need to remove didTimeout argument from Scheduler before landing
-export const disableSchedulerTimeoutInWorkLoop: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Slated for removal in the future (significant effort)
 //
