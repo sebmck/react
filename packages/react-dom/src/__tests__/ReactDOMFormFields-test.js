@@ -1157,4 +1157,156 @@ describe('ReactDOMFormFields', () => {
     });
     expect(log).toEqual([]);
   });
+
+  // https://github.com/react/react/issues/26998
+  it.each(['input', 'textarea'])(
+    'calls onChange if the %s shows a default that changed',
+    async Type => {
+      const onChange = event => log.push(event.target.value);
+      const render = defaultValue =>
+        act(() =>
+          root.render(
+            <Type id="field" defaultValue={defaultValue} onChange={onChange} />,
+          ),
+        );
+      await render('');
+      await render('new');
+      expect(find('field').value).toBe('new');
+      await act(() => typeText(find('field'), ''));
+      expect(log).toEqual(['']);
+      // Now it doesn't show the default anymore.
+      await render('newer');
+      expect(find('field').value).toBe('');
+      await act(() => typeText(find('field'), 'x'));
+      expect(log).toEqual(['', 'x']);
+    },
+  );
+
+  // https://github.com/react/react/issues/29036
+  it('calls onChange if another listener changes the value first', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      return (
+        <input
+          id="field"
+          value={value}
+          onChange={event => {
+            log.push(event.target.value);
+            setValue(event.target.value);
+          }}
+        />
+      );
+    }
+    await act(() => root.render(<App />));
+    const node = find('field');
+    node.addEventListener('input', () => {
+      node.value = node.value.replace(/\D/g, '');
+      // This is the second change of the same event.
+      node.value = node.value && '+' + node.value;
+    });
+    await act(() => typeText(node, '1'));
+    expect(log).toEqual(['+1']);
+    expect(node.value).toBe('+1');
+    // The listener undoes this, so nothing changed.
+    await act(() => typeText(node, '+1a'));
+    expect(log).toEqual(['+1']);
+    await act(() => node.dispatchEvent(new Event('change', {bubbles: true})));
+    expect(log).toEqual(['+1']);
+    await act(() => typeText(node, '+12'));
+    expect(log).toEqual(['+1', '+12']);
+  });
+
+  it('does not call onChange if a script sets a value and dispatches an event', async () => {
+    await act(() =>
+      root.render(<input id="field" onChange={() => log.push('change')} />),
+    );
+    await act(() => {
+      find('field').value = 'a';
+      find('field').dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    expect(log).toEqual([]);
+  });
+
+  it.each(['an action', 'a button', 'a script'])(
+    'keeps what is in an <output> if %s resets the form',
+    async how => {
+      let setCount;
+      function App() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return (
+          <form id="form" action={how === 'an action' ? () => {} : undefined}>
+            <output id="output" form="form">
+              {count % 2 === 0 ? <b>even</b> : null}
+              {count}/{10}
+            </output>
+            <output id="text">{'text ' + count}</output>
+            <button
+              id="button"
+              type={how === 'an action' ? 'submit' : 'reset'}
+            />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const output = find('output');
+      const nodes = Array.from(output.childNodes);
+      for (let i = 1; i < 4; i++) {
+        await act(() =>
+          how === 'a script' ? find('form').reset() : find('button').click(),
+        );
+        if (how !== 'an action') {
+          jest.runAllTimers();
+        }
+        expect(output.outerHTML).toContain('form="form"');
+        await act(() => setCount(i));
+        expect(output.textContent).toBe(
+          (i % 2 === 0 ? 'even' : '') + i + '/10',
+        );
+        expect(find('text').textContent).toBe('text ' + i);
+        expect(output.lastChild).toBe(nodes[3]);
+      }
+    },
+  );
+
+  it('keeps the text of a component in an <output> if the form is reset', async () => {
+    function Text({value}) {
+      return value;
+    }
+    const render = value =>
+      root.render(
+        <form id="form">
+          <output id="output">
+            <Text value={value} />
+          </output>
+        </form>,
+      );
+    await act(() => render('first'));
+    const text = find('output').firstChild;
+    find('form').reset();
+    jest.runAllTimers();
+    await act(() => render('second'));
+    expect(find('output').firstChild).toBe(text);
+    expect(find('output').textContent).toBe('second');
+  });
+
+  it('finds an <output> in the form while onReset is called', async () => {
+    await act(() =>
+      root.render(
+        <form
+          id="form"
+          onReset={event => log.push(event.target.elements.sum.textContent)}>
+          <output name="sum">
+            {1} + {2}
+          </output>
+        </form>,
+      ),
+    );
+    find('form').reset();
+    expect(log).toEqual(['1 + 2']);
+    jest.runAllTimers();
+    expect(find('form').elements.sum.outerHTML).toBe(
+      '<output name="sum">1 + 2</output>',
+    );
+  });
 });

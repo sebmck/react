@@ -75,6 +75,7 @@ import {
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
 import {
+  listenToMouseOutsideOfRoots,
   listenToNonDelegatedEvent,
   listenToNonDelegatedEventsOfTag,
 } from '../events/DOMPluginEventSystem';
@@ -475,6 +476,10 @@ function setProp(
       return;
     }
     case 'onClick':
+    case 'onMouseEnter':
+    case 'onMouseLeave':
+    case 'onPointerEnter':
+    case 'onPointerLeave':
     case 'onScroll':
     case 'onScrollEnd': {
       if (value != null) {
@@ -657,7 +662,7 @@ function setBuiltInProp(
           }
         }
       }
-      if (enableSrcObject && (tag === 'video' || tag === 'audio')) {
+      if (enableSrcObject) {
         clearSrcObject(domElement);
       }
       // Fallthrough
@@ -958,6 +963,10 @@ function listenForEventProp(domElement: Element, key: string): void {
   if (key === 'onClick') {
     // TODO: This cast may not be sound for SVG, MathML or custom elements.
     trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+    return;
+  }
+  if (key.endsWith('Enter') || key.endsWith('Leave')) {
+    listenToMouseOutsideOfRoots(domElement.ownerDocument);
     return;
   }
   if (key === 'onScrollEnd') {
@@ -2452,6 +2461,14 @@ export function hydrateProperties(
   if (props.onClick != null) {
     listenForEventProp(domElement, 'onClick');
   }
+  if (
+    props.onMouseEnter != null ||
+    props.onMouseLeave != null ||
+    props.onPointerEnter != null ||
+    props.onPointerLeave != null
+  ) {
+    listenToMouseOutsideOfRoots(domElement.ownerDocument);
+  }
 
   return true;
 }
@@ -2604,6 +2621,50 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
     return null;
   }
   return textNode.nodeValue;
+}
+
+// Outputs that aren't part of their form during a reset, and their form attribute.
+const detachedOutputs: Map<Element, null | string> = new Map();
+
+/**
+ * A reset replaces everything in an <output> with its text, in Firefox and Safari. React
+ * can't update or remove what was in there anymore, so it leaves the form until the
+ * reset is done. If its only child is a text, React finds the new one.
+ */
+export function detachOutputs(form: HTMLFormElement): void {
+  // A field can have the name "elements", and form.elements would be that field.
+  const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
+  Array.from(fields).forEach((field: any) => {
+    if (field.localName !== 'output') {
+      return;
+    }
+    const props: any = getFiberCurrentPropsFromNode(field);
+    if (
+      props !== null &&
+      (field.childNodes.length > 1 ||
+        field.firstElementChild !== null ||
+        // A component can also return a text, and has to keep that node.
+        (props.children && typeof props.children === 'object'))
+    ) {
+      detachedOutputs.set(field, field.getAttribute('form'));
+      field.setAttribute('form', '');
+    }
+  });
+  if (detachedOutputs.size > 0) {
+    // The browser resets the form after this event, and doesn't tell when it's done.
+    setTimeout(attachOutputs);
+  }
+}
+
+export function attachOutputs(): void {
+  detachedOutputs.forEach((formId, output) => {
+    if (formId === null) {
+      output.removeAttribute('form');
+    } else {
+      output.setAttribute('form', formId);
+    }
+  });
+  detachedOutputs.clear();
 }
 
 /**

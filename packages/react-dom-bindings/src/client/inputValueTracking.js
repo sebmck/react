@@ -10,16 +10,19 @@
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 import {
-  enqueueStateRestore,
-  restoreAfterEvent,
-} from '../events/ReactDOMControlledComponent';
-import {waitForQueuedChangeEvent} from '../events/ReactDOMMissedChanges';
-import {batchedUpdates} from '../events/ReactDOMUpdateBatching';
+  hasMissedChange,
+  restoreLater,
+  restoreUnwrittenFields,
+} from '../events/ReactDOMMissedChanges';
 import {isSelectionChanged} from './ReactDOMSelect';
 
 type ValueTracker = {
   getValue(): string,
   setValue(value: string | boolean): void,
+  // The last event before which a person changed the field, if a listener outside of
+  // React has set another value since then, and the value before both.
+  changeEvent: mixed,
+  valueBeforeChange: string,
 };
 interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
@@ -71,6 +74,16 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     // $FlowFixMe[missing-local-annot]
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
+      const event: any = window.event;
+      if (
+        event &&
+        !event._reactHandled &&
+        event.target === node &&
+        wasChanged(node)
+      ) {
+        tracker.valueBeforeChange = getKnownValue(tracker);
+        tracker.changeEvent = event;
+      }
       setValue(value);
       if (this === composingField && this.value !== knownValue) {
         // This ends the composition, and Chromium doesn't have an event for that.
@@ -81,12 +94,15 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
       setValue(get.call(this));
     },
   });
-  node._valueTracker = {
+  const tracker: ValueTracker = {
     getValue() {
       return knownValue;
     },
     setValue,
+    changeEvent: null,
+    valueBeforeChange: '',
   };
+  node._valueTracker = tracker;
 }
 
 /**
@@ -115,7 +131,8 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
   }
 
   const nextValue = getTrackedValue(node);
-  if (nextValue !== tracker.getValue()) {
+  if (nextValue !== getKnownValue(tracker)) {
+    tracker.changeEvent = null;
     tracker.setValue(nextValue);
     return true;
   }
@@ -132,11 +149,17 @@ export function isSameField(target: any, node: any): boolean {
   );
 }
 
+function getKnownValue(tracker: ValueTracker): string {
+  return tracker.changeEvent !== null && tracker.changeEvent === window.event
+    ? tracker.valueBeforeChange
+    : tracker.getValue();
+}
+
 // Whether something else is in the field than what React knows about.
 export function wasChanged(node: any): boolean {
   const tracker = node._valueTracker;
   return tracker
-    ? tracker.getValue() !== getTrackedValue(node)
+    ? getKnownValue(tracker) !== getTrackedValue(node)
     : node.options !== undefined && isSelectionChanged(node);
 }
 
@@ -153,18 +176,15 @@ export function startComposition(node: any): void {
 }
 
 function endComposition(): void {
-  if (composingField !== null) {
-    const node = composingField;
-    composingField = null;
-    batchedUpdates(enqueueStateRestore, node);
-  }
+  composingField = null;
+  restoreUnwrittenFields();
 }
 
 /**
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
  * update doesn't know about the change yet, so it must not overwrite the field,
- * or the change is lost. It's restored after the event.
+ * or the change is lost. It's restored once React knows about the change.
  *
  * An update with another value than before does know what it wants, unless the app
  * still has to hear about a change that had no event.
@@ -182,11 +202,11 @@ export function isChanging(
       // Someone removed or moved it. Only Chromium has an event for that.
       composingField = null;
     } else if (!isCleared) {
-      return true;
+      return restoreLater(node);
     }
   }
-  if (waitForQueuedChangeEvent(node)) {
-    return true;
+  if (hasMissedChange(node)) {
+    return restoreLater(node);
   }
   const event: any = window.event;
   if (hasNewValue || !event || event._reactHandled) {
@@ -207,8 +227,33 @@ export function isChanging(
   } else if (!target || !isSameField(target, node) || !wasChanged(node)) {
     return false;
   }
-  restoreAfterEvent(node, event);
-  return true;
+  // If something stops the event, React never hears it.
+  setTimeout(restoreUnwrittenFields);
+  return restoreLater(node);
+}
+
+/**
+ * As long as nobody changed a field, it shows its default. So if that changes, React
+ * knows the new value.
+ */
+export function updateDefaultValue(
+  node: ElementWithValueTracker,
+  defaultValue: null | string,
+): void {
+  if (node.defaultValue === defaultValue) {
+    return;
+  }
+  const lastValue = getTrackedValue(node);
+  if (defaultValue === null) {
+    node.removeAttribute('value');
+  } else {
+    node.defaultValue = defaultValue;
+  }
+  const value = getTrackedValue(node);
+  const tracker = node._valueTracker;
+  if (tracker && value !== lastValue) {
+    tracker.setValue(value);
+  }
 }
 
 // Before a form is reset, because that changes the values without the setter.

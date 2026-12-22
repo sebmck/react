@@ -1697,4 +1697,72 @@ describe('ReactDOMEventListener', () => {
       document.body.removeChild(container);
     }
   });
+
+  it('only listens to the mouse on the document if an element can be entered or left', async () => {
+    const container = document.createElement('div');
+    const addEventListener = document.addEventListener;
+    let types = [];
+    document.addEventListener = function (type, ...rest) {
+      if (type.endsWith('over')) {
+        types.push(type);
+      }
+      addEventListener.call(this, type, ...rest);
+    };
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<p onMouseOver={() => {}} />));
+      expect(types).toEqual([]);
+      await act(() => root.render(<p onMouseLeave={() => {}} />));
+      await act(() => root.render(<p onPointerEnter={() => {}} />));
+      expect(types).toEqual(['mouseover', 'pointerover']);
+
+      types = [];
+      jest.resetModules();
+      act = require('internal-test-utils').act;
+      const hydratedContainer = document.createElement('div');
+      hydratedContainer.innerHTML = '<p></p>';
+      await act(() => {
+        require('react-dom/client').hydrateRoot(
+          hydratedContainer,
+          <p onMouseEnter={() => {}} />,
+        );
+      });
+      expect(types).toEqual(['mouseover', 'pointerover']);
+    } finally {
+      document.addEventListener = addEventListener;
+    }
+  });
+
+  // https://github.com/react/react/issues/27858
+  it('should call onCancel once for a file input', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <div onCancel={() => log.push('div')}>
+            <input type="file" onCancel={() => log.push('input')} />
+            <dialog onCancel={() => log.push('dialog')}>
+              <input type="file" onCancel={() => log.push('inner input')} />
+            </dialog>
+          </div>,
+        );
+      });
+      const [input, dialog] = container.firstChild.childNodes;
+      input.dispatchEvent(new Event('cancel', {bubbles: true}));
+      expect(log).toEqual(['input', 'div']);
+
+      log.length = 0;
+      dialog.firstChild.dispatchEvent(new Event('cancel', {bubbles: true}));
+      expect(log).toEqual(['inner input', 'dialog', 'div']);
+
+      // It doesn't bubble from the dialog itself.
+      log.length = 0;
+      dialog.dispatchEvent(new Event('cancel'));
+      expect(log).toEqual(['dialog']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });

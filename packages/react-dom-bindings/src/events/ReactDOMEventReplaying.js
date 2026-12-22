@@ -289,6 +289,12 @@ type FormAction = FormData => void | Promise<void>;
 
 type FormReplayingQueue = Array<any>; // [form, submitter or action, formData...]
 
+// The action takes the place of the button in the queue, but its formMethod still counts.
+const replayedSubmitters: WeakMap<
+  FormData,
+  HTMLInputElement | HTMLButtonElement,
+> = new WeakMap();
+
 let lastScheduledReplayQueue: null | FormReplayingQueue = null;
 
 function replayUnblockedFormActions(formReplayingQueue: FormReplayingQueue) {
@@ -322,7 +328,13 @@ function replayUnblockedFormActions(formReplayingQueue: FormReplayingQueue) {
       // We're ready to replay this. Let's delete it from the queue.
       formReplayingQueue.splice(i, 3);
       i -= 3;
-      dispatchReplayedFormAction(formInst, form, submitterOrAction, formData);
+      dispatchReplayedFormAction(
+        formInst,
+        form,
+        replayedSubmitters.get(formData),
+        submitterOrAction,
+        formData,
+      );
       // Continue without incrementing the index.
       continue;
     }
@@ -426,6 +438,9 @@ export function retryIfBlockedOn(
           action = (formProps as any).action;
         }
         if (typeof action === 'function') {
+          if (submitter) {
+            replayedSubmitters.set(formReplayingQueue[i + 2], submitter);
+          }
           formReplayingQueue[i + 1] = action;
         } else {
           // Something went wrong so let's just delete this action.

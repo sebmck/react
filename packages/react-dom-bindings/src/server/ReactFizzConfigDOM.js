@@ -49,6 +49,7 @@ import type {
   Chunk,
 } from 'react-server/src/ReactServerStreamConfig';
 
+import isImagePreloadWithoutHref from '../shared/isImagePreloadWithoutHref';
 import type {FormStatus} from '../shared/ReactDOMFormActions';
 
 import {
@@ -2848,8 +2849,8 @@ function pushLink(
     noscriptTagInScope ||
     props.itemProp != null ||
     typeof rel !== 'string' ||
-    typeof href !== 'string' ||
-    href === ''
+    ((typeof href !== 'string' || href === '') &&
+      !isImagePreloadWithoutHref(props))
   ) {
     if (__DEV__) {
       if (rel === 'stylesheet' && typeof props.precedence === 'string') {

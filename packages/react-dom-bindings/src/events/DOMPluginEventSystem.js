@@ -210,7 +210,6 @@ export const mediaEventTypes: Array<DOMEventName> = [
 // because these events do not consistently bubble in the DOM.
 export const nonDelegatedEvents: Set<DOMEventName> = new Set([
   'beforetoggle',
-  'cancel',
   'close',
   'invalid',
   'load',
@@ -329,7 +328,8 @@ export function listenToNonDelegatedEvent(
   targetElement: Element,
 ): void {
   if (__DEV__) {
-    if (!nonDelegatedEvents.has(domEventName)) {
+    // It bubbles from a file input, but not from a dialog.
+    if (!nonDelegatedEvents.has(domEventName) && domEventName !== 'cancel') {
       console.error(
         'Did not expect a listenToNonDelegatedEvent() call for "%s". ' +
           'This is a bug in React. Please file an issue.',
@@ -377,6 +377,7 @@ const randomKey = Math.random().toString(36).slice(2);
 const listeningMarker = '_reactListening' + randomKey;
 // A document can also be a root, and then it needs both kinds of listeners.
 const selectionListeningMarker = '_reactListeningToSelection' + randomKey;
+const mouseListeningMarker = '_reactListeningToMouse' + randomKey;
 
 export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
   if (!(rootContainerElement as any)[listeningMarker]) {
@@ -405,6 +406,26 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
         listenToRestoredFields(ownerDocument as any);
       }
     }
+  }
+}
+
+// If an element under the mouse was removed, the mouse can go out of all roots without an
+// event in one of them. Only elements that can be entered or left need to know.
+export function listenToMouseOutsideOfRoots(ownerDocument: Document) {
+  if (!(ownerDocument as any)[mouseListeningMarker]) {
+    (ownerDocument as any)[mouseListeningMarker] = true;
+    ownerDocument.addEventListener('mouseover', onMouseOverDocument);
+    ownerDocument.addEventListener('pointerover', onMouseOverDocument);
+  }
+}
+
+function onMouseOverDocument(nativeEvent: AnyNativeEvent): void {
+  if (
+    // Usually, a root got the event already.
+    !EnterLeaveEventPlugin.isKnownOverEvent(nativeEvent) &&
+    !(nativeEvent.currentTarget as any)[listeningMarker]
+  ) {
+    onBubbledEvent(nativeEvent);
   }
 }
 

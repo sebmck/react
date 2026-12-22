@@ -18,13 +18,13 @@ import {
   isCheckable,
   isChanging,
   track,
+  updateDefaultValue,
   trackHydrated,
   updateValueIfChanged,
 } from './inputValueTracking';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 
-import type {ToStringValue} from './ToStringValue';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
 import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
@@ -182,14 +182,14 @@ export function updateInput(
       // "0.0" for 0). Mirror what's displayed, like the value setter does.
       // Not redundant with the assignment above: browsers sanitize invalid
       // assigned values to "", in which case we sync the React value below.
-      setDefaultValue(node, getToStringValue(node.value));
+      updateDefaultValue(node, toString(getToStringValue(node.value)));
     } else {
-      setDefaultValue(node, getToStringValue(value));
+      updateDefaultValue(node, toString(getToStringValue(value)));
     }
   } else if (defaultValue != null) {
-    setDefaultValue(node, getToStringValue(defaultValue));
+    updateDefaultValue(node, toString(getToStringValue(defaultValue)));
   } else if (lastProps.defaultValue != null) {
-    node.removeAttribute('value');
+    updateDefaultValue(node, null);
   }
 
   // The checked attribute only changes when it needs
@@ -363,11 +363,5 @@ export function restoreControlledInputState(element: Element, props: Object) {
       }
       updateValueIfChanged(otherNode);
     }
-  }
-}
-
-function setDefaultValue(node: HTMLInputElement, value: ToStringValue) {
-  if (node.defaultValue !== toString(value)) {
-    node.defaultValue = toString(value);
   }
 }
