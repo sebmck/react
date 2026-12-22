@@ -966,8 +966,12 @@ export function reuseChild(current: Fiber, nextProps: any): Fiber | null {
     return null;
   }
   child.pendingProps = child.memoizedProps;
-  // It may have moved since.
+  // It may have moved since. And if its parent doesn't render now, it doesn't get the
+  // key that it had before the pause.
   child.index = current.index;
+  if (enableOptimisticKey) {
+    child.key = current.key;
+  }
   child.flags &= ~(Placement | PlacementDEV);
   // Another render may have worked on it since, or left it out.
   current.alternate = child;
