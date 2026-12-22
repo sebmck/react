@@ -23,6 +23,7 @@ import type {Lanes} from './ReactFiberLane';
 import {
   arePassiveEffectsDisconnected,
   finishMoving,
+  forEachMove,
   getHoldingParent,
   getMove,
   startMoving,
@@ -5011,6 +5012,12 @@ function commitAtomicPassiveEffects(
 
 export function commitPassiveUnmountEffects(finishedWork: Fiber): void {
   resetComponentEffectTimers();
+  // The parents of what moved can't do this. They stop at a tree that was hidden before.
+  forEachMove(({work, wasDisconnected}) => {
+    if (!wasDisconnected && arePassiveEffectsDisconnected(work)) {
+      recursivelyTraverseDisconnectPassiveEffects(work, false);
+    }
+  });
   commitPassiveUnmountOnFiber(finishedWork);
 }
 
@@ -5372,19 +5379,6 @@ function commitPassiveUnmountOnFiber(finishedWork: Fiber): void {
         recursivelyTraversePassiveUnmountEffects(finishedWork);
       }
 
-      break;
-    }
-    case MovableComponent: {
-      const move = getMove(finishedWork);
-      if (
-        move !== null &&
-        !move.wasDisconnected &&
-        arePassiveEffectsDisconnected(finishedWork)
-      ) {
-        recursivelyTraverseDisconnectPassiveEffects(finishedWork, true);
-      } else {
-        recursivelyTraversePassiveUnmountEffects(finishedWork);
-      }
       break;
     }
     default: {

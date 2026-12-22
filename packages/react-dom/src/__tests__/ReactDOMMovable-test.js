@@ -681,6 +681,62 @@ const isSupported = require('react').unstable_Movable !== undefined;
     expect(container.innerHTML).toBe('<p><span id="a">a:1</span></p>');
   });
 
+  it('reads the status of the form that it is in now', async () => {
+    let resolve;
+    const Status = React.memo(() =>
+      ReactDOM.useFormStatus().pending ? 'pending' : 'idle',
+    );
+    const status = (
+      <Movable name="status">
+        <Status />
+      </Movable>
+    );
+    const App = ({inside}) => (
+      <>
+        <form action={() => new Promise(r => (resolve = r))}>
+          <p>{inside ? status : null}</p>
+        </form>
+        <div>{inside ? null : status}</div>
+      </>
+    );
+    await act(() => root.render(<App inside={true} />));
+    await act(() => container.firstChild.requestSubmit());
+    expect(container.textContent).toBe('pending');
+    await act(() => root.render(<App inside={false} />));
+    expect(container.textContent).toBe('idle');
+    await act(() => root.render(<App inside={true} />));
+    expect(container.textContent).toBe('pending');
+    await act(() => resolve());
+    expect(container.textContent).toBe('idle');
+  });
+
+  it('updates in a layout effect of the commit that moves it', async () => {
+    const Measured = ({place}) => {
+      const [parent, setParent] = useState(null);
+      const ref = React.useRef(null);
+      useLayoutEffect(() => {
+        setParent(ref.current.parentNode.tagName);
+      }, [place]);
+      return <u ref={ref}>{parent}</u>;
+    };
+    const App = ({place}) =>
+      React.createElement(
+        place,
+        null,
+        <b>
+          <Movable name="measured">
+            <Measured place={place} />
+          </Movable>
+          {place === 'main' ? <i /> : null}
+        </b>,
+      );
+    await act(() => root.render(<App place="div" />));
+    const node = container.querySelector('u');
+    await act(() => root.render(<App place="main" />));
+    expect(container.innerHTML).toBe('<main><b><u>B</u><i></i></b></main>');
+    expect(container.querySelector('u')).toBe(node);
+  });
+
   it('bubbles events through its new parents', async () => {
     const App = ({right}) => (
       <>

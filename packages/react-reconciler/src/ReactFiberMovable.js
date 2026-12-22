@@ -16,6 +16,7 @@ import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 import is from 'shared/objectIs';
 
 import {
+  HostTransitionContext,
   appendChild,
   createHoldingParent,
   isPrimaryRenderer,
@@ -37,7 +38,7 @@ import {
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
 } from './ReactFiberFragmentInstance';
-import {HostTransitionContext, getHostContext} from './ReactFiberHostContext';
+import {getHostContext} from './ReactFiberHostContext';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {NoLanes, OffscreenLane, includesSomeLane} from './ReactFiberLane';
 import {OffscreenPassiveEffectsConnected} from './ReactFiberOffscreenComponent';
@@ -55,6 +56,7 @@ import {
   HostText,
   MovableComponent,
   OffscreenComponent,
+  SuspenseComponent,
 } from './ReactWorkTags';
 
 // <Movable name="a"> keeps its state if the same update removes it from one place and
@@ -85,7 +87,7 @@ export type Move = {
   // Whether its layout effects were disconnected, and will be.
   wasHidden: boolean,
   isHidden: boolean,
-  // The same for the passive ones. They stay connected in a boundary that suspends.
+  // The same for the passive ones.
   wasDisconnected: boolean,
   // Whether its own nodes were hidden, and will be. Not if they're in another node that is.
   hadHiddenNodes: boolean,
@@ -207,6 +209,15 @@ function getContextValue(context: ReactContext<any>): any {
   return isPrimaryRenderer ? context._currentValue : context._currentValue2;
 }
 
+function getProvidedContext(fiber: Fiber): ReactContext<any> | null {
+  return fiber.tag === ContextProvider
+    ? fiber.type
+    : fiber.tag === HostComponent && fiber.memoizedState !== null
+      ? // It's a form, which provides its status.
+        (HostTransitionContext as any)
+      : null;
+}
+
 // The contexts that may have another value in the new place. Usually there are none, and
 // then nothing has to look at what's in it.
 export function getContextsChangedByMove(
@@ -218,22 +229,14 @@ export function getContextsChangedByMove(
   let parent = fiber.return;
   while (parent !== null) {
     const permanent = getPermanentFiber(parent);
-    let context: ReactContext<any> | null = null;
-    let value: any = null;
-    if (permanent.tag === ContextProvider) {
-      context = permanent.type;
-      value = permanent.memoizedProps.value;
-    } else if (
-      permanent.tag === HostComponent &&
-      permanent.memoizedState !== null
-    ) {
-      // It's a form, which provides its status.
-      context = HostTransitionContext as any;
-      value = permanent.memoizedState.memoizedState;
-    }
+    const context = getProvidedContext(permanent);
     if (context !== null && !seen.has(context)) {
       seen.add(context);
-      if (!is(value, getContextValue(context))) {
+      const previousValue =
+        permanent.tag === ContextProvider
+          ? permanent.memoizedProps.value
+          : permanent.memoizedState.memoizedState;
+      if (!is(previousValue, getContextValue(context))) {
         changed = changed || [];
         changed.push(context);
       }
@@ -244,10 +247,11 @@ export function getContextsChangedByMove(
   // provider, so this may render something again that reads the same.
   parent = workInProgress.return;
   while (parent !== null) {
-    if (parent.tag === ContextProvider && !seen.has(parent.type)) {
-      seen.add(parent.type);
+    const context = getProvidedContext(parent);
+    if (context !== null && !seen.has(context)) {
+      seen.add(context);
       changed = changed || [];
-      changed.push(parent.type);
+      changed.push(context);
     }
     parent = parent.return;
   }
@@ -466,6 +470,12 @@ export function getMove(finishedWork: Fiber): Move | null {
   return currentMoves !== null ? currentMoves.get(finishedWork) || null : null;
 }
 
+export function forEachMove(callback: (move: Move) => void): void {
+  if (currentMoves !== null) {
+    currentMoves.forEach(callback);
+  }
+}
+
 // Called when the effects of a commit are done.
 export function takeNewParentsOfMoves(): Set<Fiber> | null {
   const parents = newParents;
@@ -483,17 +493,11 @@ export function getHoldingParent(fiber: Fiber): Instance | null {
     : null;
 }
 
-function isInHiddenTree(fiber: Fiber, onlyDisconnected: boolean): boolean {
+function isInHiddenTree(fiber: Fiber): boolean {
   let parent = fiber.return;
   while (parent !== null) {
     if (parent.tag === OffscreenComponent && parent.memoizedState !== null) {
-      const instance: OffscreenInstance = parent.stateNode;
-      if (
-        !onlyDisconnected ||
-        (instance._visibility & OffscreenPassiveEffectsConnected) === 0
-      ) {
-        return true;
-      }
+      return true;
     }
     parent = parent.return;
   }
@@ -511,8 +515,24 @@ function areNodesHidden(fiber: Fiber): boolean {
   return false;
 }
 
+// They stay connected in a boundary that suspends, unless something around it is hidden.
 export function arePassiveEffectsDisconnected(fiber: Fiber): boolean {
-  return isInHiddenTree(fiber, true);
+  let parent = fiber.return;
+  while (parent !== null) {
+    if (parent.tag === OffscreenComponent && parent.memoizedState !== null) {
+      const instance: OffscreenInstance = parent.stateNode;
+      const boundary = parent.return;
+      if (
+        boundary === null ||
+        boundary.tag !== SuspenseComponent ||
+        (instance._visibility & OffscreenPassiveEffectsConnected) === 0
+      ) {
+        return true;
+      }
+    }
+    parent = parent.return;
+  }
+  return false;
 }
 
 // Called before anything is removed.
@@ -531,8 +551,8 @@ export function startMoving(root: FiberRoot): void {
     const {fiber} = move;
     currentMoves.set(move.work, move);
     fibers.add(fiber);
-    move.wasHidden = isInHiddenTree(fiber, false);
-    move.wasDisconnected = isInHiddenTree(fiber, true);
+    move.wasHidden = isInHiddenTree(fiber);
+    move.wasDisconnected = arePassiveEffectsDisconnected(fiber);
     move.hadHiddenNodes = areNodesHidden(fiber);
   }
 

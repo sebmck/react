@@ -1387,6 +1387,8 @@ export function performWorkOnRoot(
           if (moveStatus === RenderHiddenTrees) {
             lanes = mergeLanes(lanes, OffscreenLane);
           }
+          // Don't continue with this one. It would keep what has to be different.
+          root.finishedRender = null;
           exitStatus = renderRootSync(root, lanes, false);
           renderWasConcurrent = false;
           continue;
