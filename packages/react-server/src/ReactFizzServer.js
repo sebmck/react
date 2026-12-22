@@ -7311,7 +7311,11 @@ export function getPostponedState(request: Request): null | PostponedState {
     // before it reads the shell.
     nextSegmentId = request.nextSegmentId + request.segmentCount;
     replaySlots = trackedPostpones.rootSlots;
-    completeResumableState(request.resumableState);
+    completeResumableState(
+      request.resumableState,
+      request.renderState,
+      request.completedRootSegment === null,
+    );
   }
   const postponedState: PostponedState = {
     nextSegmentId,

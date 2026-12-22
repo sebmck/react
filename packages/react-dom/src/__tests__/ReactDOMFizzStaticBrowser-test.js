@@ -2059,6 +2059,39 @@ describe('ReactDOMFizzStaticBrowser', () => {
       expect(container.querySelector('template')).toBe(null);
     }
 
+    it('adds the styles of a boundary that is only complete later', async () => {
+      const app = (
+        <main>
+          <Suspense fallback="Loading">
+            <Wait readyAt={1}>
+              <link rel="stylesheet" href="sheet" precedence="default" />
+              <style href="style" precedence="default">
+                {'.a{}'}
+              </style>
+              A
+            </Wait>
+            <Wait>B</Wait>
+          </Suspense>
+        </main>
+      );
+      const first = await prerenderAndAbort(app);
+      const second = await prerenderAndAbort(app, first);
+      expect(document.querySelector('link[rel="stylesheet"]')).toBe(null);
+      const stream = await serverAct(() =>
+        ReactDOMFizzServer.resume(app, second),
+      );
+      await readIntoContainer(stream);
+      // It waits for the stylesheet.
+      expect(container.querySelector('main').textContent).toBe('Loading');
+      const link = document.querySelector('link[rel="stylesheet"]');
+      expect(link.getAttribute('href')).toBe('sheet');
+      const style = document.head.querySelector('style[data-href="style"]');
+      expect(style.getAttribute('media')).toBe(null);
+      await serverAct(() => link.dispatchEvent(new window.Event('load')));
+      jest.runAllTimers();
+      expect(container.querySelector('main').textContent).toBe('AB');
+    });
+
     [false, true].forEach(sync => {
       const how = sync ? 'while it renders' : 'while it waits';
 

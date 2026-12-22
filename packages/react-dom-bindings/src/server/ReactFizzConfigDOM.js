@@ -141,6 +141,7 @@ const SentCompletedShellId /*             */ = 0b000100000;
 const SentMarkShellTime /*                */ = 0b001000000;
 const NeedUpgradeToViewTransitions /*     */ = 0b010000000;
 const SentUpgradeToViewTransitions /*     */ = 0b100000000;
+const SentLateStyles /*                   */ = 0b1000000000;
 
 type NonceOption =
   | string
@@ -234,6 +235,8 @@ export type RenderState = {
   // We need to track whether the current request has flushed any style resources
   // without sending an instruction to hoist them. we do that here
   stylesToHoist: boolean,
+  // What the parts of boundaries need that an earlier prerender has written already.
+  lateStylesheets: null | Array<StylesheetResource>,
 
   // We allow the legacy renderer to extend this object.
 
@@ -289,6 +292,9 @@ export type ResumableState = {
   // postamble state
   hasBody: boolean,
   hasHtml: boolean,
+
+  // Stylesheets of boundaries that aren't complete yet, by their key.
+  lateStylesheets?: Array<[string, StylesheetProps]> | void,
 
   // Resources - Request local cache
   unknownResources: {
@@ -553,6 +559,7 @@ export function createRenderState(
     // like a module global for currently rendering boundary
     hoistableState: null,
     stylesToHoist: false,
+    lateStylesheets: null,
   };
 
   if (bootstrapScripts !== undefined) {
@@ -658,7 +665,7 @@ export function resumeRenderState(
   resumableState: ResumableState,
   nonce: NonceOption | void,
 ): RenderState {
-  return createRenderState(
+  const renderState = createRenderState(
     resumableState,
     nonce,
     resumableState.externalRuntimeConfig,
@@ -666,6 +673,41 @@ export function resumeRenderState(
     undefined,
     undefined,
   );
+  if ((resumableState.instructions & SentLateStyles) !== NothingSent) {
+    // The next boundary that completes moves them to where they belong.
+    resumableState.instructions &= ~SentLateStyles;
+    renderState.stylesToHoist = true;
+  }
+  const lateStylesheets = resumableState.lateStylesheets;
+  if (lateStylesheets !== undefined) {
+    renderState.lateStylesheets = lateStylesheets.map(([key, props]) => {
+      const resource: StylesheetResource = {state: PRELOADED, props};
+      getStyleQueue(renderState, props['data-precedence']).sheets.set(
+        key,
+        resource,
+      );
+      return resource;
+    });
+    resumableState.lateStylesheets = undefined;
+  }
+  return renderState;
+}
+
+function getStyleQueue(
+  renderState: RenderState,
+  precedence: string,
+): StyleQueue {
+  let styleQueue = renderState.styles.get(precedence);
+  if (!styleQueue) {
+    styleQueue = {
+      precedence: escapeTextForBrowser(precedence),
+      rules: [] as Array<string>,
+      hrefs: [] as Array<string>,
+      sheets: new Map() as Map<string, StylesheetResource>,
+    };
+    renderState.styles.set(precedence, styleQueue);
+  }
+  return styleQueue;
 }
 
 export function createResumableState(
@@ -756,8 +798,29 @@ export function resetResumableState(
   resumableState.instructions = NothingSent; // Nothing was flushed so no instructions could've flushed.
 }
 
-export function completeResumableState(resumableState: ResumableState): void {
+export function completeResumableState(
+  resumableState: ResumableState,
+  renderState: RenderState,
+  wroteShellBefore: boolean,
+): void {
   // This function is called when we have completed a prerender and there is a shell.
+  if (wroteShellBefore) {
+    // Styles can't go into the shell anymore. A boundary that isn't complete only
+    // preloads its stylesheets, so whoever completes it has to add them. We don't know
+    // which boundary needs which one, so all that complete later wait for all of them.
+    const lateStylesheets: Array<[string, StylesheetProps]> = [];
+    renderState.styles.forEach(styleQueue => {
+      styleQueue.sheets.forEach((stylesheet, key) => {
+        lateStylesheets.push([key, stylesheet.props]);
+      });
+      if (styleQueue.hrefs.length > 0) {
+        resumableState.instructions |= SentLateStyles;
+      }
+    });
+    if (lateStylesheets.length > 0) {
+      resumableState.lateStylesheets = lateStylesheets;
+    }
+  }
   resumableState.bootstrapScriptContent = undefined;
   resumableState.bootstrapScripts = undefined;
   resumableState.bootstrapModules = undefined;
@@ -2910,16 +2973,8 @@ function pushLink(
         // We are going to create this resource now so it is marked as Exists
         resumableState.styleResources[key] = EXISTS;
 
-        // If this is the first time we've encountered this precedence we need
-        // to create a StyleQueue
         if (!styleQueue) {
-          styleQueue = {
-            precedence: escapeTextForBrowser(precedence),
-            rules: [] as Array<string>,
-            hrefs: [] as Array<string>,
-            sheets: new Map() as Map<string, StylesheetResource>,
-          };
-          renderState.styles.set(precedence, styleQueue);
+          styleQueue = getStyleQueue(renderState, precedence);
         }
 
         const resource: StylesheetResource = {
@@ -3116,15 +3171,7 @@ function pushStyle(
     }
 
     if (!styleQueue) {
-      // This is the first time we've encountered this precedence we need
-      // to create a StyleQueue.
-      styleQueue = {
-        precedence: escapeTextForBrowser(precedence),
-        rules: [] as Array<string>,
-        hrefs: [] as Array<string>,
-        sheets: new Map() as Map<string, StylesheetResource>,
-      };
-      renderState.styles.set(precedence, styleQueue);
+      styleQueue = getStyleQueue(renderState, precedence);
     }
 
     const nonceStyle = renderState.nonce.style;
@@ -5315,6 +5362,13 @@ export function writeHoistablesForBoundary(
   hoistableState.styles.forEach(flushStyleTagsLateForBoundary, destination);
   currentlyFlushingRenderState = null;
 
+  const lateStylesheets = renderState.lateStylesheets;
+  if (lateStylesheets !== null) {
+    lateStylesheets.forEach(stylesheet =>
+      hoistableState.stylesheets.add(stylesheet),
+    );
+  }
+
   // Determine if this boundary has stylesheets that need to be awaited upon completion
   hoistableState.stylesheets.forEach(hasStylesToHoist);
 
@@ -6542,16 +6596,8 @@ function preinitStyle(
       // We are going to create this resource now so it is marked as Exists
       resumableState.styleResources[key] = EXISTS;
 
-      // If this is the first time we've encountered this precedence we need
-      // to create a StyleQueue
       if (!styleQueue) {
-        styleQueue = {
-          precedence: escapeTextForBrowser(precedence),
-          rules: [] as Array<string>,
-          hrefs: [] as Array<string>,
-          sheets: new Map() as Map<string, StylesheetResource>,
-        };
-        renderState.styles.set(precedence, styleQueue);
+        styleQueue = getStyleQueue(renderState, precedence);
       }
 
       const resource = {
