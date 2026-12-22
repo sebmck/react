@@ -43,7 +43,7 @@ Compared to React today:
 1. **Small updates.** They have to be at least as fast as today, also deep in a page.
 2. **Size.** Simplify the rest of React's source, and let more apps [leave out what they don't use](#-es-modules), such as view transitions.
 3. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-4. **React's own bugs.** 23 of its [open issues](ISSUES.md) are fixed here so far.
+4. **React's own bugs.** 25 of its [open issues](ISSUES.md) are fixed here so far.
 5. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
@@ -671,14 +671,25 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 
 ## 🐛 Bugs in React today that are fixed here
 
-These are in React today, and we found them while working on this. The next section has the ones that people reported. We're still checking which others belong here.
+We found these while working on this branch. Each one happens in React today, with a test or a measurement that shows it. The next section has the ones that people reported.
 
-- One slow action [holds back all others](https://github.com/sebmck/react/commit/6dacda8c08) and every navigation, and one that never finishes stops them for good.
-- An error [only shows once all actions are done](https://github.com/sebmck/react/commit/7edf808765). If the action calls `start` after an `await`, its error [is lost](https://github.com/sebmck/react/commit/42a4cb1894).
+- An error in an action [only shows once all actions are done](https://github.com/sebmck/react/commit/7edf808765). If the action calls `start` after an `await`, its error [is lost](https://github.com/sebmck/react/commit/42a4cb1894).
+- If an urgent update fails while a transition waits for data, [fallbacks replace what's on the page](https://github.com/sebmck/react/commit/286ae06c74).
+- If two parts of a page start to wait for data shortly after each other, React [renders them over and over](https://github.com/sebmck/react/commit/66804d5937) until it arrives. The page looks done, but the processor stays busy. The same happens if a click waits for data and [also changes a deferred value](https://github.com/sebmck/react/commit/b86408eb6a).
+- If a context changes before the content directly in its provider is hydrated, React [throws the server's HTML away](https://github.com/sebmck/react/commit/18962dee4a).
+- If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment.
+- If a row of a `SuspenseList` waits for data in an update, [all of its rows render twice](https://github.com/sebmck/react/commit/afce09fe74).
 - Elements [keep the names](https://github.com/sebmck/react/commit/4f62c0f0d2) they had during a view transition.
 - A boundary is animated in a view transition [if only a `ref` changed](https://github.com/sebmck/react/commit/29a853d967).
-- If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. That's very rare in React today.
-- Filling a list [gets slow much faster](https://github.com/sebmck/react/commit/16a0f24dd6) than the list gets longer: 16,000 rows take 210 ms, and here 4.3.
+- If many empty components in a list each show an element, [it gets slow much faster](https://github.com/sebmck/react/commit/df92b0a516) than the list gets longer: 4,000 take 44 ms, and here 2.3. With [two elements each](https://github.com/sebmck/react/commit/c1c16532a3), it's 113 ms, and here 3.5.
+- Typing in a form [gets slower with every input](https://github.com/sebmck/react/commit/d5260049bb) in it. With 1,000 inputs, a keystroke takes 0.12 ms, and here 0.01.
+- Selecting another row [takes longer the longer the list is](https://github.com/sebmck/react/commit/184b4ade28), although only two rows change. Doing that 200 times in 16,000 rows takes 129 ms, and here 0.6.
+
+These are in features that React only has in its experimental channel:
+
+- If someone clicks a checkbox before the page is hydrated, [the click is undone](https://github.com/sebmck/react/commit/d3435a8ce6). Fields that nobody touched, such as a range or a color, [get a change event](https://github.com/sebmck/react/commit/d3435a8ce6).
+- In browsers without the event, `onScrollEnd` [is also called on every parent](https://github.com/sebmck/react/commit/0fb8877f5a), and stops working after something was dragged.
+- An item with an `optimisticKey` [loses its state](https://github.com/sebmck/react/commit/6e2096670e) if it renders again on its own while it gets its real key. If its list becomes a single child, that child can get the state of another item.
 
 ## 🩹 React issues that this fixes
 

@@ -127,7 +127,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#22840](https://github.com/react/react/issues/22840) | Some code calls hasOwnProperty on objects instead of through the shared helper. | 1 | 1 | Open |
 | [#19848](https://github.com/react/react/issues/19848) | If the dependencies change size and contain a symbol, the warning itself throws a TypeError. | 1 | 1 | Fixed in [`0a6c130`](https://github.com/sebmck/react/commit/0a6c130468) |
 | [#16342](https://github.com/react/react/issues/16342) | [development only] A textarea doesn't warn when it changes from uncontrolled to controlled. | 1 | 1 | Open |
-| [#38521](https://github.com/react/react/issues/38521) | In experimental builds, a MediaStream as src of a video is turned into a string. | 1 | 2 | Open |
+| [#38521](https://github.com/react/react/issues/38521) | In experimental builds, a MediaStream as src of a video is turned into a string. | 1 | 2 | Fixed in [`07b5633`](https://github.com/sebmck/react/commit/07b56338fd) |
 | [#17064](https://github.com/react/react/issues/17064) | With one root inside of another, onMouseEnter is called again when moving between the two. | 1 | 3 | Open |
 
 ## Probably fixed already
@@ -136,7 +136,7 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
-| [#38232](https://github.com/react/react/issues/38232) | Adding many siblings to a list in one commit takes time quadratic to its length. | 4 | 1 | Open |
+| [#38232](https://github.com/react/react/issues/38232) | Adding many siblings to a list in one commit takes time quadratic to its length. | 4 | 1 | Fixed in [`16a0f24`](https://github.com/sebmck/react/commit/16a0f24dd6) |
 | [#37967](https://github.com/react/react/issues/37967) | An update made during render is lost if an earlier update with the same value is still queued at another priority. | 4 | 1 | Open |
 | [#37556](https://github.com/react/react/issues/37556) | Three sibling boundaries that throw promises render in an endless loop until their data arrives, also in production. | 4 | 1 | Open |
 | [#11566](https://github.com/react/react/issues/11566) | The umbrella for continuing interrupted renders instead of starting over. | 4 | 1 | Open |
