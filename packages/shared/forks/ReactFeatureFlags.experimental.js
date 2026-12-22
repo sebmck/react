@@ -54,7 +54,6 @@ export const enableMoveBefore: boolean = false;
 export const enableReactTestRendererWarning: boolean = true;
 export const disableCommentsAsDOMContainers: boolean = true;
 export const disableInputAttributeSyncing: boolean = false;
-export const disableTextareaChildren: boolean = false;
 export const enableProfilerTimer = __PROFILE__;
 export const enableComponentPerformanceTrack: boolean = true;
 export const enablePerformanceIssueReporting: boolean = false;

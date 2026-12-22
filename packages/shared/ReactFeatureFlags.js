@@ -201,9 +201,6 @@ export const disableCommentsAsDOMContainers: boolean = true;
 // DOM properties
 export const disableInputAttributeSyncing: boolean = false;
 
-// Disables children for <textarea> elements
-export const disableTextareaChildren: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Debugging and DevTools
 // -----------------------------------------------------------------------------

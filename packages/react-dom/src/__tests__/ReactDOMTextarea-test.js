@@ -20,8 +20,6 @@ describe('ReactDOMTextarea', () => {
 
   let renderTextarea;
 
-  const ReactFeatureFlags = require('shared/ReactFeatureFlags');
-
   beforeEach(() => {
     jest.resetModules();
 
@@ -436,71 +434,28 @@ describe('ReactDOMTextarea', () => {
     }
   });
 
-  if (ReactFeatureFlags.disableTextareaChildren) {
-    it('should ignore children content', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const node = await renderTextarea(
-        <textarea>giraffe</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('');
+  it('should treat children like `defaultValue`', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
 
-      await act(() => {
-        root.render(<textarea>gorilla</textarea>);
-      });
+    const node = await renderTextarea(
+      <textarea>giraffe</textarea>,
+      container,
+      root,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
 
-      expect(node.value).toEqual('');
+    expect(node.value).toBe('giraffe');
+
+    await act(() => {
+      root.render(<textarea>gorilla</textarea>);
     });
-  }
 
-  if (ReactFeatureFlags.disableTextareaChildren) {
-    it('should receive defaultValue and still ignore children content', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-
-      const node = await renderTextarea(
-        <textarea defaultValue="dragon">monkey</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('dragon');
-    });
-  }
-
-  if (!ReactFeatureFlags.disableTextareaChildren) {
-    it('should treat children like `defaultValue`', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-
-      const node = await renderTextarea(
-        <textarea>giraffe</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-
-      expect(node.value).toBe('giraffe');
-
-      await act(() => {
-        root.render(<textarea>gorilla</textarea>);
-      });
-
-      expect(node.value).toEqual('giraffe');
-    });
-  }
+    expect(node.value).toEqual('giraffe');
+  });
 
   it('should keep value when switching to uncontrolled element if not changed', async () => {
     const container = document.createElement('div');
@@ -544,158 +499,94 @@ describe('ReactDOMTextarea', () => {
     expect(node.value).toEqual('puppies');
   });
 
-  if (ReactFeatureFlags.disableTextareaChildren) {
-    it('should ignore numbers as children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const node = await renderTextarea(
-        <textarea>{17}</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('');
-    });
-  }
+  it('should allow numbers as children', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const node = await renderTextarea(
+      <textarea>{17}</textarea>,
+      container,
+      root,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+    expect(node.value).toBe('17');
+  });
 
-  if (!ReactFeatureFlags.disableTextareaChildren) {
-    it('should allow numbers as children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const node = await renderTextarea(
-        <textarea>{17}</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('17');
-    });
-  }
+  it('should allow booleans as children', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const node = await renderTextarea(
+      <textarea>{false}</textarea>,
+      container,
+      root,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+    expect(node.value).toBe('false');
+  });
 
-  if (ReactFeatureFlags.disableTextareaChildren) {
-    it('should ignore booleans as children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const node = await renderTextarea(
-        <textarea>{false}</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('');
-    });
-  }
+  it('should allow objects as children', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const obj = {
+      toString: function () {
+        return 'sharkswithlasers';
+      },
+    };
+    const node = await renderTextarea(
+      <textarea>{obj}</textarea>,
+      container,
+      root,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+    expect(node.value).toBe('sharkswithlasers');
+  });
 
-  if (!ReactFeatureFlags.disableTextareaChildren) {
-    it('should allow booleans as children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const node = await renderTextarea(
-        <textarea>{false}</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('false');
-    });
-  }
+  it('should throw with multiple or invalid children', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await expect(async () => {
+      await act(() => {
+        root.render(
+          <textarea>
+            {'hello'}
+            {'there'}
+          </textarea>,
+        );
+      });
+    }).rejects.toThrow('<textarea> can only have at most one child');
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
 
-  if (ReactFeatureFlags.disableTextareaChildren) {
-    it('should ignore objects as children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const obj = {
-        toString: function () {
-          return 'sharkswithlasers';
-        },
-      };
-      const node = await renderTextarea(
-        <textarea>{obj}</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('');
-    });
-  }
+    let node;
+    await expect(
+      (async () =>
+        (node = await renderTextarea(
+          <textarea>
+            <strong />
+          </textarea>,
+          container,
+          root,
+        )))(),
+    ).resolves.not.toThrow();
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
 
-  if (!ReactFeatureFlags.disableTextareaChildren) {
-    it('should allow objects as children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      const obj = {
-        toString: function () {
-          return 'sharkswithlasers';
-        },
-      };
-      const node = await renderTextarea(
-        <textarea>{obj}</textarea>,
-        container,
-        root,
-      );
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-      expect(node.value).toBe('sharkswithlasers');
-    });
-  }
-
-  if (!ReactFeatureFlags.disableTextareaChildren) {
-    it('should throw with multiple or invalid children', async () => {
-      const container = document.createElement('div');
-      const root = ReactDOMClient.createRoot(container);
-      await expect(async () => {
-        await act(() => {
-          root.render(
-            <textarea>
-              {'hello'}
-              {'there'}
-            </textarea>,
-          );
-        });
-      }).rejects.toThrow('<textarea> can only have at most one child');
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-
-      let node;
-      await expect(
-        (async () =>
-          (node = await renderTextarea(
-            <textarea>
-              <strong />
-            </textarea>,
-            container,
-            root,
-          )))(),
-      ).resolves.not.toThrow();
-      assertConsoleErrorDev([
-        'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
-          '    in textarea (at **)',
-      ]);
-
-      expect(node.value).toBe('[object Object]');
-    });
-  }
+    expect(node.value).toBe('[object Object]');
+  });
 
   it('should unmount', async () => {
     const container = document.createElement('div');

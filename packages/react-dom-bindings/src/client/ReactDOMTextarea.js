@@ -11,7 +11,6 @@ import isArray from 'shared/isArray';
 
 import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCurrentFiber';
 import {getToStringValue, toString} from './ToStringValue';
-import {disableTextareaChildren} from 'shared/ReactFeatureFlags';
 
 import {isChanging, track, trackHydrated} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
@@ -91,23 +90,21 @@ export function initTextarea(element: Element, props: Object): void {
   // Only bother fetching default value if we're going to use it
   if (initialValue == null) {
     if (children != null) {
-      if (!disableTextareaChildren) {
-        if (defaultValue != null) {
-          throw new Error(
-            'If you supply `defaultValue` on a <textarea>, do not pass children.',
-          );
-        }
-
-        if (isArray(children)) {
-          if (children.length > 1) {
-            throw new Error('<textarea> can only have at most one child.');
-          }
-
-          children = children[0];
-        }
-
-        defaultValue = children;
+      if (defaultValue != null) {
+        throw new Error(
+          'If you supply `defaultValue` on a <textarea>, do not pass children.',
+        );
       }
+
+      if (isArray(children)) {
+        if (children.length > 1) {
+          throw new Error('<textarea> can only have at most one child.');
+        }
+
+        children = children[0];
+      }
+
+      defaultValue = children;
     }
     if (defaultValue == null) {
       defaultValue = '';
