@@ -80,6 +80,10 @@ export const canCreateWithoutFiber: (type: mixed, props: mixed) => boolean =
   $$$config.canCreateWithoutFiber || (() => false);
 export const connectInstance: (fiber: mixed, instance: mixed) => void =
   $$$config.connectInstance || (() => {});
+export const getInstanceProps: (instance: mixed) => any =
+  $$$config.getInstanceProps || (() => null);
+export const getParentOfInstance: (instance: mixed) => mixed =
+  $$$config.getParentOfInstance || (() => null);
 export const setInstanceProps: (instance: mixed, props: mixed) => void =
   $$$config.setInstanceProps || (() => {});
 export const supportsMutation = $$$config.supportsMutation;

@@ -199,6 +199,44 @@ describe('ReactDOMPlainElements', () => {
     ]);
   });
 
+  it('does not go through all elements again for each event', async () => {
+    let reads = 0;
+    const counts = [];
+    function List({count}) {
+      const rows = [<b key="b">{'row ' + count}</b>, <i key="i">last</i>];
+      const first = rows[0];
+      Object.defineProperty(rows, 0, {
+        enumerable: true,
+        get() {
+          reads++;
+          return first;
+        },
+      });
+      return React.createElement(
+        'div',
+        {onClick: () => counts.push(count)},
+        rows,
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<List count={1} />));
+    const click = () =>
+      container
+        .querySelector('i')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    click();
+    reads = 0;
+    click();
+    click();
+    expect(reads).toBe(0);
+    await act(() => root.render(<List count={2} />));
+    click();
+    reads = 0;
+    click();
+    expect(reads).toBe(0);
+    expect(counts).toEqual([1, 1, 1, 2, 2]);
+  });
+
   it('stops where a handler stops the event', async () => {
     const log = [];
     const root = ReactDOMClient.createRoot(container);

@@ -844,6 +844,11 @@ export function canCreateWithoutFiber(type: string, props: Props): boolean {
 }
 
 export {precacheFiberNode as connectInstance};
+export {getFiberCurrentPropsFromNode as getInstanceProps};
+
+export function getParentOfInstance(instance: Instance): mixed {
+  return instance.parentNode;
+}
 
 // If only the children of an element changed, there's nothing to update, but it has to point
 // to its latest props. The previous ones have all of the elements that were in it.

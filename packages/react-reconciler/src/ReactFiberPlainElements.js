@@ -9,6 +9,7 @@
 
 import type {Fiber} from './ReactInternalTypes';
 import type {HostContext, Instance} from './ReactFiberConfig';
+import type {TypeOfMode} from './ReactTypeOfMode';
 
 import isArray from 'shared/isArray';
 import {REACT_ELEMENT_TYPE, REACT_OPTIMISTIC_KEY} from 'shared/ReactSymbols';
@@ -30,6 +31,8 @@ import {
   detachDeletedInstance,
   finalizeInitialChildren,
   getChildHostContext,
+  getInstanceProps,
+  getParentOfInstance,
   insertBefore,
   removeChild,
   setInstanceProps,
@@ -614,7 +617,7 @@ export function comparePlainChildren(
       mountingFiber = mountingNodes = null as any;
     }
   }
-  const fibers = standInsOfNodes.get(nodes) || [];
+  const fibers = (nodes as any).standIns || [];
   prevPosition = 0;
   fiber.child = createFibers(fiber, prevChildren, nodes, fibers);
   for (let i = 0; i < fibers.length; i++) {
@@ -648,34 +651,99 @@ export function commitPlainChildren(
     fiber,
   );
   if (before !== after) {
-    const standIns = standInsOfNodes.get(before);
+    const standIns = (before as any).standIns;
     if (standIns !== undefined) {
       // What stays keeps its own.
-      standInsOfNodes.set(
-        after,
-        after.map(node => standIns[before.indexOf(node)]),
+      (after as any).standIns = after.map(
+        node => standIns[before.indexOf(node)],
       );
     }
   }
 }
 
 // Events and tools can ask for the fiber of any node. They don't change it, so they get
-// one that points to the tree, but that isn't in it. As long as nothing else needs them,
-// these are always the same, and have the latest props once someone asks again.
-const standInsOfNodes: WeakMap<PlainNodes, Array<Fiber>> = new WeakMap();
-
+// one that points to the tree, but that isn't in it.
+//
+// Tools go through all of them, and tell them apart. So once something asks for the first
+// child of an element, all of its nodes have a fiber. These are always the same, and have
+// the latest props once someone asks again. The array of the nodes has them, so that they
+// go away together.
 function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
-  let fibers = standInsOfNodes.get(nodes);
-  if (fibers === undefined) {
-    fibers = [] as Array<Fiber>;
-    standInsOfNodes.set(nodes, fibers);
-  }
+  const fibers: Array<Fiber> = (nodes as any).standIns || [];
+  (nodes as any).standIns = fibers;
   // A commit asks for them while it goes through the nodes of an element.
   const position = prevPosition;
   prevPosition = 0;
   createFibers(fiber, fiber.memoizedProps.children, nodes, fibers);
   prevPosition = position;
   return fibers;
+}
+
+// An event only needs the fibers of its target and of what's around that, until it's over.
+// If they stayed, the memory would grow with each element that the mouse was over. So only
+// the last few do, because the same event asks for them many times.
+const MAX_RECENT_STAND_INS = 32;
+let recentStandIns: WeakMap<any, Fiber> = new WeakMap();
+let olderStandIns: WeakMap<any, Fiber> = new WeakMap();
+let recentCount = 0;
+
+// Returns null if something else has moved the node, or if it's a text.
+function getRecentStandIn(
+  owner: Fiber,
+  nodes: PlainNodes,
+  node: any,
+): Fiber | null {
+  const props = getInstanceProps(node);
+  if (props === null) {
+    return null;
+  }
+  const recent = recentStandIns.get(node) || olderStandIns.get(node);
+  if (recent !== undefined && recent.memoizedProps === props) {
+    return recent;
+  }
+  const parentNode = getParentOfInstance(node);
+  const parent =
+    parentNode === owner.stateNode
+      ? owner
+      : nodes.includes(parentNode)
+        ? getRecentStandIn(owner, nodes, parentNode)
+        : null;
+  if (parent === null) {
+    return null;
+  }
+  let element = parent.memoizedProps.children;
+  if (isArray(element)) {
+    const children = element;
+    let i = 0;
+    do {
+      element = children[i++];
+    } while (i < children.length && !(element && element.props === props));
+  }
+  if (!element || element.props !== props) {
+    return null;
+  }
+  const fiber = createStandIn(element, owner.mode, node);
+  // It has no children until something asks for them, see getFirstStandIn.
+  fiber.updateQueue = NoPlainNodes;
+  fiber.pendingProps = fiber.memoizedProps = props;
+  fiber.return = getPermanentFiber(parent);
+  if (recentCount++ === MAX_RECENT_STAND_INS) {
+    olderStandIns = recentStandIns;
+    recentStandIns = new WeakMap();
+    recentCount = 1;
+  }
+  recentStandIns.set(node, fiber);
+  return fiber;
+}
+
+function createStandIn(child: any, mode: TypeOfMode, node: any): Fiber {
+  const fiber =
+    typeof child === 'object'
+      ? createFiberFromPlainElement(child, mode)
+      : createFiberFromText('', mode, NoLanes);
+  fiber.renderId = PermanentFiberId;
+  fiber.stateNode = node;
+  return fiber;
 }
 
 function createFibers(
@@ -696,11 +764,11 @@ function createFibers(
     const isElement = typeof child === 'object';
     let fiber: Fiber = fibers[prevPosition];
     if (fiber === undefined) {
-      fiber = fibers[prevPosition] = isElement
-        ? createFiberFromPlainElement(child, parent.mode)
-        : createFiberFromText('', parent.mode, NoLanes);
-      fiber.renderId = PermanentFiberId;
-      fiber.stateNode = nodes[prevPosition];
+      fiber = fibers[prevPosition] = createStandIn(
+        child,
+        parent.mode,
+        nodes[prevPosition],
+      );
       // While effects run, the parent can be one that's only used for this commit.
       fiber.return = getPermanentFiber(parent);
     }
@@ -731,14 +799,28 @@ function getFiberOfNode(fiber: Fiber, node: any): Fiber {
   const current = getCurrentFiber(fiber);
   const nodes = getPlainNodes(current);
   const index = nodes === null ? -1 : nodes.indexOf(node);
-  return nodes === null || index === -1
-    ? fiber
-    : getStandIns(current, nodes)[index];
+  if (nodes === null || index === -1) {
+    return fiber;
+  }
+  const recent =
+    (nodes as any).standIns === undefined
+      ? getRecentStandIn(current, nodes, node)
+      : null;
+  return recent || getStandIns(current, nodes)[index];
 }
 
 export function getFirstStandIn(fiber: Fiber): Fiber | null {
   const nodes = getPlainNodes(fiber);
-  return (nodes !== null && getStandIns(fiber, nodes)[0]) || null;
+  if (nodes !== NoPlainNodes) {
+    return (nodes !== null && getStandIns(fiber, nodes)[0]) || null;
+  }
+  // An event asked for this one, so it doesn't have its children yet.
+  let owner = fiber;
+  while (getPlainNodes(owner) === NoPlainNodes) {
+    owner = getCurrentFiber(owner.return as any);
+  }
+  const allNodes: PlainNodes = getPlainNodes(owner) as any;
+  return getStandIns(owner, allNodes)[allNodes.indexOf(fiber.stateNode)].child;
 }
 
 setStandIns({getFiberOfNode, getFirstStandIn});

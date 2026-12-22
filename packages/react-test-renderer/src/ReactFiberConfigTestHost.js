@@ -278,6 +278,12 @@ export function canCreateWithoutFiber(type: string, props: Props): boolean {
   return false;
 }
 export function connectInstance(fiber: Object, instance: Object): void {}
+export function getInstanceProps(instance: Object): any {
+  return null;
+}
+export function getParentOfInstance(instance: Object): mixed {
+  return null;
+}
 export function setInstanceProps(instance: Object, props: Object): void {}
 
 export const scheduleTimeout = setTimeout;
