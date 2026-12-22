@@ -191,6 +191,7 @@ import {
   includesOnlyTransitions,
   includesBlockingLane,
   includesTransitionLane,
+  getTransitionLanes,
   includesRetryLane,
   includesIdleGroupLanes,
   includesExpiredLane,
@@ -413,6 +414,7 @@ import {
 import {
   ensureRootIsScheduled,
   flushSyncWorkOnAllRoots,
+  scheduleSkippedTasks,
   requestTransitionLane,
   peekTransitionLane,
 } from './ReactFiberRootScheduler';
@@ -1041,9 +1043,16 @@ export function scheduleUpdateOnFiber(
     }
   }
 
-  // Check if the work loop is currently suspended and waiting for data to
-  // finish loading.
   if (
+    (executionContext & RenderContext) !== NoContext &&
+    root !== workInProgressRoot
+  ) {
+    // Another root is rendering right now, and its contexts are on the stack. So
+    // don't reset that. The commit can't go on either way.
+    cancelSuspendedCommit(root);
+  } else if (
+    // Check if the work loop is currently suspended and waiting for data to
+    // finish loading.
     // Suspended render phase
     (root === workInProgressRoot &&
       (workInProgressSuspendedReason === SuspendedOnData ||
@@ -1085,6 +1094,15 @@ export function scheduleUpdateOnFiber(
   } else {
     // This is a normal update, scheduled from outside the render phase. For
     // example, during an input event.
+    if ((executionContext & (RenderContext | CommitContext)) === NoContext) {
+      // Nothing that React did led to this update, so it isn't nested in the
+      // ones before it, even if some of those haven't rendered yet.
+      nestedUpdateCount = 0;
+      if (__DEV__) {
+        nestedPassiveUpdateCount = 0;
+      }
+    }
+
     if (enableUpdaterTracking) {
       if (isDevToolsPresent) {
         addFiberToLanesMap(root, fiber, lane);
@@ -1160,6 +1178,9 @@ export function performWorkOnRoot(
   root: FiberRoot,
   lanes: Lanes,
   forceSync: boolean,
+  // Whether transitions only render synchronously because we hope that they can
+  // finish right away.
+  areTransitionsEager: boolean,
 ): void {
   if ((executionContext & (RenderContext | CommitContext)) !== NoContext) {
     throw new Error('Should not already be working.');
@@ -1354,6 +1375,18 @@ export function performWorkOnRoot(
         break;
       }
 
+      if (
+        areTransitionsEager &&
+        includesTransitionLane(lanes) &&
+        (exitStatus === RootSuspendedWithDelay ||
+          exitStatus === RootSuspendedAtTheShell)
+      ) {
+        // Something suspended, so this can't finish right away. From here on it's
+        // like every other transition, and waits instead of showing a fallback.
+        // Urgent updates that rendered together with it render again without it.
+        lanes = getTransitionLanes(lanes);
+      }
+
       // We now have a consistent tree. The next step is either to commit it,
       // or, if something suspended, wait to commit it after a timeout.
       finishConcurrentRender(
@@ -1401,6 +1434,7 @@ function recoverFromConcurrentError(
     rootWorkInProgress.flags |= ForceClientRender;
   }
 
+  const prevShellSuspendCounter = root.shellSuspendCounter;
   const exitStatus = renderRoot(root, errorRetryLanes, false, false);
   if (exitStatus === RootSuspendedAtTheShell) {
     // The retry unwound to the root without completing (e.g. something
@@ -1410,7 +1444,13 @@ function recoverFromConcurrentError(
     //
     // On a dehydrated root, the retry is the client render, not a check for
     // data races, so we leave error recovery enabled.
-    if (!wasRootDehydrated) {
+    //
+    // If nothing suspended, then the retry only stopped because a boundary has
+    // to hydrate first. It can still recover after that.
+    if (
+      !wasRootDehydrated &&
+      root.shellSuspendCounter !== prevShellSuspendCounter
+    ) {
       // The retry couldn't finish, so it can't tell us whether the error was
       // caused by a data race. Disable error recovery for these lanes so the
       // next attempt commits the error boundary instead of retrying again.
@@ -2213,6 +2253,17 @@ function pauseUncommittedRenders(root: FiberRoot): void {
   }
 }
 
+function cancelSuspendedCommit(root: FiberRoot): void {
+  const cancelPendingCommit = root.cancelPendingCommit;
+  if (cancelPendingCommit !== null) {
+    root.cancelPendingCommit = null;
+    cancelPendingCommit();
+    // The renderer was holding back a finished tree, and it will not notify
+    // us anymore. Nothing else will ping these lanes, so ping them now.
+    markRootPinged(root, root.suspendedCommitLanes);
+  }
+}
+
 function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
@@ -2445,14 +2496,7 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
     // again once this render finishes or suspends.
     markRootPinged(root, root.suspendedCommitLanes);
   }
-  const cancelPendingCommit = root.cancelPendingCommit;
-  if (cancelPendingCommit !== null) {
-    root.cancelPendingCommit = null;
-    cancelPendingCommit();
-    // The renderer was holding back a finished tree, and it will not notify
-    // us anymore. Nothing else will ping these lanes, so ping them now.
-    markRootPinged(root, root.suspendedCommitLanes);
-  }
+  cancelSuspendedCommit(root);
 
   if (rootAboutToCommit === root) {
     rootAboutToCommit = null;
@@ -5027,6 +5071,7 @@ function flushPassiveEffectsImpl() {
 
   settlePermanentTree();
 
+  scheduleSkippedTasks();
   flushSyncWorkOnAllRoots();
 
   if (enableTransitionTracing) {
@@ -5603,6 +5648,26 @@ function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
   }
 }
 
+// Finds Strict Mode in a tree that has just mounted. Its fibers have no flags that
+// say so, because only the one at the top was inserted.
+function doubleInvokeEffectsOfStrictDescendantsInDEV(
+  root: FiberRoot,
+  parentFiber: Fiber,
+) {
+  let child = parentFiber.child;
+  while (child !== null) {
+    if (child.type === REACT_STRICT_MODE_TYPE) {
+      runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, root, child);
+    } else if (
+      child.tag !== OffscreenComponent ||
+      child.memoizedState === null
+    ) {
+      doubleInvokeEffectsOfStrictDescendantsInDEV(root, child);
+    }
+    child = child.sibling;
+  }
+}
+
 function doubleInvokeEffectsInDEVIfNecessary(
   root: FiberRoot,
   fiber: Fiber,
@@ -5617,6 +5682,10 @@ function doubleInvokeEffectsInDEVIfNecessary(
     if (fiber.flags & PlacementDEV) {
       if (isInStrictMode) {
         runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+      } else if (fiber.return !== null && fiber.return.tag !== HostRoot) {
+        // Everything in here is new as well. On the first render of a root, only
+        // Strict Mode around the whole root runs effects twice.
+        doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
       }
     } else {
       recursivelyTraverseAndDoubleInvokeEffectsInDEV(
@@ -5639,6 +5708,9 @@ function doubleInvokeEffectsInDEVIfNecessary(
       // However, we also need to consider newly hydrated Offscreen because their
       // visibility flags might not have changed.
       runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+    } else if (fiber.flags & Visibility) {
+      // All of its effects just mounted, but only some of it is in Strict Mode.
+      doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
     } else if (fiber.subtreeFlags & PlacementDEV) {
       // Something in the subtree could have been suspended.
       // We need to continue traversal and find newly inserted fibers.

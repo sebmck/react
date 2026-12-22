@@ -10368,6 +10368,82 @@ background-color: green;
     expect(streamedContent).toContain('Image Fallback');
   });
 
+  it('keeps the contexts of a root that updates another one while it renders', async () => {
+    const listeners = new Set();
+    let snapshot = 0;
+    function subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    }
+    const ContextA = React.createContext('default A');
+    const ContextB = React.createContext('default B');
+
+    let showStylesheet;
+    function Waiting() {
+      const value = React.useSyncExternalStore(subscribe, () => snapshot);
+      const [isShown, setIsShown] = React.useState(false);
+      showStylesheet = () => setIsShown(true);
+      return (
+        <>
+          {'Store: ' + value + (isShown ? ' styled' : '')}
+          {isShown ? (
+            <link rel="stylesheet" href="foo" precedence="default" />
+          ) : null}
+        </>
+      );
+    }
+    function Notify() {
+      if (snapshot === 0) {
+        snapshot = 1;
+        listeners.forEach(listener => listener());
+      }
+      return null;
+    }
+    const values = [];
+    function Read() {
+      const value =
+        React.useContext(ContextA) + ', ' + React.useContext(ContextB);
+      values.push(value);
+      return value;
+    }
+
+    const containers = [0, 1, 2].map(() => {
+      const element = document.createElement('div');
+      document.body.appendChild(element);
+      return element;
+    });
+    const roots = containers.map(element => ReactDOMClient.createRoot(element));
+    roots[0].render(<Waiting />);
+    await waitForAll([]);
+    // This doesn't commit until the stylesheet has loaded.
+    React.startTransition(() => showStylesheet());
+    await waitForAll([]);
+    expect(containers[0].textContent).toBe('Store: 0');
+
+    roots[1].render(
+      <ContextA.Provider value="A">
+        <ContextB.Provider value="B">
+          <Notify />
+          <Read />
+        </ContextB.Provider>
+      </ContextA.Provider>,
+    );
+    await waitForAll([]);
+    expect(values).toEqual(['A, B']);
+    expect(containers[0].textContent).toBe('Store: 1');
+    expect(containers[1].textContent).toBe('A, B');
+
+    roots[2].render(<Read />);
+    await waitForAll([]);
+    expect(values).toEqual(['A, B', 'default A, default B']);
+
+    loadPreloads();
+    loadStylesheets();
+    assertLog(['load preload: foo', 'load stylesheet: foo']);
+    await waitForAll([]);
+    expect(containers[0].textContent).toBe('Store: 1 styled');
+  });
+
   it('moves tags that stream in after the shell into the head', async () => {
     function App() {
       return (

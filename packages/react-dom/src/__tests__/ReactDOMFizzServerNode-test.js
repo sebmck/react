@@ -1133,6 +1133,32 @@ describe('ReactDOMFizzServerNode', () => {
     expect(result).toContain('$RX("B:1"');
   });
 
+  it('can preload something that is named like a method of an object', async () => {
+    const ReactDOM = require('react-dom');
+    function App() {
+      ReactDOM.preload('hasOwnProperty', {as: 'image'});
+      ReactDOM.preload('other', {as: 'image'});
+      ReactDOM.preinit('hasOwnProperty', {as: 'script'});
+      ReactDOM.preinit('other', {as: 'script'});
+      ReactDOM.preinit('hasOwnProperty', {as: 'style'});
+      ReactDOM.preinit('other', {as: 'style'});
+      return 'Hello';
+    }
+    const {writable, output} = getTestWritable();
+    const errors = [];
+    await act(() => {
+      ReactDOMFizzServer.renderToPipeableStream(<App />, {
+        onError(error) {
+          errors.push(error.message);
+        },
+      }).pipe(writable);
+    });
+    expect(errors).toEqual([]);
+    expect(output.result).toContain('Hello');
+    expect(output.result).toContain('<script src="hasOwnProperty"');
+    expect(output.result).toContain('<script src="other"');
+  });
+
   it('can render useActionState in FIPS mode', async () => {
     jest.resetModules();
     jest.doMock('crypto', () => {

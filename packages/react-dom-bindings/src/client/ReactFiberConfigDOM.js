@@ -43,6 +43,7 @@ export {
   getCurrentUpdatePriority,
   resolveUpdatePriority,
 } from './ReactDOMUpdatePriority';
+import {getWindowEvent} from './ReactDOMUpdatePriority';
 import {
   precacheFiberNode,
   updateFiberProps,
@@ -739,7 +740,7 @@ export function cloneMutableTextInstance(
 
 let currentPopstateTransitionEvent: Event | null = null;
 export function shouldAttemptEagerTransition(): boolean {
-  const event = window.event;
+  const event = getWindowEvent();
   if (event && event.type === 'popstate') {
     // This is a popstate event. Attempt to render any transition during this
     // event synchronously. Unless we already attempted during this event.
@@ -764,16 +765,16 @@ export function shouldAttemptEagerTransition(): boolean {
 
 let schedulerEvent: void | Event = undefined;
 export function trackSchedulerEvent(): void {
-  schedulerEvent = window.event;
+  schedulerEvent = getWindowEvent();
 }
 
 export function resolveEventType(): null | string {
-  const event = window.event;
+  const event = getWindowEvent();
   return event && event !== schedulerEvent ? event.type : null;
 }
 
 export function resolveEventTimeStamp(): number {
-  const event = window.event;
+  const event = getWindowEvent();
   return event && event !== schedulerEvent ? event.timeStamp : -1.1;
 }
 

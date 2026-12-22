@@ -824,7 +824,7 @@ assign(Dispatcher, {useCacheRefresh});
 // in case future versions of React adds more hooks
 const DispatcherProxyHandler: Proxy$traps<DispatcherType> = {
   get(target: DispatcherType, prop: string) {
-    if (target.hasOwnProperty(prop)) {
+    if (hasOwnProperty.call(target, prop)) {
       // $FlowFixMe[invalid-computed-prop]
       return target[prop];
     }

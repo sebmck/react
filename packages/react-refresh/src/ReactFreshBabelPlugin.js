@@ -387,6 +387,23 @@ export default function (babel, opts = {}) {
   const seenForSignature = new WeakSet();
   const seenForOutro = new WeakSet();
 
+  // Someone may add a return above the rest of a component while they edit it. What's
+  // below it doesn't run, so its Hooks have no state that could be preserved.
+  function isUnreachable(path, fnNode) {
+    while (path.node !== fnNode) {
+      if (
+        path.inList &&
+        path.container
+          .slice(0, path.key)
+          .some(node => node !== null && node.type === 'ReturnStatement')
+      ) {
+        return true;
+      }
+      path = path.parentPath;
+    }
+    return false;
+  }
+
   const hookCalls = new WeakMap();
   const HookCallsVisitor = {
     CallExpression(path) {
@@ -409,7 +426,7 @@ export default function (babel, opts = {}) {
         return;
       }
       const fnScope = path.scope.getFunctionParent();
-      if (fnScope === null) {
+      if (fnScope === null || isUnreachable(path, fnScope.block)) {
         return;
       }
 

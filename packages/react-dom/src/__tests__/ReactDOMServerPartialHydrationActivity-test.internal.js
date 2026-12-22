@@ -3158,4 +3158,113 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     expect(container.querySelector('span')).toBe(span);
     expect(span.textContent).toBe('dark');
   });
+
+  it('hydrates with the previous context if something next to it updates as well', async () => {
+    const Theme = React.createContext('light');
+    let update;
+    function Themed() {
+      const theme = React.useContext(Theme);
+      Scheduler.log(theme);
+      return theme === 'light' ? <p>light</p> : <b>{theme}</b>;
+    }
+    function Counter() {
+      const [count, setCount] = React.useState(0);
+      const setTheme = update;
+      update = () => {
+        setTheme('dark');
+        setCount(1);
+      };
+      return <span>{count}</span>;
+    }
+    const content = (
+      <header>
+        <Activity>
+          <Themed />
+        </Activity>
+        <Counter />
+      </header>
+    );
+    function App() {
+      const [theme, setTheme] = React.useState('light');
+      update = setTheme;
+      return <Theme.Provider value={theme}>{content}</Theme.Provider>;
+    }
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    assertLog(['light']);
+    const header = container.firstChild;
+
+    ReactDOMClient.hydrateRoot(container, <App />, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + error.message);
+      },
+    });
+    // Only what's around the boundary.
+    await waitForPaint([]);
+
+    await act(() => update());
+    assertLog(['light', 'dark']);
+    expect(container.firstChild).toBe(header);
+    expect(container.textContent).toBe('dark1');
+  });
+
+  it('keeps showing content during a transition after an Activity was not in the HTML', async () => {
+    function Content({text}) {
+      const [promise, setPromise] = React.useState(null);
+      setData = setPromise;
+      return <p>{promise === null ? text : use(promise)}</p>;
+    }
+    let setData;
+    const app = (
+      <Suspense fallback="Loading page">
+        <Activity>
+          <Suspense fallback="Loading">
+            <Content text="Old" />
+          </Suspense>
+        </Activity>
+      </Suspense>
+    );
+    const container = document.createElement('div');
+    // For example, because the browser is still parsing it.
+    container.innerHTML = '<!--$--><!--/$-->';
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + normalizeError(error.message));
+      },
+    });
+    await waitForAll([
+      "Error: Hydration failed because the server rendered HTML didn't match the client.",
+    ]);
+    expect(container.textContent).toBe('Old');
+
+    let resolve;
+    await act(() => {
+      React.startTransition(() => setData(new Promise(r => (resolve = r))));
+    });
+    expect(container.innerHTML).toContain('<p>Old</p>');
+    expect(container.textContent).toBe('Old');
+    await act(() => resolve('New'));
+    expect(container.textContent).toBe('New');
+  });
+
+  it('renders on the client if an Activity is not in the HTML', async () => {
+    const app = (
+      <Activity>
+        <p>Client</p>
+      </Activity>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Client</p>';
+    React.startTransition(() => {
+      ReactDOMClient.hydrateRoot(container, app, {
+        onRecoverableError(error) {
+          Scheduler.log('Error: ' + normalizeError(error.message));
+        },
+      });
+    });
+    await waitForAll([
+      "Error: Hydration failed because the server rendered HTML didn't match the client.",
+    ]);
+    expect(container.innerHTML).toBe('<p>Client</p>');
+  });
 });
