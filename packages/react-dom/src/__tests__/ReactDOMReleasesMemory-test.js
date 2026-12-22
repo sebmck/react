@@ -605,6 +605,80 @@ describe('ReactDOMReleasesMemory', () => {
     expect(promise).toBeInstanceOf(Promise);
   });
 
+  it('releases what a transition rendered in a row that it did not get to again', async () => {
+    const {waitFor} = require('internal-test-utils');
+    const objects = [0, 1, 2, 3].map(i => ({name: 'data' + i}));
+    const setRef = () => {};
+    const Log = ({name}) => {
+      Scheduler.log(name);
+      return null;
+    };
+    // The refs are for them to have a fiber. React only looks at the time after some of them.
+    const createElements = (data, key) =>
+      Array.from({length: 20}, (_, i) => (
+        <b key={key + i} ref={setRef} data-value={data}>
+          {data.name}
+        </b>
+      ));
+    const Row = ({name, data}) => (
+      <li>
+        <Log name={`${name} ${data.name} first`} />
+        {createElements(data, 'a')}
+        <Log name={`${name} ${data.name} second`} />
+        {createElements(data, 'b')}
+      </li>
+    );
+    let setData;
+    let setText;
+    function App() {
+      const [data, _setData] = React.useState(objects[0]);
+      setData = _setData;
+      return (
+        <ul>
+          <Row name="A" data={data} />
+          <Row name="B" data={data} />
+          {/* So that there's still something to do when it pauses. */}
+          <Row name="C" data={data} />
+        </ul>
+      );
+    }
+    function Input() {
+      const [text, _setText] = React.useState('');
+      setText = _setText;
+      return <i>{text}</i>;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <>
+          <Input />
+          <App />
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      // This pauses between the elements of the second row.
+      React.startTransition(() => setData(objects[1]));
+      await waitFor(['A data1 first', 'A data1 second']);
+      await waitFor(['B data1 first']);
+      await waitFor(['B data1 second']);
+      ReactDOM.flushSync(() => setText('typed'));
+      // This one doesn't get that far.
+      React.startTransition(() => setData(objects[2]));
+      await waitFor(['A data2 first']);
+      ReactDOM.flushSync(() => setText('typed more'));
+      React.startTransition(() => setData(objects[3]));
+    });
+    Scheduler.unstable_clearLog();
+    expect(container.querySelector('li:last-child').textContent).toBe(
+      'data3'.repeat(40),
+    );
+    // In development, elements point to the fiber that created them.
+    expect(isReachable(objects[1], ['_owner'])).toBe(false);
+    expect(isReachable(objects[2], ['_owner'])).toBe(false);
+  });
+
   it('releases what a class rendered with before', async () => {
     const {waitFor} = require('internal-test-utils');
     let setData;
