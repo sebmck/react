@@ -4,42 +4,35 @@
 // See the README for how to run it.
 
 const {
+  bundleAll,
   findBuilds,
-  bundleWithBuild,
-  withNewPage,
+  getWorkerCount,
+  runPool,
+  withBrowserPool,
+  withContextPage,
   getMedian,
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
 // The first ones also compile the code. This doesn't force a collection of garbage in
 // between, because the browser also throws away what it knows about the code then.
-const RUNS_PER_ROUND = 16;
-const WARM_UP_RUNS = 5;
+const RUNS_PER_ROUND = Number(process.env.RUNS || 8);
+const WARM_UP_RUNS = RUNS_PER_ROUND <= 1 ? 0 : Math.min(3, RUNS_PER_ROUND - 1);
 
-function measureRound(script) {
-  return withNewPage(script, async page => {
-    const names = await page.evaluate(() => window.stepNames);
-    const runs = [];
-    for (let i = 0; i < RUNS_PER_ROUND; i++) {
-      const run = {durations: {}, outputs: []};
-      for (const name of names) {
-        const {duration, output} = await page.evaluate(
-          step => window.runStep(step),
-          name
-        );
-        run.durations[name] = duration;
-        run.outputs.push(output);
-      }
-      runs.push(run);
-    }
+function measureRound(browser, script) {
+  return withContextPage(browser, script, async page => {
+    const {names, runs, outputs} = await page.evaluate(
+      count => window.runPlainRowsRound(count),
+      RUNS_PER_ROUND
+    );
     const durations = {};
     for (const step of names) {
       durations[step] = getMedian(
-        runs.slice(WARM_UP_RUNS).map(run => run.durations[step])
+        runs.slice(WARM_UP_RUNS).map(run => run[step])
       );
     }
-    durations['mount, first time in a page'] = runs[0].durations.mount;
-    return {durations, outputs: runs.map(({outputs}) => outputs.join())};
+    durations['mount, first time in a page'] = runs[0].mount;
+    return {durations, outputs};
   });
 }
 
@@ -58,22 +51,23 @@ async function main() {
     console.error('Usage: yarn plain-rows <build> [more builds]');
     process.exit(2);
   }
-  const scripts = [];
-  for (const build of builds) {
-    scripts.push((await bundleWithBuild(build, 'src/plain-rows-app.js')).text);
-  }
+  const scripts = (await bundleAll(builds, 'src/plain-rows-app.js')).map(
+    f => f.text
+  );
 
   // For each build, the results of its rounds.
-  const rounds = builds.map(() => []);
-  for (let round = 0; round < ROUNDS; round++) {
-    const order = builds.map((_, i) => i);
-    if (round % 2 === 1) {
-      order.reverse();
-    }
-    for (const i of order) {
-      rounds[i].push(await measureRound(scripts[i]));
-    }
-  }
+  const rounds = builds.map(() => new Array(ROUNDS));
+  const workerCount = getWorkerCount(ROUNDS);
+  await withBrowserPool(workerCount, async browsers => {
+    const roundIndices = Array.from({length: ROUNDS}, (_, r) => r);
+    await runPool(browsers, roundIndices, async (browser, round) => {
+      const order = builds.map((_, i) => i);
+      if (round % 2 === 1) order.reverse();
+      for (const i of order) {
+        rounds[i][round] = await measureRound(browser, scripts[i]);
+      }
+    });
+  });
 
   const names = builds.map(build => build.name.padStart(26)).join('');
   console.log('ms for 10,000 rows'.padEnd(44) + names);

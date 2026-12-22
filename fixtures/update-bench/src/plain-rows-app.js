@@ -83,5 +83,37 @@ const steps = {
 window.stepNames = Object.keys(steps);
 window.runStep = name => {
   const duration = steps[name]();
-  return {duration, output: container.innerHTML};
+  const output = window.hashString
+    ? window.hashString(container.innerHTML)
+    : container.innerHTML;
+  return {duration, output};
+};
+
+// Runs an entire round in one CDP call, yielding between runs for GC and hashing
+// output on the first and last run (eliminates ~1.2 GB of innerHTML transfer).
+window.runPlainRowsRound = async runCount => {
+  const names = window.stepNames;
+  const runs = [];
+  const outputs = [];
+  for (let i = 0; i < runCount; i++) {
+    const checkOutput = i === 0 || i === runCount - 1;
+    const durations = {};
+    const stepHashes = [];
+    for (const name of names) {
+      durations[name] = steps[name]();
+      if (checkOutput) {
+        stepHashes.push(
+          window.hashString
+            ? window.hashString(container.innerHTML)
+            : container.innerHTML
+        );
+      }
+    }
+    runs.push(durations);
+    if (checkOutput) outputs.push(stepHashes.join(','));
+    if (window.nextMacrotask) {
+      await window.nextMacrotask();
+    }
+  }
+  return {names, runs, outputs};
 };

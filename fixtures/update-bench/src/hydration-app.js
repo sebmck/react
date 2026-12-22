@@ -40,13 +40,13 @@ const rowsHTML = Array.from(
 ).join('');
 const serverHTML = `<ul>${rowsHTML}</ul>`;
 
-// Returns how long it took to hydrate the list, in ms.
-window.measureHydration = () => {
+function runOne(includeOutput) {
   const container = document.createElement('div');
+  // Layout and painting would be the same for each build, and laying out 10,000
+  // visible rows on every run dominated the benchmark wall time (~130 ms vs ~12 ms hydration).
+  container.style.display = 'none';
   container.innerHTML = serverHTML;
   document.body.append(container);
-  // Finish the layout now, so that it isn't part of the time.
-  container.getBoundingClientRect();
   const lastRow = container.querySelector('li:last-child');
 
   const errors = [];
@@ -75,10 +75,34 @@ window.measureHydration = () => {
   if (clickedRow !== ROW_COUNT - 1) {
     throw new Error("The last row doesn't respond to a click.");
   }
-  const output = container.innerHTML;
+  const output = includeOutput
+    ? window.hashString
+      ? window.hashString(container.innerHTML)
+      : container.innerHTML
+    : null;
 
   // Otherwise the next run would have more in memory.
   flushSync(() => root.unmount());
   container.remove();
   return {duration, output};
+}
+
+// Returns how long it took to hydrate the list, in ms.
+window.measureHydration = () => runOne(true);
+
+// Runs a full round in one CDP call, yielding between runs for passive effects / GC
+// and hashing output on first and last run.
+window.measureHydrationRound = async runCount => {
+  const durations = [];
+  const outputs = [];
+  for (let i = 0; i < runCount; i++) {
+    const checkOutput = i === 0 || i === runCount - 1;
+    const {duration, output} = runOne(checkOutput);
+    durations.push(duration);
+    if (checkOutput) outputs.push(output);
+    if (window.nextMacrotask) {
+      await window.nextMacrotask();
+    }
+  }
+  return {durations, outputs};
 };
