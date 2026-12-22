@@ -2552,6 +2552,36 @@ describe('ReactDOMDirectUpdates', () => {
       expect(getTitles()).toEqual(['b2']);
     });
 
+    it('does not repeat the effects of what is around it', async () => {
+      const WithEffects = ({name, children}) => {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        React.useLayoutEffect(() => {
+          log.push('layout ' + name);
+        }, [value]);
+        React.useEffect(() => {
+          log.push('effect ' + name);
+          return () => log.push('cleanup ' + name);
+        }, [value]);
+        return <div>{children}</div>;
+      };
+      await render(
+        <WithEffects name="a">
+          <section>
+            <WithEffects name="b">
+              <WithEffects name="c" />
+            </WithEffects>
+          </section>
+        </WithEffects>,
+      );
+      log = [];
+      await act(() => setters.c(1));
+      expect(log).toEqual(['layout c', 'cleanup c', 'effect c']);
+      log = [];
+      await act(() => setters.b(1));
+      expect(log).toEqual(['layout b', 'cleanup b', 'effect b']);
+    });
+
     it('renders a deferred value', async () => {
       const Deferred = ({name, value}) => (
         <b id={name} title={React.useDeferredValue(value)} />

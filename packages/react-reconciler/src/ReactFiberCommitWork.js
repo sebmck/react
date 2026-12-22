@@ -4020,6 +4020,12 @@ function hasDirectPassiveEffects(parentFiber: Fiber): boolean {
   );
 }
 
+// The flag can also be for the list. If it didn't render itself, its effects are those of
+// its last render, and they ran already.
+function hasOwnPassiveEffects(flags: Flags): boolean {
+  return (flags & (Passive | PerformedWork)) === (Passive | PerformedWork);
+}
+
 let inHydratedSubtree = false;
 
 function commitPassiveMountOnFiber(
@@ -4089,7 +4095,7 @@ function commitPassiveMountOnFiber(
         committedTransitions,
         endTime,
       );
-      if (flags & Passive) {
+      if (hasOwnPassiveEffects(flags)) {
         commitHookPassiveMountEffects(
           finishedWork,
           HookPassive | HookHasEffect,
@@ -5225,7 +5231,7 @@ function commitPassiveUnmountOnFiber(finishedWork: Fiber): void {
     case ForwardRef:
     case SimpleMemoComponent: {
       recursivelyTraversePassiveUnmountEffects(finishedWork);
-      if (finishedWork.flags & Passive) {
+      if (hasOwnPassiveEffects(finishedWork.flags)) {
         commitHookPassiveUnmountEffects(
           finishedWork,
           finishedWork.return,
