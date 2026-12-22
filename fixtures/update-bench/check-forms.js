@@ -256,6 +256,27 @@ const checks = [
     {select: 'b'},
   ],
   [
+    'parentRendersFirst',
+    '#31358',
+    async page => {
+      await type(page, '#text', 'abc');
+      await page.click('#checkbox');
+      await page.click('#radio-b');
+      await settle(page);
+      return [await readFields(page), await readLog(page)];
+    },
+    [
+      {
+        text: 'abc',
+        checkbox: true,
+        'radio-a': false,
+        'radio-b': true,
+        'radio-c': false,
+      },
+      ['text=a', 'text=ab', 'text=abc', 'checkbox=true', 'radio=b'],
+    ],
+  ],
+  [
     'ignoredRadios',
     '#19860',
     async page => {

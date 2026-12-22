@@ -303,6 +303,17 @@ export const cases = {
       </div>
     );
   },
+  parentRendersFirst() {
+    const [, setCount] = useState(0);
+    const update = () => flushSync(() => setCount(old => old + 1));
+    return (
+      <div onInput={update} onClick={update}>
+        <Controlled name="text" />
+        <Checkbox name="checkbox" />
+        <Radios />
+      </div>
+    );
+  },
   ignoredRadios: () => <Radios ignore={true} />,
   uppercaseRadios: () => <Radios ignore={true} type="RADIO" />,
   number: () => <Controlled name="number" type="number" />,

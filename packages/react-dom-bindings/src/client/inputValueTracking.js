@@ -204,7 +204,12 @@ export function isChanging(
     if (type !== 'change') {
       return true;
     }
-  } else if (!target || !isSameField(target, node) || !wasChanged(node)) {
+  } else if (
+    !target ||
+    !isSameField(target, node) ||
+    // It's false once React has heard the event, but hasn't called onChange yet.
+    (event._reactHandled !== false && !wasChanged(node))
+  ) {
     return false;
   }
   restoreAfterEvent(node, event);
