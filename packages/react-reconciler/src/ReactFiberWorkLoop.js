@@ -1320,12 +1320,23 @@ export function performWorkOnRoot(
             exitStatus === RootSuspendedWithDelay &&
             errorRetryLanes !== lanesThatJustErrored
           ) {
-            // Another update may have suspended, so it can't fix the error. If
-            // that's a transition, it has to wait, and not show fallbacks only
-            // because it rendered together with something urgent. So leave out
-            // everything that didn't error.
+            // Another update has suspended. If that's a transition, it has to
+            // wait, and not show fallbacks only because it rendered together with
+            // something urgent. So leave out everything that didn't error.
+            const didFixError = workInProgressRootConcurrentErrors === null;
+            const recoverableErrors = workInProgressRootRecoverableErrors;
+            const interleavedLanes = workInProgressRootInterleavedUpdatedLanes;
             lanes = lanesThatJustErrored;
             exitStatus = recoverFromConcurrentError(root, lanes, lanes);
+            if (exitStatus === RootErrored && didFixError) {
+              // It only works together with the others. A fallback is better than
+              // an error that stays. So go back to what that rendered.
+              lanes = errorRetryLanes;
+              discardUncommittedRenders(root);
+              exitStatus = renderRootSync(root, lanes, false);
+              workInProgressRootRecoverableErrors = recoverableErrors;
+              workInProgressRootInterleavedUpdatedLanes = interleavedLanes;
+            }
           }
           renderWasConcurrent = false;
           // Need to check the exit status again.
