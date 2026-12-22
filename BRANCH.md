@@ -529,7 +529,7 @@ Also run `yarn test --persistent` after a change to the commit, because React Na
 
 ### Known failures
 
-These failed locally with Node 26, and aren't caused by this branch as far as we know. `.nvmrc` has Node 24, so use that if you can:
+These aren't caused by this branch. React without our changes fails the same tests with Node 26, except for the last two, which we haven't compared yet. We've just moved to Node 24, the version that React uses, and are checking which ones are left:
 
 - `ReactClassEquivalence`
 - `ReactDOMFizzServer`: very deep trees
@@ -558,7 +558,15 @@ Waiting for tests and builds is most of the work here, so faster tools are worth
 
 ### Installing
 
-Use the package manager you prefer. They all install the same versions:
+The easiest way to get the right versions of Node, yarn, aube and pnpm is [mise](https://mise.jdx.dev). They're in [mise.toml](mise.toml), and `node`, `yarn` and the others are then always the right ones in this folder:
+
+```sh
+mise install
+```
+
+Without mise, use the Node version in `.nvmrc`.
+
+Then install the dependencies with the package manager you prefer. They all install the same versions:
 
 ```sh
 yarn
