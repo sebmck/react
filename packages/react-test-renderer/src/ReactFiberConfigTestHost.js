@@ -271,6 +271,7 @@ export function canMoveInitialChildren(type: string): boolean {
 export function canSkipUpdate(type: string): boolean {
   return false;
 }
+export function setInstanceProps(instance: Object, props: Object): void {}
 
 export const scheduleTimeout = setTimeout;
 export const cancelTimeout = clearTimeout;

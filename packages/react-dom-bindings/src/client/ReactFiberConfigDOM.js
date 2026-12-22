@@ -838,6 +838,11 @@ export function canSkipUpdate(type: string): boolean {
       return true;
   }
 }
+
+// If only the children of an element changed, there's nothing to update, but it has to point
+// to its latest props. The previous ones have all of the elements that were in it.
+export {updateFiberProps as setInstanceProps};
+
 // This initialization code may run even on server environments
 // if a component just imports ReactDOM (e.g. for findDOMNode).
 // Some environments might not have setTimeout or clearTimeout.

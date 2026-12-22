@@ -73,12 +73,8 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {
-  Added,
-  forEachDirectUpdate,
-  needsHostUpdate,
-} from './ReactFiberDirectUpdates';
-import {continueWithRows, mayAnimateMoves} from './ReactFiberPausedRender';
+import {Added, forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {continueWithRows} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
   Placement,
@@ -504,10 +500,6 @@ function updateHostComponent(
       // we won't touch this node even if children changed.
       return;
     }
-    if (!mayAnimateMoves && !needsHostUpdate(type, oldProps, newProps)) {
-      return;
-    }
-
     workInProgress.flags |= HostUpdate;
   } else if (supportsPersistence) {
     const currentInstance = current.stateNode;

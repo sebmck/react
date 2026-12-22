@@ -46,6 +46,7 @@ import {
   supportsResources,
   supportsSingletons,
   commitMount,
+  setInstanceProps,
   commitUpdate,
   resetTextContent,
   commitTextUpdate,
@@ -235,6 +236,8 @@ function commitDirectUpdate(
     }
     if (needsHostUpdate(leaf.type, leaf.memoizedProps, nextProps)) {
       commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
+    } else {
+      setInstanceProps(leaf.stateNode, nextProps);
     }
   } else if (work !== null) {
     if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {

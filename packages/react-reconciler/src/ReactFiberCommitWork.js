@@ -158,6 +158,7 @@ import {
 import {NoMode, ProfileMode} from './ReactTypeOfMode';
 import {deferHiddenCallbacks} from './ReactFiberClassUpdateQueue';
 import {
+  setInstanceProps,
   supportsMutation,
   supportsPersistence,
   supportsResources,
@@ -2387,13 +2388,14 @@ function commitMutationEffectsOnFiber(
             const newProps = finishedWork.memoizedProps;
             const oldProps =
               current !== null ? current.memoizedProps : newProps;
-            // It may only have the flag because of something inside of it.
             if (
               (flags & Update) !== NoFlags ||
-              !hasDirectUpdates(finishedWork) ||
               needsHostUpdate(finishedWork.type, oldProps, newProps)
             ) {
               commitHostUpdate(finishedWork, newProps, oldProps);
+            } else {
+              // Only something inside of it changed.
+              setInstanceProps(instance, newProps);
             }
           }
         }
