@@ -42,6 +42,7 @@ All of these are in [Experiments](#experiments), with the answers we have.
 - [Benchmarking](#benchmarking)
 - [Profiling](#profiling)
 - [Tests](#tests)
+- [Tooling](#tooling)
 - [Working in parallel](#working-in-parallel)
 - [How to help](#how-to-help)
 - [People](#people)
@@ -79,7 +80,7 @@ Please don't use this in production. If something in your app breaks, that's wha
 - **React's tests decide.** Don't change what a test expects to make it pass. The only exception is a component that renders fewer times than before, because its work was kept.
 - **It works in the browsers that people use today.** Nothing may rely on something that isn't in all of them, such as `AsyncContext`.
 - **It doesn't need a compiler.** Everything has to work with plain JSX. The React Compiler keeps working, but nothing here may depend on it.
-- **The tooling doesn't change.** That's Flow, the build, the test and lint setup, the release channels and all dependencies. Whoever knows how to work on React knows how to work on this. DevTools and the test renderer read fibers directly, so they had to learn about updates without one, but they work the same for the people who use them.
+- **Whoever knows how to work on React knows how to work on this.** The code, the commands and the release channels stay the same. Tools can change if they're faster, see [Tooling](#tooling).
 - **No new APIs, options or flags** outside of [Experiments](#experiments).
 
 ## Goal
@@ -228,7 +229,7 @@ How well it behaves:
 | An extra view transition if an urgent update hides what another one was changing | Open |
 | ES modules in the same packages, so that apps only ship what they use | They work, and are being tested |
 | An API for DevTools, so that they don't read or change fibers | Planned |
-| Faster tests and builds | React DOM's tests take 47 s instead of 96. Next are a cache that all checkouts share, Vitest, and the oxc minifier |
+| Faster tests and builds | See [Tooling](#tooling) |
 
 ### Known gaps
 
@@ -391,8 +392,6 @@ yarn test -r=www-modern --variant=true
 yarn test -r=xplat --variant=true
 ```
 
-The tests run about twice as fast here, because Jest doesn't read all of React again for each test. If something looks wrong only with that, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js).
-
 Also run `yarn test --persistent` after a change to the commit, because React Native uses that mode.
 
 These failed locally with Node 26, and aren't caused by this branch as far as we know. `.nvmrc` has Node 24, so use that if you can:
@@ -404,6 +403,16 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 - `ReactDOMServerPartialHydration`: the gated `LegacyHidden` test
 - `ReactFlightDOMNode`: `Buffer` pool
 - `ReactFlightAsyncDebugInfo`: file reads
+
+## Tooling
+
+Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
+
+- **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js).
+- **Vitest** is being tried. It has to run the same test files with the same results, and be faster than Jest is now.
+- **Rolldown** will replace Rollup, also to build ES modules.
+- **The oxc minifier** could replace Closure Compiler. We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701) that makes it as good as Closure at making React small. On the client they're about even so far. It doesn't turn new syntax into ES5 like Closure does, and we still have to compare how fast the output runs.
+- **Flow, ESLint and Prettier stay.** React is written in Flow, and oxlint and oxfmt can't read it. Flow skips hidden folders, so it checks almost nothing in a worktree inside of `.claude`. Use the result from CI.
 
 ## Working in parallel
 
