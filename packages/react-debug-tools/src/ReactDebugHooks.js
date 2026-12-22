@@ -144,6 +144,8 @@ function getPrimitiveStackCache(): Map<string, Array<any>> {
 }
 
 let currentFiber: null | Fiber = null;
+// A copy. The component writes to it, and what it writes has to stay out of the app.
+let currentMemoCache: null | {data: Array<Array<mixed>>, index: number} = null;
 let currentHook: null | Hook = null;
 let currentContextDependency: null | ContextDependency<mixed> = null;
 let currentThenableIndex: number = 0;
@@ -564,29 +566,20 @@ function useId(): string {
 // useMemoCache is an implementation detail of Forget's memoization
 // it should not be called directly in user-generated code
 function useMemoCache(size: number): Array<mixed> {
-  const fiber = currentFiber;
+  // We don't write anything to hookLog on purpose, so this hook remains invisible to users.
+  const memoCache = currentMemoCache;
   // Don't throw, in case this is called from getPrimitiveStackCache
-  if (fiber == null) {
+  if (memoCache === null) {
     return [];
   }
-
-  const memoCache =
-    // $FlowFixMe[incompatible-use]: updateQueue is mixed
-    fiber.updateQueue != null ? fiber.updateQueue.memoCache : null;
-  if (memoCache == null) {
-    return [];
-  }
-
   let data = memoCache.data[memoCache.index];
   if (data === undefined) {
-    data = memoCache.data[memoCache.index] = new Array(size);
+    data = new Array(size);
     for (let i = 0; i < size; i++) {
       data[i] = REACT_MEMO_CACHE_SENTINEL;
     }
+    memoCache.data[memoCache.index] = data;
   }
-
-  // We don't write anything to hookLog on purpose, so this hook remains invisible to users.
-
   memoCache.index++;
   return data;
 }
@@ -1373,6 +1366,16 @@ function inspectHooksOfFiberImpl(
   // current state from them.
   currentHook = fiber.memoizedState as Hook;
   currentFiber = fiber;
+  const updateQueue: any = fiber.updateQueue;
+  currentMemoCache =
+    updateQueue != null && updateQueue.memoCache != null
+      ? {
+          data: updateQueue.memoCache.data.map((data: Array<mixed>) =>
+            data.slice(),
+          ),
+          index: 0,
+        }
+      : null;
   const thenableState =
     fiber.dependencies && fiber.dependencies._debugThenableState;
   // In DEV the thenableState is an inner object.
@@ -1435,6 +1438,7 @@ function inspectHooksOfFiberImpl(
     return inspectHooksImpl(type, props, currentDispatcher);
   } finally {
     currentFiber = null;
+    currentMemoCache = null;
     currentHook = null;
     currentContextDependency = null;
     currentThenableState = null;
