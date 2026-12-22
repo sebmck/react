@@ -80,8 +80,6 @@ import {
   PlainNeedsFibers,
   PlainUpdated,
   comparePlainChildren,
-  createPermanentChildren,
-  getPlainNodes,
 } from './ReactFiberPlainElements';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
@@ -595,22 +593,16 @@ function updateChangedElement(
     // It's a property of the element. In other renderers, it's a child.
     didChildrenChange = prevChildren !== nextChildren;
   } else if (prevChildren !== nextChildren) {
-    let plainStatus = PlainNeedsFibers;
-    if (getPlainNodes(fiber) !== null) {
-      plainStatus = comparePlainChildren(fiber, nextChildren);
-      if (plainStatus === PlainNeedsFibers) {
-        createPermanentChildren(fiber);
-      } else if (plainStatus === PlainUpdated) {
-        flagsOfUpdates |= HostUpdate;
-        didChildrenChange = true;
-      }
-    }
+    const plainStatus = comparePlainChildren(fiber, nextChildren, true);
     if (plainStatus === PlainNeedsFibers) {
       const status = updateChildren(fiber, nextChildren, updates);
       if (status > UpdatedDirectly) {
         return status;
       }
       didChildrenChange = status === UpdatedDirectly;
+    } else if (plainStatus === PlainUpdated) {
+      flagsOfUpdates |= HostUpdate;
+      didChildrenChange = true;
     }
   } else if (getStatusOfUnchangedChildren(fiber) !== Unchanged) {
     return NeedsFiber;

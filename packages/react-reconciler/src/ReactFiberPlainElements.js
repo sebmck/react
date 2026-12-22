@@ -8,12 +8,7 @@
  */
 
 import type {Fiber} from './ReactInternalTypes';
-import type {
-  Container,
-  HostContext,
-  Instance,
-  TextInstance,
-} from './ReactFiberConfig';
+import type {HostContext, Instance} from './ReactFiberConfig';
 
 import isArray from 'shared/isArray';
 import {REACT_ELEMENT_TYPE, REACT_OPTIMISTIC_KEY} from 'shared/ReactSymbols';
@@ -25,14 +20,23 @@ import {createFiberFromPlainElement, createFiberFromText} from './ReactFiber';
 import {
   appendInitialChild,
   canCreateWithoutFiber,
+  canHydrateInstance,
+  canHydrateTextInstance,
   commitTextUpdate,
   commitUpdate,
   connectInstance,
   createInstance,
   createTextInstance,
+  diffHydratedPropsForDevWarnings,
+  diffHydratedTextForDevWarnings,
   finalizeInitialChildren,
   getChildHostContext,
+  getFirstHydratableChild,
+  getNextHydratableSibling,
+  hydrateInstance,
+  hydrateTextInstance,
   shouldSetTextContent,
+  validateHydratableInstance,
 } from './ReactFiberConfig';
 import {
   hasSameAttributes,
@@ -40,6 +44,7 @@ import {
   rendersNothing,
 } from './ReactFiberDirectUpdates';
 import {DirectUpdate, NoFlags} from './ReactFiberFlags';
+import {getRootHostContainer} from './ReactFiberHostContext';
 import {NoLanes} from './ReactFiberLane';
 import {trackHostMutation} from './ReactFiberMutationTracking';
 import {markClassInstanceUsed} from './ReactFiberPausedRender';
@@ -52,34 +57,23 @@ import {HostComponent} from './ReactWorkTags';
 // them, and their nodes. That one keeps the nodes in its updateQueue, in the order in
 // which they're in the page.
 //
+// The nodes aren't looked up in the page, because something else may have moved them.
+//
 // Once something in there needs a fiber, all of it gets one. That can be a ref, a
 // component, or something that's added, removed or moved.
-export type PlainNodes = Array<Instance | TextInstance>;
+export type PlainNodes = Array<any>;
 
 // They're created and compared in one go, so this limits for how long that takes.
 const MAX_PLAIN_NODES = 200;
 
-function hasNoNode(child: any): boolean {
-  return child === '' || rendersNothing(child);
-}
+// For a new element until its nodes are created.
+export const NoPlainNodes: PlainNodes = [];
 
 // How many nodes the last call of arePlain found.
 export let plainNodeCount: number = 0;
 
-function isPlain(child: any): boolean {
-  if (hasNoNode(child)) {
-    return true;
-  }
-  if (++plainNodeCount > MAX_PLAIN_NODES) {
-    return false;
-  }
-  return (
-    isText(child) ||
-    (isPlainElement(child) &&
-      canCreateWithoutFiber(child.type, child.props) &&
-      (shouldSetTextContent(child.type, child.props) ||
-        areAllPlain(child.props.children)))
-  );
+function hasNoNode(child: any): boolean {
+  return child === '' || rendersNothing(child);
 }
 
 function isPlainElement(child: any): boolean {
@@ -94,26 +88,34 @@ function isPlainElement(child: any): boolean {
 }
 
 function areAllPlain(children: any): boolean {
-  if (isArray(children)) {
-    if (__DEV__ && (children as any)._debugInfo != null) {
+  if (__DEV__ && children != null && children._debugInfo != null) {
+    return false;
+  }
+  const isList = isArray(children);
+  const count = isList ? children.length : 1;
+  for (let i = 0; i < count; i++) {
+    const child = isList ? children[i] : children;
+    if (
+      !hasNoNode(child) &&
+      (++plainNodeCount > MAX_PLAIN_NODES ||
+        !(
+          isText(child) ||
+          (isPlainElement(child) &&
+            canCreateWithoutFiber(child.type, child.props) &&
+            (shouldSetTextContent(child.type, child.props) ||
+              areAllPlain(child.props.children)))
+        ))
+    ) {
       return false;
     }
-    for (let i = 0; i < children.length; i++) {
-      if (!isPlain(children[i])) {
-        return false;
-      }
-    }
-    return true;
   }
-  return isPlain(children);
+  return true;
 }
 
 // Whether the children of a new element don't need fibers.
 export function arePlain(children: any): boolean {
   plainNodeCount = 0;
-  return typeof children === 'object' && children !== null
-    ? areAllPlain(children)
-    : false;
+  return areAllPlain(children) && plainNodeCount > 0;
 }
 
 export function getPlainNodes(fiber: Fiber): PlainNodes | null {
@@ -122,97 +124,138 @@ export function getPlainNodes(fiber: Fiber): PlainNodes | null {
     : null;
 }
 
-export function createPlainChildren(
-  parent: Instance,
-  children: any,
-  nodes: PlainNodes,
-  container: Container,
-  hostContext: HostContext,
+// What's the same for everything that's created or hydrated in one go.
+let mountingFiber: Fiber = null as any;
+let mountingNodes: PlainNodes = null as any;
+let isHydrating: boolean = false;
+
+// Creates the nodes in an element, or takes those from the server. Returns null if they
+// aren't what these would render. With fibers, it finds out what's different.
+export function mountPlainChildren(
   fiber: Fiber,
+  instance: Instance,
+  hostContext: HostContext,
+  isFromServer: boolean,
+): PlainNodes | null {
+  mountingFiber = fiber;
+  mountingNodes = [];
+  isHydrating = isFromServer;
+  return mountChildren(instance, fiber.pendingProps, hostContext, fiber)
+    ? // An array that grew has space for more.
+      mountingNodes.slice()
+    : null;
+}
+
+function mountChildren(
+  parent: Instance,
+  parentProps: any,
+  hostContext: HostContext,
   parentInDEV: Fiber,
-): void {
+): boolean {
+  const {children} = parentProps;
   const isList = isArray(children);
   const count = isList ? children.length : 1;
+  let next: any = isHydrating ? getFirstHydratableChild(parent) : null;
   // Warnings show where in the tree they're from.
-  let fiberInDEV: any = __DEV__
-    ? mountChildFibers(parentInDEV, null, children, NoLanes)
-    : null;
+  let nextInDEV: any = null;
   if (__DEV__) {
-    parentInDEV.child = fiberInDEV;
+    nextInDEV = parentInDEV.child = mountChildFibers(
+      parentInDEV,
+      null,
+      children,
+      NoLanes,
+    );
   }
   for (let i = 0; i < count; i++) {
     const child = isList ? children[i] : children;
     if (hasNoNode(child)) {
       continue;
     }
+    let node: any;
     if (__DEV__) {
-      const childInDEV = fiberInDEV;
-      runWithFiberInDEV(childInDEV, () =>
-        createPlainNode(
-          parent,
-          child,
-          nodes,
-          container,
-          hostContext,
-          fiber,
-          childInDEV,
-        ),
-      );
-      fiberInDEV = fiberInDEV.sibling;
-    } else {
-      createPlainNode(
-        parent,
+      node = runWithFiberInDEV(
+        nextInDEV,
+        mountChild,
+        next,
         child,
-        nodes,
-        container,
+        parentProps,
         hostContext,
-        fiber,
-        fiber,
+        nextInDEV,
       );
+      nextInDEV = nextInDEV.sibling;
+    } else {
+      node = mountChild(next, child, parentProps, hostContext, mountingFiber);
+    }
+    if (!isHydrating) {
+      appendInitialChild(parent, node);
+    } else if (node === null) {
+      return false;
+    } else {
+      next = getNextHydratableSibling(node);
     }
   }
   if (__DEV__) {
     parentInDEV.child = null;
   }
+  return !next;
 }
 
-function createPlainNode(
-  parent: Instance,
+function mountChild(
+  hydratable: any,
   child: any,
-  nodes: PlainNodes,
-  container: Container,
+  parentProps: any,
   hostContext: HostContext,
-  fiber: Fiber,
   fiberInDEV: Fiber,
-): void {
-  if (typeof child !== 'object') {
-    const text = createTextInstance(
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      '' + child,
-      container,
-      hostContext,
-      fiber,
-    );
-    nodes.push(text);
-    appendInitialChild(parent, text);
-    return;
+): any {
+  const isElement = typeof child === 'object';
+  const type = child.type;
+  const props = child.props;
+  // eslint-disable-next-line react-internal/safe-string-coercion
+  const text = isElement ? '' : '' + child;
+  let node: any = null;
+  if (isHydrating) {
+    if (hydratable) {
+      node = isElement
+        ? canHydrateInstance(hydratable, type, props, false)
+        : canHydrateTextInstance(hydratable, text, false);
+    }
+    if (
+      !node ||
+      (__DEV__ &&
+        (isElement
+          ? !validateHydratableInstance(type, props, hostContext) ||
+            diffHydratedPropsForDevWarnings(node, type, props, hostContext)
+          : diffHydratedTextForDevWarnings(node, text, parentProps))) ||
+      !(isElement
+        ? hydrateInstance(node, type, props, hostContext, mountingFiber)
+        : hydrateTextInstance(node, text, mountingFiber, parentProps))
+    ) {
+      return null;
+    }
+  } else {
+    const container = getRootHostContainer();
+    node = isElement
+      ? createInstance(type, props, container, hostContext, mountingFiber)
+      : createTextInstance(text, container, hostContext, mountingFiber);
   }
-  const {type, props} = child;
-  const instance = createInstance(type, props, container, hostContext, fiber);
-  nodes.push(instance);
-  if (!shouldSetTextContent(type, props)) {
-    createPlainChildren(
-      instance,
-      props.children,
-      nodes,
-      container,
-      getChildHostContext(hostContext, type),
-      fiber,
-      fiberInDEV,
-    );
+  mountingNodes.push(node);
+  if (isElement) {
+    if (
+      !shouldSetTextContent(type, props) &&
+      !mountChildren(
+        node,
+        props,
+        getChildHostContext(hostContext, type),
+        fiberInDEV,
+      )
+    ) {
+      return null;
+    }
+    if (!isHydrating) {
+      finalizeInitialChildren(node, type, props, hostContext);
+    }
   }
-  finalizeInitialChildren(instance, type, props, hostContext);
-  appendInitialChild(parent, instance);
+  return node;
 }
 
 export const PlainUnchanged = 0;
@@ -224,23 +267,6 @@ type PlainStatus = 0 | 1 | 2;
 // The position in the list of nodes while going through the elements.
 let nextNode: number = 0;
 
-function skipNodes(children: any): void {
-  const isList = isArray(children);
-  const count = isList ? children.length : 1;
-  for (let i = 0; i < count; i++) {
-    const child = isList ? children[i] : children;
-    if (!hasNoNode(child)) {
-      nextNode++;
-      if (
-        typeof child === 'object' &&
-        !shouldSetTextContent(child.type, child.props)
-      ) {
-        skipNodes(child.props.children);
-      }
-    }
-  }
-}
-
 // Compares children without fibers with the next ones. While rendering, there are no
 // nodes, and this only finds out what's different. With them, it also updates the page.
 function updateChildren(
@@ -249,32 +275,23 @@ function updateChildren(
   nodes: PlainNodes | null,
   fiber: Fiber,
 ): PlainStatus {
-  if (prevChildren === nextChildren) {
-    if (nodes !== null) {
-      skipNodes(prevChildren);
-    }
+  if (nodes === null && prevChildren === nextChildren) {
     return PlainUnchanged;
   }
-  if (!isArray(prevChildren)) {
-    return isArray(nextChildren)
-      ? PlainNeedsFibers
-      : updateChild(prevChildren, nextChildren, nodes, fiber);
-  }
-  if (!isArray(nextChildren) || prevChildren.length !== nextChildren.length) {
+  const isList = isArray(prevChildren);
+  const count = isList ? prevChildren.length : 1;
+  if (
+    isArray(nextChildren) !== isList ||
+    (isList && nextChildren.length !== count)
+  ) {
     return PlainNeedsFibers;
   }
   let status: PlainStatus = PlainUnchanged;
-  for (let i = 0; i < prevChildren.length; i++) {
-    const childStatus = updateChild(
-      prevChildren[i],
-      nextChildren[i],
-      nodes,
-      fiber,
-    );
-    if (childStatus === PlainNeedsFibers) {
-      return childStatus;
-    }
-    if (childStatus === PlainUpdated) {
+  for (let i = 0; i < count && status !== PlainNeedsFibers; i++) {
+    const childStatus = isList
+      ? updateChild(prevChildren[i], nextChildren[i], nodes, fiber)
+      : updateChild(prevChildren, nextChildren, nodes, fiber);
+    if (childStatus > status) {
       status = childStatus;
     }
   }
@@ -287,12 +304,14 @@ function updateChild(
   nodes: PlainNodes | null,
   fiber: Fiber,
 ): PlainStatus {
-  if (hasNoNode(prevChild)) {
-    return hasNoNode(nextChild) ? PlainUnchanged : PlainNeedsFibers;
+  if (hasNoNode(prevChild) || hasNoNode(nextChild)) {
+    return hasNoNode(prevChild) && hasNoNode(nextChild)
+      ? PlainUnchanged
+      : PlainNeedsFibers;
   }
   const node: any = nodes !== null ? nodes[nextNode++] : null;
-  if (isText(prevChild)) {
-    if (!isText(nextChild) || nextChild === '') {
+  if (typeof prevChild !== 'object') {
+    if (!isText(nextChild)) {
       return PlainNeedsFibers;
     }
     // eslint-disable-next-line react-internal/safe-string-coercion
@@ -309,48 +328,69 @@ function updateChild(
     return PlainUpdated;
   }
   const {type, props: prevProps} = prevChild;
+  const nextProps = nextChild.props;
+  let hasTextContent;
   if (
-    typeof nextChild !== 'object' ||
-    nextChild === null ||
     nextChild.type !== type ||
     nextChild.key !== prevChild.key ||
-    !isPlainElement(nextChild)
+    !isPlainElement(nextChild) ||
+    shouldSetTextContent(type, prevProps) !==
+      (hasTextContent = shouldSetTextContent(type, nextProps))
   ) {
     return PlainNeedsFibers;
   }
-  const nextProps = nextChild.props;
-  const hasTextContent = shouldSetTextContent(type, nextProps);
-  if (shouldSetTextContent(type, prevProps) !== hasTextContent) {
-    return PlainNeedsFibers;
+  let status: PlainStatus = PlainUnchanged;
+  if (!hasTextContent) {
+    status = updateChildren(
+      prevProps.children,
+      nextProps.children,
+      nodes,
+      fiber,
+    );
   }
-  const status = hasTextContent
-    ? prevProps.children === nextProps.children
-      ? PlainUnchanged
-      : PlainUpdated
-    : updateChildren(prevProps.children, nextProps.children, nodes, fiber);
   if (
-    status === PlainNeedsFibers ||
-    (!(hasTextContent && status === PlainUpdated) &&
-      hasSameAttributes(prevProps, nextProps))
+    status !== PlainNeedsFibers &&
+    prevProps !== nextProps &&
+    ((hasTextContent && prevProps.children !== nextProps.children) ||
+      !hasSameAttributes(prevProps, nextProps))
   ) {
-    return status;
+    status = PlainUpdated;
+    if (nodes !== null) {
+      commitUpdate(node, type, prevProps, nextProps, fiber);
+    }
   }
-  if (nodes !== null) {
-    commitUpdate(node, type, prevProps, nextProps, fiber);
-  }
-  return PlainUpdated;
+  return status;
 }
 
+// Called while rendering. If the next children need fibers, the permanent ones have some
+// after this.
 export function comparePlainChildren(
   fiber: Fiber,
   nextChildren: any,
+  canUpdate: boolean,
 ): PlainStatus {
-  return updateChildren(
+  const nodes = getPlainNodes(fiber);
+  if (nodes === null) {
+    return PlainNeedsFibers;
+  }
+  const status = updateChildren(
     fiber.memoizedProps.children,
     nextChildren,
     null,
     fiber,
   );
+  if (status === PlainUnchanged || (canUpdate && status !== PlainNeedsFibers)) {
+    return status;
+  }
+  const fibers = getStandIns(fiber, nodes);
+  fiber.child = fibers[0];
+  for (let i = 0; i < fibers.length; i++) {
+    connectInstance(fibers[i], nodes[i]);
+  }
+  fiber.updateQueue = null;
+  // A paused render may have compared the elements.
+  markClassInstanceUsed(fiber);
+  return PlainNeedsFibers;
 }
 
 export function commitPlainChildren(
@@ -365,8 +405,22 @@ export function commitPlainChildren(
   }
 }
 
-// Those of an element that already had some are used again, with the latest props. They're
-// in the order of the nodes.
+// Events and tools can ask for the fiber of any node. They don't change it, so they get
+// one that points to the tree, but that isn't in it. As long as nothing else needs them,
+// these are always the same, and have the latest props once someone asks again.
+const standInsOfNodes: WeakMap<PlainNodes, Array<Fiber>> = new WeakMap();
+
+function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
+  let fibers = standInsOfNodes.get(nodes);
+  if (fibers === undefined) {
+    fibers = [] as Array<Fiber>;
+    standInsOfNodes.set(nodes, fibers);
+  }
+  nextNode = 0;
+  createFibers(fiber, fiber.memoizedProps.children, nodes, fibers);
+  return fibers;
+}
+
 function createFibers(
   parent: Fiber,
   children: any,
@@ -383,78 +437,31 @@ function createFibers(
       continue;
     }
     const isElement = typeof child === 'object';
-    let fiber: Fiber;
-    if (nextNode < fibers.length) {
-      fiber = fibers[nextNode];
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      fiber.pendingProps = isElement ? child.props : '' + child;
-    } else {
-      fiber = isElement
+    let fiber: Fiber = fibers[nextNode];
+    if (fiber === undefined) {
+      fiber = fibers[nextNode] = isElement
         ? createFiberFromPlainElement(child, parent.mode)
-        : // eslint-disable-next-line react-internal/safe-string-coercion
-          createFiberFromText('' + child, parent.mode, NoLanes);
-      fibers.push(fiber);
+        : createFiberFromText('', parent.mode, NoLanes);
       fiber.renderId = PermanentFiberId;
       fiber.stateNode = nodes[nextNode];
       fiber.index = i;
       fiber.return = parent;
-      if (previous === null) {
-        first = fiber;
-      } else {
-        previous.sibling = fiber;
-      }
     }
     nextNode++;
-    fiber.memoizedProps = fiber.pendingProps;
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    const props = isElement ? child.props : '' + child;
+    fiber.pendingProps = fiber.memoizedProps = props;
     if (isElement && !shouldSetTextContent(child.type, child.props)) {
-      const firstChild = createFibers(
-        fiber,
-        child.props.children,
-        nodes,
-        fibers,
-      );
-      fiber.child = firstChild || fiber.child;
+      fiber.child = createFibers(fiber, child.props.children, nodes, fibers);
+    }
+    if (previous === null) {
+      first = fiber;
+    } else {
+      previous.sibling = fiber;
     }
     previous = fiber;
   }
   return first;
-}
-
-// Events and tools can ask for the fiber of any node. They don't change it, so they get
-// one that points to the tree, but that isn't in it. As long as nothing else needs them,
-// these are always the same, and have the latest props once someone asks again.
-type StandIns = {props: any, fibers: Array<Fiber>};
-const standInsOfNodes: WeakMap<PlainNodes, StandIns> = new WeakMap();
-
-function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
-  let standIns = standInsOfNodes.get(nodes);
-  if (standIns === undefined) {
-    standIns = {props: null, fibers: []} as StandIns;
-    standInsOfNodes.set(nodes, standIns);
-  }
-  const {fibers} = standIns;
-  const props = fiber.memoizedProps;
-  if (standIns.props !== props) {
-    standIns.props = props;
-    nextNode = 0;
-    createFibers(fiber, props.children, nodes, fibers);
-  }
-  return fibers;
-}
-
-// Called while rendering, before the children of a permanent fiber render as fibers.
-export function createPermanentChildren(permanent: Fiber): void {
-  const nodes = getPlainNodes(permanent);
-  if (nodes !== null) {
-    const fibers = getStandIns(permanent, nodes);
-    for (let i = 0; i < nodes.length; i++) {
-      connectInstance(fibers[i], nodes[i]);
-    }
-    permanent.child = nodes.length > 0 ? fibers[0] : null;
-    permanent.updateQueue = null;
-    // A paused render may have compared the elements.
-    markClassInstanceUsed(permanent);
-  }
 }
 
 export function getFiberOfNode(fiber: Fiber, node: any): Fiber {
@@ -467,7 +474,5 @@ export function getFiberOfNode(fiber: Fiber, node: any): Fiber {
 
 export function getFirstStandIn(fiber: Fiber): Fiber | null {
   const nodes = getPlainNodes(fiber);
-  return nodes === null || nodes.length === 0
-    ? null
-    : getStandIns(fiber, nodes)[0];
+  return nodes === null ? null : getStandIns(fiber, nodes)[0];
 }

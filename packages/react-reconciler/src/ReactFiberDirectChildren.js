@@ -70,8 +70,9 @@ import {
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
 import {
+  NoPlainNodes,
   arePlain,
-  createPlainChildren,
+  mountPlainChildren,
   plainNodeCount,
 } from './ReactFiberPlainElements';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
@@ -352,7 +353,7 @@ function mountNode(
 // Everything in it is created at once, so that has to fit in what this render can add.
 function mountPlain(fiber: Fiber, children: any): boolean {
   if (arePlain(children) && canAddElement(plainNodeCount)) {
-    fiber.updateQueue = [];
+    fiber.updateQueue = NoPlainNodes;
     return true;
   }
   return false;
@@ -401,14 +402,11 @@ function createInstances(
     const instance = createInstance(type, props, container, hostContext, fiber);
     appendToInstance(instance, fiber.child);
     if (fiber.updateQueue !== null) {
-      createPlainChildren(
+      fiber.updateQueue = mountPlainChildren(
+        fiber,
         instance,
-        props.children,
-        fiber.updateQueue as any,
-        container,
         getChildHostContext(hostContext, type),
-        fiber,
-        fiber,
+        false,
       );
     }
     fiber.stateNode = instance;

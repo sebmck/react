@@ -22,7 +22,6 @@ import type {SuspenseState} from './ReactFiberSuspenseComponent';
 import type {TreeContext} from './ReactFiberTreeContext';
 import type {CapturedValue} from './ReactCapturedValue';
 import type {HydrationDiffNode} from './ReactFiberHydrationDiffs';
-import type {PlainNodes} from './ReactFiberPlainElements';
 
 import {
   HostComponent,
@@ -32,15 +31,11 @@ import {
   ActivityComponent,
 } from './ReactWorkTags';
 
-import isArray from 'shared/isArray';
-
 import {createCapturedValueAtFiber} from './ReactCapturedValue';
 
 import {createFiberFromDehydratedFragment} from './ReactFiber';
-import {mountChildFibers} from './ReactChildFiber';
-import {rendersNothing} from './ReactFiberDirectUpdates';
+import {NoPlainNodes, mountPlainChildren} from './ReactFiberPlainElements';
 import {
-  getChildHostContext,
   shouldSetTextContent,
   supportsHydration,
   supportsSingletons,
@@ -71,7 +66,7 @@ import {
   validateHydratableInstance,
   validateHydratableTextInstance,
 } from './ReactFiberConfig';
-import {NoLanes, OffscreenLane} from './ReactFiberLane';
+import {OffscreenLane} from './ReactFiberLane';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
 import {
   getSuspendedTreeContext,
@@ -495,115 +490,23 @@ function tryToClaimNextHydratableInstance(fiber: Fiber): void {
 // Whether a new element can have children without fibers. If the server rendered something
 // else, they get some, and those find out what's different.
 function tryToHydratePlainChildren(fiber: Fiber): boolean {
-  const nodes: PlainNodes = [];
   if (isHydrating) {
-    if (
-      !hydratePlainChildren(
-        nextHydratableInstance,
-        fiber.pendingProps,
-        nodes,
-        getHostContext(),
-        fiber,
-        fiber,
-      )
-    ) {
+    const nodes = mountPlainChildren(
+      fiber,
+      fiber.stateNode,
+      getHostContext(),
+      true,
+    );
+    if (nodes === null) {
       return false;
     }
     nextHydratableInstance = null;
+    fiber.updateQueue = nodes;
+  } else {
+    // They're created when it completes.
+    fiber.updateQueue = NoPlainNodes;
   }
-  fiber.updateQueue = nodes;
   return true;
-}
-
-function hydratePlainChildren(
-  firstInstance: null | HydratableInstance,
-  parentProps: any,
-  nodes: PlainNodes,
-  hostContext: HostContext,
-  fiber: Fiber,
-  parentInDEV: Fiber,
-): boolean {
-  const {children} = parentProps;
-  const isList = isArray(children);
-  const count = isList ? children.length : 1;
-  let next = firstInstance;
-  // Warnings show where in the tree they're from.
-  let fiberInDEV: any = __DEV__
-    ? mountChildFibers(parentInDEV, null, children, NoLanes)
-    : null;
-  if (__DEV__) {
-    parentInDEV.child = fiberInDEV;
-  }
-  for (let i = 0; i < count; i++) {
-    const child = isList ? children[i] : children;
-    if (rendersNothing(child) || child === '') {
-      continue;
-    }
-    if (!next) {
-      return false;
-    }
-    if (typeof child !== 'object') {
-      // eslint-disable-next-line react-internal/safe-string-coercion
-      const text = '' + child;
-      const textInstance = canHydrateTextInstance(next, text, false);
-      if (
-        textInstance === null ||
-        !hydrateTextInstance(textInstance, text, fiber, parentProps) ||
-        (__DEV__ &&
-          diffHydratedTextForDevWarnings(textInstance, text, parentProps) !==
-            null)
-      ) {
-        return false;
-      }
-      nodes.push(textInstance);
-      next = getNextHydratableSibling(textInstance);
-      if (__DEV__) {
-        fiberInDEV = fiberInDEV.sibling;
-      }
-      continue;
-    }
-    const {type, props} = child;
-    const instance = canHydrateInstance(next, type, props, false);
-    if (
-      instance === null ||
-      (__DEV__ &&
-        !runWithFiberInDEV(
-          fiberInDEV,
-          validateHydratableInstance,
-          type,
-          props,
-          hostContext,
-        )) ||
-      (__DEV__ &&
-        diffHydratedPropsForDevWarnings(instance, type, props, hostContext) !==
-          null) ||
-      !hydrateInstance(instance, type, props, hostContext, fiber)
-    ) {
-      return false;
-    }
-    nodes.push(instance);
-    if (
-      !shouldSetTextContent(type, props) &&
-      !hydratePlainChildren(
-        getFirstHydratableChild(instance),
-        props,
-        nodes,
-        getChildHostContext(hostContext, type),
-        fiber,
-        fiberInDEV,
-      )
-    ) {
-      return false;
-    }
-    next = getNextHydratableSibling(instance);
-    if (__DEV__) {
-      fiberInDEV = fiberInDEV.sibling;
-    }
-  }
-  if (__DEV__) {
-    parentInDEV.child = null;
-  }
-  return !next;
 }
 
 function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {

@@ -165,8 +165,6 @@ import {
   PlainUpdated,
   arePlain,
   comparePlainChildren,
-  createPermanentChildren,
-  getPlainNodes,
 } from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
@@ -2216,22 +2214,21 @@ function updateHostComponent(
     ) {
       return null;
     }
-  } else if (getPlainNodes(current) !== null) {
-    const status = comparePlainChildren(current, nextProps.children);
-    if (
-      status === PlainNeedsFibers ||
+  } else {
+    const status = comparePlainChildren(
+      current,
+      nextProps.children,
       // It clones what changed.
-      (status === PlainUpdated && isGestureRender(renderLanes))
-    ) {
-      createPermanentChildren(current);
-      workInProgress.child = current.child;
-      workInProgress.updateQueue = null;
-    } else {
+      !isGestureRender(renderLanes),
+    );
+    if (status !== PlainNeedsFibers) {
       if (status === PlainUpdated) {
         workInProgress.flags |= HostUpdate;
       }
       return null;
     }
+    workInProgress.child = current.child;
+    workInProgress.updateQueue = null;
   }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
