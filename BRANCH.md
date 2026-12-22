@@ -835,29 +835,28 @@ Our own benchmarks only have the kinds of components that we thought of. So we a
 | [tldraw](fixtures/update-bench/src/library-apps/tldraw.js) 3.15.6 | A drawing with 60 shapes | Choose a tool, select everything, move a shape, change the theme |
 | [Our own](fixtures/update-bench/src/realistic-app.js) | An online shop's tasks, orders and news. Its ordinary page has 790 components and about 1,800 elements, more than 9 out of 10 websites | Type, check boxes, change the theme, go to another page. It also has a list of 1,000 products, a table of 1,000 orders, a feed, and 100 parts that load their own data |
 
-For each action, `node library-apps.js` counts how many components render, how much memory is allocated, and how many instructions it takes. Each one runs 10 times to warm up and 10 times to measure, in three new browsers. That's too few for some of them: in tldraw, V8 still compiles during the first 160 actions, so we repeat those until the numbers stay the same. It also checks that the page is the same with both builds.
-
-This is how many more or fewer instructions an action takes than with React today. "The first times" is without V8's optimizing compilers, which is close to what someone gets right after opening an app:
+This is how many more or fewer instructions an action takes than with React today, with [the current release](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 100. It's all of the page's work, not only React's:
 
 | | The first times | After many times |
 | --- | --- | --- |
-| Our own: type | 🔴 10% more | ⚪ 2 to 5% fewer |
-| Our own: check all boxes | 🟢 3% fewer | ⚪ The same |
-| Our own: change the theme | 🟢 6% fewer | ⚪ 2% fewer |
-| Our own: go to another page | 🔴 4% more | ⚪ 2% fewer |
-| react-admin: check all boxes | 🔴 9% more | 🟢 4% fewer |
-| react-admin: go to another page | 🔴 4% more | ⚪ 1% more |
-| antd: type | ⚪ The same | 🟢 12% fewer |
-| antd: check a box | 🔴 4% more | 🟢 5% fewer |
-| antd: go to another page | ⚪ 2% fewer | ⚪ 2% fewer |
-| tldraw: choose a tool | ⚪ 1% more | ⚪ 1% fewer |
-| tldraw: select everything | ⚪ 1% more | ⚪ 1% more |
-| tldraw: move a shape | 🟢 7% fewer | ⚪ 1% fewer |
+| Our own: type | 🔴 3% more | Unclear, about 4% more |
+| Our own: check all boxes | 🟢 12% fewer | ⚪ 1% fewer |
+| Our own: change the theme | 🟢 11% fewer | 🟢 3% fewer |
+| Our own: go to another page | ⚪ 1% more | ⚪ The same |
+| react-admin: check all boxes | ⚪ 1% more | 🟢 3% fewer |
+| react-admin: go to another page | 🟢 3% fewer | 🟢 3% fewer |
+| antd: type | 🟢 10% fewer | 🟢 10% fewer |
+| antd: check a box | 🟢 6% fewer | 🟢 7% fewer |
+| antd: go to another page | 🟢 2% fewer | ⚪ 2% fewer |
+| tldraw: choose a tool | 🟢 7% fewer | 🟢 4% fewer |
+| tldraw: select everything | 🔴 3% more | ⚪ 2% more |
+| tldraw: move a shape | 🟢 18% fewer | ⚪ 1% more |
 
-So once an app is warm, nearly nothing is slower. What we work on is the first times.
+⚪ is within 2%. The very first two actions cost more in some places: typing in our own app and selecting everything in tldraw take about 11% more then. So what we work on is the first few times.
 
+- **How it's counted:** each number is from at least 4 rounds, and two halves of the rounds agree within 1%. Both versions have to show the same page. If they don't agree after 20 rounds, it says "unclear".
 - **They're counts, not times.** Other work on the machine changes them less, but an instruction isn't always equally fast. So we use them to find what got slower, and measure the time after that.
-- **Add up all actions from the first one on.** V8 compiles at another moment in each build, so counting only some of the first can show anything. Moving a shape in tldraw seemed to take 31% more once, and selecting everything 11%. Added up from the start, the latter is 1%. We're measuring the other rows of this table again like that.
+- **Add up all actions from the first one on.** V8 compiles at another moment in each build, so counting only some of the first can show anything. Moving a shape in tldraw seemed to take 31% more once, and selecting everything 11%. Added up from the start, the latter is 1%.
 - **They only compare with the same versions** of the libraries, on the same kind of processor. The top of [library-apps.js](fixtures/update-bench/library-apps.js) says what to install.
 
 ## 🔍 Profiling
