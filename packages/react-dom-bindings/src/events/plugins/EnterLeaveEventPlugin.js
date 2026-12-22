@@ -66,7 +66,16 @@ function didHandleOutEvent(
     announcedTargets.set(nativeEvent, nextTargets[outEventName]);
     nextTargets[outEventName] = null;
   }
-  return announcedTargets.get(nativeEvent) === nativeEventTarget;
+  const announcedTarget = announcedTargets.get(nativeEvent);
+  let target: any = nativeEventTarget;
+  while (target) {
+    if (target === announcedTarget) {
+      return true;
+    }
+    // Outside of a shadow root, the mouse went to the element that has it.
+    target = target.getRootNode ? target.getRootNode().host : null;
+  }
+  return false;
 }
 
 /**
