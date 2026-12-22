@@ -4068,6 +4068,19 @@ describe('FragmentRefs', () => {
       expect(aborted).toHaveBeenCalledTimes(0);
     });
 
+    it('reads inherited options', async () => {
+      const phases = [];
+      const listener = event => phases.push(event.eventPhase);
+      container.firstChild.appendChild(document.createElement('i'));
+      const options = Object.create({capture: true});
+      ref.current.addEventListener('click', listener, options);
+      container.querySelector('i').click();
+      expect(phases).toEqual([Event.CAPTURING_PHASE]);
+      ref.current.removeEventListener('click', listener, true);
+      container.querySelector('i').click();
+      expect(phases.length).toBe(1);
+    });
+
     it('does not call one that was removed while the event is dispatched', () => {
       const controller = new AbortController();
       const removed = jest.fn();

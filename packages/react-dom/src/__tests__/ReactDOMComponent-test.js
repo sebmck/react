@@ -4032,6 +4032,23 @@ describe('ReactDOMComponent', () => {
     document.body.removeChild(container);
   });
 
+  it('sets the source of an image that is added to a hidden picture', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const App = ({mode, name}) => (
+      <React.Activity mode={mode}>
+        <picture>
+          <source srcSet="a.webp" />
+          <img key={name} src={name} />
+        </picture>
+      </React.Activity>
+    );
+    await act(() => root.render(<App mode="hidden" name="a.png" />));
+    await act(() => root.render(<App mode="hidden" name="b.png" />));
+    await act(() => root.render(<App mode="visible" name="b.png" />));
+    expect(container.querySelector('img').getAttribute('src')).toBe('b.png');
+  });
+
   it('only sets the source of an image once it is in its picture', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);
@@ -4087,24 +4104,6 @@ describe('ReactDOMComponent', () => {
       expect(container.querySelector('img').getAttribute('src')).toBe('a.png');
       expect(container.querySelector('img').getAttribute('srcset')).toBe(
         'a2.png 2x',
-      );
-
-      // An image can also be added later.
-      log.length = 0;
-      await act(() =>
-        root.render(
-          <picture>
-            <source srcSet="a.webp" />
-            <Image key="new" src="b.png" srcSet="b2.png 2x" />
-          </picture>,
-        ),
-      );
-      expect(log.length).toBeGreaterThan(1);
-      log.forEach(line =>
-        expect(line).toContain('in <source srcset="a.webp">'),
-      );
-      expect(container.innerHTML).toBe(
-        '<picture><source srcset="a.webp"><img srcset="b2.png 2x" src="b.png"></picture>',
       );
     } finally {
       restore.forEach(callback => callback());

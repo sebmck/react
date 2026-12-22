@@ -307,7 +307,6 @@ function mapIntoArray(
       let ii = 0;
       // $FlowFixMe[incompatible-use] `iteratorFn` might return null according to typing.
       while (!(step = iterator.next()).done) {
-        let didThrow = true;
         try {
           child = step.value;
           nextName = nextNamePrefix + getElementKey(child, ii++);
@@ -318,13 +317,14 @@ function mapIntoArray(
             nextName,
             callback,
           );
-          didThrow = false;
-        } finally {
-          // Like for...of, this lets a generator clean up.
-          const close = (iterator as any).return;
-          if (didThrow && typeof close === 'function') {
-            close.call(iterator);
+        } catch (error) {
+          try {
+            // Like for...of, this lets a generator clean up.
+            iterator.return();
+          } catch (x) {
+            // It has none, or it failed too. The first error matters more.
           }
+          throw error;
         }
       }
     } else if (type === 'object') {

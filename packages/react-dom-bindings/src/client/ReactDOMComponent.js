@@ -9,7 +9,7 @@
 
 import type {HostContext, HostContextDev} from './ReactFiberConfigDOM';
 
-import {isHTMLContext} from './ReactFiberConfigDOM';
+import {HostContextNamespaceNone} from './ReactFiberConfigDOM';
 
 import {
   registrationNames,
@@ -1786,7 +1786,11 @@ function diffHydratedCustomComponent(
         // This is a DEV-only path
         const hostContextDev: HostContextDev = hostContext as any;
         const hostContextProd = hostContextDev.context;
-        if (isHTMLContext(hostContextProd) && tag !== 'svg' && tag !== 'math') {
+        if (
+          hostContextProd === HostContextNamespaceNone &&
+          tag !== 'svg' &&
+          tag !== 'math'
+        ) {
           extraAttributes.delete(propKey.toLowerCase());
         } else {
           extraAttributes.delete(propKey);
@@ -2332,7 +2336,11 @@ function diffHydratedGenericElement(
         const hostContextDev: HostContextDev = hostContext as any;
         const hostContextProd = hostContextDev.context;
 
-        if (isHTMLContext(hostContextProd) && tag !== 'svg' && tag !== 'math') {
+        if (
+          hostContextProd === HostContextNamespaceNone &&
+          tag !== 'svg' &&
+          tag !== 'math'
+        ) {
           extraAttributes.delete(attributeName.toLowerCase());
         } else {
           const standardName = getPossibleStandardName(propKey);

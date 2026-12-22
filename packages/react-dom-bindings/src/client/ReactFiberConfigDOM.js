@@ -146,6 +146,7 @@ import {
   HostText,
   HostSingleton,
 } from 'react-reconciler/src/ReactWorkTags';
+import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
 import hyphenateStyleName from '../shared/hyphenateStyleName';
@@ -298,17 +299,10 @@ const DOCUMENT_READY_STATE_LOADING = 'loading';
 
 const STYLE = 'style';
 
-opaque type HostContextNamespace = 0 | 1 | 2 | 3;
-const HostContextNamespaceNone: HostContextNamespace = 0;
+opaque type HostContextNamespace = 0 | 1 | 2;
+export const HostContextNamespaceNone: HostContextNamespace = 0;
 const HostContextNamespaceSvg: HostContextNamespace = 1;
 const HostContextNamespaceMath: HostContextNamespace = 2;
-// Not a namespace, but an <img> in a <picture> has to know. Everything else in it is
-// the same as in any HTML element.
-const HostContextPicture: HostContextNamespace = 3;
-
-export function isHTMLContext(context: HostContextNamespace): boolean {
-  return context === HostContextNamespaceNone || context === HostContextPicture;
-}
 
 let eventsEnabled: ?boolean = null;
 let selectionInformation: null | SelectionInformation = null;
@@ -366,15 +360,13 @@ function getChildHostContextProd(
   parentNamespace: HostContextNamespace,
   type: string,
 ): HostContextNamespace {
-  if (isHTMLContext(parentNamespace)) {
+  if (parentNamespace === HostContextNamespaceNone) {
     // No (or default) parent namespace: potential entry point.
     switch (type) {
       case 'svg':
         return HostContextNamespaceSvg;
       case 'math':
         return HostContextNamespaceMath;
-      case 'picture':
-        return HostContextPicture;
       default:
         return HostContextNamespaceNone;
     }
@@ -515,7 +507,7 @@ export function createInstance(
   );
 
   let domElement: Instance;
-  const isHTML = isHTMLContext(hostContextProd);
+  const isHTML = hostContextProd === HostContextNamespaceNone;
   if (
     hostContextProd === HostContextNamespaceSvg ||
     (isHTML && type === 'svg')
@@ -644,10 +636,12 @@ export function finalizeInitialChildren(
   setInitialProperties(domElement, type, props);
   switch (type) {
     case 'img': {
-      const context: HostContextProd = __DEV__
-        ? (hostContext as any as HostContextDev).context
-        : (hostContext as any);
-      if (context !== HostContextPicture) {
+      let parent = (getInstanceFromNode(domElement) as any).return;
+      while (!isHostParent(parent)) {
+        parent = parent.return;
+      }
+      // A <picture> that isn't created yet sets the source itself.
+      if (parent.type !== 'picture' || parent.stateNode !== null) {
         setInitialImageSource(domElement, props);
       }
       return true;
@@ -915,11 +909,6 @@ export function commitMount(
       // only need to assign one. And Safari just never triggers a new load event which means this technique
       // is already a noop regardless of which properties are assigned. We should revisit if browsers update
       // this heuristic in the future.
-      if (newProps.srcSet && !(domElement as any).srcset) {
-        // It was added to a <picture> that's already on the page.
-        setInitialImageSource(domElement, newProps);
-        return;
-      }
       if (newProps.src) {
         const src = (newProps as any).src;
         if (enableSrcObject && typeof src === 'object') {
@@ -3019,10 +3008,11 @@ FragmentInstance.prototype.addEventListener = function (
   let signal: null | AbortSignal = null;
   let cleanup: null | (() => void) = null;
   if (optionsOrUseCapture != null && typeof optionsOrUseCapture !== 'boolean') {
-    const childOptions: any = Object.assign({} as any, optionsOrUseCapture);
-    delete childOptions.once;
-    delete childOptions.signal;
-    attachOptions = childOptions;
+    // The fragment takes care of once and signal.
+    attachOptions = {
+      capture: optionsOrUseCapture.capture,
+      passive: optionsOrUseCapture.passive,
+    };
     isOnce = optionsOrUseCapture.once === true;
     signal = optionsOrUseCapture.signal || null;
     if (signal !== null && signal.aborted) {
@@ -5835,7 +5825,9 @@ function insertStylesheet(
   root: HoistableRoot,
 ): void {
   const index = getStylesheetIndex(root);
-  const prior = index.groups.get(precedence) || index.last;
+  const group = index.groups.get(precedence);
+  // An element that was inserted before can have removed it.
+  const prior = group && group.isConnected ? group : index.last;
   if (prior) {
     // We also know that links can't be the topmost Node so the parentNode
     // must exist.

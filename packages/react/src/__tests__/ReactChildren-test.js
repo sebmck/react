@@ -1245,5 +1245,20 @@ describe('ReactChildren', () => {
 
     React.Children.forEach(children, () => {});
     expect(log).toEqual(['closed', 'closed']);
+
+    // The first error is the one that matters.
+    const failing = {
+      [Symbol.iterator]: () => ({
+        next: () => ({value: 'a', done: false}),
+        return() {
+          throw new Error('Cannot close');
+        },
+      }),
+    };
+    expect(() =>
+      React.Children.forEach(failing, () => {
+        throw new Error('Oops');
+      }),
+    ).toThrow('Oops');
   });
 });
