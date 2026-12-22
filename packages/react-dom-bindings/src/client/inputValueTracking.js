@@ -133,8 +133,11 @@ export function isChanging(node: any, hasNewValue: boolean): boolean {
   if (waitForQueuedChangeEvent(node)) {
     return true;
   }
+  if (hasNewValue) {
+    return false;
+  }
   const event: any = window.event;
-  if (hasNewValue || !event || event._reactHandled) {
+  if (!event || event._reactHandled) {
     return false;
   }
   switch (event.type) {

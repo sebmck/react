@@ -331,6 +331,9 @@ function restoreFields(): void {
 // Whether React still has to tell the app that this field changed before hydration. If
 // so, the field can't be written now, and is restored after that.
 export function waitForQueuedChangeEvent(node: any): boolean {
+  if (queuedChangeEventTargets.length === 0) {
+    return false;
+  }
   const isQueued = queuedChangeEventTargets.some(target =>
     isSameField(target, node),
   );
