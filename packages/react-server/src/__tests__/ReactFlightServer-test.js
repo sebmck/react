@@ -223,4 +223,26 @@ describe('ReactFlight', () => {
       transport.map(chunk => Buffer.from(chunk).toString()).join(''),
     ).toContain('"Hello Seb"');
   });
+
+  // @gate experimental
+  it('can call startTransition', () => {
+    const calls = [];
+    function App() {
+      ReactServer.startTransition(() => {
+        calls.push('outer');
+        ReactServer.startTransition(async () => {
+          calls.push('inner');
+        });
+      });
+      return 'done';
+    }
+    const errors = [];
+    ReactNoopFlightServer.render(ReactServer.createElement(App), {
+      onError(error) {
+        errors.push(error);
+      },
+    });
+    expect(errors).toEqual([]);
+    expect(calls).toEqual(['outer', 'inner']);
+  });
 });
