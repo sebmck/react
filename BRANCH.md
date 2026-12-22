@@ -94,18 +94,7 @@ They're the stable channel of React 19.3.0. Always use both from the same [relea
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
-### Features that are stable here
-
-React has these too, but some of them only in its experimental channel. They'll all be in the next release:
-
-- **Input from before hydration isn't lost.** Someone types into a field of a page that was rendered on the server, before React has started. In React today, `onChange` never runs for that, and the next render can throw the text away. Here, `onChange` runs once React has started. It also works for checkboxes, radio buttons, selects and textareas, and there's nothing to turn on. `onChange` can also run while the page loads if the browser filled in a form. The React team [built this](https://github.com/react/react/pull/33129).
-- **`SuspenseList`** decides in which order the `Suspense` boundaries in it appear, so that content doesn't jump around while it loads.
-- **`Activity` and `ViewTransition`** are stable in React as well.
-- **`optimisticKey`** is a key for a list item that has no id yet. The item keeps its state when it gets the real one.
-- **`srcObject`** shows a camera or another stream in a `<video>`, without a ref.
-- **`onScrollEnd`** also works in browsers that don't have that event.
-
-The old names `unstable_SuspenseList`, `unstable_Activity` and `unstable_ViewTransition` still work.
+`Activity`, `ViewTransition` and `SuspenseList` are stable here. React only exports `SuspenseList` in its experimental channel, as `unstable_SuspenseList`. It decides in which order the `Suspense` boundaries in it appear. The old names with `unstable_` in front still work for all three. Everything else that's experimental in React stays experimental here.
 
 ### TypeScript
 
@@ -130,7 +119,7 @@ Please don't use this in production. If something in your app breaks, that's wha
 - **It works in the browsers that people use today.** Nothing may rely on something that isn't in all of them, such as `AsyncContext`.
 - **It doesn't need a compiler.** Everything has to work, and be fast, with plain JSX. A compiler can make it faster, but nothing here may depend on one.
 - **Whoever knows how to work on React knows how to work on this.** The code, the commands and the release channels stay the same. Tools can change if they're faster, see [Tooling](#tooling).
-- **No new APIs, options or flags** outside of [Experiments](#experiments). The exceptions are [a few](#features-that-are-stable-here) that React already has in its experimental channel.
+- **No new APIs, options or flags** outside of [Experiments](#experiments). The exception is `SuspenseList`, which React has, but only exports in its experimental channel.
 
 ## Goal
 
@@ -319,7 +308,6 @@ Don't change these without asking. If one changes, update it here.
 | A `ref` that changed doesn't count as a change to the page in a view transition | An inline `ref` is new in every render, so boundaries were animated although they look the same. This differs from React today |
 | If something suspends, what finished next to it doesn't render again | That's the point of keeping unfinished work. Some tests expect fewer renders because of it |
 | If an urgent update fails while a transition waits, the content stays | Rendering again to recover included the transition, which was still waiting for data. So fallbacks replaced what was on the page. This differs from React today |
-| `onChange` runs for what someone typed before hydration | Otherwise an app doesn't know about it, and can overwrite it. This differs from React today, where it's still experimental |
 | Actions that start in different events don't wait for each other | One slow action held back all others and every navigation, and one that never finished stopped them for good. This differs from React today |
 | After 100 levels, comparing continues from a fiber | It's recursive, and a deep tree would overflow the stack |
 | A render that can pause adds at most 200 elements at once without fibers | They're all created in one go, and that would block the page |
