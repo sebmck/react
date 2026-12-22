@@ -7,6 +7,7 @@ const {
   simplify,
   declareVariablesOnce,
 } = require('./plugins/compression-plugins');
+const {shortenInternalFields} = require('./plugins/internal-fields-plugin');
 const replace = require('@rollup/plugin-replace');
 const chalk = require('chalk');
 const resolve = require('@rollup/plugin-node-resolve').nodeResolve;
@@ -339,6 +340,13 @@ function getPlugins(
     const needsCompression =
       !IS_FAST_BUILD && isBundleOfESModules(bundle, bundleType);
 
+    // Other renderers aren't in here. They bring their own objects, and libraries for them
+    // read fibers more often.
+    const needsShortFields =
+      needsMinifiedByClosure &&
+      isProduction &&
+      (entry === 'react-dom/client' || entry === 'react-dom/profiling');
+
     const getFileTransforms = () => {
       const babel = require('@rollup/plugin-babel').babel;
       const flowRemoveTypes = require('flow-remove-types');
@@ -501,6 +509,7 @@ function getPlugins(
         }),
       needsCompression && simplify(),
       needsCompression && declareVariablesOnce(),
+      needsShortFields && shortenInternalFields(),
       needsMinifiedByClosure &&
         // Add the whitespace back
         require('rollup-plugin-prettier')({
