@@ -6,7 +6,7 @@ It started as [react/react#38863](https://github.com/react/react/pull/38863). Un
 
 **All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and [a pull request by Suvesh Moza](https://github.com/sebmck/react/pull/1). [Others](#people) found bugs and changed the design with their questions.
 
-It's a personal experiment. I'm not planning to contribute it to React.
+I don't know if any of this will end up in React. Maybe eventually. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
 What works so far, compared to React today:
 
