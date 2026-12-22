@@ -315,6 +315,7 @@ Didn't work out:
 
 | Idea | Why not |
 | --- | --- |
+| Order functions in the bundle so that similar ones are next to each other | 1.4% smaller with gzip, but only 0.3% with Brotli, and React today gains the same |
 | Skip the bookkeeping of server rendering if nothing suspends | No difference that could be measured |
 | Shorter markers in server HTML, such as `<!$>` | Saves 0.4% once it's compressed, and changes what tests expect |
 | Reuse temporary fibers from a pool | 6.5 instead of 6.6 ms, and it keeps 0.4 MB |
