@@ -387,6 +387,8 @@ export opaque type Request = {
   aborted: boolean,
   nextSegmentId: number,
   allPendingTasks: number, // when it reaches zero, we can close the connection.
+  blockedByRows: number, // how many of allPendingTasks are boundaries that only wait for an earlier row of a SuspenseList.
+  isAllReady: boolean, // whether onAllReady was called.
   pendingRootTasks: number, // when this reaches zero, we've finished at least the root boundary.
   completedRootSegment: null | Segment, // Completed but not yet flushed root segments.
   completedPreambleSegments: null | Array<Array<Segment>>, // contains the ready-to-flush segments that make up the preamble
@@ -569,6 +571,8 @@ function RequestInstance(
   this.aborted = false;
   this.nextSegmentId = 0;
   this.allPendingTasks = 0;
+  this.blockedByRows = 0;
+  this.isAllReady = false;
   this.pendingRootTasks = 0;
   this.completedRootSegment = null;
   this.completedPreambleSegments = null;
@@ -974,6 +978,7 @@ function createSuspenseBoundary(
     if (blockedBoundaries !== null) {
       // Previous rows will block this boundary itself from completing.
       request.allPendingTasks++;
+      request.blockedByRows++;
       boundary.pendingTasks++;
       blockedBoundaries.push(boundary);
     }
@@ -1954,11 +1959,22 @@ function replaySuspenseBoundary(
       // the fallback.
       resumedBoundary.status = COMPLETED;
       request.completedBoundaries.push(resumedBoundary);
+      if (
+        prevRow !== null &&
+        !isEligibleForOutlining(request, resumedBoundary)
+      ) {
+        // Same as in renderSuspenseBoundary. It's small if an earlier prerender has
+        // written its content.
+        if (--prevRow.pendingTasks === 0) {
+          finishSuspenseListRow(request, prevRow);
+        }
+      }
       // We restore the parent componentStack. Semantically this is the same as
       // popComponentStack(task) but we do this instead because it should be slightly
       // faster
       return;
     }
+    queueWrittenTogetherBoundary(request, resumedBoundary);
   } catch (thrownValue: mixed) {
     resumedBoundary.status = CLIENT_RENDERED;
     const error = request.aborted ? request.fatalError : thrownValue;
@@ -2059,6 +2075,7 @@ function unblockSuspenseListRow(
         if (inheritedHoistables !== null) {
           hoistHoistables(unblockedBoundary.contentState, inheritedHoistables);
         }
+        request.blockedByRows--;
         finishedTask(request, unblockedBoundary, null, null);
       }
     }
@@ -2086,10 +2103,32 @@ function trackPostponedSuspenseListRow(
       postponedRow.boundaries = null;
       for (let i = 0; i < postponedBoundaries.length; i++) {
         const postponedBoundary = postponedBoundaries[i];
-        trackPostponedBoundary(request, trackedPostpones, postponedBoundary);
+        if (postponedBoundary.status !== CLIENT_RENDERED) {
+          trackPostponedBoundary(request, trackedPostpones, postponedBoundary);
+        }
+        request.blockedByRows--;
         finishedTask(request, postponedBoundary, null, null);
       }
     }
+  }
+}
+
+// The boundaries of a "together" row are unblocked when they're written. This one has
+// nothing to write, for example because an earlier prerender has written all of it.
+function queueWrittenTogetherBoundary(
+  request: Request,
+  boundary: SuspenseBoundary,
+): void {
+  const row = boundary.row;
+  if (
+    row !== null &&
+    row.together &&
+    row.boundaries !== null &&
+    boundary.pendingTasks === 1 &&
+    boundary.parentFlushed &&
+    boundary.completedSegments.length === 0
+  ) {
+    request.partialBoundaries.push(boundary);
   }
 }
 
@@ -2179,7 +2218,6 @@ function renderSuspenseListRows(
         // determined by the prerender, we can safely resume it even in reverse
         // render order.
         const i =
-          revealOrder !== 'backwards' &&
           revealOrder !== 'unstable_legacy-backwards'
             ? n
             : totalChildren - 1 - n;
@@ -2208,7 +2246,6 @@ function renderSuspenseListRows(
         // determined by the prerender, we can safely resume it even in reverse
         // render order.
         const i =
-          revealOrder !== 'backwards' &&
           revealOrder !== 'unstable_legacy-backwards'
             ? n
             : totalChildren - 1 - n;
@@ -4943,9 +4980,7 @@ function erroredTask(
     }
   }
 
-  if (request.allPendingTasks === 0) {
-    completeAll(request);
-  }
+  completeAllIfReady(request);
 }
 
 function abortTaskSoft(this: Request, task: Task): void {
@@ -5287,9 +5322,7 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
   }
 
   request.allPendingTasks--;
-  if (request.allPendingTasks === 0) {
-    completeAll(request);
-  }
+  completeAllIfReady(request);
 }
 
 function finishAbortedTaskDEV(
@@ -5395,6 +5428,19 @@ function completeShell(request: Request) {
 
   const onShellReady = request.onShellReady;
   onShellReady();
+}
+
+// A large row is only finished once it's written, and the rows after it wait for
+// that. So if nothing else is left, everything is ready. Whoever waits for that
+// before writing would wait forever otherwise.
+function completeAllIfReady(request: Request): void {
+  if (
+    !request.isAllReady &&
+    request.allPendingTasks === request.blockedByRows
+  ) {
+    request.isAllReady = true;
+    completeAll(request);
+  }
 }
 
 // I extracted this function out because we want to ensure we consistently emit preloads before
@@ -5633,14 +5679,27 @@ function finishedTask(
       }
       const boundaryRow = boundary.row;
       if (boundaryRow !== null && boundaryRow.together) {
-        tryToResolveTogetherRow(request, boundaryRow);
+        if (
+          boundary.status === POSTPONED &&
+          request.trackedPostpones !== null
+        ) {
+          // This one won't be shown now, so none of the row can be.
+          request.allPendingTasks++;
+          trackPostponedSuspenseListRow(
+            request,
+            request.trackedPostpones,
+            boundaryRow,
+          );
+          request.allPendingTasks--;
+        } else {
+          queueWrittenTogetherBoundary(request, boundary);
+          tryToResolveTogetherRow(request, boundaryRow);
+        }
       }
     }
   }
 
-  if (request.allPendingTasks === 0) {
-    completeAll(request);
-  }
+  completeAllIfReady(request);
 }
 
 function retryTask(request: Request, task: Task): void {
@@ -5898,9 +5957,7 @@ function retryReplayTask(request: Request, task: ReplayTask): void {
       completeShell(request);
     }
     request.allPendingTasks--;
-    if (request.allPendingTasks === 0) {
-      completeAll(request);
-    }
+    completeAllIfReady(request);
     return;
   } finally {
     request.currentTask = prevTask;
@@ -6422,20 +6479,23 @@ function flushPartialBoundary(
   }
   flushedByteSize = boundary.byteSize; // Start counting bytes
   const completedSegments = boundary.completedSegments;
+  let hasCapacity = true;
   let i = 0;
-  for (; i < completedSegments.length; i++) {
-    const segment = completedSegments[i];
-    if (
-      !flushPartiallyCompletedSegment(request, destination, boundary, segment)
-    ) {
-      i++;
-      completedSegments.splice(0, i);
-      // Only write as much as the buffer wants. Something higher priority
-      // might want to write later.
-      return false;
-    }
+  while (hasCapacity && i < completedSegments.length) {
+    const segment = completedSegments[i++];
+    hasCapacity = flushPartiallyCompletedSegment(
+      request,
+      destination,
+      boundary,
+      segment,
+    );
   }
   completedSegments.splice(0, i);
+  if (completedSegments.length > 0) {
+    // Only write as much as the buffer wants. Something higher priority
+    // might want to write later.
+    return false;
+  }
 
   const row = boundary.row;
   if (row !== null && row.together && boundary.pendingTasks === 1) {
@@ -6451,10 +6511,12 @@ function flushPartialBoundary(
     }
   }
 
-  return writeHoistablesForBoundary(
-    destination,
-    boundary.contentState,
-    request.renderState,
+  return (
+    writeHoistablesForBoundary(
+      destination,
+      boundary.contentState,
+      request.renderState,
+    ) && hasCapacity
   );
 }
 
@@ -6625,7 +6687,9 @@ function flushCompletedQueues(
       const boundary = partialBoundaries[i];
       if (!flushPartialBoundary(request, destination, boundary)) {
         request.destination = null;
-        i++;
+        if (boundary.completedSegments.length === 0) {
+          i++;
+        }
         partialBoundaries.splice(0, i);
         return;
       }
@@ -6864,7 +6928,6 @@ function finishAbort(request: Request, abortableTasks: Set<Task>): void {
           finishAbortedTask(task, request, error);
         });
       }
-      abortableTasks.clear();
     }
     if (request.destination !== null) {
       flushCompletedQueues(request, request.destination);

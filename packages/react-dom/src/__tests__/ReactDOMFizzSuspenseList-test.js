@@ -986,4 +986,351 @@ describe('ReactDOMFizzSuspenseList', () => {
     expect(hasErrored).toBe(false);
     expect(hasCompleted).toBe(true);
   });
+
+  describe('with large rows', () => {
+    const filler = '.'.repeat(20000);
+    const never = new Promise(() => {});
+    let stage;
+    let allReady;
+    let errors;
+    let ReactDOMFizzStatic;
+
+    beforeEach(() => {
+      stage = 0;
+      allReady = 0;
+      errors = [];
+      ReactDOMFizzStatic = require('react-dom/static');
+    });
+
+    function Row({name, readyAt = 0}) {
+      if (stage < readyAt) {
+        React.use(never);
+      }
+      return <p title={name}>{filler}</p>;
+    }
+
+    const row = (name, readyAt) => (
+      <Suspense key={name} fallback={<i title={'Loading ' + name} />}>
+        <Row name={name} readyAt={readyAt} />
+      </Suspense>
+    );
+
+    function getShown() {
+      return Array.from(container.querySelectorAll('[title]'))
+        .filter(node => !node.closest('[hidden]'))
+        .map(node => node.title);
+    }
+
+    async function waitForEnd() {
+      for (let i = 0; i < 100 && !hasCompleted; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      expect(hasCompleted).toBe(true);
+    }
+
+    // The order of the elements, which isn't the one in which they show.
+    const sort = (revealOrder, names) =>
+      revealOrder === 'backwards' ? names.slice().reverse() : names;
+
+    // Waits until everything is ready before it sends anything.
+    async function renderAll(element) {
+      await serverAct(async () => {
+        const {pipe} = ReactDOMFizzServer.renderToPipeableStream(element, {
+          onAllReady() {
+            allReady++;
+            pipe(writable);
+          },
+        });
+        await waitForEnd();
+      });
+      expect(allReady).toBe(1);
+    }
+
+    function restartStream() {
+      hasCompleted = false;
+      writable = new Stream.PassThrough();
+      writable.setEncoding('utf8');
+      writable.on('data', chunk => (buffer += chunk));
+      writable.on('finish', () => (hasCompleted = true));
+    }
+
+    async function prerender(element, postponed, shouldAbort) {
+      restartStream();
+      const controller = new AbortController();
+      const options = {
+        signal: controller.signal,
+        onError(error) {
+          errors.push(error);
+        },
+      };
+      let result = null;
+      const pending = postponed
+        ? ReactDOMFizzStatic.resumeAndPrerenderToNodeStream(
+            element,
+            postponed,
+            options,
+          )
+        : ReactDOMFizzStatic.prerenderToNodeStream(element, options);
+      pending.then(value => (result = value));
+      await new Promise(resolve => setImmediate(resolve));
+      if (shouldAbort) {
+        expect(result).toBe(null);
+        controller.abort('aborted');
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      expect(result).not.toBe(null);
+      await serverAct(async () => {
+        result.prelude.pipe(writable);
+        await waitForEnd();
+      });
+      return JSON.parse(JSON.stringify(result.postponed));
+    }
+
+    // @gate enableSuspenseList
+    it('shows a "together" list in another one if the connection is slow', async () => {
+      const app = (
+        <div>
+          <SuspenseList revealOrder="forwards" tail="visible">
+            {[
+              row('A'),
+              <SuspenseList key="together" revealOrder="together">
+                {[row('B'), row('C')]}
+              </SuspenseList>,
+              row('D'),
+              row('E'),
+            ]}
+          </SuspenseList>
+          <SuspenseList revealOrder="together">
+            {[row('F'), row('G'), row('H')]}
+          </SuspenseList>
+        </div>
+      );
+      const destination = new Stream.Writable({
+        write(chunk, encoding, callback) {
+          buffer += chunk;
+          setImmediate(callback);
+        },
+      });
+      destination.on('finish', () => (hasCompleted = true));
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(app).pipe(destination);
+        await waitForEnd();
+      });
+      expect(getShown()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+    });
+
+    const orders = [
+      'forwards',
+      'backwards',
+      'unstable_legacy-backwards',
+      'together',
+    ];
+    orders.forEach(revealOrder => {
+      const tail = revealOrder === 'together' ? undefined : 'visible';
+      const list = children => (
+        <SuspenseList revealOrder={revealOrder} tail={tail}>
+          {children}
+        </SuspenseList>
+      );
+
+      // @gate enableSuspenseList
+      it(`is ready before it is sent (${revealOrder})`, async () => {
+        await renderAll(<div>{list([row('A'), row('B'), row('C')])}</div>);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+        expect(container.querySelector('template')).toBe(null);
+      });
+
+      // @gate enableSuspenseList
+      it(`can be prerendered (${revealOrder})`, async () => {
+        const postponed = await prerender(
+          <div>{list([row('A'), row('B'), row('C')])}</div>,
+        );
+        expect(postponed).toBe(null);
+        expect(errors).toEqual([]);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+        expect(container.querySelector('template')).toBe(null);
+      });
+
+      // @gate enableSuspenseList
+      it(`can have another list in it (${revealOrder})`, async () => {
+        const app = (
+          <div>
+            {list([
+              row('A'),
+              <SuspenseList key="inner" revealOrder="forwards" tail="visible">
+                {[row('B'), row('C')]}
+              </SuspenseList>,
+              <SuspenseList key="together" revealOrder="together">
+                {[row('D'), row('E')]}
+              </SuspenseList>,
+              row('F'),
+            ])}
+          </div>
+        );
+        const expected =
+          revealOrder === 'backwards'
+            ? ['F', 'D', 'E', 'B', 'C', 'A']
+            : ['A', 'B', 'C', 'D', 'E', 'F'];
+        await renderAll(app);
+        expect(getShown()).toEqual(expected);
+        container.innerHTML = '';
+        expect(await prerender(app)).toBe(null);
+        expect(getShown()).toEqual(expected);
+
+        // The destination is full in between.
+        container.innerHTML = '';
+        restartStream();
+        await serverAct(async () => {
+          ReactDOMFizzServer.renderToPipeableStream(app).pipe(writable);
+          await waitForEnd();
+        });
+        expect(getShown()).toEqual(expected);
+      });
+
+      // @gate enableSuspenseList
+      it(`can continue an aborted prerender (${revealOrder})`, async () => {
+        const app = (
+          <div>{list([row('A'), row('B', 1), row('C'), row('D', 2)])}</div>
+        );
+        const first = await prerender(app, null, true);
+        expect(first).not.toBe(null);
+        expect(getShown().length).toBe(4);
+        expect(new Set(errors)).toEqual(new Set(['aborted']));
+
+        stage = 1;
+        const second = await prerender(app, first, true);
+        expect(second).not.toBe(null);
+        expect(getShown().length).toBe(4);
+
+        stage = 2;
+        errors = [];
+        expect(await prerender(app, second)).toBe(null);
+        expect(errors).toEqual([]);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C', 'D']));
+        expect(container.querySelector('template')).toBe(null);
+      });
+
+      // @gate enableSuspenseList
+      it(`can resume an aborted prerender (${revealOrder})`, async () => {
+        const app = (
+          <div>{list([row('A'), row('B', 1), row('C'), row('D')])}</div>
+        );
+        const postponed = await prerender(app, null, true);
+        expect(postponed).not.toBe(null);
+        stage = 1;
+        errors = [];
+        restartStream();
+        await serverAct(async () => {
+          const result = ReactDOMFizzServer.resumeToPipeableStream(
+            app,
+            postponed,
+            {
+              onError(error) {
+                errors.push(error);
+              },
+              onAllReady() {
+                allReady++;
+                result.pipe(writable);
+              },
+            },
+          );
+          await waitForEnd();
+        });
+        expect(allReady).toBe(1);
+        expect(errors).toEqual([]);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C', 'D']));
+        expect(container.querySelector('template')).toBe(null);
+      });
+
+      if (revealOrder === 'forwards' || revealOrder === 'backwards') {
+        // @gate enableSuspenseList
+        it(`keeps the order when it resumes (${revealOrder})`, async () => {
+          let resolve;
+          const promise = new Promise(res => (resolve = res));
+          let data = never;
+          function Waits() {
+            return <p title={React.use(data)}>{filler}</p>;
+          }
+          const app = (
+            <div>
+              {list([
+                row('A'),
+                <Suspense key="B" fallback={<i title="Loading B" />}>
+                  <Waits />
+                </Suspense>,
+                row('C'),
+                row('D'),
+              ])}
+            </div>
+          );
+          const postponed = await prerender(app, null, true);
+          const expected = ['A', 'Loading B', 'Loading C', 'Loading D'];
+          expect(getShown()).toEqual(sort(revealOrder, expected));
+
+          data = promise;
+          restartStream();
+          await serverAct(() => {
+            ReactDOMFizzServer.resumeToPipeableStream(app, postponed).pipe(
+              writable,
+            );
+          });
+          expect(getShown()).toEqual(sort(revealOrder, expected));
+
+          await serverAct(async () => {
+            resolve('B');
+            await waitForEnd();
+          });
+          expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C', 'D']));
+        });
+      }
+
+      // @gate enableSuspenseList
+      it(`is ready after it is aborted (${revealOrder})`, async () => {
+        let abort;
+        await serverAct(async () => {
+          const result = ReactDOMFizzServer.renderToPipeableStream(
+            <div>{list([row('A'), row('B', 1), row('C')])}</div>,
+            {
+              onError(error) {
+                errors.push(error);
+              },
+              onAllReady() {
+                allReady++;
+                result.pipe(writable);
+              },
+            },
+          );
+          abort = result.abort;
+        });
+        expect(allReady).toBe(0);
+        await serverAct(async () => {
+          abort('aborted');
+          await waitForEnd();
+        });
+        expect(allReady).toBe(1);
+        expect(errors).toEqual(['aborted']);
+        const shown = getShown();
+        expect(shown.length).toBe(3);
+        expect(shown).toContain('Loading B');
+      });
+
+      // @gate enableSuspenseList
+      it(`is ready once if it streams (${revealOrder})`, async () => {
+        await serverAct(async () => {
+          const {pipe} = ReactDOMFizzServer.renderToPipeableStream(
+            <div>{list([row('A'), row('B'), row('C')])}</div>,
+            {
+              onAllReady() {
+                allReady++;
+              },
+            },
+          );
+          pipe(writable);
+          await waitForEnd();
+        });
+        expect(allReady).toBe(1);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+      });
+    });
+  });
 });
