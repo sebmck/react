@@ -1102,7 +1102,12 @@ export function peekRunningActionThenable(lane: Lane): Thenable<void> | null {
       // It does not resolve to a value because it's only used for suspending
       // the UI.
       then(resolve: void => mixed) {
-        listeners.push(resolve);
+        if (thenable.status === 'pending') {
+          listeners.push(resolve);
+        } else {
+          // The action finished before what suspended has committed.
+          Promise.resolve().then(resolve);
+        }
       },
     } as any;
     instance.actionThenable = thenable;

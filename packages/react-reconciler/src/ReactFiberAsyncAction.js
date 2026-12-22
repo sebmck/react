@@ -162,13 +162,19 @@ export function chainThenableValue<T>(
   //
   // We don't technically require promise support on the client yet, hence this
   // extra code.
-  const listeners = [];
   const thenableWithOverride: Thenable<T> = {
     status: 'pending',
     value: null,
     reason: null,
     then(resolve: T => mixed) {
-      listeners.push(resolve);
+      // This also works if it settled already. It comes after the listeners
+      // below, so the status is set by then.
+      //
+      // This is a perf hack where we call the `onFulfill` ping function instead
+      // of `onReject`, because we know that React is the only consumer of these
+      // promises, and it passes the same listener to both. We also know that it
+      // will read the result directly off the fields.
+      thenable.then(resolve as any, resolve as any);
     },
   };
   thenable.then(
@@ -177,24 +183,11 @@ export function chainThenableValue<T>(
         thenableWithOverride as any;
       fulfilledThenable.status = 'fulfilled';
       fulfilledThenable.value = result;
-      for (let i = 0; i < listeners.length; i++) {
-        const listener = listeners[i];
-        listener(result);
-      }
     },
     error => {
       const rejectedThenable: RejectedThenable<T> = thenableWithOverride as any;
       rejectedThenable.status = 'rejected';
       rejectedThenable.reason = error;
-      for (let i = 0; i < listeners.length; i++) {
-        const listener = listeners[i];
-        // This is a perf hack where we call the `onFulfill` ping function
-        // instead of `onReject`, because we know that React is the only
-        // consumer of these promises, and it passes the same listener to both.
-        // We also know that it will read the error directly off the
-        // `.reason` field.
-        listener(undefined as any);
-      }
     },
   );
   return thenableWithOverride;
