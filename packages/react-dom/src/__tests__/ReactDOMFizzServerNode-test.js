@@ -1306,4 +1306,138 @@ describe('ReactDOMFizzServerNode', () => {
     expect(output.result).toBe('<div>hi</div>');
     expect(calls).toEqual(['onShellReady', 'onAllReady']);
   });
+
+  describe('with a fallback that waits for data', () => {
+    async function render(element, {after, abort} = {}) {
+      const calls = [];
+      const {writable, output, completed} = getTestWritable();
+      let isCompleted = false;
+      completed.then(() => (isCompleted = true));
+      let stream;
+      await act(() => {
+        stream = ReactDOMFizzServer.renderToPipeableStream(element, {
+          onShellReady() {
+            calls.push('onShellReady');
+            stream.pipe(writable);
+          },
+          onShellError() {
+            calls.push('onShellError');
+          },
+          onAllReady() {
+            calls.push('onAllReady');
+          },
+          onError(error) {
+            calls.push(error.message);
+          },
+        });
+      });
+      if (after) {
+        await act(after);
+      }
+      if (abort) {
+        await act(() => stream.abort(new Error('aborted')));
+      }
+      return {calls, html: output.result, isCompleted};
+    }
+
+    it('completes the boundary around it if the content is done, even if it is large', async () => {
+      // https://github.com/react/react/issues/37178
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      function Content() {
+        React.use(promise);
+        return <main>{'x'.repeat(1000)}</main>;
+      }
+      const {calls, html, isCompleted} = await render(
+        <div>
+          <Suspense fallback="outer">
+            <Suspense fallback={<InfiniteSuspend />}>
+              <Content />
+            </Suspense>
+          </Suspense>
+        </div>,
+        {after: () => resolve()},
+      );
+      expect(calls).toEqual(['onShellReady', 'onAllReady']);
+      expect(html).toContain('$RC("B:0","S:0")');
+      expect(html.match(/<main>/g).length).toBe(1);
+      expect(isCompleted).toBe(true);
+    });
+
+    it('sends the shell if large content of a boundary is done', async () => {
+      const {calls, html, isCompleted} = await render(
+        <div>
+          <Suspense fallback={<InfiniteSuspend />}>
+            <main>{'x'.repeat(1000)}</main>
+          </Suspense>
+        </div>,
+      );
+      expect(calls).toEqual(['onShellReady', 'onAllReady']);
+      expect(html).toBe(
+        `<div><!--$--><main>${'x'.repeat(1000)}</main><!--/$--></div>`,
+      );
+      expect(isCompleted).toBe(true);
+    });
+
+    it('can be aborted if the content failed', async () => {
+      expect(
+        await render(
+          <div>
+            <Suspense fallback={<InfiniteSuspend />}>
+              <Throw />
+            </Suspense>
+          </div>,
+          {abort: true},
+        ),
+      ).toEqual({
+        calls: ['This is an error', 'aborted', 'onShellError'],
+        html: '',
+        isCompleted: false,
+      });
+
+      const {calls, html, isCompleted} = await render(
+        <div>
+          <Suspense fallback="outer">
+            <Suspense fallback={<InfiniteSuspend />}>
+              <Throw />
+            </Suspense>
+          </Suspense>
+        </div>,
+        {abort: true},
+      );
+      expect(calls).toEqual([
+        'This is an error',
+        'onShellReady',
+        'aborted',
+        'onAllReady',
+      ]);
+      expect(html).toContain('$RX("B:0"');
+      expect(isCompleted).toBe(true);
+    });
+
+    it('is dropped with the fallback around it', async () => {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      function Content() {
+        return React.use(promise);
+      }
+      const {calls, isCompleted} = await render(
+        <div>
+          <Suspense
+            fallback={
+              <p>
+                <Suspense fallback={<InfiniteSuspend />}>
+                  <Throw />
+                </Suspense>
+              </p>
+            }>
+            <Content />
+          </Suspense>
+        </div>,
+        {after: () => resolve('content')},
+      );
+      expect(calls).toEqual(['This is an error', 'onShellReady', 'onAllReady']);
+      expect(isCompleted).toBe(true);
+    });
+  });
 });

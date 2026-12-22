@@ -22,6 +22,7 @@ import {
   resumeRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -35,6 +36,8 @@ import {
   resumeRenderState,
   createRootFormatContext,
 } from 'react-dom-bindings/src/server/ReactFizzConfigDOM';
+
+import {defineAllReady} from './ReactDOMFizzAllReady';
 
 import {ensureCorrectIsomorphicReactVersion} from '../shared/ensureCorrectIsomorphicReactVersion';
 ensureCorrectIsomorphicReactVersion();
@@ -85,6 +88,7 @@ function renderToReadableStream(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -95,6 +99,9 @@ function renderToReadableStream(
         {
           type: 'bytes',
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
@@ -106,8 +113,9 @@ function renderToReadableStream(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 0},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {
@@ -175,6 +183,7 @@ function resume(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -185,6 +194,9 @@ function resume(
         {
           type: 'bytes',
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, controller);
           },
           cancel: (reason): ?Promise<void> => {
@@ -196,8 +208,9 @@ function resume(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 0},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {

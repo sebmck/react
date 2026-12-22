@@ -2399,10 +2399,8 @@ function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
   }
 }
 
-// If a child was added to the end of a long list or removed from it, comparing the
-// others first would be for nothing. Finding that out is a lot faster.
-const LONG_LIST = 32;
-
+// If a child was added or removed, comparing the others first would be for nothing. Finding
+// that out is a lot faster.
 function hasChildrenInSamePlaces(
   firstChild: Fiber | null,
   nextChildren: Array<any>,
@@ -2439,10 +2437,7 @@ export function reconcileChildrenInPlace(
     // The normal way warns about it, each time.
     return false;
   }
-  if (
-    count > LONG_LIST &&
-    !hasChildrenInSamePlaces(current.child, nextChildren as any)
-  ) {
+  if (isList && !hasChildrenInSamePlaces(current.child, nextChildren as any)) {
     markStructureChanged(current);
     return false;
   }

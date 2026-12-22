@@ -50,6 +50,7 @@ import {
   tryToClaimNextHydratableTextInstance,
   upgradeHydrationErrorsToRecoverable,
 } from './ReactFiberHydrationContext';
+import {getPermanentFiber} from './ReactFiberPermanentFiber';
 import {throwWhileHydrating} from './ReactFiberThrow';
 import {
   getTreeId,
@@ -77,7 +78,8 @@ function registerDehydratedSuspenseRetry(
 ): void {
   registerSuspenseInstanceRetry(
     suspenseInstance,
-    retryDehydratedSuspenseBoundary.bind(null, finishedWork),
+    // The other one keeps its state, also once this one shows something else.
+    retryDehydratedSuspenseBoundary.bind(null, getPermanentFiber(finishedWork)),
   );
 }
 

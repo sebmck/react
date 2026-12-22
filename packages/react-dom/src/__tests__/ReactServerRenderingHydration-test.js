@@ -179,6 +179,17 @@ describe('ReactDOMServerHydration', () => {
     expect(element.firstChild.focus).not.toHaveBeenCalled();
   });
 
+  it('should not focus() a link when hydrating either', async () => {
+    const element = document.createElement('div');
+    const link = <a href="#x" autoFocus={true} />;
+    element.innerHTML = ReactDOMServer.renderToString(link);
+    expect(element.innerHTML).toBe('<a href="#x" autofocus=""></a>');
+    element.firstChild.focus = jest.fn();
+    const root = await act(() => ReactDOMClient.hydrateRoot(element, link));
+    await act(() => root.render(<a href="#x" autoFocus={true} />));
+    expect(element.firstChild.focus).not.toHaveBeenCalled();
+  });
+
   it('should not focus on either server or client with autofocus={false}', async () => {
     const element = document.createElement('div');
     element.innerHTML = ReactDOMServer.renderToString(

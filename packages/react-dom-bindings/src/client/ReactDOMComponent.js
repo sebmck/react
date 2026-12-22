@@ -48,6 +48,7 @@ import {
 import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
 import {isTranslation} from './ReactDOMChangedOutside';
+import {waitForDefinition} from './ReactDOMLateCustomElements';
 import setTextContent, {setScriptText} from './setTextContent';
 import {
   createDangerousStringForStyles,
@@ -1049,6 +1050,9 @@ function setChangedProps(
       );
     }
   }
+  if (isCustom && lastProps === null) {
+    waitForDefinition(domElement);
+  }
 }
 
 // These only look at one prop at a time, so they come before the props are set.
@@ -1942,7 +1946,7 @@ function diffHydratedGenericElement(
       }
       case 'autoFocus': {
         extraAttributes.delete('autofocus');
-        const serverValue = (domElement as any).autofocus;
+        const serverValue = domElement.hasAttribute('autofocus');
         warnForPropDifference(propKey, serverValue, value, serverDifferences);
         continue;
       }
@@ -2500,6 +2504,7 @@ export function hydrateCustomElement(
     }
     setProp(domElement, tag, propKey, value, props, undefined, true);
   }
+  waitForDefinition(domElement);
 }
 
 export function diffHydratedProperties(

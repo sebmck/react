@@ -3906,7 +3906,7 @@ describe('ReactDOMComponent', () => {
       ).toEqual(['button']);
     });
 
-    it('sets the attribute in a popover, and on elements that React does not focus', async () => {
+    it('sets the attribute in a popover, and on a link', async () => {
       const container = document.createElement('div');
       expect(
         await getAutoFocused(
@@ -3923,6 +3923,75 @@ describe('ReactDOMComponent', () => {
       expect(
         await getAutoFocused(<input autoFocus={true} />, container),
       ).toEqual([]);
+    });
+
+    // https://github.com/react/react/issues/35656
+    it('focuses any element that can have the focus', async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = ReactDOMClient.createRoot(container);
+      const focused = async element => {
+        await act(() => root.render(null));
+        await act(() => root.render(element));
+        const {activeElement} = document;
+        return activeElement.id || activeElement.nodeName;
+      };
+      try {
+        expect(await focused(<a id="a" href="#x" autoFocus={true} />)).toBe(
+          'a',
+        );
+        expect(await focused(<p id="b" tabIndex={-1} autoFocus={true} />)).toBe(
+          'b',
+        );
+        expect(
+          await focused(
+            <svg>
+              <g id="c" tabIndex={0} autoFocus={true} />
+            </svg>,
+          ),
+        ).toBe('c');
+        expect(
+          await focused(<x-field id="d" tabIndex={0} autoFocus={true} />),
+        ).toBe('d');
+        // These can't have it.
+        expect(await focused(<p id="e" autoFocus={true} />)).toBe('BODY');
+        expect(
+          await focused(
+            <math>
+              <mi id="f" autoFocus={true} />
+            </math>,
+          ),
+        ).toBe('BODY');
+        expect(await focused(<a id="g" href="#x" autoFocus={false} />)).toBe(
+          'BODY',
+        );
+        // The last one wins, as it always did for fields.
+        expect(
+          await focused(
+            <div id="h" tabIndex={0} autoFocus={true}>
+              <input id="i" autoFocus={true} />
+              {ReactDOM.createPortal(
+                <a id="j" href="#x" autoFocus={true} />,
+                document.body,
+              )}
+            </div>,
+          ),
+        ).toBe('h');
+        expect(
+          await focused(
+            <div>
+              <input id="i" autoFocus={true} />
+              {ReactDOM.createPortal(
+                <a id="j" href="#x" autoFocus={true} />,
+                document.body,
+              )}
+            </div>,
+          ),
+        ).toBe('j');
+      } finally {
+        await act(() => root.unmount());
+        container.remove();
+      }
     });
 
     it('updates the attribute', async () => {
