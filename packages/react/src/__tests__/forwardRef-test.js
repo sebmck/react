@@ -12,6 +12,7 @@
 describe('forwardRef', () => {
   let React;
   let ReactNoop;
+  let act;
   let waitForAll;
   let assertConsoleErrorDev;
 
@@ -21,6 +22,7 @@ describe('forwardRef', () => {
     ReactNoop = require('react-noop-renderer');
 
     const InternalTestUtils = require('internal-test-utils');
+    act = InternalTestUtils.act;
     waitForAll = InternalTestUtils.waitForAll;
     assertConsoleErrorDev = InternalTestUtils.assertConsoleErrorDev;
   });
@@ -384,5 +386,27 @@ describe('forwardRef', () => {
         'component. Instead of forwardRef(memo(...)), use ' +
         'memo(forwardRef(...)).',
     ]);
+  });
+
+  it('passes the same props object if only the state changes', async () => {
+    const allProps = [];
+    let setCount;
+    const Component = React.forwardRef((props, ref) => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      allProps.push(props);
+      return <div ref={ref}>{props.text + count}</div>;
+    });
+    const ref = React.createRef();
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<Component ref={ref} text="A" />));
+    await act(() => setCount(1));
+    expect(root).toMatchRenderedOutput(<div>A1</div>);
+    expect(allProps).toEqual([{text: 'A'}, {text: 'A'}]);
+    expect(allProps[1]).toBe(allProps[0]);
+
+    await act(() => root.render(<Component ref={ref} text="B" />));
+    expect(root).toMatchRenderedOutput(<div>B1</div>);
+    expect(allProps[2]).toEqual({text: 'B'});
   });
 });
