@@ -1423,4 +1423,32 @@ describe('ReactTransition', () => {
       ]);
     });
   });
+
+  it('finishes a transition that renders with others before it works on another root', async () => {
+    const setters = {};
+    function Page({name}) {
+      const [, setValue] = useState(0);
+      setters[name] = setValue;
+      return [1, 2, 3].map(n => <Text key={n} text={name + n} />);
+    }
+    await act(() => {
+      ReactNoop.createRoot().render(<Page name="A" />);
+      ReactNoop.createRoot().render(<Page name="B" />);
+    });
+    Scheduler.unstable_clearLog();
+
+    // Each time, they get other lanes, until they had all of them.
+    for (let i = 1; i <= 10; i++) {
+      await act(async () => {
+        // Both updates are in the same queue, so they render together.
+        startTransition(() => setters.A(i));
+        await null;
+        startTransition(() => setters.A(-i));
+        await null;
+        startTransition(() => setters.B(i));
+        await waitFor(['A1']);
+        await waitForAll(['A2', 'A3', 'B1', 'B2', 'B3']);
+      });
+    }
+  });
 });

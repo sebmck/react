@@ -227,6 +227,17 @@ function getHighestPriorityLanes(root: FiberRoot, lanes: Lanes | Lane): Lanes {
   return lane === DeferredLane ? NoLanes : lane;
 }
 
+// The lane that says how important a root's task is. If that changes, the task starts again
+// behind those of other roots. A transition begins with its oldest lane and is joined by
+// others that it renders with, so any of them stands for the same task.
+export function getLaneOfTask(nextLanes: Lanes, existingLane: Lane): Lane {
+  const lane = getHighestPriorityLane(nextLanes);
+  return (lane & TransitionUpdateLanes) !== NoLanes &&
+    (existingLane & nextLanes) !== NoLanes
+    ? existingLane
+    : lane;
+}
+
 export function getNextLanes(
   root: FiberRoot,
   wipLanes: Lanes,
