@@ -1657,4 +1657,32 @@ describe('ReactDOMEventListener', () => {
       document.body.removeChild(container);
     }
   });
+
+  it('should dispatch clicks in a fieldset with a legend in older versions of JSDOM', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onClick = jest.fn();
+    const matches = Element.prototype.matches;
+    // Up to version 2.2.12 of nwsapi, this ignored if the fieldset is disabled.
+    Element.prototype.matches = function (selector) {
+      return selector === ':disabled'
+        ? this.disabled || this.closest('fieldset > legend') === null
+        : matches.call(this, selector);
+    };
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <fieldset>
+            <legend>Name</legend>
+            <button onClick={onClick} />
+          </fieldset>,
+        );
+      });
+      container.querySelector('button').click();
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.matches = matches;
+      document.body.removeChild(container);
+    }
+  });
 });
