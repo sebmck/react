@@ -560,6 +560,28 @@ function isMatchingRootContainer(
   );
 }
 
+// Finds the element that a container is in, if React rendered that too.
+function getHostParentOfContainer(container: Node): null | Fiber {
+  let node: null | Node = container;
+  while (node !== null) {
+    const inst = getClosestInstanceFromNode(node);
+    if (inst === null) {
+      return null;
+    }
+    const tag = inst.tag;
+    if (
+      tag === HostComponent ||
+      tag === HostText ||
+      tag === HostHoistable ||
+      tag === HostSingleton
+    ) {
+      return inst;
+    }
+    node = node.parentNode;
+  }
+  return null;
+}
+
 export function dispatchEventForPluginEventSystem(
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
@@ -614,7 +636,7 @@ export function dispatchEventForPluginEventSystem(
         }
         const nodeTag = node.tag;
         if (nodeTag === HostRoot || nodeTag === HostPortal) {
-          let container = node.stateNode.containerInfo;
+          const container = node.stateNode.containerInfo;
           if (isMatchingRootContainer(container, targetContainerNode)) {
             break;
           }
@@ -645,23 +667,12 @@ export function dispatchEventForPluginEventSystem(
           // need to validate that the fiber is a host instance, otherwise
           // we need to traverse up through the DOM till we find the correct
           // node that is from the other tree.
-          while (container !== null) {
-            const parentNode = getClosestInstanceFromNode(container);
-            if (parentNode === null) {
-              return;
-            }
-            const parentTag = parentNode.tag;
-            if (
-              parentTag === HostComponent ||
-              parentTag === HostText ||
-              parentTag === HostHoistable ||
-              parentTag === HostSingleton
-            ) {
-              node = ancestorInst = parentNode;
-              continue mainLoop;
-            }
-            container = container.parentNode;
+          const parentNode = getHostParentOfContainer(container);
+          if (parentNode === null) {
+            return;
           }
+          node = ancestorInst = parentNode;
+          continue mainLoop;
         }
         node = node.return;
       }
@@ -743,14 +754,12 @@ function addEventHandleListeners(
   }
 }
 
-// Finds the listeners between a target and its root, or the common ancestor of
-// two targets, in the order in which they're called. A plugin that emulates both
-// phases passes the names for both.
+// Finds the listeners between a target and its root, in the order in which they're
+// called. A plugin that emulates both phases passes the names for both.
 export function accumulateListeners(
   targetFiber: Fiber | null,
   captureName: string | null,
   bubbleName: string | null,
-  common: Fiber | null,
   accumulateTargetOnly: boolean,
   nativeEvent: AnyNativeEvent | null,
 ): Array<DispatchListener> {
@@ -759,13 +768,7 @@ export function accumulateListeners(
   let lastHostComponent = null;
 
   while (instance !== null) {
-    const {alternate, stateNode, tag} = instance;
-    if (
-      common !== null &&
-      (instance === common || (alternate !== null && alternate === common))
-    ) {
-      return listeners;
-    }
+    const {stateNode, tag} = instance;
     // Handle listeners that are on HostComponents (i.e. <div>)
     const isHost =
       tag === HostComponent || tag === HostHoistable || tag === HostSingleton;
@@ -866,7 +869,6 @@ export function queueTwoPhaseEvent(
       targetInst,
       reactName + 'Capture',
       reactName,
-      null,
       false,
       null,
     ),
@@ -878,23 +880,51 @@ export function queueTwoPhaseEvent(
   );
 }
 
+// Finds the closest element around another one. If it's the outermost one of its root,
+// that's the element that the root is in.
 export function getParent(inst: Fiber | null): Fiber | null {
-  if (inst === null) {
-    return null;
-  }
-  do {
-    // $FlowFixMe[incompatible-use] found when upgrading Flow
-    inst = inst.return;
-    // TODO: If this is a HostRoot we might want to bail out.
-    // That is depending on if we want nested subtrees (layers) to bubble
-    // events to their parent. We could also go through parentNode on the
-    // host node but that wouldn't work for React Native and doesn't let us
-    // do the portal feature.
-  } while (inst && inst.tag !== HostComponent && inst.tag !== HostSingleton);
-  if (inst) {
-    return inst;
+  let parent = inst;
+  while (parent !== null) {
+    parent =
+      parent.tag === HostRoot
+        ? getHostParentOfContainer(parent.stateNode.containerInfo)
+        : parent.return;
+    if (
+      parent !== null &&
+      (parent.tag === HostComponent || parent.tag === HostSingleton)
+    ) {
+      return parent;
+    }
   }
   return null;
+}
+
+// Finds the listeners of all elements around a target, up to one that is around both
+// targets. They can be in several roots.
+export function accumulateEnterLeaveListeners(
+  targetInst: Fiber | null,
+  common: Fiber | null,
+  reactName: string,
+): Array<DispatchListener> {
+  const listeners: Array<DispatchListener> = [];
+  let instance = targetInst;
+  while (
+    instance !== null &&
+    (common === null || (instance !== common && instance.alternate !== common))
+  ) {
+    const listener = getListener(instance, reactName);
+    if (listener != null) {
+      addDispatchListener(
+        listeners,
+        instance,
+        listener,
+        instance.stateNode,
+        false,
+      );
+    }
+    instance = getParent(instance);
+  }
+  return listeners;
 }
 
 export function accumulateEventHandleNonManagedNodeListeners(

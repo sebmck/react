@@ -22,7 +22,7 @@ import {
   isContainerMarkedAsRoot,
 } from '../../client/ReactDOMComponentTree';
 import {
-  accumulateListeners,
+  accumulateEnterLeaveListeners,
   getParent,
   queueEvent,
 } from '../DOMPluginEventSystem';
@@ -89,6 +89,11 @@ function extractEvents(
     return;
   }
 
+  // The first root that gets the event calls the listeners in all of them.
+  if (getClosestInstanceFromNode(nativeEventTarget as any) !== targetInst) {
+    return;
+  }
+
   let win;
   // TODO: why is this nullable in the types but we read from it?
   if ((nativeEventTarget as any).window === nativeEventTarget) {
@@ -150,7 +155,7 @@ function extractEvents(
 
   const leave = queueEvent(
     dispatchQueue,
-    accumulateListeners(from, null, leaveEventType, common, false, null),
+    accumulateEnterLeaveListeners(from, common, leaveEventType),
     SyntheticEventCtor,
     leaveEventType,
     eventTypePrefix + 'leave',
@@ -163,25 +168,20 @@ function extractEvents(
     leave.relatedTarget = toNode;
   }
 
-  // We should only process this nativeEvent if we are processing
-  // the first ancestor. Next time, we will ignore the event.
-  const nativeTargetInst = getClosestInstanceFromNode(nativeEventTarget as any);
-  if (nativeTargetInst === targetInst) {
-    const enter = queueEvent(
-      dispatchQueue,
-      // These are called from the outermost to the innermost element.
-      accumulateListeners(to, enterEventType, null, common, false, null),
-      SyntheticEventCtor,
-      enterEventType,
-      eventTypePrefix + 'enter',
-      nativeEvent,
-      nativeEventTarget,
-      to,
-    );
-    if (enter !== null) {
-      enter.target = toNode;
-      enter.relatedTarget = fromNode;
-    }
+  const enter = queueEvent(
+    dispatchQueue,
+    // These are called from the outermost to the innermost element.
+    accumulateEnterLeaveListeners(to, common, enterEventType).reverse(),
+    SyntheticEventCtor,
+    enterEventType,
+    eventTypePrefix + 'enter',
+    nativeEvent,
+    nativeEventTarget,
+    to,
+  );
+  if (enter !== null) {
+    enter.target = toNode;
+    enter.relatedTarget = fromNode;
   }
 }
 
