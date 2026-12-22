@@ -4398,7 +4398,7 @@ function flushSpawnedWork(): void {
 
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
-  if (hydration !== null) {
+  if ((hydration as any) !== null) {
     hydration.flushHydrationEvents();
   }
 

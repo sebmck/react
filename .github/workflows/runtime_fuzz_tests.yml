@@ -4,11 +4,19 @@ on:
   schedule:
     - cron: 0 * * * *
   push:
-    branches:
-      - main
+    branches: [sebmck/one-update-path]
+    # These don't change any code.
+    paths-ignore: [BRANCH.md, ISSUES.md, branch-graphs/**]
+  pull_request:
+    branches: [sebmck/one-update-path]
   workflow_dispatch:
 
 permissions: {}
+
+concurrency:
+  # A newer push to the same branch or pull request cancels the older run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   TZ: /usr/share/zoneinfo/America/Los_Angeles

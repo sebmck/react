@@ -656,11 +656,11 @@ function getHostSibling(fiber: Fiber): ?Instance {
     }
   }
   if (empty !== null && empty.length > 1) {
-    if (emptySiblingTargets === null) {
-      emptySiblingTargets = new Map();
-    }
+    const targets: Map<Fiber, Instance | null> =
+      emptySiblingTargets === null ? new Map() : emptySiblingTargets;
+    emptySiblingTargets = targets;
     for (let i = 0; i < empty.length; i++) {
-      emptySiblingTargets.set(empty[i], before);
+      targets.set(empty[i], before);
     }
   }
   return before;

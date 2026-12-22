@@ -1171,7 +1171,7 @@ function completeWork(
               // If this was a forced client render, there may have been
               // recoverable errors during first hydration attempt. If so, add
               // them to a queue so we can log them in the commit phase.
-              if (hydration !== null) {
+              if ((hydration as any) !== null) {
                 hydration.upgradeHydrationErrorsToRecoverable();
               }
             }
@@ -1498,7 +1498,7 @@ function completeWork(
       const nextState: null | ActivityState = workInProgress.memoizedState;
 
       if (
-        hydration !== null &&
+        (hydration as any) !== null &&
         (current === null || current.memoizedState !== null)
       ) {
         const fallthroughToNormalOffscreenPath =
@@ -1546,7 +1546,7 @@ function completeWork(
       // of such a refactor, all the hydration logic is contained in
       // this branch.
       if (
-        hydration !== null &&
+        (hydration as any) !== null &&
         (current === null ||
           (current.memoizedState !== null &&
             current.memoizedState.dehydrated !== null))

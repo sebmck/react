@@ -431,10 +431,11 @@ export function keepMounts(fiber: Fiber): void {
   if (render !== null && !render.isKept) {
     render.isKept = true;
     const props = fiber.pendingProps;
-    mountedEarly = mountedEarly || new WeakMap();
-    const mounts = mountedEarly.get(props);
+    const allMounts: EarlyMounts = mountedEarly || new WeakMap();
+    mountedEarly = allMounts;
+    const mounts = allMounts.get(props);
     if (mounts === undefined) {
-      mountedEarly.set(props, {fibers: [fiber], next: 0});
+      allMounts.set(props, {fibers: [fiber], next: 0});
     } else {
       mounts.fibers.push(fiber);
     }
