@@ -242,8 +242,8 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#9402](https://github.com/react/react/issues/9402) | A number input shows "01" while the state is 1. | 3 | 2 | Open |
 | [#29757](https://github.com/react/react/issues/29757) | Asks for a built-in way to give one element several refs. | 3 | 3 | Open |
 | [#28574](https://github.com/react/react/issues/28574) | An item that was added optimistically is there twice while another action is still running. | 3 | 3 | Open |
-| [#27524](https://github.com/react/react/issues/27524) | Virtual lists go blank for a moment when scrolling fast with createRoot, because the update comes after the browser paints. | 3 | 3 | Open |
-| [#27128](https://github.com/react/react/issues/27128) | preventDefault in onClick of a checkbox still calls onChange, so state and checkbox disagree. | 3 | 3 | Open |
+| [#27524](https://github.com/react/react/issues/27524) | Virtual lists go blank for a moment when scrolling fast with createRoot, because the update comes after the browser paints. | 3 | 3 | Fixed in [`4dffb80`](https://github.com/sebmck/react/commit/4dffb80c67) |
+| [#27128](https://github.com/react/react/issues/27128) | preventDefault in onClick of a checkbox still calls onChange, so state and checkbox disagree. | 3 | 3 | Fixed in [`ec13b33`](https://github.com/sebmck/react/commit/ec13b33b77) |
 | [#25082](https://github.com/react/react/issues/25082) | A transition doesn't wait for new Suspense boundaries inside of what it shows. | 3 | 3 | Open |
 | [#23299](https://github.com/react/react/issues/23299) | [iOS only] Reset on a time input goes back to the last value and not to empty, and onChange doesn't fire. | 3 | 3 | Open |
 | [#15739](https://github.com/react/react/issues/15739) | [Chrome only since Firefox 105] The browser doesn't remember what was typed in controlled inputs. | 3 | 3 | Open |
@@ -253,7 +253,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#11826](https://github.com/react/react/issues/11826) | onBlur isn't called when a focused input becomes disabled. | 3 | 3 | Open |
 | [#10657](https://github.com/react/react/issues/10657) | If the browser restores the values of a form, React does not know about them after hydration. | 3 | 3 | Open |
 | [#10382](https://github.com/react/react/issues/10382) | Moving the last row to the front moves all other rows instead. | 3 | 3 | Open |
-| [#9023](https://github.com/react/react/issues/9023) | preventDefault in onClick of a checkbox doesn't stop onChange. | 3 | 3 | Open |
+| [#9023](https://github.com/react/react/issues/9023) | preventDefault in onClick of a checkbox doesn't stop onChange. | 3 | 3 | Fixed in [`ec13b33`](https://github.com/sebmck/react/commit/ec13b33b77) |
 | [#3926](https://github.com/react/react/issues/3926) | [input methods for Chinese, Japanese and Korean] onChange fires for every step while composing. | 3 | 3 | Open |
 | [#38403](https://github.com/react/react/issues/38403) | An effect's cleanup can't tell if an Activity was hidden or the component was removed. | 3 | 4 | Open |
 | [#38155](https://github.com/react/react/issues/38155) | If a boundary is replaced before it hydrated, its title stays in the head next to the new one. | 3 | 4 | Open |
