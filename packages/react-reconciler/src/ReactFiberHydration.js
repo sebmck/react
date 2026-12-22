@@ -25,7 +25,7 @@ import {
 } from './ReactFiberBeginWork';
 import {
   commitHostHydratedContainer,
-  commitHostHydratedInstance,
+  commitHostHydratedInstances,
   commitShowHideSuspenseBoundary,
 } from './ReactFiberCommitHostEffects';
 import {
@@ -88,7 +88,7 @@ export type HydrationImplementation = {
   commitActivityHydrationCallbacks: typeof commitActivityHydrationCallbacks,
   commitDehydratedFragmentDeletion: typeof commitDehydratedFragmentDeletion,
   commitHostHydratedContainer: typeof commitHostHydratedContainer,
-  commitHostHydratedInstance: typeof commitHostHydratedInstance,
+  commitHostHydratedInstances: typeof commitHostHydratedInstances,
   commitShowHideSuspenseBoundary: typeof commitShowHideSuspenseBoundary,
   commitSuspenseHydrationCallbacks: typeof commitSuspenseHydrationCallbacks,
   completeDehydratedActivityBoundary: typeof completeDehydratedActivityBoundary,
@@ -122,7 +122,7 @@ function createHydrationImplementation(): HydrationImplementation {
     commitActivityHydrationCallbacks,
     commitDehydratedFragmentDeletion,
     commitHostHydratedContainer,
-    commitHostHydratedInstance,
+    commitHostHydratedInstances,
     commitShowHideSuspenseBoundary,
     commitSuspenseHydrationCallbacks,
     completeDehydratedActivityBoundary,
