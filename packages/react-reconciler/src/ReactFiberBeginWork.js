@@ -131,7 +131,6 @@ import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 import {
   mountChildFibers,
   reconcileChildFibers,
-  setCanStepOverUnchanged,
   cloneChildFibers,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
@@ -221,7 +220,6 @@ import {
 } from './ReactFiberHiddenContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {
-  hasChangedProvider,
   pushProvider,
   lazilyPropagateParentContextChanges,
   propagateParentContextChangesToDeferredTree,
@@ -381,8 +379,6 @@ export function reconcileChildren(
     ) {
       return;
     }
-    // Otherwise, something in the children may read it.
-    setCanStepOverUnchanged(!hasChangedProvider());
   }
   if (current === null) {
     // If this is a fresh new component that hasn't been rendered yet, we
@@ -408,7 +404,6 @@ export function reconcileChildren(
       nextChildren,
       renderLanes,
     );
-    setCanStepOverUnchanged(false);
   }
 }
 

@@ -618,4 +618,32 @@ describe('ReactPerformanceTracks', () => {
       ],
     ]);
   });
+
+  // @gate __DEV__ && enableComponentPerformanceTrack
+  it('measures a component that is before an unchanged one if their order changes', async () => {
+    const Row = React.memo(function Row({name, value}) {
+      Scheduler.unstable_advanceTime(10);
+      return name + value;
+    });
+    function List({order, value}) {
+      return order.map(name => (
+        <Row key={name} name={name} value={name === 'A' ? value : 0} />
+      ));
+    }
+    Scheduler.unstable_advanceTime(1);
+    await act(() =>
+      ReactNoop.render(<List order={['A', 'B', 'C']} value={1} />),
+    );
+    performanceMeasureCalls.length = 0;
+    // Only A renders. B is after it, and doesn't have to.
+    await act(() =>
+      ReactNoop.render(<List order={['C', 'A', 'B']} value={2} />),
+    );
+    expect(ReactNoop).toMatchRenderedOutput('C0A2B0');
+    const rows = performanceMeasureCalls.filter(([name]) =>
+      name.endsWith('Row'),
+    );
+    // A browser throws if a time is negative, and React can't continue after that.
+    expect(rows.map(([, {start, end}]) => [start, end])).toEqual([[31, 41]]);
+  });
 });

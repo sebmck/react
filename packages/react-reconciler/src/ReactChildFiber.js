@@ -27,7 +27,6 @@ import {createAddedInstances} from './ReactFiberDirectChildren';
 
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {
-  StaticMask,
   Placement,
   ChildDeletion,
   Forked,
@@ -76,12 +75,7 @@ import {
   hasPartialChildren,
   getOnlyChildWithWork,
 } from './ReactFiberPermanentFiber';
-import {
-  NeedsFiberMode,
-  NoMode,
-  PartialChildrenMode,
-  UnchangedMode,
-} from './ReactTypeOfMode';
+import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 import {
   canHaveDirectUpdates,
   discardDirectUpdates,
@@ -563,30 +557,6 @@ function createChildReconciler(
     return clone;
   }
 
-  // If a child doesn't have to be worked on, its fiber is only a part of the list.
-  function useUnchangedFiber(
-    current: Fiber,
-    element: ReactElement,
-    lanes: Lanes,
-  ): Fiber | null {
-    const ref = element.props.ref;
-    if (
-      !canStepOverUnchanged ||
-      current.ref !== (ref !== undefined ? ref : null) ||
-      includesSomeLane(current.lanes | current.childLanes, lanes) ||
-      (__DEV__ && current._debugNeedsRemount) ||
-      compareWithProps(current, element.props) !== Unchanged
-    ) {
-      return null;
-    }
-    const work = createWorkInProgress(current, current.memoizedProps);
-    work.subtreeFlags = current.subtreeFlags & StaticMask;
-    work.mode |= UnchangedMode;
-    work.index = 0;
-    work.sibling = null;
-    return work;
-  }
-
   function placeChild(
     newFiber: Fiber,
     lastPlacedIndex: number,
@@ -692,9 +662,7 @@ function createChildReconciler(
           resolveLazy(elementType) === current.type)
       ) {
         // Move based on index
-        const existing =
-          useUnchangedFiber(current, element, lanes) ||
-          useFiber(current, element.props);
+        const existing = useFiber(current, element.props);
         if (enableOptimisticKey) {
           // If the old key was optimistic we need to now save the real one.
           existing.key = element.key;
@@ -2172,20 +2140,11 @@ function createChildReconciler(
   return reconcileChildFibers;
 }
 
-// Whether unchanged children don't have to be visited while their parent has a new list
-// of children.
-let canStepOverUnchanged = false;
-
-export function setCanStepOverUnchanged(canStepOver: boolean): void {
-  canStepOverUnchanged = canStepOver;
-}
-
 export const reconcileChildFibers: ChildReconciler =
   createChildReconciler(true);
 export const mountChildFibers: ChildReconciler = createChildReconciler(false);
 
 export function resetChildReconcilerOnUnwind(): void {
-  canStepOverUnchanged = false;
   // On unwind, clear any pending thenables that were used.
   thenableState = null;
   thenableIndexCounter = 0;
