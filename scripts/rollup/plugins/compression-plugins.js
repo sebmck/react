@@ -1,0 +1,193 @@
+'use strict';
+
+// These rewrite the ES modules for apps so that gzip and Brotli make them smaller.
+// They don't change what the code does or how fast it is.
+
+const path = require('path');
+const {parse} = require('@babel/parser');
+const traverse = require('@babel/traverse').default;
+
+// gzip only finds repeated code in the last 32 KB, and react-dom/client is much
+// larger than that. So this keeps code together that looks alike: everything that
+// walks the tree, in the order in which an update gets there, and everything that's
+// about the DOM. Without it, modules are in the order in which they import each
+// other. A file that's missing here only makes the result a little larger.
+const RECONCILER_ORDER = [
+  'ReactFiberHooks',
+  'ReactFiberRootScheduler',
+  'ReactFiberLane',
+  'ReactFiberWorkLoop',
+  'ReactFiberPausedRender',
+  'ReactFiberDirectUpdates',
+  'ReactFiberThrow',
+  'ReactFiberEarlyRender',
+  'ReactFiberPermanentTree',
+  'ReactChildFiber',
+  'ReactFiberDirectChildren',
+  'ReactFiberPlainElements',
+  'ReactFiberBeginWork',
+  'ReactFiberUnwindWork',
+  'ReactFiberCompleteWork',
+  'ReactFiberCommitHostEffects',
+  'ReactFiberCommitEffects',
+  'ReactFiberCommitViewTransitions',
+  'ReactFiberCommitWork',
+];
+const DOM_ORDER = ['ReactFiberConfigDOM', 'ReactDOMComponent'];
+
+function getPlace(file) {
+  const name = path.basename(file, '.js');
+  const placeInReconciler = RECONCILER_ORDER.indexOf(name);
+  if (placeInReconciler !== -1) {
+    return 1 + placeInReconciler;
+  }
+  if (!/[\\/]react-dom(-bindings)?[\\/]/.test(file)) {
+    return 0;
+  }
+  const placeInDOM = DOM_ORDER.indexOf(name);
+  return (
+    1 +
+    RECONCILER_ORDER.length +
+    (placeInDOM === -1 ? DOM_ORDER.length : placeInDOM)
+  );
+}
+
+// Moves the functions of each module next to those of similar ones. Everything that
+// runs when the file is loaded stays in the same order.
+function groupFunctions() {
+  return {
+    name: 'group-functions',
+    renderChunk(code, chunk) {
+      const places = new Map();
+      for (const [file, {code: moduleCode}] of Object.entries(chunk.modules)) {
+        for (const node of parse(moduleCode ?? '', {sourceType: 'module'})
+          .program.body) {
+          if (node.type === 'FunctionDeclaration') {
+            places.set(node.id.name, getPlace(file));
+          }
+        }
+      }
+      const functions = [];
+      let imports = '';
+      let rest = '';
+      let end = 0;
+      for (const node of parse(code, {sourceType: 'module'}).program.body) {
+        // Includes the comments before it, because some are for bundlers.
+        const text = code.slice(end, node.end);
+        end = node.end;
+        if (node.type === 'FunctionDeclaration') {
+          functions.push({place: places.get(node.id.name) ?? 0, text});
+        } else if (node.type === 'ImportDeclaration') {
+          imports += text;
+        } else {
+          rest += text;
+        }
+      }
+      functions.sort((a, b) => a.place - b.place);
+      return {
+        code:
+          imports +
+          functions.map(({text}) => text).join('') +
+          rest +
+          code.slice(end),
+      };
+    },
+  };
+}
+
+// Closure leaves out some things that other minifiers do, and not every bundler
+// uses a good one.
+function simplify() {
+  return {
+    name: 'simplify',
+    async renderChunk(code, chunk) {
+      const {minify} = await import('rolldown/utils');
+      const result = await minify(chunk.fileName, code, {
+        module: true,
+        compress: {target: 'es2015'},
+        mangle: false,
+        codegen: {removeWhitespace: false},
+      });
+      if (result.errors.length > 0) {
+        throw new Error(result.errors.map(String).join('\n'));
+      }
+      return {code: result.code};
+    },
+  };
+}
+
+// Finds the variables of a function and what to replace to declare them all at its
+// start.
+function moveDeclarations(functionPath, code, edits) {
+  const {node} = functionPath;
+  if (node.body.type !== 'BlockStatement') {
+    return;
+  }
+  const uses = new Map();
+  const variables = new Set();
+  functionPath.traverse({
+    Identifier({node: {name}}) {
+      uses.set(name, (uses.get(name) ?? 0) + 1);
+    },
+  });
+  functionPath.traverse({
+    Function(path) {
+      path.skip();
+    },
+    VariableDeclaration({node: declaration, parentPath}) {
+      if (declaration.kind !== 'var') {
+        throw new Error('Expected that Closure only leaves `var`.');
+      }
+      let position = declaration.start;
+      let isFirst = true;
+      for (const {id, init, start, end} of declaration.declarations) {
+        variables.add(id.name);
+        const isLoopVariable =
+          parentPath.isForXStatement() && parentPath.node.left === declaration;
+        if (init !== null || isLoopVariable) {
+          edits.push({start: position, end: start, text: isFirst ? '' : ', '});
+          position = end;
+          isFirst = false;
+        }
+      }
+      const lastEnd = declaration.declarations.at(-1).end;
+      edits.push({start: position, end: lastEnd, text: ''});
+    },
+  });
+  for (const {name} of node.params) {
+    variables.delete(name);
+  }
+  if (variables.size > 0) {
+    // Minifiers give out names in this order, so the variable that's used the most
+    // has the same name in most functions.
+    const names = [...variables].sort((a, b) => uses.get(b) - uses.get(a));
+    const start = node.body.start + 1;
+    edits.push({start, end: start, text: `var ${names.join(', ')};`});
+  }
+}
+
+// Declares all variables of a function once, at its start. Otherwise there's a `var`
+// in many places, each in the middle of code that's often the same as elsewhere.
+function declareVariablesOnce() {
+  return {
+    name: 'declare-variables-once',
+    renderChunk(code) {
+      const edits = [];
+      traverse(parse(code, {sourceType: 'module'}), {
+        Function(functionPath) {
+          moveDeclarations(functionPath, code, edits);
+        },
+      });
+      edits.sort((a, b) => a.start - b.start || a.end - b.end);
+      let result = '';
+      let position = 0;
+      for (const {start, end, text} of edits) {
+        result += code.slice(position, start) + text;
+        position = end;
+      }
+      return {code: result + code.slice(position)};
+    },
+  };
+}
+
+module.exports = {groupFunctions, simplify, declareVariablesOnce};
