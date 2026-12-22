@@ -71,7 +71,8 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     // $FlowFixMe[missing-local-annot]
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
-      if (this === composingField && this.value !== '' + value) {
+      setValue(value);
+      if (this === composingField && this.value !== knownValue) {
         // This ends the composition, and Chromium doesn't have an event for that.
         composingField = null;
       }
