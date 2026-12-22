@@ -16,7 +16,6 @@ import type {
   SuspenseListRenderState,
   RetryQueue,
 } from './ReactFiberSuspenseComponent';
-import type {OffscreenQueue} from './ReactFiberOffscreenComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 
 import {
@@ -47,6 +46,7 @@ import {
   popSuspenseHandler,
   getSuspenseHandler,
 } from './ReactFiberSuspenseContext';
+import {getRetryQueueOfBoundary} from './ReactFiberThrow';
 import {popHiddenContext} from './ReactFiberHiddenContext';
 import {resetHydrationState} from './ReactFiberHydrationContext';
 import {
@@ -83,33 +83,7 @@ function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   ) {
     return;
   }
-  let capturingRetryQueue: RetryQueue | null;
-  if (capturingBoundary.tag === OffscreenComponent) {
-    const offscreenQueue: OffscreenQueue | null =
-      capturingBoundary.updateQueue as any;
-    if (offscreenQueue === null) {
-      capturingRetryQueue = new Set();
-      const newOffscreenQueue: OffscreenQueue = {
-        transitions: null,
-        markerInstances: null,
-        retryQueue: capturingRetryQueue,
-      };
-      capturingBoundary.updateQueue = newOffscreenQueue;
-    } else {
-      capturingRetryQueue = offscreenQueue.retryQueue;
-      if (capturingRetryQueue === null) {
-        capturingRetryQueue = new Set();
-        offscreenQueue.retryQueue = capturingRetryQueue;
-      }
-    }
-  } else {
-    capturingRetryQueue = capturingBoundary.updateQueue as any;
-    if (capturingRetryQueue === null) {
-      capturingRetryQueue = new Set();
-      capturingBoundary.updateQueue = capturingRetryQueue;
-    }
-  }
-  const targetRetryQueue = capturingRetryQueue;
+  const targetRetryQueue = getRetryQueueOfBoundary(capturingBoundary);
   retryQueue.forEach(wakeable => {
     targetRetryQueue.add(wakeable);
   });

@@ -92,7 +92,6 @@ import {
   ChildDeletion,
   ForceUpdateForLegacySuspense,
   StaticMask,
-  ShouldCapture,
   ForceClientRender,
   Passive,
   DidDefer,
@@ -138,7 +137,6 @@ import {
 import {
   processUpdateQueue,
   cloneUpdateQueue,
-  enqueueCapturedUpdate,
 } from './ReactFiberClassUpdateQueue';
 import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {
@@ -297,6 +295,7 @@ import {
   OffscreenPassiveEffectsConnected,
 } from './ReactFiberOffscreenComponent';
 import {
+  captureUpdate,
   createClassErrorUpdate,
   initializeClassErrorUpdate,
 } from './ReactFiberThrow';
@@ -1766,11 +1765,8 @@ function updateClassComponent(
       }
       case true: {
         workInProgress.flags |= DidCapture;
-        workInProgress.flags |= ShouldCapture;
         // eslint-disable-next-line react-internal/prod-error-codes
         const error = new Error('Simulated error coming from DevTools');
-        const lane = pickArbitraryLane(renderLanes);
-        workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
         // Schedule the error boundary to re-render using updated state
         const root: FiberRoot | null = getWorkInProgressRoot();
         if (root === null) {
@@ -1785,7 +1781,7 @@ function updateClassComponent(
           workInProgress,
           createCapturedValueAtFiber(error, workInProgress),
         );
-        enqueueCapturedUpdate(workInProgress, update, lane);
+        captureUpdate(workInProgress, update, renderLanes);
         break;
       }
     }
