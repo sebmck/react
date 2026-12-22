@@ -38,7 +38,8 @@ const INPUTS = {
   },
   antd: {
     typing: ['P', 'Backspace'].map(key => press(key, '#query')),
-    theme: [click('#dark', {settle: 500})],
+    // The table is over a part of it, so the mouse can't get there.
+    theme: [press('Space', '#dark', {settle: 500})],
     navigation: [
       click('li[data-menu-id$="cards"]', {shows: '.ant-card-extra'}),
       click('li[data-menu-id$="people"]', {shows: 'tbody tr'}),

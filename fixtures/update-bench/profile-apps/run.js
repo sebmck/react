@@ -4,6 +4,7 @@
 // has its own browser, because recording one thing changes the others.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const {spawn, execFileSync} = require('child_process');
 const {chromium} = require('playwright');
@@ -104,24 +105,48 @@ async function forEachPhase(page, action, during) {
   }
 }
 
-function startPerf(args) {
-  const child = spawn('sudo', ['-n', PERF, ...args], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
+// Resolves once it really counts, because that can take seconds on a busy machine.
+async function startPerf(kind, args) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-'));
+  const [control, answer] = ['control', 'answer'].map(name =>
+    path.join(folder, name)
+  );
+  execFileSync('mkfifo', [control, answer]);
+  const child = spawn(
+    'sudo',
+    [
+      ...['-n', PERF, kind, '-D', '-1'],
+      ...['--control', `fifo:${control},${answer}`, ...args],
+    ],
+    {stdio: ['ignore', 'ignore', 'pipe']}
+  );
   let output = '';
   child.stderr.on('data', data => (output += data));
   const exited = new Promise(resolve => child.on('exit', resolve));
+  // For both directions, so that this doesn't wait for the other side.
+  const commands = await fs.promises.open(control, 'r+');
+  const answers = await fs.promises.open(answer, 'r+');
+  const send = async command => {
+    await commands.write(`${command}\n`);
+    const {buffer, bytesRead} = await answers.read(Buffer.alloc(16), 0, 16);
+    if (!buffer.toString('utf8', 0, bytesRead).startsWith('ack')) {
+      throw new Error(`perf didn't answer: ${output}`);
+    }
+  };
+  await send('enable');
   return {
     async stop() {
       if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(
-          `perf stopped with ${child.exitCode ?? child.signalCode}: ${output}`
-        );
+        throw new Error(`perf stopped: ${output}`);
       }
+      await send('disable');
       // Depending on its settings, sudo becomes perf or starts it.
       const stop = `pkill -INT -P ${child.pid} || kill -INT ${child.pid}`;
       execFileSync('sudo', ['-n', 'sh', '-c', stop]);
       await exited;
+      await commands.close();
+      await answers.close();
+      fs.rmSync(folder, {recursive: true});
       return output;
     },
   };
@@ -147,8 +172,8 @@ async function recordSamples(app, action, folder) {
     // The kernel leaves samples out if there are more than it allows in a second, which
     // is in kernel.perf_event_max_sample_rate, and that's not the same for all code.
     const every = process.env.PERIOD || '2000003';
-    const perf = startPerf([
-      ...['record', '-g', '-k', 'CLOCK_MONOTONIC', '-m', '1024'],
+    const perf = await startPerf('record', [
+      ...['-g', '-k', 'CLOCK_MONOTONIC', '-m', '1024'],
       ...[
         '-e',
         `instructions/period=${every}/u`,
@@ -157,7 +182,6 @@ async function recordSamples(app, action, folder) {
       ],
       ...['-p', String(processId), '-o', `${folder}/perf.data`],
     ]);
-    await wait(1000);
     await forEachPhase(page, action, async (phase, times, run) => {
       await page.evaluate(name => performance.mark(`phase:${name}`), phase);
       await run();
@@ -187,11 +211,10 @@ async function measureCounts(app, action) {
           return;
         }
         const names = Object.keys(counters);
-        const perf = startPerf([
-          ...['stat', '-x', ',', '-e', Object.values(counters).join(',')],
+        const perf = await startPerf('stat', [
+          ...['-x', ',', '-e', Object.values(counters).join(',')],
           ...['-t', String(processId)],
         ]);
-        await wait(400);
         await run();
         const lines = (await perf.stop())
           .split('\n')

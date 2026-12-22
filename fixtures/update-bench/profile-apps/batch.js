@@ -10,6 +10,7 @@
 // has what it needs: `perf`, and `sudo` for it without a password.
 //
 //   OUTPUT=/tmp/batch      The folder. What's in there already isn't measured again.
+//   ROUNDS=2               More find smaller changes.
 //   JOBS=8                 How many browsers run at the same time.
 //   KEEP=1                 Keep the raw profiles, which are up to 400 MB for each run.
 //   PRINT=1                Only print the results.
@@ -30,6 +31,8 @@ const run = require('./run');
 const FOLDER = path.resolve(process.env.OUTPUT || '/tmp/batch');
 const SCRIPTS = path.join(FOLDER, 'apps');
 const PERIOD = Number(process.env.PERIOD || 2000003);
+// The samples of so many runs are added up. The rest is the same each time.
+const ROUNDS = Number(process.env.ROUNDS || 2);
 const PHASES = {
   open: 'opening',
   first: 'the first two times',
@@ -85,12 +88,30 @@ const forkJob = job =>
 
 const add = (map, key, amount) => map.set(key, (map.get(key) ?? 0) + amount);
 
+// In millions, for one time of an action.
+const getInstructionsOfSample = phase =>
+  PERIOD / 1e6 / (run.TIMES[phase] ?? 1) / ROUNDS;
+
+function addAll(target, source) {
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'number') {
+      target[key] = (Object.hasOwn(target, key) ? target[key] : 0) + value;
+    } else {
+      if (!Object.hasOwn(target, key)) {
+        target[key] = {};
+      }
+      addAll(target[key], value);
+    }
+  }
+  return target;
+}
+
 // Million instructions for one time, by the name of what it's for.
 function getAmounts(samples, phase, select) {
   const profile = samples.phases[phase]?.instructions;
   const amounts = new Map();
   if (profile !== undefined) {
-    const each = PERIOD / 1e6 / (run.TIMES[phase] ?? 1);
+    const each = getInstructionsOfSample(phase);
     for (const [name, count] of select(profile)) {
       add(amounts, name, count * each);
     }
@@ -209,12 +230,13 @@ function printEvents(title, results, select) {
 }
 
 function printResults(selected) {
-  const read = job => JSON.parse(fs.readFileSync(getFile(job), 'utf8'));
+  const read = (...job) => JSON.parse(fs.readFileSync(getFile(job), 'utf8'));
   const everything = [];
   const work = new Changes();
   const parts = new Changes();
   const functions = new Changes();
   const engine = [];
+  const browser = [];
   const calls = {a: new Map(), b: new Map()};
   for (const [app, actions] of selected) {
     for (const action of actions) {
@@ -222,13 +244,20 @@ function printResults(selected) {
         Object.fromEntries(
           ['a', 'b', 'a2'].map(version => [
             version,
-            read([app, action, kind, version]),
+            Array.from({length: kind === 'samples' ? ROUNDS : 1}, (_, round) =>
+              read(app, action, kind, version, round)
+            ).reduce(addAll, {}),
           ])
         );
       const samples = get('samples');
+
       const log = get('engine');
       const called = get('calls');
       for (const [phase, title] of Object.entries(PHASES)) {
+        // Each action opens the app too, so that's only looked at once.
+        if (phase === 'open' && action !== actions[0]) {
+          continue;
+        }
         const label = `${app}, ${phase === 'open' ? title : `${action}, ${title}`}`;
         const select = pick => ({
           a: getAmounts(samples.a, phase, pick),
@@ -239,13 +268,28 @@ function printResults(selected) {
           map.get('everything')
         );
         const total = (a + a2) / 2;
-        const each = PERIOD / 1e6 / (run.TIMES[phase] ?? 1);
+        const each = getInstructionsOfSample(phase);
         if (phase !== 'open') {
           everything.push({label, total, b, copy: (a2 - a) / total});
         }
         work.add(label, select(selectWork), total, each);
         parts.add(label, select(selectParts), total, each);
         functions.add(label, select(selectFunctions), total, each);
+        const [workA, workB, workA2] = ['a', 'b', 'a2'].map(
+          version => samples[version].work[phase] ?? {}
+        );
+        for (const name of Object.keys({...workA, ...workB, ...workA2})) {
+          const [x, y, z] = [workA, workB, workA2].map(
+            it => (it[name] ?? 0) / (run.TIMES[phase] ?? 1) / ROUNDS
+          );
+          // Some of it depends on when the frames come.
+          if (
+            Math.abs(y - (x + z) / 2) > Math.max(2 * Math.abs(x - z), 0.5) &&
+            Math.abs(y / x - 1) > 0.1
+          ) {
+            browser.push([`${label}: ${name}`, [x, y, z]]);
+          }
+        }
         engine.push({
           label,
           a: log.a[phase],
@@ -318,32 +362,13 @@ function printResults(selected) {
       names.map(name => `${name} in ${outer}`)
     )
   );
-  const browser = new Changes();
-  for (const [app, actions] of selected) {
-    for (const action of actions) {
-      for (const [phase, title] of Object.entries(PHASES)) {
-        const [a, b, a2] = ['a', 'b', 'a2'].map(
-          version => read([app, action, 'samples', version]).work[phase] ?? {}
-        );
-        for (const name of Object.keys({...a, ...b, ...a2})) {
-          const times = run.TIMES[phase] ?? 1;
-          const [x, y, z] = [a, b, a2].map(it => (it[name] ?? 0) / times);
-          const change = Math.abs(y - (x + z) / 2);
-          // How often depends on when the frames come.
-          if (change > Math.max(2 * Math.abs(x - z), 0.3, x * 0.1)) {
-            browser.all.set(`${app}, ${action}, ${title}: ${name}`, [x, y, z]);
-          }
-        }
-      }
-    }
-  }
   console.log('\nWork of the browser for one time');
-  for (const [name, [x, y, z]] of browser.all) {
+  for (const [name, [x, y, z]] of browser.slice(0, 15)) {
     console.log(
       `  ${name}: ${x.toFixed(1)} to ${y.toFixed(1)} (copy ${z.toFixed(1)})`
     );
   }
-  console.log(browser.all.size === 0 ? '  The same.' : '');
+  console.log(browser.length === 0 ? '  The same.' : '');
 }
 
 async function main() {
@@ -376,7 +401,9 @@ async function main() {
       for (const action of actions) {
         for (const kind of ['samples', 'engine', 'calls']) {
           for (const version of ['a', 'b', 'a2']) {
-            jobs.push([app, action, kind, version]);
+            for (let i = 0; i < (kind === 'samples' ? ROUNDS : 1); i++) {
+              jobs.push([app, action, kind, version, i]);
+            }
           }
         }
       }

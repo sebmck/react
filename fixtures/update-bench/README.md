@@ -43,7 +43,8 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn lists /tmp/before /tmp/after` | Whether something gets slow with more elements: each time for one, two and four times as many. It exits with 1 if one grows much faster than the number of elements. Also how many elements are created, and updates of deep trees. |
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
 | `PACKAGES=/tmp/packages node library-apps.js /tmp/before /tmp/after` | How many components render, how much is allocated and how many instructions it takes to use apps made with react-admin (MUI), antd and tldraw, and a realistic one of our own. It also checks that the pages are the same. The packages aren't a part of this repository. The top of [library-apps.js](library-apps.js) says which ones to install in another folder, and `PACKAGES` is that folder. `--only realistic` needs none. `METRIC` is `renders`, `kilobytes`, `unoptimized` or `instructions`, for only one of them. `unoptimized` is without V8's optimizing compilers, and hardly changes from one run to the next. `instructions` is after many runs, and up to 5% different between two runs of the same build. |
-| `PACKAGES=/tmp/packages node profile-apps /tmp/before /tmp/after` | Where the time of those apps goes: [Profiling whole apps](#profiling-whole-apps). |
+| `PACKAGES=/tmp/packages node profile-apps/metrics.js /tmp/before /tmp/after` | Everything that matters about what someone does in those apps: [All metrics of an action](#all-metrics-of-an-action). |
+| `PACKAGES=/tmp/packages node profile-apps/batch.js /tmp/before /tmp/after` | Which functions, and what V8 and the browser do, changed most: [What a batch changed](#what-a-batch-changed). |
 | `yarn memory /tmp/before /tmp/after` | How much memory React needs: for a list of 10,000 rows, and for an app that someone uses for a while, see [src/memory-app.js](src/memory-app.js). It shows what stays after collecting garbage, how much each update allocates, and how many elements exist. `--only table feed` runs the scenarios with that in their name, and `ROUNDS=9` more rounds than 5. The page from the server needs a build with `SERVER=1`. |
 | `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, also in an app with a router and in one that has the text in the same component as the page, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn responsiveness /tmp/before /tmp/after` | How long someone waits for a click or a letter while React is busy, and what the slowest 2% wait for: opening and updating a page in a transition, hydrating, data in many pieces, a socket, a page that takes 7 seconds, and one that starts over with each letter. It also opens the long page during animations, some of which undo its work, and while other transitions start. It runs in a real page, but with a simulated clock, so other work on the machine makes no difference. `OTHER_BROWSER=1` lets tasks run between an input and the next paint, which Chromium often avoids. `REAL=1` uses real input and real time instead, and needs a quiet machine. `--only open long` runs some of them, and `TIMES=50` each of them less often than 200 times. |
@@ -71,27 +72,37 @@ Each takes the folders of the builds. The first is what the others are compared 
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
-## Profiling whole apps
+## All metrics of an action
 
-`profile-apps` says how much of an action is React, the app, the browser's style, layout and paint, garbage collection and compiling. Look at that first: if React is 5% of an action, making it faster changes nothing there. Then it splits React by part and function, for opening the app, the first two times of an action, and later ones.
+Fewer instructions don't always mean less time. `metrics.js` has everything side by side for two builds: how long it takes until the next paint, the main thread, all threads, energy, cycles, instructions, wrong branches, cache misses, compiling, optimizing, garbage collection, calls, and memory. It's for opening each app, the first two times of an action, and later ones.
 
-```sh
-PACKAGES=/tmp/packages node profile-apps /tmp/before /tmp/after --only antd/theme
-```
-
-It only works on Linux, with `perf` and `sudo` without a password, and needs a few minutes for each action. Everything is saved in `/tmp/profile-apps`, or in `OUTPUT`, and what's there already isn't measured again. With the same folder, these print more:
+Times and energy come from a Mac that has nothing else to do, and counts from Linux, with `perf` and `sudo` without a password. For one report with both, start on Linux, and copy the folder to the Mac:
 
 ```sh
-node profile-apps/report.js /tmp/profile-apps first antd/theme
-node profile-apps/calls.js /tmp/profile-apps antd/theme
-node profile-apps/allocations.js /tmp/profile-apps antd/theme
-node profile-apps/engine-log.js /tmp/profile-apps/raw/engine-antd-theme-b-0 first
+PACKAGES=/tmp/packages node profile-apps/metrics.js /tmp/before /tmp/after
+scp -r server:/tmp/metrics /tmp/metrics
+MAX_SECONDS=220 node profile-apps/metrics.js --only antd
+PRINT=1 node profile-apps/metrics.js
 ```
 
-- The first build is measured twice. A smaller difference than between those two means nothing. Cycles need an idle machine, instructions hardly do.
-- The numbers are millions for one action, on the main thread. `ONE_THREAD=1` also counts what V8 does on others, such as optimizing.
-- If it says that samples are missing, the kernel left some out, and not at random. Set a higher `PERIOD`.
-- Recording makes everything slower. The totals are from runs without it, and only the shares are from the samples.
+- **The first build is measured twice.** If both of its runs differ as much as the builds do, or it could be chance, it says `unclear`. `same` means that a difference would show.
+- **Until the next paint** is like INP: a real click or key, until the frame that shows what it did. The browser only paints every 16.7 ms, so a small change of the main thread often doesn't show there. That's not a mistake, nobody would see it either.
+- **All threads, energy, cycles and instructions** are for the whole process of the page. The ones with "main thread" aren't.
+- At the end, it lists where the time and the instructions disagree, and what else changed there.
+
+## What a batch changed
+
+Run `batch.js` for each batch of changes, against the one before. It needs Linux, and takes about 6 minutes on a server that also does other things.
+
+```sh
+PACKAGES=/tmp/packages COMMITS=<after>,<before> node profile-apps/batch.js /tmp/before /tmp/after
+```
+
+It lists what changed most, the largest first, in percent of an average action: what the page does, parts and functions of React, code that V8 threw away, accesses of a property with too many shapes, what's optimized twice, what's inlined where, and what the browser did. Only what's more than chance is there, and more than the first build differs from itself.
+
+- **More calls aren't always slower.** V8 puts small functions into others. If calls changed but no function did, it doesn't matter.
+- If a function goes down and another one up by as much, the work only moved. Look at the parts of React first.
+- With `KEEP=1`, the raw profiles stay.
 
 ## Reading the results
 

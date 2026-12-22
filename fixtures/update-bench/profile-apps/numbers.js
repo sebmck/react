@@ -36,8 +36,9 @@ function getChance(first, second) {
 
 // `a` and `a2` are runs of the same build, and `b` those of the other. The result is
 // `clear` if the builds differ, `same` if they don't and it would show, and `unclear` if
-// nobody can say.
-function compare(a, b, a2) {
+// nobody can say. `isExact` is for what's nearly the same in each run, so that a few are
+// enough.
+function compare(a, b, a2, isExact) {
   const base = getMedian([...a, ...a2]);
   const value = getMedian(b);
   if (base === 0) {
@@ -52,11 +53,11 @@ function compare(a, b, a2) {
   const change = value / base - 1;
   const copy = (getMedian(a2) - getMedian(a)) / base;
   const noise = Math.abs(copy);
-  const isClear =
-    b.length >= 4
-      ? Math.abs(change) > noise && getChance([...a, ...a2], b) < 0.01
-      : // Only what's nearly the same in each run is measured this few times.
-        Math.abs(change) > Math.max(0.01, noise * 2);
+  const isClear = isExact
+    ? Math.abs(change) > Math.max(0.01, noise * 2)
+    : b.length >= 4 &&
+      Math.abs(change) > noise &&
+      getChance([...a, ...a2], b) < 0.01;
   return {
     base,
     value,
@@ -64,7 +65,7 @@ function compare(a, b, a2) {
     copy,
     result: isClear
       ? 'clear'
-      : Math.abs(change) <= 0.02 && noise <= 0.02
+      : Math.abs(change) <= 0.02 && noise <= 0.02 && (isExact || b.length >= 4)
         ? 'same'
         : 'unclear',
   };

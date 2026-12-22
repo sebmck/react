@@ -66,6 +66,8 @@ const METRICS = {
   memory: ['memory that stays, MB', 2],
 };
 
+// These are nearly the same in each run.
+const EXACT = ['reactCalls', 'allocated', 'memory'];
 const TIMES = [
   'nextPaint',
   'shown',
@@ -210,7 +212,12 @@ function printReport(selected, names) {
     for (const [metric, [title, digits]] of Object.entries(METRICS)) {
       const values = results.get(label)[metric];
       if (values?.a && values.b && values.a2) {
-        const it = compare(values.a, values.b, values.a2);
+        const it = compare(
+          values.a,
+          values.b,
+          values.a2,
+          EXACT.includes(metric)
+        );
         byMetric.set(metric, it);
         const change =
           it.result === 'clear' ? formatChange(it.change) : it.result;

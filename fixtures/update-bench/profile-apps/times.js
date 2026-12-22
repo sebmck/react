@@ -106,7 +106,13 @@ async function prepareInput(page, input) {
     const element = document.querySelector(selector);
     element.scrollIntoView({block: 'nearest'});
     const {left, top, width, height} = element.getBoundingClientRect();
-    return {x: left + width / 2, y: top + height / 2};
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!element.contains(hit) && !hit?.contains(element)) {
+      throw new Error(`Something else is over ${selector}.`);
+    }
+    return {x, y};
   }, input.click);
   await page.mouse.move(point.x, point.y);
   await wait(50);
@@ -122,7 +128,8 @@ async function sendInput(page, input) {
 }
 
 // Calls `during` for each phase of each action, with a function that does it. That one
-// calls `onInput` right before each click or key.
+// calls `onInput` right before each click or key, which can return what to wait for after
+// it.
 async function useApp(page, app, actions, during) {
   for (const action of actions) {
     const inputs = INPUTS[app][action];
@@ -132,8 +139,9 @@ async function useApp(page, app, actions, during) {
         for (let i = 0; i < times; i++) {
           const input = inputs[next++ % inputs.length];
           await prepareInput(page, input);
-          await onInput?.(input);
+          const isDone = await onInput?.(input);
           await sendInput(page, input);
+          await isDone?.();
           await wait(input.settle ?? SETTLE_MS);
         }
       });
@@ -284,31 +292,29 @@ function measureTimes(app, files, actions) {
       const waiting = [];
       await mark(`${name}:start`);
       await run(async input => {
-        if (input.shows !== undefined) {
-          waiting.push(
-            await page.evaluateHandle(selector => {
-              const result = {time: null};
-              addEventListener(
-                'pointerdown',
-                event =>
-                  window
-                    .whenShown(selector, event.timeStamp)
-                    .then(time => (result.time = time)),
-                {capture: true, once: true}
-              );
-              return result;
-            }, input.shows)
-          );
+        if (input.shows === undefined) {
+          return null;
         }
+        const result = await page.evaluateHandle(selector => {
+          const it = {time: null};
+          addEventListener(
+            'pointerdown',
+            event =>
+              window
+                .whenShown(selector, event.timeStamp)
+                .then(time => (it.time = time)),
+            {capture: true, once: true}
+          );
+          return it;
+        }, input.shows);
+        waiting.push(result);
+        return () => page.waitForFunction(it => it.time !== null, result);
       });
       await mark(`${name}:end`);
       if (phase !== 'more') {
         measured.push([name, times]);
         for (const handle of waiting) {
           const time = await handle.evaluate(result => result.time);
-          if (time === null) {
-            throw new Error(`${app}, ${name}: the update never showed.`);
-          }
           shown.set(name, [...(shown.get(name) ?? []), time]);
         }
       }
