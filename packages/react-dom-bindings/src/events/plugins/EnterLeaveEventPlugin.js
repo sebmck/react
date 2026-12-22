@@ -44,6 +44,31 @@ function registerEvents() {
   registerDirectEvent('onPointerLeave', ['pointerout', 'pointerover']);
 }
 
+// Where the last out event said that the mouse or pointer goes next.
+const nextTargets: {[outEventName: string]: null | EventTarget} = {
+  mouseout: null,
+  pointerout: null,
+};
+// Where the out event right before an over event said that it goes. Each root around
+// the element gets the over event, so this is the same for all of them.
+const announcedTargets: WeakMap<AnyNativeEvent, null | EventTarget> =
+  new WeakMap();
+
+// Usually, an over event comes right after an out event for the same movement, and
+// then the out event already did everything. Firefox doesn't send one if the element
+// under the mouse was removed.
+function didHandleOutEvent(
+  outEventName: string,
+  nativeEvent: AnyNativeEvent,
+  nativeEventTarget: null | EventTarget,
+): boolean {
+  if (!announcedTargets.has(nativeEvent)) {
+    announcedTargets.set(nativeEvent, nextTargets[outEventName]);
+    nextTargets[outEventName] = null;
+  }
+  return announcedTargets.get(nativeEvent) === nativeEventTarget;
+}
+
 /**
  * For almost every interaction we care about, there will be both a top-level
  * `mouseover` and `mouseout` event that occurs. Only use `mouseout` so that
@@ -65,6 +90,9 @@ function extractEvents(
   const isOutEvent =
     domEventName === 'mouseout' || domEventName === 'pointerout';
 
+  // Where an over event without an out event came from.
+  let overFrom: null | Fiber = null;
+
   if (isOverEvent && !isReplayingEvent(nativeEvent)) {
     // If this is an over event with a target, we might have already dispatched
     // the event in the out event of the other target. If this is replayed,
@@ -72,12 +100,17 @@ function extractEvents(
     // so we have to do it now instead.
     const related =
       (nativeEvent as any).relatedTarget || (nativeEvent as any).fromElement;
+    const didHandle = didHandleOutEvent(
+      domEventName === 'mouseover' ? 'mouseout' : 'pointerout',
+      nativeEvent,
+      nativeEventTarget,
+    );
     if (related) {
-      // If the related node is managed by React, we can assume that we have
-      // already dispatched the corresponding events during its mouseout.
+      overFrom = getClosestInstanceFromNode(related);
+      // If the related node isn't managed by React, we didn't get its mouseout.
       if (
-        getClosestInstanceFromNode(related) ||
-        isContainerMarkedAsRoot(related)
+        didHandle &&
+        (overFrom !== null || isContainerMarkedAsRoot(related))
       ) {
         return;
       }
@@ -108,6 +141,7 @@ function extractEvents(
   let to;
   if (isOutEvent) {
     const related = nativeEvent.relatedTarget || (nativeEvent as any).toElement;
+    nextTargets[domEventName] = related;
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;
     if (to !== null) {
@@ -121,8 +155,9 @@ function extractEvents(
       }
     }
   } else {
-    // Moving to a node from outside the window.
-    from = null;
+    // Moving to a node from outside the window, or from what's below something that
+    // was removed.
+    from = overFrom;
     to = targetInst;
   }
 
