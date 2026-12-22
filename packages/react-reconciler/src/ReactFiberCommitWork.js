@@ -398,6 +398,7 @@ export function commitBeforeMutationEffects(
 }
 
 function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
+  const offsets: Array<number> = [];
   // If this commit is eligible for a View Transition we look into all mutated subtrees.
   // TODO: We could optimize this by marking these with the Snapshot subtree flag in the render phase.
   const subtreeMask = isViewTransitionEligible
@@ -441,7 +442,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
       if (isViewTransitionEligible) {
         trackEnterViewTransitions(fiber);
       }
-      commitBeforeMutationEffects_complete(isViewTransitionEligible);
+      commitBeforeMutationEffects_complete(isViewTransitionEligible, offsets);
       continue;
     }
 
@@ -459,7 +460,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
           commitExitViewTransitions(current);
         }
         // Skip before mutation effects of the children because they're hidden.
-        commitBeforeMutationEffects_complete(isViewTransitionEligible);
+        commitBeforeMutationEffects_complete(isViewTransitionEligible, offsets);
         continue;
       } else if (current !== null && current.memoizedState !== null) {
         // Was previously mounted as hidden but is now visible.
@@ -470,7 +471,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
         if (isViewTransitionEligible) {
           trackEnterViewTransitions(fiber);
         }
-        commitBeforeMutationEffects_complete(isViewTransitionEligible);
+        commitBeforeMutationEffects_complete(isViewTransitionEligible, offsets);
         continue;
       }
     }
@@ -482,11 +483,11 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
       // If it shares its children with the permanent fiber, it's only about its list.
       child.renderId === fiber.renderId
     ) {
-      commitDirectSnapshots(fiber, -1, child.index);
+      commitDirectSnapshots(fiber, offsets, -1, child.index);
       child.return = fiber;
       nextEffect = child;
     } else {
-      commitDirectSnapshots(fiber, -1, Infinity);
+      commitDirectSnapshots(fiber, offsets, -1, Infinity);
       if (isViewTransitionEligible) {
         // We are inside an updated subtree. Any mutations that affected the
         // parent HostInstance's layout or set of children (such as reorders)
@@ -494,13 +495,14 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
         // ViewTransitions. Therefore we need to find them inside.
         commitNestedViewTransitions(fiber);
       }
-      commitBeforeMutationEffects_complete(isViewTransitionEligible);
+      commitBeforeMutationEffects_complete(isViewTransitionEligible, offsets);
     }
   }
 }
 
 function commitBeforeMutationEffects_complete(
   isViewTransitionEligible: boolean,
+  offsets: Array<number>,
 ) {
   while (nextEffect !== null) {
     const fiber = nextEffect;
@@ -510,6 +512,7 @@ function commitBeforeMutationEffects_complete(
     if (fiber.return !== null) {
       commitDirectSnapshots(
         fiber.return,
+        offsets,
         fiber.index,
         sibling !== null ? sibling.index : Infinity,
       );

@@ -749,6 +749,7 @@ function commitPassiveEffectsOfMount(fiber: Fiber): void {
 // children.
 export function commitDirectSnapshots(
   finishedWork: Fiber,
+  offsets: Array<number>,
   afterIndex: number,
   beforeIndex: number,
 ): void {
@@ -759,15 +760,24 @@ export function commitDirectSnapshots(
     return;
   }
   const updates = getDirectUpdates(finishedWork);
-  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
+  // The traversal goes down into each child between calls. Resume the
+  // parent's list where it stopped, even if that child had a list too.
+  let i = afterIndex === -1 ? 0 : offsets.pop() ?? 0;
+  for (; i < updates.length; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
       const {index} = getChildOfUpdate(finishedWork.alternate, updates, i);
-      if (index > afterIndex && index < beforeIndex) {
+      if (index >= beforeIndex) {
+        break;
+      }
+      if (index > afterIndex) {
         work.memoizedProps = updates[i + 1];
         commitClassSnapshot(work, updates[i]);
       }
     }
+  }
+  if (beforeIndex !== Infinity) {
+    offsets.push(i);
   }
 }
 
