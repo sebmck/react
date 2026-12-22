@@ -91,6 +91,7 @@ import {
   StoreConsistency,
   Update,
 } from './ReactFiberFlags';
+import {compareMemo} from './ReactChildFiber';
 import {
   PlainNeedsFibers,
   PlainNeedsOwnFiber,
@@ -391,6 +392,9 @@ export function updateOnlyComponent(
   workInProgressRoot: Fiber,
   lanes: Lanes,
 ): boolean {
+  if ((updated.mode & (NeedsFiberMode | NeedsFiberOnceMode)) !== NoMode) {
+    return false;
+  }
   const root: Fiber = workInProgressRoot.alternate as any;
   startDirectUpdates(root, lanes, false);
   let providers: Array<Fiber> | null = null;
@@ -438,6 +442,12 @@ export function updateOnlyComponent(
   if (status > UpdatedDirectly) {
     // They don't have to render again.
     keepEarlyRenders(firstUpdate);
+    // The way down gets fibers right away.
+    let node: Fiber = updated;
+    while (node !== root) {
+      parentsOfFailed.add(node);
+      node = node.return as any;
+    }
     return false;
   }
   if (!finishDirectUpdates(workInProgressRoot)) {
@@ -939,16 +949,20 @@ function updateMemo(
     return AlwaysNeedsFiber;
   }
   const compare = fiber.type.compare;
-  if (compare !== null && !didCompareProps) {
-    // It's called when the parent compares its children, or when it begins. Not both.
-    return NeedsFiber;
-  }
-  if (
-    compare === null &&
-    fiber.ref === nextRef &&
-    shallowEqual(component.memoizedProps, nextProps)
-  ) {
-    return updateInside(fiber, false);
+  if (compare === null || !didCompareProps) {
+    try {
+      if (
+        fiber.ref === nextRef &&
+        (compare !== null
+          ? compareMemo(compare, component.memoizedProps, nextProps)
+          : shallowEqual(component.memoizedProps, nextProps))
+      ) {
+        return updateInside(fiber, false);
+      }
+    } catch {
+      // It throws again when it renders, so that the right boundary handles it.
+      return NeedsFiber;
+    }
   }
   didCompareProps = false;
   // If it finished before a pause, that's what these have to be the same as.
