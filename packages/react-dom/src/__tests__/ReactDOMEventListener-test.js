@@ -1439,6 +1439,7 @@ describe('ReactDOMEventListener', () => {
       container.remove();
     }
   });
+
   // https://github.com/react/react/issues/37695
   it('should dispatch events if the document is a root that was created after another one', async () => {
     const iframe = document.createElement('iframe');
@@ -1555,4 +1556,75 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
+  // https://github.com/react/react/issues/24136
+  it('should not dispatch an event twice if it comes from a portal into a shadow root', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const button = React.createRef();
+    function App() {
+      const [shadowRoot, setShadowRoot] = React.useState(null);
+      const host = React.useCallback(node => {
+        if (node !== null) {
+          setShadowRoot(node.shadowRoot || node.attachShadow({mode: 'open'}));
+        }
+      }, []);
+      return (
+        <div
+          onClick={() => log.push('div')}
+          onClickCapture={() => log.push('div capture')}>
+          <p id="host" ref={host} />
+          {shadowRoot !== null &&
+            ReactDOM.createPortal(<button ref={button} />, shadowRoot)}
+        </div>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    try {
+      await act(() => {
+        root.render(<App />);
+      });
+      button.current.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, composed: true}),
+      );
+      expect(log).toEqual(['div capture', 'div']);
+
+      // The host itself isn't a part of the portal.
+      log.length = 0;
+      document
+        .getElementById('host')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(log).toEqual(['div capture', 'div']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
+
+  it('should dispatch events from another root in a shadow root to the outer root', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const host = React.createRef();
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <div onClick={() => log.push('outer')}>
+            <p ref={host} />
+          </div>,
+        );
+      });
+      const shadowRoot = host.current.attachShadow({mode: 'open'});
+      await act(() => {
+        ReactDOMClient.createRoot(shadowRoot).render(
+          <button onClick={() => log.push('inner')} />,
+        );
+      });
+      shadowRoot.firstChild.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, composed: true}),
+      );
+      expect(log).toEqual(['inner', 'outer']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });

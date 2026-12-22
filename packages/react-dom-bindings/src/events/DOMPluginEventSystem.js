@@ -582,6 +582,32 @@ function getHostParentOfContainer(container: Node): null | Fiber {
   return null;
 }
 
+// Outside of a shadow root, the target of an event from inside is the element that has
+// the shadow root. This finds where it really comes from, because if that's in a portal,
+// the event already went through all of the portal's parents.
+function getInstanceInShadowRoot(
+  domEventName: DOMEventName,
+  nativeEvent: AnyNativeEvent,
+): null | Fiber {
+  const target: any = nativeEvent.target;
+  if (
+    !target ||
+    !target.shadowRoot ||
+    // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
+    // element outside of the shadow root.
+    domEventName === 'mouseout' ||
+    domEventName === 'mouseover' ||
+    domEventName === 'pointerout' ||
+    domEventName === 'pointerover'
+  ) {
+    return null;
+  }
+  const innerTarget: any = nativeEvent.composedPath()[0];
+  return innerTarget && innerTarget !== target
+    ? getClosestInstanceFromNode(innerTarget)
+    : null;
+}
+
 export function dispatchEventForPluginEventSystem(
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
@@ -628,7 +654,8 @@ export function dispatchEventForPluginEventSystem(
       // root boundaries that match that of our current "rootContainer".
       // If we find that "rootContainer", we find the parent fiber
       // sub-tree for that root and make that our ancestor instance.
-      let node: null | Fiber = targetInst;
+      let node: null | Fiber =
+        getInstanceInShadowRoot(domEventName, nativeEvent) || targetInst;
 
       mainLoop: while (true) {
         if (node === null) {
@@ -667,7 +694,14 @@ export function dispatchEventForPluginEventSystem(
           // need to validate that the fiber is a host instance, otherwise
           // we need to traverse up through the DOM till we find the correct
           // node that is from the other tree.
-          const parentNode = getHostParentOfContainer(container);
+          let parentNode = getHostParentOfContainer(container);
+          if (parentNode === null) {
+            const host = container.getRootNode().host;
+            if (host) {
+              // It's in a shadow root.
+              parentNode = getHostParentOfContainer(host);
+            }
+          }
           if (parentNode === null) {
             return;
           }
