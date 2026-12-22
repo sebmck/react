@@ -481,4 +481,59 @@ describe('ReactDOMActivity', () => {
       '<span prop="Child" style=""></span>',
     );
   });
+
+  it('hides what is in a document made of plain objects', async () => {
+    // React Aria renders the items of its lists into one of these.
+    class FakeNode {
+      constructor(ownerDocument, nodeType) {
+        this.ownerDocument = ownerDocument || this;
+        this.nodeType = nodeType;
+        this.children = [];
+        this.isHidden = false;
+        this.parentNode = null;
+      }
+      createElement() {
+        return new FakeNode(this, 8);
+      }
+      appendChild(child) {
+        this.children.push(child);
+        child.parentNode = this;
+      }
+      insertBefore(child) {
+        this.appendChild(child);
+      }
+      removeChild(child) {
+        this.children.splice(this.children.indexOf(child), 1);
+      }
+      contains() {
+        return false;
+      }
+      setAttribute() {}
+      addEventListener() {}
+      get style() {
+        const node = this;
+        return {
+          get display() {
+            return node.isHidden ? 'none' : '';
+          },
+          set display(value) {
+            node.isHidden = value === 'none';
+          },
+        };
+      }
+    }
+    const fakeDocument = new FakeNode(null, 11);
+    const App = ({mode}) => (
+      <Activity mode={mode}>
+        {ReactDOM.createPortal(<div />, fakeDocument)}
+      </Activity>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App mode="visible" />));
+    expect(fakeDocument.children.map(it => it.isHidden)).toEqual([false]);
+    await act(() => root.render(<App mode="hidden" />));
+    expect(fakeDocument.children.map(it => it.isHidden)).toEqual([true]);
+    await act(() => root.render(<App mode="visible" />));
+    expect(fakeDocument.children.map(it => it.isHidden)).toEqual([false]);
+  });
 });
