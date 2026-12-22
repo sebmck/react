@@ -13,7 +13,7 @@
 // - what's in a package that shares objects with the reconciler, such as `react`,
 // - what's in a string, because it can be read with that,
 // - what the bundle never reads, because then it's there for someone else,
-// - what libraries read that many people use,
+// - what DevTools read, and libraries that many people use,
 // - what starts with an underscore, because React adds those to objects of others.
 //
 // internal-fields-check.js finds out if that's wrong for a field.
@@ -64,6 +64,15 @@ const READ_BY_LIBRARIES = [
   'sibling',
   'stateNode',
   'tag',
+];
+
+// DevTools read these of what a production build gives them. For the other fields that they
+// need, they look into shortFieldNames.json.
+const READ_BY_DEVTOOLS = [
+  'firstContext',
+  'memoizedValue',
+  'passiveEffectDuration',
+  'renderId',
 ];
 
 const IS_FOR_OTHER_RENDERERS =
@@ -164,7 +173,12 @@ function getNamesOfOthers() {
     browserNames.delete(name);
     names.delete(name);
   }
-  return new Set([...names, ...browserNames, ...READ_BY_LIBRARIES]);
+  return new Set([
+    ...names,
+    ...browserNames,
+    ...READ_BY_LIBRARIES,
+    ...READ_BY_DEVTOOLS,
+  ]);
 }
 
 let internalFields = null;
