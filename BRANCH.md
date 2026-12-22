@@ -299,6 +299,12 @@ Worth continuing:
 | --- | --- |
 | No fibers at all for plain elements like `<li><b /></li>` ([`sebmck/elements-without-fibers`](https://github.com/sebmck/react/tree/sebmck/elements-without-fibers)) | It's being finished in [`sebmck/wip-elements-without-fibers-2`](https://github.com/sebmck/react/tree/sebmck/wip-elements-without-fibers-2), and will be merged. 10,000 rows need 9.0 MB instead of 11.7 after mounting, and mount 12% faster. The bundle gets 1.4 to 1.9 KB larger, which comes after |
 
+Parked:
+
+| Idea | Why |
+| --- | --- |
+| Modern JavaScript in the ES modules, while the CommonJS files stay ES5 | It could be faster, but then the benchmarks would also compare two kinds of syntax, not only two versions of React. For size it makes nearly no difference: the client stays the same, and server files get about 1% smaller |
+
 Worth continuing, but not on this branch, because they need a compiler:
 
 | Idea | What we know |
@@ -450,7 +456,7 @@ Waiting for tests and builds is most of the work here, so faster tools are worth
 - **Builds for benchmarks** take about a quarter less time, because several bundles are built at once.
 - **Vitest** is being tried. It has to run the same test files with the same results, and be faster than Jest is now.
 - **Rolldown** will replace Rollup, also to build ES modules.
-- **The oxc minifier** could replace Closure Compiler. We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701) that makes it as good as Closure at making React small. On the client they're about even so far. It doesn't turn new syntax into ES5 like Closure does, and we still have to compare how fast the output runs.
+- **The oxc minifier** could replace Closure Compiler. We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701) that makes it as good as Closure at making React small. On the client they're about even so far. It minifies `react-dom/client` in 0.05 seconds instead of 3.4, and the server files get about 2.5% smaller. It doesn't turn new syntax into ES5 like Closure does, so Babel would have to. We still have to run React's tests with it, and compare how fast the output is.
 - **Flow, ESLint and Prettier stay.** React is written in Flow, and oxlint and oxfmt can't read it. Flow skips hidden folders, so it checks almost nothing in a worktree inside of `.claude`. Use the result from CI.
 
 ### Installing
