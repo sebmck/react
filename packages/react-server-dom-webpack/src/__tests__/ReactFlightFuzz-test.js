@@ -1297,10 +1297,7 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         }
       }));
 
-    // This hangs in DEV until an Error's cause refers to the row it was
-    // written to.
-    // eslint-disable-next-line jest/no-disabled-tests
-    it.skip('an Error that is its own cause', () =>
+    it('an Error that is its own cause', () =>
       runGraph({
         nodes: {error: {error: 'self cause', cause: 'error'}},
         roots: {entry: 'error', other: 'error'},

@@ -5583,8 +5583,12 @@ function serializeErrorValue(request: Request, error: Error): string {
     const errorInfo: ReactErrorInfoDev = {name, message, stack, env};
     if ('cause' in error) {
       const cause: ReactClientValue = error.cause as any;
-      const causeId = outlineModel(request, cause);
-      errorInfo.cause = serializeByValueID(causeId);
+      const existingEntry = request.writtenObjects.get(cause as any);
+      errorInfo.cause =
+        existingEntry !== undefined
+          ? // It can be this Error, or lead back to it.
+            existingEntry.reference
+          : serializeByValueID(outlineModel(request, cause));
     }
     if (
       typeof AggregateError !== 'undefined' &&
@@ -5633,8 +5637,11 @@ function serializeDebugErrorValue(
     if ('cause' in error) {
       counter.objectLimit--;
       const cause: ReactClientValue = error.cause as any;
-      const causeId = outlineDebugModel(request, counter, cause);
-      errorInfo.cause = serializeByValueID(causeId);
+      const existingReference = request.writtenDebugObjects.get(cause as any);
+      errorInfo.cause =
+        existingReference !== undefined
+          ? existingReference
+          : serializeByValueID(outlineDebugModel(request, counter, cause));
     }
     if (
       typeof AggregateError !== 'undefined' &&
