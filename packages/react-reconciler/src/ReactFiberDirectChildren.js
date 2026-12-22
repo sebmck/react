@@ -52,6 +52,7 @@ import {
 import {NoLanes} from './ReactFiberLane';
 import {NoMode, ProfileMode} from './ReactTypeOfMode';
 import {
+  ActivityComponent,
   ClassComponent,
   ContextProvider,
   ForwardRef,
@@ -91,6 +92,7 @@ export function getHostParentInList(
       case Fragment:
       case ContextProvider:
       case SuspenseComponent:
+      case ActivityComponent:
       case OffscreenComponent:
         node = node.return;
         break;

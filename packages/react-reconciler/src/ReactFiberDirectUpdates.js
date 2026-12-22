@@ -59,6 +59,7 @@ import {
 } from './ReactFiberFlags';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
+  ActivityComponent,
   ClassComponent,
   ContextProvider,
   ForwardRef,
@@ -272,7 +273,10 @@ function updateElement(
     status = updateMemo(fiber, nextProps, nextRef, updates);
   } else if (fiber.tag === ContextProvider) {
     status = updateProvider(fiber, prevProps, nextProps, updates);
-  } else if (fiber.tag === SuspenseComponent) {
+  } else if (
+    fiber.tag === SuspenseComponent ||
+    fiber.tag === ActivityComponent
+  ) {
     status = updateBoundary(fiber, prevProps, nextProps, updates);
   } else {
     status = updateComponent(fiber, prevProps, nextProps, nextRef, updates);
@@ -297,6 +301,7 @@ function canUpdateRefDirectly(fiber: Fiber, nextRef: any): boolean {
     case ClassComponent:
       return typeof nextRef === 'function' || typeof nextRef === 'object';
     case Fragment:
+    case ActivityComponent:
       return false;
     default:
       // For these, it's only a prop.
@@ -577,6 +582,7 @@ function updateBoundary(
     content === null ||
     content.sibling !== null ||
     content.memoizedState !== null ||
+    nextProps.mode === 'hidden' ||
     nextProps.defer === true ||
     nextProps.unstable_throttle !== undefined ||
     (__DEV__ && shouldSuspend(fiber))
@@ -776,6 +782,7 @@ function updateChildren(
       child.tag === MemoComponent ||
       child.tag === ContextProvider ||
       child.tag === SuspenseComponent ||
+      child.tag === ActivityComponent ||
       isEarlyRenderedType(child)
     ) {
       if (
@@ -912,6 +919,7 @@ export function updateDirectly(
     child.tag === MemoComponent ||
     child.tag === ContextProvider ||
     child.tag === SuspenseComponent ||
+    child.tag === ActivityComponent ||
     isEarlyRenderedType(child)
   ) {
     status = updateElement(child, nextProps, nextRef, updates);

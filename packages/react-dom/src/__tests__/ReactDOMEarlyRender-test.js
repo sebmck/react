@@ -1248,6 +1248,61 @@ describe('ReactDOMEarlyRender', () => {
 
   // An element with a key can have moved, so adding or removing it always takes the normal
   // way. The effects and the page have to be the same as without keys.
+  it('updates through Activity inside of elements', async () => {
+    const Row = ({name, value}) => {
+      Scheduler.log(name + value);
+      React.useLayoutEffect(() => {
+        Scheduler.log(`mount ${name}`);
+        return () => Scheduler.log(`unmount ${name}`);
+      }, [name]);
+      return <b>{name + value}</b>;
+    };
+    await mount(
+      ({value, mode}) => (
+        <div title={value}>
+          <Row name="before" value={value} />
+          <p>
+            <React.Activity mode={mode}>
+              <i>
+                <Row name="inside" value={value} />
+              </i>
+              {value > 1 && <u>added</u>}
+            </React.Activity>
+          </p>
+        </div>
+      ),
+      {value: 0, mode: 'visible'},
+    );
+    assertLog(['before0', 'inside0', 'mount before', 'mount inside']);
+    const inside = container.querySelector('i');
+
+    // Nothing in it needs a fiber.
+    const update = async (value, mode) => {
+      await act(() => setApp({value, mode}));
+      expect(container.querySelector('i')).toBe(inside);
+      return container.querySelector('p').innerHTML;
+    };
+    expect(await update(1, 'visible')).toBe('<i><b>inside1</b></i>');
+    assertLog(['before1', 'inside1']);
+    expect(await update(2, undefined)).toBe(
+      '<i><b>inside2</b></i><u>added</u>',
+    );
+    assertLog(['before2', 'inside2']);
+
+    // It hides first, and renders what's in it later.
+    expect(await update(3, 'hidden')).toBe(
+      '<i style="display: none;"><b>inside3</b></i>' +
+        '<u style="display: none;">added</u>',
+    );
+    assertLog(['before3', 'unmount inside', 'inside3']);
+    expect(await update(4, 'visible')).toBe(
+      '<i style=""><b>inside4</b></i><u style="">added</u>',
+    );
+    assertLog(['before4', 'inside4', 'mount inside']);
+    expect(await update(1, 'visible')).toBe('<i style=""><b>inside1</b></i>');
+    assertLog(['before1', 'inside1']);
+  });
+
   it('adds and removes components with effects in the same order as with keys', async () => {
     let log = [];
     const useEffects = (id, version) => {
