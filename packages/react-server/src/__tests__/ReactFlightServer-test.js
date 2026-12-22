@@ -68,6 +68,12 @@ describe('ReactFlight', () => {
   // @gate __DEV__
   it('resets the owner stack limit periodically', async () => {
     function App({siblingsBeforeStackOne, timeout}) {
+      if (siblingsBeforeStackOne > 0) {
+        // Owner stacks are cut off after 10,000. Rendering that many takes too long, so
+        // this pretends that all but 500 of them exist already, and the one of App.
+        ReactServer.__SERVER_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE.recentlyCreatedOwnerStacks =
+          10000 - 500 + 1;
+      }
       const children = [];
       for (
         let i = 0;
@@ -123,7 +129,6 @@ describe('ReactFlight', () => {
     ReactNoopFlightServer.render(
       ReactServer.createElement(App, {
         key: 'one',
-        // Should be the value with of `ownerStackLimit` with `__VARIANT__` so that we see the cutoff
         siblingsBeforeStackOne: 500,
         // Must be greater or equal then the reset interval
         timeout: 1000,
@@ -143,11 +148,9 @@ describe('ReactFlight', () => {
     }).toEqual({
       pendingTimers: 0,
       stackOne: '\n    in App (at **)',
-      stackTwo: __VARIANT__
-        ? // Didn't advance timers yet to reset
-          '\n    in UnknownOwner (at **)' + '\n    in UnknownOwner (at **)'
-        : // We never hit the limit outside __VARIANT__
-          '\n    in OwnerStackDelayed (at **)' + '\n    in App (at **)',
+      stackTwo:
+        // Didn't advance timers yet to reset
+        '\n    in UnknownOwner (at **)' + '\n    in UnknownOwner (at **)',
     });
 
     // Ensure we reset the limit after the timeout
@@ -189,5 +192,57 @@ describe('ReactFlight', () => {
       "TypeError: Cannot read properties of undefined (reading 'stack')" +
         '\n    in <stack>',
     ]);
+  });
+
+  it('can render code from the compiler', async () => {
+    // Simulate the condition resolution
+    const {c} = require('react/compiler-runtime.react-server');
+    function App({name}) {
+      const $ = c(2);
+      let t0;
+      if ($[0] !== name) {
+        t0 = 'Hello ' + name;
+        $[0] = name;
+        $[1] = t0;
+      } else {
+        t0 = $[1];
+      }
+      return t0;
+    }
+    const errors = [];
+    const transport = ReactNoopFlightServer.render(
+      ReactServer.createElement(App, {name: 'Seb'}),
+      {
+        onError(error) {
+          errors.push(error);
+        },
+      },
+    );
+    expect(errors).toEqual([]);
+    expect(
+      transport.map(chunk => Buffer.from(chunk).toString()).join(''),
+    ).toContain('"Hello Seb"');
+  });
+
+  // @gate experimental
+  it('can call startTransition', () => {
+    const calls = [];
+    function App() {
+      ReactServer.startTransition(() => {
+        calls.push('outer');
+        ReactServer.startTransition(async () => {
+          calls.push('inner');
+        });
+      });
+      return 'done';
+    }
+    const errors = [];
+    ReactNoopFlightServer.render(ReactServer.createElement(App), {
+      onError(error) {
+        errors.push(error);
+      },
+    });
+    expect(errors).toEqual([]);
+    expect(calls).toEqual(['outer', 'inner']);
   });
 });

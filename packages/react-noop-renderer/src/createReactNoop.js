@@ -18,7 +18,7 @@ import type {
   Fiber,
   TransitionTracingCallbacks,
 } from 'react-reconciler/src/ReactInternalTypes';
-import type {UpdateQueue} from 'react-reconciler/src/ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from 'react-reconciler/src/ReactFiberClassUpdateQueue';
 import type {ReactNodeList} from 'shared/ReactTypes';
 import type {RootTag} from 'react-reconciler/src/ReactRootTags';
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
@@ -1586,44 +1586,17 @@ function createReactNoop(
         logHostInstances(container.children, depth + 1);
       }
 
-      function logUpdateQueue(updateQueue: UpdateQueue<mixed>, depth: number) {
+      function logUpdateQueue(
+        updateQueue: ClassUpdateQueue<mixed>,
+        depth: number,
+      ) {
         log('  '.repeat(depth + 1) + 'QUEUED UPDATES');
-        const first = updateQueue.firstBaseUpdate;
-        const update = first;
-        if (update !== null) {
-          do {
-            // $FlowFixMe[unsafe-addition]
-            // $FlowFixMe[prop-missing]
-            log(
-              '  '.repeat(depth + 1) + '~',
-              // $FlowFixMe[invalid-compare]
-              // $FlowFixMe[prop-missing]
-              // $FlowFixMe[unsafe-addition]
-              '[' + update.expirationTime + ']',
-            );
-            // $FlowFixMe[invalid-compare]
-          } while (update !== null);
-        }
-
-        const lastPending = updateQueue.shared.pending;
-        if (lastPending !== null) {
-          const firstPending = lastPending.next;
-          const pendingUpdate = firstPending;
-          if (pendingUpdate !== null) {
-            // $FlowFixMe[unsafe-addition]
-            // $FlowFixMe[prop-missing]
-            do {
-              log(
-                // $FlowFixMe[invalid-compare]
-                '  '.repeat(depth + 1) + '~',
-                // $FlowFixMe[prop-missing]
-                // $FlowFixMe[unsafe-addition]
-                '[' + pendingUpdate.expirationTime + ']',
-              );
-              // $FlowFixMe[invalid-compare]
-            } while (pendingUpdate !== null && pendingUpdate !== firstPending);
-          }
-        }
+        const updates = (updateQueue.baseQueue || []).concat(
+          updateQueue.queue.pending || [],
+        );
+        updates.forEach(update => {
+          log('  '.repeat(depth + 1) + '~', '[' + update.lane + ']');
+        });
       }
 
       function logFiber(fiber: Fiber, depth: number) {

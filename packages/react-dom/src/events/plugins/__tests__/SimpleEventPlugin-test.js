@@ -659,4 +659,31 @@ describe('SimpleEventPlugin', function () {
     const event = onToggle.mock.calls[0][0];
     expect(event.source).toBe(source);
   });
+
+  // https://github.com/react/react/issues/38561
+  it('dispatches toggle events to a custom element that is a popover', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    function Popover(props) {
+      return (
+        <my-popover
+          {...props}
+          onBeforeToggle={() => log.push('beforetoggle')}
+          onToggle={() => log.push('toggle')}
+        />
+      );
+    }
+    await act(() => {
+      root.render(<Popover />);
+    });
+    await act(() => {
+      root.render(<Popover popover="auto" />);
+    });
+    const node = container.firstChild;
+    node.dispatchEvent(new Event('beforetoggle'));
+    node.dispatchEvent(new Event('toggle'));
+    expect(log).toEqual(['beforetoggle', 'toggle']);
+  });
 });

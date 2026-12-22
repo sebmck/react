@@ -1158,4 +1158,91 @@ describe('ReactDOMFizzServerNode', () => {
     expect(output.result).toContain('<script src="hasOwnProperty"');
     expect(output.result).toContain('<script src="other"');
   });
+
+  it('can render useActionState in FIPS mode', async () => {
+    jest.resetModules();
+    jest.doMock('crypto', () => {
+      const crypto = jest.requireActual('crypto');
+      return {
+        ...crypto,
+        getFips: () => 1,
+        createHash(algorithm) {
+          if (algorithm === 'md5') {
+            throw new Error('digital envelope routines::unsupported');
+          }
+          return crypto.createHash(algorithm);
+        },
+      };
+    });
+    React = require('react');
+    ReactDOMFizzServer = require('react-dom/server');
+
+    async function action() {}
+    action.$$FORM_ACTION = identifierPrefix => ({
+      name: '$ACTION_REF_' + identifierPrefix,
+      action: '',
+      method: 'POST',
+      encType: 'multipart/form-data',
+      data: new FormData(),
+    });
+    action.bind = () => action;
+    function App() {
+      const [state, dispatch] = React.useActionState(action, 'state');
+      return <form action={dispatch}>{state}</form>;
+    }
+    const {writable, output, completed} = getTestWritable();
+    ReactDOMFizzServer.renderToPipeableStream(<App />).pipe(writable);
+    await completed;
+    jest.dontMock('crypto');
+    expect(output.error).toBe(undefined);
+    expect(output.result).toContain('$ACTION_KEY');
+  });
+
+  it('does not keep the callbacks of a finished render while async work from it is pending', async () => {
+    const {AsyncResource} = require('async_hooks');
+    const refs = [];
+    let resource;
+    function App() {
+      // Keeps the async context of the render, like a timer does.
+      resource = new AsyncResource('test');
+      return 'hi';
+    }
+    // This loads the renderer. Errors that it creates while it loads keep the
+    // functions that are being called, so that can't be the ones below.
+    ReactDOMFizzServer.renderToPipeableStream('');
+    const element = <App />;
+    async function render() {
+      const options = {};
+      [
+        'onError',
+        'onShellReady',
+        'onShellError',
+        'onAllReady',
+        'onHeaders',
+      ].forEach(name => {
+        options[name] = () => {};
+        refs.push([name, new WeakRef(options[name])]);
+      });
+      const {writable, completed, output} = getTestWritable();
+      await act(() => {
+        ReactDOMFizzServer.renderToPipeableStream(element, options).pipe(
+          writable,
+        );
+      });
+      await completed;
+      expect(output.result).toBe('hi');
+    }
+    await render();
+
+    require('v8').setFlagsFromString('--expose-gc');
+    const gc = require('vm').runInNewContext('gc');
+    for (let i = 0; i < 3; i++) {
+      await require('timers/promises').setImmediate();
+      gc();
+    }
+    expect(
+      refs.filter(([, ref]) => ref.deref() !== undefined).map(([name]) => name),
+    ).toEqual([]);
+    expect(resource).not.toBe(undefined);
+  });
 });

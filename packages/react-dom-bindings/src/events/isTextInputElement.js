@@ -7,6 +7,8 @@
  * @flow
  */
 
+import getNodeName from '../client/getNodeName';
+
 /**
  * @see http://www.whatwg.org/specs/web-apps/current-work/multipage/the-input-element.html#input-type-attr-summary
  */
@@ -29,7 +31,7 @@ const supportedInputTypes: {[key: string]: true | void, ...} = {
 };
 
 function isTextInputElement(elem: ?HTMLElement): boolean {
-  const nodeName = elem && elem.nodeName && elem.nodeName.toLowerCase();
+  const nodeName = elem && getNodeName(elem);
 
   if (nodeName === 'input') {
     return !!supportedInputTypes[(elem as any as HTMLInputElement).type];

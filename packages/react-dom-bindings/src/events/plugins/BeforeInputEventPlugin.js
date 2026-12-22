@@ -17,39 +17,14 @@ import {canUseDOM} from 'shared/ExecutionEnvironment';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
 import {
-  getData as FallbackCompositionStateGetData,
-  initialize as FallbackCompositionStateInitialize,
-  reset as FallbackCompositionStateReset,
-} from '../FallbackCompositionState';
-import {
   SyntheticCompositionEvent,
   SyntheticInputEvent,
 } from '../SyntheticEvent';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 
-const END_KEYCODES = [9, 13, 27, 32]; // Tab, Return, Esc, Space
-const START_KEYCODE = 229;
-
-const canUseCompositionEvent = canUseDOM && 'CompositionEvent' in window;
-
-let documentMode = null;
-if (canUseDOM && 'documentMode' in document) {
-  documentMode = document.documentMode;
-}
-
 // Webkit offers a very useful `textInput` event that can be used to
-// directly represent `beforeInput`. The IE `textinput` event is not as
-// useful, so we don't use it.
-const canUseTextInputEvent =
-  canUseDOM && 'TextEvent' in window && !documentMode;
-
-// In IE9+, we have access to composition events, but the data supplied
-// by the native compositionend event may be incorrect. Japanese ideographic
-// spaces, for instance (\u3000) are not recorded correctly.
-const useFallbackCompositionData =
-  canUseDOM &&
-  (!canUseCompositionEvent ||
-    (documentMode && documentMode > 8 && documentMode <= 11));
+// directly represent `beforeInput`.
+const canUseTextInputEvent = canUseDOM && 'TextEvent' in window;
 
 const SPACEBAR_CODE = 32;
 const SPACEBAR_CHAR = String.fromCharCode(SPACEBAR_CODE);
@@ -118,42 +93,6 @@ function getCompositionEventType(domEventName: DOMEventName) {
 }
 
 /**
- * Does our fallback best-guess model think this event signifies that
- * composition has begun?
- */
-function isFallbackCompositionStart(
-  domEventName: DOMEventName,
-  nativeEvent: any,
-): boolean {
-  return domEventName === 'keydown' && nativeEvent.keyCode === START_KEYCODE;
-}
-
-/**
- * Does our fallback mode think that this event is the end of composition?
- */
-function isFallbackCompositionEnd(
-  domEventName: DOMEventName,
-  nativeEvent: any,
-): boolean {
-  switch (domEventName) {
-    case 'keyup':
-      // Command keys insert or clear IME input.
-      return END_KEYCODES.indexOf(nativeEvent.keyCode) !== -1;
-    case 'keydown':
-      // Expect IME keyCode on each keydown. If we get any other
-      // code we must have exited earlier.
-      return nativeEvent.keyCode !== START_KEYCODE;
-    case 'keypress':
-    case 'mousedown':
-    case 'focusout':
-      // Events are not possible without cancelling IME.
-      return true;
-    default:
-      return false;
-  }
-}
-
-/**
  * Google Input Tools provides composition data via a CustomEvent,
  * with the `data` property populated in the `detail` object. If this
  * is available on the event object, use it. If not, this is a plain
@@ -171,23 +110,6 @@ function getDataFromCustomEvent(nativeEvent: any) {
 }
 
 /**
- * Check if a composition event was triggered by Korean IME.
- * Our fallback mode does not work well with IE's Korean IME,
- * so just use native composition events when Korean IME is used.
- * Although CompositionEvent.locale property is deprecated,
- * it is available in IE, where our fallback mode is enabled.
- *
- * @param {object} nativeEvent
- * @return {boolean}
- */
-function isUsingKoreanIME(nativeEvent: any) {
-  return nativeEvent.locale === 'ko';
-}
-
-// Track the current IME composition status, if any.
-let isComposing = false;
-
-/**
  * @return {?object} A SyntheticCompositionEvent.
  */
 function extractCompositionEvent(
@@ -197,33 +119,9 @@ function extractCompositionEvent(
   nativeEvent: AnyNativeEvent,
   nativeEventTarget: null | EventTarget,
 ) {
-  let eventType;
-  let fallbackData;
-
-  if (canUseCompositionEvent) {
-    eventType = getCompositionEventType(domEventName);
-  } else if (!isComposing) {
-    if (isFallbackCompositionStart(domEventName, nativeEvent)) {
-      eventType = 'onCompositionStart';
-    }
-  } else if (isFallbackCompositionEnd(domEventName, nativeEvent)) {
-    eventType = 'onCompositionEnd';
-  }
-
+  const eventType = getCompositionEventType(domEventName);
   if (!eventType) {
-    return null;
-  }
-
-  if (useFallbackCompositionData && !isUsingKoreanIME(nativeEvent)) {
-    // The current composition is stored statically and must not be
-    // overwritten while composition continues.
-    if (!isComposing && eventType === 'onCompositionStart') {
-      isComposing = FallbackCompositionStateInitialize(nativeEventTarget);
-    } else if (eventType === 'onCompositionEnd') {
-      if (isComposing) {
-        fallbackData = FallbackCompositionStateGetData();
-      }
-    }
+    return;
   }
 
   const event = queueTwoPhaseEvent(
@@ -236,15 +134,9 @@ function extractCompositionEvent(
     nativeEventTarget,
   );
   if (event !== null) {
-    if (fallbackData) {
-      // Inject data generated from fallback path into the synthetic event.
-      // This matches the property of native CompositionEventInterface.
-      event.data = fallbackData;
-    } else {
-      const customData = getDataFromCustomEvent(nativeEvent);
-      if (customData !== null) {
-        event.data = customData;
-      }
+    const customData = getDataFromCustomEvent(nativeEvent);
+    if (customData !== null) {
+      event.data = customData;
     }
   }
 }
@@ -306,24 +198,6 @@ function getFallbackBeforeInputChars(
   domEventName: DOMEventName,
   nativeEvent: any,
 ): ?string {
-  // If we are currently composing (IME) and using a fallback to do so,
-  // try to extract the composed characters from the fallback object.
-  // If composition event is available, we extract a string only at
-  // compositionevent, otherwise extract it at fallback events.
-  if (isComposing) {
-    if (
-      domEventName === 'compositionend' ||
-      (!canUseCompositionEvent &&
-        isFallbackCompositionEnd(domEventName, nativeEvent))
-    ) {
-      const chars = FallbackCompositionStateGetData();
-      FallbackCompositionStateReset();
-      isComposing = false;
-      return chars;
-    }
-    return null;
-  }
-
   switch (domEventName) {
     case 'paste':
       // If a paste event occurs after a keypress, throw out the input
@@ -347,23 +221,13 @@ function getFallbackBeforeInputChars(
        *   `input` event will occur.
        */
       if (!isKeypressCommand(nativeEvent)) {
-        // IE fires the `keypress` event when a user types an emoji via
-        // Touch keyboard of Windows.  In such a case, the `char` property
-        // holds an emoji character like `\uD83D\uDE0A`.  Because its length
-        // is 2, the property `which` does not represent an emoji correctly.
-        // In such a case, we directly return the `char` property instead of
-        // using `which`.
-        if (nativeEvent.char && nativeEvent.char.length > 1) {
-          return nativeEvent.char;
-        } else if (nativeEvent.which) {
+        if (nativeEvent.which) {
           return String.fromCharCode(nativeEvent.which);
         }
       }
       return null;
     case 'compositionend':
-      return useFallbackCompositionData && !isUsingKoreanIME(nativeEvent)
-        ? null
-        : nativeEvent.data;
+      return nativeEvent.data;
     default:
       return null;
   }
@@ -415,7 +279,7 @@ function extractBeforeInputEvent(
  * http://www.w3.org/TR/2013/WD-DOM-Level-3-Events-20131105/#events-inputevents.
  *
  * This event plugin is based on the native `textInput` event
- * available in Chrome, Safari, Opera, and IE. This event fires after
+ * available in Chrome and Safari. This event fires after
  * `onKeyPress` and `onCompositionEnd`, but before `onInput`.
  *
  * `beforeInput` is spec'd but not implemented in any browsers, and

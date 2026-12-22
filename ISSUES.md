@@ -21,7 +21,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | --- | --- | --- | --- | --- |
 | [#37695](https://github.com/react/react/issues/37695) | With the document as root, as in Next.js, onSelect misses selection changes. If any other root or portal was created first, the document gets no event listeners at all and nothing can be clicked. | 5 | 1 | Open |
 | [#37288](https://github.com/react/react/issues/37288) | A server keeps the data of finished renders in memory, up to a crash under load. | 5 | 1 | Fixed in [`fafb80b`](https://github.com/sebmck/react/commit/fafb80ba49) |
-| [#30580](https://github.com/react/react/issues/30580) | After a form action, a controlled select jumps to its first option and no longer matches the state. | 5 | 2 | Being looked at, `wip-better-forms` |
+| [#30580](https://github.com/react/react/issues/30580) | After a form action, a controlled select jumps to its first option and no longer matches the state. | 5 | 2 | Fixed in [`75f5f49`](https://github.com/sebmck/react/commit/75f5f499fb) |
 | [#37321](https://github.com/react/react/issues/37321) | If hydration is faster than the HTML arrives, React throws the page away and renders it again. | 5 | 4 | Open |
 | [#38431](https://github.com/react/react/issues/38431) | A Suspense fallback stays forever if the async action it waits for finishes before the fallback commits. | 4 | 1 | Fixed in [`bb16ee1`](https://github.com/sebmck/react/commit/bb16ee1342) |
 | [#38398](https://github.com/react/react/issues/38398) | A boundary that has not hydrated yet misses a context change if something next to it has work, and then fails to hydrate. | 4 | 1 | Open |
@@ -37,7 +37,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#37899](https://github.com/react/react/issues/37899) | A component loses its state if its type changes from a lazy component to what that resolved to, as with Server Components. | 4 | 2 | Fixed in [`047cabf`](https://github.com/sebmck/react/commit/047cabf1fd) |
 | [#35056](https://github.com/react/react/issues/35056) | While a page streams, $RS throws if the fallback that its placeholder was in has already been replaced. | 4 | 2 | Fixed in [`0efa5b4`](https://github.com/sebmck/react/commit/0efa5b4070) |
 | [#34556](https://github.com/react/react/issues/34556) | An effect never runs for its new dependencies if a setState without a change follows a pending transition. | 4 | 2 | Fixed in [`35d3434`](https://github.com/sebmck/react/commit/35d34344cb) |
-| [#31695](https://github.com/react/react/issues/31695) | After a form action or form.reset(), controlled checkboxes and radios show their first value and not the state. | 4 | 2 | Being looked at, `wip-better-forms` |
+| [#31695](https://github.com/react/react/issues/31695) | After a form action or form.reset(), controlled checkboxes and radios show their first value and not the state. | 4 | 2 | Fixed in [`75f5f49`](https://github.com/sebmck/react/commit/75f5f499fb) |
 | [#23301](https://github.com/react/react/issues/23301) | autoFocus in a dialog doesn't work, because React focuses the field while the dialog is still closed. | 4 | 2 | Open |
 | [#17355](https://github.com/react/react/issues/17355) | In Firefox, an alert or breakpoint during a render lets the next task run, and React throws "Should not already be working". | 4 | 2 | Open |
 | [#38444](https://github.com/react/react/issues/38444) | With hundreds of named view transitions, every transition blocks the page for seconds. | 4 | 3 | Open |
@@ -49,7 +49,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#38452](https://github.com/react/react/issues/38452) | After a view transition, an inline element with one block inside keeps display: block and negative margins forever. | 3 | 1 | Open |
 | [#38394](https://github.com/react/react/issues/38394) | Hydration takes the import map that React itself added for the first inline script in the head. | 3 | 1 | Open |
 | [#38118](https://github.com/react/react/issues/38118) | A stylesheet that fails to load causes an unhandled promise rejection, although React already handles the failure. | 3 | 1 | Open |
-| [#38043](https://github.com/react/react/issues/38043) | A field named "reset" makes React throw after a form action, and one named "method" breaks useFormStatus().method. | 3 | 1 | Open |
+| [#38043](https://github.com/react/react/issues/38043) | A field named "reset" makes React throw after a form action, and one named "method" breaks useFormStatus().method. | 3 | 1 | Fixed in [`275a7db`](https://github.com/sebmck/react/commit/275a7db8ae) |
 | [#37804](https://github.com/react/react/issues/37804) | React Refresh keeps roots in memory forever if they unmount before their first render commits, or commit null twice. | 3 | 1 | Fixed in [`b91a844`](https://github.com/sebmck/react/commit/b91a844cd6) |
 | [#37765](https://github.com/react/react/issues/37765) | The first view transition in a root on a ShadowRoot throws, and the root never updates again. | 3 | 1 | Fixed in [`080ea9c`](https://github.com/sebmck/react/commit/080ea9c02a) |
 | [#37561](https://github.com/react/react/issues/37561) | In development, a redirect in a Server Component can throw "cannot have a negative time stamp". | 3 | 1 | Open |
@@ -67,12 +67,12 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#31790](https://github.com/react/react/issues/31790) | use() with a new promise in every render loops forever, without the warning about uncached promises, if the promise takes a while. | 3 | 2 | Open |
 | [#31702](https://github.com/react/react/issues/31702) | Code from the compiler crashes in Server Components with "Cannot read properties of undefined (reading 'H')". | 3 | 2 | Open |
 | [#24391](https://github.com/react/react/issues/24391) | If the first Hook of a component is conditional, development logs "Expected static flag was missing" instead of naming the Hook. | 3 | 2 | Open |
-| [#19078](https://github.com/react/react/issues/19078) | After a form is reset, the next click on a checkbox doesn't call onChange. | 3 | 2 | Being looked at, `wip-better-forms` |
+| [#19078](https://github.com/react/react/issues/19078) | After a form is reset, the next click on a checkbox doesn't call onChange. | 3 | 2 | Fixed in [`75f5f49`](https://github.com/sebmck/react/commit/75f5f499fb) |
 | [#7711](https://github.com/react/react/issues/7711) | Clicking text inside of a button in a disabled fieldset still calls onClick. | 3 | 2 | Open |
 | [#37712](https://github.com/react/react/issues/37712) | Types from addTransitionType go to whichever commit is next, so the transition they belong to doesn't animate. | 3 | 3 | Fixed in [`6dacda8`](https://github.com/sebmck/react/commit/6dacda8c08) |
-| [#25282](https://github.com/react/react/issues/25282) | If a listener outside of React updates state in the capture phase of a click, a checkbox can't be checked and onChange never fires. | 3 | 3 | Being looked at, `wip-better-forms` |
-| [#21094](https://github.com/react/react/issues/21094) | Setting state in a click listener outside of React keeps controlled radios and checkboxes from changing. | 3 | 3 | Being looked at, `wip-better-forms` |
-| [#13424](https://github.com/react/react/issues/13424) | If a listener outside of React sets state in the capture phase, typing in a controlled input does nothing. | 3 | 3 | Being looked at, `wip-better-forms` |
+| [#25282](https://github.com/react/react/issues/25282) | If a listener outside of React updates state in the capture phase of a click, a checkbox can't be checked and onChange never fires. | 3 | 3 | Fixed in [`9fca75f`](https://github.com/sebmck/react/commit/9fca75f776) |
+| [#21094](https://github.com/react/react/issues/21094) | Setting state in a click listener outside of React keeps controlled radios and checkboxes from changing. | 3 | 3 | Fixed in [`9fca75f`](https://github.com/sebmck/react/commit/9fca75f776) |
+| [#13424](https://github.com/react/react/issues/13424) | If a listener outside of React sets state in the capture phase, typing in a controlled input does nothing. | 3 | 3 | Fixed in [`9fca75f`](https://github.com/sebmck/react/commit/9fca75f776) |
 | [#38085](https://github.com/react/react/issues/38085) | In development, each async operation on the server keeps everything that led to it in memory. | 3 | 4 | Open |
 | [#38561](https://github.com/react/react/issues/38561) | onToggle and onBeforeToggle never fire on a custom element with a popover that was rendered on the client. | 2 | 1 | Open |
 | [#38522](https://github.com/react/react/issues/38522) | Reading the connection speed can throw during a commit if navigator.connection becomes null between two reads. | 2 | 1 | Open |
@@ -85,10 +85,10 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#38331](https://github.com/react/react/issues/38331) | [server without Buffer] A Blob of about 200 KB throws a RangeError when it's turned into a data URL. | 2 | 1 | Open |
 | [#38330](https://github.com/react/react/issues/38330) | credentialless="" on an iframe is dropped without a warning, although it used to work. | 2 | 1 | Open |
 | [#38253](https://github.com/react/react/issues/38253) | Listeners and observers of a Fragment ref do not reach children that hydrate later. | 2 | 1 | Fixed in [`1a59925`](https://github.com/sebmck/react/commit/1a59925f37) |
-| [#38183](https://github.com/react/react/issues/38183) | If onSubmit removes the submit button with flushSync, the form action never runs. | 2 | 1 | Open |
+| [#38183](https://github.com/react/react/issues/38183) | If onSubmit removes the submit button with flushSync, the form action never runs. | 2 | 1 | Fixed in [`275a7db`](https://github.com/sebmck/react/commit/275a7db8ae) |
 | [#38177](https://github.com/react/react/issues/38177) | [server] Destroying the unread result of prerenderToNodeStream leaves its abort listener on the caller's signal, and that keeps the request in memory. | 2 | 1 | Open |
 | [#38176](https://github.com/react/react/issues/38176) | onSelect doesn't fire for keyboard selections in an input inside of a shadow root. | 2 | 1 | Open |
-| [#38163](https://github.com/react/react/issues/38163) | Controlled radios with type="RADIO" end up all unchecked after a click that doesn't change the state. | 2 | 1 | Open |
+| [#38163](https://github.com/react/react/issues/38163) | Controlled radios with type="RADIO" end up all unchecked after a click that doesn't change the state. | 2 | 1 | Fixed in [`c333b66`](https://github.com/sebmck/react/commit/c333b66a57) |
 | [#38161](https://github.com/react/react/issues/38161) | In tests, a React task that runs after the DOM was torn down throws 'window is not defined'. | 2 | 1 | Open |
 | [#38042](https://github.com/react/react/issues/38042) | Numbers for shapeImageThreshold, mathDepth and mask-border styles get px added, so browsers drop them. | 2 | 1 | Open |
 | [#38031](https://github.com/react/react/issues/38031) | After an act() callback throws, later updates outside of act go to a queue that nothing flushes, so they never render. | 2 | 1 | Fixed in [`061a266`](https://github.com/sebmck/react/commit/061a26620b) |
@@ -97,10 +97,10 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#37652](https://github.com/react/react/issues/37652) | After a streamed boundary is revealed with a view transition, view-transition-class has the value of view-transition-name. | 2 | 1 | Fixed in [`f0f4981`](https://github.com/sebmck/react/commit/f0f4981bb0) |
 | [#29902](https://github.com/react/react/issues/29902) | [development only] createElement throws if its props are false, for example from {...(condition && props)} with the old JSX transform. | 2 | 1 | Open |
 | [#27872](https://github.com/react/react/issues/27872) | A property that is undefined is missing when it arrives in a Client Component. | 2 | 1 | Open |
-| [#24469](https://github.com/react/react/issues/24469) | A select with size selects its first option if the value matches none. | 2 | 1 | Open |
+| [#24469](https://github.com/react/react/issues/24469) | A select with size selects its first option if the value matches none. | 2 | 1 | Fixed in [`8fe57f3`](https://github.com/sebmck/react/commit/8fe57f3bfd) |
 | [#21559](https://github.com/react/react/issues/21559) | Moving the mouse quickly over something that's being removed throws in Firefox. | 2 | 1 | Open |
-| [#14785](https://github.com/react/react/issues/14785) | defaultValue on a submit or reset input isn't shown at first. | 2 | 1 | Open |
-| [#11877](https://github.com/react/react/issues/11877) | A number input is cleared while typing if the app sets its value to NaN. | 2 | 1 | Open |
+| [#14785](https://github.com/react/react/issues/14785) | defaultValue on a submit or reset input isn't shown at first. | 2 | 1 | Fixed in [`7c8490a`](https://github.com/sebmck/react/commit/7c8490ac0f) |
+| [#11877](https://github.com/react/react/issues/11877) | A number input is cleared while typing if the app sets its value to NaN. | 2 | 1 | Fixed in [`0c63648`](https://github.com/sebmck/react/commit/0c63648e59) |
 | [#38887](https://github.com/react/react/issues/38887) | In development, rendering a deep tree on the server overflows the stack, because every element is wrapped in console.createTask().run(). | 2 | 2 | Open |
 | [#38732](https://github.com/react/react/issues/38732) | If React fails while handling an error, for example because a componentDidCatch getter throws, context providers stay on the stack, and other roots read the wrong value. | 2 | 2 | Fixed in [`2b7a320`](https://github.com/sebmck/react/commit/2b7a320b27) |
 | [#38554](https://github.com/react/react/issues/38554) | Rendering a JSON script on the client throws if a page enforces Trusted Types without a default policy. | 2 | 2 | Open |
@@ -113,7 +113,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#23324](https://github.com/react/react/issues/23324) | A form with an input named nodeName, or a global variable with that name, crashes events and hydration. | 2 | 2 | Open |
 | [#22214](https://github.com/react/react/issues/22214) | After a component calls renderToString, its next hook throws. | 2 | 2 | Fixed in [`0df7b29`](https://github.com/sebmck/react/commit/0df7b29069) |
 | [#16416](https://github.com/react/react/issues/16416) | Calling renderToString inside of useMemo while rendering on the server throws. | 2 | 2 | Fixed in [`0df7b29`](https://github.com/sebmck/react/commit/0df7b29069) |
-| [#6284](https://github.com/react/react/issues/6284) | A field named "nodeName" makes the events of its form throw, and one with the id "style" takes the form's styles. | 2 | 2 | Open |
+| [#6284](https://github.com/react/react/issues/6284) | A field named "nodeName" makes the events of its form throw, and one with the id "style" takes the form's styles. | 2 | 2 | Fixed in [`cf24b02`](https://github.com/sebmck/react/commit/cf24b02957) |
 | [#37907](https://github.com/react/react/issues/37907) | Aborting a prerender that resumes another one gives up on a boundary instead of saving it for later. | 2 | 3 | Open |
 | [#24136](https://github.com/react/react/issues/24136) | A click in a portal inside of a shadow root calls the handlers of its React parents twice. | 2 | 3 | Open |
 | [#7135](https://github.com/react/react/issues/7135) | With one root inside of another, onMouseEnter and onMouseLeave are called when the mouse didn't enter or leave. | 2 | 3 | Open |
@@ -127,7 +127,7 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | [#22840](https://github.com/react/react/issues/22840) | Some code calls hasOwnProperty on objects instead of through the shared helper. | 1 | 1 | Open |
 | [#19848](https://github.com/react/react/issues/19848) | If the dependencies change size and contain a symbol, the warning itself throws a TypeError. | 1 | 1 | Fixed in [`0a6c130`](https://github.com/sebmck/react/commit/0a6c130468) |
 | [#16342](https://github.com/react/react/issues/16342) | [development only] A textarea doesn't warn when it changes from uncontrolled to controlled. | 1 | 1 | Open |
-| [#38521](https://github.com/react/react/issues/38521) | In experimental builds, a MediaStream as src of a video is turned into a string. | 1 | 2 | Open |
+| [#38521](https://github.com/react/react/issues/38521) | In experimental builds, a MediaStream as src of a video is turned into a string. | 1 | 2 | Fixed in [`07b5633`](https://github.com/sebmck/react/commit/07b56338fd) |
 | [#17064](https://github.com/react/react/issues/17064) | With one root inside of another, onMouseEnter is called again when moving between the two. | 1 | 3 | Open |
 
 ## Probably fixed already
@@ -136,7 +136,7 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
-| [#38232](https://github.com/react/react/issues/38232) | Adding many siblings to a list in one commit takes time quadratic to its length. | 4 | 1 | Open |
+| [#38232](https://github.com/react/react/issues/38232) | Adding many siblings to a list in one commit takes time quadratic to its length. | 4 | 1 | Fixed in [`16a0f24`](https://github.com/sebmck/react/commit/16a0f24dd6) |
 | [#37967](https://github.com/react/react/issues/37967) | An update made during render is lost if an earlier update with the same value is still queued at another priority. | 4 | 1 | Open |
 | [#37556](https://github.com/react/react/issues/37556) | Three sibling boundaries that throw promises render in an endless loop until their data arrives, also in production. | 4 | 1 | Open |
 | [#11566](https://github.com/react/react/issues/11566) | The umbrella for continuing interrupted renders instead of starting over. | 4 | 1 | Open |
@@ -167,7 +167,7 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
 | [#1159](https://github.com/react/react/issues/1159) | [most reports from Chrome, also on iPhones] Autofilled values don't reach the state if the browser fills them in without events, or before React is there. | 4 | 3 | Open |
-| [#36229](https://github.com/react/react/issues/36229) | Every input is written to again when its parent renders, also if none of its props changed. | 3 | 2 | Open |
+| [#36229](https://github.com/react/react/issues/36229) | Every input is written to again when its parent renders, also if none of its props changed. | 3 | 2 | Fixed in [`c333b66`](https://github.com/sebmck/react/commit/c333b66a57) |
 | [#24232](https://github.com/react/react/issues/24232) | renderToPipeableStream had less throughput than renderToString. | 3 | 2 | Open |
 | [#22692](https://github.com/react/react/issues/22692) | A context change in a layout effect right after hydration threw away the HTML of a boundary. | 3 | 2 | Open |
 | [#38106](https://github.com/react/react/issues/38106) | In development, the list of async operations on the server grows for as long as it runs. | 3 | 3 | Open |

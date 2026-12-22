@@ -92,6 +92,13 @@ async function withNewPage(script, callback) {
   try {
     const page = await browser.newPage();
     await page.setContent('<body></body>');
+    // Only what was created recently. If the browser has to collect everything it can, with
+    // HeapProfiler.collectGarbage, it also throws away what it knows about the code. That
+    // can make the faster of two builds look slower.
+    await page.evaluate(() => {
+      window.collectRecentGarbage = () =>
+        window.gc({type: 'minor', execution: 'sync'});
+    });
     await page.addScriptTag({content: script});
     return await callback(page);
   } finally {
@@ -123,6 +130,32 @@ function getTypicalDuration(durations) {
     : (getLowerQuartile(even) + getLowerQuartile(odd)) / 2;
 }
 
+// Two builds that are the same can still take different times. With other work on the
+// machine, the processor gets less done in the same time, and that changes from one minute
+// to the next. So the first build is always measured a second time, as if it was another
+// one.
+function addCopy(builds) {
+  return [...builds, {...builds[0], name: `${builds[0].name} again`}];
+}
+
+// Says how many times faster a build is than the first one. The runs of each build are in
+// the order of the rounds, and the last ones are those of the copy. This compares the
+// builds within each round, because those ran right after each other. If the copy was as
+// far off in any round, this says that it's unclear.
+function describeSpeedup(runs, index) {
+  const getRatios = i => runs[0].map((ms, round) => ms / runs[i][round]);
+  const speedup = getMedian(getRatios(index));
+  const ofCopy = getRatios(runs.length - 1);
+  const isUnclear =
+    index !== runs.length - 1 &&
+    speedup >= Math.min(1, ...ofCopy) &&
+    speedup <= Math.max(1, ...ofCopy);
+  return `${speedup.toFixed(2)}x${isUnclear ? '?' : ' '}`.padStart(9);
+}
+
+const UNCLEAR =
+  '? means that the first build differed from itself by as much, so this could be chance.';
+
 const savedRuns = {};
 
 // With JSON=<file>, the benchmarks also write down each run, for each build.
@@ -137,6 +170,9 @@ function saveRuns(label, builds, runs) {
 }
 
 module.exports = {
+  UNCLEAR,
+  addCopy,
+  describeSpeedup,
   findBuilds,
   bundleWithBuild,
   withNewPage,

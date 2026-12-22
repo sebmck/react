@@ -40,6 +40,33 @@ const pendingOperations: Map<number, AsyncSequence> = __DEV__
 // Keep the last resolved await as a workaround for async functions missing data.
 let lastRanAwait: null | AwaitNode = null;
 
+// Work that never ends, like a loop that waits for messages, would otherwise keep
+// everything it ever awaited in memory. A chain longer than this is cut, so what
+// a render awaited before that is missing in its debug info.
+const MAX_DEPTH = 1000;
+
+// Call this whenever a node gets a link to another one.
+function limitDepth(node: AsyncSequence): void {
+  const awaited = node.awaited;
+  const previous = node.previous;
+  let depth = 0;
+  if (awaited !== null) {
+    if (awaited.depth < MAX_DEPTH) {
+      depth = awaited.depth + 1;
+    } else {
+      node.awaited = null;
+    }
+  }
+  if (previous !== null) {
+    if (previous.depth < MAX_DEPTH) {
+      depth = Math.max(depth, previous.depth + 1);
+    } else {
+      node.previous = null;
+    }
+  }
+  node.depth = depth;
+}
+
 function resolvePromiseOrAwaitNode(
   unresolvedNode: UnresolvedAwaitNode | UnresolvedPromiseNode,
   endTime: number,
@@ -49,6 +76,8 @@ function resolvePromiseOrAwaitNode(
     unresolvedNode.tag === UNRESOLVED_PROMISE_NODE ? PROMISE_NODE : AWAIT_NODE
   ) as any;
   resolvedNode.end = endTime;
+  // What it awaited can have a longer chain now than when we started to wait.
+  limitDepth(resolvedNode);
   return resolvedNode;
 }
 
@@ -123,6 +152,7 @@ export function initAsyncDebugInfo(): void {
               promise: promiseRef,
               awaited: trigger, // The thing we're awaiting on. Might get overrriden when we resolve.
               previous: current === undefined ? null : current, // The path that led us here.
+              depth: 0,
             } as UnresolvedAwaitNode;
           } else {
             const owner = resolveOwner();
@@ -139,6 +169,7 @@ export function initAsyncDebugInfo(): void {
                   ? null // It might get overridden when we resolve.
                   : trigger,
               previous: null,
+              depth: 0,
             } as UnresolvedPromiseNode;
           }
         } else if (
@@ -177,6 +208,7 @@ export function initAsyncDebugInfo(): void {
               promise: null,
               awaited: null,
               previous: null,
+              depth: 0,
             } as IONode;
           } else if (
             trigger.tag === AWAIT_NODE ||
@@ -194,11 +226,15 @@ export function initAsyncDebugInfo(): void {
               promise: null,
               awaited: null,
               previous: trigger,
+              depth: 0,
             } as IONode;
           } else {
             // Otherwise, this is just a continuation of the same I/O sequence.
             node = trigger;
           }
+        }
+        if (node !== trigger) {
+          limitDepth(node);
         }
         pendingOperations.set(asyncId, node);
       },
@@ -228,6 +264,7 @@ export function initAsyncDebugInfo(): void {
                   promise: ioNode.promise,
                   awaited: ioNode.awaited,
                   previous: ioNode.previous,
+                  depth: ioNode.depth,
                 };
                 pendingOperations.set(asyncId, clonedNode);
               }
@@ -259,6 +296,7 @@ export function initAsyncDebugInfo(): void {
               // This is not perfect because there could potentially be other microtasks getting in
               // between.
               resolvedNode.previous = lastRanAwait;
+              limitDepth(resolvedNode);
               lastRanAwait = null;
               break;
             }
@@ -301,6 +339,7 @@ export function initAsyncDebugInfo(): void {
               // For a Promise we just override the await. We're not interested in
               // what created the Promise itself.
               resolvedNode.awaited = awaited === undefined ? null : awaited;
+              limitDepth(resolvedNode);
             } else {
               // For an await, there's really two things awaited here. It's the trigger
               // that .then() was called on but there seems to also be something else
@@ -318,6 +357,7 @@ export function initAsyncDebugInfo(): void {
                   promise: resolvedNode.promise,
                   awaited: resolvedNode.awaited,
                   previous: resolvedNode.previous,
+                  depth: resolvedNode.depth,
                 };
                 // We started awaiting on the callback when the original .then() resolved.
                 resolvedNode.start = resolvedNode.end;
@@ -325,6 +365,7 @@ export function initAsyncDebugInfo(): void {
                 resolvedNode.end = performance.now();
                 resolvedNode.previous = clonedNode;
                 resolvedNode.awaited = awaited;
+                limitDepth(resolvedNode);
               }
             }
           }

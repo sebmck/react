@@ -1715,6 +1715,7 @@ function pushAttribute(
       }
       return;
     }
+    case 'credentialless':
     case 'inert': {
       if (__DEV__) {
         if (value === '' && !didWarnForNewBooleanPropsWithEmptyValue[name]) {
@@ -1734,7 +1735,6 @@ function pushAttribute(
     case 'async':
     case 'autoPlay':
     case 'controls':
-    case 'credentialless':
     case 'default':
     case 'defer':
     case 'disabled':
@@ -6977,6 +6977,7 @@ export function emitEarlyPreloads(
       // Even if onHeaders throws we don't want to call this again so
       // we drop the headers state from this point onwards.
       renderState.headers = null;
+      renderState.onHeaders = undefined;
 
       let linkHeader = headers.preconnects;
       if (headers.fontPreloads) {

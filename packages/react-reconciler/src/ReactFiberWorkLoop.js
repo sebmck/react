@@ -32,7 +32,6 @@ import {
 } from 'shared/ReactSuspenseThrottle';
 import type {
   Resource,
-  ViewTransitionInstance,
   RunningViewTransition,
   GestureTimeline,
   SuspendedState,
@@ -278,7 +277,7 @@ import {
 import {
   resetHooksAfterThrow,
   resetHooksOnUnwind,
-  ContextOnlyDispatcher,
+  HooksDispatcher,
 } from './ReactFiberHooks';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {DefaultAsyncDispatcher} from './ReactFiberAsyncDispatcher';
@@ -990,13 +989,24 @@ export function requestDeferredLane(): Lane {
 
 export function scheduleViewTransitionEvent(
   fiber: Fiber,
-  callback: ?(
-    instance: ViewTransitionInstance,
-    types: Array<string>,
-  ) => void | (() => void),
+  // If it's for a gesture, it gets the timeline and options first.
+  callback: any,
+  gesture: boolean,
 ): void {
   if (enableViewTransition) {
     if (callback != null) {
+      if (enableGestureTransition && gesture) {
+        const applyingGesture = pendingEffectsRoot.pendingGestures;
+        if (applyingGesture === null) {
+          return;
+        }
+        const timeline: GestureTimeline = applyingGesture.provider;
+        const options: GestureOptionsRequired = {
+          rangeStart: applyingGesture.rangeStart,
+          rangeEnd: applyingGesture.rangeEnd,
+        };
+        callback = callback.bind(null, timeline, options);
+      }
       const state: ViewTransitionState = fiber.stateNode;
       let instance = state.ref;
       if (instance === null) {
@@ -1008,42 +1018,6 @@ export function scheduleViewTransitionEvent(
         pendingViewTransitionEvents = [];
       }
       pendingViewTransitionEvents.push(callback.bind(null, instance));
-    }
-  }
-}
-
-export function scheduleGestureTransitionEvent(
-  fiber: Fiber,
-  callback: ?(
-    timeline: GestureTimeline,
-    options: GestureOptionsRequired,
-    instance: ViewTransitionInstance,
-    types: Array<string>,
-  ) => void | (() => void),
-): void {
-  if (enableGestureTransition) {
-    if (callback != null) {
-      const applyingGesture = pendingEffectsRoot.pendingGestures;
-      if (applyingGesture !== null) {
-        const state: ViewTransitionState = fiber.stateNode;
-        let instance = state.ref;
-        if (instance === null) {
-          instance = state.ref = createViewTransitionInstance(
-            getViewTransitionName(fiber.memoizedProps, state),
-          );
-        }
-        const timeline = applyingGesture.provider;
-        const options = {
-          rangeStart: applyingGesture.rangeStart,
-          rangeEnd: applyingGesture.rangeEnd,
-        };
-        if (pendingViewTransitionEvents === null) {
-          pendingViewTransitionEvents = [];
-        }
-        pendingViewTransitionEvents.push(
-          callback.bind(null, timeline, options, instance),
-        );
-      }
     }
   }
 }
@@ -1246,8 +1220,8 @@ export function performWorkOnRoot(
     checkIfRootIsPrerendering(root, lanes);
 
   let exitStatus: RootExitStatus = shouldTimeSlice
-    ? renderRootConcurrent(root, lanes)
-    : renderRootSync(root, lanes, true);
+    ? renderRoot(root, lanes, true, false)
+    : renderRoot(root, lanes, false, true);
 
   // If this continued a paused render, other things happened in between, even if
   // the rest of it didn't yield.
@@ -1307,7 +1281,7 @@ export function performWorkOnRoot(
         // A store was mutated in an interleaved event. Render again,
         // synchronously, to block further mutations. This only renders the
         // components that read an outdated value, if it can continue.
-        exitStatus = renderRootSync(root, lanes, false);
+        exitStatus = renderRoot(root, lanes, false, false);
         // We assume the tree is now consistent because we didn't yield to any
         // concurrent events.
         renderWasConcurrent = false;
@@ -1356,7 +1330,7 @@ export function performWorkOnRoot(
               // an error that stays. So go back to what that rendered.
               lanes = errorRetryLanes;
               discardUncommittedRenders(root);
-              exitStatus = renderRootSync(root, lanes, false);
+              exitStatus = renderRoot(root, lanes, false, false);
               workInProgressRootRecoverableErrors = recoverableErrors;
               workInProgressRootInterleavedUpdatedLanes = interleavedLanes;
             }
@@ -1448,7 +1422,7 @@ function recoverFromConcurrentError(
     // The shell failed to hydrate. Set a flag to force a client rendering
     // during the next attempt. To do this, we call prepareFreshStack now
     // to create the root work-in-progress fiber. This is a bit weird in terms
-    // of factoring, because it relies on renderRootSync not calling
+    // of factoring, because it relies on renderRoot not calling
     // prepareFreshStack again in the call below, which happens because the
     // root and lanes haven't changed.
     //
@@ -1461,7 +1435,7 @@ function recoverFromConcurrentError(
   }
 
   const prevShellSuspendCounter = root.shellSuspendCounter;
-  const exitStatus = renderRootSync(root, errorRetryLanes, false);
+  const exitStatus = renderRoot(root, errorRetryLanes, false, false);
   if (exitStatus === RootSuspendedAtTheShell) {
     // The retry unwound to the root without completing (e.g. something
     // suspended in the shell), so the tree is incomplete and must not be
@@ -2790,12 +2764,12 @@ export function shouldRemainOnPreviousScreen(): boolean {
 
 function pushDispatcher(container: any) {
   const prevDispatcher = ReactSharedInternals.H;
-  ReactSharedInternals.H = ContextOnlyDispatcher;
+  ReactSharedInternals.H = HooksDispatcher;
   if (prevDispatcher === null) {
     // The React isomorphic package does not include a default dispatcher.
     // Instead the first renderer will lazily attach one, in order to give
     // nicer error messages.
-    return ContextOnlyDispatcher;
+    return HooksDispatcher;
   } else {
     return prevDispatcher;
   }
@@ -2919,13 +2893,11 @@ export function renderHasNotSuspendedYet(): boolean {
   return workInProgressRootExitStatus === RootInProgress;
 }
 
-// TODO: Over time, this function and renderRootConcurrent have become more
-// and more similar. Not sure it makes sense to maintain forked paths. Consider
-// unifying them again.
-function renderRootSync(
+function renderRoot(
   root: FiberRoot,
   lanes: Lanes,
-  shouldYieldForPrerendering: boolean,
+  isConcurrent: boolean,
+  shouldYieldForPrerendering: boolean, // Only for synchronous renders
 ): RootExitStatus {
   const prevExecutionContext = executionContext;
   executionContext |= RenderContext;
@@ -2952,7 +2924,17 @@ function renderRootSync(
     }
 
     workInProgressTransitions = getTransitionsForLanes(root, lanes);
+
+    if (isConcurrent) {
+      resetRenderTimer();
+    }
     prepareFreshStack(root, lanes);
+  } else if (isConcurrent) {
+    // This is a continuation of an existing work-in-progress.
+    //
+    // If we were previously in prerendering mode, check if we received any new
+    // data during an interleaved event.
+    workInProgressRootIsPrerendering = checkIfRootIsPrerendering(root, lanes);
   }
 
   if (enableSchedulingProfiler) {
@@ -2960,73 +2942,183 @@ function renderRootSync(
   }
 
   let didSuspendInShell = false;
-  let exitStatus = workInProgressRootExitStatus;
+  let didYieldForPrerendering = false;
   outer: do {
     try {
       if (
         workInProgressSuspendedReason !== NotSuspended &&
         workInProgress !== null
       ) {
-        // The work loop is suspended. During a synchronous render, we don't
-        // yield to the main thread. Immediately unwind the stack. This will
-        // trigger either a fallback or an error boundary.
+        // The work loop is suspended. We need to either unwind the stack or
+        // replay the suspended component. During a synchronous render, we don't
+        // yield to the main thread, so we always unwind it immediately.
         // TODO: For discrete and "default" updates (anything that's not
         // flushSync), we want to wait for the microtasks the flush before
-        // unwinding. Will probably implement this using renderRootConcurrent,
-        // or merge renderRootSync and renderRootConcurrent into the same
-        // function and fork the behavior some other way.
+        // unwinding.
         const unitOfWork = workInProgress;
         const thrownValue = workInProgressThrownValue;
-        switch (workInProgressSuspendedReason) {
-          case SuspendedOnHydration: {
-            // Selective hydration. An update flowed into a dehydrated tree.
-            // Interrupt the current render so the work loop can switch to the
-            // hydration lane.
-            // TODO: I think we might not need to reset the stack here; we can
-            // just yield and reset the stack when we re-enter the work loop,
-            // like normal.
-            pauseForHydration(root, lanes, unitOfWork);
-            resetWorkInProgressStack();
-            exitStatus = RootSuspendedAtTheShell;
-            break outer;
+        const reason: SuspendedReason = workInProgressSuspendedReason;
+        const didSuspendOnPromise =
+          reason === SuspendedOnImmediate ||
+          reason === SuspendedOnData ||
+          reason === SuspendedOnAction ||
+          reason === SuspendedOnDeprecatedThrowPromise;
+        let isHandled = false;
+        let canReplay = false;
+        if (reason === SuspendedOnHydration) {
+          // Selective hydration. An update flowed into a dehydrated tree.
+          // Interrupt the current render so the work loop can switch to the
+          // hydration lane.
+          // TODO: I think we might not need to reset the stack here; we can
+          // just yield and reset the stack when we re-enter the work loop,
+          // like normal.
+          pauseForHydration(root, lanes, unitOfWork);
+          resetWorkInProgressStack();
+          workInProgressRootExitStatus = RootSuspendedAtTheShell;
+          break outer;
+        }
+        if (!isConcurrent) {
+          if (didSuspendOnPromise && getSuspenseHandler() === null) {
+            didSuspendInShell = true;
           }
-          case SuspendedOnImmediate:
-          case SuspendedOnData:
-          case SuspendedOnAction:
-          case SuspendedOnDeprecatedThrowPromise: {
-            if (getSuspenseHandler() === null) {
-              didSuspendInShell = true;
-            }
-            const reason = workInProgressSuspendedReason;
-            workInProgressSuspendedReason = NotSuspended;
-            workInProgressThrownValue = null;
-            throwAndUnwindWorkLoop(root, unitOfWork, thrownValue, reason);
-            if (
-              shouldYieldForPrerendering &&
-              workInProgressRootIsPrerendering
-            ) {
-              // We've switched into prerendering mode. This implies that we
-              // suspended outside of a Suspense boundary, which means this
-              // render will be blocked from committing. Yield to the main
-              // thread so we can switch to prerendering using the concurrent
-              // work loop.
-              exitStatus = RootInProgress;
+        } else {
+          switch (reason) {
+            case SuspendedOnData:
+            case SuspendedOnAction: {
+              const thenable: Thenable<mixed> = thrownValue as any;
+              if (isThenableResolved(thenable)) {
+                // The data resolved. Try rendering the component again.
+                canReplay = true;
+                break;
+              }
+              // The work loop is suspended on data. We should wait for it to
+              // resolve before continuing to render.
+              // TODO: Handle the case where the promise resolves synchronously.
+              // Usually this is handled when we instrument the promise to add a
+              // `status` field, but if the promise already has a status, we won't
+              // have added a listener until right here.
+              const onResolution = () => {
+                // Check if the root is still suspended on this promise.
+                if (
+                  (workInProgressSuspendedReason === SuspendedOnData ||
+                    workInProgressSuspendedReason === SuspendedOnAction) &&
+                  workInProgressRoot === root
+                ) {
+                  // Mark the root as ready to continue rendering.
+                  workInProgressSuspendedReason = SuspendedAndReadyToContinue;
+                }
+                // Ensure the root is scheduled. We should do this even if we're
+                // currently working on a different root, so that we resume
+                // rendering later.
+                ensureRootIsScheduled(root);
+              };
+              thenable.then(onResolution, onResolution);
               break outer;
             }
-            break;
+            case SuspendedOnImmediate: {
+              // If this fiber just suspended, it's possible the data is already
+              // cached. Yield to the main thread to give it a chance to ping. If
+              // it does, we can retry immediately without unwinding the stack.
+              workInProgressSuspendedReason = SuspendedAndReadyToContinue;
+              break outer;
+            }
+            case SuspendedOnInstance: {
+              workInProgressSuspendedReason =
+                SuspendedOnInstanceAndReadyToContinue;
+              break outer;
+            }
+            case SuspendedAndReadyToContinue: {
+              // If the data resolved, try rendering the component again.
+              canReplay = isThenableResolved(thrownValue as any);
+              break;
+            }
+            case SuspendedOnInstanceAndReadyToContinue: {
+              let resource: null | Resource = null;
+              switch (workInProgress.tag) {
+                case HostHoistable: {
+                  resource = workInProgress.memoizedState;
+                }
+                // intentional fallthrough
+                case HostComponent:
+                case HostSingleton: {
+                  // Before unwinding the stack, check one more time if the
+                  // instance is ready. It may have loaded when React yielded to
+                  // the main thread.
+
+                  // Assigning this to a constant so Flow knows the binding won't
+                  // be mutated by `preloadInstance`.
+                  const hostFiber = workInProgress;
+                  const type = hostFiber.type;
+                  const props = hostFiber.pendingProps;
+                  const isReady = resource
+                    ? preloadResource(resource)
+                    : preloadInstance(hostFiber.stateNode, type, props);
+                  if (isReady) {
+                    // The data resolved. Resume the work loop as if nothing
+                    // suspended. Unlike when a user component suspends, we don't
+                    // have to replay anything because the host fiber
+                    // already completed.
+                    isHandled = true;
+                    completeResumedUnitOfWork(hostFiber);
+                  }
+                  break;
+                }
+                default: {
+                  // This will fail gracefully but it's not correct, so log a
+                  // warning in dev.
+                  if (__DEV__) {
+                    console.error(
+                      'Unexpected type of fiber triggered a suspensey commit. ' +
+                        'This is a bug in React.',
+                    );
+                  }
+                  break;
+                }
+              }
+              break;
+            }
+            // An old implementation that uses the `throw promise` pattern always
+            // unwinds. The newer replaying behavior can cause subtle issues like
+            // infinite ping loops.
           }
-          default: {
-            // Unwind then continue with the normal work loop.
-            const reason = workInProgressSuspendedReason;
-            workInProgressSuspendedReason = NotSuspended;
-            workInProgressThrownValue = null;
-            throwAndUnwindWorkLoop(root, unitOfWork, thrownValue, reason);
-            break;
+        }
+        workInProgressSuspendedReason = NotSuspended;
+        workInProgressThrownValue = null;
+        if (canReplay) {
+          replaySuspendedUnitOfWork(unitOfWork);
+        } else if (!isHandled) {
+          // Unwind then continue with the normal work loop.
+          throwAndUnwindWorkLoop(root, unitOfWork, thrownValue, reason);
+          if (
+            shouldYieldForPrerendering &&
+            didSuspendOnPromise &&
+            workInProgressRootIsPrerendering
+          ) {
+            // We've switched into prerendering mode. This implies that we
+            // suspended outside of a Suspense boundary, which means this
+            // render will be blocked from committing. Yield to the main
+            // thread so we can switch to prerendering using the concurrent
+            // work loop.
+            didYieldForPrerendering = true;
+            break outer;
           }
         }
       }
-      workLoopSync();
-      exitStatus = workInProgressRootExitStatus;
+
+      if (!isConcurrent) {
+        workLoopSync();
+      } else if (__DEV__ && ReactSharedInternals.actQueue !== null) {
+        // `act` special case: If we're inside an `act` scope, don't consult
+        // `shouldYield`. Always keep working until the render is complete.
+        // This is not just an optimization: in a unit test environment, we
+        // can't trust the result of `shouldYield`, because the host I/O is
+        // likely mocked.
+        workLoopSync();
+      } else if (enableThrottledScheduling) {
+        workLoopConcurrent(includesNonIdleWork(lanes));
+      } else {
+        workLoopConcurrentByScheduler();
+      }
       break;
     } catch (thrownValue) {
       handleThrow(root, thrownValue);
@@ -3050,26 +3142,32 @@ function renderRootSync(
   popAsyncDispatcher(prevAsyncDispatcher);
 
   if (enableSchedulingProfiler) {
-    markRenderStopped();
+    if (isConcurrent && workInProgress !== null) {
+      markRenderYielded();
+    } else {
+      markRenderStopped();
+    }
   }
 
+  // Check if the tree has completed.
   if (workInProgress !== null) {
-    // Did not complete the tree. This can happen if something suspended in
-    // the shell.
-  } else {
-    // Normal case. We completed the whole tree.
-
-    markRenderFinished(root, lanes);
-
-    // Set this to null to indicate there's no in-progress render.
-    workInProgressRoot = null;
-    workInProgressRootRenderLanes = NoLanes;
-
-    // Don't process the queue of concurrent updates yet. See the comment in
-    // flushMutationEffects.
+    // Still work remaining.
+    return RootInProgress;
   }
 
-  return exitStatus;
+  // Completed the tree.
+  markRenderFinished(root, lanes);
+
+  // Set this to null to indicate there's no in-progress render.
+  workInProgressRoot = null;
+  workInProgressRootRenderLanes = NoLanes;
+
+  // Don't process the queue of concurrent updates yet. See the comment in
+  // flushMutationEffects.
+
+  return didYieldForPrerendering
+    ? RootInProgress
+    : workInProgressRootExitStatus;
 }
 
 // The work loop is an extremely hot path. Tell Closure not to inline it.
@@ -3079,285 +3177,6 @@ function workLoopSync() {
   // Perform work without checking if we need to yield between fiber.
   while (workInProgress !== null) {
     performUnitOfWork(workInProgress);
-  }
-}
-
-function renderRootConcurrent(root: FiberRoot, lanes: Lanes): RootExitStatus {
-  const prevExecutionContext = executionContext;
-  executionContext |= RenderContext;
-  const prevDispatcher = pushDispatcher(root.containerInfo);
-  const prevAsyncDispatcher = pushAsyncDispatcher();
-
-  // If the root or lanes have changed, throw out the existing stack
-  // and prepare a fresh one. Otherwise we'll continue where we left off.
-  if (workInProgressRoot !== root || workInProgressRootRenderLanes !== lanes) {
-    if (enableUpdaterTracking) {
-      if (isDevToolsPresent) {
-        const memoizedUpdaters = root.memoizedUpdaters;
-        if (memoizedUpdaters.size > 0) {
-          restorePendingUpdaters(root, workInProgressRootRenderLanes);
-          memoizedUpdaters.clear();
-        }
-
-        // At this point, move Fibers that scheduled the upcoming work from the Map to the Set.
-        // If we bailout on this work, we'll move them back (like above).
-        // It's important to move them now in case the work spawns more work at the same priority with different updaters.
-        // That way we can keep the current update and future updates separate.
-        movePendingFibersToMemoized(root, lanes);
-      }
-    }
-
-    workInProgressTransitions = getTransitionsForLanes(root, lanes);
-
-    resetRenderTimer();
-    prepareFreshStack(root, lanes);
-  } else {
-    // This is a continuation of an existing work-in-progress.
-    //
-    // If we were previously in prerendering mode, check if we received any new
-    // data during an interleaved event.
-    workInProgressRootIsPrerendering = checkIfRootIsPrerendering(root, lanes);
-  }
-
-  if (enableSchedulingProfiler) {
-    markRenderStarted(lanes);
-  }
-
-  outer: do {
-    try {
-      if (
-        workInProgressSuspendedReason !== NotSuspended &&
-        workInProgress !== null
-      ) {
-        // The work loop is suspended. We need to either unwind the stack or
-        // replay the suspended component.
-        const unitOfWork = workInProgress;
-        const thrownValue = workInProgressThrownValue;
-        resumeOrUnwind: switch (workInProgressSuspendedReason) {
-          case SuspendedOnError: {
-            // Unwind then continue with the normal work loop.
-            workInProgressSuspendedReason = NotSuspended;
-            workInProgressThrownValue = null;
-            throwAndUnwindWorkLoop(
-              root,
-              unitOfWork,
-              thrownValue,
-              SuspendedOnError,
-            );
-            break;
-          }
-          case SuspendedOnData:
-          case SuspendedOnAction: {
-            const thenable: Thenable<mixed> = thrownValue as any;
-            if (isThenableResolved(thenable)) {
-              // The data resolved. Try rendering the component again.
-              workInProgressSuspendedReason = NotSuspended;
-              workInProgressThrownValue = null;
-              replaySuspendedUnitOfWork(unitOfWork);
-              break;
-            }
-            // The work loop is suspended on data. We should wait for it to
-            // resolve before continuing to render.
-            // TODO: Handle the case where the promise resolves synchronously.
-            // Usually this is handled when we instrument the promise to add a
-            // `status` field, but if the promise already has a status, we won't
-            // have added a listener until right here.
-            const onResolution = () => {
-              // Check if the root is still suspended on this promise.
-              if (
-                (workInProgressSuspendedReason === SuspendedOnData ||
-                  workInProgressSuspendedReason === SuspendedOnAction) &&
-                workInProgressRoot === root
-              ) {
-                // Mark the root as ready to continue rendering.
-                workInProgressSuspendedReason = SuspendedAndReadyToContinue;
-              }
-              // Ensure the root is scheduled. We should do this even if we're
-              // currently working on a different root, so that we resume
-              // rendering later.
-              ensureRootIsScheduled(root);
-            };
-            thenable.then(onResolution, onResolution);
-            break outer;
-          }
-          case SuspendedOnImmediate: {
-            // If this fiber just suspended, it's possible the data is already
-            // cached. Yield to the main thread to give it a chance to ping. If
-            // it does, we can retry immediately without unwinding the stack.
-            workInProgressSuspendedReason = SuspendedAndReadyToContinue;
-            break outer;
-          }
-          case SuspendedOnInstance: {
-            workInProgressSuspendedReason =
-              SuspendedOnInstanceAndReadyToContinue;
-            break outer;
-          }
-          case SuspendedAndReadyToContinue: {
-            const thenable: Thenable<mixed> = thrownValue as any;
-            if (isThenableResolved(thenable)) {
-              // The data resolved. Try rendering the component again.
-              workInProgressSuspendedReason = NotSuspended;
-              workInProgressThrownValue = null;
-              replaySuspendedUnitOfWork(unitOfWork);
-            } else {
-              // Otherwise, unwind then continue with the normal work loop.
-              workInProgressSuspendedReason = NotSuspended;
-              workInProgressThrownValue = null;
-              throwAndUnwindWorkLoop(
-                root,
-                unitOfWork,
-                thrownValue,
-                SuspendedAndReadyToContinue,
-              );
-            }
-            break;
-          }
-          case SuspendedOnInstanceAndReadyToContinue: {
-            let resource: null | Resource = null;
-            switch (workInProgress.tag) {
-              case HostHoistable: {
-                resource = workInProgress.memoizedState;
-              }
-              // intentional fallthrough
-              case HostComponent:
-              case HostSingleton: {
-                // Before unwinding the stack, check one more time if the
-                // instance is ready. It may have loaded when React yielded to
-                // the main thread.
-
-                // Assigning this to a constant so Flow knows the binding won't
-                // be mutated by `preloadInstance`.
-                const hostFiber = workInProgress;
-                const type = hostFiber.type;
-                const props = hostFiber.pendingProps;
-                const isReady = resource
-                  ? preloadResource(resource)
-                  : preloadInstance(hostFiber.stateNode, type, props);
-                if (isReady) {
-                  // The data resolved. Resume the work loop as if nothing
-                  // suspended. Unlike when a user component suspends, we don't
-                  // have to replay anything because the host fiber
-                  // already completed.
-                  workInProgressSuspendedReason = NotSuspended;
-                  workInProgressThrownValue = null;
-                  const sibling = hostFiber.sibling;
-                  if (sibling !== null) {
-                    workInProgress = sibling;
-                  } else {
-                    const returnFiber = hostFiber.return;
-                    if (returnFiber !== null) {
-                      workInProgress = returnFiber;
-                      completeUnitOfWork(returnFiber);
-                    } else {
-                      workInProgress = null;
-                    }
-                  }
-                  break resumeOrUnwind;
-                }
-                break;
-              }
-              default: {
-                // This will fail gracefully but it's not correct, so log a
-                // warning in dev.
-                if (__DEV__) {
-                  console.error(
-                    'Unexpected type of fiber triggered a suspensey commit. ' +
-                      'This is a bug in React.',
-                  );
-                }
-                break;
-              }
-            }
-            // Otherwise, unwind then continue with the normal work loop.
-            workInProgressSuspendedReason = NotSuspended;
-            workInProgressThrownValue = null;
-            throwAndUnwindWorkLoop(
-              root,
-              unitOfWork,
-              thrownValue,
-              SuspendedOnInstanceAndReadyToContinue,
-            );
-            break;
-          }
-          case SuspendedOnDeprecatedThrowPromise: {
-            // Suspended by an old implementation that uses the `throw promise`
-            // pattern. The newer replaying behavior can cause subtle issues
-            // like infinite ping loops. So we maintain the old behavior and
-            // always unwind.
-            workInProgressSuspendedReason = NotSuspended;
-            workInProgressThrownValue = null;
-            throwAndUnwindWorkLoop(
-              root,
-              unitOfWork,
-              thrownValue,
-              SuspendedOnDeprecatedThrowPromise,
-            );
-            break;
-          }
-          case SuspendedOnHydration: {
-            // Selective hydration. An update flowed into a dehydrated tree.
-            // Interrupt the current render so the work loop can switch to the
-            // hydration lane.
-            pauseForHydration(root, lanes, unitOfWork);
-            resetWorkInProgressStack();
-            workInProgressRootExitStatus = RootSuspendedAtTheShell;
-            break outer;
-          }
-          default: {
-            throw new Error(
-              'Unexpected SuspendedReason. This is a bug in React.',
-            );
-          }
-        }
-      }
-
-      if (__DEV__ && ReactSharedInternals.actQueue !== null) {
-        // `act` special case: If we're inside an `act` scope, don't consult
-        // `shouldYield`. Always keep working until the render is complete.
-        // This is not just an optimization: in a unit test environment, we
-        // can't trust the result of `shouldYield`, because the host I/O is
-        // likely mocked.
-        workLoopSync();
-      } else if (enableThrottledScheduling) {
-        workLoopConcurrent(includesNonIdleWork(lanes));
-      } else {
-        workLoopConcurrentByScheduler();
-      }
-      break;
-    } catch (thrownValue) {
-      handleThrow(root, thrownValue);
-    }
-  } while (true);
-  resetContextDependencies();
-
-  popDispatcher(prevDispatcher);
-  popAsyncDispatcher(prevAsyncDispatcher);
-  executionContext = prevExecutionContext;
-
-  // Check if the tree has completed.
-  if (workInProgress !== null) {
-    // Still work remaining.
-    if (enableSchedulingProfiler) {
-      markRenderYielded();
-    }
-    return RootInProgress;
-  } else {
-    // Completed the tree.
-    if (enableSchedulingProfiler) {
-      markRenderStopped();
-    }
-
-    markRenderFinished(root, lanes);
-
-    // Set this to null to indicate there's no in-progress render.
-    workInProgressRoot = null;
-    workInProgressRootRenderLanes = NoLanes;
-
-    // Don't process the queue of concurrent updates yet. See the comment in
-    // flushMutationEffects.
-
-    // Return the final exit status.
-    return workInProgressRootExitStatus;
   }
 }
 
@@ -4634,6 +4453,26 @@ function flushLayoutEffects(): void {
   pendingEffectsStatus = PENDING_AFTER_MUTATION_PHASE;
 }
 
+function runViewTransitionEvents(
+  transition: RunningViewTransition | null,
+): void {
+  const pendingEvents = pendingViewTransitionEvents;
+  const types = pendingTransitionTypes || [];
+  pendingTransitionTypes = null;
+  if (pendingEvents !== null) {
+    pendingViewTransitionEvents = null;
+    if (transition !== null) {
+      for (let i = 0; i < pendingEvents.length; i++) {
+        const viewTransitionEvent = pendingEvents[i];
+        const cleanup = viewTransitionEvent(types);
+        if (cleanup !== undefined) {
+          addViewTransitionFinishedListener(transition, cleanup);
+        }
+      }
+    }
+  }
+}
+
 function flushSpawnedWork(): void {
   if (
     pendingEffectsStatus !== PENDING_SPAWNED_WORK &&
@@ -4772,25 +4611,7 @@ function flushSpawnedWork(): void {
     // to start animating any pseudo-elements. We do this before flushing any passive
     // effects or spawned sync work since this is still part of the previous commit.
     // Even though conceptually it's like its own task between layout effets and passive.
-    const pendingEvents = pendingViewTransitionEvents;
-    let pendingTypes = pendingTransitionTypes;
-    pendingTransitionTypes = null;
-    if (pendingEvents !== null) {
-      pendingViewTransitionEvents = null;
-      if (pendingTypes === null) {
-        // Normalize the type. This is lazily created only for events.
-        pendingTypes = [];
-      }
-      if (committedViewTransition !== null) {
-        for (let i = 0; i < pendingEvents.length; i++) {
-          const viewTransitionEvent = pendingEvents[i];
-          const cleanup = viewTransitionEvent(pendingTypes);
-          if (cleanup !== undefined) {
-            addViewTransitionFinishedListener(committedViewTransition, cleanup);
-          }
-        }
-      }
-    }
+    runViewTransitionEvents(committedViewTransition);
   }
 
   // If the passive effects are the result of a discrete render, flush them
@@ -5065,29 +4886,10 @@ function flushGestureAnimations(): void {
     // We should now be after the startGestureTransition's .ready call which is late enough
     // to start animating any pseudo-elements. We have also already applied any adjustments
     // we do to the built-in animations which can now be read by the refs.
-    const pendingEvents = pendingViewTransitionEvents;
-    let pendingTypes = pendingTransitionTypes;
-    pendingTransitionTypes = null;
-    if (pendingEvents !== null) {
-      pendingViewTransitionEvents = null;
-      if (pendingTypes === null) {
-        // Normalize the type. This is lazily created only for events.
-        pendingTypes = [];
-      }
-      const appliedGesture = root.pendingGestures;
-      if (appliedGesture !== null) {
-        const runningTransition = appliedGesture.running;
-        if (runningTransition !== null) {
-          for (let i = 0; i < pendingEvents.length; i++) {
-            const viewTransitionEvent = pendingEvents[i];
-            const cleanup = viewTransitionEvent(pendingTypes);
-            if (cleanup !== undefined) {
-              addViewTransitionFinishedListener(runningTransition, cleanup);
-            }
-          }
-        }
-      }
-    }
+    const appliedGesture = root.pendingGestures;
+    runViewTransitionEvents(
+      appliedGesture !== null ? appliedGesture.running : null,
+    );
   }
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
@@ -5353,11 +5155,7 @@ function captureCommitPhaseErrorOnRoot(
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     recordEffectError(errorInfo);
   }
-  const update = createRootErrorUpdate(
-    rootFiber.stateNode,
-    errorInfo,
-    SyncLane as Lane,
-  );
+  const update = createRootErrorUpdate(rootFiber.stateNode, errorInfo);
   const root = enqueueUpdate(rootFiber, update, SyncLane as Lane);
   if (root !== null) {
     markRootUpdated(root, SyncLane);
@@ -5397,7 +5195,7 @@ export function captureCommitPhaseError(
         if (enableProfilerTimer && enableComponentPerformanceTrack) {
           recordEffectError(errorInfo);
         }
-        const update = createClassErrorUpdate(SyncLane as Lane);
+        const update = createClassErrorUpdate();
         const root = enqueueUpdate(fiber, update, SyncLane as Lane);
         if (root !== null) {
           initializeClassErrorUpdate(update, root, fiber, errorInfo);

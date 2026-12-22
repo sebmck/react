@@ -32,7 +32,7 @@ describe('updates without fibers', () => {
     Scheduler = require('scheduler');
   });
 
-  const {render} = getVersionedRenderImplementation();
+  const {render, getContainer} = getVersionedRenderImplementation();
 
   function createApp(create) {
     set = null;
@@ -312,5 +312,64 @@ describe('updates without fibers', () => {
       expect(printStore(store)).toBe(before);
       expect([1, 2].map(j => store.getElementAtIndex(j).id)).toEqual(ids);
     }
+  });
+
+  // @reactVersion >= 18.0
+  it('visits elements that have no fiber next to something that updates', () => {
+    const Leaf = ({value}) => <i>{value}</i>;
+    // Elements are filtered by default.
+    mount(value => (
+      <section>
+        <p>
+          <b>
+            <u /> text
+          </b>
+          text
+        </p>
+        <Leaf value={value} />
+        {value > 1 ? <Leaf key="added" value={value} /> : null}
+      </section>
+    ));
+    const before = printStore(store);
+    utils.act(() => set(1));
+    expect(printStore(store)).toBe(before);
+    utils.act(() => set(2));
+    expect(printStore(store)).toContain('<Leaf key="added">');
+    utils.act(() => set(3));
+    expect(printStore(store)).toContain('<Leaf key="added">');
+    utils.act(() => set(0));
+    expect(printStore(store)).toBe(before);
+  });
+
+  // @reactVersion >= 18.0
+  it('finds the component of elements that were added without a fiber', () => {
+    const App = ({value}) => (
+      <section>
+        {value > 0 ? <b title={value} /> : null}
+        <p>
+          {value > 1 ? (
+            <i>
+              <u />
+            </i>
+          ) : null}
+        </p>
+      </section>
+    );
+    for (let i = 0; i < 4; i++) {
+      utils.act(() => render(<App value={i} />));
+      const app = store.getElementAtIndex(0).id;
+      getContainer()
+        .querySelectorAll('*')
+        .forEach(node => {
+          expect(global.agent.getIDForHostInstance(node)?.id).toBe(app);
+        });
+    }
+    utils.act(() => render(null));
+    expect(store.numElements).toBe(0);
+    // Without any component, and removed without a fiber.
+    utils.act(() => render(<p title="p" />));
+    expect(store.roots).toHaveLength(1);
+    utils.act(() => render(null));
+    expect(store.roots).toHaveLength(0);
   });
 });

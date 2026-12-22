@@ -16,7 +16,7 @@ import type {
   ActivityProps,
   ReactKey,
 } from 'shared/ReactTypes';
-import type {Dependencies, Fiber} from './ReactInternalTypes';
+import type {Fiber} from './ReactInternalTypes';
 import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
@@ -129,25 +129,6 @@ if (__DEV__) {
     // TODO: Consider warning about bad polyfills
     hasBadMapPolyfill = true;
   }
-}
-
-// These are mutated during the render phase, so they can't be shared with the
-// current fiber.
-function cloneDependencies(
-  dependencies: Dependencies | null,
-): Dependencies | null {
-  return dependencies === null
-    ? null
-    : __DEV__
-      ? {
-          lanes: dependencies.lanes,
-          firstContext: dependencies.firstContext,
-          _debugThenableState: dependencies._debugThenableState,
-        }
-      : {
-          lanes: dependencies.lanes,
-          firstContext: dependencies.firstContext,
-        };
 }
 
 function FiberNode(
@@ -350,7 +331,7 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
   workInProgress.memoizedProps = current.memoizedProps;
   workInProgress.memoizedState = current.memoizedState;
   workInProgress.updateQueue = current.updateQueue;
-  workInProgress.dependencies = cloneDependencies(current.dependencies);
+  workInProgress.dependencies = current.dependencies;
   if (enableProfilerTimer) {
     // The actual times aren't reset. They add up over several passes.
     workInProgress.selfBaseDuration = current.selfBaseDuration;

@@ -102,22 +102,7 @@ describe('ReactDOMFizzServer', () => {
       SuspenseList = React.SuspenseList;
     }
     PropTypes = require('prop-types');
-    if (__VARIANT__) {
-      const originalConsoleError = console.error;
-      console.error = (error, ...args) => {
-        if (
-          typeof error !== 'string' ||
-          error.indexOf('ReactDOM.useFormState has been renamed') === -1
-        ) {
-          originalConsoleError(error, ...args);
-        }
-      };
-
-      // Remove after API is deleted.
-      useActionState = ReactDOM.useFormState;
-    } else {
-      useActionState = React.useActionState;
-    }
+    useActionState = React.useActionState;
 
     ({
       assertConsoleErrorDev,
@@ -7536,6 +7521,30 @@ describe('ReactDOMFizzServer', () => {
     expect(childRef.current).toBe(child);
   });
 
+  it('useFormState hydrates like useActionState', async () => {
+    function App() {
+      const [state] = ReactDOM.useFormState(s => s, 0);
+      return <div>{'State: ' + state}</div>;
+    }
+
+    await act(() => {
+      const {pipe} = renderToPipeableStream(<App />);
+      pipe(writable);
+    });
+    const div = container.firstChild;
+    expect(getVisibleChildren(container)).toEqual(<div>State: 0</div>);
+
+    ReactDOMClient.hydrateRoot(container, <App />);
+    await waitForAll([]);
+    assertConsoleErrorDev([
+      'ReactDOM.useFormState has been renamed to React.useActionState. ' +
+        'Please update App to use React.useActionState.\n' +
+        '    in App (at **)',
+    ]);
+    expect(container.firstChild).toBe(div);
+    expect(getVisibleChildren(container)).toEqual(<div>State: 0</div>);
+  });
+
   it("useActionState hydrates without a mismatch if there's a render phase update", async () => {
     async function action(state) {
       return state;
@@ -11016,5 +11025,181 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
         Sibling
       </main>,
     );
+  });
+
+  describe('in a page that nobody sees', () => {
+    let visibilityState;
+    beforeEach(() => {
+      visibilityState = 'hidden';
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => visibilityState,
+      });
+      // Browsers don't run any animation frames then.
+      global.requestAnimationFrame = window.requestAnimationFrame = () => {};
+    });
+
+    function App() {
+      return (
+        <div>
+          <Suspense fallback="Loading A">
+            <AsyncText text="A" />
+          </Suspense>
+          <Suspense fallback="Loading B">
+            <AsyncText text="B" />
+          </Suspense>
+        </div>
+      );
+    }
+
+    it('shows and hydrates the content that streams in', async () => {
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      ReactDOMClient.hydrateRoot(container, <App />);
+      await waitForAll([]);
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'Loading A'}
+          {'Loading B'}
+        </div>,
+      );
+
+      await act(() => resolveText('A'));
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'Loading B'}
+        </div>,
+      );
+      await act(() => resolveText('B'));
+      await waitForAll([]);
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'B'}
+        </div>,
+      );
+    });
+
+    it('shows the content if the page is hidden before the first frame', async () => {
+      visibilityState = 'visible';
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      await act(() => resolveText('A'));
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'Loading A'}
+          {'Loading B'}
+        </div>,
+      );
+      visibilityState = 'hidden';
+      document.dispatchEvent(new window.Event('visibilitychange'));
+      expect(getVisibleChildren(container)).toEqual(
+        <div>
+          {'A'}
+          {'Loading B'}
+        </div>,
+      );
+    });
+  });
+
+  it('does not hydrate a script with the import map of the importMap option', async () => {
+    const ref = React.createRef();
+    function App() {
+      return (
+        <html>
+          <head>
+            <script ref={ref} id="data" type="application/json">
+              {'{"ok":true}'}
+            </script>
+          </head>
+          <body>hello</body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App />, {
+        importMap: {imports: {unused: '/unused.js'}},
+      }).pipe(writable);
+    });
+    const script = document.getElementById('data');
+
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, <App />, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+    expect(ref.current).toBe(script);
+    expect(document.querySelectorAll('#data').length).toBe(1);
+    expect(document.querySelectorAll('script[type=importmap]').length).toBe(1);
+  });
+
+  it('has structured data only once after it falls back to client rendering', async () => {
+    function App({text}) {
+      return (
+        <html>
+          <head>
+            <script
+              type="application/ld+json"
+              dangerouslySetInnerHTML={{__html: '{"@type":"Thing"}'}}
+            />
+          </head>
+          <body>{text}</body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App text="server" />).pipe(writable);
+    });
+
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, <App text="client" />, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await waitForAll([]);
+    expect(errors.length).toBe(1);
+    expect(document.body.textContent).toBe('client');
+    const scripts = document.querySelectorAll(
+      'script[type="application/ld+json"]',
+    );
+    expect(scripts.length).toBe(1);
+    expect(scripts[0].textContent).toBe('{"@type":"Thing"}');
+  });
+
+  it('has structured data only once after a boundary with the head is client rendered', async () => {
+    function App({text}) {
+      return (
+        <Suspense fallback={null}>
+          <html>
+            <head>
+              <script
+                type="application/ld+json"
+                dangerouslySetInnerHTML={{__html: '{"@type":"Thing"}'}}
+              />
+            </head>
+            <body>
+              <p>{text}</p>
+            </body>
+          </html>
+        </Suspense>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App text="server" />).pipe(writable);
+    });
+
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, <App text="client" />, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await waitForAll([]);
+    expect(errors.length).toBe(1);
+    expect(document.body.textContent).toBe('client');
+    expect(
+      document.querySelectorAll('script[type="application/ld+json"]').length,
+    ).toBe(1);
   });
 });

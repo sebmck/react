@@ -296,7 +296,73 @@ export function trackUsedThenable<T>(
   //
   // If the thenable doesn't have a status, set it to "pending" and attach
   // a listener that will update its status and result when it resolves.
-  switch (thenable.status) {
+  if (!isThenableResolved(thenable)) {
+    if (typeof thenable.status === 'string') {
+      // Only instrument the thenable if the status if not defined. If
+      // it's defined, but an unknown value, assume it's been instrumented by
+      // some custom userspace implementation. We treat it as "pending".
+      // Attach a dummy listener, to ensure that any lazy initialization can
+      // happen. Flight lazily parses JSON when the value is actually awaited.
+      thenable.then(noop, noop);
+    } else {
+      // This is an uncached thenable that we haven't seen before.
+
+      // Detect infinite ping loops caused by uncached promises.
+      const root = getWorkInProgressRoot();
+      if (root !== null && root.shellSuspendCounter > 100) {
+        // This root has suspended repeatedly in the shell without making any
+        // progress (i.e. committing something). This is highly suggestive of
+        // an infinite ping loop, often caused by an accidental Async Client
+        // Component.
+        //
+        // During a transition, we can suspend the work loop until the promise
+        // to resolve, but this is a sync render, so that's not an option. We
+        // also can't show a fallback, because none was provided. So our last
+        // resort is to throw an error.
+        //
+        // TODO: Remove this error in a future release. Other ways of handling
+        // this case include forcing a concurrent render, or putting the whole
+        // root into offscreen mode.
+        throw new Error(
+          'An unknown Component is an async Client Component. ' +
+            'Only Server Components can be async at the moment. ' +
+            'This error is often caused by accidentally ' +
+            "adding `'use client'` to a module that was originally written " +
+            'for the server.',
+        );
+      }
+
+      if (
+        __DEV__ &&
+        fiber !== null &&
+        isUncachedPromiseLoop(fiber, index, thenable)
+      ) {
+        warnAboutUncachedPromise();
+      }
+
+      const pendingThenable: PendingThenable<T> = thenable as any;
+      pendingThenable.status = 'pending';
+      pendingThenable.then(
+        fulfilledValue => {
+          if (thenable.status === 'pending') {
+            const fulfilledThenable: FulfilledThenable<T> = thenable as any;
+            fulfilledThenable.status = 'fulfilled';
+            fulfilledThenable.value = fulfilledValue;
+          }
+        },
+        (error: mixed) => {
+          if (thenable.status === 'pending') {
+            const rejectedThenable: RejectedThenable<T> = thenable as any;
+            rejectedThenable.status = 'rejected';
+            rejectedThenable.reason = error;
+          }
+        },
+      );
+    }
+  }
+
+  // The thenable may also have resolved synchronously just now.
+  switch ((thenable as Thenable<T>).status) {
     case 'fulfilled': {
       // This could be a bad instrumentation that doesn't set .value.
       // We're not type-checking since this is a hot path where you can
@@ -327,115 +393,37 @@ export function trackUsedThenable<T>(
 
       throw rejectedError;
     }
-    default: {
-      if (typeof thenable.status === 'string') {
-        // Only instrument the thenable if the status if not defined. If
-        // it's defined, but an unknown value, assume it's been instrumented by
-        // some custom userspace implementation. We treat it as "pending".
-        // Attach a dummy listener, to ensure that any lazy initialization can
-        // happen. Flight lazily parses JSON when the value is actually awaited.
-        thenable.then(noop, noop);
-      } else {
-        // This is an uncached thenable that we haven't seen before.
+  }
 
-        // Detect infinite ping loops caused by uncached promises.
-        const root = getWorkInProgressRoot();
-        if (root !== null && root.shellSuspendCounter > 100) {
-          // This root has suspended repeatedly in the shell without making any
-          // progress (i.e. committing something). This is highly suggestive of
-          // an infinite ping loop, often caused by an accidental Async Client
-          // Component.
-          //
-          // During a transition, we can suspend the work loop until the promise
-          // to resolve, but this is a sync render, so that's not an option. We
-          // also can't show a fallback, because none was provided. So our last
-          // resort is to throw an error.
-          //
-          // TODO: Remove this error in a future release. Other ways of handling
-          // this case include forcing a concurrent render, or putting the whole
-          // root into offscreen mode.
-          throw new Error(
-            'An unknown Component is an async Client Component. ' +
-              'Only Server Components can be async at the moment. ' +
-              'This error is often caused by accidentally ' +
-              "adding `'use client'` to a module that was originally written " +
-              'for the server.',
-          );
-        }
-
-        if (
-          __DEV__ &&
-          fiber !== null &&
-          isUncachedPromiseLoop(fiber, index, thenable)
-        ) {
-          warnAboutUncachedPromise();
-        }
-
-        const pendingThenable: PendingThenable<T> = thenable as any;
-        pendingThenable.status = 'pending';
-        pendingThenable.then(
-          fulfilledValue => {
-            if (thenable.status === 'pending') {
-              const fulfilledThenable: FulfilledThenable<T> = thenable as any;
-              fulfilledThenable.status = 'fulfilled';
-              fulfilledThenable.value = fulfilledValue;
-            }
-          },
-          (error: mixed) => {
-            if (thenable.status === 'pending') {
-              const rejectedThenable: RejectedThenable<T> = thenable as any;
-              rejectedThenable.status = 'rejected';
-              rejectedThenable.reason = error;
-            }
-          },
-        );
-      }
-
-      // Check one more time in case the thenable resolved synchronously.
-      switch ((thenable as Thenable<T>).status) {
-        case 'fulfilled': {
-          const fulfilledThenable: FulfilledThenable<T> = thenable as any;
-          return fulfilledThenable.value;
-        }
-        case 'rejected': {
-          const rejectedThenable: RejectedThenable<T> = thenable as any;
-          const rejectedError = rejectedThenable.reason;
-          checkIfUseWrappedInAsyncCatch(rejectedError);
-          throw rejectedError;
-        }
-      }
-
-      // Suspend.
-      //
-      // Throwing here is an implementation detail that allows us to unwind the
-      // call stack. But we shouldn't allow it to leak into userspace. Throw an
-      // opaque placeholder value instead of the actual thenable. If it doesn't
-      // get captured by the work loop, log a warning, because that means
-      // something in userspace must have caught it.
-      suspendedThenable = thenable;
-      if (__DEV__) {
-        needsToResetSuspendedThenableDEV = true;
-        if (
-          enableConditionalUseWarning &&
-          !didIssueUseWarning &&
-          fiber !== null &&
-          // Only track initial mount for now to avoid warning too much for updates.
-          fiber.alternate === null
-        ) {
-          lastSuspendedFiber = fiber;
-          // Stash an error in case we end up triggering the use() warning.
-          // This ensures that we have a stack trace at the location of the first use()
-          // call since there won't be a second one we have to do that eagerly.
-          lastSuspendedStack = new Error(
-            'This library called use() to suspend in a previous render but ' +
-              'did not call use() when it finished. This indicates an incorrect use of use(). ' +
-              'Learn more: https://react.dev/warnings/conditional-use-of-use',
-          );
-        }
-      }
-      throw SuspenseException;
+  // Suspend.
+  //
+  // Throwing here is an implementation detail that allows us to unwind the
+  // call stack. But we shouldn't allow it to leak into userspace. Throw an
+  // opaque placeholder value instead of the actual thenable. If it doesn't
+  // get captured by the work loop, log a warning, because that means
+  // something in userspace must have caught it.
+  suspendedThenable = thenable;
+  if (__DEV__) {
+    needsToResetSuspendedThenableDEV = true;
+    if (
+      enableConditionalUseWarning &&
+      !didIssueUseWarning &&
+      fiber !== null &&
+      // Only track initial mount for now to avoid warning too much for updates.
+      fiber.alternate === null
+    ) {
+      lastSuspendedFiber = fiber;
+      // Stash an error in case we end up triggering the use() warning.
+      // This ensures that we have a stack trace at the location of the first use()
+      // call since there won't be a second one we have to do that eagerly.
+      lastSuspendedStack = new Error(
+        'This library called use() to suspend in a previous render but ' +
+          'did not call use() when it finished. This indicates an incorrect use of use(). ' +
+          'Learn more: https://react.dev/warnings/conditional-use-of-use',
+      );
     }
   }
+  throw SuspenseException;
 }
 
 export function suspendCommit(): void {

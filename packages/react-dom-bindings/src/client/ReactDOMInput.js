@@ -13,7 +13,14 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isAttributeValue} from './DOMPropertyOperations';
 import {getToStringValue, toString} from './ToStringValue';
-import {track, trackHydrated, updateValueIfChanged} from './inputValueTracking';
+import {
+  getTrackedValue,
+  isCheckable,
+  isChanging,
+  track,
+  trackHydrated,
+  updateValueIfChanged,
+} from './inputValueTracking';
 import {
   disableInputAttributeSyncing,
   enableHydrationChangeEvent,
@@ -86,34 +93,52 @@ export function validateInputProps(element: Element, props: Object) {
   }
 }
 
+export function toChecked(checked: mixed): boolean {
+  return (
+    !!checked && typeof checked !== 'function' && typeof checked !== 'symbol'
+  );
+}
+
+function setOrRemoveAttribute(
+  node: HTMLInputElement,
+  name: 'type' | 'name',
+  value: any,
+): void {
+  if (!isAttributeValue(value)) {
+    node.removeAttribute(name);
+    return;
+  }
+  if (__DEV__) {
+    checkAttributeStringCoercion(value, name);
+  }
+  const stringValue = '' + value;
+  if (node.getAttribute(name) !== stringValue) {
+    node[name] = stringValue;
+  }
+}
+
 export function updateInput(
   element: Element,
   {value, defaultValue, checked, defaultChecked, type, name}: Object,
   lastDefaultValue: mixed,
 ) {
   const node: HTMLInputElement = element as any;
+  const canWrite = !isChanging(node);
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value
   // needs to be atomically applied. We can only ensure that by disconnecting
   // the name while do the mutations and then reapply the name after that's done.
-  // Others keep their name, because after it changes, the browser goes through all the
-  // controls of the form the next time that something reads a property of the form.
-  if (node.type === 'radio' || (type != null && node.type !== type)) {
+  if (node.type === 'radio' || node.type !== (type || 'text')) {
     node.name = '';
   }
 
-  if (isAttributeValue(type)) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(type, 'type');
-    }
-    node.type = type;
-  } else {
-    node.removeAttribute('type');
-  }
+  setOrRemoveAttribute(node, 'type', type);
 
   if (value != null) {
-    if (type === 'number') {
+    if (!canWrite) {
+      // It's restored after the event.
+    } else if (node.type === 'number') {
       if (
         // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
         // $FlowFixMe[incompatible-type]
@@ -123,14 +148,18 @@ export function updateInput(
         // other spellings of the same number (e.g. "0.0" mid-edit) aren't
         // clobbered while the user types.
         // eslint-disable-next-line
-        node.value != (value as any)
+        (node.value != (value as any) &&
+          // NaN is what Number(event.target.value) gives for unfinished text in
+          // some browsers. The field has no valid number either, but writing NaN
+          // would remove the text.
+          (!Number.isNaN(value) || node.value !== ''))
       ) {
         node.value = toString(getToStringValue(value));
       }
     } else if (node.value !== toString(getToStringValue(value))) {
       node.value = toString(getToStringValue(value));
     }
-  } else if (type === 'submit' || type === 'reset') {
+  } else if (node.type === 'submit' || node.type === 'reset') {
     // Submit/reset inputs need the attribute removed completely to avoid
     // blank-text buttons.
     node.removeAttribute('value');
@@ -153,7 +182,7 @@ export function updateInput(
     //  3. Otherwise there should be no change
     if (value != null) {
       if (
-        type === 'number' &&
+        node.type === 'number' &&
         // We explicitly want to coerce to number here if possible.
         // eslint-disable-next-line
         node.value == (value as any)
@@ -179,37 +208,30 @@ export function updateInput(
     // updated as new props come in.
     if (defaultChecked == null) {
       node.removeAttribute('checked');
-    } else {
+    } else if (node.defaultChecked !== !!defaultChecked) {
       node.defaultChecked = !!defaultChecked;
     }
   } else {
     // When syncing the checked attribute, it only changes when it needs
     // to be removed, such as transitioning from a checkbox into a text input
-    if (checked == null && defaultChecked != null) {
+    if (
+      checked == null &&
+      defaultChecked != null &&
+      node.defaultChecked !== !!defaultChecked
+    ) {
       node.defaultChecked = !!defaultChecked;
     }
   }
 
-  if (checked != null) {
+  if (checked != null && canWrite) {
     // Important to set this even if it's not a change in order to update input
     // value tracking with radio buttons
     // TODO: Should really update input value tracking for the whole radio
     // button group in an effect or something (similar to #27024)
-    node.checked =
-      checked && typeof checked !== 'function' && typeof checked !== 'symbol';
+    node.checked = toChecked(checked);
   }
 
-  if (isAttributeValue(name)) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(name, 'name');
-    }
-    const nextName = toString(getToStringValue(name));
-    if (node.getAttribute('name') !== nextName) {
-      node.name = nextName;
-    }
-  } else {
-    node.removeAttribute('name');
-  }
+  setOrRemoveAttribute(node, 'name', name);
 }
 
 export function initInput(
@@ -219,24 +241,9 @@ export function initInput(
 ) {
   const node: HTMLInputElement = element as any;
 
-  if (isAttributeValue(type)) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(type, 'type');
-    }
-    node.type = type;
-  }
+  setOrRemoveAttribute(node, 'type', type);
 
   if (value != null || defaultValue != null) {
-    const isButton = type === 'submit' || type === 'reset';
-
-    // Avoid setting value attribute on submit/reset inputs as it overrides the
-    // default value provided by the browser. See: #12872
-    if (isButton && (value === undefined || value === null)) {
-      // We track the value just in case it changes type later on.
-      track(element as any);
-      return;
-    }
-
     const defaultValueStr =
       defaultValue != null ? toString(getToStringValue(defaultValue)) : '';
     const initialValue =
@@ -257,7 +264,11 @@ export function initInput(
           // prematurely marking required inputs as invalid. Equality is compared
           // to the current value in case the browser provided value is not an
           // empty string.
-          if (isButton || toString(getToStringValue(value)) !== node.value) {
+          if (
+            node.type === 'submit' ||
+            node.type === 'reset' ||
+            toString(getToStringValue(value)) !== node.value
+          ) {
             node.value = toString(getToStringValue(value));
           }
         }
@@ -297,16 +308,13 @@ export function initInput(
   const checkedOrDefault = checked != null ? checked : defaultChecked;
   // TODO: This 'function' or 'symbol' check isn't replicated in other places
   // so this semantic is inconsistent.
-  const initialChecked =
-    typeof checkedOrDefault !== 'function' &&
-    typeof checkedOrDefault !== 'symbol' &&
-    !!checkedOrDefault;
+  const initialChecked = toChecked(checkedOrDefault);
 
   if (isHydrating && !enableHydrationChangeEvent) {
     // Detach .checked from .defaultChecked but leave user input alone
     node.checked = node.checked;
   } else {
-    node.checked = !!initialChecked;
+    node.checked = initialChecked;
   }
 
   if (disableInputAttributeSyncing) {
@@ -325,17 +333,12 @@ export function initInput(
     //   2. The defaultChecked React property when present
     //   3. Otherwise, false
     node.defaultChecked = !node.defaultChecked;
-    node.defaultChecked = !!initialChecked;
+    node.defaultChecked = initialChecked;
   }
 
   // Name needs to be set at the end so that it applies atomically to connected radio buttons.
-  if (isAttributeValue(name)) {
-    if (__DEV__) {
-      checkAttributeStringCoercion(name, 'name');
-    }
-    node.name = name;
-  }
-  track(element as any);
+  setOrRemoveAttribute(node, 'name', name);
+  track(node, getTrackedValue(node));
 }
 
 export function hydrateInput(
@@ -355,16 +358,18 @@ export function hydrateInput(
   const checkedOrDefault = checked != null ? checked : defaultChecked;
   // TODO: This 'function' or 'symbol' check isn't replicated in other places
   // so this semantic is inconsistent.
-  const initialChecked =
-    typeof checkedOrDefault !== 'function' &&
-    typeof checkedOrDefault !== 'symbol' &&
-    !!checkedOrDefault;
+  const initialChecked = toChecked(checkedOrDefault);
 
   // Detach .checked from .defaultChecked but leave user input alone
   node.checked = node.checked;
 
-  const changed = trackHydrated(node as any, initialValue, initialChecked);
-  if (changed) {
+  // The value that we last observed is the one from the server.
+  const knownValue = isCheckable(node)
+    ? initialChecked
+      ? 'true'
+      : 'false'
+    : initialValue;
+  if (trackHydrated(node, knownValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     // For radio buttons the change event only fires on the selected one.
@@ -378,24 +383,13 @@ export function restoreControlledInputState(element: Element, props: Object) {
   const rootNode: HTMLInputElement = element as any;
   updateInput(rootNode, props, props.defaultValue);
   const name = props.name;
-  if (props.type === 'radio' && name != null) {
-    let queryRoot: Element = rootNode;
-
-    while (queryRoot.parentNode) {
-      queryRoot = queryRoot.parentNode as any as Element;
-    }
-
-    // If `rootNode.form` was non-null, then we could try `form.elements`,
-    // but that sometimes behaves strangely in IE8. We could also try using
-    // `form.getElementsByName`, but that will only return direct children
-    // and won't include inputs that use the HTML5 `form=` attribute. Since
-    // the input might not even be in a form. It might not even be in the
-    // document. Let's just use the local `querySelectorAll` to ensure we don't
-    // miss anything.
+  if (rootNode.type === 'radio' && name != null) {
+    // The other radio buttons can be outside of a form, or in it only because of
+    // the `form` attribute, and neither has to be in the document.
     if (__DEV__) {
       checkAttributeStringCoercion(name, 'name');
     }
-    const group = queryRoot.querySelectorAll(
+    const group = (rootNode.getRootNode() as any).querySelectorAll(
       'input[name="' +
         escapeSelectorAttributeValueInsideDoubleQuotes('' + name) +
         '"][type="radio"]',

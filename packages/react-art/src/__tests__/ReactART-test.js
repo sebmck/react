@@ -30,6 +30,10 @@ jest.resetModules();
 // share isomorphic
 jest.mock('scheduler', () => Scheduler);
 jest.mock('react', () => React);
+jest.mock(
+  'shared/ReactSharedInternals',
+  () => React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,
+);
 const ReactDOMClient = require('react-dom/client');
 
 let Group;
@@ -388,6 +392,69 @@ describe('ReactART', () => {
     instance = await render(onClick2);
     doClick(instance);
     expect(onClick2).toHaveBeenCalled();
+  });
+
+  it('knows which Action a compiled function continues in both renderers', async () => {
+    const {
+      captureAction,
+      pauseAction,
+      resumeAction,
+    } = require('react/compiler-runtime');
+    const pendingWork = {};
+    const work = name =>
+      new Promise(resolve => {
+        pendingWork[name] = resolve;
+      });
+    const names = {};
+    const setters = {};
+    function Name({id}) {
+      const [name, setName] = React.useState('old');
+      setters[id] = setName;
+      React.useLayoutEffect(() => {
+        names[id] = name;
+      });
+      return null;
+    }
+
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <>
+          <Name id="dom" />
+          <Surface>
+            <Name id="art" />
+          </Surface>
+          <button
+            id="slow"
+            onClick={() => React.startTransition(() => work('slow'))}
+          />
+          <button
+            id="rename"
+            onClick={() =>
+              React.startTransition(async () => {
+                const action = captureAction();
+                try {
+                  resumeAction(action, await pauseAction(action, work('1')));
+                  setters.dom('new');
+                  React.startTransition(() => setters.art('new'));
+                  resumeAction(action, await pauseAction(action, work('2')));
+                } finally {
+                  pauseAction(action);
+                }
+              })
+            }
+          />
+        </>,
+      );
+    });
+    await act(() => container.querySelector('#slow').click());
+    await act(() => container.querySelector('#rename').click());
+    await act(() => pendingWork['1']());
+    expect(names).toEqual({dom: 'old', art: 'old'});
+
+    // The other Action is still running.
+    await act(() => pendingWork['2']());
+    expect(names).toEqual({dom: 'new', art: 'new'});
   });
 });
 

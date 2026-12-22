@@ -15,9 +15,7 @@ import {TEXT_NODE} from '../client/HTMLNodeType';
  * @return {DOMEventTarget} Target node.
  */
 function getEventTarget(nativeEvent) {
-  // Fallback to nativeEvent.srcElement for IE9
-  // https://github.com/react/react/issues/12506
-  let target = nativeEvent.target || nativeEvent.srcElement || window;
+  let target = nativeEvent.target || window;
 
   // Normalize SVG <use> element events #4963
   if (target.correspondingUseElement) {
@@ -26,7 +24,8 @@ function getEventTarget(nativeEvent) {
 
   // Safari may fire events on text nodes (Node.TEXT_NODE is 3).
   // @see http://www.quirksmode.org/js/events_properties.html
-  return target.nodeType === TEXT_NODE ? target.parentNode : target;
+  // An earlier listener could've removed the text.
+  return (target.nodeType === TEXT_NODE && target.parentNode) || target;
 }
 
 export default getEventTarget;

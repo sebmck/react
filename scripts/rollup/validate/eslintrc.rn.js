@@ -45,7 +45,7 @@ module.exports = {
     // Vendor specific
     MSApp: 'readonly',
     __REACT_DEVTOOLS_GLOBAL_HOOK__: 'readonly',
-    // FB
+    // React Native
     __DEV__: 'readonly',
     // Trusted Types
     trustedTypes: 'readonly',

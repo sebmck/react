@@ -11,26 +11,35 @@ const {
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
-const RUNS_PER_ROUND = 10;
+// The first ones also compile the code. This doesn't force a collection of garbage in
+// between, because the browser also throws away what it knows about the code then.
+const RUNS_PER_ROUND = 16;
+const WARM_UP_RUNS = 5;
 
 function measureRound(script) {
   return withNewPage(script, async page => {
-    const session = await page.context().newCDPSession(page);
+    const names = await page.evaluate(() => window.stepNames);
     const runs = [];
     for (let i = 0; i < RUNS_PER_ROUND; i++) {
-      // So that no run has to clean up after the one before it.
-      await session.send('HeapProfiler.collectGarbage');
-      runs.push(await page.evaluate(() => window.measurePlainRows()));
+      const run = {durations: {}, outputs: []};
+      for (const name of names) {
+        const {duration, output} = await page.evaluate(
+          step => window.runStep(step),
+          name
+        );
+        run.durations[name] = duration;
+        run.outputs.push(output);
+      }
+      runs.push(run);
     }
     const durations = {};
-    for (const step of Object.keys(runs[0].durations)) {
-      // The first runs also compile the code.
+    for (const step of names) {
       durations[step] = getMedian(
-        runs.slice(3).map(run => run.durations[step])
+        runs.slice(WARM_UP_RUNS).map(run => run.durations[step])
       );
     }
     durations['mount, first time in a page'] = runs[0].durations.mount;
-    return {durations, outputs: runs.map(({output}) => output)};
+    return {durations, outputs: runs.map(({outputs}) => outputs.join())};
   });
 }
 

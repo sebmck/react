@@ -47,11 +47,7 @@ import {
   hasDirectUpdates,
   takeOutdatedUpdates,
 } from './ReactFiberDirectUpdates';
-import {
-  ForceSuspenseFallback,
-  hasSuspenseListContext,
-  suspenseStackCursor,
-} from './ReactFiberSuspenseContext';
+import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {hasChangedProvider} from './ReactFiberNewContext';
@@ -1460,7 +1456,7 @@ export function getResumedWorkStatus(
   if (
     parent !== null &&
     parent.tag === SuspenseListComponent &&
-    hasSuspenseListContext(suspenseStackCursor.current, ForceSuspenseFallback)
+    isFallbackForced()
   ) {
     // Another row suspends, so this one can't show anything that's new.
     markBoundariesToHide(workInProgress, new Set());

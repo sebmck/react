@@ -34,6 +34,8 @@ import {
 
 import {writeTemporaryReference} from './ReactFlightTemporaryReferences';
 
+import {getFileURL} from './ReactFlightFileURL';
+
 import isArray from 'shared/isArray';
 import getPrototypeOf from 'shared/getPrototypeOf';
 
@@ -1265,13 +1267,7 @@ function createFakeServerFunction<A: Iterable<any>, T>(
       '})';
   }
 
-  if (filename.startsWith('/')) {
-    // If the filename starts with `/` we assume that it is a file system file
-    // rather than relative to the current host. Since on the server fully qualified
-    // stack traces use the file path.
-    // TODO: What does this look like on Windows?
-    filename = 'file://' + filename;
-  }
+  filename = getFileURL(filename);
 
   if (sourceMap) {
     // We use the prefix about://React/ to separate these from other files listed in

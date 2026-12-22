@@ -100,9 +100,10 @@ function joinHeldLaneStorage(
   return rest === held.next ? held : {storage: held.storage, next: rest};
 }
 
-export function pushHeldLaneStorage(fiber: Fiber): void {
+// What the content of a boundary can use: what it held before, and what's around it.
+export function getHeldLaneStorage(fiber: Fiber): HeldLaneStorage | null {
   if (disableClientCache) {
-    return;
+    return null;
   }
   let current = fiber.alternate;
   if (current === null && fiber.tag === OffscreenComponent) {
@@ -124,30 +125,20 @@ export function pushHeldLaneStorage(fiber: Fiber): void {
     | ActivityState
     | OffscreenState
     | null = current !== null ? current.memoizedState : null;
-  push(
-    heldStorageCursor,
-    joinHeldLaneStorage(
-      state !== null ? state.laneStorage : null,
-      heldStorageCursor.current,
-    ),
-    fiber,
+  return joinHeldLaneStorage(
+    state !== null ? state.laneStorage : null,
+    heldStorageCursor.current,
   );
 }
 
-// Replaces enclosing held storage so hidden Activity writes stay isolated.
-export function pushHiddenOffscreenLaneStorage(offscreenFiber: Fiber): void {
+export function pushHeldLaneStorage(
+  fiber: Fiber,
+  laneStorage: HeldLaneStorage | null,
+): void {
   if (disableClientCache) {
     return;
   }
-  const state: OffscreenState = offscreenFiber.memoizedState;
-  push(heldStorageCursor, state.laneStorage, offscreenFiber);
-}
-
-export function reuseHeldLaneStorageOnStack(fiber: Fiber): void {
-  if (disableClientCache) {
-    return;
-  }
-  push(heldStorageCursor, heldStorageCursor.current, fiber);
+  push(heldStorageCursor, laneStorage, fiber);
 }
 
 export function popHeldLaneStorage(fiber: Fiber): void {

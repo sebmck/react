@@ -12,16 +12,17 @@ const {
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
-const RUNS_PER_ROUND = 10;
+const RUNS_PER_ROUND = 30;
+// This doesn't force a collection of garbage before each run. The browser would also throw
+// away what it knows about the code, and no page does that. With it, a build that hydrates
+// a third faster looked slower.
+const WARM_UP_RUNS = 5;
 
 function measureRound(script) {
   return withNewPage(script, async page => {
-    const session = await page.context().newCDPSession(page);
     const durations = [];
     const outputs = [];
     for (let i = 0; i < RUNS_PER_ROUND; i++) {
-      // So that no run has to clean up after the one before it.
-      await session.send('HeapProfiler.collectGarbage');
       const {duration, output} = await page.evaluate(() =>
         window.measureHydration()
       );
@@ -29,8 +30,8 @@ function measureRound(script) {
       outputs.push(output);
     }
     // A page only hydrates once, but the later runs vary less.
-    const [first, ...later] = durations;
-    return {first, later: getMedian(later), outputs};
+    const later = getMedian(durations.slice(WARM_UP_RUNS));
+    return {first: durations[0], later, outputs};
   });
 }
 

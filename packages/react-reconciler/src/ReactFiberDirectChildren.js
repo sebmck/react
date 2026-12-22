@@ -140,23 +140,17 @@ export function getFlagsOfTree(fiber: Fiber): Flags {
 
 // The host context inside of an element that has no fiber in this render. The stack
 // only has the one of the parent that does.
-function getHostContextInside(
-  element: Fiber,
+export function getHostContextInside(
+  node: Fiber | null,
   parentWithFiber: Fiber,
 ): HostContext {
-  const types = [];
-  let node: Fiber | null = element;
-  while (node !== null && node !== parentWithFiber) {
-    if (node.tag === HostComponent) {
-      types.push(node.type);
-    }
-    node = node.return;
+  if (node === null || node === parentWithFiber) {
+    return getHostContext();
   }
-  let context = getHostContext();
-  while (types.length > 0) {
-    context = getChildHostContext(context, types.pop() as any);
-  }
-  return context;
+  const context = getHostContextInside(node.return, parentWithFiber);
+  return node.tag === HostComponent
+    ? getChildHostContext(context, node.type)
+    : context;
 }
 
 // Creates the children of a new fiber. Returns false if it's made of anything else than
@@ -517,12 +511,20 @@ function addToTreeDuration(
 
 // By parent, the child that's before the last one that was added or removed. They're in
 // order, so a long list isn't searched from the start each time. What's inside of its
-// children is added and removed in between.
-const previousSiblings: Map<Fiber, Fiber | null> = new Map();
+// children is added and removed in between. In a short list, searching is faster.
+const previousSiblings: Map<Fiber, Fiber> = new Map();
+const LONG_LIST = 32;
+
+function setPreviousSibling(parent: Fiber, child: Fiber | null): void {
+  if (child !== null && child.index >= LONG_LIST) {
+    previousSiblings.set(parent, child);
+  }
+}
 
 function getChildBefore(parent: Fiber, index: number): Fiber | null {
-  const previous = previousSiblings.get(parent);
-  let before = previous != null && previous.index < index ? previous : null;
+  const previous = index > LONG_LIST ? previousSiblings.get(parent) : undefined;
+  let before =
+    previous !== undefined && previous.index < index ? previous : null;
   let child = before !== null ? before.sibling : parent.child;
   while (child !== null && child.index < index) {
     before = child;
@@ -542,7 +544,7 @@ export function commitRemoved(
   } else {
     before.sibling = removed.sibling;
   }
-  previousSiblings.set(parent, before);
+  setPreviousSibling(parent, before);
   if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
     addToTreeDuration(
       parent,
@@ -579,6 +581,6 @@ export function commitAdded(
     added.sibling = before.sibling;
     before.sibling = added;
   }
-  previousSiblings.set(parent, added);
+  setPreviousSibling(parent, added);
   commitDirectPlacement(added);
 }

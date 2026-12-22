@@ -4,17 +4,7 @@ const fs = require('node:fs');
 const {bundleTypes, moduleTypes} = require('./bundles');
 const inlinedHostConfigs = require('../shared/inlinedHostConfigs');
 
-const {
-  FB_WWW_DEV,
-  FB_WWW_PROD,
-  FB_WWW_PROFILING,
-  RN_OSS_DEV,
-  RN_OSS_PROD,
-  RN_OSS_PROFILING,
-  RN_FB_DEV,
-  RN_FB_PROD,
-  RN_FB_PROFILING,
-} = bundleTypes;
+const {RN_OSS_DEV, RN_OSS_PROD, RN_OSS_PROFILING} = bundleTypes;
 const {RENDERER, RECONCILER} = moduleTypes;
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
@@ -97,21 +87,11 @@ const forks = Object.freeze({
   ) => {
     if (
       entry === 'react-dom' ||
-      entry === 'react-dom/src/ReactDOMFB.js' ||
-      entry === 'react-dom/src/ReactDOMTestingFB.js' ||
       entry === 'react-dom/src/ReactDOMServer.js' ||
       entry === 'react-markup/src/ReactMarkupClient.js' ||
       entry === 'react-markup/src/ReactMarkupServer.js'
     ) {
-      if (
-        bundleType === FB_WWW_DEV ||
-        bundleType === FB_WWW_PROD ||
-        bundleType === FB_WWW_PROFILING
-      ) {
-        return './packages/react-dom/src/ReactDOMSharedInternalsFB.js';
-      } else {
-        return './packages/react-dom/src/ReactDOMSharedInternals.js';
-      }
+      return './packages/react-dom/src/ReactDOMSharedInternals.js';
     }
     if (
       !entry.startsWith('react-dom/') &&
@@ -135,10 +115,6 @@ const forks = Object.freeze({
     switch (entry) {
       case 'react-native-renderer/fabric':
         switch (bundleType) {
-          case RN_FB_DEV:
-          case RN_FB_PROD:
-          case RN_FB_PROFILING:
-            return './packages/shared/forks/ReactFeatureFlags.native-fb.js';
           case RN_OSS_DEV:
           case RN_OSS_PROD:
           case RN_OSS_PROFILING:
@@ -149,59 +125,13 @@ const forks = Object.freeze({
             );
         }
       case 'eslint-plugin-react-hooks/src/index.ts':
-        switch (bundleType) {
-          case FB_WWW_DEV:
-          case FB_WWW_PROD:
-          case FB_WWW_PROFILING:
-            return './packages/shared/forks/ReactFeatureFlags.eslint-plugin.www.js';
-        }
         return null;
       case 'react-test-renderer':
-        switch (bundleType) {
-          case RN_FB_DEV:
-          case RN_FB_PROD:
-          case RN_FB_PROFILING:
-            return './packages/shared/forks/ReactFeatureFlags.test-renderer.native-fb.js';
-          case FB_WWW_DEV:
-          case FB_WWW_PROD:
-          case FB_WWW_PROFILING:
-            return './packages/shared/forks/ReactFeatureFlags.test-renderer.www.js';
-        }
         return './packages/shared/forks/ReactFeatureFlags.test-renderer.js';
-      default:
-        switch (bundleType) {
-          case FB_WWW_DEV:
-          case FB_WWW_PROD:
-          case FB_WWW_PROFILING:
-            return './packages/shared/forks/ReactFeatureFlags.www.js';
-          case RN_FB_DEV:
-          case RN_FB_PROD:
-          case RN_FB_PROFILING:
-            return './packages/shared/forks/ReactFeatureFlags.native-fb.js';
-        }
     }
     return __EXPERIMENTAL__
       ? './packages/shared/forks/ReactFeatureFlags.experimental.js'
       : null;
-  },
-
-  './packages/scheduler/src/SchedulerFeatureFlags.js': (
-    bundleType,
-    entry,
-    dependencies
-  ) => {
-    switch (bundleType) {
-      case FB_WWW_DEV:
-      case FB_WWW_PROD:
-      case FB_WWW_PROFILING:
-        return './packages/scheduler/src/forks/SchedulerFeatureFlags.www.js';
-      case RN_FB_DEV:
-      case RN_FB_PROD:
-      case RN_FB_PROFILING:
-        return './packages/scheduler/src/forks/SchedulerFeatureFlags.native-fb.js';
-      default:
-        return './packages/scheduler/src/SchedulerFeatureFlags.js';
-    }
   },
 
   './packages/shared/DefaultPrepareStackTrace.js': (
@@ -428,27 +358,6 @@ const forks = Object.freeze({
         `found no mention of "${entry}" entry point in ./scripts/shared/inlinedHostConfigs.js. ` +
         'Did you mean to add it there to associate it with a specific renderer?'
     );
-  },
-
-  // We wrap top-level listeners into guards on www.
-  './packages/react-dom-bindings/src/events/EventListener.js': (
-    bundleType,
-    entry
-  ) => {
-    switch (bundleType) {
-      case FB_WWW_DEV:
-      case FB_WWW_PROD:
-      case FB_WWW_PROFILING:
-        if (__EXPERIMENTAL__) {
-          // In modern builds we don't use the indirection. We just use raw DOM.
-          return null;
-        } else {
-          // Use the www fork which is integrated with TimeSlice profiling.
-          return './packages/react-dom-bindings/src/events/forks/EventListener-www.js';
-        }
-      default:
-        return null;
-    }
   },
 
   './packages/use-sync-external-store/src/useSyncExternalStore.js': (

@@ -332,4 +332,80 @@ describe('EnterLeaveEventPlugin', () => {
 
     expect(onMouseEnter).toHaveBeenCalledTimes(1);
   });
+
+  describe('nested roots', () => {
+    let log;
+    let outer;
+    let host;
+    let inner;
+
+    function Box({name, ...props}) {
+      return (
+        <div
+          {...props}
+          onMouseEnter={() => log.push('enter ' + name)}
+          onMouseLeave={() => log.push('leave ' + name)}
+        />
+      );
+    }
+
+    beforeEach(async () => {
+      log = [];
+      outer = React.createRef();
+      host = React.createRef();
+      inner = React.createRef();
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <Box name="outer">
+            <div ref={outer} />
+            <div ref={host} />
+          </Box>,
+        );
+      });
+      await act(() => {
+        ReactDOMClient.createRoot(host.current).render(
+          <Box name="inner">
+            <div ref={inner} />
+          </Box>,
+        );
+      });
+    });
+
+    function move(from, to) {
+      log.length = 0;
+      if (from !== null) {
+        from.dispatchEvent(
+          new MouseEvent('mouseout', {bubbles: true, relatedTarget: to}),
+        );
+      }
+      if (to !== null) {
+        to.dispatchEvent(
+          new MouseEvent('mouseover', {bubbles: true, relatedTarget: from}),
+        );
+      }
+      return log.slice();
+    }
+
+    // https://github.com/react/react/issues/7135
+    // https://github.com/react/react/issues/17064
+    it('should only enter and leave the inner root when the mouse stays inside of the outer one', () => {
+      expect(move(outer.current, inner.current)).toEqual(['enter inner']);
+      expect(move(inner.current, outer.current)).toEqual(['leave inner']);
+      expect(move(outer.current, host.current)).toEqual([]);
+      expect(move(host.current, inner.current)).toEqual(['enter inner']);
+    });
+
+    it('should enter and leave both roots when the mouse comes from outside', () => {
+      expect(move(null, inner.current)).toEqual(['enter outer', 'enter inner']);
+      expect(move(inner.current, null)).toEqual(['leave inner', 'leave outer']);
+      expect(move(document.body, inner.current)).toEqual([
+        'enter outer',
+        'enter inner',
+      ]);
+      expect(move(inner.current, document.body)).toEqual([
+        'leave inner',
+        'leave outer',
+      ]);
+    });
+  });
 });

@@ -1764,11 +1764,12 @@ function parseModelString(
       }
       case 'K': {
         // FormData
-        const stringId = value.slice(2);
+        // The reference has the id in hex, but the keys have it in decimal.
+        const id = parseInt(value.slice(2), 16);
 
         // Use the special marker from the Client to distinguish keys that should
         // be consumed by referenced FormData.
-        const formPrefix = response._prefix + '_' + stringId + '_';
+        const formPrefix = response._prefix + '_' + id + '_';
         return consumeBackingEntries(response._formData, formPrefix);
       }
       case 'i': {

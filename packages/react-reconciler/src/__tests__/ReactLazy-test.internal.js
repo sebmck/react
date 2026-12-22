@@ -788,7 +788,6 @@ describe('ReactLazy', () => {
     );
   });
 
-  // @gate !fb
   it('throws with a useful error when wrapping createPortal with lazy()', async () => {
     const ReactDOM = require('react-dom');
     const container = document.createElement('div');
