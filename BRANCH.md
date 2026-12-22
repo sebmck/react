@@ -437,7 +437,9 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 
 Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
 
-- **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js).
+- **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js). All checkouts on a machine also share the files that Babel transformed, so the first tests in a new one take 11 seconds instead of 26. That's the `id` line.
+- **Prettier** only looks at files that changed, so `yarn prettier-check` takes 2 seconds instead of 15.
+- **Builds for benchmarks** take about a quarter less time, because several bundles are built at once.
 - **Vitest** is being tried. It has to run the same test files with the same results, and be faster than Jest is now.
 - **Rolldown** will replace Rollup, also to build ES modules.
 - **The oxc minifier** could replace Closure Compiler. We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701) that makes it as good as Closure at making React small. On the client they're about even so far. It doesn't turn new syntax into ES5 like Closure does, and we still have to compare how fast the output runs.
