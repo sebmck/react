@@ -194,11 +194,11 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| Update 1 row of 10,000. The other rows are memoized | 0.40 ms | 0.0016 ms | 250 times faster |
-| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 6.1 times faster |
-| Fill an empty list. 16,000 rows, script only | 211.7 ms | 4.10 ms | 52 times faster |
-| Reverse a list. 10,000 rows with their own lists | 141.6 ms | 23.7 ms | 6.0 times faster |
-| Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 2.0 times faster |
+| Update 1 row of 10,000. The other rows are memoized | 0.40 ms | 0.0016 ms | 250x faster |
+| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 6.1x faster |
+| Fill an empty list. 16,000 rows, script only | 211.7 ms | 4.10 ms | 52x faster |
+| Reverse a list. 10,000 rows with their own lists | 141.6 ms | 23.7 ms | 6.0x faster |
+| Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 2.0x faster |
 | Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 17% faster |
 | Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | About the same |
 | Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | Unclear, the runs overlap |
