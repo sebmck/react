@@ -687,6 +687,9 @@ export function includesOnlyNonUrgentLanes(lanes: Lanes): boolean {
     SyncLane | InputContinuousLane | DefaultLane | GestureLane;
   return (lanes & UrgentLanes) === NoLanes;
 }
+export function getTransitionLanes(lanes: Lanes): Lanes {
+  return lanes & TransitionLanes;
+}
 export function includesOnlyTransitions(lanes: Lanes): boolean {
   return (lanes & TransitionLanes) === lanes;
 }

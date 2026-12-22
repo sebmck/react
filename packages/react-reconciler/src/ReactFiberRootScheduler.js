@@ -201,7 +201,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         if (nextLanes !== NoLanes) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes);
+          performSyncWorkOnRoot(root, nextLanes, true);
         }
       } else {
         const workInProgressRoot = getWorkInProgressRoot();
@@ -221,7 +221,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         ) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes);
+          performSyncWorkOnRoot(root, nextLanes, false);
         }
       }
       root = root.next;
@@ -574,7 +574,7 @@ function performWorkOnRootViaSchedulerTask(
   // bug we're still investigating. Once the bug in Scheduler is fixed,
   // we can remove this, since we track expiration ourselves.
   const forceSync = !disableSchedulerTimeoutInWorkLoop && didTimeout;
-  performWorkOnRoot(root, lanes, forceSync);
+  performWorkOnRoot(root, lanes, forceSync, false);
 
   // The work loop yielded, but there may or may not be work left at the current
   // priority. Need to determine whether we need to schedule a continuation.
@@ -592,7 +592,11 @@ function performWorkOnRootViaSchedulerTask(
   return null;
 }
 
-function performSyncWorkOnRoot(root: FiberRoot, lanes: Lanes) {
+function performSyncWorkOnRoot(
+  root: FiberRoot,
+  lanes: Lanes,
+  areTransitionsEager: boolean,
+) {
   // This is the entry point for synchronous tasks that don't go
   // through Scheduler.
   const didFlushPassiveEffects = flushPendingEffects();
@@ -605,7 +609,7 @@ function performSyncWorkOnRoot(root: FiberRoot, lanes: Lanes) {
     syncNestedUpdateFlag();
   }
   const forceSync = true;
-  performWorkOnRoot(root, lanes, forceSync);
+  performWorkOnRoot(root, lanes, forceSync, areTransitionsEager);
 }
 
 const fakeActCallbackNode = {};

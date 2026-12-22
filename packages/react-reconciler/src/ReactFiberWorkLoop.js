@@ -192,6 +192,7 @@ import {
   includesOnlyTransitions,
   includesBlockingLane,
   includesTransitionLane,
+  getTransitionLanes,
   includesRetryLane,
   includesIdleGroupLanes,
   includesExpiredLane,
@@ -1202,6 +1203,9 @@ export function performWorkOnRoot(
   root: FiberRoot,
   lanes: Lanes,
   forceSync: boolean,
+  // Whether transitions only render synchronously because we hope that they can
+  // finish right away.
+  areTransitionsEager: boolean,
 ): void {
   if ((executionContext & (RenderContext | CommitContext)) !== NoContext) {
     throw new Error('Should not already be working.');
@@ -1394,6 +1398,18 @@ export function performWorkOnRoot(
         const didAttemptEntireTree = true;
         markRootSuspended(root, lanes, NoLane, didAttemptEntireTree);
         break;
+      }
+
+      if (
+        areTransitionsEager &&
+        includesTransitionLane(lanes) &&
+        (exitStatus === RootSuspendedWithDelay ||
+          exitStatus === RootSuspendedAtTheShell)
+      ) {
+        // Something suspended, so this can't finish right away. From here on it's
+        // like every other transition, and waits instead of showing a fallback.
+        // Urgent updates that rendered together with it render again without it.
+        lanes = getTransitionLanes(lanes);
       }
 
       // We now have a consistent tree. The next step is either to commit it,
