@@ -2760,6 +2760,7 @@ describe('ReactDOMViewTransition', () => {
       afterEach(() => {
         delete HTMLImageElement.prototype.decode;
         delete HTMLImageElement.prototype.complete;
+        delete navigator.connection;
       });
 
       // Unlike `act`, this doesn't run the timers.
@@ -2802,6 +2803,22 @@ describe('ReactDOMViewTransition', () => {
         await flush();
         expect(container.querySelector('img')).toBe(images[0].element);
         expect(jest.getTimerCount()).toBe(timers);
+      });
+
+      // Regression test for https://github.com/react/react/issues/38522
+      // @gate enableViewTransition
+      it('does not throw if the connection goes away', async () => {
+        let reads = 0;
+        Object.defineProperty(navigator, 'connection', {
+          configurable: true,
+          get: () => (reads++ === 0 ? {downlink: 3.2} : null),
+        });
+        const root = ReactDOMClient.createRoot(container);
+        await renderImage(root);
+        expect(reads).toBe(1);
+        images[0].load();
+        await flush();
+        expect(container.querySelector('img')).toBe(images[0].element);
       });
     });
 
