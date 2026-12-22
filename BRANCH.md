@@ -171,6 +171,16 @@ yarn size /tmp/before /tmp/after
 - Compare a build with a copy of itself first. A smaller difference than that means nothing.
 - Check that a new benchmark measures what it says. "Every row reads a store" and "every row has a component that reads a store" gave opposite results.
 
+The numbers in this file are from this machine. Times from another one can't be compared with them, so measure both builds again there.
+
+|           |                                                                 |
+| --------- | --------------------------------------------------------------- |
+| Processor | Apple M5 Pro, 15 cores (5 super, 10 performance)                |
+| Memory    | 48 GB                                                           |
+| System    | macOS 26.7.3, on AC power, without low power mode               |
+| Node      | 26.15.1                                                         |
+| Browser   | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window |
+
 ## Profiling
 
 ```sh
