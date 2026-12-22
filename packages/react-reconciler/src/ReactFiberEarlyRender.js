@@ -85,14 +85,19 @@ import {
 // fiber is used for that. It begins with the result, so that the component isn't
 // called again.
 
+type EarlyFailure = {
+  error: mixed,
+  // What it waits for if it suspended. Then there's no error.
+  thenables: Array<Thenable<any>> | null,
+};
+
+// There's one for each component in each update, so everything in here adds up.
 export type EarlyRender = {
   // DidBailOut if nothing changed, or shouldComponentUpdate returned false.
   children: any,
-  // Only one of these, if it didn't return.
-  didThrow: boolean,
-  error: mixed,
-  thenables: Array<Thenable<any>> | null,
-  // The lanes of updates that it skipped.
+  // If it didn't return.
+  failure: EarlyFailure | null,
+  // The lanes of updates that it skipped. Its fiber loses them when it begins.
   lanes: Lanes,
   // The lanes that it rendered with. Their updates are done once this commits.
   renderedLanes: Lanes,
@@ -210,9 +215,7 @@ function renderWork(
 ): EarlyRender {
   const render: EarlyRender = {
     children: null,
-    didThrow: false,
-    error: null,
-    thenables: null,
+    failure: null,
     lanes: 0,
     renderedLanes: renderLanes,
     change: lastChange,
@@ -255,13 +258,15 @@ function renderWork(
     if (thrownValue === SuspenseException) {
       // The fiber waits for the same one.
       getSuspendedThenable();
-      render.thenables = getThenablesUsedBeforeThrow();
+      render.failure = {error: null, thenables: getThenablesUsedBeforeThrow()};
     } else {
-      render.didThrow = true;
-      render.error =
-        thrownValue === SuspenseActionException
-          ? getSuspendedThenable()
-          : thrownValue;
+      render.failure = {
+        error:
+          thrownValue === SuspenseActionException
+            ? getSuspendedThenable()
+            : thrownValue,
+        thenables: null,
+      };
     }
     resetHooksAfterThrow();
     resetHooksOnUnwind(work);
@@ -320,8 +325,7 @@ export function mountEarly(
 // Whether all that's left is to create what it returned.
 function isMountComplete(fiber: Fiber, render: EarlyRender): boolean {
   return !(
-    render.didThrow ||
-    render.thenables !== null ||
+    render.failure !== null ||
     render.lanes !== NoLanes ||
     needsFiberForEffects(fiber) ||
     // Those run twice when they mount.
@@ -601,8 +605,7 @@ export function needsFiberAfterRender(
 ): boolean {
   const permanent: Fiber = work.alternate as any;
   return (
-    render.didThrow ||
-    render.thenables !== null ||
+    render.failure !== null ||
     // It scheduled a deferred render. What's around it has to know about that.
     removeLanes(
       render.lanes,

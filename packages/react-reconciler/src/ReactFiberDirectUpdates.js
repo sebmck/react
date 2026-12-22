@@ -127,11 +127,10 @@ export type ListedUpdate = {
   // The permanent one.
   fiber: Fiber,
   change: DirectChange,
-  // If it was added or removed, that's its parent, because it may not lead there anymore.
-  parent: Fiber | null,
   // The child of the fiber with the list that it's in.
   child: Fiber,
-  // Its next props, and the previous ones once this has committed.
+  // Its next props, and the previous ones once this has committed. If it was added or
+  // removed, that's its parent, because it may not lead there anymore.
   props: any,
   // Its next ref, or undefined if that's the same.
   ref: any,
@@ -576,7 +575,6 @@ function addUpdate(
   previous: ListedUpdate | null,
   fiber: Fiber,
   change: DirectChange,
-  parent: Fiber | null,
   props: any,
   ref: any,
   work: Fiber | null,
@@ -584,7 +582,6 @@ function addUpdate(
   const update: ListedUpdate = {
     fiber,
     change,
-    parent,
     child: childOfOwner,
     props,
     ref,
@@ -625,7 +622,6 @@ function pushUpdate(
     lastUpdate,
     fiber,
     Updated,
-    null,
     nextProps,
     didRefChange ? nextRef : undefined,
     work,
@@ -659,7 +655,7 @@ export function canAddElement(count: number = 1): boolean {
 
 // Something that's added runs its effects between those of its siblings.
 function pushAdded(added: Fiber, parent: Fiber): void {
-  addUpdate(lastUpdate, added, Added, parent, null, undefined, null);
+  addUpdate(lastUpdate, added, Added, parent, undefined, null);
   didAddDirectly = true;
   flagsOfUpdates |= HostUpdate;
 }
@@ -1302,7 +1298,6 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       removed[i],
       Removed,
       parent,
-      null,
       undefined,
       null,
     );
@@ -1312,7 +1307,6 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       previous,
       reindexed[0],
       Reindexed,
-      parent,
       reindexed,
       undefined,
       null,
@@ -1671,14 +1665,9 @@ export function forEachDirectUpdate(
 ): void {
   let update = getFirstUpdate(finishedWork);
   for (; update !== null; update = update.next) {
-    const {fiber, change, parent, props, work} = update;
+    const {fiber, change, props, work} = update;
     if (change !== Reindexed) {
-      callback(
-        fiber,
-        change === Updated ? props : parent,
-        work,
-        change === Updated ? null : (change as any),
-      );
+      callback(fiber, props, work, change === Updated ? null : (change as any));
     }
   }
 }
