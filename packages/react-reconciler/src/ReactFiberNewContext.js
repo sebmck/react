@@ -15,7 +15,6 @@ import type {
 } from './ReactInternalTypes';
 import type {StackCursor} from './ReactFiberStack';
 import type {Lanes} from './ReactFiberLane';
-import type {TransitionStatus} from './ReactFiberConfig';
 import type {Hook} from './ReactFiberHooks';
 
 import {isPrimaryRenderer, HostTransitionContext} from './ReactFiberConfig';
@@ -88,8 +87,8 @@ export function exitDisallowedContextReadInDEV(): void {
   }
 }
 
-// How many of the providers on the stack have a different value than before.
-let changedProviders: number = 0;
+// The contexts of the providers on the stack that have a different value than before.
+const changedContexts: Array<ReactContext<any>> = [];
 
 function didProviderChange(providerFiber: Fiber): boolean {
   const current = providerFiber.alternate;
@@ -103,7 +102,7 @@ function didProviderChange(providerFiber: Fiber): boolean {
 // Whether something above has a different value than before that a component
 // could read. Then all children have to be visited, to find out if they do.
 export function hasChangedProvider(): boolean {
-  return changedProviders > 0 || didHostTransitionChange();
+  return changedContexts.length > 0 || didHostTransitionChange();
 }
 
 function didHostTransitionChange(): boolean {
@@ -126,7 +125,7 @@ export function pushProvider<T>(
   nextValue: T,
 ): void {
   if (didProviderChange(providerFiber)) {
-    changedProviders++;
+    changedContexts.push(context);
   }
   // $FlowFixMe[constant-condition]
   if (isPrimaryRenderer) {
@@ -175,7 +174,7 @@ export function popProvider(
   providerFiber: Fiber,
 ): void {
   if (didProviderChange(providerFiber)) {
-    changedProviders--;
+    changedContexts.pop();
   }
   const currentValue = valueCursor.current;
 
@@ -386,7 +385,6 @@ export function lazilyPropagateParentContextChanges(
 ): boolean {
   const forcePropagateEntireTree = false;
   return propagateParentContextChanges(
-    current,
     workInProgress,
     renderLanes,
     forcePropagateEntireTree,
@@ -404,7 +402,6 @@ export function propagateParentContextChangesToDeferredTree(
 ) {
   const forcePropagateEntireTree = true;
   propagateParentContextChanges(
-    current,
     workInProgress,
     renderLanes,
     forcePropagateEntireTree,
@@ -412,88 +409,43 @@ export function propagateParentContextChangesToDeferredTree(
 }
 
 function propagateParentContextChanges(
-  current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
   forcePropagateEntireTree: boolean,
 ): boolean {
-  // Collect all the parent providers that changed. Since this is usually small
-  // number, we use an Array instead of Set.
-  let contexts = null;
-  let parent: null | Fiber = workInProgress;
+  if (!hasChangedProvider()) {
+    return false;
+  }
+
   // A parent that already propagated may have done it lazily: it stopped at
   // the first consumer on each path, because this render will visit the rest.
-  // That's not enough for a deferred tree, so in that case, keep going.
-  let isInsidePropagationBailout = forcePropagateEntireTree;
-  while (parent !== null) {
-    if (!isInsidePropagationBailout) {
-      if ((parent.flags & NeedsPropagation) !== NoFlags) {
-        isInsidePropagationBailout = true;
-      } else if ((parent.flags & DidPropagateContext) !== NoFlags) {
+  // That's not enough for a deferred tree, so in that case, always do it.
+  if (!forcePropagateEntireTree) {
+    let parent: null | Fiber = workInProgress;
+    while (parent !== null && (parent.flags & NeedsPropagation) === NoFlags) {
+      if ((parent.flags & DidPropagateContext) !== NoFlags) {
+        return false;
+      }
+      if (
+        didProviderChange(parent) ||
+        (parent === getHostTransitionProvider() && didHostTransitionChange())
+      ) {
+        // This changed after what's above it was propagated.
         break;
       }
+      parent = parent.return;
     }
-
-    if (parent.tag === ContextProvider) {
-      const currentParent = parent.alternate;
-
-      if (currentParent === null) {
-        throw new Error('Should have a current fiber. This is a bug in React.');
-      }
-
-      const oldProps = currentParent.memoizedProps;
-      if (oldProps !== null) {
-        const context: ReactContext<any> = parent.type;
-        const newProps = parent.pendingProps;
-        const newValue = newProps.value;
-
-        const oldValue = oldProps.value;
-
-        if (!is(newValue, oldValue)) {
-          if (contexts !== null) {
-            contexts.push(context);
-          } else {
-            contexts = [context];
-          }
-        }
-      }
-    } else if (parent === getHostTransitionProvider()) {
-      // During a host transition, a host component can act like a context
-      // provider. E.g. in React DOM, this would be a <form />.
-      const currentParent = parent.alternate;
-      if (currentParent === null) {
-        throw new Error('Should have a current fiber. This is a bug in React.');
-      }
-
-      const oldStateHook: Hook = currentParent.memoizedState;
-      const oldState: TransitionStatus = oldStateHook.memoizedState;
-
-      const newStateHook: Hook = parent.memoizedState;
-      const newState: TransitionStatus = newStateHook.memoizedState;
-
-      // This uses regular equality instead of Object.is because we assume that
-      // host transition state doesn't include NaN as a valid type.
-      if (oldState !== newState) {
-        if (contexts !== null) {
-          contexts.push(HostTransitionContext);
-        } else {
-          contexts = [HostTransitionContext];
-        }
-      }
-    }
-    parent = parent.return;
   }
 
-  if (contexts !== null) {
-    // If there were any changed providers, search through the children and
-    // propagate their changes.
-    propagateContextChanges(
-      workInProgress,
-      contexts,
-      renderLanes,
-      forcePropagateEntireTree,
-    );
-  }
+  // Search through the children and propagate the changes.
+  propagateContextChanges(
+    workInProgress,
+    didHostTransitionChange()
+      ? changedContexts.concat(HostTransitionContext)
+      : changedContexts,
+    renderLanes,
+    forcePropagateEntireTree,
+  );
 
   // This is an optimization so that we only propagate once per subtree. If a
   // deeply nested child bails out, and it calls this propagation function, it
@@ -515,7 +467,7 @@ function propagateParentContextChanges(
   // then we could remove both `DidPropagateContext` and `NeedsPropagation`.
   // Consider this as part of the next refactor to the fiber tree structure.
   workInProgress.flags |= DidPropagateContext;
-  return contexts !== null;
+  return true;
 }
 
 export function checkIfContextChanged(
