@@ -9,9 +9,11 @@ const {default: Runtime} = require('jest-runtime');
 const transformedFiles = new Map();
 const linksOfResolvers = new WeakMap();
 
-// Packages that only have functions and classes. They're large, and a test that
-// resets modules would load them again, together with everything that they need.
+// Packages that only have functions and classes. They're large or needed by nearly every
+// test, and a test that resets modules would load them again, together with everything
+// that they need.
 const STATELESS_PACKAGES = new Set([
+  'chalk',
   'jsdom',
   'jest-diff',
   'jest-matcher-utils',
@@ -199,7 +201,8 @@ class CachingRuntime extends Runtime {
       return this.runLink(link, from, name);
     }
     const registry = this.registries.getActiveCjsRegistry();
-    let kept = this.statelessPackages.get(name);
+    // Not by name, because packages can bring their own version of another one.
+    let kept = this.statelessPackages.get(link.filename);
     if (kept === undefined) {
       const before = new Set(registry.keys());
       const exports = this.runLink(link, from, name);
@@ -211,7 +214,7 @@ class CachingRuntime extends Runtime {
             !before.has(filename) && filename.includes('/node_modules/')
         ),
       };
-      this.statelessPackages.set(name, kept);
+      this.statelessPackages.set(link.filename, kept);
     }
     kept.modules.forEach(([filename, module]) => {
       if (!registry.has(filename)) {
