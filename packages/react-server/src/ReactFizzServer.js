@@ -245,6 +245,7 @@ type SuspenseListRow = {
   inheritedHoistables: null | HoistableState, // Any dependencies that previous row depend on, that new boundaries of this row needs.
   together: boolean, // All the boundaries within this row must be revealed together.
   next: null | SuspenseListRow, // The next row blocked by this one.
+  isLastInRow: boolean, // Whether next is the row that this whole list is in.
 };
 
 const CLIENT_RENDERED = 4; // if it errors or infinitely suspends
@@ -2099,14 +2100,14 @@ function finishSuspenseListRow(request: Request, row: SuspenseListRow): void {
     return;
   }
   // This row finished. Now we have to unblock all the next rows that were blocked on this.
-  unblockSuspenseListRow(request, row.next, row.hoistables);
+  unblockSuspenseListRow(request, row.next, row.hoistables, row.isLastInRow);
 }
 
 function unblockTogetherRow(request: Request, row: SuspenseListRow): void {
   // Nothing before this row blocks it. But unblockSuspenseListRow expects that, and
   // it's what keeps the row from finishing while its boundaries do.
   row.pendingTasks++;
-  unblockSuspenseListRow(request, row, row.hoistables);
+  unblockSuspenseListRow(request, row, row.hoistables, false);
 }
 
 // A boundary can finish in several ways, and more than one of them can happen. For
@@ -2126,6 +2127,7 @@ function unblockSuspenseListRow(
   request: Request,
   unblockedRow: null | SuspenseListRow,
   inheritedHoistables: null | HoistableState,
+  isParent: boolean,
 ): void {
   // The boundaries that are still in this loop aren't ready yet. Without this, the
   // first one could call onAllReady, which can write everything before the others.
@@ -2144,7 +2146,13 @@ function unblockSuspenseListRow(
     // Unblocking the boundaries will decrement the count of this row but we keep it above
     // zero so they never finish this row recursively.
     const unblockedBoundaries = unblockedRow.boundaries;
-    if (unblockedBoundaries !== null) {
+    // A list that is finished doesn't unblock the other boundaries in the row that
+    // it's in. Those wait for the row before that one, or for each other if it's a
+    // "together" row. In that case this list can be the last thing they wait for.
+    if (
+      unblockedBoundaries !== null &&
+      (!isParent || (unblockedRow.together && unblockedRow.pendingTasks === 1))
+    ) {
       unblockedRow.boundaries = null;
       for (let i = 0; i < unblockedBoundaries.length; i++) {
         const unblockedBoundary = unblockedBoundaries[i];
@@ -2159,9 +2167,13 @@ function unblockSuspenseListRow(
     unblockedRow.pendingTasks--;
     if (unblockedRow.pendingTasks > 0) {
       // Still blocked.
+      if (isParent && unblockedRow.together) {
+        tryToResolveTogetherRow(request, unblockedRow);
+      }
       break;
     }
     inheritedHoistables = unblockedRow.hoistables;
+    isParent = unblockedRow.isLastInRow;
     unblockedRow = unblockedRow.next;
   }
   request.allPendingTasks--;
@@ -2250,6 +2262,7 @@ function createSuspenseListRow(
     inheritedHoistables: null,
     together: false,
     next: null,
+    isLastInRow: false,
   };
   if (previousRow !== null && previousRow.pendingTasks > 0) {
     // If the previous row is not done yet, we add ourselves to be blocked on it.
@@ -2433,6 +2446,7 @@ function renderSuspenseListRows(
     // the parent row from completing. We can continue the chain.
     prevRow.pendingTasks++;
     previousSuspenseListRow.next = prevRow;
+    previousSuspenseListRow.isLastInRow = true;
   }
 
   // Because this context is always set right before rendering every child, we
@@ -2586,6 +2600,7 @@ function renderSuspenseList(
       // the parent row from completing. We can continue the chain.
       prevRow.pendingTasks++;
       newRow.next = prevRow;
+      newRow.isLastInRow = true;
     }
     return;
   }
@@ -6591,14 +6606,15 @@ function flushPartialBoundary(
     );
   }
   completedSegments.splice(0, i);
-  if (completedSegments.length > 0) {
+  const row = boundary.row;
+  const isTogether = row !== null && row.together;
+  if (!hasCapacity && (!isTogether || completedSegments.length > 0)) {
     // Only write as much as the buffer wants. Something higher priority
     // might want to write later.
     return false;
   }
 
-  const row = boundary.row;
-  if (row !== null && row.together && boundary.pendingTasks === 1) {
+  if (isTogether && boundary.pendingTasks === 1) {
     // "together" rows are blocked on their own boundaries.
     // We have now flushed all the boundary's segments as partials.
     // We can now unblock it from blocking the row that will eventually
@@ -6786,9 +6802,15 @@ function flushCompletedQueues(
         const boundary = partialBoundaries[i];
         if (!flushPartialBoundary(request, destination, boundary)) {
           request.destination = null;
-          if (boundary.completedSegments.length === 0) {
+          const row = boundary.row;
+          if (
+            row === null ||
+            !row.together ||
+            boundary.completedSegments.length === 0
+          ) {
             i++;
           }
+          // Otherwise it stays in the queue, because its row waits for all of it.
           partialBoundaries.splice(0, i);
           return;
         }
@@ -6811,7 +6833,12 @@ function flushCompletedQueues(
         }
       }
       largeBoundaries.splice(0, i);
-    } while (request.partialBoundaries.length > 0);
+      // A row that was unblocked by this doesn't need its fallback anymore either.
+      replaceUnfinishedFallbacks(request);
+    } while (
+      request.partialBoundaries.length > 0 ||
+      request.completedBoundaries.length > 0
+    );
   } finally {
     flushingPartialBoundaries = false;
     const postponedState = request.postponedState;

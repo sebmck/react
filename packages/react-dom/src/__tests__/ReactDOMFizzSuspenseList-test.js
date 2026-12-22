@@ -1222,6 +1222,94 @@ describe('ReactDOMFizzSuspenseList', () => {
       expect(getShown()).toEqual(['A', 'B', 'C']);
     });
 
+    // @gate enableSuspenseList
+    it('ends if the fallback of a row that is done still waits', async () => {
+      function Waits() {
+        return React.use(never);
+      }
+      const app = (
+        <div>
+          <Suspense fallback={<i title="Loading" />}>
+            <SuspenseList revealOrder="forwards" tail="visible">
+              {[
+                row('A'),
+                <Suspense key="B" fallback={<Waits />}>
+                  <Row name="B" />
+                </Suspense>,
+              ]}
+            </SuspenseList>
+          </Suspense>
+        </div>
+      );
+      await serverAct(async () => {
+        const {pipe} = ReactDOMFizzServer.renderToPipeableStream(app, {
+          onAllReady() {
+            allReady++;
+          },
+        });
+        pipe(writable);
+        await waitForEnd();
+      });
+      expect(allReady).toBe(1);
+      expect(getShown()).toEqual(['A', 'B']);
+    });
+
+    // @gate enableSuspenseList
+    it('waits for all of a "together" list if another list in it is done', async () => {
+      const app = (
+        <div>
+          <SuspenseList revealOrder="together">
+            {[
+              row('A', 1),
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+              <SuspenseList key="inner" revealOrder="together">
+                {[
+                  <Suspense key="C" fallback={<i title="Loading C" />}>
+                    <p title="C" />
+                  </Suspense>,
+                ]}
+              </SuspenseList>,
+            ]}
+          </SuspenseList>
+        </div>
+      );
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(app).pipe(writable);
+      });
+      expect(getShown().slice(0, 2)).toEqual(['Loading A', 'Loading B']);
+    });
+
+    // @gate enableSuspenseList
+    it('is ready only once all of a "together" list is', async () => {
+      let resolve;
+      const promise = new Promise(res => (resolve = res));
+      function Waits() {
+        return <p title={React.use(promise)} />;
+      }
+      const app = (
+        <div>
+          <p>{filler}</p>
+          <SuspenseList revealOrder="together">
+            {[
+              <Suspense key="A" fallback={<i title="Loading A" />}>
+                <Waits />
+              </Suspense>,
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+            ]}
+          </SuspenseList>
+        </div>
+      );
+      const rendered = renderAll(app);
+      await new Promise(res => setImmediate(res));
+      resolve('A');
+      await rendered;
+      expect(getShown()).toEqual(['A', 'B']);
+    });
+
     const orders = [
       'forwards',
       'backwards',

@@ -3484,6 +3484,24 @@ describe('ReactFlightDOMNode', () => {
     expect(error.message).toBe('Connection closed.');
   });
 
+  it('keeps the error of a stream that is destroyed with one', async () => {
+    const stream = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(stream, {
+      moduleMap: null,
+      moduleLoading: null,
+      serverModuleMap: null,
+    });
+    // Only reading this row asks for the one that's missing.
+    stream.write('0:{"later":"$@1"}\n1:{"missing":"$@2"}\n');
+    const {later} = await response;
+    await serverAct(() => {
+      stream.on('error', () => {});
+      stream.destroy(new Error('Lost connection'));
+    });
+    const {missing} = await later;
+    await expect(missing).rejects.toThrow('Lost connection');
+  });
+
   it('can load a Client Component without moduleLoading', async () => {
     // https://github.com/react/react/issues/28658
     const ClientComponent = clientExports(
