@@ -634,6 +634,17 @@ function setBuiltInProp(
       setValueForKnownAttribute(domElement, 'tabindex', value);
       trackHostMutation();
       return;
+    case 'id':
+    case 'title':
+    case 'role':
+    case 'alt':
+    case 'lang':
+    case 'dir':
+    case 'placeholder':
+      // These names are already valid attributes and have no aliases.
+      setValueForKnownAttribute(domElement, key, value);
+      trackHostMutation();
+      return;
     // The functions for each kind of form control set these together, after all
     // other props.
     case ControlProp:
