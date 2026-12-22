@@ -226,7 +226,6 @@ How well it behaves:
 | Bundle size, on three branches | The largest savings are 3.2 KB in React DOM and 2.3 KB in the reconciler. Being tested, not merged |
 | Mounting, hydrating and moving: what's still slower than it could be | Measuring |
 | An extra view transition if an urgent update hides what another one was changing | Open |
-| Random apps for hydration | Written, being tested |
 | ES modules in the same packages, so that apps only ship what they use | They work, and are being tested |
 | An API for DevTools, so that they don't read or change fibers | Planned |
 | Faster tests and builds | Being looked into |
@@ -320,6 +319,13 @@ VERBOSE=1 yarn compare-apps /tmp/before /tmp/after 42 42 all
 ```
 
 The numbers are the first and last seed, and a seed is always the same app. To look into a difference, run only its seed with the same features, because those change the app too. Don't assume that a difference is only timing. Two on this branch looked like it, and were bugs.
+
+**Hydration has its own.** It renders random apps to HTML, and hydrates that with both builds while more of it arrives, people click, and things update:
+
+```sh
+SERVER=1 yarn build-react /tmp/before main
+yarn compare-hydration /tmp/before /tmp/after 1 300
+```
 
 **Random tests in the repository.** These check rules that always have to be true, so they don't need another build:
 

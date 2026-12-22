@@ -20,7 +20,7 @@ yarn build-react /tmp/before main
 yarn build-react /tmp/after
 ```
 
-The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build.
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`.
 
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install.
 
@@ -38,6 +38,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
 | `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
+| `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
 
 `PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#profiling).
 

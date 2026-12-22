@@ -1,0 +1,96 @@
+'use strict';
+
+const path = require('path');
+const {PassThrough} = require('stream');
+const esbuild = require('esbuild');
+const {
+  createAppState,
+  createComponents,
+  getRequest,
+} = require('./random-hydration-app');
+
+// Puts the server renderer and its React into a single script, because it needs
+// the React of its own build.
+async function loadServer(folder) {
+  const result = await esbuild.build({
+    stdin: {
+      contents: `module.exports = {
+        React: require('react'),
+        ReactDOMServer: require('react-dom/server.node'),
+      };`,
+      resolveDir: folder,
+    },
+    alias: {
+      react: path.join(folder, 'react'),
+      'react-dom': path.join(folder, 'react-dom'),
+    },
+    define: {'process.env.NODE_ENV': '"production"'},
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'cjs',
+  });
+  const module = {exports: {}};
+  new Function('module', 'require', result.outputFiles[0].text)(
+    module,
+    require
+  );
+  return module.exports;
+}
+
+async function waitForServer() {
+  // Its work and its output are each scheduled with setImmediate.
+  for (let i = 0; i < 4; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+// Renders the app to HTML once. Both builds hydrate the same HTML, in the same
+// pieces: `shell` is there first, and each of `laterHTML` comes when some more
+// data was there on the server.
+async function renderPage({React, ReactDOMServer}, tree, random) {
+  const app = createAppState(true);
+  const App = createComponents({React}, app);
+  const output = new PassThrough();
+  let html = '';
+  output.setEncoding('utf8');
+  output.on('data', text => {
+    html += text;
+  });
+
+  await new Promise((resolve, reject) => {
+    const stream = ReactDOMServer.renderToPipeableStream(
+      React.createElement(App, {tree, value: 0}),
+      {
+        onShellReady() {
+          stream.pipe(output);
+          resolve();
+        },
+        onShellError: reject,
+        // The client reports these.
+        onError() {},
+      }
+    );
+  });
+  await waitForServer();
+  const shell = html;
+
+  const laterHTML = [];
+  while (true) {
+    const waiting = [...app.requests.keys()].filter(
+      id => !getRequest(app, id).isDone
+    );
+    if (waiting.length === 0) {
+      break;
+    }
+    html = '';
+    getRequest(app, waiting[random(waiting.length)]).resolve();
+    await waitForServer();
+    if (html !== '') {
+      laterHTML.push(html);
+    }
+  }
+  return {shell, laterHTML, lateOnClient: app.lateOnClient};
+}
+
+module.exports = {loadServer, renderPage};

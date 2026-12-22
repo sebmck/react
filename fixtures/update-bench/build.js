@@ -8,7 +8,8 @@
 // committed. It works in a temporary copy, so the `build` folder and the files
 // of this checkout stay as they are.
 //
-//   DEV=1   Make a development build.
+//   DEV=1      Make a development build.
+//   SERVER=1   Also build react-dom/server for Node, for compare-hydration.js.
 
 const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
@@ -18,7 +19,10 @@ const path = require('path');
 const REPOSITORY = path.resolve(__dirname, '../..');
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
-  'react-dom/index,react-dom/client,scheduler';
+  'react-dom/index,react-dom/client,scheduler' +
+  (process.env.SERVER === '1'
+    ? ',react-dom-server.node,react-dom-server-legacy.node'
+    : '');
 
 // Copying node_modules takes minutes. This only makes a link for each package. The
 // ones of this repository are links already, to the folders next to node_modules, so

@@ -1,0 +1,1031 @@
+'use strict';
+
+/**
+ * Checks that two builds of React hydrate HTML from a server in the same way.
+ *
+ * It makes up random apps, and renders each of them to HTML once. Then it
+ * hydrates that HTML with both builds. Some of the HTML, and some of what the
+ * client has to load, comes later. Meanwhile hydration is stopped after a number
+ * of components, and there are updates, clicks and other events. After every
+ * step it compares:
+ *
+ * - the DOM, the state of form fields, and which elements are still the ones from
+ *   the server
+ * - the order in which effects, cleanups, refs, class lifecycles, setState
+ *   callbacks and event handlers ran, and when recoverable errors were reported
+ * - the errors that were thrown
+ *
+ * How to run it
+ *
+ *   yarn compare-hydration <build a> <build b> [first seed] [last seed]
+ *
+ *   A seed is one app with everything that happens to it, and it's always the
+ *   same one. The default is seeds 1 to 70.
+ *
+ *   One of the builds needs react-dom/server for Node. If both have it, the HTML
+ *   comes from the first one.
+ *
+ *   SERVER=<build>  Render the HTML with another build.
+ *   SHOW=10         Print the first 10 differences, instead of 3.
+ *   VERBOSE=1       Print every step of every app.
+ *
+ *   It exits with 1 if anything was different.
+ *
+ * How to read a difference
+ *
+ *   It shows the first step of an app that was different, because what's after
+ *   it is often a result of it. Components have paths: r/2/5 is node 5, in node
+ *   2, in the root. r/2/5#1 is what's in row 1 of the list r/2/5, and r/2! is the
+ *   content of the boundary r/2. The numbers after a path are the state or props
+ *   that the component had.
+ *
+ * What isn't a difference
+ *
+ *   A build that has less left to render after an interruption can commit a
+ *   boundary before the next click or update, when the other build does it after.
+ *   Both are right, but then the same things happen in another order, and a click
+ *   can find something hydrated that wasn't yet in the other build. So if an app
+ *   is different, it runs again with the first build, which is stopped a bit
+ *   earlier or later. If the first build can do the same as the second one, it's
+ *   only counted. That's why the first build has to be the one that is known to
+ *   be right.
+ *
+ *   What's left can still be fine, for example if one build does in one commit
+ *   what the other one does in two. So look at each difference before you call it
+ *   a bug.
+ *
+ * What it can't check
+ *
+ *   - Bugs that both builds have.
+ *   - The server renderer. Both builds get the same HTML.
+ *   - Anything jsdom doesn't have, like layout, painting and view transitions.
+ *   - Forms with actions, resources like stylesheets, hydrating a whole document,
+ *     and the warnings of development builds.
+ *   - How long anything takes. Time only passes when the test says so.
+ */
+
+const fs = require('fs');
+const path = require('path');
+// This comes from the root of the repository.
+const {JSDOM} = require('jsdom');
+const {findBuilds} = require('./builds');
+const {
+  createRandom,
+  loadVersion,
+  installGlobals,
+  compareStep,
+  findDifference,
+  printDifferences,
+  printEveryStep,
+} = require('./src/compare-runs');
+const {
+  createRandomTree,
+  createAppState,
+  createComponents,
+  getRequest,
+} = require('./src/random-hydration-app');
+const {loadServer, renderPage} = require('./src/render-page');
+
+const STEPS_PER_APP = 12;
+const TIME_BETWEEN_ATTEMPTS = 600;
+// How many components earlier or later the first build is stopped if there's a
+// difference, and how often it runs the app again for one difference. The first
+// has to be more than an app has, for a build that had almost nothing left.
+const MAX_STOP_DISTANCE = 200;
+const MAX_ATTEMPTS = 500;
+
+const ERROR_MESSAGES = require('../../scripts/error-codes/codes.json');
+
+// -----------------------------------------------------------------------------
+// The browser
+// -----------------------------------------------------------------------------
+
+// Replaces the timers of the browser. They use the time of the mock Scheduler, so
+// that nothing depends on how fast this computer is.
+function createClock(getTime) {
+  let lastId = 0;
+  const timers = new Map();
+  return {
+    setTimeout(callback, delay = 0, ...args) {
+      timers.set(++lastId, {
+        callback: () => callback(...args),
+        time: getTime() + Math.max(0, delay),
+      });
+      return lastId;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    hasTimers: () => timers.size > 0,
+    runDueTimers() {
+      const due = [...timers]
+        .filter(([, timer]) => timer.time <= getTime())
+        .sort(([, a], [, b]) => a.time - b.time);
+      for (const [id, {callback}] of due) {
+        // One of the others can have removed it.
+        if (timers.delete(id)) {
+          callback();
+        }
+      }
+    },
+  };
+}
+
+async function openBrowser() {
+  const {window} = new JSDOM('<!doctype html><body></body>', {
+    // This allows `window.eval`, for the scripts in the HTML.
+    runScripts: 'outside-only',
+  });
+  await new Promise(resolve => window.addEventListener('load', resolve));
+  return window;
+}
+
+// Gives React and the scripts of the page the same browser. Returns a function
+// that puts back the globals that were there before.
+function installBrowser(window, clock, getTime, reportError) {
+  const timers = {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    requestAnimationFrame: callback => clock.setTimeout(callback, 16),
+    cancelAnimationFrame: clock.clearTimeout,
+  };
+  Object.assign(window, timers, {reportError});
+  Object.defineProperty(window.performance, 'now', {value: getTime});
+  return installGlobals({
+    ...timers,
+    window,
+    self: window,
+    document: window.document,
+    navigator: window.navigator,
+    // React creates these when it replays an event.
+    Event: window.Event,
+    InputEvent: window.InputEvent,
+    PointerEvent: window.PointerEvent,
+    reportError,
+  });
+}
+
+// Puts HTML from the server at the end of an element, like a browser that is
+// still loading the page.
+function receiveHTML(session, parent, html) {
+  const {window, serverElements, reportedErrors} = session;
+  const template = window.document.createElement('template');
+  template.innerHTML = html;
+  const scripts = [...template.content.querySelectorAll('script')];
+  scripts.forEach(script => script.remove());
+  for (const element of template.content.querySelectorAll('*')) {
+    serverElements.add(element);
+  }
+  parent.appendChild(template.content);
+  for (const script of scripts) {
+    try {
+      window.eval(script.textContent);
+    } catch (error) {
+      // A browser reports this and continues with the next script.
+      reportedErrors.push('in a script of the page: ' + error.message);
+    }
+  }
+}
+
+function finishLoading(session) {
+  const {window} = session;
+  if (session.isLoading) {
+    session.isLoading = false;
+    window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Doing work
+// -----------------------------------------------------------------------------
+
+// React schedules its work in microtasks. This waits until none are left.
+function waitForMicrotasks() {
+  return new Promise(resolve => setImmediate(resolve));
+}
+
+// Does all the work that's left, including what's started by promises and what
+// waits for a while, like retries of Suspense boundaries.
+async function finishAllWork({Scheduler, clock, app}) {
+  let idleCount = 0;
+  for (let i = 0; i < 100; i++) {
+    Scheduler.unstable_flushAllWithoutAsserting();
+    Scheduler.unstable_clearLog();
+    await waitForMicrotasks();
+    clock.runDueTimers();
+    await waitForMicrotasks();
+    Scheduler.unstable_advanceTime(TIME_BETWEEN_ATTEMPTS);
+    const isIdle = !Scheduler.unstable_hasPendingWork() && !clock.hasTimers();
+    idleCount = isIdle ? idleCount + 1 : 0;
+    if (idleCount === 2) {
+      return;
+    }
+  }
+  app.log.push('the work never ends');
+}
+
+// Lets the browser show HTML that just arrived, and React schedule its work, but
+// doesn't start that work.
+async function startWork({Scheduler, clock}) {
+  for (let i = 0; i < 3; i++) {
+    await waitForMicrotasks();
+    Scheduler.unstable_advanceTime(TIME_BETWEEN_ATTEMPTS);
+    clock.runDueTimers();
+  }
+  await waitForMicrotasks();
+}
+
+function isHydrating({app, root, serverElements}) {
+  const id = app.lastRenderedPath;
+  if (id === null || app.setters.has(id)) {
+    return false;
+  }
+  const element = root.querySelector(`[data-path="${id}"]`);
+  return element !== null && serverElements.has(element);
+}
+
+// Renders this many components, and stops in the middle of the work.
+function workOnComponents(session, componentCount) {
+  const {Scheduler, app, counts} = session;
+  const renderCountBefore = app.renderCount;
+  // It counts from the start of this log.
+  Scheduler.unstable_clearLog();
+  Scheduler.unstable_flushNumberOfYields(componentCount);
+  if (
+    Scheduler.unstable_hasPendingWork() &&
+    app.renderCount > renderCountBefore
+  ) {
+    counts.interruptedRenders++;
+    if (isHydrating(session)) {
+      counts.interruptedHydrations++;
+    }
+  }
+}
+
+// Thrown to end a run early if it only looks for a way to do the same as another
+// run, and did something else.
+const NOT_AS_EXPECTED = new Error('This run is not as expected.');
+
+// What's compared after each step. This also empties the logs for the next one.
+function saveStep(session, description) {
+  const {app, window, root, reportedErrors, serverElements} = session;
+  const fields = [...window.document.querySelectorAll('input,textarea,select')];
+  const step = {
+    description,
+    html: window.document.body.innerHTML,
+    elements: [...root.querySelectorAll('*')].map(
+      element =>
+        `${element.localName} ${element.getAttribute('data-path') || ''} ` +
+        `from the ${serverElements.has(element) ? 'server' : 'client'}`
+    ),
+    inputs: fields.map(field => `${field.value} ${field.checked}`),
+    log: app.log.splice(0),
+    errors: reportedErrors.splice(0),
+  };
+  session.steps.push(step);
+  if (session.expectedRun !== null) {
+    const expectedStep = session.expectedRun.steps[session.steps.length - 1];
+    if (compareStep(step, expectedStep) !== null) {
+      throw NOT_AS_EXPECTED;
+    }
+    session.expectedStepCount++;
+  }
+}
+
+async function finishStep(session, description) {
+  await finishAllWork(session);
+  countHydratedBoundaries(session);
+  saveStep(session, description);
+}
+
+function countHydratedBoundaries({app, root, serverElements, counts}) {
+  for (const line of app.log) {
+    const match = line.match(/^content (.*) is there$/);
+    if (match !== null) {
+      const element = root.querySelector(`[data-path="${match[1]}"]`);
+      if (element !== null && serverElements.has(element)) {
+        counts.hydratedBoundaries++;
+      } else {
+        counts.clientBoundaries++;
+      }
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// What can happen to an app
+// -----------------------------------------------------------------------------
+
+// Each of these picks something from what's on the page before the step, and
+// returns what it is and a function that does it. They pick it that early because
+// the builds can have rendered a different part once they are interrupted.
+
+function pickPaths({random, app}, count) {
+  // An update can unmount other components, so remember what there was.
+  const setters = new Map(app.setters);
+  const ids = [...setters.keys()].sort();
+  const picked = Array.from({length: count}, () => ids[random(ids.length)]);
+  return {
+    names: picked.join(', '),
+    update: () => picked.forEach(id => setters.get(id)(state => state + 1)),
+  };
+}
+
+function pickUrgentUpdate(session) {
+  if (session.app.setters.size === 0) {
+    return pickClick(session);
+  }
+  const {names, update} = pickPaths(session, 1 + session.random(2));
+  return {
+    description: `urgently update ${names}`,
+    run: () => session.ReactDOM.flushSync(update),
+  };
+}
+
+function pickTransition(session) {
+  const {names, update} = pickPaths(session, 2 + session.random(4));
+  return {
+    description: `start a transition that updates ${names}`,
+    run() {
+      session.React.startTransition(() => {
+        update();
+        session.app.updateTail();
+      });
+    },
+  };
+}
+
+function pickRootUpdate(session) {
+  return {
+    description: 'urgently render the root with another value',
+    run() {
+      session.rootValue++;
+      session.ReactDOM.flushSync(() => session.renderRoot());
+    },
+  };
+}
+
+function pickStoreUpdate({app, ReactDOM}) {
+  return {
+    description: 'update the store',
+    run() {
+      app.store.value++;
+      const listeners = [...app.store.listeners];
+      ReactDOM.flushSync(() => listeners.forEach(listener => listener()));
+    },
+  };
+}
+
+function isHydrated({app}, element) {
+  const owner = element.closest('[data-path]');
+  return owner === null || app.setters.has(owner.getAttribute('data-path'));
+}
+
+// Mostly picks elements that aren't hydrated yet, if there are any.
+function pickElement(session, selector) {
+  const {random, root} = session;
+  const all = [...root.querySelectorAll(selector)].filter(
+    element => element.localName !== 'wbr'
+  );
+  const waiting = all.filter(element => !isHydrated(session, element));
+  const elements = waiting.length > 0 && random(4) > 0 ? waiting : all;
+  const element = elements[random(elements.length)];
+  if (element === undefined) {
+    return null;
+  }
+  const owner = element.closest('[data-path]');
+  const name =
+    `${element.localName} ${all.indexOf(element)}` +
+    (owner === null ? '' : ` in ${owner.getAttribute('data-path')}`);
+  return {element, name};
+}
+
+function dispatch(session, element, event) {
+  const {app, counts} = session;
+  const wasHydrated = isHydrated(session, element);
+  const logLength = app.log.length;
+  app.currentEvent = event;
+  element.dispatchEvent(event);
+  app.currentEvent = null;
+  if (!wasHydrated) {
+    counts.earlyEvents++;
+    // The handlers of components that were hydrated before don't count.
+    if (
+      isHydrated(session, element) &&
+      app.log.slice(logLength).some(line => line.startsWith(event.type + ' '))
+    ) {
+      counts.eventsThatHydrated++;
+    }
+  }
+}
+
+const NOTHING = {description: 'do nothing', run() {}};
+
+function pickClick(session) {
+  const {window} = session;
+  const picked = pickElement(session, '*');
+  if (picked === null) {
+    return NOTHING;
+  }
+  return {
+    description: `click ${picked.name}`,
+    run() {
+      dispatch(
+        session,
+        picked.element,
+        new window.MouseEvent('click', {bubbles: true, cancelable: true})
+      );
+    },
+  };
+}
+
+// React replays these if what they are on is hydrated later.
+function pickReplayableEvent(session) {
+  const {window, random} = session;
+  const picked = pickElement(session, '*');
+  if (picked === null) {
+    return NOTHING;
+  }
+  const type = random(2) === 0 ? 'mouseover' : 'focusin';
+  const EventType = type === 'mouseover' ? 'MouseEvent' : 'FocusEvent';
+  return {
+    description: `${type} on ${picked.name}`,
+    run() {
+      dispatch(
+        session,
+        picked.element,
+        new window[EventType](type, {bubbles: true, cancelable: true})
+      );
+    },
+  };
+}
+
+function pickTyping(session) {
+  const {window, random} = session;
+  const picked = pickElement(session, 'input:not([type]),textarea');
+  if (picked === null) {
+    return pickReplayableEvent(session);
+  }
+  const {element, name} = picked;
+  const text = 'typed' + random(100);
+  return {
+    description: `type ${text} in ${name}`,
+    run() {
+      // React replaces the setter of the element to know what it has set itself.
+      const prototype = Object.getPrototypeOf(element);
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(
+        element,
+        text
+      );
+      dispatch(session, element, new window.Event('input', {bubbles: true}));
+    },
+  };
+}
+
+// Either the next HTML from the server, or something that the client loads.
+function takeNextArrival(session) {
+  const {random, window, laterHTML, lateOnClient, app} = session;
+  if (laterHTML.length + lateOnClient.length === 0) {
+    return null;
+  }
+  // The HTML can only arrive in order.
+  const index = random(lateOnClient.length + (laterHTML.length > 0 ? 1 : 0));
+  if (index === lateOnClient.length) {
+    const html = laterHTML.shift();
+    return {
+      description: 'receive more HTML',
+      run() {
+        receiveHTML(session, window.document.body, html);
+        if (laterHTML.length === 0) {
+          finishLoading(session);
+        }
+      },
+    };
+  }
+  const [id] = lateOnClient.splice(index, 1);
+  return {
+    description: `load what ${id} waits for`,
+    run: () => getRequest(app, id).resolve(),
+  };
+}
+
+function pickInterruption(session) {
+  const {random} = session;
+  const kind = random(13);
+  if (kind < 4) {
+    return pickUrgentUpdate(session);
+  }
+  if (kind < 7) {
+    return pickClick(session);
+  }
+  if (kind < 9) {
+    return pickReplayableEvent(session);
+  }
+  if (kind === 9) {
+    return pickTyping(session);
+  }
+  if (kind === 10) {
+    return pickStoreUpdate(session);
+  }
+  if (kind === 11) {
+    return random(3) === 0 ? pickRootUpdate(session) : pickClick(session);
+  }
+  return takeNextArrival(session) || pickClick(session);
+}
+
+// Starts some work, stops in the middle of it once or twice, and does something
+// else each time before the work can continue.
+async function runInterruptedStep(session, starts) {
+  const {random} = session;
+  const interruptions = [pickInterruption(session)];
+  if (random(3) === 0) {
+    interruptions.push(pickInterruption(session));
+  }
+  const descriptions = starts.map(start => start.description);
+  for (const start of starts) {
+    start.run();
+  }
+  await startWork(session);
+  for (const {description, run} of interruptions) {
+    const componentCount = 1 + random(14);
+    const stopIndex = session.stops.length;
+    const otherCount = session.otherCounts.get(stopIndex);
+    workOnComponents(
+      session,
+      otherCount === undefined ? componentCount : otherCount
+    );
+    const log = session.app.log.join('\n');
+    session.stops.push({componentCount, stepIndex: session.steps.length, log});
+    // Only a stop that was moved has to be the same. Others can be different
+    // without any difference at the end of the step.
+    if (session.expectedRun !== null && otherCount !== undefined) {
+      const expectedStop = session.expectedRun.stops[stopIndex];
+      if (expectedStop === undefined || expectedStop.log !== log) {
+        throw NOT_AS_EXPECTED;
+      }
+    }
+    run();
+    descriptions.push(`stop after ${componentCount} components`, description);
+    await waitForMicrotasks();
+  }
+  await finishStep(session, descriptions.join(', '));
+}
+
+function doRandomStep(session) {
+  const {random} = session;
+  if (random(3) > 0) {
+    const arrivals = [];
+    for (let i = random(3); i >= 0; i--) {
+      const arrival = takeNextArrival(session);
+      if (arrival !== null) {
+        arrivals.push(arrival);
+      }
+    }
+    if (arrivals.length > 0) {
+      return runInterruptedStep(session, arrivals);
+    }
+  }
+  return runInterruptedStep(session, [pickTransition(session)]);
+}
+
+// -----------------------------------------------------------------------------
+// Running an app with one build
+// -----------------------------------------------------------------------------
+
+function describeError(error) {
+  const message = String((error && error.message) || error);
+  const code = message.match(/^Minified React error #(\d+)/);
+  return code === null
+    ? message
+    : `#${code[1]} ${ERROR_MESSAGES[code[1]].split(/\.\s/)[0]}`;
+}
+
+function pickHydration(session, App, tree) {
+  const {random, React, ReactDOMClient, root, app, counts} = session;
+  const isTransition = random(4) > 0;
+  const createApp = () =>
+    React.createElement(App, {tree, value: session.rootValue});
+  const hydrate = () => {
+    const reactRoot = ReactDOMClient.hydrateRoot(root, createApp(), {
+      onUncaughtError: error =>
+        app.log.push('uncaught ' + describeError(error)),
+      onRecoverableError(error) {
+        const message = describeError(error);
+        app.log.push('recoverable ' + message);
+        counts.recoverable.set(
+          message,
+          (counts.recoverable.get(message) || 0) + 1
+        );
+      },
+    });
+    session.renderRoot = () => reactRoot.render(createApp());
+    session.unmount = () => reactRoot.unmount();
+  };
+  return {
+    description: isTransition ? 'hydrate in a transition' : 'hydrate',
+    run: () => (isTransition ? React.startTransition(hydrate) : hydrate()),
+  };
+}
+
+async function runSteps(session, App, tree, page) {
+  const {random, window, root, app} = session;
+  receiveHTML(session, root, page.shell);
+  if (session.laterHTML.length === 0) {
+    finishLoading(session);
+  }
+  await startWork(session);
+
+  // Some things happen before React is there.
+  if (random(3) === 0) {
+    const arrival = takeNextArrival(session);
+    if (arrival !== null) {
+      arrival.run();
+      await startWork(session);
+    }
+  }
+  if (random(3) === 0) {
+    pickTyping(session).run();
+  }
+  if (random(3) === 0) {
+    app.store.value++;
+  }
+  saveStep(session, 'before React is there');
+
+  await runInterruptedStep(session, [pickHydration(session, App, tree)]);
+  for (let i = 0; i < STEPS_PER_APP; i++) {
+    if (app.setters.size === 0) {
+      // An error unmounted everything.
+      break;
+    }
+    await doRandomStep(session);
+  }
+
+  const ending = random(4);
+  if (ending > 0) {
+    if (ending === 1 && session.isLoading) {
+      session.laterHTML.length = 0;
+      finishLoading(session);
+      await finishStep(session, 'lose the connection to the server');
+    }
+    while (session.laterHTML.length + session.lateOnClient.length > 0) {
+      takeNextArrival(session).run();
+    }
+    await finishStep(session, 'receive and load everything that is left');
+  }
+  session.unmount();
+  await finishStep(session, 'unmount');
+  if (session.laterHTML.length > 0) {
+    session.laterHTML
+      .splice(0)
+      .forEach(html => receiveHTML(session, window.document.body, html));
+    finishLoading(session);
+    await finishStep(session, 'receive the rest of the HTML');
+  }
+}
+
+function createCounts() {
+  return {
+    interruptedRenders: 0,
+    interruptedHydrations: 0,
+    hydratedBoundaries: 0,
+    clientBoundaries: 0,
+    earlyEvents: 0,
+    eventsThatHydrated: 0,
+    recoverable: new Map(),
+  };
+}
+
+async function runApp(
+  version,
+  seed,
+  tree,
+  page,
+  otherCounts = new Map(),
+  expectedRun = null
+) {
+  const window = await openBrowser();
+  const reportedErrors = [];
+  let Scheduler = null;
+  const getTime = () => (Scheduler === null ? 0 : Scheduler.unstable_now());
+  const clock = createClock(getTime);
+  const restoreGlobals = installBrowser(window, clock, getTime, error => {
+    reportedErrors.push(describeError(error));
+  });
+  const root = window.document.createElement('div');
+  root.id = 'root';
+  window.document.body.appendChild(root);
+
+  const react = version.createReact();
+  Scheduler = react.Scheduler;
+  const app = createAppState(false);
+  app.lateOnClient = page.lateOnClient;
+  const session = {
+    ...react,
+    window,
+    root,
+    clock,
+    app,
+    // The app was made with the same seed, so continue with other numbers.
+    random: createRandom(seed + 100000),
+    reportedErrors,
+    didCrash: false,
+    laterHTML: [...page.laterHTML],
+    lateOnClient: [...page.lateOnClient],
+    isLoading: true,
+    // Elements that came as HTML, to tell which of them React keeps.
+    serverElements: new WeakSet(),
+    rootValue: 0,
+    counts: createCounts(),
+    // Where the work was stopped, and what had happened in that step until then.
+    stops: [],
+    // By the index of a stop, how many components to render instead.
+    otherCounts,
+    // If there is one, this ends at the first step that's different from it.
+    expectedRun,
+    expectedStepCount: 0,
+    steps: [],
+  };
+  // React and the scripts of the page do something else while it's loading.
+  Object.defineProperty(window.document, 'readyState', {
+    get: () => (session.isLoading ? 'loading' : 'complete'),
+  });
+  try {
+    await runSteps(session, createComponents(react, app), tree, page);
+  } catch (error) {
+    if (error !== NOT_AS_EXPECTED) {
+      // Compare this too, because it can be what's different.
+      reportedErrors.push(describeError(error));
+      session.didCrash = true;
+      session.expectedRun = null;
+      saveStep(session, 'an error stopped the app');
+    }
+  } finally {
+    restoreGlobals();
+    window.close();
+  }
+  return {
+    steps: session.steps,
+    stops: session.stops,
+    expectedStepCount: session.expectedStepCount,
+    didCrash: session.didCrash,
+    counts: {
+      ...session.counts,
+      renders: app.renderCount,
+      replayedEvents: app.replayedCount,
+    },
+  };
+}
+
+// Finds what the second build does that the first one never does, see "What isn't
+// a difference" at the top. It goes through the steps that are different, and
+// looks for other places to stop the first build in each of them.
+async function findRealDifference(firstRunA, runB, runAgain) {
+  let runA = firstRunA;
+  let otherCounts = new Map();
+  let difference = findDifference(runA, runB);
+  while (difference !== null) {
+    const {stepIndex} = difference;
+    const indexes = [...runA.stops.keys()].filter(
+      i => runA.stops[i].stepIndex === stepIndex
+    );
+    let attemptsLeft = MAX_ATTEMPTS;
+    let betterCounts = null;
+
+    // Moves the stop at this position of the step, and then the ones after it.
+    // The same things have to be committed before it as in the second build, so
+    // most numbers are ruled out before the next stop is moved.
+    const tryStops = async (position, counts, run) => {
+      if (position === indexes.length) {
+        return;
+      }
+      const index = indexes[position];
+      if (runB.stops[index] === undefined) {
+        return;
+      }
+      const {componentCount, log} = runB.stops[index];
+      for (const count of [
+        componentCount,
+        ...getNearbyCounts(componentCount),
+      ]) {
+        if (betterCounts !== null || attemptsLeft === 0) {
+          return;
+        }
+        let nextCounts = counts;
+        let nextRun = run;
+        if (count !== componentCount) {
+          attemptsLeft--;
+          nextCounts = new Map(counts).set(index, count);
+          nextRun = await runAgain(nextCounts, runB);
+        }
+        const stop = nextRun.stops[index];
+        if (stop === undefined || stop.log !== log) {
+          continue;
+        }
+        if (nextRun.expectedStepCount > stepIndex) {
+          betterCounts = nextCounts;
+          return;
+        }
+        await tryStops(position + 1, nextCounts, nextRun);
+      }
+    };
+    await tryStops(0, otherCounts, runA);
+    if (betterCounts === null) {
+      break;
+    }
+    otherCounts = betterCounts;
+    runA = await runAgain(otherCounts, null);
+    difference = findDifference(runA, runB);
+  }
+  return {difference, runA, hasMovedStops: otherCounts.size > 0};
+}
+
+function getNearbyCounts(componentCount) {
+  const counts = [];
+  for (let distance = 1; distance <= MAX_STOP_DISTANCE; distance++) {
+    if (componentCount >= distance) {
+      counts.push(componentCount - distance);
+    }
+    counts.push(componentCount + distance);
+  }
+  return counts;
+}
+
+// -----------------------------------------------------------------------------
+// The command
+// -----------------------------------------------------------------------------
+
+function exitWithUsage(message) {
+  console.error(message);
+  console.error(
+    '\nUsage: yarn compare-hydration <build a> <build b> ' +
+      '[first seed] [last seed]\n' +
+      'See the top of the file for what these are.'
+  );
+  process.exit(2);
+}
+
+function hasServer(folder) {
+  return fs.existsSync(
+    path.join(folder, 'react-dom/cjs/react-dom-server.node.production.js')
+  );
+}
+
+function findServer(folders) {
+  if (process.env.SERVER) {
+    const [{root}] = findBuilds([process.env.SERVER]);
+    return hasServer(root)
+      ? root
+      : exitWithUsage(`${root} has no react-dom/server.`);
+  }
+  return (
+    folders.find(hasServer) ||
+    exitWithUsage(
+      'Neither build has react-dom/server. Add it to one of them, or use ' +
+        'SERVER=<build> with a build that has it.'
+    )
+  );
+}
+
+function parseArguments() {
+  const [folderA, folderB, first = '1', last = '70'] = process.argv.slice(2);
+  if (folderA === undefined || folderB === undefined) {
+    exitWithUsage('It needs the folders of two builds.');
+  }
+  const folders = findBuilds([folderA, folderB]).map(build => build.root);
+  const firstSeed = Number(first);
+  const lastSeed = Number(last);
+  if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {
+    exitWithUsage('The seeds have to be numbers, from 1, the lowest first.');
+  }
+  return {
+    folders,
+    serverFolder: findServer(folders),
+    firstSeed,
+    lastSeed,
+    verbose: process.env.VERBOSE === '1',
+    maxShown: Number(process.env.SHOW || 3),
+  };
+}
+
+function printSummary(totals, differences) {
+  const kinds = new Map();
+  for (const {kind} of differences) {
+    kinds.set(kind, (kinds.get(kind) || 0) + 1);
+  }
+  const kindCounts = [...kinds].map(([kind, count]) => `${count} ${kind}`);
+  console.log(`apps that were the same: ${totals.apps - differences.length}`);
+  console.log(
+    `  of these, once a was stopped earlier or later: ${totals.appsWithMovedStops}`
+  );
+  console.log(
+    `apps that were different: ${differences.length}` +
+      (kindCounts.length > 0 ? ` (${kindCounts.join(', ')})` : '')
+  );
+  console.log(`steps: ${totals.steps}`);
+  console.log(`effects, refs, lifecycles and events: ${totals.logged}`);
+  if (totals.crashes > 0) {
+    console.log(`apps that an error stopped in a: ${totals.crashes}`);
+  }
+
+  const {countsA, countsB} = totals;
+  console.log('\nHow often it happened, in a and in b:');
+  const printCount = (label, a, b) => console.log(`  ${label}: ${a}, ${b}`);
+  const labels = {
+    interruptedRenders: 'interrupted renders',
+    interruptedHydrations: 'interrupted hydrations (part of these renders)',
+    hydratedBoundaries: 'boundaries hydrated',
+    clientBoundaries: 'boundaries rendered by the client instead',
+    earlyEvents: 'events on something not hydrated yet',
+    eventsThatHydrated: 'events that made React hydrate it right away',
+    replayedEvents: 'handlers called by events that were replayed',
+    renders: 'components rendered',
+  };
+  for (const name in labels) {
+    printCount(labels[name], countsA[name], countsB[name]);
+  }
+  console.log('  recoverable errors:');
+  const messages = new Set([
+    ...countsA.recoverable.keys(),
+    ...countsB.recoverable.keys(),
+  ]);
+  for (const message of [...messages].sort()) {
+    const a = countsA.recoverable.get(message) || 0;
+    const b = countsB.recoverable.get(message) || 0;
+    console.log(`    ${a}, ${b}: ${message}`);
+  }
+}
+
+function addCounts(total, counts) {
+  for (const name in counts) {
+    if (name === 'recoverable') {
+      counts.recoverable.forEach((count, message) => {
+        total.recoverable.set(
+          message,
+          (total.recoverable.get(message) || 0) + count
+        );
+      });
+    } else {
+      total[name] = (total[name] || 0) + counts[name];
+    }
+  }
+}
+
+async function main() {
+  const options = parseArguments();
+  const {folders, serverFolder, firstSeed, lastSeed} = options;
+  const versionA = await loadVersion('a', folders[0]);
+  const versionB = await loadVersion('b', folders[1]);
+  const server = await loadServer(serverFolder);
+  console.log(`a: ${folders[0]}`);
+  console.log(`b: ${folders[1]}`);
+  console.log(`server: ${serverFolder}`);
+  console.log(`seeds: ${firstSeed} to ${lastSeed}\n`);
+
+  const differences = [];
+  const totals = {
+    apps: 0,
+    steps: 0,
+    logged: 0,
+    crashes: 0,
+    appsWithMovedStops: 0,
+    countsA: createCounts(),
+    countsB: createCounts(),
+  };
+
+  for (let seed = firstSeed; seed <= lastSeed; seed++) {
+    const random = createRandom(seed);
+    const tree = createRandomTree(random);
+    const page = await renderPage(server, tree, random);
+    const firstRunA = await runApp(versionA, seed, tree, page);
+    const runB = await runApp(versionB, seed, tree, page);
+    const {difference, runA, hasMovedStops} = await findRealDifference(
+      firstRunA,
+      runB,
+      (otherCounts, expectedRun) =>
+        runApp(versionA, seed, tree, page, otherCounts, expectedRun)
+    );
+    totals.apps++;
+    totals.steps += runA.steps.length;
+    totals.crashes += runA.didCrash ? 1 : 0;
+    for (const step of runA.steps) {
+      totals.logged += step.log.length;
+    }
+    addCounts(totals.countsA, runA.counts);
+    addCounts(totals.countsB, runB.counts);
+    if (options.verbose) {
+      printEveryStep(seed, runA, runB);
+    }
+    if (hasMovedStops && difference === null) {
+      totals.appsWithMovedStops++;
+    }
+    if (difference !== null) {
+      differences.push({seed, ...difference});
+    }
+  }
+
+  printSummary(totals, differences);
+  printDifferences(differences, options.maxShown);
+  process.exitCode = differences.length > 0 ? 1 : 0;
+}
+
+main();
