@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build-react": "node build.js",
+    "check-es-modules": "node check-es-modules.js",
     "pack-react": "node pack.js",
     "rows": "node rows.js",
     "instructions": "node instructions.js",
