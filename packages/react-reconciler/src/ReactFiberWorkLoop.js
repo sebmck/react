@@ -4662,6 +4662,9 @@ export function flushPendingEffects(): boolean {
     pendingViewTransition = null;
     pendingDelayedCommitReason = ABORTED_VIEW_TRANSITION_COMMIT;
   }
+  if (pendingEffectsStatus === NO_PENDING_EFFECTS) {
+    return false;
+  }
   flushGestureMutations();
   flushGestureAnimations();
   flushMutationEffects();
