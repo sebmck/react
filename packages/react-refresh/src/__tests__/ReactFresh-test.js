@@ -4706,6 +4706,37 @@ describe('ReactFresh', () => {
     }
   });
 
+  // Regression test for https://github.com/react/react/issues/37804
+  it('does not hold on to a root that unmounts before it rendered', async () => {
+    if (__DEV__) {
+      // Nothing outside of the runtime can see which roots it has.
+      const maps = new Set();
+      const originalSet = Map.prototype.set;
+      jest
+        .spyOn(Map.prototype, 'set')
+        .mockImplementation(function (key, value) {
+          maps.add(this);
+          return originalSet.call(this, key, value);
+        });
+      const isInMap = fiberRoot => Array.from(maps).some(m => m.has(fiberRoot));
+
+      await render(() => () => <p>Hi</p>);
+      expect(isInMap(root._internalRoot)).toBe(true);
+
+      const otherRoot = ReactDOMClient.createRoot(
+        document.createElement('div'),
+      );
+      const fiberRoot = otherRoot._internalRoot;
+      await act(() => {
+        otherRoot.render(<p>Hi</p>);
+        otherRoot.unmount();
+      });
+      expect(isInMap(fiberRoot)).toBe(false);
+      expect(ReactFreshRuntime._getMountedRootCount()).toBe(1);
+      Map.prototype.set.mockRestore();
+    }
+  });
+
   it('updates what waits behind a fallback', async () => {
     if (__DEV__) {
       let resolve;
