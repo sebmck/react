@@ -32,6 +32,7 @@ export type IONode = {
   promise: null, // not used on I/O
   awaited: null, // I/O is only blocked on external.
   previous: null | AwaitNode | UnresolvedAwaitNode, // the preceeding await that spawned this new work
+  depth: number, // the length of the longest chain of nodes that this one keeps in memory
 };
 
 export type PromiseNode = {
@@ -43,6 +44,7 @@ export type PromiseNode = {
   promise: WeakRef<PromiseWithDebugInfo>, // a reference to this Promise if still referenced
   awaited: null | AsyncSequence, // the thing that ended up resolving this promise
   previous: null | AsyncSequence, // represents what the last return of an async function depended on before returning
+  depth: number, // the length of the longest chain of nodes that this one keeps in memory
 };
 
 export type AwaitNode = {
@@ -54,6 +56,7 @@ export type AwaitNode = {
   promise: WeakRef<PromiseWithDebugInfo>, // a reference to this Promise if still referenced
   awaited: null | AsyncSequence, // the promise we were waiting on
   previous: null | AsyncSequence, // the sequence that was blocking us from awaiting in the first place
+  depth: number, // the length of the longest chain of nodes that this one keeps in memory
 };
 
 export type UnresolvedPromiseNode = {
@@ -65,6 +68,7 @@ export type UnresolvedPromiseNode = {
   promise: WeakRef<PromiseWithDebugInfo>, // a reference to this Promise if still referenced
   awaited: null | AsyncSequence, // the thing that ended up resolving this promise
   previous: null, // where we created the promise is not interesting since creating it doesn't mean waiting.
+  depth: number, // the length of the longest chain of nodes that this one keeps in memory
 };
 
 export type UnresolvedAwaitNode = {
@@ -76,6 +80,7 @@ export type UnresolvedAwaitNode = {
   promise: WeakRef<PromiseWithDebugInfo>, // a reference to this Promise if still referenced
   awaited: null | AsyncSequence, // the promise we were waiting on
   previous: null | AsyncSequence, // the sequence that was blocking us from awaiting in the first place
+  depth: number, // the length of the longest chain of nodes that this one keeps in memory
 };
 
 export type AsyncSequence =

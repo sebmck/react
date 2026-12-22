@@ -4164,4 +4164,34 @@ describe('ReactFlightAsyncDebugInfo', () => {
       expect(ioEntry.awaited.name).toBe('getData');
     }
   });
+
+  it('does not keep everything that work without an end has awaited', async () => {
+    const v8 = require('v8');
+    const vm = require('vm');
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc');
+    v8.setFlagsFromString('--no-expose-gc');
+
+    async function measureHeap() {
+      for (let i = 0; i < 3; i++) {
+        await new Promise(resolve => crypto.randomBytes(1, resolve));
+        gc();
+      }
+      return process.memoryUsage().heapUsed;
+    }
+
+    async function waitForMessages() {
+      for (let i = 0; i < 2000; i++) {
+        await new Promise(resolve => crypto.randomBytes(1, resolve));
+      }
+    }
+
+    await waitForMessages();
+    const heapBefore = await measureHeap();
+    for (let i = 0; i < 10; i++) {
+      await waitForMessages();
+    }
+    const heapAfter = await measureHeap();
+    expect(heapAfter - heapBefore).toBeLessThan(5 * 1024 * 1024);
+  });
 });
