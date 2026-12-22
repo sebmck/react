@@ -254,7 +254,8 @@ type SuspenseBoundary = {
   rootSegmentID: number,
   parentFlushed: boolean,
   pendingTasks: number, // when it reaches zero we can show this boundary's content
-  row: null | SuspenseListRow, // the row that this boundary blocks from completing.
+  row: null | SuspenseListRow, // the row that this boundary is in.
+  blocksRow: boolean, // whether the row still counts this boundary as pending.
   completedSegments: Array<Segment>, // completed but not yet flushed segments.
   byteSize: number, // used to determine whether to inline children boundaries.
   defer: boolean, // never inline deferred boundaries
@@ -951,6 +952,7 @@ function createSuspenseBoundary(
     parentFlushed: false,
     pendingTasks: 0,
     row: row,
+    blocksRow: row !== null,
     completedSegments: [],
     byteSize: 0,
     defer: defer,
@@ -1767,14 +1769,10 @@ function renderSuspenseBoundary(
         // the fallback. However, if this boundary ended up big enough to be eligible for outlining
         // we can't do that because we might still need the fallback if we outline it.
         if (!isEligibleForOutlining(request, newBoundary)) {
-          if (prevRow !== null) {
-            // If we have synchronously completed the boundary and it's not eligible for outlining
-            // then we don't have to wait for it to be flushed before we unblock future rows.
-            // This lets us inline small rows in order.
-            if (--prevRow.pendingTasks === 0) {
-              finishSuspenseListRow(request, prevRow);
-            }
-          }
+          // If we have synchronously completed the boundary and it's not eligible for outlining
+          // then we don't have to wait for it to be flushed before we unblock future rows.
+          // This lets us inline small rows in order.
+          stopBlockingRow(request, newBoundary);
           if (request.pendingRootTasks === 0 && task.blockedPreamble) {
             // The root is complete and this boundary may contribute part of the preamble.
             // We eagerly attempt to prepare the preamble here because we expect most requests
@@ -1959,15 +1957,10 @@ function replaySuspenseBoundary(
       // the fallback.
       resumedBoundary.status = COMPLETED;
       request.completedBoundaries.push(resumedBoundary);
-      if (
-        prevRow !== null &&
-        !isEligibleForOutlining(request, resumedBoundary)
-      ) {
+      if (!isEligibleForOutlining(request, resumedBoundary)) {
         // Same as in renderSuspenseBoundary. It's small if an earlier prerender has
         // written its content.
-        if (--prevRow.pendingTasks === 0) {
-          finishSuspenseListRow(request, prevRow);
-        }
+        stopBlockingRow(request, resumedBoundary);
       }
       // We restore the parent componentStack. Semantically this is the same as
       // popComponentStack(task) but we do this instead because it should be slightly
@@ -1997,6 +1990,7 @@ function replaySuspenseBoundary(
 
     // The parent already flushed in the prerender so we need to schedule this to be emitted.
     request.clientRenderedBoundaries.push(resumedBoundary);
+    stopBlockingRow(request, resumedBoundary);
 
     // We don't need to decrement any task numbers because we didn't spawn any new task.
     // We don't need to schedule any task because we know the parent has written yet.
@@ -2045,8 +2039,33 @@ function replaySuspenseBoundary(
 }
 
 function finishSuspenseListRow(request: Request, row: SuspenseListRow): void {
+  if (row.together && row.boundaries !== null) {
+    // Its boundaries wait for the row itself, and all of them are written now.
+    unblockTogetherRow(request, row);
+    return;
+  }
   // This row finished. Now we have to unblock all the next rows that were blocked on this.
   unblockSuspenseListRow(request, row.next, row.hoistables);
+}
+
+function unblockTogetherRow(request: Request, row: SuspenseListRow): void {
+  // Nothing before this row blocks it. But unblockSuspenseListRow expects that, and
+  // it's what keeps the row from finishing while its boundaries do.
+  row.pendingTasks++;
+  unblockSuspenseListRow(request, row, row.hoistables);
+}
+
+// A boundary can finish in several ways, and more than one of them can happen. For
+// example, it's aborted once for each of its tasks and written after that. But the
+// row only counts it once.
+function stopBlockingRow(request: Request, boundary: SuspenseBoundary): void {
+  const row = boundary.row;
+  if (row !== null && boundary.blocksRow) {
+    boundary.blocksRow = false;
+    if (--row.pendingTasks === 0) {
+      finishSuspenseListRow(request, row);
+    }
+  }
 }
 
 function unblockSuspenseListRow(
@@ -2156,7 +2175,7 @@ function tryToResolveTogetherRow(
     }
   }
   if (allCompleteAndInlinable) {
-    unblockSuspenseListRow(request, togetherRow, togetherRow.hoistables);
+    unblockTogetherRow(request, togetherRow);
   }
 }
 
@@ -4942,19 +4961,14 @@ function erroredTask(
       encodeErrorForBoundary(boundary, errorDigest, error, errorInfo, false);
       untrackBoundary(request, boundary);
 
-      const boundaryRow = boundary.row;
-      if (boundaryRow !== null) {
-        // Unblock the SuspenseListRow that was blocked by this boundary.
-        // finishSuspenseListRow → unblockSuspenseListRow → finishedTask reenters
-        // and decrements allPendingTasks. Pin the counter above zero so those
-        // nested calls can't trip completeAll before this outer frame's own
-        // zero check at the end.
-        request.allPendingTasks++;
-        if (--boundaryRow.pendingTasks === 0) {
-          finishSuspenseListRow(request, boundaryRow);
-        }
-        request.allPendingTasks--;
-      }
+      // Unblock the SuspenseListRow that was blocked by this boundary.
+      // finishSuspenseListRow → unblockSuspenseListRow → finishedTask reenters
+      // and decrements allPendingTasks. Pin the counter above zero so those
+      // nested calls can't trip completeAll before this outer frame's own
+      // zero check at the end.
+      request.allPendingTasks++;
+      stopBlockingRow(request, boundary);
+      request.allPendingTasks--;
 
       // Regardless of what happens next, this boundary won't be displayed,
       // so we can flush it, if the parent already flushed.
@@ -5298,13 +5312,8 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
 
     boundary.pendingTasks--;
 
-    const boundaryRow = boundary.row;
-    if (boundaryRow !== null) {
-      // Unblock the SuspenseListRow that was blocked by this boundary.
-      if (--boundaryRow.pendingTasks === 0) {
-        finishSuspenseListRow(request, boundaryRow);
-      }
-    }
+    // Unblock the SuspenseListRow that was blocked by this boundary.
+    stopBlockingRow(request, boundary);
 
     // If this boundary was still pending then we haven't already cancelled its fallbacks.
     // We'll need to abort the fallbacks, which will also error that parent boundary.
@@ -5614,12 +5623,8 @@ function finishedTask(
           request.allPendingTasks++;
           boundary.fallbackAbortableTasks.forEach(abortTaskSoft, request);
           boundary.fallbackAbortableTasks.clear();
-          if (boundaryRow !== null) {
-            // If we aren't eligible for outlining, we don't have to wait until we flush it.
-            if (--boundaryRow.pendingTasks === 0) {
-              finishSuspenseListRow(request, boundaryRow);
-            }
-          }
+          // If we aren't eligible for outlining, we don't have to wait until we flush it.
+          stopBlockingRow(request, boundary);
           request.allPendingTasks--;
         }
 
@@ -5651,11 +5656,9 @@ function finishedTask(
           // nested calls can't trip completeAll before this outer frame's own
           // zero check at the end.
           request.allPendingTasks++;
-          if (--boundaryRow.pendingTasks === 0) {
-            // This is really unnecessary since we've already postponed the boundaries but
-            // for pairity with other track+finish paths. We might end up using the hoisting.
-            finishSuspenseListRow(request, boundaryRow);
-          }
+          // This is really unnecessary since we've already postponed the boundaries but
+          // for pairity with other track+finish paths. We might end up using the hoisting.
+          stopBlockingRow(request, boundary);
           request.allPendingTasks--;
         }
       }
@@ -6251,15 +6254,10 @@ function flushSegment(
     // Emit a client rendered suspense boundary wrapper.
     // We never queue the inner boundary so we'll never emit its content or partial segments.
 
-    const row = boundary.row;
-    if (row !== null) {
-      // Since this boundary end up client rendered, we can unblock future suspense list rows.
-      // This means that they may appear out of order if the future rows succeed but this is
-      // a client rendered row.
-      if (--row.pendingTasks === 0) {
-        finishSuspenseListRow(request, row);
-      }
-    }
+    // Since this boundary end up client rendered, we can unblock future suspense list rows.
+    // This means that they may appear out of order if the future rows succeed but this is
+    // a client rendered row.
+    stopBlockingRow(request, boundary);
 
     if (__DEV__) {
       writeStartClientRenderedSuspenseBoundary(
@@ -6356,14 +6354,9 @@ function flushSegment(
       hoistHoistables(hoistableState, boundary.contentState);
     }
 
-    const row = boundary.row;
-    if (row !== null && isEligibleForOutlining(request, boundary)) {
-      // Once we have written the boundary, we can unblock the row and let future
-      // rows be written. This may schedule new completed boundaries.
-      if (--row.pendingTasks === 0) {
-        finishSuspenseListRow(request, row);
-      }
-    }
+    // Once we have written the boundary, we can unblock the row and let future
+    // rows be written. This may schedule new completed boundaries.
+    stopBlockingRow(request, boundary);
 
     // We can inline this boundary's content as a complete boundary.
     writeStartCompletedSuspenseBoundary(destination, request.renderState);
@@ -6443,14 +6436,9 @@ function flushCompletedBoundary(
   }
   completedSegments.length = 0;
 
-  const row = boundary.row;
-  if (row !== null && isEligibleForOutlining(request, boundary)) {
-    // Once we have written the boundary, we can unblock the row and let future
-    // rows be written. This may schedule new completed boundaries.
-    if (--row.pendingTasks === 0) {
-      finishSuspenseListRow(request, row);
-    }
-  }
+  // Once we have written the boundary, we can unblock the row and let future
+  // rows be written. This may schedule new completed boundaries.
+  stopBlockingRow(request, boundary);
 
   writeHoistablesForBoundary(
     destination,
@@ -6504,11 +6492,7 @@ function flushPartialBoundary(
     // We can now unblock it from blocking the row that will eventually
     // unblock the boundary itself which can issue its complete instruction.
     // TODO: Ideally the complete instruction would be in a single <script> tag.
-    if (row.pendingTasks === 1) {
-      unblockSuspenseListRow(request, row, row.hoistables);
-    } else {
-      row.pendingTasks--;
-    }
+    stopBlockingRow(request, boundary);
   }
 
   return (
@@ -6727,8 +6711,16 @@ function flushCompletedQueues(
       // should be forbidden in the API.
       postponedState.nextSegmentId = request.nextSegmentId;
     }
+    // Boundaries that wait until an earlier row is written wait forever if that's in
+    // something that is never written, like a boundary that failed or a root that was
+    // postponed. So they don't count once there's nothing left to write.
+    const rootSegment = request.completedRootSegment;
+    const pendingTasks =
+      rootSegment === null || rootSegment.status === POSTPONED
+        ? request.allPendingTasks - request.blockedByRows
+        : request.allPendingTasks;
     if (
-      request.allPendingTasks === 0 &&
+      pendingTasks === 0 &&
       request.clientRenderedBoundaries.length === 0 &&
       request.completedBoundaries.length === 0 &&
       request.partialBoundaries.length === 0
