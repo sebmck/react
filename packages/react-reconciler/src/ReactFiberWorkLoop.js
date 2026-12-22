@@ -158,10 +158,6 @@ import {
   HostComponent,
   HostHoistable,
   HostSingleton,
-  HostPortal,
-  Profiler,
-  ViewTransitionComponent,
-  TracingMarkerComponent,
 } from './ReactWorkTags';
 import {
   NoFlags,
@@ -3644,7 +3640,7 @@ function beginAgain(unitOfWork: Fiber): void {
   // Something changed since.
   takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
-  const {flags, key, stateNode: instance} = unitOfWork;
+  const {flags, key} = unitOfWork;
   keepMemoCache(unitOfWork);
   discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
@@ -3652,17 +3648,6 @@ function beginAgain(unitOfWork: Fiber): void {
   unitOfWork.flags |= flags & PlacementDEV;
   if (enableOptimisticKey) {
     unitOfWork.key = key;
-  }
-  if (unitOfWork.alternate === null) {
-    switch (unitOfWork.tag) {
-      case HostPortal:
-      case Profiler:
-      case ViewTransitionComponent:
-      case TracingMarkerComponent:
-        // These are created with the fiber.
-        unitOfWork.stateNode = instance;
-        break;
-    }
   }
 }
 

@@ -1329,4 +1329,61 @@ describe('ReactDOMFiber', () => {
     expect(newWindow.document.activeElement).not.toBe(newWindow.document.body);
     expect(newWindow.document.activeElement.innerHTML).toBe('a');
   });
+
+  // Regression test for https://github.com/react/react/issues/38389
+  it('replays a portal when a promise in it resolves', async () => {
+    const Theme = React.createContext('default');
+    const portalContainer = document.createElement('div');
+    const recovered = [];
+    function Outside() {
+      return <p>{React.useContext(Theme)}</p>;
+    }
+    let setNode;
+    function App() {
+      const [node, set] = React.useState(null);
+      setNode = set;
+      return (
+        <>
+          <Theme.Provider value="outer">
+            <Theme.Provider value="inner">
+              {node && ReactDOM.createPortal(node, portalContainer)}
+            </Theme.Provider>
+          </Theme.Provider>
+          <Outside />
+        </>
+      );
+    }
+    const element = document.createElement('div');
+    root = ReactDOMClient.createRoot(element, {
+      onRecoverableError: error => recovered.push(error.message),
+    });
+    await act(() => root.render(<App />));
+    await act(() => {
+      React.startTransition(() => setNode(Promise.resolve(<b>content</b>)));
+    });
+    expect(portalContainer.innerHTML).toBe('<b>content</b>');
+    expect(element.innerHTML).toBe('<p>default</p>');
+    expect(recovered).toEqual([]);
+  });
+
+  // Regression test for https://github.com/react/react/issues/38389
+  it('replays a Profiler when a promise in it resolves', async () => {
+    const recovered = [];
+    const element = document.createElement('div');
+    root = ReactDOMClient.createRoot(element, {
+      onRecoverableError: error => recovered.push(error.message),
+    });
+    const content = Promise.resolve(<b>content</b>);
+    await act(() => {
+      React.startTransition(() => {
+        root.render(
+          <React.Profiler id="profiler" onRender={() => {}}>
+            {content}
+          </React.Profiler>,
+        );
+      });
+    });
+    expect(element.innerHTML).toBe('<b>content</b>');
+    expect(recovered).toEqual([]);
+  });
 });

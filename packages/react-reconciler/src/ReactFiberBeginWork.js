@@ -3662,8 +3662,6 @@ function updateViewTransition(
   renderLanes: Lanes,
 ) {
   if (workInProgress.stateNode === null) {
-    // We previously reset the work-in-progress.
-    // We need to create a new ViewTransitionState instance.
     const instance: ViewTransitionState = {
       autoName: null,
       paired: null,

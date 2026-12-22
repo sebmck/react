@@ -25,7 +25,6 @@ import type {
   LegacyHiddenProps,
   OffscreenProps,
 } from './ReactFiberOffscreenComponent';
-import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 
 import {
@@ -450,7 +449,16 @@ export function resetWorkInProgress(
 
     workInProgress.dependencies = null;
 
-    workInProgress.stateNode = null;
+    // These get their instance when the fiber is created. For all others, it's
+    // created while they render.
+    const {tag} = workInProgress;
+    if (
+      tag !== HostPortal &&
+      tag !== Profiler &&
+      tag !== TracingMarkerComponent
+    ) {
+      workInProgress.stateNode = null;
+    }
 
     if (enableProfilerTimer) {
       // Note: We don't reset the actualTime counts. It's useful to accumulate
@@ -809,13 +817,6 @@ export function createFiberFromViewTransition(
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
   fiber.lanes = lanes;
-  const instance: ViewTransitionState = {
-    autoName: null,
-    paired: null,
-    clones: null,
-    ref: null,
-  };
-  fiber.stateNode = instance;
   return fiber;
 }
 
