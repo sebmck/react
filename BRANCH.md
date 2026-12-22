@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 10:43 AM CST. 107 of React's open issues are fixed. React in a small app: 80.6 KB, 1.05× larger. If it hydrates: 85.8 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Make the bundle smaller; An API for DevTools; Fix more of React's own bugs; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 10:50 AM CST. 107 of React's open issues are fixed. React in a small app: 80.6 KB, 1.05× larger. If it hydrates: 85.8 KB, 1.11× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Make the bundle smaller; An API for DevTools; Fix more of React's own bugs; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -35,7 +35,7 @@ I'm not on the React team, and I don't know if any of this will end up in React.
 Compared to React today:
 
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
-- **It needs less memory.** 10,000 rows take less than half after an update, and 23% less after they mount.
+- **Long lists need less memory.** 10,000 rows take less than half after an update, and 23% less after they mount. An ordinary page [needs a bit more](#known-gaps).
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. All of the last 60 were the same, and so were 200 pages that hydrate. Some others differ, but only [on purpose](#-decisions).
 
@@ -163,7 +163,7 @@ Please don't use this in production. If something in your app breaks, that's wha
 
 ## 🔒 This has to stay React
 
-**An app must not notice that it runs on this branch, except that it's faster and uses less memory.** This comes before everything else here, also before speed.
+**An app must not notice that it runs on this branch, except that it's faster.** This comes before everything else here, also before speed.
 
 - **React's semantics don't change.** The same updates give the same page, with the same effects, refs, lifecycles, events and errors, in the same order. Something may only differ if it's clearly better, and then it's listed under [Decisions](#-decisions).
 - **React's tests decide.** Don't change what a test expects to make it pass. The only exception is a component that renders fewer times than before, because its work was kept.
@@ -277,12 +277,13 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Remove 10,000 rows. After a warm-up | 2.90 ms | 1.30 ms | 🟢 2.2x faster |
 | Hydrate 10,000 rows. The first time in a page | 20.9 ms | 17.8 ms | 🟢 17% faster |
 | Memory after an update. 10,000 rows | 21.0 MB | 9.5 MB | 🟢 2.2x less |
+| Memory of an ordinary page. After 200 updates | 2.67 MB | 2.85 MB | 🔴 7% more |
 | Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
 | react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 80.6 KB | 🔴 5% larger |
 | react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 85.8 KB | 🔴 11% larger |
 
-Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`1cad2cf`](https://github.com/sebmck/react/commit/1cad2cff07).
+Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`b6f4b46`](https://github.com/sebmck/react/commit/b6f4b462cb) and [`1cad2cf`](https://github.com/sebmck/react/commit/1cad2cff07).
 
 <!-- /numbers -->
 
@@ -306,6 +307,8 @@ How well it behaves:
 
 ### Known gaps
 
+- **A component can keep an old context value.** That happens if a transition changes a context, is paused, and an urgent update adds a component that reads it. It's rare, but it's a real bug, also in the current release. We're fixing it now.
+- **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
