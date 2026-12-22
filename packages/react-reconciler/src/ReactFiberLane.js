@@ -894,7 +894,7 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
 // A bit names one lane until nothing uses it anymore. Wrapping around to a bit
 // that's still in use joins the existing lane, even on another root.
 export type LaneInstance = {
-  +lane: Lane,
+  lane: Lane,
   holds: number,
   storage: LaneStorage | null,
   // The queues that have received an update in this lane, and the transitions of
