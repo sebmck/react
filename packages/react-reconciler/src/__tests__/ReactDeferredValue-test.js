@@ -1460,4 +1460,48 @@ describe('ReactDeferredValue', () => {
     assertLog(['b', 'c']);
     expect(root).toMatchRenderedOutput(<div>c</div>);
   });
+
+  it('does not render forever while an update with an initial value waits for data', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Waiting({value}) {
+      return value > 0 ? React.use(data) : null;
+    }
+    function Deferred({value}) {
+      const text = useDeferredValue(value, 'initial');
+      Scheduler.log(text);
+      return text;
+    }
+    let setValue;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <>
+          {value > 0 && (
+            <Suspense fallback="new">
+              <Waiting value={value} />
+            </Suspense>
+          )}
+          {value > 0 && <Deferred value={value} />}
+          <Suspense fallback="A">
+            <Waiting value={value} />
+          </Suspense>
+          <Suspense fallback="B">
+            <Waiting value={value} />
+          </Suspense>
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+
+    // Without `act`, the render can switch to the deferred one whenever something suspends.
+    startTransition(() => setValue(1));
+    await waitForAll(['initial', 1, 'initial', 1]);
+
+    await act(() => resolve('data '));
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('data 1data data ');
+  });
 });

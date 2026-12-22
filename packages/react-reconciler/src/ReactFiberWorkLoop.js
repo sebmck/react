@@ -200,7 +200,7 @@ import {
   OffscreenLane,
   SyncUpdateLanes,
   UpdateLanes,
-  claimNextTransitionDeferredLane,
+  getTransitionDeferredLane,
   checkIfRootIsPrerendering,
   includesOnlyViewTransitionEligibleLanes,
   isGestureRender,
@@ -776,7 +776,10 @@ export function requestDeferredLane(): Lane {
       workInProgressDeferredLane = OffscreenLane;
     } else {
       // Everything else is spawned as a transition.
-      workInProgressDeferredLane = claimNextTransitionDeferredLane();
+      workInProgressDeferredLane = getTransitionDeferredLane(
+        workInProgressRoot as any,
+        workInProgressRootEntangledRenderLanes,
+      );
     }
   }
 
