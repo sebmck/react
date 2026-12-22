@@ -83,7 +83,12 @@ import {
   isSubsetOfLanes,
   removeLanes,
 } from './ReactFiberLane';
-import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
+import {
+  HasViewTransitionMode,
+  IncompleteMode,
+  NoMode,
+  NotStartedMode,
+} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
@@ -144,10 +149,6 @@ export type PausedRender = {
   // can continue any number of times, and that replaces fibers. So nothing in here can
   // keep one that isn't used anymore.
   renderedAt: WeakMap<Fiber, number>,
-  // Nodes that began but didn't complete, and nodes that have to begin, either
-  // because they didn't, or because they suspended.
-  incomplete: WeakSet<Fiber>,
-  notStarted: WeakSet<Fiber>,
   // What unwinding removed from nodes that didn't complete.
   deletions: Map<Fiber, Array<Fiber>>,
   // Suspense boundaries that switched to their fallback, as they were before.
@@ -271,8 +272,6 @@ export function getAttempt(): PausedRender {
       revealTimes: null,
       startedAt: lastChange,
       renderedAt: new WeakMap(),
-      incomplete: new WeakSet(),
-      notStarted: new WeakSet(),
       deletions: new Map(),
       boundaries: new Map(),
       boundariesToRestart: new Set(),
@@ -446,7 +445,7 @@ function isTransitionAwareForm(fiber: Fiber): boolean {
 // does.
 export function markThrew(workInProgress: Fiber, didSuspend: boolean): void {
   const currentAttempt = getAttempt();
-  currentAttempt.notStarted.add(workInProgress);
+  workInProgress.mode |= NotStartedMode;
   if (!didSuspend) {
     currentAttempt.mustStartOver = true;
   }
@@ -457,13 +456,13 @@ export function markUnwound(
   workInProgress: Fiber,
   didSkipSiblings: boolean,
 ): void {
-  const {incomplete, notStarted, deletions} = getAttempt();
+  const {deletions} = getAttempt();
   if (didSkipSiblings) {
-    markNotStarted(notStarted, workInProgress.sibling);
+    markNotStarted(workInProgress.sibling);
   }
   const parent = workInProgress.return;
   if (parent !== null) {
-    incomplete.add(parent);
+    parent.mode |= IncompleteMode;
     const deletedChildren = parent.deletions;
     if (deletedChildren !== null && !deletions.has(parent)) {
       deletions.set(parent, deletedChildren);
@@ -473,7 +472,6 @@ export function markUnwound(
 
 // To get to a node that has to begin again, its parents are gone through.
 function markParentsIncomplete(
-  incomplete: WeakSet<Fiber>,
   node: Fiber,
   // Those that this was already called for. Many nodes can have the same parents.
   visited: Set<Fiber | null>,
@@ -481,20 +479,17 @@ function markParentsIncomplete(
   let parent = node.return;
   while (parent !== null && !visited.has(parent)) {
     visited.add(parent);
-    incomplete.add(parent);
+    parent.mode |= IncompleteMode;
     parent = parent.return;
   }
 }
 
-function markNotStarted(
-  notStarted: WeakSet<Fiber>,
-  firstSibling: Fiber | null,
-): void {
+function markNotStarted(firstSibling: Fiber | null): void {
   let sibling = firstSibling;
   while (sibling !== null) {
     // If it was kept from an earlier attempt, it's in the same state as then.
     if (!keptFibers.has(sibling)) {
-      notStarted.add(sibling);
+      sibling.mode |= NotStartedMode;
     }
     sibling = sibling.sibling;
   }
@@ -528,11 +523,11 @@ function keepMountedContent(boundary: Fiber): void {
 
 // Called when a boundary has captured something, before it begins again.
 export function markCaptured(boundary: Fiber): void {
-  const {boundaries, boundariesToRestart, incomplete} = getAttempt();
+  const {boundaries, boundariesToRestart} = getAttempt();
   const primaryChild = boundary.child;
   keepMountedContent(boundary);
   // It completes with its fallback, unless the render is paused before it commits.
-  incomplete.delete(boundary);
+  boundary.mode &= ~IncompleteMode;
   if (
     boundary.tag === SuspenseComponent &&
     primaryChild !== null &&
@@ -559,17 +554,16 @@ export function pauseRender(
   if (paused.mustStartOver) {
     return;
   }
-  const {incomplete, notStarted, deletions, boundaries, boundariesToRestart} =
-    paused;
+  const {deletions, boundaries, boundariesToRestart} = paused;
   if (next !== null) {
     if (!keptFibers.has(next)) {
-      notStarted.add(next);
+      next.mode |= NotStartedMode;
     }
-    markNotStarted(notStarted, next.sibling);
+    markNotStarted(next.sibling);
     let parent = next.return;
     while (parent !== null) {
-      incomplete.add(parent);
-      markNotStarted(notStarted, parent.sibling);
+      parent.mode |= IncompleteMode;
+      markNotStarted(parent.sibling);
       parent = parent.return;
     }
   }
@@ -597,8 +591,8 @@ export function pauseRender(
       // It got another fiber when the fallback was rendered.
       primaryChild.alternate.alternate = primaryChild;
     }
-    incomplete.add(fiber);
-    markParentsIncomplete(incomplete, fiber, visited);
+    fiber.mode |= IncompleteMode;
+    markParentsIncomplete(fiber, visited);
   });
   boundaries.clear();
   // If the data arrives before this could commit its fallbacks.
@@ -607,15 +601,15 @@ export function pauseRender(
     isDeferredRender(paused.lanes, paused.entangledLanes),
   );
   boundariesToRestart.forEach(boundary => {
-    notStarted.add(boundary);
-    markParentsIncomplete(incomplete, boundary, visited);
+    boundary.mode |= NotStartedMode;
+    markParentsIncomplete(boundary, visited);
   });
   boundariesToRestart.clear();
   deletions.forEach((deletionsOfFiber, fiber) => {
     fiber.deletions = deletionsOfFiber;
   });
   deletions.clear();
-  incomplete.add(paused.root);
+  paused.root.mode |= IncompleteMode;
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {
@@ -861,14 +855,14 @@ function collectChildrenToReuse(
       true,
     );
   }
-  const {notStarted, renderedAt, startedAt} = resumed;
+  const {renderedAt, startedAt} = resumed;
   const lastRendered = renderedAt.get(workInProgress) || startedAt;
   const didForceFallbacks =
     workInProgress.tag === SuspenseListComponent &&
     (workInProgress.flags & DidCapture) !== NoFlags;
   while (child !== null) {
     if (
-      !notStarted.has(child) &&
+      (child.mode & NotStartedMode) === NoMode &&
       // The list may have made this row show its fallback, and may not do that
       // now. Rows that show their content don't depend on what it decided.
       (!didForceFallbacks || findFirstSuspended(child) === null)
@@ -1014,8 +1008,6 @@ function reuseOnlyChildren(
 type KeptBehindFallback = {
   isDeferred: boolean,
   firstChild: Fiber,
-  incomplete: WeakSet<Fiber>,
-  notStarted: WeakSet<Fiber>,
 };
 
 // By the permanent fiber of the boundary.
@@ -1031,14 +1023,12 @@ export function discardBehindFallback(boundary: Fiber): void {
 }
 
 function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
-  const {behindFallback, incomplete, notStarted} = render;
+  const {behindFallback} = render;
   behindFallback.forEach((firstChild, boundary) => {
     if (boundary.memoizedState !== null) {
       keptBehindFallback.set(getPermanentFiber(boundary), {
         isDeferred,
         firstChild,
-        incomplete,
-        notStarted,
       });
     }
   });
@@ -1112,14 +1102,13 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
     return;
   }
   const current = getAttempt();
-  const {incomplete, notStarted} = current;
   const mounts: Map<string | number, Fiber> = new Map();
   const nodes: Array<Fiber> = [];
   // Up to the boundary.
   const visited: Set<Fiber | null> = new Set([kept.firstChild.return]);
   let child: Fiber | null = kept.firstChild;
   while (child !== null) {
-    if (!kept.notStarted.has(child)) {
+    if ((child.mode & NotStartedMode) === NoMode) {
       mounts.set(getKeyOrIndex(child), child);
       nodes.push(child);
     }
@@ -1136,9 +1125,6 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       node.actualDuration = -0;
       node.actualStartTime = -1.1;
     }
-    if (kept.incomplete.has(node)) {
-      incomplete.add(node);
-    }
     if ((node.flags & StoreConsistency) !== NoFlags) {
       // The store can still change before this commits.
       current.didReadStore = true;
@@ -1149,15 +1135,15 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
     }
     if (
       hasNewData ||
-      kept.notStarted.has(node) ||
+      (node.mode & NotStartedMode) !== NoMode ||
       hasDifferentContext(node) ||
       readsChangedStore(node) ||
       // An update to something that never mounted has nowhere to go.
       includesUpdate(node.lanes) ||
       usesLegacyContext(node)
     ) {
-      notStarted.add(node);
-      markParentsIncomplete(incomplete, node, visited);
+      node.mode |= NotStartedMode;
+      markParentsIncomplete(node, visited);
     }
     let next = node.child;
     while (next !== null) {
@@ -1417,9 +1403,8 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
       }
       keepMountedContent(fiber);
     }
-    const {incomplete, notStarted} = getAttempt();
-    notStarted.add(fiber);
-    markParentsIncomplete(incomplete, fiber, visited);
+    fiber.mode |= NotStartedMode;
+    markParentsIncomplete(fiber, visited);
     return;
   }
   let child = fiber.child;
@@ -1462,7 +1447,7 @@ export function getResumedWorkStatus(
     markRenderedNow(root, resumed, workInProgress);
     return RenderNormally;
   }
-  const {incomplete, notStarted, renderedAt, startedAt} = resumed;
+  const {renderedAt, startedAt} = resumed;
   if (childrenToReuse.size !== 0 && workInProgress.alternate !== null) {
     childrenToReuse.delete(workInProgress.alternate);
   }
@@ -1480,8 +1465,9 @@ export function getResumedWorkStatus(
     // Another row suspends, so this one can't show anything that's new.
     markBoundariesToHide(workInProgress, new Set());
   }
-  const isIncomplete = incomplete.delete(workInProgress);
-  const isNotStarted = notStarted.delete(workInProgress);
+  const isIncomplete = (workInProgress.mode & IncompleteMode) !== NoMode;
+  const isNotStarted = (workInProgress.mode & NotStartedMode) !== NoMode;
+  workInProgress.mode &= ~(IncompleteMode | NotStartedMode);
   const lastRendered = renderedAt.get(workInProgress);
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 
