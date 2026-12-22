@@ -191,6 +191,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 16:18:** `onClose` and `onCancel` of a dialog [bubble in React again](https://github.com/sebmck/react/commit/618324e987), as its docs promise. We had changed that, and an agent that compared all of our changes with the docs found it.
 - **Dec 22, 16:11:** Pages with several React roots can animate, and [no root cuts off another's view transition](https://github.com/sebmck/react/commit/68f4d3abc3) or makes it hang. React today can do both. We check that in Chromium, Firefox and Safari's engine for every batch now.
 - **Dec 22, 15:54:** Tenth release: [dff0c46](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727). Fields show the right value after hydration, typing is about as fast as today, and it has the fixes that the tests of 19 libraries found.
 - **Dec 22, 15:50:** About 20 more bugs of server rendering and Server Components are fixed that React today has too. For example, a prerender that was aborted [could return an empty page](https://github.com/sebmck/react/commit/4d1483cc54), and a page didn't hydrate if [a `<title>` was between two texts](https://github.com/sebmck/react/commit/8776d3c46f). In the last 6,020 random pages, React today never finished 575, and all of ours finished.
@@ -509,7 +510,6 @@ Everything that an app could notice when it changes from React today to this bra
 
 | Here | React today | What to do |
 | --- | --- | --- |
-| `onClose` and `onCancel` of a dialog aren't called on the elements around it. Browsers don't do that either, but [React's docs](https://react.dev/reference/react-dom/components/common#common-props) say that they bubble, so [they will again soon](https://github.com/sebmck/react/issues/12) | They are | Use `onCloseCapture`, or move the handler to the dialog |
 | If a click on a checkbox or radio button is prevented, `onChange` isn't called. The browser undoes the change, so the app would have the wrong state | It's called | Nothing, or use `onClick` |
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
