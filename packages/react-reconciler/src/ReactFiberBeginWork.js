@@ -132,6 +132,7 @@ import {
   cloneChildFibers,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
+  compareMemo,
   reuseOrCreateWork,
 } from './ReactChildFiber';
 import {
@@ -576,9 +577,13 @@ function updateMemoComponent(
     // unlike current.memoizedProps which will be the unresolved ones.
     const prevProps = currentChild.memoizedProps;
     // Default to shallow comparison
-    let compare = Component.compare;
-    compare = compare !== null ? compare : shallowEqual;
-    if (compare(prevProps, nextProps) && current.ref === workInProgress.ref) {
+    const compare = Component.compare;
+    if (
+      (compare !== null
+        ? compareMemo(compare, prevProps, nextProps)
+        : shallowEqual(prevProps, nextProps)) &&
+      current.ref === workInProgress.ref
+    ) {
       return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
     }
   }

@@ -144,6 +144,32 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.innerHTML).toBe('<div><i>2</i>2</div>');
   });
 
+  it('calls the comparison of a memo component once', async () => {
+    const Row = React.memo(
+      ({value}) => value,
+      (prev, next) => {
+        Scheduler.log(`compare ${prev.value} with ${next.value}`);
+        return prev.value === next.value;
+      },
+    );
+    await mount(
+      ({value, isLast}) => (
+        <div>
+          <Row value={value} />
+          <p>text</p>
+          {/* A list that changes is compared in another way. */}
+          {isLast ? <React.Suspense key="last" /> : <u key="other" />}
+        </div>
+      ),
+      {value: 0, isLast: false},
+    );
+    await act(() => setApp({value: 0, isLast: true}));
+    assertLog(['compare 0 with 0']);
+    await act(() => setApp({value: 1, isLast: false}));
+    assertLog(['compare 0 with 1']);
+    expect(container.innerHTML).toBe('<div>1<p>text</p><u></u></div>');
+  });
+
   it('warns about the same key in every update', async () => {
     await mount(
       value => (
