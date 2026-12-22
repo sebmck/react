@@ -48,7 +48,6 @@ import {
   enableProfilerTimer,
   enableProfilerCommitHooks,
   enableSuspenseCallback,
-  enableScopeAPI,
   enableUpdaterTracking,
   enableTransitionTracing,
   enableLegacyHidden,
@@ -83,7 +82,6 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   SuspenseListComponent,
-  ScopeComponent,
   OffscreenComponent,
   LegacyHiddenComponent,
   TracingMarkerComponent,
@@ -163,7 +161,6 @@ import {
   supportsSingletons,
   createContainerChildSet,
   clearContainer,
-  prepareScopeUpdate,
   prepareForCommit,
   detachDeletedInstance,
   getHoistableRoot,
@@ -1758,19 +1755,6 @@ function commitDeletionEffectsOnFiber(
       );
       break;
     }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        if (!offscreenSubtreeWasHidden) {
-          safelyDetachRef(deletedFiber, nearestMountedAncestor);
-        }
-      }
-      recursivelyTraverseDeletionEffects(
-        finishedRoot,
-        nearestMountedAncestor,
-        deletedFiber,
-      );
-      break;
-    }
     case OffscreenComponent: {
       // If this offscreen component is hidden, we already unmounted it. Before
       // deleting the children, track that it's already unmounted so that we
@@ -2759,28 +2743,6 @@ function commitMutationEffectsOnFiber(
         inUpdateViewTransition = prevUpdate;
         popMutationContext(prevMutationContext);
         break;
-      }
-      break;
-    }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        commitReconciliationEffects(finishedWork, lanes);
-
-        // TODO: This is a temporary solution that allowed us to transition away
-        // from React Flare on www.
-        if (flags & Ref) {
-          if (!offscreenSubtreeWasHidden && current !== null) {
-            safelyDetachRef(finishedWork, finishedWork.return);
-          }
-          if (!offscreenSubtreeIsHidden) {
-            safelyAttachRef(finishedWork, finishedWork.return);
-          }
-        }
-        if (flags & Update) {
-          const scopeInstance = finishedWork.stateNode;
-          prepareScopeUpdate(scopeInstance, finishedWork);
-        }
       }
       break;
     }

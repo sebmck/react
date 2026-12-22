@@ -83,23 +83,6 @@ export type RefObject = {
   current: any,
 };
 
-export type ReactScope = {
-  $$typeof: symbol | number,
-};
-
-export type ReactScopeQuery = (
-  type: string,
-  props: {[string]: mixed},
-  instance: mixed,
-) => boolean;
-
-export type ReactScopeInstance = {
-  DO_NOT_USE_queryAllNodes(ReactScopeQuery): null | Array<Object>,
-  DO_NOT_USE_queryFirstNode(ReactScopeQuery): null | Object,
-  containsNode(Object): boolean,
-  getChildContextValues: <T>(context: ReactContext<T>) => Array<T>,
-};
-
 // The subset of a Thenable required by things thrown by Suspense.
 // This doesn't require a value to be passed to either handler.
 export interface Wakeable {

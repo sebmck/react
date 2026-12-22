@@ -11,7 +11,6 @@ import type {ReactElement} from 'shared/ReactElementType';
 import type {
   ReactFragment,
   ReactPortal,
-  ReactScope,
   ViewTransitionProps,
   ActivityProps,
   ReactKey,
@@ -35,7 +34,6 @@ import {
 } from './ReactFiberConfig';
 import {
   enableProfilerTimer,
-  enableScopeAPI,
   enableLegacyHidden,
   enableTransitionTracing,
   enableViewTransition,
@@ -62,7 +60,6 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   LazyComponent,
-  ScopeComponent,
   OffscreenComponent,
   LegacyHiddenComponent,
   TracingMarkerComponent,
@@ -98,7 +95,6 @@ import {
   REACT_SUSPENSE_LIST_TYPE,
   REACT_MEMO_TYPE,
   REACT_LAZY_TYPE,
-  REACT_SCOPE_TYPE,
   REACT_LEGACY_HIDDEN_TYPE,
   REACT_TRACING_MARKER_TYPE,
   REACT_ELEMENT_TYPE,
@@ -467,11 +463,6 @@ export function createFiberFromTypeAndProps(
           return createFiberFromViewTransition(pendingProps, mode, lanes, key);
         }
       // $FlowFixMe[invalid-compare] -- falls through
-      case REACT_SCOPE_TYPE:
-        if (enableScopeAPI) {
-          return createFiberFromScope(type, pendingProps, mode, lanes, key);
-        }
-      // $FlowFixMe[invalid-compare] -- falls through
       case REACT_TRACING_MARKER_TYPE:
         if (enableTransitionTracing) {
           return createFiberFromTracingMarker(pendingProps, mode, lanes, key);
@@ -627,20 +618,6 @@ export function createFiberFromFragment(
   key: ReactKey,
 ): Fiber {
   const fiber = createFiber(Fragment, elements, key, mode);
-  fiber.lanes = lanes;
-  return fiber;
-}
-
-function createFiberFromScope(
-  scope: ReactScope,
-  pendingProps: any,
-  mode: TypeOfMode,
-  lanes: Lanes,
-  key: ReactKey,
-) {
-  const fiber = createFiber(ScopeComponent, pendingProps, key, mode);
-  fiber.type = scope;
-  fiber.elementType = scope;
   fiber.lanes = lanes;
   return fiber;
 }

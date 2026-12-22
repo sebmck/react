@@ -44,6 +44,7 @@
     "unstable_DebugTracingMode",
     "unstable_Offscreen",
     "unstable_Profiler",
+    "unstable_Scope",
     "unstable_act",
     "unstable_block",
     "unstable_createFundamental",

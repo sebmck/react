@@ -48,9 +48,6 @@
 // This will eventually be replaced by the Transition Tracing proposal.
 export const enableSuspenseCallback: boolean = false;
 
-// Experimental Scope support.
-export const enableScopeAPI: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Ongoing experiments
 //

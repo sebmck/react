@@ -49,7 +49,6 @@ export {
   unstable_LegacyHidden,
   Activity,
   unstable_Activity,
-  unstable_Scope,
   SuspenseList,
   unstable_SuspenseList,
   optimisticKey,

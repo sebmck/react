@@ -533,14 +533,6 @@ export function preparePortalMount(portalInstance: Instance): void {
   // noop
 }
 
-export function prepareScopeUpdate(scopeInstance: Object, inst: Object): void {
-  nodeToInstanceMap.set(scopeInstance, inst);
-}
-
-export function getInstanceFromScope(scopeInstance: Object): null | Object {
-  return nodeToInstanceMap.get(scopeInstance) || null;
-}
-
 export function detachDeletedInstance(node: Instance): void {
   // noop
 }

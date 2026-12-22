@@ -36,7 +36,6 @@ import {
   LazyComponent,
   DehydratedFragment,
   SuspenseListComponent,
-  ScopeComponent,
   OffscreenComponent,
   LegacyHiddenComponent,
   TracingMarkerComponent,
@@ -122,8 +121,6 @@ export default function getComponentNameFromFiber(fiber: Fiber): string | null {
       return null;
     case Profiler:
       return 'Profiler';
-    case ScopeComponent:
-      return 'Scope';
     case SuspenseComponent:
       return 'Suspense';
     case SuspenseListComponent:

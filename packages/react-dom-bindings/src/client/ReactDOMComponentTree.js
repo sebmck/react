@@ -8,7 +8,6 @@
  */
 
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactScopeInstance} from 'shared/ReactTypes';
 import type {
   Container,
   TextInstance,
@@ -34,8 +33,6 @@ import {standIns} from 'react-reconciler/src/ReactFiberPermanentFiber';
 
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
-import {enableScopeAPI} from 'shared/ReactFeatureFlags';
-
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
 const internalPropsKey = '__reactProps$' + randomKey;
@@ -54,12 +51,7 @@ export function detachDeletedInstance(node: Instance): void {
 
 export function precacheFiberNode(
   hostInst: Fiber,
-  node:
-    | Instance
-    | TextInstance
-    | SuspenseInstance
-    | ActivityInstance
-    | ReactScopeInstance,
+  node: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
   (node as any)[internalInstanceKey] = hostInst;
 }
@@ -226,15 +218,6 @@ export function getFiberCurrentPropsFromNode(
 
 export function updateFiberProps(node: Instance, props: Props): void {
   (node as any)[internalPropsKey] = props;
-}
-
-export function getFiberFromScopeInstance(
-  scope: ReactScopeInstance,
-): null | Fiber {
-  if (enableScopeAPI) {
-    return (scope as any)[internalInstanceKey] || null;
-  }
-  return null;
 }
 
 export function getResourcesFromRoot(root: HoistableRoot): RootResources {

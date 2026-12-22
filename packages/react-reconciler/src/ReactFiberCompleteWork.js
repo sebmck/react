@@ -10,7 +10,7 @@
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {RootState} from './ReactFiberRoot';
 import type {Lanes, Lane} from './ReactFiberLane';
-import type {ReactScopeInstance, ReactContext} from 'shared/ReactTypes';
+import type {ReactContext} from 'shared/ReactTypes';
 import type {
   Instance,
   Type,
@@ -34,7 +34,6 @@ import {
   disableLegacyContext,
   enableLegacyHidden,
   enableSuspenseCallback,
-  enableScopeAPI,
   enableProfilerTimer,
   enableTransitionTracing,
   enableViewTransition,
@@ -65,7 +64,6 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   LazyComponent,
-  ScopeComponent,
   OffscreenComponent,
   LegacyHiddenComponent,
   TracingMarkerComponent,
@@ -117,7 +115,6 @@ import {
   appendChildToContainerChildSet,
   finalizeContainerChildren,
   preparePortalMount,
-  prepareScopeUpdate,
   maySuspendCommit,
   maySuspendCommitOnUpdate,
   maySuspendCommitInSyncRender,
@@ -175,7 +172,6 @@ import {
   includesOnlySuspenseyCommitEligibleLanes,
 } from './ReactFiberLane';
 import {resetChildFibers} from './ReactChildFiber';
-import {createScopeInstance} from './ReactFiberScope';
 import {
   rememberOwnDuration,
   transferActualDuration,
@@ -2052,29 +2048,6 @@ function completeWork(
       }
       completeSuspenseList(workInProgress, renderState);
       return null;
-    }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        if (current === null) {
-          const scopeInstance: ReactScopeInstance = createScopeInstance();
-          workInProgress.stateNode = scopeInstance;
-          prepareScopeUpdate(scopeInstance, workInProgress);
-          if (workInProgress.ref !== null) {
-            // Scope components always do work in the commit phase if there's a
-            // ref attached.
-            markUpdate(workInProgress);
-          }
-        } else {
-          if (workInProgress.ref !== null) {
-            // Scope components always do work in the commit phase if there's a
-            // ref attached.
-            markUpdate(workInProgress);
-          }
-        }
-        bubbleProperties(workInProgress);
-        return null;
-      }
-      break;
     }
     case OffscreenComponent:
     case LegacyHiddenComponent: {

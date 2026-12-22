@@ -51,7 +51,6 @@ export {
   ViewTransition,
   unstable_ViewTransition,
   addTransitionType,
-  unstable_Scope,
   SuspenseList,
   unstable_SuspenseList,
   optimisticKey,

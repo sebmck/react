@@ -173,7 +173,6 @@ import {
   REACT_MEMO_TYPE,
   REACT_CONTEXT_TYPE,
   REACT_CONSUMER_TYPE,
-  REACT_SCOPE_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
   REACT_OPTIMISTIC_KEY,
@@ -184,7 +183,6 @@ import {
   disableClientCache,
   disableLegacyContext,
   disableLegacyContextForFunctionComponents,
-  enableScopeAPI,
   enableAsyncIterableChildren,
   enableViewTransition,
   enableViewTransitionParentEnterExit,
@@ -3268,17 +3266,6 @@ function renderElement(
         return;
       }
       // Fallthrough
-    }
-    // $FlowFixMe[invalid-compare]
-    case REACT_SCOPE_TYPE: {
-      if (enableScopeAPI) {
-        const prevKeyPath = task.keyPath;
-        task.keyPath = keyPath;
-        renderNodeDestructive(request, task, props.children, -1);
-        task.keyPath = prevKeyPath;
-        return;
-      }
-      throw new Error('ReactDOMServer does not yet support scope components.');
     }
     // $FlowFixMe[invalid-compare]
     case REACT_SUSPENSE_TYPE: {

@@ -16,7 +16,6 @@ import {
   REACT_SUSPENSE_LIST_TYPE,
   REACT_LEGACY_HIDDEN_TYPE,
   REACT_ACTIVITY_TYPE,
-  REACT_SCOPE_TYPE,
   REACT_TRACING_MARKER_TYPE,
   REACT_VIEW_TRANSITION_TYPE,
   REACT_OPTIMISTIC_KEY,
@@ -117,8 +116,6 @@ export {
   REACT_ACTIVITY_TYPE as Activity,
   REACT_ACTIVITY_TYPE as unstable_Activity,
   use,
-  // enableScopeAPI
-  REACT_SCOPE_TYPE as unstable_Scope,
   // enableTransitionTracing
   REACT_TRACING_MARKER_TYPE as unstable_TracingMarker,
   // enableViewTransition

@@ -52,7 +52,6 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   IncompleteClassComponent,
-  ScopeComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 import isArray from 'shared/isArray';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
@@ -241,7 +240,6 @@ function toTree(node: null | Fiber): $FlowFixMe {
     case ForwardRef:
     case MemoComponent:
     case IncompleteClassComponent:
-    case ScopeComponent:
       return childrenToTree(getCurrentFirstChild(node));
     default:
       throw new Error(

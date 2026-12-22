@@ -67,7 +67,6 @@ import {
   MemoComponent,
   SimpleMemoComponent,
   LazyComponent,
-  ScopeComponent,
   OffscreenComponent,
   LegacyHiddenComponent,
   TracingMarkerComponent,
@@ -103,7 +102,6 @@ import {
   disableLegacyContextForFunctionComponents,
   enableProfilerCommitHooks,
   enableProfilerTimer,
-  enableScopeAPI,
   enableSuspenseThrottleConfig,
   enableSchedulingProfiler,
   enableTransitionTracing,
@@ -3837,18 +3835,6 @@ function updateContextConsumer(
   return workInProgress.child;
 }
 
-function updateScopeComponent(
-  current: null | Fiber,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  const nextProps = workInProgress.pendingProps;
-  const nextChildren = nextProps.children;
-  markRef(current, workInProgress);
-  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  return workInProgress.child;
-}
-
 export function markWorkInProgressReceivedUpdate() {
   didReceiveUpdate = true;
 }
@@ -4523,12 +4509,6 @@ function beginWork(
     }
     case SuspenseListComponent: {
       return updateSuspenseListComponent(current, workInProgress, renderLanes);
-    }
-    case ScopeComponent: {
-      if (enableScopeAPI) {
-        return updateScopeComponent(current, workInProgress, renderLanes);
-      }
-      break;
     }
     case ActivityComponent: {
       return updateActivityComponent(current, workInProgress, renderLanes);
