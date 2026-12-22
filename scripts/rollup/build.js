@@ -3,6 +3,7 @@
 const rollup = require('rollup');
 const babel = require('@rollup/plugin-babel').babel;
 const closure = require('./plugins/closure-plugin');
+const shortenHydrationNames = require('./plugins/hydration-names-plugin');
 const {
   groupFunctions,
   simplify,
@@ -378,6 +379,7 @@ function getPlugins(
           bundle
         )
       ),
+      usesRolldown(bundle, bundleType) && shortenHydrationNames(),
       // Remove 'use strict' from individual source files.
       {
         name: "remove 'use strict'",
