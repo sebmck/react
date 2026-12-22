@@ -50,6 +50,9 @@ export const AffectedParentLayout = ContentReset;
 // LayoutMask. Updates are only for the mutation phase, so the layout phase doesn't
 // have to visit everything that changed.
 export const HostUpdate: number = ForceClientRender;
+// It has a list of what it updates, see ReactFiberDirectUpdates. That can be only the
+// state of components, so this doesn't mean that anything on the page changes.
+export const DirectUpdate = Cloned;
 
 // Union of all commit flags (flags with the lifetime of a particular commit)
 export const HostEffectMask = /*               */ 0b0000000000000000111111111111111;
@@ -121,6 +124,7 @@ export const MutationMask: number =
   Placement |
   Update |
   HostUpdate |
+  DirectUpdate |
   ChildDeletion |
   ContentReset |
   Ref |

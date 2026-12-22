@@ -17,6 +17,7 @@ import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 import {
   disableLegacyContext,
   enableProfilerTimer,
+  enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 
 import is from 'shared/objectIs';
@@ -68,13 +69,14 @@ import {
   NoLane,
   NoLanes,
   includesDeferredWork,
+  includesOnlyViewTransitionEligibleLanes,
   includesUpdate,
   includesSomeLane,
   isDeferredRender,
   isSubsetOfLanes,
   removeLanes,
 } from './ReactFiberLane';
-import {HasViewTransitionMode} from './ReactTypeOfMode';
+import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
@@ -169,6 +171,11 @@ let lastRenderId: number = 0;
 export let currentRenderId: number = 0;
 // Without the ones that they're entangled with.
 export let currentRootRenderLanes: Lanes = NoLanes;
+
+// Whether this can commit as a view transition. An element that renders the same can
+// still move because of what's around it, and that's animated. So then it counts as an
+// update even if it has nothing to do.
+export let mayAnimateMoves: boolean = false;
 let currentRoot: FiberRoot | null = null;
 // useDeferredValue returns something else in a deferred render.
 let isCurrentRenderDeferred: boolean = false;
@@ -617,6 +624,10 @@ export function startRender(
 ): PausedRender | null {
   currentRenderId = ++lastRenderId;
   currentRootRenderLanes = lanes;
+  mayAnimateMoves =
+    enableViewTransition &&
+    (root.current.mode & HasViewTransitionMode) !== NoMode &&
+    includesOnlyViewTransitionEligibleLanes(lanes);
 
   currentRoot = root;
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);

@@ -78,6 +78,7 @@ import {
   forEachDirectUpdate,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
+import {mayAnimateMoves} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
   Placement,
@@ -504,7 +505,7 @@ function updateHostComponent(
       // we won't touch this node even if children changed.
       return;
     }
-    if (!needsHostUpdate(type, oldProps, newProps)) {
+    if (!mayAnimateMoves && !needsHostUpdate(type, oldProps, newProps)) {
       return;
     }
 
