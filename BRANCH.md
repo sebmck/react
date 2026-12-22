@@ -90,6 +90,29 @@ Don't change these without asking. If one changes, update it here.
 | After 100 levels, comparing continues from a fiber                              | It's recursive, and a deep tree would overflow the stack                                                                       |
 | A render that can pause adds at most 200 elements at once without fibers        | They're all created in one go, and that would block the page                                                                   |
 
+## Ideas
+
+Check this before you try something, and add what you found, also if it didn't work. Most of these were measured on the pull request, so the numbers only compare the two sides of one row.
+
+Worth continuing:
+
+| Idea                                                                                         | What we know                                                                                        |
+| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| No fibers at all for plain elements like `<li><b /></li>` (`sebmck/elements-without-fibers`) | Mounting 10,000 rows: 19.6 → 15.8 ms, and a third less memory. The bundle gets 3.5 KB larger        |
+| A compiler that splits JSX into a template and its values (`sebmck/element-templates`)       | On top of that: mounting takes 12.9 ms, updating every row 5.8 instead of 10.6 ms. Only a prototype |
+
+Didn't work out:
+
+| Idea                                                    | Why not                                                                                                                    |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Reuse temporary fibers from a pool                      | 6.5 instead of 6.6 ms, and it keeps 0.4 MB                                                                                 |
+| Smaller permanent fibers                                | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
+| Start a render at the component that changed            | The way down only takes about 10 µs in a normal app, and it would need another way to commit                               |
+| Remember what components returned, and render from that | It creates all DOM nodes again, so it isn't faster                                                                         |
+| Clear a list in one step                                | No difference if every row is still cleaned up                                                                             |
+| Clean up removed rows when the browser is idle          | Saves at most 2.5 of 16 ms, and keeps them in memory for longer                                                            |
+| One fiber for a component and the element it returns    | Would save at most 2 of 6 MB, and hooks, refs and errors would all need to know which of the two they mean                 |
+
 ## Fuzzing
 
 This found most of the bugs. There are two kinds.
@@ -213,4 +236,3 @@ Speed and memory:
 - **Special cases.** If a change needs many of them, the idea behind it is probably wrong. Most of the slow kinds of rows had the same reason, and one change fixed them.
 - **Never symlink `node_modules` into another worktree.** The links inside of it lead back to the first one, so tests run the wrong source and pass. Copy it instead.
 - **The build script empties `build`.** Move a build somewhere else before you make the next.
-- **Not tried:** reusing temporary fibers from a pool. That needs a proof that nothing keeps one.
