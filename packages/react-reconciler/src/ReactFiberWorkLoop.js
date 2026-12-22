@@ -5825,6 +5825,26 @@ function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
   }
 }
 
+// Finds Strict Mode in a tree that has just mounted. Its fibers have no flags that
+// say so, because only the one at the top was inserted.
+function doubleInvokeEffectsOfStrictDescendantsInDEV(
+  root: FiberRoot,
+  parentFiber: Fiber,
+) {
+  let child = parentFiber.child;
+  while (child !== null) {
+    if (child.type === REACT_STRICT_MODE_TYPE) {
+      runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, root, child);
+    } else if (
+      child.tag !== OffscreenComponent ||
+      child.memoizedState === null
+    ) {
+      doubleInvokeEffectsOfStrictDescendantsInDEV(root, child);
+    }
+    child = child.sibling;
+  }
+}
+
 function doubleInvokeEffectsInDEVIfNecessary(
   root: FiberRoot,
   fiber: Fiber,
@@ -5839,6 +5859,10 @@ function doubleInvokeEffectsInDEVIfNecessary(
     if (fiber.flags & PlacementDEV) {
       if (isInStrictMode) {
         runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+      } else if (fiber.return !== null && fiber.return.tag !== HostRoot) {
+        // Everything in here is new as well. On the first render of a root, only
+        // Strict Mode around the whole root runs effects twice.
+        doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
       }
     } else {
       recursivelyTraverseAndDoubleInvokeEffectsInDEV(
@@ -5861,6 +5885,9 @@ function doubleInvokeEffectsInDEVIfNecessary(
       // However, we also need to consider newly hydrated Offscreen because their
       // visibility flags might not have changed.
       runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+    } else if (fiber.flags & Visibility) {
+      // All of its effects just mounted, but only some of it is in Strict Mode.
+      doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
     } else if (fiber.subtreeFlags & PlacementDEV) {
       // Something in the subtree could have been suspended.
       // We need to continue traversal and find newly inserted fibers.
