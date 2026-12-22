@@ -326,6 +326,8 @@ export function processUpdateQueue<State>(
           );
         },
         renderLanes,
+        // The reducer above does that.
+        false,
       );
       // An update function may have scheduled another update.
     } while (updateQueue.queue.pending !== null);

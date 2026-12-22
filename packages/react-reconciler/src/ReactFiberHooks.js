@@ -1347,13 +1347,9 @@ function processUpdatesOfHook<S, A>(
     currentlyRenderingFiber,
     hook,
     current,
-    __DEV__ && shouldDoubleInvokeUserFnsInHooksDEV
-      ? (state, action) => {
-          reducer(state, action);
-          return reducer(state, action);
-        }
-      : reducer,
+    reducer,
     renderLanes,
+    __DEV__ && shouldDoubleInvokeUserFnsInHooksDEV,
   );
 
   // Mark that the fiber performed work, but only if the new state is

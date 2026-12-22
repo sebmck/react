@@ -201,6 +201,9 @@ export function applyUpdates<S, A>(
   current: QueuedState<S, A> | null,
   reducer: (S, A) => S,
   renderLanes: Lanes,
+  // In Strict Mode, each reducer is called twice, also if the state was calculated when
+  // the update was made.
+  shouldDoubleInvokeInDEV: boolean,
 ): S {
   const queue = state.queue;
   const pending = queue.pending;
@@ -338,6 +341,9 @@ export function applyUpdates<S, A>(
     // Process this update.
     const prevState = newState;
     laneOfAppliedUpdate = update.lane;
+    if (__DEV__ && shouldDoubleInvokeInDEV) {
+      reducer(newState, update.action);
+    }
     newState = update.hasEagerState
       ? // If this update is a state update (not a reducer) and was processed eagerly,
         // we can use the eagerly computed state
