@@ -104,7 +104,7 @@ import {hydrateInput} from './ReactDOMInput';
 import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
-import setTextContent from './setTextContent';
+import setTextContent, {setScriptText} from './setTextContent';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -542,17 +542,13 @@ export function createInstance(
     domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
   } else if (!isHTML || type === 'math') {
     domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-  } else if (type === 'script') {
+  } else if (type === 'script' && !isScriptDataBlock(props)) {
     // Create the script via .innerHTML so its "parser-inserted" flag is
-    // set to true and it does not execute
+    // set to true and it does not execute. A data block never executes, and
+    // .innerHTML needs a Trusted Types policy.
     const div = ownerDocument.createElement('div');
     if (__DEV__) {
-      if (
-        !didWarnScriptTags &&
-        // Data block scripts are not executed by UAs anyway so
-        // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
-        !isScriptDataBlock(props)
-      ) {
+      if (!didWarnScriptTags) {
         console.error(
           'Encountered a script tag while rendering React component. ' +
             'Scripts inside React components are never executed when rendering ' +
@@ -1011,6 +1007,13 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
+  if (type === 'script' && !isScriptDataBlock(newProps)) {
+    const currentType = domElement.getAttribute('type');
+    if (isScriptDataBlock({type: currentType})) {
+      // Scripts that we create never run, but this one would if its type changed.
+      newProps = {...newProps, type: currentType};
+    }
+  }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
 
@@ -1020,7 +1023,11 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  setTextContent(domElement, '');
+  if (domElement.nodeName === 'SCRIPT') {
+    setScriptText(domElement, '');
+  } else {
+    setTextContent(domElement, '');
+  }
 }
 
 export function commitTextUpdate(

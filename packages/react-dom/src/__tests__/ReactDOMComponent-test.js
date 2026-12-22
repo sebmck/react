@@ -3892,4 +3892,90 @@ describe('ReactDOMComponent', () => {
       expect(typeof portalContainer.onclick).toBe('function');
     });
   });
+
+  describe('with Trusted Types, but no policy', () => {
+    const originals = [];
+    function requirePolicy(prototype, name) {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+      originals.push([prototype, name, descriptor]);
+      Object.defineProperty(prototype, name, {
+        configurable: true,
+        get() {
+          return this.textContent;
+        },
+        set() {
+          throw new TypeError(name + ' requires a policy.');
+        },
+      });
+    }
+    beforeEach(() => {
+      requirePolicy(Element.prototype, 'innerHTML');
+      const {get} = Object.getOwnPropertyDescriptor(
+        Node.prototype,
+        'textContent',
+      );
+      Object.defineProperty(HTMLScriptElement.prototype, 'textContent', {
+        configurable: true,
+        get,
+        set() {
+          throw new TypeError('textContent requires a policy.');
+        },
+      });
+    });
+    afterEach(() => {
+      originals.forEach(([prototype, name, descriptor]) =>
+        Object.defineProperty(prototype, name, descriptor),
+      );
+      originals.length = 0;
+      delete HTMLScriptElement.prototype.textContent;
+    });
+
+    it('can render and update a script that is only data', async () => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const render = async children => {
+        await act(() =>
+          root.render(<script type="application/json">{children}</script>),
+        );
+        return container.firstChild.firstChild
+          ? container.firstChild.firstChild.data
+          : '';
+      };
+      expect(await render('{"a":1}')).toBe('{"a":1}');
+      const script = container.firstChild;
+      expect(script.type).toBe('application/json');
+      expect(await render('{"a":2}')).toBe('{"a":2}');
+      expect(await render(null)).toBe('');
+      expect(await render('{"a":3}')).toBe('{"a":3}');
+      expect(await render('')).toBe('');
+      expect(container.firstChild).toBe(script);
+    });
+  });
+
+  it('does not run a script that was only data before', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(<script type="application/json">{'{}'}</script>),
+    );
+    const script = container.firstChild;
+    const types = [];
+    const setAttribute = script.setAttribute;
+    script.setAttribute = function (name, value) {
+      types.push(value);
+      setAttribute.call(this, name, value);
+    };
+    await act(() => root.render(<script>{'window.didRun = 1;'}</script>));
+    await act(() =>
+      root.render(
+        <script type="text/javascript">{'window.didRun = 2;'}</script>,
+      ),
+    );
+    expect(container.firstChild).toBe(script);
+    expect(script.getAttribute('type')).toBe('application/json');
+    expect(types).not.toContain('text/javascript');
+    expect(script.textContent).toBe('window.didRun = 2;');
+    document.body.removeChild(container);
+  });
 });
