@@ -76,6 +76,20 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - React Native was only tested with its test suites, not in an app.
 
+## Decisions
+
+Don't change these without asking. If one changes, update it here.
+
+| Decision                                                                        | Why                                                                                                                            |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| There are no flags for one tree or for resuming                                 | Two versions of everything made each change harder to get right. The pull request still has the flags                          |
+| Fixes made here don't go into the pull request                                  | It stays as it is, and this branch moves on without it                                                                         |
+| Lists move the same rows as in React today                                      | Moving fewer is faster, but then other rows move, and that can reset an iframe, a video or the focus                           |
+| A `ref` that changed doesn't count as a change to the page in a view transition | An inline `ref` is new in every render, so boundaries were animated although they look the same. This differs from React today |
+| If something suspends, what finished next to it doesn't render again            | That's the point of keeping unfinished work. Some tests expect fewer renders because of it                                     |
+| After 100 levels, comparing continues from a fiber                              | It's recursive, and a deep tree would overflow the stack                                                                       |
+| A render that can pause adds at most 200 elements at once without fibers        | They're all created in one go, and that would block the page                                                                   |
+
 ## Fuzzing
 
 This found most of the bugs. There are two kinds.
