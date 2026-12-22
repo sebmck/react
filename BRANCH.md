@@ -4,7 +4,7 @@
 
 It started as [react/react#38863](https://github.com/react/react/pull/38863). Unfinished renders continue instead of starting over, and every node has one fiber instead of two. Those two changes made a lot of other things possible, so this branch keeps pulling on them: less code, less memory, and maybe answers to a few problems that people have had with React for years. Some of that will turn out to be a bad idea, and then it says so here.
 
-**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and [a pull request by Suvesh Moza](https://github.com/sebmck/react/pull/1). [Others](#people) found bugs and changed the design with their questions.
+**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and the pull requests by [Suvesh Moza](https://github.com/sebmck/react/pull/1) and [Ken Wheeler](https://github.com/sebmck/react/pull/2). [Others](#people) found bugs and changed the design with their questions.
 
 I'm not on the React team, and I don't know if any of this will end up in React. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
@@ -422,6 +422,8 @@ Several people or agents can work on this at once:
 
 ## How to help
 
+**An agent reviews all issues and pull requests, so slop them up as much as you want.** We'll handle validating and merging them.
+
 You don't need to know React's source to start. [How it works](#how-it-works) has the idea and the files to read first.
 
 ```sh
@@ -452,6 +454,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
 - [Theo](https://github.com/t3dotgg) tried this branch in [T3 Code](https://github.com/pingdotgg/t3code), and reported that lists froze in development, that an input lost its text, and two slowdowns.
 - [Suvesh Moza](https://github.com/suveshmoza) sent the first pull request. It makes showing many empty components at once fast, and has tests and benchmarks for three more problems.
+- [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it.
 
 ## Bugs fixed on this branch
 
@@ -493,6 +496,7 @@ Speed and memory:
 - Adding invalid elements to two parents at once blocked for seconds.
 - `setState` got slower with the number of hooks, and `getSnapshotBeforeUpdate` with the number of children. Also found by the authors of T3 Code.
 - Filling a nested list and removing many children were quadratic.
+- In development, adding many rows was quadratic, because of the check for duplicate keys. 16,000 rows took 573 ms, and now 152.
 - Added elements were created twice if something next to them needed a fiber.
 - A transition that added many elements didn't pause.
 - Each update that replaced an interrupted one took more memory, until one of them committed.
