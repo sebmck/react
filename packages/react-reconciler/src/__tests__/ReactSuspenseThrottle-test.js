@@ -310,7 +310,7 @@ describe('ReactSuspenseThrottle', () => {
 
   // @gate enableSuspenseList
   it('reveals a "together" list whose fallbacks appeared at different times', async () => {
-    const SuspenseList = React.unstable_SuspenseList;
+    const SuspenseList = React.SuspenseList;
     const root = ReactNoop.createRoot();
     let resolve;
     const data = new Promise(r => (resolve = r));

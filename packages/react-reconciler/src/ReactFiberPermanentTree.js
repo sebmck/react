@@ -24,7 +24,7 @@ import {detachRemovedTrees} from './ReactFiberDirectChildren';
 import {currentRootRenderLanes} from './ReactFiberPausedRender';
 import {
   hasPartialChildren,
-  forgetChildWithWork,
+  forgetChildrenWithWork,
   markTreeSettled,
   unsettledRootFiber,
 } from './ReactFiberPermanentFiber';
@@ -158,10 +158,10 @@ function moveContent(work: Fiber, permanent: Fiber): void {
     permanent._debugInfo = work._debugInfo;
     permanent._debugOwner = work._debugOwner;
   }
-  permanent.childLanes = work.childLanes;
-  if (work.childLanes !== NoLanes) {
-    forgetChildWithWork(permanent);
+  if (permanent.childLanes !== NoLanes) {
+    forgetChildrenWithWork(permanent);
   }
+  permanent.childLanes = work.childLanes;
   permanent.subtreeFlags = work.subtreeFlags;
   permanent.ref = work.ref;
   // Elements have some if a context is their child.

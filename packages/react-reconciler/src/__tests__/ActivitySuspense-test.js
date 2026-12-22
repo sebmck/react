@@ -723,9 +723,7 @@ describe('Activity Suspense', () => {
       resolveText('Outer1');
     });
     // Step2 had rendered already, so it's still there.
-    assertLog(
-      gate('enableSuspenseThrottleConfig') ? ['Outer1', 'Step2'] : ['Outer1'],
-    );
+    assertLog(['Outer1']);
     expect(root).toMatchRenderedOutput(
       <>
         Outer1
@@ -827,9 +825,7 @@ describe('Activity Suspense', () => {
       resolveText('Outer1');
     });
     // Step2 had rendered already, so it's still there.
-    assertLog(
-      gate('enableSuspenseThrottleConfig') ? ['Outer1', 'Step2'] : ['Outer1'],
-    );
+    assertLog(['Outer1']);
     expect(root).toMatchRenderedOutput(
       <>
         Outer1

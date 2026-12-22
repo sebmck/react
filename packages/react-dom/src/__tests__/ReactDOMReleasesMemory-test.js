@@ -568,6 +568,43 @@ describe('ReactDOMReleasesMemory', () => {
     expect(getProps(container.querySelector('s'))).toBe(sameProps);
   });
 
+  it('releases what mounted next to something that suspended once the boundary is gone', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    // Something like a cache keeps it, and it never resolves.
+    const promise = new Promise(() => {});
+    const states = [];
+    const Sibling = () => {
+      React.useState(() => {
+        const state = {};
+        states.push(new WeakRef(state));
+        return state;
+      });
+      return <b>sibling</b>;
+    };
+    const Waits = () => React.use(promise);
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <React.Suspense fallback="loading">
+          <Sibling />
+          <Waits />
+        </React.Suspense>,
+      ),
+    );
+    expect(container.textContent).toBe('loading');
+    expect(states.length).toBeGreaterThan(0);
+    await act(() => root.render(null));
+    await act(() => root.render(<i />));
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(states.map(ref => ref.deref()).filter(Boolean)).toEqual([]);
+    expect(promise).toBeInstanceOf(Promise);
+  });
+
   it('releases what a class rendered with before', async () => {
     const {waitFor} = require('internal-test-utils');
     let setData;
@@ -626,5 +663,41 @@ describe('ReactDOMReleasesMemory', () => {
       false,
       true,
     ]);
+  });
+
+  it('releases the last elements that were created without a fiber', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    const created = [];
+    const createElement = document.createElement;
+    document.createElement = function (...args) {
+      const node = createElement.apply(this, args);
+      created.push(new WeakRef(node));
+      return node;
+    };
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <p>
+            <b>first</b>
+            <i>second</i>
+          </p>,
+        ),
+      );
+      expect(container.innerHTML).toBe('<p><b>first</b><i>second</i></p>');
+      await act(() => root.unmount());
+    } finally {
+      delete document.createElement;
+    }
+    // Weak references are kept until the current task is done.
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(created.length).toBe(3);
+    const kept = created.map(ref => ref.deref()).filter(Boolean);
+    expect(kept.map(node => node.outerHTML)).toEqual([]);
   });
 });

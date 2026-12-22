@@ -102,36 +102,29 @@ export function getValueForAttributeOnCustomComponent(
   }
 }
 
+// Attributes with any other value are removed.
+export function isAttributeValue(value: mixed): boolean {
+  switch (typeof value) {
+    case 'undefined':
+    case 'function':
+    case 'symbol':
+    case 'boolean':
+      return false;
+    default:
+      return value !== null;
+  }
+}
+
 export function setValueForAttribute(
   node: Element,
   name: string,
   value: mixed,
 ) {
   if (isAttributeNameSafe(name)) {
-    // If the prop isn't in the special list, treat it as a simple attribute.
-    // shouldRemoveAttribute
-    if (value === null) {
-      node.removeAttribute(name);
-      return;
+    if (typeof value === 'boolean' && /^(data|aria)-/i.test(name)) {
+      value = '' + (value as any);
     }
-    switch (typeof value) {
-      case 'undefined':
-      case 'function':
-      case 'symbol':
-        node.removeAttribute(name);
-        return;
-      case 'boolean': {
-        const prefix = name.toLowerCase().slice(0, 5);
-        if (prefix !== 'data-' && prefix !== 'aria-') {
-          node.removeAttribute(name);
-          return;
-        }
-      }
-    }
-    if (__DEV__) {
-      checkAttributeStringCoercion(value, name);
-    }
-    node.setAttribute(name, value as any);
+    setValueForKnownAttribute(node, name, value);
   }
 }
 
@@ -140,18 +133,9 @@ export function setValueForKnownAttribute(
   name: string,
   value: mixed,
 ) {
-  if (value === null) {
+  if (!isAttributeValue(value)) {
     node.removeAttribute(name);
     return;
-  }
-  switch (typeof value) {
-    case 'undefined':
-    case 'function':
-    case 'symbol':
-    case 'boolean': {
-      node.removeAttribute(name);
-      return;
-    }
   }
   if (__DEV__) {
     checkAttributeStringCoercion(value, name);
@@ -165,18 +149,9 @@ export function setValueForNamespacedAttribute(
   name: string,
   value: mixed,
 ) {
-  if (value === null) {
+  if (!isAttributeValue(value)) {
     node.removeAttribute(name);
     return;
-  }
-  switch (typeof value) {
-    case 'undefined':
-    case 'function':
-    case 'symbol':
-    case 'boolean': {
-      node.removeAttribute(name);
-      return;
-    }
   }
   if (__DEV__) {
     checkAttributeStringCoercion(value, name);

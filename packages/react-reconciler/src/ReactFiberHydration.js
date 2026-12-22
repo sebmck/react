@@ -38,6 +38,7 @@ import {
 } from './ReactFiberCompleteWork';
 import {
   claimHydratableSingleton,
+  hydratePlainChildren,
   popHydrationParent,
   popHydrationParentOnInterruptedWork,
   prepareToHydrateHostInstance,
@@ -96,6 +97,7 @@ function createHydrationImplementation() {
     completeDehydratedSuspenseBoundary,
     flushHydrationEvents,
     getTreeId,
+    hydratePlainChildren,
     mountHydratingActivityComponent,
     mountHydratingSuspenseComponent,
     popHydrationParent,

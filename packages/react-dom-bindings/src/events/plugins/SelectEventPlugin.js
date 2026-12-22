@@ -12,7 +12,6 @@ import type {DOMEventName} from '../DOMEventNames';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactSyntheticEvent} from '../ReactSyntheticEventType';
 
 import {canUseDOM} from 'shared/ExecutionEnvironment';
 import {SyntheticEvent} from '../../events/SyntheticEvent';
@@ -24,7 +23,7 @@ import getActiveElement from '../../client/getActiveElement';
 import {getNodeFromInstance} from '../../client/ReactDOMComponentTree';
 import {hasSelectionCapabilities} from '../../client/ReactInputSelection';
 import {DOCUMENT_NODE} from '../../client/HTMLNodeType';
-import {accumulateTwoPhaseListeners} from '../DOMPluginEventSystem';
+import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 
 const skipSelectionChangeEvent =
   canUseDOM && 'documentMode' in document && document.documentMode <= 11;
@@ -115,19 +114,16 @@ function constructSelectEvent(
   if (!lastSelection || !shallowEqual(lastSelection, currentSelection)) {
     lastSelection = currentSelection;
 
-    const listeners = accumulateTwoPhaseListeners(
+    const event = queueTwoPhaseEvent(
+      dispatchQueue,
       activeElementInst,
+      SyntheticEvent,
       'onSelect',
+      'select',
+      nativeEvent,
+      nativeEventTarget,
     );
-    if (listeners.length > 0) {
-      const event: ReactSyntheticEvent = new SyntheticEvent(
-        'onSelect',
-        'select',
-        null,
-        nativeEvent,
-        nativeEventTarget,
-      );
-      dispatchQueue.push({event, listeners});
+    if (event !== null) {
       event.target = activeElement;
     }
   }

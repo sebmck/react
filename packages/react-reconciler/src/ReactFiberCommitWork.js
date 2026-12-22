@@ -158,7 +158,6 @@ import {
 import {NoMode, ProfileMode} from './ReactTypeOfMode';
 import {deferHiddenCallbacks} from './ReactFiberClassUpdateQueue';
 import {
-  setInstanceProps,
   supportsMutation,
   supportsPersistence,
   supportsResources,
@@ -274,7 +273,6 @@ import {
   getDirectUpdates,
   getEndOfUpdatesBefore,
   hasDirectUpdates,
-  needsHostUpdate,
 } from './ReactFiberDirectUpdates';
 import {getFlagsOfTree} from './ReactFiberDirectChildren';
 import {
@@ -1455,6 +1453,9 @@ export function detachFiberAfterEffects(fiber: Fiber) {
     if (hostInstance !== null) {
       detachDeletedInstance(hostInstance);
     }
+  } else if (fiber.tag === SuspenseComponent) {
+    // The data that it waited for still points to this fiber.
+    discardBehindFallback(fiber);
   }
   fiber.stateNode = null;
 
@@ -2041,6 +2042,9 @@ function attachSuspenseRetryListeners(
   // For each wakeable, attach a listener so that when it resolves, React
   // attempts to re-render the boundary in the primary (pre-timeout) state.
   const retryCache = getRetryCache(finishedWork);
+  const wasDehydrated =
+    finishedWork.memoizedState !== null &&
+    finishedWork.memoizedState.dehydrated != null;
   wakeables.forEach(wakeable => {
     // Memoize using the boundary fiber to prevent redundant listeners.
     if (!retryCache.has(wakeable)) {
@@ -2062,6 +2066,7 @@ function attachSuspenseRetryListeners(
       const retry = resolveRetryWakeable.bind(
         null,
         getPermanentFiber(finishedWork),
+        wasDehydrated,
         wakeable,
       );
       attachContextPreservingListener(wakeable, retry);
@@ -2388,15 +2393,7 @@ function commitMutationEffectsOnFiber(
             const newProps = finishedWork.memoizedProps;
             const oldProps =
               current !== null ? current.memoizedProps : newProps;
-            if (
-              (flags & Update) !== NoFlags ||
-              needsHostUpdate(finishedWork.type, oldProps, newProps)
-            ) {
-              commitHostUpdate(finishedWork, newProps, oldProps);
-            } else {
-              // Only something inside of it changed.
-              setInstanceProps(instance, newProps);
-            }
+            commitHostUpdate(finishedWork, newProps, oldProps);
           }
         }
 

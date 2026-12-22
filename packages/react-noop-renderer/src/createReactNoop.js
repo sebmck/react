@@ -622,6 +622,14 @@ function createReactNoop(
       return type !== 'always-update';
     },
 
+    supportsElementsWithoutFibers: false,
+
+    canCreateWithoutFiber(type: string, props: Props): boolean {
+      return false;
+    },
+
+    connectInstance(fiber: Object, instance: Object): void {},
+
     setInstanceProps(instance: Object, props: Object): void {},
 
     getInstanceFromNode() {

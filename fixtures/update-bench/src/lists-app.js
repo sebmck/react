@@ -1,4 +1,13 @@
-import {Component, Profiler, startTransition, Suspense, useState} from 'react';
+import {
+  Component,
+  createContext,
+  Fragment,
+  Profiler,
+  startTransition,
+  Suspense,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
@@ -70,11 +79,12 @@ window.measureFill = rowCount => {
   return duration;
 };
 
-// How long it takes to remove rows from a list.
+// How long it takes to remove half of the rows of a list.
 // - end: the last rows
 // - holes: the last rows, but they're null instead
 // - alternate: every other row
-window.measureRemoval = (rowCount, keptCount, mode) => {
+window.measureRemoval = (rowCount, mode) => {
+  const keptCount = rowCount / 2;
   const app = mount(({value: isShort}) => {
     const rows = [];
     for (let i = 0; i < rowCount; i++) {
@@ -159,22 +169,32 @@ function OptionalCell({visible, index}) {
   return visible ? <b>{index}</b> : null;
 }
 
-function StatefulCell({index, setters}) {
+function StatefulCell({index, setters, pair}) {
   const [visible, setVisible] = useState(false);
   setters[index] = setVisible;
-  return visible ? <b>{index}</b> : null;
+  if (!visible) {
+    return null;
+  }
+  return pair ? (
+    <>
+      <b>{index}</b>
+      <i>details</i>
+    </>
+  ) : (
+    <b>{index}</b>
+  );
 }
 
 // The parent can reveal every cell, or each cell can update its own state.
 // In both cases, only the first row should have to search for the tail.
-window.measureRevealingCells = (count, local) => {
+window.measureRevealingCells = (count, local, pair = false) => {
   const setters = [];
   const app = mount(({value}) => {
     const cells = [];
     for (let i = 0; i < count; i++) {
       cells.push(
         local ? (
-          <StatefulCell key={i} index={i} setters={setters} />
+          <StatefulCell key={i} index={i} setters={setters} pair={pair} />
         ) : (
           <OptionalCell key={i} visible={value} index={i} />
         )
@@ -194,7 +214,8 @@ window.measureRevealingCells = (count, local) => {
       app.setValue(true);
     }
   });
-  if (parent.lastChild !== tail || parent.childElementCount !== count + 1) {
+  const expected = pair ? count * 2 : count;
+  if (parent.lastChild !== tail || parent.childElementCount !== expected + 1) {
     throw new Error('Missing cells or replaced tail.');
   }
   let cell = parent.firstChild;
@@ -203,6 +224,51 @@ window.measureRevealingCells = (count, local) => {
       throw new Error(`Cell ${i} is out of order.`);
     }
     cell = cell.nextSibling;
+    if (pair) {
+      if (cell.textContent !== 'details') {
+        throw new Error(`Missing details for cell ${i}.`);
+      }
+      cell = cell.nextSibling;
+    }
+  }
+  app.unmount();
+  return duration;
+};
+
+// Moving a selection updates the old and new row, not their parent.
+// Time a batch because one update can be shorter than the timer resolution.
+window.measureSelection = count => {
+  const setters = [];
+  function Option({index}) {
+    const [selected, setSelected] = useState(index === 0);
+    setters[index] = setSelected;
+    return <li aria-selected={selected}>{index}</li>;
+  }
+  const app = mount(
+    () => (
+      <ol>
+        {Array.from({length: count}, (_, i) => (
+          <Option key={i} index={i} />
+        ))}
+      </ol>
+    ),
+    null
+  );
+  let current = 0;
+  const start = performance.now();
+  for (let i = 1; i <= 200; i++) {
+    // Visit distant rows in both directions, including the start of the list.
+    const next = (i * 7919) % count;
+    flushSync(() => {
+      setters[current](false);
+      setters[next](true);
+    });
+    current = next;
+  }
+  const duration = performance.now() - start;
+  const selected = app.container.querySelectorAll('[aria-selected="true"]');
+  if (selected.length !== 1 || selected[0].textContent !== String(current)) {
+    throw new Error('Wrong selection after moving through the list.');
   }
   app.unmount();
   return duration;
@@ -242,6 +308,140 @@ window.measureMovesPastEmptyCells = count => {
     throw new Error('Expected the original tail after the last moved cell.');
   }
   app.unmount();
+  return duration;
+};
+
+class RowWithSnapshot extends Component {
+  getSnapshotBeforeUpdate() {
+    return null;
+  }
+  componentDidUpdate() {}
+  render() {
+    return <i>{this.props.value}</i>;
+  }
+}
+
+class RowWithLegacyLifecycle extends Component {
+  UNSAFE_componentWillReceiveProps() {}
+  render() {
+    return <i>{this.props.value}</i>;
+  }
+}
+
+function Icon() {
+  return <i />;
+}
+
+const sameIcon = <Icon />;
+
+const range = (length, create) => Array.from({length}, (_, i) => create(i));
+
+function wrap(levels, element, createParent) {
+  for (let i = 0; i < levels; i++) {
+    element = createParent(element);
+  }
+  return element;
+}
+
+const NestedContext = createContext(0);
+
+function MeasuredFragment({value, children}) {
+  const [fragment, setFragment] = useState(null);
+  useLayoutEffect(() => {
+    fragment?.getClientRects();
+  }, [value, fragment]);
+  return <Fragment ref={setFragment}>{children}</Fragment>;
+}
+
+// Updates that once took longer for each row, the more rows there were, or that
+// could easily do. By name, what they show for a number of rows, before (0) and
+// after (1) the update.
+const GROWING_UPDATES = {
+  'Update classes with snapshots between inputs': (count, value) =>
+    range(count, i =>
+      i % 2 === 1 ? (
+        <RowWithSnapshot key={i} value={value} />
+      ) : (
+        <input key={i} value={value} readOnly={true} />
+      )
+    ),
+  'Update classes without keys after one with a snapshot': (count, value) => [
+    <RowWithSnapshot key="first" value={value} />,
+    <Fragment key="others">
+      {...range(count, i =>
+        i % 2 === 1 ? <b>{value}</b> : <RowWithLegacyLifecycle value={value} />
+      )}
+    </Fragment>,
+  ],
+  'Remove something in every other row, and add it in the rest': (
+    count,
+    value
+  ) =>
+    range(count, i => (
+      <li key={i}>{(i + value) % 2 === 1 ? <b>text</b> : null}</li>
+    )),
+  'Add the same element to every row, and a boundary to the last': (
+    count,
+    value
+  ) =>
+    value === 0
+      ? null
+      : range(count, i => (
+          <li key={i}>
+            {i === count - 1 ? (
+              <Suspense>
+                <b />
+              </Suspense>
+            ) : (
+              sameIcon
+            )}
+          </li>
+        )),
+  'Update rows inside of 45 levels that each remove an element': (
+    count,
+    value
+  ) =>
+    wrap(
+      45,
+      range(count, i => <li key={i}>{value}</li>),
+      children => (
+        <div>
+          {value === 0 ? <b /> : null}
+          <p>{children}</p>
+        </div>
+      )
+    ),
+  'Update a context above rows with the same elements': (count, value) =>
+    wrap(
+      30,
+      range(count, i => <li key={i}>{sameIcon}</li>),
+      children => <NestedContext value={value}>{children}</NestedContext>
+    ),
+  'Measure a fragment with every row, inside of 200 elements': (count, value) =>
+    wrap(
+      200,
+      <MeasuredFragment value={value}>
+        {range(count, i => (
+          <RowWithLegacyLifecycle key={i} value={value} />
+        ))}
+      </MeasuredFragment>,
+      children => <b title={value}>{children}</b>
+    ),
+};
+
+window.growingUpdateNames = Object.keys(GROWING_UPDATES);
+
+window.measureGrowingUpdate = (count, name) => {
+  const show = GROWING_UPDATES[name];
+  const app = mount(({value}) => <div>{show(count, value)}</div>, 0);
+  const before = app.container.innerHTML;
+  const duration = measureSync(() => app.setValue(1));
+  const isChanged = app.container.innerHTML !== before;
+  const isEmpty = app.container.firstChild === null;
+  app.unmount();
+  if (isEmpty || (!isChanged && !name.startsWith('Update a context'))) {
+    throw new Error(`It didn't update: ${name}`);
+  }
   return duration;
 };
 

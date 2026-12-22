@@ -138,6 +138,8 @@ def wait_until_quiet(slots, is_urgent):
             if gate is not None or time.time() - start < MAX_TIMING_SERIES:
                 break
             os.kill(keeper, signal.SIGTERM)
+            # Otherwise an urgent one could start now, and still count on it.
+            os.close(take('timing-series'))
         elif gate is not None:
             start_series(slots)
             # Something urgent may have come meanwhile, and goes first.

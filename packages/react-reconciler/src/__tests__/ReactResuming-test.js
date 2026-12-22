@@ -837,7 +837,7 @@ describe('ReactResuming', () => {
         const [page, _setPage] = useState(0);
         setPage = _setPage;
         return page === 0 ? null : (
-          <React.unstable_SuspenseList
+          <React.SuspenseList
             revealOrder={revealOrder}
             tail={revealOrder === 'forwards' ? 'visible' : undefined}>
             {['a', 'b', 'c', 'd', 'e'].map(name => (
@@ -845,7 +845,7 @@ describe('ReactResuming', () => {
                 <Text text={name} />
               </Suspense>
             ))}
-          </React.unstable_SuspenseList>
+          </React.SuspenseList>
         );
       }
       const root = await renderNextToInput(<Page />);
@@ -874,16 +874,14 @@ describe('ReactResuming', () => {
         setPage = _setPage;
         return page === 0 ? null : (
           <>
-            <React.unstable_SuspenseList
-              revealOrder={revealOrder}
-              tail="visible">
+            <React.SuspenseList revealOrder={revealOrder} tail="visible">
               {['a', 'b', 'c', 'd'].map(name => (
                 <Suspense key={name} fallback={`(${name})`}>
                   <Text text={name} />
                   {name === 'c' ? <Data /> : null}
                 </Suspense>
               ))}
-            </React.unstable_SuspenseList>
+            </React.SuspenseList>
             <Text text="|" />
             <Text text="after" />
           </>
@@ -924,7 +922,7 @@ describe('ReactResuming', () => {
       const [page, _setPage] = useState(0);
       setPage = _setPage;
       return page === 0 ? null : (
-        <React.unstable_SuspenseList revealOrder="forwards" tail="visible">
+        <React.SuspenseList revealOrder="forwards" tail="visible">
           <Suspense fallback="(a)">
             <First />
           </Suspense>
@@ -934,7 +932,7 @@ describe('ReactResuming', () => {
           <Suspense fallback="(c)">
             <Text text="c" />
           </Suspense>
-        </React.unstable_SuspenseList>
+        </React.SuspenseList>
       );
     }
     const root = ReactNoop.createRoot();

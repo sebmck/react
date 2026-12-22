@@ -39,7 +39,7 @@ describe('ReactDOMViewTransition', () => {
     ViewTransition = React.ViewTransition;
     startTransition = React.startTransition;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -515,6 +515,38 @@ describe('ReactDOMViewTransition', () => {
       expect(onUpdate).toHaveBeenCalledTimes(1);
       // onEnter should NOT fire on an update
       expect(onEnter).not.toHaveBeenCalled();
+    });
+
+    // @gate enableViewTransition
+    it('restores the names of what stays if something next to it is removed', async () => {
+      const onUpdate = jest.fn();
+      const App = ({items}) => (
+        <ViewTransition onUpdate={onUpdate}>
+          {items.map(item => (
+            <p key={item} style={{viewTransitionName: item}}>
+              {item}
+            </p>
+          ))}
+        </ViewTransition>
+      );
+      const root = ReactDOMClient.createRoot(container);
+      const show = items =>
+        act(() => startTransition(() => root.render(<App items={items} />)));
+      await show(['a', 'b', 'c', 'd']);
+      const stays = container.childNodes[1];
+      const steps = [
+        ['b', 'c'],
+        ['b', 'e', 'c'],
+        ['c', 'b'],
+      ];
+      for (let i = 0; i < steps.length; i++) {
+        const items = steps[i];
+        onUpdate.mockClear();
+        await show(items);
+        expect(onUpdate).toHaveBeenCalledTimes(1);
+        expect(container.textContent).toBe(items.join(''));
+        expect(stays.style.viewTransitionName).toBe('b');
+      }
     });
 
     // @gate enableViewTransition
@@ -2059,6 +2091,90 @@ describe('ReactDOMViewTransition', () => {
       expect(container.textContent).toBe('much longer');
       expect(onUpdate).toHaveBeenCalledTimes(1);
       restoreStyles();
+    });
+
+    // @gate enableViewTransition
+    it('does not animate an element that already rendered in an urgent update', async () => {
+      const elements = [<i key="i">{null}</i>, <i key="i">{null}</i>];
+      let setCount;
+      function Empty() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return elements[Math.min(count, 1)];
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <ViewTransition>
+            <Empty />
+          </ViewTransition>,
+        ),
+      );
+      await act(() => setCount(1));
+      const start = jest.fn(document.startViewTransition);
+      document.startViewTransition = start;
+      await act(() => startTransition(() => setCount(2)));
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    // @gate enableViewTransition
+    it('does not animate what a paused transition changed and then changed back', async () => {
+      const {waitFor} = require('internal-test-utils');
+      const startViewTransition = jest.fn(document.startViewTransition);
+      document.startViewTransition = startViewTransition;
+      const elements = [<b title="0">text</b>, <b title="1">text</b>];
+      let setCount;
+      const setSlow = [];
+      let setInput;
+      function Counter() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        Scheduler.log('Counter ' + count);
+        return elements[count % 2];
+      }
+      function Slow({index}) {
+        const [slow, _setSlow] = React.useState(0);
+        setSlow[index] = _setSlow;
+        Scheduler.log('Slow ' + slow);
+        return null;
+      }
+      function Input() {
+        const [input, _setInput] = React.useState('');
+        setInput = _setInput;
+        return input;
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <>
+            <Input />
+            <ViewTransition>
+              <div>
+                <p>
+                  <Counter />
+                </p>
+              </div>
+            </ViewTransition>
+            <Slow index={0} />
+            <Slow index={1} />
+          </>,
+        ),
+      );
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => {
+          setCount(1);
+          setSlow.forEach(setState => setState(1));
+        });
+        await waitFor(['Counter 1', 'Slow 1']);
+        ReactDOM.flushSync(() => setInput('typed'));
+        React.startTransition(() => setCount(2));
+      });
+      Scheduler.unstable_clearLog();
+      expect(container.innerHTML).toBe(
+        'typed<div><p><b title="0">text</b></p></div>',
+      );
+      expect(startViewTransition).not.toHaveBeenCalled();
     });
 
     it('does not start a view transition if only the state of a component changed', async () => {

@@ -22,7 +22,7 @@ yarn build-react /tmp/after
 
 The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`.
 
-`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install.
+`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
 
 ## Scripts
 
@@ -31,19 +31,22 @@ Each takes the folders of the builds. The first is what the others are compared 
 | Script | Purpose |
 | --- | --- |
 | `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. `PROFILE=1` records a CPU profile of each instead. |
-| `yarn updates /tmp/before /tmp/after` | Updates that are most likely to be slower: own state, context, deeply nested components, mounting and removing. `--only inside` runs those with that in their name. |
-| `yarn lists /tmp/before /tmp/after` | Adding and removing thousands of elements, how many are created, and updates of deep trees. |
+| `yarn plain-rows /tmp/before /tmp/after` | How long it takes to mount, update and unmount 10,000 rows that are mostly plain elements. |
+| `yarn updates /tmp/before /tmp/after` | One kind of work at a time: own state, new props, contexts, stores, inputs, Suspense, Activity, many roots, reversing, mounting and removing. `--only inside` runs those with that in their name. |
+| `yarn instructions /tmp/before /tmp/after` | How many processor instructions the updates of `yarn rows` take, on a Mac. Other work on the machine doesn't change that, so it doesn't have to wait for a quiet moment. A copy of a build is up to 1.5% different. It isn't the same as time, so use `yarn rows` to say how much faster something is. It takes `--only` and `ROUNDS` too. |
+| `yarn lists /tmp/before /tmp/after` | Whether something gets slow with more elements: each time for one, two and four times as many. It exits with 1 if one grows much faster than the number of elements. Also how many elements are created, and updates of deep trees. |
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
 | `yarn memory /tmp/before /tmp/after` | The memory that 10,000 rows take when mounted, updated, paused in the middle of a render, interrupted repeatedly, and unmounted. |
-| `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, and how often its components render. |
+| `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, and how often its components render. Also how long it takes to switch to another page while the first still opens. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
+| `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
 | `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |
 
-`PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#profiling).
+`PROFILE=1` in front of `rows` or `updates` shows which functions make the difference, see [BRANCH.md](../../BRANCH.md#-profiling).
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 

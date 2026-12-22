@@ -297,6 +297,57 @@ describe('ReactResumingFeatures', () => {
     expect(root).toMatchRenderedOutput('A1B1C1');
   });
 
+  it('renders again if a store changed that was read while an Activity appears', async () => {
+    let value = 0;
+    const seen = [];
+    // Nothing is subscribed while it's hidden, so only React can notice the change.
+    const subscribe = () => () => {};
+    function Reader() {
+      const current = React.useSyncExternalStore(subscribe, () => value);
+      Scheduler.log('Reader ' + current);
+      React.useLayoutEffect(() => {
+        seen.push(current);
+      });
+      return current;
+    }
+    function App() {
+      const [isVisible, setIsVisible] = useState(true);
+      set.isVisible = setIsVisible;
+      return (
+        <>
+          <React.Activity mode={isVisible ? 'visible' : 'hidden'}>
+            <Reader />
+          </React.Activity>
+          <Text text={'Slow ' + isVisible} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Input />
+          <App />
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    seen.length = 0;
+    await act(async () => {
+      // What's in it doesn't get to render before it appears again. So that includes the
+      // lane of this update, which is a synchronous one.
+      ReactNoop.flushSync(() => set.isVisible(false));
+      assertLog(['Slow false']);
+      startTransition(() => set.isVisible(true));
+      await waitFor(['Reader 0']);
+      ReactNoop.flushSync(() => set.input('x'));
+      value = 1;
+    });
+    Scheduler.unstable_clearLog();
+    // The old value doesn't get on the page again.
+    expect(seen).toEqual([1]);
+  });
+
   it('keeps what finished in a boundary that would show its fallback', async () => {
     const resolve = {};
     const promises = {};

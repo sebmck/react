@@ -952,7 +952,7 @@ describe('ReactLazy', () => {
 
   // @gate enableSuspenseList
   it('throws with a useful error when wrapping SuspenseList with lazy()', async () => {
-    const BadLazy = lazy(() => fakeImport(React.unstable_SuspenseList));
+    const BadLazy = lazy(() => fakeImport(React.SuspenseList));
 
     const root = ReactTestRenderer.create(
       <Suspense fallback={<Text text="Loading..." />}>
@@ -965,7 +965,7 @@ describe('ReactLazy', () => {
 
     await waitForAll(['Loading...']);
 
-    await resolveFakeImport(React.unstable_SuspenseList);
+    await resolveFakeImport(React.SuspenseList);
     root.update(
       <Suspense fallback={<Text text="Loading..." />}>
         <BadLazy />

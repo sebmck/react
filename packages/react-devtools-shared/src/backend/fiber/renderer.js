@@ -496,7 +496,10 @@ export function attach(
     getActualDuration,
     getFirstChild,
     getSibling,
-  } = createCommittedTree(renderer.forEachDirectUpdate);
+  } = createCommittedTree(
+    renderer.forEachDirectUpdate,
+    renderer.getFirstStandIn,
+  );
   // While a commit is reconciled, these have its fibers. After that, they get the
   // permanent ones, because the others won't be used again.
   const instancesOfCommit: Array<FiberInstance | FilteredFiberInstance> = [];

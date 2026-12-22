@@ -75,7 +75,15 @@ import {
   isFiberContainedByFragment,
   isFragmentContainedByFiber,
 } from 'react-reconciler/src/ReactFiberTreeReflection';
-import {compareDocumentPositionForEmptyFragment} from 'shared/ReactDOMFragmentRefShared';
+import {
+  compareDocumentPositionForEmptyFragment,
+  DOCUMENT_POSITION_CONTAINED_BY,
+  DOCUMENT_POSITION_CONTAINS,
+  DOCUMENT_POSITION_DISCONNECTED,
+  DOCUMENT_POSITION_FOLLOWING,
+  DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
+  DOCUMENT_POSITION_PRECEDING,
+} from 'shared/ReactDOMFragmentRefShared';
 
 export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
@@ -140,6 +148,7 @@ import {
 } from 'react-reconciler/src/ReactWorkTags';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
+import hyphenateStyleName from '../shared/hyphenateStyleName';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
 import {flushSyncWork as flushSyncWorkOnAllRoots} from 'react-reconciler/src/ReactFiberWorkLoop';
 import {requestFormReset as requestFormResetOnFiber} from 'react-reconciler/src/ReactFiberHooks';
@@ -313,46 +322,22 @@ export function getRootHostContext(
   let type;
   let context: HostContextProd;
   const nodeType = rootContainerInstance.nodeType;
-  switch (nodeType) {
-    case DOCUMENT_NODE:
-    case DOCUMENT_FRAGMENT_NODE: {
-      type = nodeType === DOCUMENT_NODE ? '#document' : '#fragment';
-      const root = (rootContainerInstance as any).documentElement;
-      if (root) {
-        const namespaceURI = root.namespaceURI;
-        context = namespaceURI
-          ? getOwnHostContext(namespaceURI)
-          : HostContextNamespaceNone;
-      } else {
-        context = HostContextNamespaceNone;
-      }
-      break;
-    }
-    default: {
-      const container: any =
-        !disableCommentsAsDOMContainers && nodeType === COMMENT_NODE
-          ? rootContainerInstance.parentNode
-          : rootContainerInstance;
-      type = container.tagName;
-      const namespaceURI = container.namespaceURI;
-      if (!namespaceURI) {
-        switch (type) {
-          case 'svg':
-            context = HostContextNamespaceSvg;
-            break;
-          case 'math':
-            context = HostContextNamespaceMath;
-            break;
-          default:
-            context = HostContextNamespaceNone;
-            break;
-        }
-      } else {
-        const ownContext = getOwnHostContext(namespaceURI);
-        context = getChildHostContextProd(ownContext, type);
-      }
-      break;
-    }
+  if (nodeType === DOCUMENT_NODE || nodeType === DOCUMENT_FRAGMENT_NODE) {
+    type = nodeType === DOCUMENT_NODE ? '#document' : '#fragment';
+    const root = (rootContainerInstance as any).documentElement;
+    context = root
+      ? getOwnHostContext(root.namespaceURI)
+      : HostContextNamespaceNone;
+  } else {
+    const container: any =
+      !disableCommentsAsDOMContainers && nodeType === COMMENT_NODE
+        ? rootContainerInstance.parentNode
+        : rootContainerInstance;
+    type = container.tagName;
+    context = getChildHostContextProd(
+      getOwnHostContext(container.namespaceURI),
+      type,
+    );
   }
   if (__DEV__) {
     const validatedTag = type.toLowerCase();
@@ -362,7 +347,7 @@ export function getRootHostContext(
   return context;
 }
 
-function getOwnHostContext(namespaceURI: string): HostContextNamespace {
+function getOwnHostContext(namespaceURI: ?string): HostContextNamespace {
   switch (namespaceURI) {
     case SVG_NAMESPACE:
       return HostContextNamespaceSvg;
@@ -549,109 +534,86 @@ export function createInstance(
   );
 
   let domElement: Instance;
-  switch (hostContextProd) {
-    case HostContextNamespaceSvg:
-      domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
-      break;
-    case HostContextNamespaceMath:
-      domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-      break;
-    default:
-      switch (type) {
-        case 'svg': {
-          domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
-          break;
-        }
-        case 'math': {
-          domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-          break;
-        }
-        case 'script': {
-          // Create the script via .innerHTML so its "parser-inserted" flag is
-          // set to true and it does not execute
-          const div = ownerDocument.createElement('div');
-          if (__DEV__) {
-            if (
-              !didWarnScriptTags &&
-              // Data block scripts are not executed by UAs anyway so
-              // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
-              !isScriptDataBlock(props)
-            ) {
-              console.error(
-                'Encountered a script tag while rendering React component. ' +
-                  'Scripts inside React components are never executed when rendering ' +
-                  'on the client. Consider using template tag instead ' +
-                  '(https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).',
-              );
-              didWarnScriptTags = true;
-            }
-          }
-          div.innerHTML = '<script><' + '/script>';
-          // This is guaranteed to yield a script element.
-          const firstChild = div.firstChild as any as HTMLScriptElement;
-          domElement = div.removeChild(firstChild);
-          break;
-        }
-        case 'select': {
-          if (typeof props.is === 'string') {
-            domElement = ownerDocument.createElement('select', {is: props.is});
-          } else {
-            // Separate else branch instead of using `props.is || undefined` above because of a Firefox bug.
-            // See discussion in https://github.com/react/react/pull/6896
-            // and discussion in https://bugzilla.mozilla.org/show_bug.cgi?id=1276240
-            domElement = ownerDocument.createElement('select');
-          }
-          if (props.multiple) {
-            domElement.multiple = true;
-          } else if (props.size) {
-            // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
-            // it is possible that no option is selected.
-            //
-            // This is only necessary when a select in "single selection mode".
-            domElement.size = props.size;
-          }
-          break;
-        }
-        default: {
-          if (typeof props.is === 'string') {
-            domElement = ownerDocument.createElement(type, {is: props.is});
-          } else {
-            // Separate else branch instead of using `props.is || undefined` above because of a Firefox bug.
-            // See discussion in https://github.com/react/react/pull/6896
-            // and discussion in https://bugzilla.mozilla.org/show_bug.cgi?id=1276240
-            domElement = ownerDocument.createElement(type);
-          }
+  const isHTML = hostContextProd === HostContextNamespaceNone;
+  if (
+    hostContextProd === HostContextNamespaceSvg ||
+    (isHTML && type === 'svg')
+  ) {
+    domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
+  } else if (!isHTML || type === 'math') {
+    domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
+  } else if (type === 'script') {
+    // Create the script via .innerHTML so its "parser-inserted" flag is
+    // set to true and it does not execute
+    const div = ownerDocument.createElement('div');
+    if (__DEV__) {
+      if (
+        !didWarnScriptTags &&
+        // Data block scripts are not executed by UAs anyway so
+        // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
+        !isScriptDataBlock(props)
+      ) {
+        console.error(
+          'Encountered a script tag while rendering React component. ' +
+            'Scripts inside React components are never executed when rendering ' +
+            'on the client. Consider using template tag instead ' +
+            '(https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).',
+        );
+        didWarnScriptTags = true;
+      }
+    }
+    div.innerHTML = '<script><' + '/script>';
+    // This is guaranteed to yield a script element.
+    const firstChild = div.firstChild as any as HTMLScriptElement;
+    domElement = div.removeChild(firstChild);
+  } else {
+    // Not using `props.is || undefined` because of a Firefox bug.
+    // See discussion in https://github.com/react/react/pull/6896
+    // and discussion in https://bugzilla.mozilla.org/show_bug.cgi?id=1276240
+    domElement =
+      typeof props.is === 'string'
+        ? ownerDocument.createElement(type, {is: props.is})
+        : ownerDocument.createElement(type);
+    if (type === 'select') {
+      if (props.multiple) {
+        domElement.multiple = true;
+      } else if (props.size) {
+        // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
+        // it is possible that no option is selected.
+        //
+        // This is only necessary when a select in "single selection mode".
+        domElement.size = props.size;
+      }
+    }
 
-          if (__DEV__) {
-            if (type.indexOf('-') === -1) {
-              // We're not SVG/MathML and we don't have a dash, so we're not a custom element
-              // Even if you use `is`, these should be of known type and lower case.
-              if (type !== type.toLowerCase()) {
-                console.error(
-                  '<%s /> is using incorrect casing. ' +
-                    'Use PascalCase for React components, ' +
-                    'or lowercase for HTML elements.',
-                  type,
-                );
-              }
-              if (
-                // $FlowFixMe[method-unbinding]
-                Object.prototype.toString.call(domElement) ===
-                  '[object HTMLUnknownElement]' &&
-                !hasOwnProperty.call(warnedUnknownTags, type)
-              ) {
-                warnedUnknownTags[type] = true;
-                console.error(
-                  'The tag <%s> is unrecognized in this browser. ' +
-                    'If you meant to render a React component, start its name with ' +
-                    'an uppercase letter.',
-                  type,
-                );
-              }
-            }
-          }
+    if (__DEV__) {
+      if (type.indexOf('-') === -1) {
+        // We're not SVG/MathML and we don't have a dash, so we're not a custom element
+        // Even if you use `is`, these should be of known type and lower case.
+        if (type !== type.toLowerCase()) {
+          console.error(
+            '<%s /> is using incorrect casing. ' +
+              'Use PascalCase for React components, ' +
+              'or lowercase for HTML elements.',
+            type,
+          );
+        }
+        if (
+          // $FlowFixMe[method-unbinding]
+          Object.prototype.toString.call(domElement) ===
+            '[object HTMLUnknownElement]' &&
+          !hasOwnProperty.call(warnedUnknownTags, type)
+        ) {
+          warnedUnknownTags[type] = true;
+          console.error(
+            'The tag <%s> is unrecognized in this browser. ' +
+              'If you meant to render a React component, start its name with ' +
+              'an uppercase letter.',
+            type,
+          );
         }
       }
+    }
   }
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
@@ -761,7 +723,7 @@ export function createTextInstance(
     if (ancestor != null) {
       validateTextNesting(
         text,
-        ancestor.tag,
+        ancestor,
         hostContextDev.ancestorInfo.implicitRootScope,
       );
     }
@@ -838,6 +800,35 @@ export function canSkipUpdate(type: string): boolean {
       return true;
   }
 }
+
+export const supportsElementsWithoutFibers = true;
+
+// Whether an element only has to be created and get its attributes. The others do more
+// once they're on the page, are found or placed in another way, or run code of the app.
+export function canCreateWithoutFiber(type: string, props: Props): boolean {
+  switch (type) {
+    case 'img':
+    case 'title':
+    case 'meta':
+    case 'link':
+    case 'style':
+    case 'script':
+    case 'html':
+    case 'head':
+    case 'body':
+      return false;
+    default:
+      return (
+        canSkipUpdate(type) &&
+        !props.autoFocus &&
+        // Custom elements.
+        type.indexOf('-') === -1 &&
+        props.is == null
+      );
+  }
+}
+
+export {precacheFiberNode as connectInstance};
 
 // If only the children of an element changed, there's nothing to update, but it has to point
 // to its latest props. The previous ones have all of the elements that were in it.
@@ -1096,6 +1087,22 @@ function warnForReactChildrenConflict(container: Container): void {
   }
 }
 
+// The node that has the children of a root or portal.
+function getParentNodeInContainer(
+  container: Container,
+): DocumentFragment | Element {
+  if (container.nodeType === DOCUMENT_NODE) {
+    return (container as any).body;
+  }
+  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
+    return container.parentNode as any;
+  }
+  if (container.nodeName === 'HTML') {
+    return container.ownerDocument.body as any;
+  }
+  return container as any;
+}
+
 export function appendChildToContainer(
   container: Container,
   child: Instance | TextInstance,
@@ -1103,32 +1110,12 @@ export function appendChildToContainer(
   if (__DEV__) {
     warnForReactChildrenConflict(container);
   }
-  let parentNode: DocumentFragment | Element;
-  if (container.nodeType === DOCUMENT_NODE) {
-    parentNode = (container as any).body;
-  } else if (
-    !disableCommentsAsDOMContainers &&
-    container.nodeType === COMMENT_NODE
-  ) {
-    parentNode = container.parentNode as any;
-    if (supportsMoveBefore && child.parentNode !== null) {
-      // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
-      parentNode.moveBefore(child, container);
-    } else {
-      parentNode.insertBefore(child, container);
-    }
+  const parentNode = getParentNodeInContainer(container);
+  if (!disableCommentsAsDOMContainers && container.nodeType === COMMENT_NODE) {
+    insertBefore(parentNode as any, child, container as any);
     return;
-  } else if (container.nodeName === 'HTML') {
-    parentNode = container.ownerDocument.body as any;
-  } else {
-    parentNode = container as any;
   }
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
-    parentNode.moveBefore(child, null);
-  } else {
-    parentNode.appendChild(child);
-  }
+  appendChild(parentNode as any, child);
 
   // This container might be used for a portal.
   // If something inside a portal is clicked, that click should bubble
@@ -1170,25 +1157,7 @@ export function insertInContainerBefore(
   if (__DEV__) {
     warnForReactChildrenConflict(container);
   }
-  let parentNode: DocumentFragment | Element;
-  if (container.nodeType === DOCUMENT_NODE) {
-    parentNode = (container as any).body;
-  } else if (
-    !disableCommentsAsDOMContainers &&
-    container.nodeType === COMMENT_NODE
-  ) {
-    parentNode = container.parentNode as any;
-  } else if (container.nodeName === 'HTML') {
-    parentNode = container.ownerDocument.body as any;
-  } else {
-    parentNode = container as any;
-  }
-  if (supportsMoveBefore && child.parentNode !== null) {
-    // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
-    parentNode.moveBefore(child, beforeChild);
-  } else {
-    parentNode.insertBefore(child, beforeChild);
-  }
+  insertBefore(getParentNodeInContainer(container) as any, child, beforeChild);
 }
 
 export function isSingletonScope(type: string): boolean {
@@ -1238,76 +1207,82 @@ export function removeChildFromContainer(
   container: Container,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
-  let parentNode: DocumentFragment | Element;
-  if (container.nodeType === DOCUMENT_NODE) {
-    parentNode = (container as any).body;
-  } else if (
-    !disableCommentsAsDOMContainers &&
-    container.nodeType === COMMENT_NODE
-  ) {
-    parentNode = container.parentNode as any;
-  } else if (container.nodeName === 'HTML') {
-    parentNode = container.ownerDocument.body as any;
-  } else {
-    parentNode = container as any;
+  getParentNodeInContainer(container).removeChild(child);
+}
+
+// Skips past all nodes within a boundary. There might be nested boundaries, so
+// this keeps track of how deep it is. The first node is the start of the boundary,
+// and the last one is its end if there is one.
+function getNodesOfHydrationBoundary(
+  hydrationInstance: SuspenseInstance | ActivityInstance,
+): Array<Node> {
+  const nodes: Array<Node> = [];
+  let node: ?Node = hydrationInstance;
+  let depth = 0;
+  while (node) {
+    nodes.push(node);
+    if (isHydrationBoundaryStart(node)) {
+      depth++;
+    } else if (isHydrationBoundaryEnd(node) && --depth === 0) {
+      break;
+    }
+    node = node.nextSibling;
   }
-  parentNode.removeChild(child);
+  // TODO: Warn if we didn't find the end comment boundary.
+  return nodes;
+}
+
+function isHydrationBoundaryStart(node: Node): boolean {
+  if (node.nodeType === COMMENT_NODE) {
+    switch ((node as any).data) {
+      case SUSPENSE_START_DATA:
+      case SUSPENSE_PENDING_START_DATA:
+      case SUSPENSE_QUEUED_START_DATA:
+      case SUSPENSE_FALLBACK_START_DATA:
+      case ACTIVITY_START_DATA:
+        return true;
+    }
+  }
+  return false;
+}
+
+function isHydrationBoundaryEnd(node: Node): boolean {
+  return (
+    node.nodeType === COMMENT_NODE &&
+    ((node as any).data === SUSPENSE_END_DATA ||
+      (node as any).data === ACTIVITY_END_DATA)
+  );
 }
 
 function clearHydrationBoundary(
   parentInstance: Instance,
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): void {
-  let node: Node = hydrationInstance;
   // Delete all nodes within this suspense boundary.
-  // There might be nested nodes so we need to keep track of how
-  // deep we are and only break out when we're back on top.
-  let depth = 0;
-  do {
-    const nextNode = node.nextSibling;
+  const nodes = getNodesOfHydrationBoundary(hydrationInstance);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     parentInstance.removeChild(node);
-    if (nextNode && nextNode.nodeType === COMMENT_NODE) {
-      const data = (nextNode as any).data as string;
-      if (data === SUSPENSE_END_DATA || data === ACTIVITY_END_DATA) {
-        if (depth === 0) {
-          parentInstance.removeChild(nextNode);
-          // Retry if any event replaying was blocked on this.
-          retryIfBlockedOn(hydrationInstance);
-          return;
-        } else {
-          depth--;
-        }
-      } else if (
-        data === SUSPENSE_START_DATA ||
-        data === SUSPENSE_PENDING_START_DATA ||
-        data === SUSPENSE_QUEUED_START_DATA ||
-        data === SUSPENSE_FALLBACK_START_DATA ||
-        data === ACTIVITY_START_DATA
-      ) {
-        depth++;
-      } else if (data === PREAMBLE_CONTRIBUTION_HTML) {
-        // If a preamble contribution marker is found within the bounds of this boundary,
-        // then it contributed to the html tag and we need to reset it.
-        const ownerDocument = parentInstance.ownerDocument;
-        const documentElement: Element = ownerDocument.documentElement as any;
-        clearSingletonPreambleContribution(documentElement);
+    if (node.nodeType === COMMENT_NODE) {
+      // If a preamble contribution marker is found within the bounds of this boundary,
+      // then it contributed to the html, head or body tag and we need to reset it.
+      const ownerDocument = parentInstance.ownerDocument;
+      const data = (node as any).data as string;
+      if (data === PREAMBLE_CONTRIBUTION_HTML) {
+        clearSingletonPreambleContribution(
+          ownerDocument.documentElement as any,
+        );
       } else if (data === PREAMBLE_CONTRIBUTION_HEAD) {
-        const ownerDocument = parentInstance.ownerDocument;
         const head: Element = ownerDocument.head as any;
         clearSingletonPreambleContribution(head);
         // We need to clear the head because this is the only singleton that can have children that
         // were part of this boundary but are not inside this boundary.
         clearHead(head);
       } else if (data === PREAMBLE_CONTRIBUTION_BODY) {
-        const ownerDocument = parentInstance.ownerDocument;
-        const body: Element = ownerDocument.body as any;
-        clearSingletonPreambleContribution(body);
+        clearSingletonPreambleContribution(ownerDocument.body as any);
       }
     }
-    // $FlowFixMe[incompatible-type] we bail out when we get a null
-    node = nextNode;
-  } while (node);
-  // TODO: Warn, we didn't find the end comment boundary.
+  }
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(hydrationInstance);
 }
@@ -1330,20 +1305,10 @@ function clearHydrationBoundaryFromContainer(
   container: Container,
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): void {
-  let parentNode: DocumentFragment | Element;
-  if (container.nodeType === DOCUMENT_NODE) {
-    parentNode = (container as any).body;
-  } else if (
-    !disableCommentsAsDOMContainers &&
-    container.nodeType === COMMENT_NODE
-  ) {
-    parentNode = container.parentNode as any;
-  } else if (container.nodeName === 'HTML') {
-    parentNode = container.ownerDocument.body as any;
-  } else {
-    parentNode = container as any;
-  }
-  clearHydrationBoundary(parentNode, hydrationInstance);
+  clearHydrationBoundary(
+    getParentNodeInContainer(container) as any,
+    hydrationInstance,
+  );
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(container);
 }
@@ -1366,11 +1331,8 @@ function hideOrUnhideDehydratedBoundary(
   suspenseInstance: SuspenseInstance | ActivityInstance,
   isHidden: boolean,
 ) {
-  let node: Node = suspenseInstance;
-  // Unhide all nodes within this suspense boundary.
-  let depth = 0;
-  do {
-    const nextNode = node.nextSibling;
+  // TODO: Should we hide preamble contribution in this case?
+  getNodesOfHydrationBoundary(suspenseInstance).forEach(node => {
     if (node.nodeType === ELEMENT_NODE) {
       const instance = node as any as HTMLElement & {_stashedDisplay?: string};
       if (isHidden) {
@@ -1391,28 +1353,7 @@ function hideOrUnhideDehydratedBoundary(
         textNode.nodeValue = textNode._stashedText || '';
       }
     }
-    if (nextNode && nextNode.nodeType === COMMENT_NODE) {
-      const data = (nextNode as any).data as string;
-      if (data === SUSPENSE_END_DATA || data === ACTIVITY_END_DATA) {
-        if (depth === 0) {
-          return;
-        } else {
-          depth--;
-        }
-      } else if (
-        data === SUSPENSE_START_DATA ||
-        data === SUSPENSE_PENDING_START_DATA ||
-        data === SUSPENSE_QUEUED_START_DATA ||
-        data === SUSPENSE_FALLBACK_START_DATA ||
-        data === ACTIVITY_START_DATA
-      ) {
-        depth++;
-      }
-      // TODO: Should we hide preamble contribution in this case?
-    }
-    // $FlowFixMe[incompatible-type] we bail out when we get a null
-    node = nextNode;
-  } while (node);
+  });
 }
 
 export function hideDehydratedBoundary(
@@ -1445,21 +1386,26 @@ export function unhideDehydratedBoundary(
 }
 
 export function unhideInstance(instance: Instance, props: Props): void {
-  instance = instance as any as HTMLElement;
-  const styleProp = props[STYLE];
-  const display =
-    styleProp !== undefined &&
-    // $FlowFixMe[invalid-compare]
-    styleProp !== null &&
-    styleProp.hasOwnProperty('display')
-      ? styleProp.display
-      : null;
-  instance.style.display =
-    display == null || typeof display === 'boolean'
-      ? ''
-      : // The value would've errored already if it wasn't safe.
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        ('' + display).trim();
+  (instance as any as HTMLElement).style.display = getStyleValue(
+    props[STYLE],
+    'display',
+  );
+}
+
+// What the style prop says that a style should be, for one that we changed in
+// the meantime.
+function getStyleValue(styleProp: any, styleName: string): string {
+  if (styleProp == null) {
+    return '';
+  }
+  const value = styleProp.hasOwnProperty(styleName)
+    ? styleProp[styleName]
+    : styleProp[hyphenateStyleName(styleName)];
+  return value == null || typeof value === 'boolean'
+    ? ''
+    : // The value would've errored already if it wasn't safe.
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      ('' + value).trim();
 }
 
 export function unhideTextInstance(
@@ -1585,66 +1531,44 @@ export function restoreViewTransitionName(
   instance: Instance,
   props: Props,
 ): void {
-  instance = instance as any as HTMLElement;
-  const style = instance.style;
+  const style: any = (instance as any as HTMLElement).style;
   const styleProp = props[STYLE];
-  const viewTransitionName =
-    styleProp != null
-      ? styleProp.hasOwnProperty('viewTransitionName')
-        ? styleProp.viewTransitionName
-        : styleProp.hasOwnProperty('view-transition-name')
-          ? styleProp['view-transition-name']
-          : null
-      : null;
-  // $FlowFixMe[prop-missing]
-  style.viewTransitionName =
-    viewTransitionName == null || typeof viewTransitionName === 'boolean'
-      ? ''
-      : // The value would've errored already if it wasn't safe.
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        ('' + viewTransitionName).trim();
-  const viewTransitionClass =
-    styleProp != null
-      ? styleProp.hasOwnProperty('viewTransitionClass')
-        ? styleProp.viewTransitionClass
-        : styleProp.hasOwnProperty('view-transition-class')
-          ? styleProp['view-transition-class']
-          : null
-      : null;
-  // $FlowFixMe[prop-missing]
-  style.viewTransitionClass =
-    viewTransitionClass == null || typeof viewTransitionClass === 'boolean'
-      ? ''
-      : // The value would've errored already if it wasn't safe.
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        ('' + viewTransitionClass).trim();
+  style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
+  style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
   if (style.display === 'inline-block') {
     // We might have overridden the style. Reset it to what it should be.
+    style.display = getStyleValue(styleProp, 'display');
+    // $FlowFixMe[invalid-compare]
     if (styleProp == null) {
-      style.display = style.margin = '';
+      style.margin = '';
+    } else if (styleProp.margin != null) {
+      style.margin = styleProp.margin;
     } else {
-      const display = styleProp.display;
-      style.display =
-        display == null || typeof display === 'boolean' ? '' : display;
-      const margin = styleProp.margin;
-      if (margin != null) {
-        style.margin = margin;
-      } else {
-        const marginTop = styleProp.hasOwnProperty('marginTop')
-          ? styleProp.marginTop
-          : styleProp['margin-top'];
-        style.marginTop =
-          marginTop == null || typeof marginTop === 'boolean' ? '' : marginTop;
-        const marginBottom = styleProp.hasOwnProperty('marginBottom')
-          ? styleProp.marginBottom
-          : styleProp['margin-bottom'];
-        style.marginBottom =
-          marginBottom == null || typeof marginBottom === 'boolean'
-            ? ''
-            : marginBottom;
-      }
+      style.marginTop = getStyleValue(styleProp, 'marginTop');
+      style.marginBottom = getStyleValue(styleProp, 'marginBottom');
     }
   }
+}
+
+// Keeps something at its end state while the view transition runs.
+function setDuringViewTransition(
+  documentElement: Element,
+  pseudoElement: string,
+  keyframes: any,
+): void {
+  documentElement.animate(
+    keyframes,
+    // $FlowFixMe[incompatible-type]
+    {duration: 0, fill: 'forwards', pseudoElement},
+  );
+}
+
+function hideViewTransitionGroup(documentElement: Element, name: string): void {
+  setDuringViewTransition(
+    documentElement,
+    '::view-transition-group(' + name + ')',
+    {opacity: [0, 0], pointerEvents: ['none', 'none']},
+  );
 }
 
 export function cancelViewTransitionName(
@@ -1661,15 +1585,7 @@ export function cancelViewTransitionName(
   // ViewTransitions.
   const documentElement = instance.ownerDocument.documentElement;
   if (documentElement !== null) {
-    documentElement.animate(
-      {opacity: [0, 0], pointerEvents: ['none', 'none']},
-      // $FlowFixMe[incompatible-type]
-      {
-        duration: 0,
-        fill: 'forwards',
-        pseudoElement: '::view-transition-group(' + oldName + ')',
-      },
-    );
+    hideViewTransitionGroup(documentElement, oldName);
   }
 }
 
@@ -1698,15 +1614,7 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
   ) {
     // $FlowFixMe[prop-missing]
     documentElement.style.viewTransitionName = 'none';
-    documentElement.animate(
-      {opacity: [0, 0], pointerEvents: ['none', 'none']},
-      // $FlowFixMe[incompatible-type]
-      {
-        duration: 0,
-        fill: 'forwards',
-        pseudoElement: '::view-transition-group(root)',
-      },
-    );
+    hideViewTransitionGroup(documentElement, 'root');
     // By default the root ::view-transition selector captures all pointer events,
     // which means nothing gets interactive. We want to let whatever is not animating
     // remain interactive during the transition. To do that, we set the size to nothing
@@ -1714,36 +1622,25 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
     // on this one as that would apply to all running transitions. This lets animations
     // that are running to block clicks so that they don't end up incorrectly hitting
     // whatever is below the animation.
-    documentElement.animate(
-      {width: [0, 0], height: [0, 0]},
-      // $FlowFixMe[incompatible-call]
-      // $FlowFixMe[incompatible-type]
-      {
-        duration: 0,
-        fill: 'forwards',
-        pseudoElement: '::view-transition',
-      },
-    );
+    setDuringViewTransition(documentElement, '::view-transition', {
+      width: [0, 0],
+      height: [0, 0],
+    });
   }
 }
 
 export function restoreRootViewTransitionName(rootContainer: Container): void {
-  let containerInstance: Instance;
-  if (rootContainer.nodeType === DOCUMENT_NODE) {
-    containerInstance = (rootContainer as any).body;
-  } else if (rootContainer.nodeName === 'HTML') {
-    containerInstance = rootContainer.ownerDocument.body as any;
-  } else {
-    // If the container is not the whole document, then we ideally should probably
-    // clone the whole document outside of the React too.
-    containerInstance = rootContainer as any;
-  }
   if (
     !disableCommentsAsDOMContainers &&
-    containerInstance.nodeType === COMMENT_NODE
+    rootContainer.nodeType === COMMENT_NODE
   ) {
     return;
   }
+  // If the container is not the whole document, then we ideally should probably
+  // clone the whole document outside of the React too.
+  const containerInstance: Instance = getParentNodeInContainer(
+    rootContainer,
+  ) as any;
   if (
     // A ShadowRoot can be a container too, but has no style.
     containerInstance.nodeType === ELEMENT_NODE &&
@@ -1808,6 +1705,22 @@ function getComputedTransform(style: CSSStyleDeclaration): string {
   return transform;
 }
 
+const transformStyles = ['translate', 'scale', 'rotate', 'transform'];
+const noTransforms = transformStyles.map(() => 'none');
+
+// Returns what they were before.
+function replaceTransforms(
+  element: HTMLElement,
+  values: Array<string>,
+): Array<string> {
+  const style: any = element.style;
+  return transformStyles.map((name, i) => {
+    const previous = style[name];
+    style[name] = values[i];
+    return previous;
+  });
+}
+
 function moveOutOfViewport(
   originalStyle: CSSStyleDeclaration,
   element: HTMLElement,
@@ -1858,23 +1771,19 @@ export function cloneRootViewTransitionContainer(
     documentElement.style.viewTransitionName = 'none';
   }
 
-  let containerInstance: HTMLElement;
-  if (rootContainer.nodeType === DOCUMENT_NODE) {
-    containerInstance = (rootContainer as any).body;
-  } else if (rootContainer.nodeName === 'HTML') {
-    containerInstance = rootContainer.ownerDocument.body as any;
-  } else if (
+  if (
     !disableCommentsAsDOMContainers &&
     rootContainer.nodeType === COMMENT_NODE
   ) {
     throw new Error(
       'Cannot use a startGestureTransition() with a comment node root.',
     );
-  } else {
-    // If the container is not the whole document, then we ideally should probably
-    // clone the whole document outside of the React too.
-    containerInstance = rootContainer as any;
   }
+  // If the container is not the whole document, then we ideally should probably
+  // clone the whole document outside of the React too.
+  const containerInstance: HTMLElement = getParentNodeInContainer(
+    rootContainer,
+  ) as any;
 
   const containerParent = containerInstance.parentNode;
   if (containerParent === null) {
@@ -1907,25 +1816,15 @@ export function cloneRootViewTransitionContainer(
       positionedAncestor = positionedAncestor.parentNode;
     }
 
-    const positionedAncestorStyle: any = positionedAncestor.style;
-    const containerInstanceStyle: any = containerInstance.style;
     // Clear the transform while we're measuring since it affects the bounding client rect.
-    const prevAncestorTranslate = positionedAncestorStyle.translate;
-    const prevAncestorScale = positionedAncestorStyle.scale;
-    const prevAncestorRotate = positionedAncestorStyle.rotate;
-    const prevAncestorTransform = positionedAncestorStyle.transform;
-    const prevTranslate = containerInstanceStyle.translate;
-    const prevScale = containerInstanceStyle.scale;
-    const prevRotate = containerInstanceStyle.rotate;
-    const prevTransform = containerInstanceStyle.transform;
-    positionedAncestorStyle.translate = 'none';
-    positionedAncestorStyle.scale = 'none';
-    positionedAncestorStyle.rotate = 'none';
-    positionedAncestorStyle.transform = 'none';
-    containerInstanceStyle.translate = 'none';
-    containerInstanceStyle.scale = 'none';
-    containerInstanceStyle.rotate = 'none';
-    containerInstanceStyle.transform = 'none';
+    const ancestorTransforms = replaceTransforms(
+      positionedAncestor,
+      noTransforms,
+    );
+    const containerTransforms = replaceTransforms(
+      containerInstance,
+      noTransforms,
+    );
 
     const ancestorRect = positionedAncestor.getBoundingClientRect();
     const rect = containerInstance.getBoundingClientRect();
@@ -1939,14 +1838,8 @@ export function cloneRootViewTransitionContainer(
     cloneStyle.margin = '0px';
     cloneStyle.boxSizing = 'border-box';
 
-    positionedAncestorStyle.translate = prevAncestorTranslate;
-    positionedAncestorStyle.scale = prevAncestorScale;
-    positionedAncestorStyle.rotate = prevAncestorRotate;
-    positionedAncestorStyle.transform = prevAncestorTransform;
-    containerInstanceStyle.translate = prevTranslate;
-    containerInstanceStyle.scale = prevScale;
-    containerInstanceStyle.rotate = prevRotate;
-    containerInstanceStyle.transform = prevTransform;
+    replaceTransforms(positionedAncestor, ancestorTransforms);
+    replaceTransforms(containerInstance, containerTransforms);
   }
 
   // For this transition the container will act as the root. Nothing outside of it should
@@ -1974,16 +1867,9 @@ export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
 ): void {
-  let containerInstance: Instance;
-  if (rootContainer.nodeType === DOCUMENT_NODE) {
-    containerInstance = (rootContainer as any).body;
-  } else if (rootContainer.nodeName === 'HTML') {
-    containerInstance = rootContainer.ownerDocument.body as any;
-  } else {
-    // If the container is not the whole document, then we ideally should probably
-    // clone the whole document outside of the React too.
-    containerInstance = rootContainer as any;
-  }
+  const containerInstance: Instance = getParentNodeInContainer(
+    rootContainer,
+  ) as any;
   const containerParent = containerInstance.parentNode;
   if (containerParent === null) {
     throw new Error(
@@ -3066,6 +2952,50 @@ function FragmentInstance(this: FragmentInstanceType, fragmentFiber: Fiber) {
   this._observers = null;
 }
 
+// Calls a function with every host node of the fragment that isn't inside of
+// another one.
+function forEachFragmentChild(
+  fragmentInstance: FragmentInstanceType,
+  callback: (instance: any, child: Fiber) => void,
+): void {
+  traverseFragmentInstancesAndTextInstances(
+    fragmentInstance._fragmentFiber,
+    (child: Fiber) => {
+      callback(getInstanceFromHostFiber<Instance | TextInstance>(child), child);
+      return false;
+    },
+  );
+}
+
+function getFragmentChildren(
+  fragmentInstance: FragmentInstanceType,
+): Array<Fiber> {
+  const children: Array<Fiber> = [];
+  forEachFragmentChild(fragmentInstance, (instance, child) => {
+    children.push(child);
+  });
+  return children;
+}
+
+// Adds or removes the listeners of a fragment on one node.
+function toggleFragmentListeners(
+  fragmentInstance: FragmentInstanceType,
+  node: any,
+  method: 'addEventListener' | 'removeEventListener',
+): void {
+  const eventListeners = fragmentInstance._eventListeners;
+  if (eventListeners !== null) {
+    for (let i = 0; i < eventListeners.length; i++) {
+      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
+      node[method](
+        type,
+        attachedListener,
+        getAttachOptions(optionsOrUseCapture),
+      );
+    }
+  }
+}
+
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.addEventListener = function (
   this: FragmentInstanceType,
@@ -3130,26 +3060,12 @@ FragmentInstance.prototype.addEventListener = function (
       attachedListener,
       cleanup,
     });
-    traverseFragmentInstancesAndTextInstances(
-      this._fragmentFiber,
-      addEventListenerToChild,
-      type,
-      attachedListener,
-      attachOptions,
-    );
+    forEachFragmentChild(this, instance => {
+      instance.addEventListener(type, attachedListener, attachOptions);
+    });
   }
   this._eventListeners = listeners;
 };
-function addEventListenerToChild(
-  child: Fiber,
-  type: string,
-  listener: EventListener,
-  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
-): boolean {
-  const instance = getInstanceFromHostFiber<Instance | TextInstance>(child);
-  instance.addEventListener(type, listener, optionsOrUseCapture);
-  return false;
-}
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.removeEventListener = function (
   this: FragmentInstanceType,
@@ -3176,28 +3092,14 @@ FragmentInstance.prototype.removeEventListener = function (
     cleanup,
   } = listeners[index];
   const attachOptions = getAttachOptions(storedOptions);
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    removeEventListenerFromChild,
-    type,
-    attachedListener,
-    attachOptions,
-  );
+  forEachFragmentChild(this, instance => {
+    instance.removeEventListener(type, attachedListener, attachOptions);
+  });
   listeners.splice(index, 1);
   if (cleanup !== null) {
     cleanup();
   }
 };
-function removeEventListenerFromChild(
-  child: Fiber,
-  type: string,
-  listener: EventListener,
-  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
-): boolean {
-  const instance = getInstanceFromHostFiber<Instance | TextInstance>(child);
-  instance.removeEventListener(type, listener, optionsOrUseCapture);
-  return false;
-}
 function isOnceOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
   return opts != null && typeof opts !== 'boolean' && opts.once === true;
 }
@@ -3279,28 +3181,10 @@ FragmentInstance.prototype.dispatchEvent = function (
       parentHostInstance.nodeType === DOCUMENT_NODE
         ? (parentHostInstance as any as Document).createComment('')
         : document.createTextNode('');
-    if (eventListeners) {
-      for (let i = 0; i < eventListeners.length; i++) {
-        const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-        temp.addEventListener(
-          type,
-          attachedListener,
-          getAttachOptions(optionsOrUseCapture),
-        );
-      }
-    }
+    toggleFragmentListeners(this, temp, 'addEventListener');
     parentHostInstance.appendChild(temp);
     const cancelable = temp.dispatchEvent(event);
-    if (eventListeners) {
-      for (let i = 0; i < eventListeners.length; i++) {
-        const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-        temp.removeEventListener(
-          type,
-          attachedListener,
-          getAttachOptions(optionsOrUseCapture),
-        );
-      }
-    }
+    toggleFragmentListeners(this, temp, 'removeEventListener');
     parentHostInstance.removeChild(temp);
     return cancelable;
   } else {
@@ -3424,24 +3308,13 @@ FragmentInstance.prototype.observeUsing = function (
     this._observers = new Set();
   }
   this._observers.add(observer);
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    observeChild,
-    observer,
-  );
+  forEachFragmentChild(this, (instance, child) => {
+    // Skip text nodes - observers don't work on them
+    if (child.tag !== HostText) {
+      observer.observe(instance);
+    }
+  });
 };
-function observeChild(
-  child: Fiber,
-  observer: IntersectionObserver | ResizeObserver,
-) {
-  // Skip text nodes - observers don't work on them
-  if (child.tag === HostText) {
-    return false;
-  }
-  const instance = getInstanceFromHostFiber<Instance>(child);
-  observer.observe(instance);
-  return false;
-}
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.unobserveUsing = function (
   this: FragmentInstanceType,
@@ -3457,26 +3330,15 @@ FragmentInstance.prototype.unobserveUsing = function (
     }
   } else {
     observers.delete(observer);
-    traverseFragmentInstancesAndTextInstances(
-      this._fragmentFiber,
-      unobserveChild,
-      observer,
-    );
+    forEachFragmentChild(this, (instance, child) => {
+      // Skip text nodes - they were never observed
+      if (child.tag !== HostText) {
+        observer.unobserve(instance);
+      }
+    });
     unobservePendingChildren(this, observer);
   }
 };
-function unobserveChild(
-  child: Fiber,
-  observer: IntersectionObserver | ResizeObserver,
-) {
-  // Skip text nodes - they were never observed
-  if (child.tag === HostText) {
-    return false;
-  }
-  const instance = getInstanceFromHostFiber<Instance>(child);
-  observer.unobserve(instance);
-  return false;
-}
 
 type PendingIntersectionUnobserve = {
   fragmentInstance: FragmentInstanceType,
@@ -3502,18 +3364,12 @@ function cancelPendingIntersectionUnobserve(
   observer: IntersectionObserver | ResizeObserver,
   instance: Instance,
 ): void {
-  let writeIdx = 0;
-  for (let i = 0; i < pendingIntersectionUnobserves.length; i++) {
-    const pending = pendingIntersectionUnobserves[i];
-    if (
+  pendingIntersectionUnobserves = pendingIntersectionUnobserves.filter(
+    pending =>
       pending.fragmentInstance !== fragmentInstance ||
       pending.observer !== observer ||
-      pending.instance !== instance
-    ) {
-      pendingIntersectionUnobserves[writeIdx++] = pending;
-    }
-  }
-  pendingIntersectionUnobserves.length = writeIdx;
+      pending.instance !== instance,
+  );
 }
 
 // unobserveUsing() only walks the children that are still mounted, so release
@@ -3522,19 +3378,18 @@ function unobservePendingChildren(
   fragmentInstance: FragmentInstanceType,
   observer: IntersectionObserver | ResizeObserver,
 ): void {
-  let writeIdx = 0;
-  for (let i = 0; i < pendingIntersectionUnobserves.length; i++) {
-    const pending = pendingIntersectionUnobserves[i];
-    if (
-      pending.fragmentInstance === fragmentInstance &&
-      pending.observer === observer
-    ) {
+  pendingIntersectionUnobserves = pendingIntersectionUnobserves.filter(
+    pending => {
+      if (
+        pending.fragmentInstance !== fragmentInstance ||
+        pending.observer !== observer
+      ) {
+        return true;
+      }
       observer.unobserve(pending.instance);
-    } else {
-      pendingIntersectionUnobserves[writeIdx++] = pending;
-    }
-  }
-  pendingIntersectionUnobserves.length = writeIdx;
+      return false;
+    },
+  );
 }
 
 function schedulePendingIntersectionUnobserve(
@@ -3568,27 +3423,16 @@ FragmentInstance.prototype.getClientRects = function (
   this: FragmentInstanceType,
 ): Array<DOMRect> {
   const rects: Array<DOMRect> = [];
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    collectClientRects,
-    rects,
-  );
+  forEachFragmentChild(this, (instance, child) => {
+    let target = instance;
+    if (child.tag === HostText) {
+      target = instance.ownerDocument.createRange();
+      target.selectNodeContents(instance);
+    }
+    rects.push(...target.getClientRects());
+  });
   return rects;
 };
-function collectClientRects(child: Fiber, rects: Array<DOMRect>): boolean {
-  if (child.tag === HostText) {
-    const textNode: Text = child.stateNode;
-    const range = textNode.ownerDocument.createRange();
-    range.selectNodeContents(textNode);
-    // $FlowFixMe[method-unbinding]
-    rects.push.apply(rects, range.getClientRects());
-  } else {
-    const instance = getInstanceFromHostFiber<Instance>(child);
-    // $FlowFixMe[method-unbinding]
-    rects.push.apply(rects, instance.getClientRects());
-  }
-  return false;
-}
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.getRootNode = function (
   this: FragmentInstanceType,
@@ -3617,14 +3461,9 @@ FragmentInstance.prototype.compareDocumentPosition = function (
     this._fragmentFiber,
   );
   if (parentHostFiber === null) {
-    return Node.DOCUMENT_POSITION_DISCONNECTED;
+    return DOCUMENT_POSITION_DISCONNECTED;
   }
-  const children: Array<Fiber> = [];
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    collectChildren,
-    children,
-  );
+  const children = getFragmentChildren(this);
   const parentHostInstance = getInstanceFromHostFiber<Instance | Container>(
     parentHostFiber,
   );
@@ -3664,17 +3503,17 @@ FragmentInstance.prototype.compareDocumentPosition = function (
     : parentHostInstance;
 
   if (parentHostInstanceFromDOM == null) {
-    return Node.DOCUMENT_POSITION_DISCONNECTED;
+    return DOCUMENT_POSITION_DISCONNECTED;
   }
 
   // Check if first and last node are actually in the expected document position
   // before relying on them as source of truth for other contained nodes
   const firstNodeIsContained =
     parentHostInstanceFromDOM.compareDocumentPosition(firstNode) &
-    Node.DOCUMENT_POSITION_CONTAINED_BY;
+    DOCUMENT_POSITION_CONTAINED_BY;
   const lastNodeIsContained =
     parentHostInstanceFromDOM.compareDocumentPosition(lastNode) &
-    Node.DOCUMENT_POSITION_CONTAINED_BY;
+    DOCUMENT_POSITION_CONTAINED_BY;
   const firstResult = firstNode.compareDocumentPosition(otherNode);
   const lastResult = lastNode.compareDocumentPosition(otherNode);
 
@@ -3685,31 +3524,31 @@ FragmentInstance.prototype.compareDocumentPosition = function (
     (!firstNodeIsContained && firstNode === otherNode) ||
     (!lastNodeIsContained && lastNode === otherNode);
   const otherNodeIsWithinFirstOrLastChild =
-    firstResult & Node.DOCUMENT_POSITION_CONTAINED_BY ||
-    lastResult & Node.DOCUMENT_POSITION_CONTAINED_BY;
+    firstResult & DOCUMENT_POSITION_CONTAINED_BY ||
+    lastResult & DOCUMENT_POSITION_CONTAINED_BY;
   const otherNodeIsBetweenFirstAndLastChildren =
     firstNodeIsContained &&
     lastNodeIsContained &&
-    firstResult & Node.DOCUMENT_POSITION_FOLLOWING &&
-    lastResult & Node.DOCUMENT_POSITION_PRECEDING;
+    firstResult & DOCUMENT_POSITION_FOLLOWING &&
+    lastResult & DOCUMENT_POSITION_PRECEDING;
 
-  let result = Node.DOCUMENT_POSITION_DISCONNECTED;
+  let result = DOCUMENT_POSITION_DISCONNECTED;
   if (
     otherNodeIsFirstOrLastChild ||
     otherNodeIsWithinFirstOrLastChild ||
     otherNodeIsBetweenFirstAndLastChildren
   ) {
-    result = Node.DOCUMENT_POSITION_CONTAINED_BY;
+    result = DOCUMENT_POSITION_CONTAINED_BY;
   } else if (otherNodeIsFirstOrLastChildDisconnected) {
     // otherNode has been portaled into another container
-    result = Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+    result = DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
   } else {
     result = firstResult;
   }
 
   if (
-    result & Node.DOCUMENT_POSITION_DISCONNECTED ||
-    result & Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+    result & DOCUMENT_POSITION_DISCONNECTED ||
+    result & DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
   ) {
     return result;
   }
@@ -3728,7 +3567,7 @@ FragmentInstance.prototype.compareDocumentPosition = function (
   if (documentPositionMatchesFiberPosition) {
     return result;
   }
-  return Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+  return DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
 };
 
 function validateDocumentPositionWithFiberTree(
@@ -3739,12 +3578,12 @@ function validateDocumentPositionWithFiberTree(
   otherNode: Instance,
 ): boolean {
   const otherFiber = getClosestInstanceFromNode(otherNode);
-  if (documentPosition & Node.DOCUMENT_POSITION_CONTAINED_BY) {
+  if (documentPosition & DOCUMENT_POSITION_CONTAINED_BY) {
     return (
       !!otherFiber && isFiberContainedByFragment(otherFiber, fragmentFiber)
     );
   }
-  if (documentPosition & Node.DOCUMENT_POSITION_CONTAINS) {
+  if (documentPosition & DOCUMENT_POSITION_CONTAINS) {
     if (otherFiber === null) {
       // otherFiber is null when otherNode is not part of a React tree. That
       // includes the document, documentElement and body, but also the root
@@ -3756,14 +3595,14 @@ function validateDocumentPositionWithFiberTree(
     }
     return isFragmentContainedByFiber(fragmentFiber, otherFiber);
   }
-  if (documentPosition & Node.DOCUMENT_POSITION_PRECEDING) {
+  if (documentPosition & DOCUMENT_POSITION_PRECEDING) {
     return (
       !!otherFiber &&
       (otherFiber === precedingBoundaryFiber ||
         isFiberPreceding(precedingBoundaryFiber, otherFiber))
     );
   }
-  if (documentPosition & Node.DOCUMENT_POSITION_FOLLOWING) {
+  if (documentPosition & DOCUMENT_POSITION_FOLLOWING) {
     return (
       !!otherFiber &&
       (otherFiber === followingBoundaryFiber ||
@@ -3799,12 +3638,7 @@ FragmentInstance.prototype.scrollIntoView = function (
     );
   }
   // First, get the children nodes
-  const children: Array<Fiber> = [];
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    collectChildren,
-    children,
-  );
+  const children = getFragmentChildren(this);
 
   const resolvedAlignToTop = alignToTop !== false;
 
@@ -3859,32 +3693,22 @@ FragmentInstance.prototype.scrollIntoView = function (
     }
   }
 
-  let i = resolvedAlignToTop ? children.length - 1 : 0;
-  while (i !== (resolvedAlignToTop ? -1 : children.length)) {
-    const child = children[i];
+  // The last one decides what's in view.
+  if (resolvedAlignToTop) {
+    children.reverse();
+  }
+  children.forEach(child => {
     // For text nodes, use Range API to scroll to their position
     if (child.tag === HostText) {
-      const textNode = getInstanceFromHostFiber<TextInstance>(child);
-      scrollTextNodeIntoView(textNode, resolvedAlignToTop);
-      i += resolvedAlignToTop ? -1 : 1;
-      continue;
+      scrollTextNodeIntoView(
+        getInstanceFromHostFiber<TextInstance>(child),
+        resolvedAlignToTop,
+      );
+    } else {
+      getInstanceFromHostFiber<Instance>(child).scrollIntoView(alignToTop);
     }
-    const instance = getInstanceFromHostFiber<Instance>(child);
-    instance.scrollIntoView(alignToTop);
-    i += resolvedAlignToTop ? -1 : 1;
-  }
+  });
 };
-
-function addFragmentHandleToFiber(
-  child: Fiber,
-  fragmentInstance: FragmentInstanceType,
-): boolean {
-  const instance = getInstanceFromHostFiber<Instance | TextInstance>(
-    child,
-  ) as any as HostNodeWithFragmentHandles;
-  addFragmentHandleToInstance(instance, fragmentInstance);
-  return false;
-}
 
 function addFragmentHandleToInstance(
   instance: HostNodeWithFragmentHandles,
@@ -3900,11 +3724,9 @@ export function createFragmentInstance(
   fragmentFiber: Fiber,
 ): FragmentInstanceType {
   const fragmentInstance = new (FragmentInstance as any)(fragmentFiber);
-  traverseFragmentInstancesAndTextInstances(
-    fragmentFiber,
-    addFragmentHandleToFiber,
-    fragmentInstance,
-  );
+  forEachFragmentChild(fragmentInstance, instance => {
+    addFragmentHandleToInstance(instance, fragmentInstance);
+  });
   return fragmentInstance;
 }
 
@@ -3919,17 +3741,7 @@ export function commitNewChildToFragmentInstance(
   childInstance: InstanceWithFragmentHandles | Text,
   fragmentInstance: FragmentInstanceType,
 ): void {
-  const eventListeners = fragmentInstance._eventListeners;
-  if (eventListeners !== null) {
-    for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      childInstance.addEventListener(
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
-    }
-  }
+  toggleFragmentListeners(fragmentInstance, childInstance, 'addEventListener');
   // Observers and fragment handles only apply to element children.
   if (childInstance.nodeType === TEXT_NODE) {
     return;
@@ -3949,17 +3761,11 @@ export function deleteChildFromFragmentInstance(
   childInstance: InstanceWithFragmentHandles | Text,
   fragmentInstance: FragmentInstanceType,
 ): void {
-  const eventListeners = fragmentInstance._eventListeners;
-  if (eventListeners !== null) {
-    for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      childInstance.removeEventListener(
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
-    }
-  }
+  toggleFragmentListeners(
+    fragmentInstance,
+    childInstance,
+    'removeEventListener',
+  );
   if (childInstance.nodeType === TEXT_NODE) {
     return;
   }
@@ -4012,61 +3818,48 @@ function clearContainerSparingly(container: Node) {
   while (nextNode) {
     node = nextNode;
     nextNode = nextNode.nextSibling;
-    switch (node.nodeName) {
-      case 'HTML':
-      case 'HEAD':
-      case 'BODY': {
-        const element: Element = node as any;
-        clearContainerSparingly(element);
-        // If these singleton instances had previously been rendered with React they
-        // may still hold on to references to the previous fiber tree. We detatch them
-        // prospectively to reset them to a baseline starting state since we cannot create
-        // new instances.
-        detachDeletedInstance(element);
-        continue;
-      }
-      // Script tags are retained to avoid an edge case bug. Normally scripts will execute if they
-      // are ever inserted into the DOM. However when streaming if a script tag is opened but not
-      // yet closed some browsers create and insert the script DOM Node but the script cannot execute
-      // yet until the closing tag is parsed. If something causes React to call clearContainer while
-      // this DOM node is in the document but not yet executable the DOM node will be removed from the
-      // document and when the script closing tag comes in the script will not end up running. This seems
-      // to happen in Chrome/Firefox but not Safari at the moment though this is not necessarily specified
-      // behavior so it could change in future versions of browsers. While leaving all scripts is broader
-      // than strictly necessary this is the least amount of additional code to avoid this breaking
-      // edge case.
-      //
-      // Style tags are retained because they may likely come from 3rd party scripts and extensions
-      case 'SCRIPT':
-      case 'STYLE': {
-        continue;
-      }
-      // Stylesheet tags are retained because they may likely come from 3rd party scripts and extensions
-      case 'LINK': {
-        if (
-          (node as any as HTMLLinkElement).rel.toLowerCase() === 'stylesheet'
-        ) {
-          continue;
-        }
-      }
+    const nodeName = node.nodeName;
+    if (nodeName === 'HTML' || nodeName === 'HEAD' || nodeName === 'BODY') {
+      const element: Element = node as any;
+      clearContainerSparingly(element);
+      // If these singleton instances had previously been rendered with React they
+      // may still hold on to references to the previous fiber tree. We detatch them
+      // prospectively to reset them to a baseline starting state since we cannot create
+      // new instances.
+      detachDeletedInstance(element);
+    } else if (!isRetainedInHead(node)) {
+      container.removeChild(node);
     }
-    container.removeChild(node);
   }
   return;
+}
+
+function isRetainedInHead(node: Node): boolean {
+  const nodeName = node.nodeName;
+  return (
+    // Script tags are retained to avoid an edge case bug. Normally scripts will execute if they
+    // are ever inserted into the DOM. However when streaming if a script tag is opened but not
+    // yet closed some browsers create and insert the script DOM Node but the script cannot execute
+    // yet until the closing tag is parsed. If something causes React to call clearContainer while
+    // this DOM node is in the document but not yet executable the DOM node will be removed from the
+    // document and when the script closing tag comes in the script will not end up running. This seems
+    // to happen in Chrome/Firefox but not Safari at the moment though this is not necessarily specified
+    // behavior so it could change in future versions of browsers. While leaving all scripts is broader
+    // than strictly necessary this is the least amount of additional code to avoid this breaking
+    // edge case.
+    nodeName === 'SCRIPT' ||
+    // Style and stylesheet tags are retained because they may likely come from 3rd party scripts and extensions
+    nodeName === 'STYLE' ||
+    (nodeName === 'LINK' &&
+      (node as any as HTMLLinkElement).rel.toLowerCase() === 'stylesheet')
+  );
 }
 
 function clearHead(head: Element): void {
   let node = head.firstChild;
   while (node) {
     const nextNode = node.nextSibling;
-    const nodeName = node.nodeName;
-    if (
-      isMarkedHoistable(node) ||
-      nodeName === 'SCRIPT' ||
-      nodeName === 'STYLE' ||
-      (nodeName === 'LINK' &&
-        (node as any as HTMLLinkElement).rel.toLowerCase() === 'stylesheet')
-    ) {
+    if (isMarkedHoistable(node) || isRetainedInHead(node)) {
       // retain these nodes
     } else {
       head.removeChild(node);
@@ -4244,6 +4037,33 @@ export function canHydrateInstance(
   return null;
 }
 
+// Finds the next node of this type that can be hydrated.
+function findHydratableNode(
+  instance: HydratableInstance,
+  nodeType: number,
+  inRootOrSingleton: boolean,
+  canSkipHiddenInputs: boolean,
+): null | HydratableInstance {
+  while (instance.nodeType !== nodeType) {
+    if (
+      canSkipHiddenInputs &&
+      instance.nodeName === 'INPUT' &&
+      (instance as any).type === 'hidden'
+    ) {
+      // If we have extra hidden inputs, we don't mismatch. This allows us to
+      // embed extra form data in the original form.
+    } else if (!inRootOrSingleton) {
+      return null;
+    }
+    const nextInstance = getNextHydratableSibling(instance);
+    if (nextInstance === null) {
+      return null;
+    }
+    instance = nextInstance;
+  }
+  return instance;
+}
+
 export function canHydrateTextInstance(
   instance: HydratableInstance,
   text: string,
@@ -4251,60 +4071,23 @@ export function canHydrateTextInstance(
 ): null | TextInstance {
   // Empty strings are not parsed by HTML so there won't be a correct match here.
   if (text === '') return null;
-
-  while (instance.nodeType !== TEXT_NODE) {
-    if (
-      instance.nodeType === ELEMENT_NODE &&
-      instance.nodeName === 'INPUT' &&
-      (instance as any).type === 'hidden'
-    ) {
-      // If we have extra hidden inputs, we don't mismatch. This allows us to
-      // embed extra form data in the original form.
-    } else if (!inRootOrSingleton) {
-      return null;
-    }
-    const nextInstance = getNextHydratableSibling(instance);
-    if (nextInstance === null) {
-      return null;
-    }
-    instance = nextInstance;
-  }
-  // This has now been refined to a text node.
-  return instance as any as TextInstance;
-}
-
-function canHydrateHydrationBoundary(
-  instance: HydratableInstance,
-  inRootOrSingleton: boolean,
-): null | SuspenseInstance | ActivityInstance {
-  while (instance.nodeType !== COMMENT_NODE) {
-    if (
-      instance.nodeType === ELEMENT_NODE &&
-      instance.nodeName === 'INPUT' &&
-      (instance as any).type === 'hidden'
-    ) {
-      // If we have extra hidden inputs, we don't mismatch. This allows us to
-      // embed extra form data in the original form.
-    } else if (!inRootOrSingleton) {
-      return null;
-    }
-    const nextInstance = getNextHydratableSibling(instance);
-    if (nextInstance === null) {
-      return null;
-    }
-    instance = nextInstance;
-  }
-  // This has now been refined to a hydration boundary node.
-  return instance as any;
+  return findHydratableNode(
+    instance,
+    TEXT_NODE,
+    inRootOrSingleton,
+    true,
+  ) as any;
 }
 
 export function canHydrateActivityInstance(
   instance: HydratableInstance,
   inRootOrSingleton: boolean,
 ): null | ActivityInstance {
-  const hydratableInstance = canHydrateHydrationBoundary(
+  const hydratableInstance: any = findHydratableNode(
     instance,
+    COMMENT_NODE,
     inRootOrSingleton,
+    true,
   );
   if (
     hydratableInstance !== null &&
@@ -4319,9 +4102,11 @@ export function canHydrateSuspenseInstance(
   instance: HydratableInstance,
   inRootOrSingleton: boolean,
 ): null | SuspenseInstance {
-  const hydratableInstance = canHydrateHydrationBoundary(
+  const hydratableInstance: any = findHydratableNode(
     instance,
+    COMMENT_NODE,
     inRootOrSingleton,
+    true,
   );
   if (
     hydratableInstance !== null &&
@@ -4421,25 +4206,17 @@ export function canHydrateFormStateMarker(
   instance: HydratableInstance,
   inRootOrSingleton: boolean,
 ): null | FormStateMarkerInstance {
-  while (instance.nodeType !== COMMENT_NODE) {
-    if (!inRootOrSingleton) {
-      return null;
-    }
-    const nextInstance = getNextHydratableSibling(instance);
-    if (nextInstance === null) {
-      return null;
-    }
-    instance = nextInstance;
-  }
-  const nodeData = (instance as any).data;
-  if (
-    nodeData === FORM_STATE_IS_MATCHING ||
-    nodeData === FORM_STATE_IS_NOT_MATCHING
-  ) {
-    const markerInstance: FormStateMarkerInstance = instance as any;
-    return markerInstance;
-  }
-  return null;
+  const markerInstance: any = findHydratableNode(
+    instance,
+    COMMENT_NODE,
+    inRootOrSingleton,
+    false,
+  );
+  return markerInstance !== null &&
+    (markerInstance.data === FORM_STATE_IS_MATCHING ||
+      markerInstance.data === FORM_STATE_IS_NOT_MATCHING)
+    ? markerInstance
+    : null;
 }
 
 export function isFormStateMarkerMatching(
@@ -4452,23 +4229,22 @@ function getNextHydratable(node: ?Node) {
   // Skip non-hydratable nodes.
   for (; node != null; node = (node as any as Node).nextSibling) {
     const nodeType = node.nodeType;
-    if (nodeType === ELEMENT_NODE || nodeType === TEXT_NODE) {
+    if (
+      nodeType === ELEMENT_NODE ||
+      nodeType === TEXT_NODE ||
+      isHydrationBoundaryStart(node)
+    ) {
       break;
     }
     if (nodeType === COMMENT_NODE) {
       const data = (node as any).data;
       if (
-        data === SUSPENSE_START_DATA ||
-        data === SUSPENSE_FALLBACK_START_DATA ||
-        data === SUSPENSE_PENDING_START_DATA ||
-        data === SUSPENSE_QUEUED_START_DATA ||
-        data === ACTIVITY_START_DATA ||
         data === FORM_STATE_IS_MATCHING ||
         data === FORM_STATE_IS_NOT_MATCHING
       ) {
         break;
       }
-      if (data === SUSPENSE_END_DATA || data === ACTIVITY_END_DATA) {
+      if (isHydrationBoundaryEnd(node)) {
         return null;
       }
     }
@@ -4491,20 +4267,9 @@ export function getFirstHydratableChild(
 export function getFirstHydratableChildWithinContainer(
   parentContainer: Container,
 ): null | HydratableInstance {
-  let parentElement: Element;
-  switch (parentContainer.nodeType) {
-    case DOCUMENT_NODE:
-      parentElement = (parentContainer as any).body;
-      break;
-    default: {
-      if (parentContainer.nodeName === 'HTML') {
-        parentElement = (parentContainer as any).ownerDocument.body;
-      } else {
-        parentElement = parentContainer as any;
-      }
-    }
-  }
-  return getNextHydratable(parentElement.firstChild);
+  return getNextHydratable(
+    getParentNodeInContainer(parentContainer).firstChild,
+  );
 }
 
 export function getFirstHydratableChildWithinActivityInstance(
@@ -4627,7 +4392,7 @@ export function validateHydratableTextInstance(
     if (ancestor != null) {
       return validateTextNesting(
         text,
-        ancestor.tag,
+        ancestor,
         hostContextDev.ancestorInfo.implicitRootScope,
       );
     }
@@ -4678,34 +4443,8 @@ export function hydrateSuspenseInstance(
 function getNextHydratableInstanceAfterHydrationBoundary(
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): null | HydratableInstance {
-  let node = hydrationInstance.nextSibling;
-  // Skip past all nodes within this suspense boundary.
-  // There might be nested nodes so we need to keep track of how
-  // deep we are and only break out when we're back on top.
-  let depth = 0;
-  while (node) {
-    if (node.nodeType === COMMENT_NODE) {
-      const data = (node as any).data as string;
-      if (data === SUSPENSE_END_DATA || data === ACTIVITY_END_DATA) {
-        if (depth === 0) {
-          return getNextHydratableSibling(node as any);
-        } else {
-          depth--;
-        }
-      } else if (
-        data === SUSPENSE_START_DATA ||
-        data === SUSPENSE_FALLBACK_START_DATA ||
-        data === SUSPENSE_PENDING_START_DATA ||
-        data === SUSPENSE_QUEUED_START_DATA ||
-        data === ACTIVITY_START_DATA
-      ) {
-        depth++;
-      }
-    }
-    node = node.nextSibling;
-  }
-  // TODO: Warn, we didn't find the end comment boundary.
-  return null;
+  const nodes = getNodesOfHydrationBoundary(hydrationInstance);
+  return getNextHydratableSibling(nodes[nodes.length - 1] as any);
 }
 
 export function getNextHydratableInstanceAfterActivityInstance(
@@ -4732,23 +4471,13 @@ export function getParentHydrationBoundary(
   // deep we are and only break out when we're back on top.
   let depth = 0;
   while (node) {
-    if (node.nodeType === COMMENT_NODE) {
-      const data = (node as any).data as string;
-      if (
-        data === SUSPENSE_START_DATA ||
-        data === SUSPENSE_FALLBACK_START_DATA ||
-        data === SUSPENSE_PENDING_START_DATA ||
-        data === SUSPENSE_QUEUED_START_DATA ||
-        data === ACTIVITY_START_DATA
-      ) {
-        if (depth === 0) {
-          return node as any as SuspenseInstance | ActivityInstance;
-        } else {
-          depth--;
-        }
-      } else if (data === SUSPENSE_END_DATA || data === ACTIVITY_END_DATA) {
-        depth++;
+    if (isHydrationBoundaryStart(node)) {
+      if (depth === 0) {
+        return node as any as SuspenseInstance | ActivityInstance;
       }
+      depth--;
+    } else if (isHydrationBoundaryEnd(node)) {
+      depth++;
     }
     node = node.previousSibling;
   }
@@ -5275,6 +5004,20 @@ function getGlobalDocument(): ?Document {
   return globalDocument;
 }
 
+// Creates an element and adds it to the head. All of them are set up like a <link>,
+// because they have the same events.
+function insertIntoHead(
+  ownerDocument: Document,
+  type: 'link' | 'script',
+  props: Object,
+): Instance {
+  const instance = ownerDocument.createElement(type);
+  setInitialProperties(instance, 'link', props);
+  markNodeAsHoistable(instance);
+  (ownerDocument.head as any).appendChild(instance);
+  return instance;
+}
+
 function preconnectAs(
   rel: 'preconnect' | 'dns-prefetch',
   href: string,
@@ -5290,13 +5033,8 @@ function preconnectAs(
     }
     if (!preconnectsSet.has(key)) {
       preconnectsSet.add(key);
-
-      const preconnectProps = {rel, crossOrigin, href};
       if (null === ownerDocument.querySelector(key)) {
-        const instance = ownerDocument.createElement('link');
-        setInitialProperties(instance, 'link', preconnectProps);
-        markNodeAsHoistable(instance);
-        (ownerDocument.head as any).appendChild(instance);
+        insertIntoHead(ownerDocument, 'link', {rel, crossOrigin, href});
       }
     }
   }
@@ -5316,83 +5054,49 @@ function preload(href: string, as: string, options?: ?PreloadImplOptions) {
   previousDispatcher.L(/* preload */ href, as, options);
   const ownerDocument = getGlobalDocument();
   if (ownerDocument && href && as) {
-    let preloadSelector = `link[rel="preload"][as="${escapeSelectorAttributeValueInsideDoubleQuotes(
-      as,
-    )}"]`;
-    if (as === 'image') {
-      if (options && options.imageSrcSet) {
-        preloadSelector += `[imagesrcset="${escapeSelectorAttributeValueInsideDoubleQuotes(
-          options.imageSrcSet,
-        )}"]`;
-        if (typeof options.imageSizes === 'string') {
-          preloadSelector += `[imagesizes="${escapeSelectorAttributeValueInsideDoubleQuotes(
-            options.imageSizes,
-          )}"]`;
-        }
-      } else {
-        preloadSelector += `[href="${escapeSelectorAttributeValueInsideDoubleQuotes(
-          href,
-        )}"]`;
+    let preloadSelector = `link[rel="preload"]${getAttributeSelector('as', as)}`;
+    const imageSrcSet = as === 'image' && options && options.imageSrcSet;
+    if (imageSrcSet) {
+      preloadSelector += getAttributeSelector('imagesrcset', imageSrcSet);
+      const imageSizes = options && options.imageSizes;
+      if (typeof imageSizes === 'string') {
+        preloadSelector += getAttributeSelector('imagesizes', imageSizes);
       }
     } else {
-      preloadSelector += `[href="${escapeSelectorAttributeValueInsideDoubleQuotes(
-        href,
-      )}"]`;
+      preloadSelector += getAttributeSelector('href', href);
     }
     // Some preloads are keyed under their selector. This happens when the preload is for
     // an arbitrary type. Other preloads are keyed under the resource key they represent a preload for.
     // Here we figure out which key to use to determine if we have a preload already.
     let key = preloadSelector;
-    switch (as) {
-      case 'style':
-        key = getStyleKey(href);
-        break;
-      case 'script':
-        key = getScriptKey(href);
-        break;
+    let resourceSelector = null;
+    if (as === 'style') {
+      key = getStyleKey(href);
+      resourceSelector = getStylesheetSelectorFromKey(key);
+    } else if (as === 'script') {
+      key = getScriptKey(href);
+      resourceSelector = getScriptSelectorFromKey(key);
     }
-    if (!preloadPropsMap.has(key)) {
-      const preloadProps = Object.assign(
+    const instance = insertPreload(
+      ownerDocument,
+      key,
+      preloadSelector,
+      resourceSelector,
+      Object.assign(
         {
           rel: 'preload',
           // There is a bug in Safari where imageSrcSet is not respected on preload links
           // so we omit the href here if we have imageSrcSet b/c safari will load the wrong image.
           // This harms older browers that do not support imageSrcSet by making their preloads not work
           // but this population is shrinking fast and is already small so we accept this tradeoff.
-          href:
-            as === 'image' && options && options.imageSrcSet ? undefined : href,
+          href: imageSrcSet ? undefined : href,
           as,
         } as PreloadProps,
         options,
-      );
-      preloadPropsMap.set(key, preloadProps);
-
-      if (null === ownerDocument.querySelector(preloadSelector)) {
-        if (
-          as === 'style' &&
-          ownerDocument.querySelector(getStylesheetSelectorFromKey(key))
-        ) {
-          // We already have a stylesheet for this key. We don't need to preload it.
-          return;
-        } else if (
-          as === 'script' &&
-          ownerDocument.querySelector(getScriptSelectorFromKey(key))
-        ) {
-          // We already have a script for this key. We don't need to preload it.
-          return;
-        }
-        const instance = ownerDocument.createElement('link');
-        setInitialProperties(instance, 'link', preloadProps);
-        if (as === 'style') {
-          // Stash a loading state on the preload link. it will clean itself up once settled
-          markNodeAsPendingLoad(instance);
-          instance.onload = instance.onerror = () => {
-            clearPendingLoadOnNode(instance);
-          };
-        }
-        markNodeAsHoistable(instance);
-        (ownerDocument.head as any).appendChild(instance);
-      }
+      ),
+    );
+    if (instance !== null && as === 'style') {
+      trackPreloadedStylesheet(instance);
     }
   }
 }
@@ -5403,13 +5107,13 @@ function preloadModule(href: string, options?: ?PreloadModuleImplOptions) {
   if (ownerDocument && href) {
     const as =
       options && typeof options.as === 'string' ? options.as : 'script';
-    const preloadSelector = `link[rel="modulepreload"][as="${escapeSelectorAttributeValueInsideDoubleQuotes(
+    const preloadSelector = `link[rel="modulepreload"]${getAttributeSelector(
+      'as',
       as,
-    )}"][href="${escapeSelectorAttributeValueInsideDoubleQuotes(href)}"]`;
-    // Some preloads are keyed under their selector. This happens when the preload is for
-    // an arbitrary type. Other preloads are keyed under the resource key they represent a preload for.
-    // Here we figure out which key to use to determine if we have a preload already.
+    )}${getAttributeSelector('href', href)}`;
+    // See preload for how this is keyed.
     let key = preloadSelector;
+    let resourceSelector = null;
     switch (as) {
       case 'audioworklet':
       case 'paintworklet':
@@ -5418,40 +5122,54 @@ function preloadModule(href: string, options?: ?PreloadModuleImplOptions) {
       case 'worker':
       case 'script': {
         key = getScriptKey(href);
+        resourceSelector = getScriptSelectorFromKey(key);
         break;
       }
     }
-
-    if (!preloadPropsMap.has(key)) {
-      const props: PreloadModuleProps = Object.assign(
+    insertPreload(
+      ownerDocument,
+      key,
+      preloadSelector,
+      resourceSelector,
+      Object.assign(
         {
           rel: 'modulepreload',
           href,
         } as PreloadModuleProps,
         options,
-      );
-      preloadPropsMap.set(key, props);
-
-      if (null === ownerDocument.querySelector(preloadSelector)) {
-        switch (as) {
-          case 'audioworklet':
-          case 'paintworklet':
-          case 'serviceworker':
-          case 'sharedworker':
-          case 'worker':
-          case 'script': {
-            if (ownerDocument.querySelector(getScriptSelectorFromKey(key))) {
-              return;
-            }
-          }
-        }
-        const instance = ownerDocument.createElement('link');
-        setInitialProperties(instance, 'link', props);
-        markNodeAsHoistable(instance);
-        (ownerDocument.head as any).appendChild(instance);
-      }
-    }
+      ),
+    );
   }
+}
+
+// Returns the element if there was neither a preload nor the resource itself.
+function insertPreload(
+  ownerDocument: Document,
+  key: string,
+  preloadSelector: string,
+  resourceSelector: null | string,
+  props: PreloadProps | PreloadModuleProps,
+): null | Instance {
+  if (preloadPropsMap.has(key)) {
+    return null;
+  }
+  preloadPropsMap.set(key, props);
+  if (
+    ownerDocument.querySelector(preloadSelector) !== null ||
+    (resourceSelector !== null &&
+      ownerDocument.querySelector(resourceSelector) !== null)
+  ) {
+    return null;
+  }
+  return insertIntoHead(ownerDocument, 'link', props);
+}
+
+// Stash a loading state on the preload link. it will clean itself up once settled
+function trackPreloadedStylesheet(instance: Instance): void {
+  markNodeAsPendingLoad(instance);
+  (instance as any).onload = (instance as any).onerror = () => {
+    clearPendingLoadOnNode(instance);
+  };
 }
 
 function preinitStyle(
@@ -5497,24 +5215,12 @@ function preinitStyle(
         } as StylesheetProps,
         options,
       );
-      const preloadProps = preloadPropsMap.get(key);
-      if (preloadProps) {
-        adoptPreloadPropsForStylesheet(stylesheetProps, preloadProps);
-      }
-      const link = (instance = ownerDocument.createElement('link'));
-      markNodeAsHoistable(link);
-      setInitialProperties(link, 'link', stylesheetProps);
-
-      (link as any)._p = new Promise((resolve, reject) => {
-        link.onload = resolve;
-        link.onerror = reject;
-      });
-      link.addEventListener('load', () => {
-        state.loading |= Loaded;
-      });
-      link.addEventListener('error', () => {
-        state.loading |= Errored;
-      });
+      const link = (instance = createStylesheetInstance(
+        ownerDocument,
+        key,
+        stylesheetProps,
+      ));
+      trackLoadingState(link, state);
 
       state.loading |= Inserted;
       insertStylesheet(instance, precedence, ownerDocument);
@@ -5536,55 +5242,7 @@ function preinitStyle(
 
 function preinitScript(src: string, options?: ?PreinitScriptOptions) {
   previousDispatcher.X(/* preinitScript */ src, options);
-
-  const ownerDocument = getGlobalDocument();
-  if (ownerDocument && src) {
-    const scripts = getResourcesFromRoot(ownerDocument).hoistableScripts;
-
-    const key = getScriptKey(src);
-
-    // Check if this resource already exists
-    let resource = scripts.get(key);
-    if (resource) {
-      // We can early return. The resource exists and there is nothing
-      // more to do
-      return;
-    }
-
-    // Attempt to hydrate instance from DOM
-    let instance: null | Instance = ownerDocument.querySelector(
-      getScriptSelectorFromKey(key),
-    );
-    if (!instance) {
-      // Construct a new instance and insert it
-      const scriptProps = Object.assign(
-        {
-          src,
-          async: true,
-        } as ScriptProps,
-        options,
-      );
-      // Adopt certain preload props
-      const preloadProps = preloadPropsMap.get(key);
-      if (preloadProps) {
-        adoptPreloadPropsForScript(scriptProps, preloadProps);
-      }
-      instance = ownerDocument.createElement('script');
-      markNodeAsHoistable(instance);
-      setInitialProperties(instance, 'link', scriptProps);
-      (ownerDocument.head as any).appendChild(instance);
-    }
-
-    // Construct a Resource and cache it
-    resource = {
-      type: 'script',
-      instance,
-      count: 1,
-      state: null,
-    };
-    scripts.set(key, resource);
-    return;
-  }
+  preinitScriptWithProps(src, {src, async: true}, options);
 }
 
 function preinitModuleScript(
@@ -5592,56 +5250,86 @@ function preinitModuleScript(
   options?: ?PreinitModuleScriptOptions,
 ) {
   previousDispatcher.M(/* preinitModuleScript */ src, options);
+  preinitScriptWithProps(src, {src, async: true, type: 'module'}, options);
+}
 
+function preinitScriptWithProps(
+  src: string,
+  scriptProps: ScriptProps,
+  options: ?PreinitScriptOptions | ?PreinitModuleScriptOptions,
+) {
   const ownerDocument = getGlobalDocument();
   if (ownerDocument && src) {
     const scripts = getResourcesFromRoot(ownerDocument).hoistableScripts;
-
     const key = getScriptKey(src);
-
-    // Check if this resource already exists
-    let resource = scripts.get(key);
-    if (resource) {
+    if (scripts.get(key)) {
       // We can early return. The resource exists and there is nothing
       // more to do
       return;
     }
-
-    // Attempt to hydrate instance from DOM
-    let instance: null | Instance = ownerDocument.querySelector(
-      getScriptSelectorFromKey(key),
-    );
-    if (!instance) {
-      // Construct a new instance and insert it
-      const scriptProps = Object.assign(
-        {
-          src,
-          async: true,
-          type: 'module',
-        } as ScriptProps,
-        options,
-      );
-      // Adopt certain preload props
-      const preloadProps = preloadPropsMap.get(key);
-      if (preloadProps) {
-        adoptPreloadPropsForScript(scriptProps, preloadProps);
-      }
-      instance = ownerDocument.createElement('script');
-      markNodeAsHoistable(instance);
-      setInitialProperties(instance, 'link', scriptProps);
-      (ownerDocument.head as any).appendChild(instance);
-    }
-
-    // Construct a Resource and cache it
-    resource = {
+    scripts.set(key, {
       type: 'script',
-      instance,
+      instance:
+        // Attempt to hydrate instance from DOM
+        ownerDocument.querySelector(getScriptSelectorFromKey(key)) ||
+        insertScript(ownerDocument, key, Object.assign(scriptProps, options)),
       count: 1,
       state: null,
-    };
-    scripts.set(key, resource);
-    return;
+    });
   }
+}
+
+// These may change the props, so they have to belong to the caller.
+function insertScript(
+  ownerDocument: Document,
+  key: string,
+  scriptProps: ScriptProps,
+): Instance {
+  adoptPreloadProps(key, scriptProps, 'integrity');
+  return insertIntoHead(ownerDocument, 'script', scriptProps);
+}
+
+function createStylesheetInstance(
+  ownerDocument: Document,
+  key: string,
+  stylesheetProps: StylesheetProps,
+): HTMLLinkElement {
+  adoptPreloadProps(key, stylesheetProps, 'title');
+  const instance: HTMLLinkElement = ownerDocument.createElement('link') as any;
+  markNodeAsHoistable(instance);
+  // This Promise is a loading state used by the Fizz runtime. We need this incase there is a race
+  // between this resource being rendered on the client and being rendered with a late completed boundary.
+  (instance as any)._p = new Promise((resolve, reject) => {
+    instance.onload = resolve;
+    instance.onerror = reject;
+  });
+  setInitialProperties(instance, 'link', stylesheetProps);
+  return instance;
+}
+
+// Certain props of a preload also apply to the resource, if it doesn't have them.
+function adoptPreloadProps(
+  key: string,
+  props: any,
+  extraProp: 'title' | 'integrity',
+): void {
+  const preloadProps: any = preloadPropsMap.get(key);
+  if (preloadProps) {
+    ['crossOrigin', 'referrerPolicy', extraProp].forEach(name => {
+      if (props[name] == null) {
+        props[name] = preloadProps[name];
+      }
+    });
+  }
+}
+
+function trackLoadingState(instance: Instance, state: StylesheetState): void {
+  instance.addEventListener('load', () => {
+    state.loading |= Loaded;
+  });
+  instance.addEventListener('error', () => {
+    state.loading |= Errored;
+  });
 }
 
 type StyleTagQualifyingProps = {
@@ -5656,6 +5344,23 @@ type StylesheetQualifyingProps = {
   precedence: string,
   [string]: mixed,
 };
+
+function createResource(type: 'style' | 'script' | 'void'): any {
+  return {type, instance: null, count: 0, state: null};
+}
+
+function getOrCreateResource(
+  resources: Map<string, any>,
+  key: string,
+  type: 'style' | 'script',
+): Resource {
+  let resource = resources.get(key);
+  if (!resource) {
+    resource = createResource(type);
+    resources.set(key, resource);
+  }
+  return resource;
+}
 
 // This function is called in begin work and we should always have a currentDocument set
 export function getResource(
@@ -5680,26 +5385,13 @@ export function getResource(
         typeof pendingProps.precedence === 'string' &&
         typeof pendingProps.href === 'string'
       ) {
-        const key = getStyleKey(pendingProps.href);
-        const styles = getResourcesFromRoot(resourceRoot).hoistableStyles;
-        let resource = styles.get(key);
-        if (!resource) {
-          resource = {
-            type: 'style',
-            instance: null,
-            count: 0,
-            state: null,
-          };
-          styles.set(key, resource);
-        }
-        return resource;
+        return getOrCreateResource(
+          getResourcesFromRoot(resourceRoot).hoistableStyles,
+          getStyleKey(pendingProps.href),
+          'style',
+        );
       }
-      return {
-        type: 'void',
-        instance: null,
-        count: 0,
-        state: null,
-      };
+      return createResource('void');
     }
     case 'link': {
       if (
@@ -5799,27 +5491,13 @@ export function getResource(
         typeof async !== 'function' &&
         typeof async !== 'symbol'
       ) {
-        const key = getScriptKey(src);
-        const scripts = getResourcesFromRoot(resourceRoot).hoistableScripts;
-
-        let resource = scripts.get(key);
-        if (!resource) {
-          resource = {
-            type: 'script',
-            instance: null,
-            count: 0,
-            state: null,
-          };
-          scripts.set(key, resource);
-        }
-        return resource;
+        return getOrCreateResource(
+          getResourcesFromRoot(resourceRoot).hoistableScripts,
+          getScriptKey(src),
+          'script',
+        );
       }
-      return {
-        type: 'void',
-        instance: null,
-        count: 0,
-        state: null,
-      };
+      return createResource('void');
     }
     default: {
       throw new Error(
@@ -5884,10 +5562,12 @@ function styleTagPropsFromRawProps(
   };
 }
 
+function getAttributeSelector(name: string, value: string): string {
+  return `[${name}="${escapeSelectorAttributeValueInsideDoubleQuotes(value)}"]`;
+}
+
 function getStyleKey(href: string) {
-  const limitedEscapedHref =
-    escapeSelectorAttributeValueInsideDoubleQuotes(href);
-  return `href="${limitedEscapedHref}"`;
+  return getAttributeSelector('href', href);
 }
 
 function getStyleTagSelector(href: string) {
@@ -5897,11 +5577,11 @@ function getStyleTagSelector(href: string) {
 }
 
 function getStylesheetSelectorFromKey(key: string) {
-  return `link[rel="stylesheet"][${key}]`;
+  return `link[rel="stylesheet"]${key}`;
 }
 
 function getPreloadStylesheetSelectorFromKey(key: string) {
-  return `link[rel="preload"][as="style"][${key}]`;
+  return `link[rel="preload"][as="style"]${key}`;
 }
 
 function stylesheetPropsFromRawProps(
@@ -5932,20 +5612,12 @@ function preloadStylesheet(
       // fall through and attach loading listeners
     }
   } else {
-    instance = ownerDocument.createElement('link');
-    markNodeAsPendingLoad(instance);
-    instance.onload = instance.onerror = clearPendingLoadOnNode.bind(
-      null,
-      instance,
-    );
-    setInitialProperties(instance, 'link', preloadProps);
-    markNodeAsHoistable(instance);
-    (ownerDocument.head as any).appendChild(instance);
+    instance = insertIntoHead(ownerDocument, 'link', preloadProps);
+    trackPreloadedStylesheet(instance);
   }
   // $FlowFixMe[incompatible-type] -- if instance is an Element it will also be an HTMLLinkElement
   state.preload = instance;
-  instance.addEventListener('load', () => (state.loading |= Loaded));
-  instance.addEventListener('error', () => (state.loading |= Errored));
+  trackLoadingState(instance, state);
 }
 
 function preloadPropsFromStylesheet(
@@ -5964,8 +5636,7 @@ function preloadPropsFromStylesheet(
 }
 
 function getScriptKey(src: string): string {
-  const limitedEscapedSrc = escapeSelectorAttributeValueInsideDoubleQuotes(src);
-  return `[src="${limitedEscapedSrc}"]`;
+  return getAttributeSelector('src', src);
 }
 
 function getScriptSelectorFromKey(key: string): string {
@@ -5979,35 +5650,29 @@ export function acquireResource(
 ): null | Instance {
   resource.count++;
   if (resource.instance === null) {
+    const ownerDocument = getDocumentFromRoot(hoistableRoot);
+    // If this exists, it was already in the DOM.
+    let instance: null | Instance;
     switch (resource.type) {
       case 'style': {
         const qualifiedProps: StyleTagQualifyingProps = props;
-
-        // Attempt to hydrate instance from DOM
-        let instance: null | Instance = hoistableRoot.querySelector(
+        instance = hoistableRoot.querySelector(
           getStyleTagSelector(qualifiedProps.href),
         );
-        if (instance) {
-          resource.instance = instance;
-          markNodeAsHoistable(instance);
-          return instance;
+        if (!instance) {
+          instance = ownerDocument.createElement('style');
+          setInitialProperties(
+            instance,
+            'style',
+            styleTagPropsFromRawProps(props),
+          );
+          // TODO: `style` does not have loading state for tracking insertions. I
+          // guess because these aren't suspensey? Not sure whether this is a
+          // factoring smell.
+          // resource.state.loading |= Inserted;
+          insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
         }
-
-        const styleProps = styleTagPropsFromRawProps(props);
-        const ownerDocument = getDocumentFromRoot(hoistableRoot);
-        instance = ownerDocument.createElement('style');
-
-        markNodeAsHoistable(instance);
-        setInitialProperties(instance, 'style', styleProps);
-
-        // TODO: `style` does not have loading state for tracking insertions. I
-        // guess because these aren't suspensey? Not sure whether this is a
-        // factoring smell.
-        // resource.state.loading |= Inserted;
-        insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
-        resource.instance = instance;
-
-        return instance;
+        break;
       }
       case 'stylesheet': {
         // This typing is enforce by `getResource`. If we change the logic
@@ -6015,73 +5680,30 @@ export function acquireResource(
         // this cast still makes sense;
         const qualifiedProps: StylesheetQualifyingProps = props;
         const key = getStyleKey(qualifiedProps.href);
-
-        // Attempt to hydrate instance from DOM
-        let instance: null | Instance = hoistableRoot.querySelector(
+        resource.state.loading |= Inserted;
+        instance = hoistableRoot.querySelector(
           getStylesheetSelectorFromKey(key),
         );
-        if (instance) {
-          resource.state.loading |= Inserted;
-          resource.instance = instance;
-          markNodeAsHoistable(instance);
-          return instance;
+        if (!instance) {
+          instance = createStylesheetInstance(
+            ownerDocument,
+            key,
+            stylesheetPropsFromRawProps(props),
+          );
+          insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
         }
-
-        const stylesheetProps = stylesheetPropsFromRawProps(props);
-        const preloadProps = preloadPropsMap.get(key);
-        if (preloadProps) {
-          adoptPreloadPropsForStylesheet(stylesheetProps, preloadProps);
-        }
-
-        // Construct and insert a new instance
-        const ownerDocument = getDocumentFromRoot(hoistableRoot);
-        instance = ownerDocument.createElement('link');
-        markNodeAsHoistable(instance);
-        const linkInstance: HTMLLinkElement = instance as any;
-        (linkInstance as any)._p = new Promise((resolve, reject) => {
-          linkInstance.onload = resolve;
-          linkInstance.onerror = reject;
-        });
-        setInitialProperties(instance, 'link', stylesheetProps);
-        resource.state.loading |= Inserted;
-        insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
-        resource.instance = instance;
-
-        return instance;
+        break;
       }
       case 'script': {
         // This typing is enforce by `getResource`. If we change the logic
         // there for what qualifies as a stylesheet resource we need to ensure
         // this cast still makes sense;
-        const borrowedScriptProps: ScriptProps = props;
-        const key = getScriptKey(borrowedScriptProps.src);
-
-        // Attempt to hydrate instance from DOM
-        let instance: null | Instance = hoistableRoot.querySelector(
-          getScriptSelectorFromKey(key),
-        );
-        if (instance) {
-          resource.instance = instance;
-          markNodeAsHoistable(instance);
-          return instance;
-        }
-
-        let scriptProps = borrowedScriptProps;
-        const preloadProps = preloadPropsMap.get(key);
-        if (preloadProps) {
-          scriptProps = {...borrowedScriptProps};
-          adoptPreloadPropsForScript(scriptProps, preloadProps);
-        }
-
-        // Construct and insert a new instance
-        const ownerDocument = getDocumentFromRoot(hoistableRoot);
-        instance = ownerDocument.createElement('script');
-        markNodeAsHoistable(instance);
-        setInitialProperties(instance, 'link', scriptProps);
-        (ownerDocument.head as any).appendChild(instance);
-        resource.instance = instance;
-
-        return instance;
+        const scriptProps: ScriptProps = props;
+        const key = getScriptKey(scriptProps.src);
+        instance =
+          hoistableRoot.querySelector(getScriptSelectorFromKey(key)) ||
+          insertScript(ownerDocument, key, {...scriptProps});
+        break;
       }
       case 'void': {
         return null;
@@ -6092,6 +5714,8 @@ export function acquireResource(
         );
       }
     }
+    markNodeAsHoistable(instance);
+    resource.instance = instance;
   } else {
     // In the case of stylesheets, they might have already been assigned an
     // instance during `suspendResource`. But that doesn't mean they were
@@ -6155,29 +5779,6 @@ function insertStylesheet(
         : (root as any as ShadowRoot);
     parent.insertBefore(instance, parent.firstChild);
   }
-}
-
-function adoptPreloadPropsForStylesheet(
-  stylesheetProps: StylesheetProps,
-  preloadProps: PreloadProps | PreloadModuleProps,
-): void {
-  if (stylesheetProps.crossOrigin == null)
-    stylesheetProps.crossOrigin = preloadProps.crossOrigin;
-  if (stylesheetProps.referrerPolicy == null)
-    stylesheetProps.referrerPolicy = preloadProps.referrerPolicy;
-  if (stylesheetProps.title == null) stylesheetProps.title = preloadProps.title;
-}
-
-function adoptPreloadPropsForScript(
-  scriptProps: ScriptProps,
-  preloadProps: PreloadProps | PreloadModuleProps,
-): void {
-  if (scriptProps.crossOrigin == null)
-    scriptProps.crossOrigin = preloadProps.crossOrigin;
-  if (scriptProps.referrerPolicy == null)
-    scriptProps.referrerPolicy = preloadProps.referrerPolicy;
-  if (scriptProps.integrity == null)
-    scriptProps.integrity = preloadProps.integrity;
 }
 
 type KeyedTagCache = Map<string, Array<Element>>;
@@ -6700,7 +6301,7 @@ export function suspendResource(
         const key = getStyleKey(qualifiedProps.href);
 
         // Attempt to hydrate instance from DOM
-        let instance: null | Instance = hoistableRoot.querySelector(
+        const instance: null | Instance = hoistableRoot.querySelector(
           getStylesheetSelectorFromKey(key),
         );
         if (instance) {
@@ -6727,26 +6328,12 @@ export function suspendResource(
           return;
         }
 
-        const ownerDocument = getDocumentFromRoot(hoistableRoot);
-
-        const stylesheetProps = stylesheetPropsFromRawProps(props);
-        const preloadProps = preloadPropsMap.get(key);
-        if (preloadProps) {
-          adoptPreloadPropsForStylesheet(stylesheetProps, preloadProps);
-        }
-
-        // Construct and insert a new instance
-        instance = ownerDocument.createElement('link');
-        markNodeAsHoistable(instance);
-        const linkInstance: HTMLLinkElement = instance as any;
-        // This Promise is a loading state used by the Fizz runtime. We need this incase there is a race
-        // between this resource being rendered on the client and being rendered with a late completed boundary.
-        (linkInstance as any)._p = new Promise((resolve, reject) => {
-          linkInstance.onload = resolve;
-          linkInstance.onerror = reject;
-        });
-        setInitialProperties(instance, 'link', stylesheetProps);
-        resource.instance = instance;
+        // It's inserted once the commit is ready.
+        resource.instance = createStylesheetInstance(
+          getDocumentFromRoot(hoistableRoot),
+          key,
+          stylesheetPropsFromRawProps(props),
+        );
       }
 
       if (state.stylesheets === null) {
@@ -6792,6 +6379,17 @@ const SUSPENSEY_IMAGE_TIME_ESTIMATE = 500;
 
 let estimatedBytesWithinLimit: number = 0;
 
+function stopWaiting(state: SuspendedState): void {
+  if (state.stylesheets) {
+    insertSuspendedStylesheets(state, state.stylesheets);
+  }
+  if (state.unsuspend) {
+    const unsuspend = state.unsuspend;
+    state.unsuspend = null;
+    unsuspend();
+  }
+}
+
 export function waitForCommitToBeReady(
   state: SuspendedState,
   timeoutOffset: number,
@@ -6814,14 +6412,7 @@ export function waitForCommitToBeReady(
       // TODO: Figure out what the browser engines do during initial page load and
       // consider aligning our behavior with that.
       const stylesheetTimer = setTimeout(() => {
-        if (state.stylesheets) {
-          insertSuspendedStylesheets(state, state.stylesheets);
-        }
-        if (state.unsuspend) {
-          const unsuspend = state.unsuspend;
-          state.unsuspend = null;
-          unsuspend();
-        }
+        stopWaiting(state);
       }, SUSPENSEY_STYLESHEET_TIMEOUT + timeoutOffset);
 
       if (state.imgBytes > 0 && estimatedBytesWithinLimit === 0) {
@@ -6840,14 +6431,7 @@ export function waitForCommitToBeReady(
         // We're no longer blocked on images. If CSS resolves after this we can commit.
         state.waitingForImages = false;
         if (state.count === 0) {
-          if (state.stylesheets) {
-            insertSuspendedStylesheets(state, state.stylesheets);
-          }
-          if (state.unsuspend) {
-            const unsuspend = state.unsuspend;
-            state.unsuspend = null;
-            unsuspend();
-          }
+          stopWaiting(state);
         }
       }, imgTimeout + timeoutOffset);
 

@@ -30,7 +30,7 @@ import {
   includesSomeLane,
 } from './ReactFiberLane';
 import {
-  forgetChildWithWork,
+  forgetChildrenWithWork,
   getParentOfChildren,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
@@ -207,7 +207,7 @@ export function scheduleContextWorkOnParentPath(
   let node = parent;
   while (node !== null) {
     // It may already have these lanes because of another child.
-    forgetChildWithWork(getPermanentFiber(node));
+    forgetChildrenWithWork(getPermanentFiber(node));
     // Even if this node already has them, its parents may not. childLanes can be
     // inconsistent with the surroundings inside of offscreen or fallback trees.
     addChildLanesToNode(node, renderLanes);

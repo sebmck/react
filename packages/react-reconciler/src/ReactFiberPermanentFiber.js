@@ -19,6 +19,17 @@ import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 // render have its id.
 export const PermanentFiberId = 0;
 
+// Finds the fibers of elements that have none, see ReactFiberPlainElements. That creates
+// fibers, so it needs the rest of the reconciler.
+export let standIns: {
+  getFiberOfNode: (fiber: Fiber, node: mixed) => Fiber,
+  getFirstStandIn: (fiber: Fiber) => Fiber | null,
+} = null as any;
+
+export function setStandIns(implementation: typeof standIns): void {
+  standIns = implementation;
+}
+
 // Something may still have a fiber that was only used for one render. Returns
 // the one that stays.
 export function getPermanentFiber(fiber: Fiber): Fiber {
@@ -170,7 +181,10 @@ export function getCurrentFiber(fiber: Fiber): Fiber {
 // To go through what's on the screen from outside of a render or commit. These
 // work with any fiber of a node, and also while effects run.
 export function getCurrentFirstChild(fiber: Fiber): Fiber | null {
-  return getFirstChildInFinishedTree(getCurrentFiber(fiber));
+  const current = getCurrentFiber(fiber);
+  return (
+    getFirstChildInFinishedTree(current) || standIns.getFirstStandIn(current)
+  );
 }
 
 export function getCurrentSibling(fiber: Fiber): Fiber | null {
@@ -181,39 +195,64 @@ export function getCurrentSibling(fiber: Fiber): Fiber | null {
     : getSiblingInFinishedTree(current, getCurrentFiber(parent));
 }
 
-// For parents with many children, the only one that has work. A render can go
-// straight to it, instead of looking at all of them.
-const onlyChildWithWork: WeakMap<Fiber, Fiber> = new WeakMap();
+// A wide list often has work in only a few rows. Remember them until the
+// next commit so a render can skip the rest. Never build a second list of
+// every child when the whole list updates.
+const childrenWithWork: WeakMap<Fiber, Array<Fiber>> = new WeakMap();
 const MANY_CHILDREN = 32;
+const MAX_TRACKED_CHILDREN = 32;
 // The same as in ReactFiberLane, which has to be loaded later.
 const NoLanes: Lanes = 0;
-// Most parents never have one.
-let hasOnlyChildWithWork: boolean = false;
+let hasTrackedChildren = false;
 
 // Called before an update is added to the lanes of a parent.
 export function markChildWithWork(parent: Fiber, child: Fiber): void {
-  if (parent.childLanes === NoLanes && child.index >= MANY_CHILDREN) {
-    onlyChildWithWork.set(parent, child);
-    hasOnlyChildWithWork = true;
-  } else if (
-    hasOnlyChildWithWork &&
-    (parent.childLanes === NoLanes || onlyChildWithWork.get(parent) !== child)
-  ) {
-    onlyChildWithWork.delete(parent);
+  if (parent.childLanes === NoLanes) {
+    // The first update can be near the start of a long list. Look ahead
+    // only as far as needed to tell it apart from a short one.
+    let row = child;
+    while (row.index < MANY_CHILDREN) {
+      if (row.sibling === null) {
+        return;
+      }
+      row = row.sibling;
+    }
+    childrenWithWork.set(parent, [child]);
+    hasTrackedChildren = true;
+  } else if (hasTrackedChildren) {
+    const rows = childrenWithWork.get(parent);
+    if (rows !== undefined && !rows.includes(child)) {
+      if (rows.length === MAX_TRACKED_CHILDREN) {
+        childrenWithWork.delete(parent);
+      } else {
+        rows.push(child);
+      }
+    }
   }
 }
 
-// Called when any of the children may have work now.
-export function forgetChildWithWork(parent: Fiber): void {
-  if (hasOnlyChildWithWork) {
-    onlyChildWithWork.delete(parent);
+export function forgetChildrenWithWork(parent: Fiber): void {
+  if (hasTrackedChildren) {
+    childrenWithWork.delete(parent);
   }
 }
 
-export function getOnlyChildWithWork(parent: Fiber): Fiber | null {
-  if (!hasOnlyChildWithWork) {
+export function getChildrenWithWork(parent: Fiber): Array<Fiber> | null {
+  if (!hasTrackedChildren) {
     return null;
   }
-  const child = onlyChildWithWork.get(parent);
-  return child !== undefined && child.return === parent ? child : null;
+  const rows = childrenWithWork.get(parent);
+  if (rows === undefined) {
+    return null;
+  }
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].return !== parent) {
+      return null;
+    }
+  }
+  // Effects follow tree order, not the order of the updates.
+  if (rows.length > 1) {
+    rows.sort((a, b) => a.index - b.index);
+  }
+  return rows;
 }

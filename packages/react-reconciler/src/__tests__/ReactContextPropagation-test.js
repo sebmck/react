@@ -26,7 +26,7 @@ describe('ReactLazyContextPropagation', () => {
     Suspense = React.Suspense;
     Activity = React.Activity;
     if (gate(flags => flags.enableSuspenseList)) {
-      SuspenseList = React.unstable_SuspenseList;
+      SuspenseList = React.SuspenseList;
     }
 
     const InternalTestUtils = require('internal-test-utils');

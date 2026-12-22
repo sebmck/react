@@ -12,7 +12,6 @@ import type {DOMEventName} from '../DOMEventNames';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {KnownReactSyntheticEvent} from '../ReactSyntheticEventType';
 
 import {registerDirectEvent} from '../EventRegistry';
 import {isReplayingEvent} from '../CurrentReplayingEvent';
@@ -22,14 +21,21 @@ import {
   getNodeFromInstance,
   isContainerMarkedAsRoot,
 } from '../../client/ReactDOMComponentTree';
-import {accumulateEnterLeaveTwoPhaseListeners} from '../DOMPluginEventSystem';
+import {
+  accumulateListeners,
+  getParent,
+  queueEvent,
+} from '../DOMPluginEventSystem';
 
 import {
   HostComponent,
   HostSingleton,
   HostText,
 } from 'react-reconciler/src/ReactWorkTags';
-import {getNearestMountedFiber} from 'react-reconciler/src/ReactFiberTreeReflection';
+import {
+  getLowestCommonAncestor,
+  getNearestMountedFiber,
+} from 'react-reconciler/src/ReactFiberTreeReflection';
 
 function registerEvents() {
   registerDirectEvent('onMouseEnter', ['mouseout', 'mouseover']);
@@ -139,35 +145,44 @@ function extractEvents(
   const fromNode = from == null ? win : getNodeFromInstance(from);
   const toNode = to == null ? win : getNodeFromInstance(to);
 
-  const leave: KnownReactSyntheticEvent = new SyntheticEventCtor(
+  const common =
+    from && to ? getLowestCommonAncestor(from, to, getParent) : null;
+
+  const leave = queueEvent(
+    dispatchQueue,
+    accumulateListeners(from, null, leaveEventType, common, false, null),
+    SyntheticEventCtor,
     leaveEventType,
     eventTypePrefix + 'leave',
-    from,
     nativeEvent,
     nativeEventTarget,
+    from,
   );
-  leave.target = fromNode;
-  leave.relatedTarget = toNode;
-
-  let enter: KnownReactSyntheticEvent | null = null;
+  if (leave !== null) {
+    leave.target = fromNode;
+    leave.relatedTarget = toNode;
+  }
 
   // We should only process this nativeEvent if we are processing
   // the first ancestor. Next time, we will ignore the event.
   const nativeTargetInst = getClosestInstanceFromNode(nativeEventTarget as any);
   if (nativeTargetInst === targetInst) {
-    const enterEvent: KnownReactSyntheticEvent = new SyntheticEventCtor(
+    const enter = queueEvent(
+      dispatchQueue,
+      // These are called from the outermost to the innermost element.
+      accumulateListeners(to, enterEventType, null, common, false, null),
+      SyntheticEventCtor,
       enterEventType,
       eventTypePrefix + 'enter',
-      to,
       nativeEvent,
       nativeEventTarget,
+      to,
     );
-    enterEvent.target = toNode;
-    enterEvent.relatedTarget = fromNode;
-    enter = enterEvent;
+    if (enter !== null) {
+      enter.target = toNode;
+      enter.relatedTarget = fromNode;
+    }
   }
-
-  accumulateEnterLeaveTwoPhaseListeners(dispatchQueue, leave, enter, from, to);
 }
 
 export {registerEvents, extractEvents};

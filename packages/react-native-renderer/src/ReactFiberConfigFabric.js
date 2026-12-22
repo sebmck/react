@@ -478,6 +478,11 @@ export function canMoveInitialChildren(type: string): boolean {
 export function canSkipUpdate(type: string): boolean {
   return false;
 }
+export const supportsElementsWithoutFibers = false;
+export function canCreateWithoutFiber(type: string, props: Props): boolean {
+  return false;
+}
+export function connectInstance(fiber: Object, instance: Object): void {}
 export function setInstanceProps(instance: Object, props: Object): void {}
 
 export const scheduleTimeout = setTimeout;

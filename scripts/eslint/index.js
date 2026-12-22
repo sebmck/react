@@ -7,6 +7,10 @@
 
 'use strict';
 
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const glob = require('glob');
 const minimatch = require('minimatch');
 const {ESLint} = require('eslint');
 const listChangedFiles = require('../shared/listChangedFiles');
@@ -15,8 +19,28 @@ const allPaths = ['**/*.js'];
 
 let changedFiles = null;
 
+const root = path.join(__dirname, '../..');
+
+// ESLint checks a file again if its content, its config or ESLint changed. It
+// doesn't look at the code of plugins or at what our own rules read, so a change to
+// those needs another cache.
+function getCacheLocation() {
+  const hash = crypto.createHash('sha256');
+  [
+    'yarn.lock',
+    'scripts/error-codes/codes.json',
+    ...glob.sync('scripts/eslint-rules/*.js', {cwd: root}),
+  ].forEach(file => hash.update(fs.readFileSync(path.join(root, file))));
+  return path.join(root, 'node_modules/.cache/eslint', hash.digest('hex'));
+}
+
 async function runESLintOnFilesWithOptions(filePatterns, onlyChanged, options) {
-  const eslint = new ESLint(options);
+  const eslint = new ESLint({
+    cache: true,
+    cacheLocation: getCacheLocation(),
+    cacheStrategy: 'content',
+    ...options,
+  });
   const formatter = await eslint.loadFormatter();
 
   if (onlyChanged && changedFiles === null) {
@@ -40,9 +64,9 @@ async function runESLintOnFilesWithOptions(filePatterns, onlyChanged, options) {
       // We only expect it to happen for "only changed" runs.
       return true;
     }
-    const ignoreMessage =
-      'File ignored because of a matching ignore pattern. Use "--no-ignore" to override.';
-    return !(item.messages[0] && item.messages[0].message === ignoreMessage);
+    return !(
+      item.messages[0] && item.messages[0].message.startsWith('File ignored ')
+    );
   });
 
   const errorCount = results.reduce(

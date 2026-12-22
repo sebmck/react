@@ -34,11 +34,15 @@ import {
   ActivityComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 
+import {standIns} from 'react-reconciler/src/ReactFiberPermanentFiber';
+
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
-import {enableScopeAPI} from 'shared/ReactFeatureFlags';
-
-import {enableInternalInstanceMap} from 'shared/ReactFeatureFlags';
+import {
+  enableCreateEventHandleAPI,
+  enableInternalInstanceMap,
+  enableScopeAPI,
+} from 'shared/ReactFeatureFlags';
 
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
@@ -69,26 +73,27 @@ const internalPropsMap:
   | Map<InstanceUnion, Props> = new PossiblyWeakMap();
 
 export function detachDeletedInstance(node: Instance): void {
-  // Don't delete the event listener set. The native event listeners it tracks
-  // remain attached to the node, so this bookkeeping needs to last for the
-  // lifetime of the node to prevent duplicate listeners if it is reused.
   if (enableInternalInstanceMap) {
     internalInstanceMap.delete(node);
     internalPropsMap.delete(node);
-    delete (node as any)[internalEventHandlerListenersKey];
-    delete (node as any)[internalEventHandlesSetKey];
+    if (enableCreateEventHandleAPI) {
+      delete (node as any)[internalEventHandlerListenersKey];
+      delete (node as any)[internalEventHandlesSetKey];
+    }
     delete (node as any)[internalRootNodeResourcesKey];
     if (__DEV__) {
       delete (node as any)[internalInstanceKey];
     }
     return;
   }
-  // TODO: This function is only called on host components. I don't think all of
-  // these fields are relevant.
-  delete (node as any)[internalInstanceKey];
+  if (enableCreateEventHandleAPI) {
+    delete (node as any)[internalEventHandlerListenersKey];
+    delete (node as any)[internalEventHandlesSetKey];
+  }
+  // The one that was added last goes first. In the other order, this takes the largest
+  // part of removing a tree.
   delete (node as any)[internalPropsKey];
-  delete (node as any)[internalEventHandlerListenersKey];
-  delete (node as any)[internalEventHandlesSetKey];
+  delete (node as any)[internalInstanceKey];
 }
 
 export function precacheFiberNode(
@@ -142,7 +147,7 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
   }
   if (targetInst) {
     // Don't return HostRoot, SuspenseComponent or ActivityComponent here.
-    return targetInst;
+    return standIns.getFiberOfNode(targetInst, targetNode);
   }
   // If the direct event target isn't a React owned DOM node, we need to look
   // to see if one of its parents is a React owned DOM node.
@@ -214,7 +219,7 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
           // below since it will bail out on the isMounted check later.
         }
       }
-      return targetInst;
+      return standIns.getFiberOfNode(targetInst, parentNode);
     }
     targetNode = parentNode;
     parentNode = targetNode.parentNode;
@@ -248,7 +253,7 @@ export function getInstanceFromNode(node: Node): Fiber | null {
       tag === HostSingleton ||
       tag === HostRoot
     ) {
-      return inst;
+      return standIns.getFiberOfNode(inst, node);
     } else {
       return null;
     }

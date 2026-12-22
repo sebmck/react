@@ -1613,7 +1613,9 @@ function finishConcurrentRender(
 
         if (mixed) {
           // Retry just the boundaries due in the first batch. Use the same
-          // cancellation and ping path as a throttled commit.
+          // cancellation and ping path as a throttled commit. The others have
+          // to go back to their fallback, so it can't continue this render.
+          root.finishedRender = null;
           const first = workInProgressRootFirstReveal;
           const retry = () => {
             root.timeoutHandle = noTimeout;
@@ -2081,8 +2083,9 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     workInProgressRootConcurrentErrors !== null ||
     workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
+    // Some boundaries wait for the next retry, and that has to look at all of them.
     (enableSuspenseThrottleConfig &&
-      workInProgressRootFirstReveal !== Infinity) ||
+      workInProgressRootRevealThrottleCutoff !== -1) ||
     getIsHydrating()
   ) {
     return null;
@@ -2093,6 +2096,14 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
   render.entangledLanes = entangledLanes;
   render.skippedLanes = workInProgressRootSkippedLanes;
   render.deferredLane = workInProgressDeferredLane;
+  if (enableSuspenseThrottleConfig) {
+    render.revealTimes = {
+      prewarm: workInProgressRootPrewarmTime,
+      first: workInProgressRootFirstReveal,
+      last: workInProgressRootLastReveal,
+      hasSuspenseListRetry: workInProgressRootHasSuspenseListRetry,
+    };
+  }
   return render;
 }
 
@@ -2414,10 +2425,14 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   workInProgressThrownValue = null;
   workInProgressRootDidSkipSuspendedSiblings = false;
   if (enableSuspenseThrottleConfig) {
-    workInProgressRootPrewarmTime = 0;
-    workInProgressRootHasSuspenseListRetry = false;
-    workInProgressRootFirstReveal = Infinity;
-    workInProgressRootLastReveal = -1;
+    const revealTimes = resumed !== null ? resumed.revealTimes : null;
+    workInProgressRootPrewarmTime =
+      revealTimes !== null ? revealTimes.prewarm : 0;
+    workInProgressRootHasSuspenseListRetry =
+      revealTimes !== null && revealTimes.hasSuspenseListRetry;
+    workInProgressRootFirstReveal =
+      revealTimes !== null ? revealTimes.first : Infinity;
+    workInProgressRootLastReveal = revealTimes !== null ? revealTimes.last : -1;
     workInProgressRootRevealThrottleCutoff = includesOnlyRetries(lanes)
       ? root.pendingRevealThrottleCutoff
       : -1;
@@ -5276,7 +5291,12 @@ export function retryDehydratedSuspenseBoundary(boundaryFiber: Fiber) {
   retryTimedOutBoundary(boundaryFiber, retryLane);
 }
 
-export function resolveRetryWakeable(boundaryFiber: Fiber, wakeable: Wakeable) {
+export function resolveRetryWakeable(
+  boundaryFiber: Fiber,
+  // Whether the boundary wasn't hydrated when it began to wait for this.
+  wasDehydrated: boolean,
+  wakeable: Wakeable,
+) {
   let retryLane: Lane = NoLane; // Default
   let retryCache: WeakSet<Wakeable> | Set<Wakeable> | null;
   switch (boundaryFiber.tag) {
@@ -5285,7 +5305,7 @@ export function resolveRetryWakeable(boundaryFiber: Fiber, wakeable: Wakeable) {
       retryCache = boundaryFiber.stateNode;
       const suspenseState: null | SuspenseState | ActivityState =
         boundaryFiber.memoizedState;
-      if (suspenseState !== null) {
+      if (suspenseState !== null && wasDehydrated) {
         retryLane = suspenseState.retryLane;
       }
       break;

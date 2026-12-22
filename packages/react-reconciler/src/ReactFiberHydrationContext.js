@@ -35,6 +35,9 @@ import {
 import {createCapturedValueAtFiber} from './ReactCapturedValue';
 
 import {createFiberFromDehydratedFragment} from './ReactFiber';
+import type {ServerNodes} from './ReactFiberPlainElements';
+
+import {mountPlainChildren} from './ReactFiberPlainElements';
 import {
   shouldSetTextContent,
   supportsHydration,
@@ -490,6 +493,59 @@ function tryToClaimNextHydratableInstance(fiber: Fiber): void {
     throwOnHydrationMismatch(fiber);
   }
 }
+
+// Takes what's in a new element from the server, without fibers. Returns false if that's not
+// what it would render. With fibers, it finds out what's different.
+function hydratePlainChildren(fiber: Fiber): boolean {
+  const nodes = mountPlainChildren(
+    fiber,
+    fiber.stateNode,
+    getHostContext(),
+    serverNodes,
+  );
+  if (nodes === null) {
+    return false;
+  }
+  nextHydratableInstance = null;
+  fiber.updateQueue = nodes;
+  return true;
+}
+
+const serverNodes: ServerNodes = {
+  getNext(parent, previous) {
+    return previous === null
+      ? getFirstHydratableChild(parent)
+      : getNextHydratableSibling(previous);
+  },
+  claim(next, child, parentProps, hostContext, fiber) {
+    if (typeof child !== 'object') {
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      const text = '' + child;
+      const textInstance = canHydrateTextInstance(next, text, false);
+      return textInstance !== null &&
+        (!__DEV__ ||
+          diffHydratedTextForDevWarnings(textInstance, text, parentProps) ===
+            null) &&
+        hydrateTextInstance(textInstance, text, fiber, parentProps)
+        ? textInstance
+        : null;
+    }
+    const {type, props} = child;
+    const instance = canHydrateInstance(next, type, props, false);
+    return instance !== null &&
+      (!__DEV__ ||
+        (validateHydratableInstance(type, props, hostContext) &&
+          diffHydratedPropsForDevWarnings(
+            instance,
+            type,
+            props,
+            hostContext,
+          ) === null)) &&
+      hydrateInstance(instance, type, props, hostContext, fiber)
+      ? instance
+      : null;
+  },
+};
 
 function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {
   const text = fiber.pendingProps;
@@ -960,6 +1016,7 @@ export {
   claimHydratableSingleton,
   tryToClaimNextHydratableInstance,
   tryToClaimNextHydratableTextInstance,
+  hydratePlainChildren,
   claimNextHydratableActivityInstance,
   claimNextHydratableSuspenseInstance,
   prepareToHydrateHostInstance,

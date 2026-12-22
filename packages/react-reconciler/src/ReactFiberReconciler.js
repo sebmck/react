@@ -132,6 +132,7 @@ export {
 import {getLabelForLane, TotalLanes} from 'react-reconciler/src/ReactFiberLane';
 import {registerDefaultIndicator} from './ReactFiberAsyncAction';
 import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {getFirstStandIn} from './ReactFiberPlainElements';
 
 type OpaqueRoot = FiberRoot;
 
@@ -901,6 +902,8 @@ export function injectIntoDevTools(): boolean {
   };
   // What an update changed without a fiber.
   internals.forEachDirectUpdate = forEachDirectUpdate;
+  // Elements that have no fiber get one for this.
+  internals.getFirstStandIn = getFirstStandIn;
   // $FlowFixMe[invalid-compare]
   if (extraDevToolsConfig !== null) {
     internals.rendererConfig = extraDevToolsConfig as RendererInspectionConfig;

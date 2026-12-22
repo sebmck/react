@@ -175,6 +175,31 @@ ReactDOMHydrationRoot.prototype.unmount = ReactDOMRoot.prototype.unmount =
     }
   };
 
+function readRootOptions(options: any) {
+  const {
+    unstable_strictMode,
+    identifierPrefix = '',
+    onUncaughtError = defaultOnUncaughtError,
+    onCaughtError = defaultOnCaughtError,
+    onRecoverableError = defaultOnRecoverableError,
+    onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator,
+    unstable_transitionCallbacks: transitionCallbacks = null,
+    formState = null,
+  } = options || {};
+  return {
+    isStrictMode: unstable_strictMode === true,
+    identifierPrefix,
+    onUncaughtError,
+    onCaughtError,
+    onRecoverableError,
+    onDefaultTransitionIndicator: enableDefaultTransitionIndicator
+      ? onDefaultTransitionIndicator
+      : defaultOnDefaultTransitionIndicator,
+    transitionCallbacks,
+    formState,
+  };
+}
+
 export function createRoot(
   container: Element | Document | DocumentFragment,
   options?: CreateRootOptions,
@@ -185,18 +210,9 @@ export function createRoot(
 
   warnIfReactDOMContainerInDEV(container);
 
-  const concurrentUpdatesByDefaultOverride = false;
-  let isStrictMode = false;
-  let identifierPrefix = '';
-  let onUncaughtError = defaultOnUncaughtError;
-  let onCaughtError = defaultOnCaughtError;
-  let onRecoverableError = defaultOnRecoverableError;
-  let onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator;
-  let transitionCallbacks = null;
-
-  // $FlowFixMe[invalid-compare]
-  if (options !== null && options !== undefined) {
-    if (__DEV__) {
+  if (__DEV__) {
+    // $FlowFixMe[invalid-compare]
+    if (options !== null && options !== undefined) {
       if ((options as any).hydrate) {
         console.warn(
           'hydrate through createRoot is deprecated. Use ReactDOMClient.hydrateRoot(container, <App />) instead.',
@@ -218,37 +234,23 @@ export function createRoot(
         }
       }
     }
-    if (options.unstable_strictMode === true) {
-      isStrictMode = true;
-    }
-    if (options.identifierPrefix !== undefined) {
-      identifierPrefix = options.identifierPrefix;
-    }
-    if (options.onUncaughtError !== undefined) {
-      onUncaughtError = options.onUncaughtError;
-    }
-    if (options.onCaughtError !== undefined) {
-      onCaughtError = options.onCaughtError;
-    }
-    if (options.onRecoverableError !== undefined) {
-      onRecoverableError = options.onRecoverableError;
-    }
-    if (enableDefaultTransitionIndicator) {
-      if (options.onDefaultTransitionIndicator !== undefined) {
-        onDefaultTransitionIndicator = options.onDefaultTransitionIndicator;
-      }
-    }
-    if (options.unstable_transitionCallbacks !== undefined) {
-      transitionCallbacks = options.unstable_transitionCallbacks;
-    }
   }
 
+  const {
+    isStrictMode,
+    identifierPrefix,
+    onUncaughtError,
+    onCaughtError,
+    onRecoverableError,
+    onDefaultTransitionIndicator,
+    transitionCallbacks,
+  } = readRootOptions(options);
   const root = createContainer(
     container,
     ConcurrentRoot,
     null,
     isStrictMode,
-    concurrentUpdatesByDefaultOverride,
+    false, // concurrentUpdatesByDefaultOverride
     identifierPrefix,
     onUncaughtError,
     onCaughtError,
@@ -307,44 +309,16 @@ export function hydrateRoot(
   // the hydration callbacks.
   const hydrationCallbacks = options != null ? options : null;
 
-  const concurrentUpdatesByDefaultOverride = false;
-  let isStrictMode = false;
-  let identifierPrefix = '';
-  let onUncaughtError = defaultOnUncaughtError;
-  let onCaughtError = defaultOnCaughtError;
-  let onRecoverableError = defaultOnRecoverableError;
-  let onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator;
-  let transitionCallbacks = null;
-  let formState = null;
-  // $FlowFixMe[invalid-compare]
-  if (options !== null && options !== undefined) {
-    if (options.unstable_strictMode === true) {
-      isStrictMode = true;
-    }
-    if (options.identifierPrefix !== undefined) {
-      identifierPrefix = options.identifierPrefix;
-    }
-    if (options.onUncaughtError !== undefined) {
-      onUncaughtError = options.onUncaughtError;
-    }
-    if (options.onCaughtError !== undefined) {
-      onCaughtError = options.onCaughtError;
-    }
-    if (options.onRecoverableError !== undefined) {
-      onRecoverableError = options.onRecoverableError;
-    }
-    if (enableDefaultTransitionIndicator) {
-      if (options.onDefaultTransitionIndicator !== undefined) {
-        onDefaultTransitionIndicator = options.onDefaultTransitionIndicator;
-      }
-    }
-    if (options.unstable_transitionCallbacks !== undefined) {
-      transitionCallbacks = options.unstable_transitionCallbacks;
-    }
-    if (options.formState !== undefined) {
-      formState = options.formState;
-    }
-  }
+  const {
+    isStrictMode,
+    identifierPrefix,
+    onUncaughtError,
+    onCaughtError,
+    onRecoverableError,
+    onDefaultTransitionIndicator,
+    transitionCallbacks,
+    formState,
+  } = readRootOptions(options);
 
   enableEventReplaying();
   const root = createHydrationContainer(
@@ -354,7 +328,7 @@ export function hydrateRoot(
     ConcurrentRoot,
     hydrationCallbacks,
     isStrictMode,
-    concurrentUpdatesByDefaultOverride,
+    false, // concurrentUpdatesByDefaultOverride
     identifierPrefix,
     onUncaughtError,
     onCaughtError,

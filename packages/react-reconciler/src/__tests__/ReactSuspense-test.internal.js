@@ -295,7 +295,7 @@ describe('ReactSuspense', () => {
     await act(() => resolveText('B'));
     // By this point, B has resolved.
     // The contents of both should pop in together.
-    assertLog(gate('enableSuspenseThrottleConfig') ? ['A', 'B'] : ['B']);
+    assertLog(['B']);
     expect(container.textContent).toEqual('AB');
   });
 

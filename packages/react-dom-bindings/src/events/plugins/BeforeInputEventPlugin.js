@@ -12,7 +12,6 @@ import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {AnyNativeEvent} from '../../events/PluginModuleType';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
-import type {ReactSyntheticEvent} from '../ReactSyntheticEventType';
 
 import {canUseDOM} from 'shared/ExecutionEnvironment';
 
@@ -26,7 +25,7 @@ import {
   SyntheticCompositionEvent,
   SyntheticInputEvent,
 } from '../SyntheticEvent';
-import {accumulateTwoPhaseListeners} from '../DOMPluginEventSystem';
+import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 
 const END_KEYCODES = [9, 13, 27, 32]; // Tab, Return, Esc, Space
 const START_KEYCODE = 229;
@@ -227,25 +226,23 @@ function extractCompositionEvent(
     }
   }
 
-  const listeners = accumulateTwoPhaseListeners(targetInst, eventType);
-  if (listeners.length > 0) {
-    const event: ReactSyntheticEvent = new SyntheticCompositionEvent(
-      eventType,
-      domEventName,
-      null,
-      nativeEvent,
-      nativeEventTarget,
-    );
-    dispatchQueue.push({event, listeners});
+  const event = queueTwoPhaseEvent(
+    dispatchQueue,
+    targetInst,
+    SyntheticCompositionEvent,
+    eventType,
+    domEventName,
+    nativeEvent,
+    nativeEventTarget,
+  );
+  if (event !== null) {
     if (fallbackData) {
       // Inject data generated from fallback path into the synthetic event.
       // This matches the property of native CompositionEventInterface.
-      // $FlowFixMe[incompatible-use]
       event.data = fallbackData;
     } else {
       const customData = getDataFromCustomEvent(nativeEvent);
       if (customData !== null) {
-        // $FlowFixMe[incompatible-use]
         event.data = customData;
       }
     }
@@ -399,17 +396,16 @@ function extractBeforeInputEvent(
     return null;
   }
 
-  const listeners = accumulateTwoPhaseListeners(targetInst, 'onBeforeInput');
-  if (listeners.length > 0) {
-    const event: ReactSyntheticEvent = new SyntheticInputEvent(
-      'onBeforeInput',
-      'beforeinput',
-      null,
-      nativeEvent,
-      nativeEventTarget,
-    );
-    dispatchQueue.push({event, listeners});
-    // $FlowFixMe[incompatible-use]
+  const event = queueTwoPhaseEvent(
+    dispatchQueue,
+    targetInst,
+    SyntheticInputEvent,
+    'onBeforeInput',
+    'beforeinput',
+    nativeEvent,
+    nativeEventTarget,
+  );
+  if (event !== null) {
     event.data = chars;
   }
 }

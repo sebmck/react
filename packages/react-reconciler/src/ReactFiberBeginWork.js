@@ -96,6 +96,7 @@ import {
   ViewTransitionNamedStatic,
   ViewTransitionNamedMount,
   LayoutStatic,
+  HostUpdate,
 } from './ReactFiberFlags';
 import {
   disableLegacyContext,
@@ -154,8 +155,17 @@ import {
   getBumpedLaneForHydration,
   pickArbitraryLane,
   getLaneInstancesOfRunningActions,
+  isGestureRender,
 } from './ReactFiberLane';
 import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  NoPlainNodes,
+  PlainNeedsFibers,
+  PlainUpdated,
+  comparePlainChildren,
+  getPlainNodes,
+  hasPlainChildren,
+} from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
   markStructureChanged,
@@ -2164,6 +2174,33 @@ function updateHostComponent(
   }
 
   markRef(current, workInProgress);
+  if (current === null) {
+    if (hasPlainChildren(type, nextProps)) {
+      if (!getIsHydrating()) {
+        // They're created when it completes.
+        workInProgress.updateQueue = NoPlainNodes;
+        return null;
+      }
+      if (hydration.hydratePlainChildren(workInProgress)) {
+        return null;
+      }
+    }
+  } else if (getPlainNodes(current) !== null) {
+    const status = comparePlainChildren(
+      current,
+      nextProps.children,
+      // It clones what changed.
+      !isGestureRender(renderLanes),
+    );
+    if (status !== PlainNeedsFibers) {
+      if (status === PlainUpdated) {
+        workInProgress.flags |= HostUpdate;
+      }
+      return null;
+    }
+    workInProgress.child = current.child;
+    workInProgress.updateQueue = null;
+  }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }
@@ -3234,7 +3271,12 @@ export function updateDehydratedSuspenseComponent(
         didPrimaryChildrenDefer,
         renderLanes,
       );
-      workInProgress.memoizedState = SUSPENDED_MARKER;
+      // What it already waited for can retry before the fallback is painted. That's only
+      // for this fallback, so if it begins again, it's like every other one.
+      workInProgress.memoizedState = {
+        ...SUSPENDED_MARKER,
+        retryLane: suspenseState.retryLane,
+      };
       return bailoutOffscreenComponent(null, primaryChildFragment);
     }
   }

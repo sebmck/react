@@ -1144,9 +1144,7 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       expect(ReactNoop).toMatchRenderedOutput(<span prop="Loading..." />);
 
       // Restart and render the complete content.
-      await waitForAll(
-        gate(flags => !flags.enableSuspenseThrottleConfig) ? ['B'] : ['A', 'B'],
-      );
+      await waitForAll(['B']);
 
       if (gate(flags => flags.alwaysThrottleRetries)) {
         // Correct behavior:

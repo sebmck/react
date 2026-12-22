@@ -244,8 +244,12 @@ function restoreViewTransitionOnHostInstances(
   }
   while (child !== null) {
     if (child.tag === HostComponent) {
-      const instance: Instance = child.stateNode;
-      restoreViewTransitionName(instance, child.memoizedProps);
+      const instance: Instance | null = child.stateNode;
+      // If it was removed in this commit, it's still in the previous list of children,
+      // but there's nothing left to restore.
+      if (instance !== null) {
+        restoreViewTransitionName(instance, child.memoizedProps);
+      }
     } else if (isHiddenOffscreen(child)) {
       // Skip any hidden subtrees. They were or are effectively not there.
     } else if (

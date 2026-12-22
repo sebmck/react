@@ -170,6 +170,7 @@ export type ReactRenderer = {
   dispatcherRef?: CurrentDispatcherRef,
   // Only injected if each node has one permanent fiber.
   forEachDirectUpdate?: ForEachDirectUpdate,
+  getFirstStandIn?: (fiber: Fiber) => Fiber | null,
   // Only injected by React v16.9+ in DEV mode.
   // Enables DevTools to append owners-only component stack to error messages.
   getCurrentFiber?: (() => Fiber | null) | null,

@@ -9,6 +9,7 @@
 
 import type {ReactContext, Thenable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {RetryQueue} from './ReactFiberSuspenseComponent';
@@ -61,6 +62,8 @@ import {
   PlacementDEV,
   ScheduleRetry,
   ShouldCapture,
+  Snapshot,
+  StaticMask,
   StoreConsistency,
 } from './ReactFiberFlags';
 import {
@@ -128,6 +131,8 @@ export type PausedRender = {
   entangledLanes: Lanes,
   skippedLanes: Lanes,
   deferredLane: Lane,
+  // enableSuspenseThrottleConfig only. When the boundaries that finished can be shown.
+  revealTimes: RevealTimes | null,
   // The number of the last change when the tree was first paused.
   startedAt: number,
   // Nodes that rendered again after that, and the last change at that time. A render
@@ -159,10 +164,20 @@ export type PausedRender = {
   mustStartOver: boolean,
 };
 
+export type RevealTimes = {
+  prewarm: number,
+  first: number,
+  last: number,
+  hasSuspenseListRetry: boolean,
+};
+
+// Showing the fallback only changes these. The primary child stays as it is, because
+// it gets another fiber.
 type SuspenseBoundaryCheckpoint = {
-  boundary: {[string]: any},
   primaryChild: Fiber,
-  primaryChildFields: {[string]: any},
+  flags: Flags,
+  childLanes: Lanes,
+  actualDuration: number | void,
 };
 
 export let lastChange: number = 0;
@@ -248,6 +263,7 @@ export function getAttempt(): PausedRender {
       entangledLanes: NoLanes,
       skippedLanes: NoLanes,
       deferredLane: NoLane,
+      revealTimes: null,
       startedAt: lastChange,
       renderedAt: new WeakMap(),
       incomplete: new WeakSet(),
@@ -479,24 +495,6 @@ function markNotStarted(
   }
 }
 
-function copyFields(fiber: Fiber): {[string]: any} {
-  const fields: {[string]: any} = {};
-  for (const key in fiber) {
-    if (key !== 'alternate') {
-      fields[key] = (fiber as any)[key];
-    }
-  }
-  return fields;
-}
-
-function restoreFields(fiber: Fiber, fields: {[string]: any}): void {
-  for (const key in fields) {
-    (fiber as any)[key] = fields[key];
-  }
-  // From the point where something inside of it had suspended.
-  fiber.flags &= ~(DidCapture | ShouldCapture | ScheduleRetry | Incomplete);
-}
-
 function isDehydrated(boundary: Fiber | null): boolean {
   return (
     boundary !== null &&
@@ -536,9 +534,10 @@ export function markCaptured(boundary: Fiber): void {
     canContinueInside(boundary)
   ) {
     boundaries.set(boundary, {
-      boundary: copyFields(boundary),
       primaryChild,
-      primaryChildFields: copyFields(primaryChild),
+      flags: boundary.flags,
+      childLanes: boundary.childLanes,
+      actualDuration: boundary.actualDuration,
     });
   } else {
     boundariesToRestart.add(boundary);
@@ -571,15 +570,24 @@ export function pauseRender(
   }
   const visited: Set<Fiber | null> = new Set();
   // Go back to before the fallbacks were shown.
-  boundaries.forEach(({boundary, primaryChild, primaryChildFields}, fiber) => {
-    // A SuspenseList adds its rows to the others only after they rendered.
-    const sibling = fiber.sibling;
-    restoreFields(fiber, boundary);
-    fiber.sibling = sibling;
+  boundaries.forEach((checkpoint, fiber) => {
+    const {primaryChild} = checkpoint;
+    // From the point where something inside of them had suspended.
+    const flagsOfSuspended =
+      DidCapture | ShouldCapture | ScheduleRetry | Incomplete;
+    fiber.child = primaryChild;
+    fiber.memoizedState = null;
+    fiber.flags = checkpoint.flags & ~flagsOfSuspended;
+    fiber.subtreeFlags = NoFlags;
+    fiber.childLanes = checkpoint.childLanes;
+    if (enableProfilerTimer) {
+      fiber.actualDuration = checkpoint.actualDuration;
+    }
     // These were set so that it would begin again and show the fallback.
     fiber.lanes = NoLanes;
     fiber.updateQueue = null;
-    restoreFields(primaryChild, primaryChildFields);
+    fiber.deletions = null;
+    primaryChild.flags &= ~flagsOfSuspended;
     if (primaryChild.alternate !== null) {
       // It got another fiber when the fallback was rendered.
       primaryChild.alternate.alternate = primaryChild;
@@ -1507,6 +1515,11 @@ export function getResumedWorkStatus(
     // The lanes that this marked in the current tree may be gone.
     (DidPropagateContext | Incomplete | ShouldCapture)
   );
+  // It may have completed before. What its children did then doesn't count if they begin
+  // again, only what's in the list. The rest is found out when it completes.
+  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
+    ? StaticMask | Snapshot
+    : NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

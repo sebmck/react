@@ -298,7 +298,19 @@ export function createTreeTools(
   const fiberToUid: WeakMap<Fiber, string> = new WeakMap();
   // A root may not have run its passive effects yet. Until then, its tree doesn't
   // have the children that didn't change.
-  const {markCommitted, getFirstChild, getSibling} = createCommittedTree();
+  // Each renderer creates the fibers of its own elements that have none.
+  let currentInternals: RendererInternals | null = null;
+  const {markCommitted, getFirstChild, getSibling} = createCommittedTree(
+    undefined,
+    fiber =>
+      currentInternals !== null && currentInternals.getFirstStandIn
+        ? currentInternals.getFirstStandIn(fiber)
+        : null,
+  );
+  function startAtRoot(internals: RendererInternals, root: Fiber): void {
+    currentInternals = internals;
+    markCommitted(root);
+  }
   let nextId: number = 0;
 
   function getUid(anyFiber: Fiber): string {
@@ -389,7 +401,7 @@ export function createTreeTools(
       }
       // eslint-disable-next-line no-for-of-loops/no-for-of-loops
       for (const root of roots) {
-        markCommitted(root.current);
+        startAtRoot(internals, root.current);
         const fiber = findByUid(root.current, uid);
         if (fiber != null) return {fiber, internals, error: null};
       }
@@ -536,7 +548,7 @@ export function createTreeTools(
         return {error: 'Missing internals for renderer ' + rendererID};
       }
       roots.forEach(root => {
-        markCommitted(root.current);
+        startAtRoot(internals, root.current);
         collectNodes(internals, root.current, depth, 0, nodes);
       });
     }
@@ -594,7 +606,7 @@ export function createTreeTools(
       // eslint-disable-next-line no-for-of-loops/no-for-of-loops
       for (const root of roots) {
         sawRoot = true;
-        markCommitted(root.current);
+        startAtRoot(internals, root.current);
         const hostFiber = findByHostInstance(
           internals,
           root.current,
@@ -671,7 +683,7 @@ export function createTreeTools(
           return {error: 'Missing internals for renderer ' + rendererID};
         }
         roots.forEach(root => {
-          markCommitted(root.current);
+          startAtRoot(internals, root.current);
           collectMatches(internals, root.current, query, allMatches);
         });
       }

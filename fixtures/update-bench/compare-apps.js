@@ -80,6 +80,7 @@ const esbuild = require('esbuild');
 const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {findBuilds} = require('./builds');
+const {createClock} = require('./src/compare-runs');
 
 const EXTRA_FEATURES = [
   'portal',
@@ -1123,9 +1124,11 @@ async function loadVersion(name, folder) {
 
 // React expects a browser, so this puts the globals it uses in place. Returns a
 // function that puts the previous ones back.
-function installGlobals(window, reportError) {
+function installGlobals(window, clock, reportError) {
   window.reportError = reportError;
   const globals = {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
     window,
     self: window,
     document: window.document,
@@ -1161,14 +1164,14 @@ async function waitForMicrotasks(count = 3) {
 
 // Does all the work that's left, including what's started by promises and what
 // waits for a while, like retries of Suspense boundaries.
-async function finishAllWork({Scheduler}) {
+async function finishAllWork({Scheduler, clock}) {
   for (let i = 0; i < 8; i++) {
     Scheduler.unstable_flushAllWithoutAsserting();
     Scheduler.unstable_clearLog();
     await waitForMicrotasks(6);
     await new Promise(resolve => setImmediate(resolve));
     Scheduler.unstable_advanceTime(600);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    clock.runDueTimers();
   }
 }
 
@@ -1178,8 +1181,11 @@ function saveStep(session, description) {
   const inputs = [...window.document.querySelectorAll('input')];
   session.steps.push({
     description,
-    // A view transition leaves an empty style where it only measured something.
-    html: window.document.body.innerHTML.replaceAll(' style=""', ''),
+    html: window.document.body.innerHTML
+      // A view transition leaves an empty style where it only measured something.
+      .replaceAll(' style=""', '')
+      // It's always important. jsdom only writes that once the style changes again.
+      .replaceAll('display: none !important', 'display: none'),
     inputs: inputs.map(
       input => `${input.value} ${input.checked} ${input.disabled}`
     ),
@@ -1489,7 +1495,8 @@ async function runApp(version, seed, options) {
     {pretendToBeVisual: true}
   );
   const reportedErrors = [];
-  const restoreGlobals = installGlobals(window, error => {
+  const clock = createClock(() => session.Scheduler.unstable_now());
+  const restoreGlobals = installGlobals(window, clock, error => {
     reportedErrors.push(String((error && error.message) || error));
   });
   const random = createRandom(seed);
@@ -1497,6 +1504,7 @@ async function runApp(version, seed, options) {
   const session = {
     ...version.createReact(),
     window,
+    clock,
     // The steps continue with the random numbers that come after the app's.
     random,
     options,

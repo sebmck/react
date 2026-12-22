@@ -49,6 +49,7 @@ if (__DEV__) {
 export {
   Children,
   REACT_ACTIVITY_TYPE as Activity,
+  REACT_ACTIVITY_TYPE as unstable_Activity,
   REACT_FRAGMENT_TYPE as Fragment,
   REACT_PROFILER_TYPE as Profiler,
   REACT_STRICT_MODE_TYPE as StrictMode,
@@ -72,5 +73,6 @@ export {
   version,
   captureOwnerStack, // DEV-only
   // Experimental
+  REACT_SUSPENSE_LIST_TYPE as SuspenseList,
   REACT_SUSPENSE_LIST_TYPE as unstable_SuspenseList,
 };

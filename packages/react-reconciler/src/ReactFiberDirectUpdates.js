@@ -74,6 +74,11 @@ import {
   StaticMask,
   Update,
 } from './ReactFiberFlags';
+import {
+  PlainNeedsFibers,
+  PlainUpdated,
+  comparePlainChildren,
+} from './ReactFiberPlainElements';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
@@ -372,9 +377,9 @@ function updateElement(
     return NeedsFiber;
   }
   if (comparedDepth >= MAX_COMPARED_DEPTH) {
-    // It goes on from the fiber of this one.
-    fiber.mode &= ~NeedsFiberOnceMode;
-    return NeedsFiber;
+    // It goes on from the fiber of this one. What's around it will be as deep the next
+    // time, so then it gets fibers right away, instead of being compared first.
+    return AlwaysNeedsFiber;
   }
   comparedDepth++;
   const status = canUpdateRefDirectly(fiber, nextRef)
@@ -486,11 +491,11 @@ const MAX_ADDED_AT_ONCE = 200;
 let addedElements: number = 0;
 let didAddDirectly: boolean = false;
 
-export function canAddElement(): boolean {
+export function canAddElement(count: number = 1): boolean {
   if (shouldPauseComparing()) {
     return false;
   }
-  addedElements++;
+  addedElements += count;
   return addedElements <= MAX_ADDED_AT_ONCE || !canPauseRender();
 }
 
@@ -506,34 +511,44 @@ function pushAdded(added: Fiber, parent: Fiber): void {
 }
 
 // What a parent removes goes before everything else in it, followed by the ones that have
-// another index now. So what it adds after that can go by the index.
-function insertChangedChildren(
-  start: number,
+// another index now. So what it adds after that can go by the index. But that's only
+// known once the list has everything in the parent. Making place for it right away would
+// move all of that again for each parent around it. So it's added at the end, in one go.
+type ChangedChildren = {
+  // Where it goes in the list.
+  position: number,
   parent: Fiber,
   removed: Array<Fiber>,
   // Each one is followed by its next index.
   reindexed: Array<any>,
-): void {
-  const length = (removed.length + reindexed.length / 2) * DirectUpdateLength;
-  for (let i = endOfUpdates - 1; i >= start; i--) {
-    comparedUpdates[i + length] = comparedUpdates[i];
+};
+const changedChildren: Array<ChangedChildren> = [];
+
+function addChangedChildren(updates: DirectUpdates): DirectUpdates {
+  if (changedChildren.length === 0) {
+    return updates;
   }
-  endOfUpdates += length;
-  let position = start;
-  for (let i = 0; i < removed.length; i++) {
-    comparedUpdates[position++] = removed[i];
-    comparedUpdates[position++] = parent;
-    comparedUpdates[position++] = null;
-    comparedUpdates[position++] = Removed;
-    comparedUpdates[position++] = undefined;
+  // Parents come after what's inside of them, but at the same place, they go first.
+  changedChildren.reverse();
+  changedChildren.sort((a, b) => a.position - b.position);
+  const result: DirectUpdates = [];
+  let next = 0;
+  for (let i = 0; i < changedChildren.length; i++) {
+    const {position, parent, removed, reindexed} = changedChildren[i];
+    while (next < position) {
+      result.push(updates[next++]);
+    }
+    for (let j = 0; j < removed.length; j++) {
+      result.push(removed[j], parent, null, Removed, undefined);
+    }
+    for (let j = 0; j < reindexed.length; j += 2) {
+      result.push(reindexed[j], parent, null, Reindexed, reindexed[j + 1]);
+    }
   }
-  for (let i = 0; i < reindexed.length; i += 2) {
-    comparedUpdates[position++] = reindexed[i];
-    comparedUpdates[position++] = parent;
-    comparedUpdates[position++] = null;
-    comparedUpdates[position++] = Reindexed;
-    comparedUpdates[position++] = reindexed[i + 1];
+  while (next < updates.length) {
+    result.push(updates[next++]);
   }
+  return result;
 }
 
 // Comparing and adding is a lot faster than rendering, but it also adds up.
@@ -575,26 +590,29 @@ function updateChangedElement(
   }
 
   let didChildrenChange = false;
+  const hasTextContent = shouldSetTextContent(fiber.type, nextProps);
   if (
     isText(prevChildren) !== isText(nextChildren) ||
-    shouldSetTextContent(fiber.type, prevProps) !==
-      shouldSetTextContent(fiber.type, nextProps)
+    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent
   ) {
     return NeedsFiber;
   }
-  if (
-    isText(nextChildren) &&
-    fiber.child === null &&
-    shouldSetTextContent(fiber.type, nextProps)
-  ) {
-    // It's a property of the element. In other renderers, it's a child.
+  if (hasTextContent && fiber.child === null) {
+    // It's a property of the element. In other renderers, it's a child. A <textarea>
+    // or <noscript> never has other children, also if they aren't text.
     didChildrenChange = prevChildren !== nextChildren;
   } else if (prevChildren !== nextChildren) {
-    const status = updateChildren(fiber, nextChildren);
-    if (status > UpdatedDirectly) {
-      return status;
+    const plainStatus = comparePlainChildren(fiber, nextChildren, true);
+    if (plainStatus === PlainNeedsFibers) {
+      const status = updateChildren(fiber, nextChildren);
+      if (status > UpdatedDirectly) {
+        return status;
+      }
+      didChildrenChange = status === UpdatedDirectly;
+    } else if (plainStatus === PlainUpdated) {
+      flagsOfUpdates |= HostUpdate;
+      didChildrenChange = true;
     }
-    didChildrenChange = status === UpdatedDirectly;
   } else if (getStatusOfUnchangedChildren(fiber) !== Unchanged) {
     return NeedsFiber;
   }
@@ -1071,7 +1089,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
     child = child.sibling;
   }
   if (removed !== NONE || reindexed !== NONE) {
-    insertChangedChildren(start, parent, removed, reindexed);
+    changedChildren.push({position: start, parent, removed, reindexed});
     return UpdatedDirectly;
   }
   return status;
@@ -1193,6 +1211,7 @@ export function releaseComparedFibers(): void {
   if (comparedUpdates.length !== 0) {
     comparedUpdates = [];
   }
+  changedChildren.length = 0;
   ownerOfList = null as any;
 }
 
@@ -1210,6 +1229,7 @@ export function startDirectUpdates(
   addedElements = 0;
   comparedDepth = 0;
   endOfUpdates = 0;
+  changedChildren.length = 0;
   flagsOfUpdates = staticFlagsOfUpdates = NoFlags;
 }
 
@@ -1221,9 +1241,9 @@ export function abandonDirectUpdates(): void {
 // Gives the list to the fiber that updates them when it commits. Returns false if
 // something that was added couldn't be created.
 export function finishDirectUpdates(workInProgress: Fiber): boolean {
-  if (endOfUpdates > 0) {
+  if (endOfUpdates > 0 || changedChildren.length > 0) {
     comparedUpdates.length = endOfUpdates;
-    setDirectUpdates(workInProgress, comparedUpdates);
+    setDirectUpdates(workInProgress, addChangedChildren(comparedUpdates));
     workInProgress.flags |= DirectUpdate;
     comparedUpdates = [];
   }
@@ -1245,6 +1265,7 @@ export function updateDirectly(
   canRenderNow = isBeforeFibers;
   didCompareProps = areDifferent;
   const start = endOfUpdates;
+  const changedBefore = changedChildren.length;
   const prevFlags = flagsOfUpdates;
   const prevStaticFlags = staticFlagsOfUpdates;
   const status = updateNode(child, nextProps, nextRef);
@@ -1253,6 +1274,7 @@ export function updateDirectly(
   if (status > UpdatedDirectly) {
     keepEarlyRenders(comparedUpdates, start, endOfUpdates);
     endOfUpdates = start;
+    changedChildren.length = changedBefore;
     flagsOfUpdates = prevFlags;
     staticFlagsOfUpdates = prevStaticFlags;
     return false;

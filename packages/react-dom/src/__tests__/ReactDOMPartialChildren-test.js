@@ -48,6 +48,96 @@ describe('ReactDOMPartialChildren', () => {
     );
   }
 
+  it('visits a few updated rows in tree order without scanning the list', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const setters = [];
+    const effects = [];
+    function Row({index}) {
+      const [value, setValue] = React.useState(0);
+      setters[index] = setValue;
+      React.useLayoutEffect(() => {
+        effects.push(index);
+      });
+      return <li>{value}</li>;
+    }
+    const rows = Array.from({length: 500}, (_, i) => <Row key={i} index={i} />);
+    await act(() => root.render(<ul>{rows}</ul>));
+    const list = container.firstChild;
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    let reads = 0;
+    let row = list[key].child;
+    while (row !== null) {
+      let lanes = row.lanes;
+      Object.defineProperty(row, 'lanes', {
+        get() {
+          reads++;
+          return lanes;
+        },
+        set(next) {
+          lanes = next;
+        },
+      });
+      row = row.sibling;
+    }
+    effects.length = 0;
+    await act(() => {
+      setters[499](1);
+      setters[0](2);
+      setters[245](3);
+      setters[499](4);
+    });
+    expect(effects).toEqual([0, 245, 499]);
+    expect(list.firstChild.textContent).toBe('2');
+    expect(list.children[245].textContent).toBe('3');
+    expect(list.lastChild.textContent).toBe('4');
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(100);
+
+    // An update near the start shouldn't have to scan the list either.
+    reads = 0;
+    await act(() => setters[0](5));
+    expect(list.firstChild.textContent).toBe('5');
+    expect(reads).toBeLessThan(100);
+    await act(() => root.unmount());
+  });
+
+  it('keeps pending rows across an urgent update and a reorder', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const setters = [];
+    function Row({index}) {
+      const [value, setValue] = React.useState(0);
+      setters[index] = setValue;
+      return <li>{value}</li>;
+    }
+    const rows = Array.from({length: 100}, (_, i) => <Row key={i} index={i} />);
+    await act(() => root.render(<ul>{rows}</ul>));
+    const list = container.firstChild;
+    const first = list.firstChild;
+    const last = list.lastChild;
+    await act(() => {
+      React.startTransition(() => {
+        setters[99](1);
+        setters[0](2);
+      });
+      ReactDOM.flushSync(() => setters[50](3));
+      expect(list.children[50].textContent).toBe('3');
+      expect(first.textContent).toBe('0');
+      expect(last.textContent).toBe('0');
+      ReactDOM.flushSync(() => root.render(<ul>{rows.slice().reverse()}</ul>));
+    });
+    expect(list.firstChild).toBe(last);
+    expect(list.lastChild).toBe(first);
+    expect(last.textContent).toBe('1');
+    expect(first.textContent).toBe('2');
+    expect(list.children[49].textContent).toBe('3');
+
+    // A dense update falls back to the regular walk in the new order.
+    await act(() => setters.forEach((set, i) => set(i)));
+    const values = Array.from(list.children, child => +child.textContent);
+    expect(values).toEqual(rows.map((_, i) => 99 - i));
+    await act(() => root.unmount());
+  });
+
   it('finds the first DOM node in a layout effect if that did not change', async () => {
     const {findDOMNode} =
       ReactDOM.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;

@@ -101,6 +101,9 @@ export type CommittedTree = {
 // Each renderer has its own, because it's them who number the renders.
 export function createCommittedTree(
   forEachDirectUpdate: ForEachDirectUpdate | void,
+  // Elements that only have elements and text in them have no fibers for those. React creates
+  // them when this is called, and returns the first one.
+  getFirstStandIn: ((fiber: Fiber) => Fiber | null) | void,
 ): CommittedTree {
   let committedId: number | null = null;
   const directUpdates: Map<Fiber, DirectUpdate> = new Map();
@@ -200,13 +203,29 @@ export function createCommittedTree(
     return update !== undefined ? update.previousFiber : previousFiber;
   }
 
+  function didStandInsChange(previousFiber: Fiber, fiber: Fiber): boolean {
+    return (
+      fiber.child === null &&
+      getFirstStandIn !== undefined &&
+      previousFiber.memoizedProps !== fiber.memoizedProps &&
+      getFirstStandIn(fiber) !== null
+    );
+  }
+
   function didChildrenChange(previousFiber: Fiber, fiber: Fiber): boolean {
     const update = directUpdates.get(fiber);
     if (update !== undefined) {
-      return update.didChildrenChange;
+      return (
+        update.didChildrenChange ||
+        didStandInsChange(update.previousFiber, fiber)
+      );
     }
     const didUpdate = trackDirectUpdates(fiber);
-    return didUpdate || fiber.child !== previousFiber.child;
+    return (
+      didUpdate ||
+      fiber.child !== previousFiber.child ||
+      didStandInsChange(previousFiber, fiber)
+    );
   }
 
   function getActualDuration(fiber: Fiber): number | null {
@@ -230,7 +249,9 @@ export function createCommittedTree(
       const child = getPermanentFiber(parent).child;
       return child === null ? null : getLatestFiber(child);
     }
-    return parent.child;
+    return parent.child === null && getFirstStandIn !== undefined
+      ? getFirstStandIn(parent)
+      : parent.child;
   }
 
   function getSibling(fiber: Fiber): Fiber | null {
