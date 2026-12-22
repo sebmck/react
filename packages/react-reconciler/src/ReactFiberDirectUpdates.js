@@ -704,6 +704,7 @@ function updateComponent(
   if (fiber.tag === SimpleMemoComponent && shallowEqual(prevProps, nextProps)) {
     return getStatusOfUnchanged(fiber);
   }
+  const previousWork = fiber.alternate;
   const work = renderEarly(
     fiber,
     nextProps,
@@ -723,8 +724,12 @@ function updateComponent(
       ? getStatusOfUnchangedChildren(fiber)
       : updateChildren(fiber, children);
   if (status <= UpdatedDirectly) {
-    // It isn't a part of the tree.
-    fiber.alternate = null;
+    // It isn't a part of the tree. If a paused render worked on this node, that one
+    // still is, and has to find it when it continues. See connectToPermanent.
+    fiber.alternate =
+      previousWork !== null && isPausedRenderId(previousWork.renderId)
+        ? previousWork
+        : null;
   }
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }

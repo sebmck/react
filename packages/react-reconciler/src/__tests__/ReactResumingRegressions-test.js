@@ -43,6 +43,78 @@ describe('ReactResumingRegressions', () => {
     waitForAll = InternalTestUtils.waitForAll;
   });
 
+  // Seed 301698. In development, React checks this and logs an error.
+  it('continues with a node that an urgent render also worked on, but not its parent', async () => {
+    let setInner;
+    let setOuter;
+    let setData;
+    let finishAction;
+    let resolveData;
+    const data = new Promise(resolve => (resolveData = resolve));
+    function Inner() {
+      const [inner, _setInner] = useState('');
+      setInner = _setInner;
+      return <i>{inner}</i>;
+    }
+    function Outer() {
+      const [outer, _setOuter] = useState('');
+      setOuter = _setOuter;
+      return (
+        <div>
+          {outer}
+          <Inner />
+        </div>
+      );
+    }
+    function Data() {
+      const [hasData, _setData] = useState(false);
+      setData = _setData;
+      return hasData ? <b>{React.use(data)}</b> : <b />;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Outer />
+          <Data />
+        </>,
+      ),
+    );
+
+    // The inner component waits for this action.
+    await act(() =>
+      startTransition(async () => {
+        setInner('inner');
+        await new Promise(resolve => (finishAction = resolve));
+      }),
+    );
+    // This also renders it, without a fiber, and then waits for the data.
+    await act(() =>
+      ReactNoop.flushSync(() => {
+        setOuter('outer');
+        setData(true);
+      }),
+    );
+    await act(() => finishAction());
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>
+          <i>inner</i>
+        </div>
+        <b />
+      </>,
+    );
+    await act(() => resolveData('data'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>
+          outer<i>inner</i>
+        </div>
+        <b>data</b>
+      </>,
+    );
+  });
+
   it('does not include a waiting update in an urgent one to the same state', async () => {
     let setLog;
     let setCount;
