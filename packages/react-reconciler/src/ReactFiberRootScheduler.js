@@ -26,11 +26,11 @@ import {
   SyncLane,
   InputContinuousLane,
   DefaultLane,
-  getHighestPriorityLane,
   getNextLanes,
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
+  getLaneOfTask,
   getLanesInSameGroups,
   getRunningActionLaneOfQueue,
   lanesOfRunningActions,
@@ -474,7 +474,10 @@ function scheduleTaskForRootDuringMicrotask(
   } else {
     // We use the highest priority lane to represent the priority of the callback.
     const existingCallbackPriority = root.callbackPriority;
-    const newCallbackPriority = getHighestPriorityLane(nextLanes);
+    const newCallbackPriority = getLaneOfTask(
+      nextLanes,
+      existingCallbackPriority,
+    );
 
     if (
       newCallbackPriority === existingCallbackPriority &&

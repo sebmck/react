@@ -1492,16 +1492,26 @@ describe('ReactResuming', () => {
 
   describe('several paused transitions', () => {
     // Pages with their own state. Each logs when one of its rows renders.
-    async function setup(names) {
+    async function setup(names, getData = () => null) {
       const set = {};
       function Row({text}) {
         return <Text text={text} />;
+      }
+      function Waiting({name, page}) {
+        const data = page > 0 ? getData(name) : null;
+        if (data !== null) {
+          React.use(data);
+        }
+        return null;
       }
       function Page({name}) {
         const [page, setPage] = useState(0);
         set[name] = setPage;
         return [1, 2, 3].map(n => (
-          <Row key={n} text={`${name}${n}:${page} `} />
+          <React.Fragment key={n}>
+            <Row text={`${name}${n}:${page} `} />
+            {n === 1 ? <Waiting name={name} page={page} /> : null}
+          </React.Fragment>
         ));
       }
       const root = await renderNextToInput(
@@ -1549,53 +1559,32 @@ describe('ReactResuming', () => {
     });
 
     it('keeps two unfinished transitions at the same time', async () => {
-      const {set} = await setup(['A', 'B']);
-      // Go through the lanes, so that the next transition is in the last one
-      // and the one after that starts over at the first, which goes first.
-      let setOther;
-      const other = ReactNoop.createRoot();
-      function Other() {
-        const [, _setOther] = useState(0);
-        setOther = _setOther;
-        return null;
-      }
-      await act(() => other.render(<Other />));
-      const transitionLanes = 10;
-      let paused = null;
-      for (let i = 0; i < transitionLanes && paused === null; i++) {
-        await act(() => startTransition(() => setOther(i)));
-        // Try A in this lane and B in the next.
-        startTransition(() => set.A(v => v + 1));
-        await waitFor([`A1:${i + 1} `]);
-        startTransition(() => set.B(v => v + 1));
-        await null;
-        const log = [];
-        while (log.length < 5) {
-          await waitFor([]);
-          Scheduler.unstable_flushNumberOfYields(1);
-          log.push(...Scheduler.unstable_clearLog());
-          if (log.length === 1 && log[0].startsWith('B')) {
-            // Now both are unfinished. Pause them both.
-            ReactNoop.flushSync(() => setInput('x'));
-            expect(Scheduler.unstable_clearLog()).toEqual([]);
-          }
-        }
-        if (log[0].startsWith('B')) {
-          paused = log;
-        } else {
-          await act(() => {});
-          Scheduler.unstable_clearLog();
-        }
-      }
-      // B went first. Neither of them rendered its first row again.
-      expect(paused).not.toBe(null);
-      expect(paused.map(text => text.slice(0, 2))).toEqual([
-        'B1',
-        'B2',
-        'B3',
-        'A2',
-        'A3',
-      ]);
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      const {root, set} = await setup(['A', 'B'], name =>
+        name === 'B' ? data : null,
+      );
+      // B is older, but waits for data. So A renders meanwhile.
+      startTransition(() => set.B(1));
+      await waitForAll(['B1:1 ', 'B2:1 ', 'B3:1 ']);
+      startTransition(() => set.A(1));
+      await waitFor(['A1:1 ']);
+      // The older one can continue. An urgent update pauses A, so both are unfinished.
+      await act(async () => {
+        resolve();
+        await data;
+        ReactNoop.flushSync(() => setInput('x'));
+        Scheduler.unstable_clearLog();
+        // Neither of them renders a row again that it already had.
+        await waitForAll(['A2:1 ', 'A3:1 ']);
+      });
+      expect(root.getChildrenAsJSX()).toEqual(
+        <>
+          [x]
+          <div>A1:1 A2:1 A3:1 </div>
+          <div>B1:1 B2:1 B3:1 </div>
+        </>,
+      );
     });
   });
 

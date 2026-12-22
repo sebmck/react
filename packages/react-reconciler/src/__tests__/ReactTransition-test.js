@@ -1340,4 +1340,115 @@ describe('ReactTransition', () => {
       </>,
     );
   });
+
+  it('finishes a transition before newer ones, whichever lanes they have', async () => {
+    let setPage;
+    let setOther;
+    let setUrgent;
+    function Page() {
+      const [page, _setPage] = useState(0);
+      setPage = _setPage;
+      return ['A', 'B', 'C'].map(name => (
+        <Text key={name} text={name + page} />
+      ));
+    }
+    function Other() {
+      const [other, _setOther] = useState(0);
+      setOther = _setOther;
+      return <Text text={'Other' + other} />;
+    }
+    function Urgent() {
+      const [urgent, _setUrgent] = useState(0);
+      setUrgent = _setUrgent;
+      return urgent;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Urgent />
+          <Page />
+          <Other />
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+
+    // Each transition gets the next lane, and after the last one, it starts over. So
+    // these go through all the ways in which the lanes can be ordered.
+    for (let i = 1; i <= 20; i++) {
+      await act(async () => {
+        startTransition(() => setPage(i));
+        await waitFor(['A' + i]);
+        startTransition(() => setOther(i));
+        await waitFor(['B' + i]);
+        // After this, React has to pick one of them again.
+        ReactNoop.flushSync(() => setUrgent(i));
+        await waitForPaint(['C' + i]);
+        await waitForAll(['Other' + i]);
+      });
+      // There's an even number of lanes, so the next page doesn't get the same ones.
+      await act(() => startTransition(() => setUrgent(-i)));
+    }
+  });
+
+  it('puts an update behind older transitions if it shares a lane with one that finished', async () => {
+    const setters = [];
+    function Item({index}) {
+      const [value, setValue] = useState(0);
+      setters[index] = setValue;
+      return [1, 2].map(n => <Text key={n} text={`${index}.${n}: ${value}`} />);
+    }
+    const root = ReactNoop.createRoot();
+    const indexes = Array.from({length: 11}, (_, index) => index);
+    await act(() =>
+      root.render(indexes.map(index => <Item key={index} index={index} />)),
+    );
+    Scheduler.unstable_clearLog();
+
+    await act(async () => {
+      // These use all lanes, so the last one has to share the lane of the first.
+      for (let index = 0; index < 10; index++) {
+        startTransition(() => setters[index](1));
+        await null;
+      }
+      await waitFor(['0.1: 1']);
+      startTransition(() => setters[10](1));
+      await null;
+      await waitForAll([
+        '0.2: 1',
+        ...indexes
+          .slice(1)
+          .flatMap(index => [`${index}.1: 1`, `${index}.2: 1`]),
+      ]);
+    });
+  });
+
+  it('finishes a transition that renders with others before it works on another root', async () => {
+    const setters = {};
+    function Page({name}) {
+      const [, setValue] = useState(0);
+      setters[name] = setValue;
+      return [1, 2, 3].map(n => <Text key={n} text={name + n} />);
+    }
+    await act(() => {
+      ReactNoop.createRoot().render(<Page name="A" />);
+      ReactNoop.createRoot().render(<Page name="B" />);
+    });
+    Scheduler.unstable_clearLog();
+
+    // Each time, they get other lanes, until they had all of them.
+    for (let i = 1; i <= 10; i++) {
+      await act(async () => {
+        // Both updates are in the same queue, so they render together.
+        startTransition(() => setters.A(i));
+        await null;
+        startTransition(() => setters.A(-i));
+        await null;
+        startTransition(() => setters.B(i));
+        await waitFor(['A1']);
+        await waitForAll(['A2', 'A3', 'B1', 'B2', 'B3']);
+      });
+    }
+  });
 });
