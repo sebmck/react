@@ -588,6 +588,12 @@ export function pauseRender(
   const visited: Set<Fiber | null> = new Set();
   // Go back to before the fallbacks were shown.
   boundaries.forEach((checkpoint, fiber) => {
+    const permanent = fiber.alternate;
+    if (permanent !== null && permanent.alternate !== fiber) {
+      // It began again with another fiber, for example because a SuspenseList went through
+      // its rows again. So this one isn't a part of the tree anymore.
+      return;
+    }
     const {primaryChild} = checkpoint;
     // From the point where something inside of them had suspended.
     const flagsOfSuspended =
