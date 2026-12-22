@@ -348,6 +348,19 @@ function getBundleTypeFlags(bundleType) {
   };
 }
 
+// Resolves imports of React's own packages like Node does. Otherwise they lead to
+// the ES modules for apps, which only exist after a build.
+function resolveOwnPackages() {
+  return {
+    name: 'resolve-own-packages',
+    resolveId(importee, importer) {
+      return importer && /^react(-dom)?(\/|$)/.test(importee)
+        ? require.resolve(importee)
+        : null;
+    },
+  };
+}
+
 function forbidFBJSImports() {
   return {
     name: 'forbidFBJSImports',
@@ -419,6 +432,7 @@ function getPlugins(
       },
       // Ensure we don't try to bundle any fbjs modules.
       forbidFBJSImports(),
+      resolveOwnPackages(),
       // Use Node resolution mechanism.
       resolve({
         // `external` rollup config takes care of marking builtins as externals
