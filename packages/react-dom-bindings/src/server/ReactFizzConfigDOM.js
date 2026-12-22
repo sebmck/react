@@ -4303,13 +4303,7 @@ export function pushStartInstance(
     case 'object':
       return pushStartObject(target, props, formatContext);
     case 'title':
-      return pushTitle(
-        target,
-        props,
-        renderState,
-        textEmbedded,
-        formatContext,
-      );
+      return pushTitle(target, props, renderState, textEmbedded, formatContext);
     case 'link':
       return pushLink(
         target,

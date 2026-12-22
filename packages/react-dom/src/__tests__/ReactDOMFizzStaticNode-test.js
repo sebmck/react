@@ -672,4 +672,35 @@ describe('ReactDOMFizzStaticNode', () => {
       ),
     ).toBe(0);
   });
+
+  it.each([1, 1000])(
+    'finishes if a fallback still waits when its content is done (%d characters)',
+    async size => {
+      // https://github.com/react/react/issues/37178
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      function Content() {
+        React.use(promise);
+        return 'x'.repeat(size);
+      }
+      let result = null;
+      ReactDOMFizzStatic.prerenderToNodeStream(
+        <main>
+          <Suspense fallback={<InfiniteSuspend />}>
+            <Content />
+          </Suspense>
+        </main>,
+      ).then(value => (result = value));
+      await new Promise(r => setImmediate(r));
+      expect(result).toBe(null);
+      resolve();
+      await new Promise(r => setImmediate(r));
+      await new Promise(r => setImmediate(r));
+      expect(result).not.toBe(null);
+      expect(result.postponed).toBe(null);
+      expect(await readContent(result.prelude)).toBe(
+        `<main><!--$-->${'x'.repeat(size)}<!--/$--></main>`,
+      );
+    },
+  );
 });

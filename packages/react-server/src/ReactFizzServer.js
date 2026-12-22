@@ -1742,6 +1742,9 @@ function renderSuspenseBoundary(
       replaceSuspenseComponentStackWithSuspenseFallbackStack(
         suspenseComponentStack,
       );
+    const parentAbortSet = task.abortSet;
+    addFallbackAbortSet(parentAbortSet, fallbackAbortSet);
+    task.abortSet = fallbackAbortSet;
     try {
       renderNode(request, task, fallback, -1);
       pushSegmentFinale(
@@ -1760,6 +1763,7 @@ function renderSuspenseBoundary(
       }
       throw thrownValue;
     } finally {
+      task.abortSet = parentAbortSet;
       task.blockedSegment = parentSegment;
       task.blockedPreamble = parentPreamble;
       task.keyPath = prevKeyPath;
