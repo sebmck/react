@@ -531,16 +531,17 @@ Also run `yarn test --persistent` after a change to the commit, because React Na
 
 ### Known failures
 
-These aren't caused by this branch. React without our changes fails the same tests with Node 26, except for the last two, which we haven't compared yet. We've just moved to Node 24, the version that React uses, and are checking which ones are left:
+These tests fail on our machines, but not because of this branch. We ran the first four with React without our changes as well, and there they fail too, with Node 24 and 26:
 
-- `ReactClassEquivalence`
-- `ReactDOMFizzServer`: very deep trees
-- `ReactDOMFizzShellHydration`: large component stack
-- `ReactDOMFrameScheduling`: `findDOMNode`
-- `ReactDOMServerPartialHydration`: the gated `LegacyHidden` test
-- `ReactFlightDOMNode`: `Buffer` pool
-- `ReactFlightAsyncDebugInfo`: file reads
-- `ReactFlightDOMEdge`: large sync components, but only if the path of your checkout is long, about 78 characters. The test counts bytes that include file paths
+| Test | What goes wrong |
+| --- | --- |
+| `ReactDOMFizzShellHydration`: large component stack, and sometimes `ReactDOMFizzServer`: very deep trees | They use up the whole stack on purpose. Then `__DEV__` "is not defined", although it is |
+| `ReactDOMFrameScheduling`: `findDOMNode` | It deletes `window`, and our version of jsdom doesn't allow that |
+| `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first |
+| `ReactFlightDOMNode`: three tests of the `Buffer` pool | They expect a pool of 65,536 bytes, and Node's has 65,600 |
+| `ReactClassEquivalence` | It passes, but only if you start it with `yarn test` |
+| `ReactFlightAsyncDebugInfo`: file reads | It fails in some runs and passes in others |
+| `ReactFlightDOMEdge`: large sync components | It counts bytes that include file paths, so it fails if the path of your checkout is long, about 78 characters |
 
 Seven tests of React DevTools fail because of this branch. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
