@@ -19,7 +19,7 @@ import {
   TextInput,
 } from 'react-admin';
 import {createRoot} from 'react-dom/client';
-import {defineApp, find, waitFor} from './define-app';
+import {defineApp, find, type, wait, waitFor} from './define-app';
 
 const cities = ['Rome', 'Oslo', 'Lima'];
 const choices = cities.map(name => ({id: name, name}));
@@ -77,6 +77,11 @@ defineApp({
     return waitFor('tbody tr');
   },
   actions: {
+    // The list waits until nobody types for half a second. Every row still matches.
+    async typing(i) {
+      type('input[name=q]', i % 2 === 0 ? 'P' : '');
+      await wait(700);
+    },
     'checkbox in a row': () =>
       find('tbody tr:nth-child(3) input[type=checkbox]').click(),
     'checkbox for all': () => find('thead input[type=checkbox]').click(),
