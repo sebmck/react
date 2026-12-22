@@ -345,6 +345,7 @@ function getPlugins(
     const needsShortFields =
       needsMinifiedByClosure &&
       isProduction &&
+      process.env.LONG_NAMES !== '1' &&
       (entry === 'react-dom/client' || entry === 'react-dom/profiling');
 
     const getFileTransforms = () => {

@@ -31,9 +31,15 @@ function __field(object, name, line) {
     __report('READ ' + name + ' of ' + Object.prototype.toString.call(object) + ' {' + Object.keys(object).slice(0, 8) + '} in line ' + line);
   return object;
 }
-function __dynamic(object, line) {
+function __assign(assign) {
+  return (target, ...sources) => {
+    if (sources.some(source => __isObject(source) && __ownObjects.has(source))) __own(target);
+    return assign(target, ...sources);
+  };
+}
+function __dynamic(object, line, text) {
   if (__isObject(object) && __ownObjects.has(object))
-    __report('DYNAMIC {' + Object.keys(object).slice(0, 8) + '} in line ' + line);
+    __report('DYNAMIC {' + Object.keys(object).slice(0, 8) + '} in line ' + line + ': ' + text);
   return object;
 }
 `;
@@ -42,11 +48,20 @@ module.exports = function checkInternalFields(code, names, file) {
   const inserts = [];
   const wrap = (node, before, after) => {
     // Inner ones start later and end earlier.
-    inserts.push({position: node.start, order: -node.end, text: before});
-    inserts.push({position: node.end, order: node.start, text: after, isEnd: 1});
+    inserts.push({position: node.start, order: -node.end, text: ' ' + before});
+    inserts.push({
+      position: node.end,
+      order: node.start,
+      text: after,
+      isEnd: 1,
+    });
   };
-  const wrapDynamic = node =>
-    wrap(node, '__dynamic(', `, ${node.loc.start.line})`);
+  const wrapDynamic = (node, access) => {
+    const text = JSON.stringify(
+      code.slice(access.start, access.end).slice(0, 60)
+    );
+    wrap(node, '__dynamic(', `, ${node.loc.start.line}, ${text})`);
+  };
   const isInternal = (name, computed) => !computed && names.has(name);
   traverse(parse(code, {sourceType: 'unambiguous'}), {
     ObjectExpression({node}) {
@@ -58,50 +73,42 @@ module.exports = function checkInternalFields(code, names, file) {
         wrap(node, '__own(', ')');
       }
     },
-    Function({node}) {
-      const isConstructor =
-        node.body.type === 'BlockStatement' &&
-        node.body.body.some(
-          ({type, expression}) =>
-            type === 'ExpressionStatement' &&
-            /\bthis\.(\w+) =/.test(code.slice(expression.start, expression.end)) &&
-            names.has(
-              /\bthis\.(\w+) =/.exec(
-                code.slice(expression.start, expression.end)
-              )[1]
-            )
-        );
-      if (isConstructor) {
-        const position = node.body.start + 1;
-        inserts.push({position, order: 0, text: '__own(this);'});
-      }
-    },
-    MemberExpression({node, parent}) {
+    MemberExpression({node}) {
       if (isInternal(node.property.name, node.computed)) {
         const {line} = node.loc.start;
-        wrap(node.object, '__field(', `, "${node.property.name}", ${line})`);
+        if (node.object.type === 'ThisExpression') {
+          // Only React's own constructors use one of these with `this`.
+          wrap(node.object, '__own(', ')');
+        } else {
+          wrap(node.object, '__field(', `, "${node.property.name}", ${line})`);
+        }
       } else if (node.computed && node.property.type !== 'NumericLiteral') {
-        wrapDynamic(node.object);
+        wrapDynamic(node.object, node);
       }
     },
     ForInStatement({node}) {
-      wrapDynamic(node.right);
+      wrapDynamic(node.right, node);
     },
     BinaryExpression({node}) {
       if (node.operator === 'in') {
-        wrapDynamic(node.right);
+        wrapDynamic(node.right, node);
       }
     },
     CallExpression({node}) {
       const callee = code.slice(node.callee.start, node.callee.end);
+      if (/(^|\.)assign$/.test(callee)) {
+        // A copy of one of React's objects is another one.
+        wrap(node.callee, '__assign(', ')');
+        return;
+      }
       if (
-        /(^|\.)(assign|keys|entries|values|freeze|stringify|hasOwnProperty\.call)$/.test(
+        /(^|\.)(keys|entries|values|freeze|stringify|hasOwnProperty\.call)$/.test(
           callee
         )
       ) {
         for (const argument of node.arguments) {
           if (argument.type !== 'ObjectExpression') {
-            wrapDynamic(argument);
+            wrapDynamic(argument, node);
           }
         }
       }
@@ -120,5 +127,5 @@ module.exports = function checkInternalFields(code, names, file) {
     result += code.slice(position, insert.position) + insert.text;
     position = insert.position;
   }
-  return result + code.slice(position) + RUNTIME(file);
+  return `'use strict';${RUNTIME(file)}${result}${code.slice(position)}`;
 };

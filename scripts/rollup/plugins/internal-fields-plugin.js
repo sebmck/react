@@ -12,9 +12,14 @@
 // - what browsers and JavaScript have,
 // - what's in a package that shares objects with the reconciler, such as `react`,
 // - what's in a string, because it can be read with that,
+// - what the bundle never reads, because then it's there for someone else,
+// - what libraries read that many people use,
 // - what starts with an underscore, because React adds those to objects of others.
 //
 // internal-fields-check.js finds out if that's wrong for a field.
+//
+// The short names are in shortFieldNames.json, so that every bundle has the same ones, and
+// DevTools can know them. A field that's missing there keeps its name.
 
 const fs = require('fs');
 const path = require('path');
@@ -39,9 +44,30 @@ const OTHER_SOURCES = [
 ];
 
 // These are only in types of browsers for things that the bundle never touches.
-const NOT_OF_BROWSER = ['child', 'dependencies', 'flags', 'index', 'return', 'tag'];
+const NOT_OF_BROWSER = [
+  'child',
+  'dependencies',
+  'flags',
+  'index',
+  'return',
+  'tag',
+];
 
-const IS_FOR_OTHER_RENDERERS = /\.(fb|native|custom|noop|test|art|markup|fabric)\.js$/;
+// react-three-fiber and react-konva read these in production, with a library called its-fine,
+// to give context to what they render. Without that, their apps would break.
+const READ_BY_LIBRARIES = [
+  'alternate',
+  'child',
+  'elementType',
+  'memoizedState',
+  'return',
+  'sibling',
+  'stateNode',
+  'tag',
+];
+
+const IS_FOR_OTHER_RENDERERS =
+  /\.(fb|native|custom|noop|test|art|markup|fabric)\.js$/;
 
 function getSourceFiles(entry) {
   const location = path.join(PACKAGES, entry);
@@ -138,7 +164,7 @@ function getNamesOfOthers() {
     browserNames.delete(name);
     names.delete(name);
   }
-  return new Set([...names, ...browserNames]);
+  return new Set([...names, ...browserNames, ...READ_BY_LIBRARIES]);
 }
 
 let internalFields = null;
@@ -157,21 +183,32 @@ function getInternalFields() {
   return internalFields;
 }
 
-// Finds the names of all properties in a bundle, and where they are.
+// Finds the names of all properties in a bundle, where they are, and which ones it reads.
 function findFields(code) {
   const fields = [];
   const strings = new Set();
-  const addKey = ({node}) => {
+  const read = new Set();
+  const addKey = ({node, parent}) => {
     if (!node.computed && node.key.type === 'Identifier') {
       const {name, start, end} = node.key;
       fields.push({name, start, end, isShorthand: node.shorthand === true});
+      if (parent.type === 'ObjectPattern') {
+        read.add(name);
+      }
     }
   };
   traverse(parse(code, {sourceType: 'unambiguous'}), {
-    MemberExpression({node: {computed, property}}) {
-      if (!computed) {
-        const {name, start, end} = property;
+    MemberExpression({node, parent}) {
+      if (!node.computed) {
+        const {name, start, end} = node.property;
         fields.push({name, start, end, isShorthand: false});
+        const isOnlyWritten =
+          parent.type === 'AssignmentExpression' &&
+          parent.left === node &&
+          parent.operator === '=';
+        if (!isOnlyWritten) {
+          read.add(name);
+        }
       }
     },
     ObjectProperty: addKey,
@@ -183,54 +220,38 @@ function findFields(code) {
     },
   });
   fields.sort((a, b) => a.start - b.start);
-  return {fields, strings};
+  return {fields, strings, read};
 }
 
-const FIRST_CHARACTERS = 'etnoraislcudpmhgfvybwxkSTREAPICDLMOFNUHBGVWzjqXKYZQJ$_';
-
-function* getFreeNames(taken) {
-  for (const character of FIRST_CHARACTERS) {
-    if (!taken.has(character)) {
-      yield character;
-    }
-  }
-  for (const first of FIRST_CHARACTERS) {
-    for (const second of FIRST_CHARACTERS) {
-      if (!taken.has(first + second)) {
-        yield first + second;
-      }
-    }
-  }
-}
-
-// The names in the file were found by trying many, for what compresses best. Fields that
-// aren't in it get those that are left, the most frequent ones first.
-function chooseNames({fields, strings}) {
+// If a bundle never reads a field, it's there for someone else.
+function findInternalFields({fields, strings, read}) {
   const internal = getInternalFields();
-  const counts = new Map();
-  for (const {name} of fields) {
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const isInternal = name =>
-    (internal.has(name) || /^h\d+$/.test(name)) && !strings.has(name);
-  const taken = new Set([...counts.keys()].filter(name => !isInternal(name)));
-  const names = new Map();
-  const missing = [];
-  for (const name of [...counts.keys()].filter(isInternal)) {
-    const shortName = shortNames[name];
-    if (shortName !== undefined && !taken.has(shortName)) {
-      names.set(name, shortName);
-      taken.add(shortName);
-    } else {
-      missing.push(name);
+  return new Set(
+    fields
+      .map(({name}) => name)
+      .filter(
+        name => internal.has(name) && read.has(name) && !strings.has(name)
+      )
+  );
+}
+
+function checkNames(found) {
+  const internal = findInternalFields(found);
+  const names = new Set(found.fields.map(({name}) => name));
+  for (const [name, shortName] of Object.entries(shortNames)) {
+    if (names.has(name) && !internal.has(name)) {
+      throw new Error(
+        `The field ${name} can't have a short name anymore, because others could ` +
+          'read it. Remove it from scripts/rollup/shortFieldNames.json.'
+      );
+    }
+    if (names.has(name) && names.has(shortName)) {
+      throw new Error(
+        `The short name ${shortName} of ${name} is also the name of another field. ` +
+          'Change it in scripts/rollup/shortFieldNames.json.'
+      );
     }
   }
-  missing.sort((a, b) => counts.get(b) - counts.get(a) || (a < b ? -1 : 1));
-  const freeNames = getFreeNames(taken);
-  for (const name of missing) {
-    names.set(name, freeNames.next().value);
-  }
-  return names;
 }
 
 function renameFields(code, {fields}, names) {
@@ -250,11 +271,12 @@ function renameFields(code, {fields}, names) {
 }
 
 function shortenInternalFields() {
+  const names = new Map(Object.entries(shortNames));
   return {
     name: 'shorten-internal-fields',
     renderChunk(code) {
       const found = findFields(code);
-      const names = chooseNames(found);
+      checkNames(found);
       const {CHECK_INTERNAL_FIELDS} = process.env;
       return {
         code: CHECK_INTERNAL_FIELDS
@@ -268,6 +290,6 @@ function shortenInternalFields() {
 module.exports = {
   shortenInternalFields,
   findFields,
-  chooseNames,
+  findInternalFields,
   renameFields,
 };

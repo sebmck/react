@@ -14,6 +14,7 @@ let ReactDOMClient;
 let ReactDOM;
 let Scheduler;
 let act;
+let getFieldName;
 let waitFor;
 let waitForAll;
 
@@ -31,7 +32,7 @@ describe('ReactDOMDirectUpdates', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, waitFor, waitForAll} = require('internal-test-utils'));
+    ({act, getFieldName, waitFor, waitForAll} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -54,8 +55,9 @@ describe('ReactDOMDirectUpdates', () => {
         name.startsWith('__reactFiber'),
       );
       const fiber = node[key];
-      let index = fiber.index;
-      Object.defineProperty(fiber, 'index', {
+      const name = getFieldName(fiber, 'index');
+      let index = fiber[name];
+      Object.defineProperty(fiber, name, {
         get() {
           reads++;
           return index;
@@ -2798,7 +2800,9 @@ describe('ReactDOMDirectUpdates', () => {
         const [key] = Object.keys(node).filter(name =>
           name.startsWith('__reactFiber'),
         );
-        expect(node[key].lanes | node[key].childLanes).toBe(0);
+        const fiber = node[key];
+        expect(fiber[getFieldName(fiber, 'lanes')]).toBe(0);
+        expect(fiber[getFieldName(fiber, 'childLanes')]).toBe(0);
       });
     });
 

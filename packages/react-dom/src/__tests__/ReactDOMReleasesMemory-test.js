@@ -15,6 +15,7 @@ let ReactDOMClient;
 let Scheduler;
 let act;
 let assertLog;
+let getFieldName;
 let container;
 let portal;
 let Context;
@@ -28,7 +29,7 @@ describe('ReactDOMReleasesMemory', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, assertLog} = require('internal-test-utils'));
+    ({act, assertLog, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     portal = document.createElement('div');
     Context = React.createContext(0);
@@ -53,7 +54,7 @@ describe('ReactDOMReleasesMemory', () => {
         if (
           !name.startsWith('_debug') &&
           name !== 'ownerDocument' &&
-          !ignored.includes(name)
+          !ignored.some(it => getFieldName(object, it) === name)
         ) {
           values.push(properties[name].value);
         }
