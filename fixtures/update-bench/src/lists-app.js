@@ -1,4 +1,4 @@
-import {startTransition, Suspense, useState} from 'react';
+import {Component, Profiler, startTransition, Suspense, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
@@ -97,6 +97,60 @@ window.measureRemoval = (rowCount, keptCount, mode) => {
   app.unmount();
   if (leftCount !== keptCount) {
     throw new Error(`${leftCount} rows are left instead of ${keptCount}.`);
+  }
+  return duration;
+};
+
+// Changes inside the spans mustn't restart the search for the next sibling.
+window.measureNestedInsertions = count => {
+  const app = mount(({value}) => {
+    const rows = [];
+    for (let i = 0; i < count; i++) {
+      rows.push(value ? <b key={i} /> : <i key={i} />);
+      rows.push(<span key={i + count}>{value && <em />}</span>);
+    }
+    return <div>{rows}</div>;
+  }, false);
+  const duration = measureSync(() => app.setValue(true));
+  const pairs = app.container.querySelectorAll('b + span > em').length;
+  app.unmount();
+  if (pairs !== count) {
+    throw new Error(`Expected ${count} pairs, found ${pairs}.`);
+  }
+  return duration;
+};
+
+// A single snapshot among siblings with and without work fibers mustn't
+// make React revisit every changed span for each Profiler.
+window.measureMixedSnapshots = count => {
+  let snapshots = 0;
+  class Snapshot extends Component {
+    getSnapshotBeforeUpdate() {
+      snapshots++;
+      return null;
+    }
+    componentDidUpdate() {}
+    render() {
+      return <i>{this.props.value}</i>;
+    }
+  }
+  const app = mount(({value}) => {
+    const rows = [];
+    for (let i = 0; i < count; i++) {
+      rows.push(<span key={i}>{value}</span>);
+      rows.push(
+        <Profiler key={i + count} id="row" onRender={() => {}}>
+          {i === 0 ? <Snapshot value={value} /> : <b>{value}</b>}
+        </Profiler>
+      );
+    }
+    return <div>{rows}</div>;
+  }, 0);
+  const duration = measureSync(() => app.setValue(1));
+  const text = app.container.textContent;
+  app.unmount();
+  if (snapshots !== 1 || text !== '1'.repeat(2 * count)) {
+    throw new Error('Expected one snapshot and all rows updated.');
   }
   return duration;
 };

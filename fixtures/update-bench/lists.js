@@ -40,6 +40,16 @@ async function checkBuild(build) {
         await measureMedian(page, 'measureFill', rows)
       );
     }
+    for (const pairs of [1000, 2000, 4000]) {
+      print(
+        `Replace siblings and add nested children in ${pairs} pairs`,
+        await measureMedian(page, 'measureNestedInsertions', pairs)
+      );
+      print(
+        `Update ${pairs} pairs with one snapshot`,
+        await measureMedian(page, 'measureMixedSnapshots', pairs)
+      );
+    }
     for (const mode of ['end', 'holes', 'alternate']) {
       for (const rows of [8000, 16000]) {
         print(
