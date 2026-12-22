@@ -43,7 +43,10 @@ import {
 import {getCurrentFirstChild} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import isArray from 'shared/isArray';
-import {enableSchedulingProfiler} from 'shared/ReactFeatureFlags';
+import {
+  disableLegacyContext,
+  enableSchedulingProfiler,
+} from 'shared/ReactFeatureFlags';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
   getPublicInstance,
@@ -328,7 +331,9 @@ export function createHydrationContainer(
   registerDefaultIndicator(onDefaultTransitionIndicator);
 
   // TODO: Move this to FiberRoot constructor
-  root.context = getContextForSubtree(null);
+  if (!disableLegacyContext) {
+    root.context = getContextForSubtree(null);
+  }
 
   // Schedule the initial render. In a hydration root, this is different from
   // a regular update because the initial render must match was was rendered
@@ -402,11 +407,13 @@ function updateContainerImpl(
     markRenderScheduled(lane);
   }
 
-  const context = getContextForSubtree(parentComponent);
-  if (container.context === null) {
-    container.context = context;
-  } else {
-    container.pendingContext = context;
+  if (!disableLegacyContext) {
+    const context = getContextForSubtree(parentComponent);
+    if (container.context === null) {
+      container.context = context;
+    } else {
+      container.pendingContext = context;
+    }
   }
 
   if (__DEV__) {

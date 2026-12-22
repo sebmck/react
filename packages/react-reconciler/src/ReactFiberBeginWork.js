@@ -2005,7 +2005,9 @@ function finishClassComponent(
 
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
-  if (root.pendingContext) {
+  if (disableLegacyContext) {
+    // There's only the host context.
+  } else if (root.pendingContext) {
     pushTopLevelContextObject(
       workInProgress,
       root.pendingContext,

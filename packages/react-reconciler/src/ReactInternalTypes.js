@@ -236,6 +236,7 @@ type BaseFiberRootProperties = {
   // is holding back. Only meaningful while one of them is set.
   suspendedCommitLanes: Lanes,
   // Top context object, used by renderSubtreeIntoContainer
+  // These only exist without disableLegacyContext.
   context: Object | null,
   pendingContext: Object | null,
 

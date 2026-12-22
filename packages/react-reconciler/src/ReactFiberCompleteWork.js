@@ -31,6 +31,7 @@ import type {
 } from './ReactFiberOffscreenComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import {
+  disableLegacyContext,
   enableLegacyHidden,
   enableSuspenseCallback,
   enableScopeAPI,
@@ -1312,7 +1313,7 @@ function completeWork(
       popRootTransition(workInProgress, fiberRoot, renderLanes);
       popHostContainer(workInProgress);
       popTopLevelLegacyContextObject(workInProgress);
-      if (fiberRoot.pendingContext) {
+      if (!disableLegacyContext && fiberRoot.pendingContext) {
         fiberRoot.context = fiberRoot.pendingContext;
         fiberRoot.pendingContext = null;
       }
