@@ -1745,6 +1745,8 @@ export function restoreRootViewTransitionName(rootContainer: Container): void {
     return;
   }
   if (
+    // A ShadowRoot can be a container too, but has no style.
+    containerInstance.nodeType === ELEMENT_NODE &&
     // $FlowFixMe[prop-missing]
     containerInstance.style.viewTransitionName === 'root'
   ) {

@@ -253,6 +253,30 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    // Regression test for https://github.com/react/react/issues/37765
+    // @gate enableViewTransition
+    it('can animate in a root whose container is a ShadowRoot', async () => {
+      const shadowRoot = container.attachShadow({mode: 'open'});
+      const root = ReactDOMClient.createRoot(shadowRoot);
+      function App({step}) {
+        return step === 1 ? (
+          <ViewTransition>
+            <p>Shown</p>
+          </ViewTransition>
+        ) : null;
+      }
+      const htmlStyle = document.documentElement.style;
+      // JSDOM doesn't know this property.
+      htmlStyle.viewTransitionName = '';
+      for (let step = 0; step < 4; step++) {
+        await act(() => {
+          startTransition(() => root.render(<App step={step % 2} />));
+        });
+        expect(shadowRoot.textContent).toBe(step % 2 === 1 ? 'Shown' : '');
+        expect(htmlStyle.viewTransitionName).toBe('');
+      }
+    });
+
     // @gate enableViewTransition
     it('fires onEnter when a ViewTransition mounts', async () => {
       const onEnter = jest.fn();
