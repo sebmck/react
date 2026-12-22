@@ -31,6 +31,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | Script | Purpose |
 | --- | --- |
 | `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. `PROFILE=1` records a CPU profile of each instead. |
+| `yarn plain-rows /tmp/before /tmp/after` | How long it takes to mount, update and unmount 10,000 rows that are mostly plain elements. |
 | `yarn updates /tmp/before /tmp/after` | One kind of work at a time: own state, new props, contexts, stores, inputs, Suspense, Activity, many roots, reversing, mounting and removing. `--only inside` runs those with that in their name. |
 | `yarn instructions /tmp/before /tmp/after` | How many processor instructions the updates of `yarn rows` take, on a Mac. Other work on the machine doesn't change that, so it doesn't have to wait for a quiet moment. A copy of a build is up to 1.5% different. It isn't the same as time, so use `yarn rows` to say how much faster something is. It takes `--only` and `ROUNDS` too. |
 | `yarn lists /tmp/before /tmp/after` | Whether something gets slow with more elements: each time for one, two and four times as many. It exits with 1 if one grows much faster than the number of elements. Also how many elements are created, and updates of deep trees. |

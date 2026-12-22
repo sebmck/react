@@ -664,4 +664,40 @@ describe('ReactDOMReleasesMemory', () => {
       true,
     ]);
   });
+
+  it('releases the last elements that were created without a fiber', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    const created = [];
+    const createElement = document.createElement;
+    document.createElement = function (...args) {
+      const node = createElement.apply(this, args);
+      created.push(new WeakRef(node));
+      return node;
+    };
+    try {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <p>
+            <b>first</b>
+            <i>second</i>
+          </p>,
+        ),
+      );
+      expect(container.innerHTML).toBe('<p><b>first</b><i>second</i></p>');
+      await act(() => root.unmount());
+    } finally {
+      delete document.createElement;
+    }
+    // Weak references are kept until the current task is done.
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(created.length).toBe(3);
+    const kept = created.map(ref => ref.deref()).filter(Boolean);
+    expect(kept.map(node => node.outerHTML)).toEqual([]);
+  });
 });

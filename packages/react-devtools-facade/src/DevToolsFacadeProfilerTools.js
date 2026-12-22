@@ -123,7 +123,10 @@ export function createProfilerTools(
   ): CommittedTree {
     let committedTree = committedTrees.get(rendererID);
     if (committedTree === undefined) {
-      committedTree = createCommittedTree(internals.forEachDirectUpdate);
+      committedTree = createCommittedTree(
+        internals.forEachDirectUpdate,
+        internals.getFirstStandIn,
+      );
       committedTrees.set(rendererID, committedTree);
     }
     return committedTree;

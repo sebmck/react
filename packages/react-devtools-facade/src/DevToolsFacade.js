@@ -13,7 +13,7 @@ import type {
   WorkTagMap,
   CurrentDispatcherRef,
 } from 'react-devtools-shared/src/backend/types';
-import type {FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {
   getDisplayNameForFiberType,
   ReactPriorityLevelsType,
@@ -34,6 +34,7 @@ export type RendererInternals = {
   ReactPriorityLevels: ReactPriorityLevelsType,
   currentDispatcherRef: CurrentDispatcherRef,
   forEachDirectUpdate?: ForEachDirectUpdate,
+  getFirstStandIn?: (fiber: Fiber) => Fiber | null,
 };
 
 // Profiling session state, shared between the hook (which records commits) and
@@ -86,6 +87,7 @@ function initializeRendererInternals(
     currentDispatcherRef:
       renderer.dispatcherRef || renderer.currentDispatcherRef,
     forEachDirectUpdate: renderer.forEachDirectUpdate,
+    getFirstStandIn: renderer.getFirstStandIn,
   });
 }
 

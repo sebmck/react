@@ -19,6 +19,17 @@ import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 // render have its id.
 export const PermanentFiberId = 0;
 
+// Finds the fibers of elements that have none, see ReactFiberPlainElements. That creates
+// fibers, so it needs the rest of the reconciler.
+export let standIns: {
+  getFiberOfNode: (fiber: Fiber, node: mixed) => Fiber,
+  getFirstStandIn: (fiber: Fiber) => Fiber | null,
+} = null as any;
+
+export function setStandIns(implementation: typeof standIns): void {
+  standIns = implementation;
+}
+
 // Something may still have a fiber that was only used for one render. Returns
 // the one that stays.
 export function getPermanentFiber(fiber: Fiber): Fiber {
@@ -170,7 +181,10 @@ export function getCurrentFiber(fiber: Fiber): Fiber {
 // To go through what's on the screen from outside of a render or commit. These
 // work with any fiber of a node, and also while effects run.
 export function getCurrentFirstChild(fiber: Fiber): Fiber | null {
-  return getFirstChildInFinishedTree(getCurrentFiber(fiber));
+  const current = getCurrentFiber(fiber);
+  return (
+    getFirstChildInFinishedTree(current) || standIns.getFirstStandIn(current)
+  );
 }
 
 export function getCurrentSibling(fiber: Fiber): Fiber | null {
