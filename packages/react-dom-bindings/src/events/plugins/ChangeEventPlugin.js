@@ -96,6 +96,32 @@ function extractEvents(
         return;
       }
       break;
+    case 'reset':
+      if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
+        // The browser resets the fields after this event, but only if no handler
+        // prevents that. So this has to run after all of them.
+        dispatchQueue.push({
+          event: new SyntheticEvent(
+            'onReset',
+            'reset',
+            null,
+            nativeEvent,
+            nativeEventTarget,
+          ),
+          listeners: [
+            {
+              instance: null,
+              listener() {
+                if (!nativeEvent.defaultPrevented) {
+                  enqueueStateRestore(nativeEventTarget as any as Node);
+                }
+              },
+              currentTarget: nativeEventTarget as any,
+            },
+          ],
+        });
+      }
+      return;
     default:
       return;
   }

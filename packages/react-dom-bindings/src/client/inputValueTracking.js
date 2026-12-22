@@ -11,7 +11,7 @@ import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 
 type ValueTracker = {
   getValue(): string,
-  setValue(value: string): void,
+  setValue(value: string | boolean): void,
 };
 interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
@@ -89,4 +89,14 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
     return true;
   }
   return false;
+}
+
+// Before a form is reset, because that changes the values without the setter.
+export function resetTrackedValue(node: ElementWithValueTracker): void {
+  const tracker = node._valueTracker;
+  if (tracker) {
+    tracker.setValue(
+      isCheckable(node) ? node.defaultChecked : node.defaultValue,
+    );
+  }
 }

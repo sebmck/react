@@ -90,6 +90,12 @@ export function validateInputProps(element: Element, props: Object) {
   }
 }
 
+export function toChecked(checked: mixed): boolean {
+  return (
+    !!checked && typeof checked !== 'function' && typeof checked !== 'symbol'
+  );
+}
+
 export function updateInput(
   element: Element,
   value: ?string,
@@ -205,8 +211,7 @@ export function updateInput(
     // value tracking with radio buttons
     // TODO: Should really update input value tracking for the whole radio
     // button group in an effect or something (similar to #27024)
-    node.checked =
-      checked && typeof checked !== 'function' && typeof checked !== 'symbol';
+    node.checked = toChecked(checked);
   }
 
   if (
@@ -319,16 +324,13 @@ export function initInput(
   const checkedOrDefault = checked != null ? checked : defaultChecked;
   // TODO: This 'function' or 'symbol' check isn't replicated in other places
   // so this semantic is inconsistent.
-  const initialChecked =
-    typeof checkedOrDefault !== 'function' &&
-    typeof checkedOrDefault !== 'symbol' &&
-    !!checkedOrDefault;
+  const initialChecked = toChecked(checkedOrDefault);
 
   if (isHydrating && !enableHydrationChangeEvent) {
     // Detach .checked from .defaultChecked but leave user input alone
     node.checked = node.checked;
   } else {
-    node.checked = !!initialChecked;
+    node.checked = initialChecked;
   }
 
   if (disableInputAttributeSyncing) {
@@ -347,7 +349,7 @@ export function initInput(
     //   2. The defaultChecked React property when present
     //   3. Otherwise, false
     node.defaultChecked = !node.defaultChecked;
-    node.defaultChecked = !!initialChecked;
+    node.defaultChecked = initialChecked;
   }
 
   // Name needs to be set at the end so that it applies atomically to connected radio buttons.
@@ -382,10 +384,7 @@ export function hydrateInput(
   const checkedOrDefault = checked != null ? checked : defaultChecked;
   // TODO: This 'function' or 'symbol' check isn't replicated in other places
   // so this semantic is inconsistent.
-  const initialChecked =
-    typeof checkedOrDefault !== 'function' &&
-    typeof checkedOrDefault !== 'symbol' &&
-    !!checkedOrDefault;
+  const initialChecked = toChecked(checkedOrDefault);
 
   // Detach .checked from .defaultChecked but leave user input alone
   node.checked = node.checked;
