@@ -123,13 +123,13 @@ function getEntryWithoutMode(productionFile, entry) {
     names
       .map(
         name =>
-          `export const ${name} = process.env.NODE_ENV === 'production' ` +
+          `export var ${name} = process.env.NODE_ENV === 'production' ` +
           `? production.${name} : development.${name};\n`
       )
       .join('') +
     (entry === 'react-dom/client'
       ? `export * as default from './${file}';\n`
-      : `const all = process.env.NODE_ENV === 'production' ` +
+      : `var all = process.env.NODE_ENV === 'production' ` +
         `? production.default : development;\n` +
         `export { all as default };\n`)
   );

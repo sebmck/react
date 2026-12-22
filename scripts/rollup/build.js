@@ -38,6 +38,10 @@ const commonjs = require('@rollup/plugin-commonjs');
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
 
+// The syntax of the ES modules for apps, besides import and export. It's the same
+// as in the CommonJS files, so that their speed can be compared.
+const ES_MODULE_LANGUAGE = 'ECMASCRIPT5_STRICT';
+
 // Default to building in experimental mode. If the release channel is set via
 // an environment variable, then check if it's "experimental".
 const __EXPERIMENTAL__ =
@@ -493,7 +497,9 @@ function getPlugins(
               ? 'ECMASCRIPT_2020'
               : bundleType === BROWSER_SCRIPT
                 ? 'ECMASCRIPT5'
-                : 'ECMASCRIPT5_STRICT',
+                : usesRolldown(bundle, bundleType)
+                  ? ES_MODULE_LANGUAGE
+                  : 'ECMASCRIPT5_STRICT',
           emit_use_strict:
             bundleType !== BROWSER_SCRIPT &&
             bundleType !== ESM_PROD &&
