@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 10:41 AM CST. 57 of React's open issues are fixed. React in a small app: 79.8 KB, 1.04× larger. If it hydrates: 84.9 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Fix more of React's own bugs; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 10:43 AM CST. 107 of React's open issues are fixed. React in a small app: 80.6 KB, 1.05× larger. If it hydrates: 85.8 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Make the bundle smaller; An API for DevTools; Fix more of React's own bugs; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -17,7 +17,7 @@ It started as [react/react#38863](https://github.com/react/react/pull/38863). Un
 
 ### Who made it
 
-**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and the pull requests by [Suvesh Moza](https://github.com/sebmck/react/pull/1) and Ken Wheeler ([one](https://github.com/sebmck/react/pull/2), [two](https://github.com/sebmck/react/pull/3)). [Others](#-people) found bugs and changed the design with their questions.
+**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and the pull requests by [Suvesh Moza](https://github.com/sebmck/react/pull/1) and Ken Wheeler ([one](https://github.com/sebmck/react/pull/2), [two](https://github.com/sebmck/react/pull/3), [three](https://github.com/sebmck/react/pull/4)). [Others](#-people) found bugs and changed the design with their questions.
 
 I'm not on the React team, and I don't know if any of this will end up in React. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
@@ -41,7 +41,7 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **It's larger.** `react-dom/client` is 79.8 KB in an app that only uses `createRoot`, and 84.9 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 80.6 KB in an app that only uses `createRoot`, and 85.8 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **Small updates deep in a page are slower.** They take 1.2 to 1.4x as long as in React today. [We're working on it](#known-gaps).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
@@ -52,7 +52,7 @@ Compared to React today:
 1. **Small updates.** They have to be at least as fast as today, also deep in a page.
 2. **Size.** Simplify the rest of React's source, and let more apps [leave out what they don't use](#-es-modules), such as view transitions.
 3. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-4. **React's own bugs.** 57 of its [open issues](ISSUES.md) are fixed here so far.
+4. **React's own bugs.** 107 of its [open issues](ISSUES.md) are fixed here so far.
 5. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
@@ -189,6 +189,11 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 10:41:** 20 more of React's [open issues](ISSUES.md) are fixed, about events, elements and forms, so 77 in total. For example, a click in a portal [called `onClick` twice](https://github.com/sebmck/react/commit/934df7ccd6), an empty `<iframe>` [never called `onLoad`](https://github.com/sebmck/react/commit/99eabbde2c), and buttons [reacted to the mouse](https://github.com/sebmck/react/commit/a70ac2260e) in a disabled `<fieldset>`.
+- **Dec 22, 10:41:** 15 more are fixed in components, hooks, hydration and `Suspense`, so 92. For example, going back [showed a fallback](https://github.com/sebmck/react/commit/0e68bae92b) instead of the current page, unrelated updates failed with ["Maximum update depth exceeded"](https://github.com/sebmck/react/commit/b86aa6825f), and an `alert` in Firefox [could make React throw](https://github.com/sebmck/react/commit/b74f6d5a12).
+- **Dec 22, 10:41:** 15 more are fixed in Server Components and rendering on the server, so 107. For example, a nested form [arrived empty](https://github.com/sebmck/react/commit/60e4474d4c) from its tenth part on, compiled code [crashed in Server Components](https://github.com/sebmck/react/commit/a53f4455be), and a timer [kept finished requests in memory](https://github.com/sebmck/react/commit/dde4f03a2f). Together, these 50 make a small app 0.8 KB larger.
+- **Dec 22, 10:41:** Reversing a list while each of its groups gets a new child [takes 19 ms instead of 344](https://github.com/sebmck/react/pull/4) for 16,000 groups, thanks to Ken Wheeler.
+- **Dec 22, 10:41:** React's tests need [a third less processor time](https://github.com/sebmck/react/commit/916a59454a) again, because they remember which file each `require` means.
 - **Dec 22, 10:19:** The [second release](https://github.com/sebmck/react/releases/tag/one-update-path-bfb5e6022f) is out, with everything below. An app that only uses `createRoot` gets 79.8 KB of `react-dom/client` instead of the first one's 90.5.
 - **Dec 22, 10:10:** 18 more of React's [open issues](ISSUES.md) are fixed, so 57 in total: 9 with rendering on the server, 5 with view transitions and React DOM, and 4 with components and hooks. For example, [content stayed behind its fallback](https://github.com/sebmck/react/commit/1aafb37d9f) in a tab that opened in the background, [an element kept the wrong styles](https://github.com/sebmck/react/commit/bdee475cca) after a view transition, and [`memo` didn't help](https://github.com/sebmck/react/commit/0f643492dc) below a `forwardRef` component with a ref.
 - **Dec 22, 10:10:** Updates after an `await` [belong to their own action](https://github.com/sebmck/react/commit/1e1c1de82b) if the code is compiled. So a fast action shows its result right away, also while a slow one is running. Browsers can't tell React that yet, but a compiler can.
@@ -274,10 +279,10 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after an update. 10,000 rows | 21.0 MB | 9.5 MB | 🟢 2.2x less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
-| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 79.8 KB | 🔴 4% larger |
-| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 84.9 KB | 🔴 10% larger |
+| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 80.6 KB | 🔴 5% larger |
+| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 85.8 KB | 🔴 11% larger |
 
-Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`6ed7baa`](https://github.com/sebmck/react/commit/6ed7baad99).
+Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`1cad2cf`](https://github.com/sebmck/react/commit/1cad2cff07).
 
 <!-- /numbers -->
 
@@ -292,10 +297,10 @@ How well it behaves:
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
 | Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
-| Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, and the features go with the next merge |
+| Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, and the features are being tested |
 | Remove the old React Compiler, and `eslint-plugin-react-hooks` | 🧪 Being tested |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
-| Fix more of React's own bugs: DOM events and elements, Suspense, hydration, Server Components | 🧪 About 50 more are fixed, and are being tested |
+| Fix more of React's own bugs | 🔨 3 more are fixed, and 16 others already don't happen here. Their tests are being added |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
 | More realistic benchmarks | 🔨 Being built |
 
@@ -582,7 +587,7 @@ All of them pass. If one fails, something is wrong.
 
 Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
 
-- **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js). All checkouts on a machine also share the files that Babel transformed, so the first tests in a new one take 11 seconds instead of 26. That's the `id` line.
+- **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js). All checkouts on a machine also share the files that Babel transformed, so the first tests in a new one take 11 seconds instead of 26. That's the `id` line. [It also remembers](https://github.com/sebmck/react/commit/916a59454a) which file each `require` means now, which saves another third of the processor time: 101 seconds for all tests of the experimental channel instead of 152.
 - **Node 26** runs React's tests with about a third less processor time than Node 24, which React uses. All tests that passed with 24 also pass with 26.
 - **Random apps** take about 15 seconds for 100 apps instead of 75.
 - **`yarn instructions`** counts what the processor does instead of measuring time, so it doesn't need an idle machine. It finds a difference of 5%, and only works on a Mac. Use it to look for slowdowns, and `yarn rows` for how large they are.
@@ -673,7 +678,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [Dan Abramov](https://github.com/gaearon) asked if extracting a component makes updates slower. It did, and that led to rendering components while their parent is compared.
 - [Theo](https://github.com/t3dotgg) tried this branch in [T3 Code](https://github.com/pingdotgg/t3code), and reported that lists froze in development, that an input lost its text, and two slowdowns.
 - [Suvesh Moza](https://github.com/suveshmoza) sent the first pull request. It makes showing many empty components at once fast, and has tests and benchmarks for three more problems.
-- [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it. He also made two things fast in long lists: rows that each show more than one element, and updates of a few rows at once.
+- [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it. Three things in long lists are fast because of Ken too: rows that each show more than one element, updates of a few rows at once, and groups that move while they get new children.
 
 ## 🐛 Bugs in React today that are fixed here
 
