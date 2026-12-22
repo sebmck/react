@@ -103,9 +103,9 @@ React has these too, but some of them only in its experimental channel. They'll 
 - **Input from before hydration isn't lost.** Someone types into a field of a page that was rendered on the server, before React has started. In React today, `onChange` never runs for that, and the next render can throw the text away. Here, `onChange` runs once React has started. It also works for checkboxes, radio buttons, selects and textareas, and there's nothing to turn on. `onChange` can also run while the page loads if the browser filled in a form. The React team [built this](https://github.com/react/react/pull/33129).
 - **`SuspenseList`** decides in which order the `Suspense` boundaries in it appear, so that content doesn't jump around while it loads.
 - **`Activity` and `ViewTransition`** are stable in React as well.
-- **`optimisticKey`** is a key for a list item that has no id yet. The item keeps its state when it gets the real one.
-- **`srcObject`** shows a camera or another stream in a `<video>`, without a ref.
-- **`onScrollEnd`** also works in browsers that don't have that event.
+- **`optimisticKey`** is a key for a list item that has no id yet, for example until a server has saved it. The item keeps its state when it gets the real one.
+- **Files and streams as `src`.** You can pass a `Blob` or `File` as the `src` of an `<img>`, `<video>` or `<audio>`, and React creates the URL and cleans it up. `<video>` and `<audio>` also take a stream, such as a camera, as in `<video src={stream} />`.
+- **`onScrollEnd`** also works in browsers that don't have that event. There, it runs 200 ms after scrolling stopped, once the mouse or finger is up.
 
 The old names `unstable_SuspenseList`, `unstable_Activity` and `unstable_ViewTransition` still work.
 
@@ -162,6 +162,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
 
+- **Dec 22, 08:27:** [Four features](https://github.com/sebmck/react/commit/5fc4ac659e) from React's experimental channel are [stable here](#features-that-are-stable-here): `optimisticKey`, files and streams as `src`, `onScrollEnd` in every browser, and `onChange` for what someone typed before React started. Bugs in all four are fixed, for example that React undid what someone had picked in a checkbox. They add 1.3 KB.
 - **Dec 22, 07:57:** Plain elements [don't have fibers](https://github.com/sebmck/react/commit/926e3d09d3) anymore. 10,000 rows take 8.9 MB after they mount instead of 11.7, and 9.6 MB after an update instead of 12.7. They also mount 12% faster. React today takes 11.7 and 21.0 MB. The bundle is 1.6 KB larger for it, now 89.8 KB.
 - **Dec 22, 07:53:** The bundle is [2.7 KB smaller](https://github.com/sebmck/react/commit/d933aabcb2), 88.2 KB instead of 90.9, because React DOM does many things in one place now instead of several. Updates that remove something on many levels at once [take half as long](https://github.com/sebmck/react/commit/214295eb30).
 - **Dec 22, 07:19:** Showing the fallbacks of 2,000 `Suspense` boundaries [takes 4.9 ms instead of 9.8](https://github.com/sebmck/react/commit/b0f18ce441), and [typing in a form with 1,000 inputs](https://github.com/sebmck/react/commit/d5260049bb) 0.007 ms instead of 0.064. React today takes 3.9 and 0.134. A memory leak and an error in a `<textarea>` are fixed too.
