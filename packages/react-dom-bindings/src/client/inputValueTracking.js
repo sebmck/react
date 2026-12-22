@@ -9,7 +9,7 @@
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
-import {hasQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
+import {waitForQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
 
 type ValueTracker = {
   getValue(): string,
@@ -127,7 +127,7 @@ export function isSameField(target: any, node: any): boolean {
  * or the change is lost. React restores the field after the event anyway.
  */
 export function isChanging(node: any): boolean {
-  if (hasQueuedChangeEvent(node)) {
+  if (waitForQueuedChangeEvent(node)) {
     return true;
   }
   const event: any = window.event;

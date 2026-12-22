@@ -516,4 +516,81 @@ describe('ReactDOMFormFields', () => {
       select: find('select').value,
     }).toEqual(changed);
   });
+
+  it.each(['in another form', 'removed', 'disabled', 'not reaching React'])(
+    'writes a field that waited for a change from before hydration that is %s',
+    async kind => {
+      let setOther;
+      function App() {
+        const [text, setText] = React.useState('');
+        const [other, _setOther] = React.useState('a');
+        setOther = _setOther;
+        const changed = text !== '';
+        const onChange = () => {};
+        return (
+          <>
+            <input
+              id="text"
+              value={text}
+              onChange={e => setText(e.target.value)}
+            />
+            <form>
+              <input
+                id="a"
+                type="radio"
+                name="radio"
+                checked={other === 'a'}
+                onChange={onChange}
+              />
+              {kind === 'removed' && changed ? null : (
+                <input
+                  id="b"
+                  type="radio"
+                  name="radio"
+                  disabled={kind === 'disabled' && changed}
+                  checked={other === 'b'}
+                  onChange={onChange}
+                />
+              )}
+            </form>
+            <form>
+              <input
+                id="c"
+                type="radio"
+                name="radio"
+                checked={!changed}
+                onChange={onChange}
+              />
+              <input
+                id="d"
+                type="radio"
+                name="radio"
+                checked={changed}
+                onChange={onChange}
+              />
+            </form>
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('text').value = 'hi';
+      find('b').checked = true;
+      if (kind === 'not reaching React') {
+        find('b').addEventListener('click', e => e.stopPropagation());
+      }
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      expect(find('text').value).toBe('hi');
+      expect(find('a').checked).toBe(true);
+      expect(find('c').checked).toBe(false);
+      expect(find('d').checked).toBe(true);
+      // Nothing waits anymore.
+      if (kind !== 'removed') {
+        await act(() => setOther('b'));
+        expect(find('b').checked).toBe(true);
+      }
+    },
+  );
 });
