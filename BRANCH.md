@@ -339,7 +339,6 @@ How well it behaves:
 - **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
 - **A page can freeze with `useDeferredValue(value, initialValue)`,** in React today too. That happens if a transition shows it for the first time and waits for data both in a new Suspense boundary and in one that was already there. The fix is being tested.
 - **New components can get each other's state.** If an update adds the same element several times and one of them needs a fiber, for example for a Suspense boundary, a number that each creates in `useState` can show up in another order. The fix is reviewed.
-- **Something can be missing or in the wrong place** after a context changed while a render was interrupted several times. 1 of about 10,000 random apps showed it, in the current release too. We're looking for the cause.
 - **A transition can finish twice** in a `SuspenseList` that reveals its rows together, and the second time starts a view transition with nothing in it. It's rare, and we're looking for the cause.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - Two loops compare children in nearly the same way, and the list has its own code for the commit. We're [trying to have one](#in-progress).
