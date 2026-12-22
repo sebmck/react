@@ -3,6 +3,7 @@
 const rollup = require('rollup');
 const babel = require('@rollup/plugin-babel').babel;
 const closure = require('./plugins/closure-plugin');
+const {groupFunctions} = require('./plugins/compression-plugins');
 const flowRemoveTypes = require('flow-remove-types');
 const prettier = require('rollup-plugin-prettier');
 const replace = require('@rollup/plugin-replace');
@@ -407,6 +408,7 @@ function getPlugins(
           );
         },
       },
+      usesRolldown(bundle, bundleType) && groupFunctions(),
       // For production builds, compile with Closure. We do this even for the
       // "non-minified" production builds because Closure is much better at
       // minification than what most applications use. During this step, we do
