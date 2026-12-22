@@ -209,20 +209,19 @@ function mountChildren(
     if (hasNoNode(child)) {
       continue;
     }
-    let node: any;
+    const node: any = __DEV__
+      ? runWithFiberInDEV(
+          nextInDEV,
+          mountChild,
+          next,
+          child,
+          parentProps,
+          hostContext,
+          nextInDEV,
+        )
+      : mountChild(next, child, parentProps, hostContext, mountingFiber);
     if (__DEV__) {
-      node = runWithFiberInDEV(
-        nextInDEV,
-        mountChild,
-        next,
-        child,
-        parentProps,
-        hostContext,
-        nextInDEV,
-      );
       nextInDEV = nextInDEV.sibling;
-    } else {
-      node = mountChild(next, child, parentProps, hostContext, mountingFiber);
     }
     if (serverNodes === null) {
       appendInitialChild(parent, node);

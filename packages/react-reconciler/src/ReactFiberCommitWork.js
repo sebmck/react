@@ -463,7 +463,8 @@ function commitBeforeMutationEffects_complete(
     if (fiber.return !== null) {
       const position = commitDirectSnapshots(
         fiber.return,
-        snapshotPositions.pop(),
+        // There's one for each parent.
+        snapshotPositions.pop() as any as number,
         sibling !== null ? sibling.index : Infinity,
       );
       if (sibling !== null) {
@@ -703,7 +704,7 @@ function commitLayoutEffectOnFiber(
         committedLanes,
       );
       if (flags & Update) {
-        if (hydration !== null) {
+        if ((hydration as any) !== null) {
           hydration.commitActivityHydrationCallbacks(
             finishedRoot,
             finishedWork,
@@ -719,7 +720,7 @@ function commitLayoutEffectOnFiber(
         committedLanes,
       );
       if (flags & Update) {
-        if (hydration !== null) {
+        if ((hydration as any) !== null) {
           hydration.commitSuspenseHydrationCallbacks(
             finishedRoot,
             finishedWork,
@@ -3116,7 +3117,7 @@ function reappearLayoutEffects(
 
       if (includeWorkInProgressEffects && flags & Update) {
         // TODO: Delete this feature.
-        if (hydration !== null) {
+        if ((hydration as any) !== null) {
           hydration.commitActivityHydrationCallbacks(
             finishedRoot,
             finishedWork,
@@ -3134,7 +3135,7 @@ function reappearLayoutEffects(
 
       if (includeWorkInProgressEffects && flags & Update) {
         // TODO: Delete this feature.
-        if (hydration !== null) {
+        if ((hydration as any) !== null) {
           hydration.commitSuspenseHydrationCallbacks(
             finishedRoot,
             finishedWork,

@@ -1095,18 +1095,19 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
           existing = existing.sibling;
         }
         // The ones before it are gone, unless they come later. Then they moved.
-        while (existing !== null && child !== null && child !== existing) {
+        while (existing !== null && child !== existing) {
+          const gone: Fiber = child as any;
           for (let j = i + 1; j < count; j++) {
-            if (isSamePlace(child, nextChildren[j], j, isList)) {
+            if (isSamePlace(gone, nextChildren[j], j, isList)) {
               return NeedsFiber;
             }
           }
-          if (!canRemoveDirectly(child, parent)) {
+          if (!canRemoveDirectly(gone, parent)) {
             return NeedsFiber;
           }
           removed = removed === NONE ? [] : removed;
-          removed.push(child);
-          child = child.sibling;
+          removed.push(gone);
+          child = gone.sibling;
         }
       }
     }
