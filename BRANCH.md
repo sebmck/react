@@ -104,6 +104,7 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released may not work with this build. They read fibers directly, and only the version on this branch knows about updates without one. Nobody has tried it yet.
 - **React Native** was only tested with its test suites, not in an app.
+- **Safari and Firefox** haven't been tested at all, only Chromium.
 
 ## Decisions
 
@@ -151,14 +152,14 @@ Didn't work out:
 
 Larger problems that this design may make possible. Each has its own branch, and nothing from there comes here before its question is answered. "Not worth it" is an answer too. Write it down here with the reason.
 
-| Question                                                                                                                                  | Branch                           | Answer |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------ |
-| Can a commit pause? The page can't be half updated, and layout effects expect to see all of it. So which parts are independent?           | `sebmck/wip-pausable-commits`    | Open   |
-| Can React hydrate a page without running every component? Event handlers, state and effects only exist after a component has run.         | `sebmck/wip-lazy-hydration`      | Open   |
-| Can a store outside of React update in a transition? Each render needs its own version of it, while the page still shows an older one.    | `sebmck/wip-concurrent-stores`   | Open   |
-| Can a component move to another parent and keep its state? There's only one fiber to move now.                                            | `sebmck/wip-reparenting`         | Open   |
-| Can React start requests earlier, so that they don't wait for each other? What a child loads can depend on its parent.                    | `sebmck/wip-data-waterfalls`     | Open   |
-| Can several Actions run at once without waiting for the slowest? What should the page show if they finish in another order, or one fails? | `sebmck/wip-overlapping-actions` | Open   |
+| Question                                                                                                                                  | Branch                           | Answer                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Can a commit pause? The page can't be half updated, and layout effects expect to see all of it. So which parts are independent?           | Tests only                       | **Not worth it.** React's part of a commit takes about 1 to 10 ms for 10,000 components. Most of the rest is the browser's layout, which React can't split. Only passive effects could pause, but that broke ordinary code, and updates didn't show any sooner |
+| Can React hydrate a page without running every component? Event handlers, state and effects only exist after a component has run.         | `sebmck/wip-lazy-hydration`      | Open                                                                                                                                                                                                                                                           |
+| Can a store outside of React update in a transition? Each render needs its own version of it, while the page still shows an older one.    | `sebmck/wip-concurrent-stores`   | Open                                                                                                                                                                                                                                                           |
+| Can a component move to another parent and keep its state? There's only one fiber to move now.                                            | `sebmck/wip-reparenting`         | Open                                                                                                                                                                                                                                                           |
+| Can React start requests earlier, so that they don't wait for each other? What a child loads can depend on its parent.                    | `sebmck/wip-data-waterfalls`     | Open                                                                                                                                                                                                                                                           |
+| Can several Actions run at once without waiting for the slowest? What should the page show if they finish in another order, or one fails? | `sebmck/wip-overlapping-actions` | Open                                                                                                                                                                                                                                                           |
 
 These have nothing to do with async rendering:
 
@@ -288,8 +289,9 @@ yarn test ReactResuming
 
 - **Find something that breaks.** This helps the most. Run random apps with seeds that nobody has tried, or use a build in your own app. A good report has the seed or a small component, and what React does today. [Open an issue](https://github.com/sebmck/react/issues) on this fork, not on React's own repository.
 - **Try React DevTools and React Native.** We don't know how well they work, see [Known gaps](#known-gaps). For DevTools, use the extension that you already have with an app on this branch, and look at the component tree, the Profiler and highlighted updates. For React Native, run a real app. It helps to know what works, too.
+- **Try Safari and Firefox.** Everything here was only tested and measured in Chromium. Run the [benchmarks](#benchmarking) or your own app in another browser, also on a phone. A speedup may only be there in Chromium's JavaScript engine, and focus, forms and view transitions work differently in each browser.
 - **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
-- **Take something from [Known gaps](#known-gaps) or [Ideas](#ideas).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
+- **Take something from [Known gaps](#known-gaps), [Ideas](#ideas) or [React's open issues](#reacts-open-issues).** Open a pull request against `sebmck/one-update-path` on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
 
 If you found a bug but no fix, a pull request with only the failing test is just as welcome. Every other one needs a test that fails without the change. If it's about speed, it also needs numbers for both builds. Agents are welcome, but check what they claim.
 
@@ -360,6 +362,19 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#38232](https://github.com/react/react/issues/38232)                                                                                                                                                                                                                                                                                    | Filling a list takes time quadratic to its length                                                                 |
 
 [One commit on `sebmck/issues-b`](https://github.com/sebmck/react/commit/b81158b4c2) has fixes for five more bugs that don't need this branch: [#38389](https://github.com/react/react/issues/38389), [#38253](https://github.com/react/react/issues/38253), [#38478](https://github.com/react/react/issues/38478), [#38481](https://github.com/react/react/issues/38481) and [#37866](https://github.com/react/react/issues/37866).
+
+## React's open issues
+
+[ISSUES.md](ISSUES.md) sorts 496 open issues about React itself, with the cause where we found it. Most of it is from reading the code, so each still needs a test. The ones under "Should be fixed" with a high impact come first.
+
+|                                                           | Issues |
+| --------------------------------------------------------- | ------ |
+| Should be fixed                                           | 110    |
+| Probably fixed already                                    | 25     |
+| Needs a test to know                                      | 32     |
+| Needs a decision, because behavior or an API would change | 147    |
+| Somewhere else                                            | 38     |
+| Nothing to fix                                            | 144    |
 
 ## Lessons and dead ends
 
