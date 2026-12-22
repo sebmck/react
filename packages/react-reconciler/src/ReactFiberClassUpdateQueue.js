@@ -95,6 +95,7 @@ import {
   isSubsetOfLanes,
   mergeLanes,
   removeLanes,
+  peekRunningActionThenable,
 } from './ReactFiberLane';
 import {
   enterDisallowedContextReadInDEV,
@@ -121,10 +122,7 @@ import {
 import {setIsStrictModeForDevtools} from './ReactFiberDevToolsHook';
 
 import assign from 'shared/assign';
-import {
-  entangleTransitionsOfQueue,
-  peekPendingActionThenable,
-} from './ReactFiberAsyncAction';
+import {entangleTransitionsOfQueue} from './ReactFiberAsyncAction';
 
 export type Update<State> = {
   lane: Lane,
@@ -576,7 +574,7 @@ export function processUpdateQueue<State>(
         // Check if this update is part of a pending async action. If so,
         // we'll need to suspend until the action has finished, so that it's
         // batched together with future updates in the same action.
-        const actionThenable = peekPendingActionThenable(updateLane);
+        const actionThenable = peekRunningActionThenable(updateLane);
         if (actionThenable !== null) {
           pendingActionThenable = actionThenable;
         }

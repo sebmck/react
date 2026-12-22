@@ -65,6 +65,7 @@ import {
   isGestureRender,
   GestureLane,
   UpdateLanes,
+  peekRunningActionThenable,
 } from './ReactFiberLane';
 import {
   ContinuousEventPriority,
@@ -149,11 +150,10 @@ import type {Transition} from 'react/src/ReactStartTransition';
 import {
   entangleAsyncAction,
   entangleTransitionsOfQueue,
-  peekPendingActionThenable,
   chainThenableValue,
 } from './ReactFiberAsyncAction';
 import {
-  peekExistingTransitionLane,
+  peekUpdatedTransitionLane,
   requestTransitionLane,
   runQueuedAction,
 } from './ReactFiberRootScheduler';
@@ -1541,7 +1541,7 @@ function updateReducerImpl<S, A>(
           // Check if this update is part of a pending async action. If so,
           // we'll need to suspend until the action has finished, so that it's
           // batched together with future updates in the same action.
-          const actionThenable = peekPendingActionThenable(updateLane);
+          const actionThenable = peekRunningActionThenable(updateLane);
           if (actionThenable !== null) {
             pendingActionThenable = actionThenable;
           }
@@ -1561,7 +1561,7 @@ function updateReducerImpl<S, A>(
             // We do this even if reverting would not change the state now:
             // the update has to stay in the queue, because the passthrough
             // may change before the action has finished.
-            const actionThenable = peekPendingActionThenable(revertLane);
+            const actionThenable = peekRunningActionThenable(revertLane);
             if (actionThenable !== null) {
               throw actionThenable;
             }
@@ -3912,7 +3912,7 @@ function dispatchOptimisticSetState<S, A>(
 
       // Once AsyncContext starts landing in browsers, we will provide better
       // warnings in development for these cases.
-      if (peekPendingActionThenable(peekExistingTransitionLane()) !== null) {
+      if (peekRunningActionThenable(peekUpdatedTransitionLane()) !== null) {
         // The update will be part of a pending async action. Don't warn.
       } else {
         // There's no pending async action. The most likely cause is that we're

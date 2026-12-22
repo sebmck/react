@@ -10,6 +10,7 @@
 import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
+import type {Thenable} from 'shared/ReactTypes';
 import type {ConcurrentUpdate} from './ReactFiberConcurrentUpdates';
 
 // TODO: Ideally these types would be opaque but that doesn't work well with
@@ -937,12 +938,16 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
 
 // A bit names one lane until nothing uses it anymore. Wrapping around to a bit
 // that's still in use joins the existing lane, even on another root.
-type LaneInstance = {
+export type LaneInstance = {
+  +lane: Lane,
   holds: number,
   storage: LaneStorage | null,
   // The queues that have received an update in this lane.
   queues: WeakSet<interface {}> | Set<interface {}> | null,
   group: LaneGroup,
+  // Resolves when no action in the group is running anymore. Only created if
+  // something waits for it.
+  actionThenable: Thenable<void> | null,
 };
 
 // The lanes in a group always render in the same batch, on every root. A lane
@@ -951,6 +956,9 @@ type LaneGroup = {
   lanes: Lanes,
   // The Transition types that apply to the updates in the lanes.
   transitionTypes: null | TransitionTypes,
+  // How many async actions are running in the lanes. The lanes can't be shown
+  // until there are none.
+  runningActions: number,
 };
 
 const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
@@ -959,19 +967,26 @@ const laneInstances: LaneMap<LaneInstance | null> = createLaneMap(null);
 let lanesWithStorage = NoLanes;
 // The lanes that are in a group with other lanes.
 let combinedLanes = NoLanes;
+// The lanes that are in a group with a running action. The group holds them.
+export let lanesOfRunningActions: Lanes = NoLanes;
 
-function holdLane(index: number): void {
-  const instance = laneInstances[index];
-  if (instance !== null) {
-    instance.holds++;
-    return;
+function holdLane(index: number): LaneInstance {
+  const existingInstance = laneInstances[index];
+  if (existingInstance !== null) {
+    existingInstance.holds++;
+    return existingInstance;
   }
-  laneInstances[index] = {
+  const lane = 1 << index;
+  const instance: LaneInstance = {
+    lane,
     holds: 1,
     storage: null,
     queues: null,
-    group: {lanes: 1 << index, transitionTypes: null},
+    group: {lanes: lane, transitionTypes: null, runningActions: 0},
+    actionThenable: null,
   };
+  laneInstances[index] = instance;
+  return instance;
 }
 
 function releaseLane(index: number): void {
@@ -990,24 +1005,126 @@ function releaseLane(index: number): void {
 // this applies to every root, and to updates in hidden trees. The caller holds
 // the lanes.
 export function combineLanes(lanesToCombine: Lanes): void {
-  const group: LaneGroup = {lanes: NoLanes, transitionTypes: null};
   let lanes = getLanesInSameGroups(lanesToCombine);
+  if (getInstanceOfLane(lanes).group.lanes === lanes) {
+    // They are in one group already.
+    return;
+  }
+  const group: LaneGroup = {
+    lanes,
+    transitionTypes: null,
+    runningActions: 0,
+  };
   combinedLanes |= lanes;
   while (lanes !== NoLanes) {
-    const index = pickArbitraryLaneIndex(lanes);
-    const lane = 1 << index;
+    const lane = getHighestPriorityLane(lanes);
     lanes &= ~lane;
-    const instance: LaneInstance = laneInstances[index] as any;
-    const prevTypes = instance.group.transitionTypes;
-    if (prevTypes !== null) {
+    const instance = getInstanceOfLane(lane);
+    const prevGroup = instance.group;
+    if (prevGroup.transitionTypes !== null) {
       group.transitionTypes = mergeTransitionTypes(
         group.transitionTypes,
-        prevTypes,
+        prevGroup.transitionTypes,
       );
     }
-    group.lanes |= lane;
+    // Only count them once if several lanes were in this group.
+    group.runningActions += prevGroup.runningActions;
+    prevGroup.runningActions = 0;
     instance.group = group;
   }
+  if (group.runningActions > 0) {
+    holdLanesForActions(group.lanes);
+  }
+}
+
+function getInstanceOfLane(lanes: Lanes): LaneInstance {
+  // The caller knows that the lane is in use.
+  return laneInstances[pickArbitraryLaneIndex(lanes)] as any;
+}
+
+function holdLanesForActions(lanes: Lanes): void {
+  holdLanes(lanes & ~lanesOfRunningActions);
+  lanesOfRunningActions |= lanes;
+}
+
+export function startActionInLane(lane: Lane): LaneInstance {
+  const index = laneToIndex(lane);
+  const instance = holdLane(index);
+  instance.group.runningActions++;
+  holdLanesForActions(instance.group.lanes);
+  releaseLane(index);
+  return instance;
+}
+
+// Returns the lanes that don't have to wait anymore, and calls the listeners
+// of everything that did.
+export function finishActionInLane(instance: LaneInstance): Lanes {
+  // The group may have changed since the action started.
+  const group = instance.group;
+  if (--group.runningActions > 0) {
+    return NoLanes;
+  }
+  const finishedLanes = group.lanes;
+  const thenables: Array<Thenable<void>> = [];
+  let lanes = finishedLanes;
+  while (lanes !== NoLanes) {
+    const finishedInstance = getInstanceOfLane(lanes);
+    lanes &= ~finishedInstance.lane;
+    const thenable = finishedInstance.actionThenable;
+    if (thenable !== null) {
+      thenables.push(thenable);
+      finishedInstance.actionThenable = null;
+    }
+  }
+  lanesOfRunningActions &= ~finishedLanes;
+  releaseLanes(finishedLanes);
+  // Mark all of them before notifying anyone.
+  thenables.forEach(thenable => {
+    (thenable as any).status = 'fulfilled';
+  });
+  thenables.forEach(thenable => {
+    (thenable as any).listeners.forEach(listener => listener());
+  });
+  return finishedLanes;
+}
+
+// If the lane is waiting for an action, returns a thenable to suspend on until
+// it isn't anymore.
+export function peekRunningActionThenable(lane: Lane): Thenable<void> | null {
+  if ((lane & lanesOfRunningActions) === NoLanes) {
+    return null;
+  }
+  const instance = getInstanceOfLane(lane);
+  if (instance.actionThenable === null) {
+    const listeners: Array<() => mixed> = [];
+    const thenable: Thenable<void> = {
+      status: 'pending',
+      value: undefined,
+      listeners,
+      // It does not resolve to a value because it's only used for suspending
+      // the UI.
+      then(resolve: void => mixed) {
+        listeners.push(resolve);
+      },
+    } as any;
+    instance.actionThenable = thenable;
+  }
+  return instance.actionThenable;
+}
+
+// The lanes among these that are waiting for an action, together with what
+// identifies them after the lane has been reused.
+export function getLaneInstancesOfRunningActions(
+  lanes: Lanes,
+): Array<LaneInstance> {
+  const instances = [];
+  let runningLanes = lanes & lanesOfRunningActions;
+  while (runningLanes !== NoLanes) {
+    const instance = getInstanceOfLane(runningLanes);
+    runningLanes &= ~instance.lane;
+    instances.push(instance);
+  }
+  return instances;
 }
 
 // Returns the given lanes and all lanes that are in a group with them.
@@ -1015,10 +1132,9 @@ function getLanesInSameGroups(lanes: Lanes): Lanes {
   let allLanes = lanes;
   let lanesInGroups = lanes & combinedLanes;
   while (lanesInGroups !== NoLanes) {
-    const index = pickArbitraryLaneIndex(lanesInGroups);
-    const instance: LaneInstance = laneInstances[index] as any;
-    allLanes |= instance.group.lanes;
-    lanesInGroups &= ~instance.group.lanes;
+    const groupLanes = getInstanceOfLane(lanesInGroups).group.lanes;
+    allLanes |= groupLanes;
+    lanesInGroups &= ~groupLanes;
   }
   return allLanes;
 }

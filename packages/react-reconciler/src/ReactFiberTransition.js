@@ -33,7 +33,7 @@ import {entangleAsyncAction} from './ReactFiberAsyncAction';
 import {startAsyncTransitionTimer} from './ReactProfilerTimer';
 import {
   firstScheduledRoot,
-  peekExistingTransitionLane,
+  peekUpdatedTransitionLane,
   requestTransitionLane,
 } from './ReactFiberRootScheduler';
 import {
@@ -91,7 +91,7 @@ ReactSharedInternals.S = function onStartTransitionFinishForReconciler(
       transitionTypes !== null &&
       // If there is no lane yet, then nothing was updated that the types could
       // apply to.
-      peekExistingTransitionLane() !== NoLane
+      peekUpdatedTransitionLane() !== NoLane
     ) {
       addTransitionTypesToLane(
         requestTransitionLane(transition),

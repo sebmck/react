@@ -18,15 +18,16 @@ import type {Transition} from 'react/src/ReactStartTransition';
 
 import {requestTransitionLane} from './ReactFiberRootScheduler';
 import {
-  NoLane,
   NoLanes,
   addLaneToQueue,
   combineLanes,
-  holdLanes,
+  finishActionInLane,
+  includesSomeLane,
   isTransitionLane,
+  lanesOfRunningActions,
   markRootEntangled,
   pickArbitraryLane,
-  releaseLanes,
+  startActionInLane,
 } from './ReactFiberLane';
 import {
   hasScheduledTransitionWork,
@@ -42,41 +43,20 @@ import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
 
 // Updates that are part of an async action are held until the action has
-// finished, so that they are all shown at once. Each async action has a scope,
-// identified by the lane of its updates.
+// finished, so that they are all shown at once. The lane of the updates counts
+// the actions that are running in it. See LaneGroup.
 //
 // Two actions are independent if they started in different events: an update in
 // an event handler can't be part of an action that was already running. But
 // when an update is scheduled outside of an event, like after an `await`, we
 // can't tell which of the running actions it is part of without a mechanism
-// like AsyncContext. So we entangle all the actions that are running at that
-// point into one group, which finishes when the last of them does. See
+// like AsyncContext. So we combine the lanes of all the actions that are
+// running at that point, and they finish when the last of them does. See
 // requestTransitionLane.
 //
 // Updates in the same queue have to be applied in order. So if a transition
-// updates a queue that is waiting for an action, it joins the group, too. See
+// updates a queue that is waiting for an action, it waits for it, too. See
 // entangleTransitionsOfQueue.
-export type AsyncActionScope = {
-  +lane: Lane,
-  // Resolves when the group that the scope is in has finished. It does not
-  // resolve to a particular value because it's only used for suspending the UI
-  // until then.
-  +thenable: Thenable<void>,
-  +listeners: Array<() => mixed>,
-  group: AsyncActionGroup,
-  // Whether nothing on the screen shows that the action is running, so that we
-  // have to show the default indicator (enableDefaultTransitionIndicator only).
-  needsIndicator: boolean,
-};
-
-type AsyncActionGroup = {
-  // The number of actions in the group that are still running.
-  pendingCount: number,
-};
-
-// The scopes of all the groups that haven't finished, oldest first.
-let pendingScopes: Array<AsyncActionScope> = [];
-let pendingScopeLanes: Lanes = NoLanes;
 
 // Track the default indicator for every root. undefined means we haven't
 // had any roots registered yet. null means there's more than one callback.
@@ -92,39 +72,9 @@ let pendingIsomorphicIndicator: null | (() => void) = null;
 // started isomorphic indicator.
 let pendingEntangledRoots: number = 0;
 
-function getPendingScope(lane: Lane): AsyncActionScope | null {
-  if ((pendingScopeLanes & lane) !== NoLanes) {
-    for (let i = 0; i < pendingScopes.length; i++) {
-      const scope = pendingScopes[i];
-      if (scope.lane === lane) {
-        return scope;
-      }
-    }
-  }
-  return null;
-}
-
-function createScope(lane: Lane, isAction: boolean): AsyncActionScope {
-  const listeners: Array<() => mixed> = [];
-  const thenable: Thenable<void> = {
-    status: 'pending',
-    value: undefined,
-    then(resolve: void => mixed) {
-      listeners.push(resolve);
-    },
-  };
-  holdLanes(lane);
-  const scope: AsyncActionScope = {
-    lane,
-    thenable,
-    listeners,
-    group: {pendingCount: 0},
-    needsIndicator: enableDefaultTransitionIndicator && isAction,
-  };
-  pendingScopes.push(scope);
-  pendingScopeLanes |= lane;
-  return scope;
-}
+// The lanes of running actions that nothing on the screen shows, so that we have
+// to show the default indicator (enableDefaultTransitionIndicator only).
+let lanesThatNeedIndicator: Lanes = NoLanes;
 
 // Holds the updates in the current transition lane until the action finishes.
 export function entangleAsyncAction<S>(
@@ -132,30 +82,22 @@ export function entangleAsyncAction<S>(
   thenable: Thenable<S>,
 ): void {
   const lane = requestTransitionLane(transition);
-  const scope = getPendingScope(lane) || createScope(lane, true);
-  scope.group.pendingCount++;
-  const onActionFinish = () => {
-    // Read the group now. It may have changed since the action started.
-    const group = scope.group;
-    if (--group.pendingCount === 0) {
-      finishActionGroup(group);
-    }
-  };
-  thenable.then(onActionFinish, onActionFinish);
-}
-
-function finishActionGroup(group: AsyncActionGroup): void {
-  const finishedScopes = pendingScopes.filter(scope => scope.group === group);
-  pendingScopes = pendingScopes.filter(scope => scope.group !== group);
-  for (let i = 0; i < finishedScopes.length; i++) {
-    const lane = finishedScopes[i].lane;
-    pendingScopeLanes &= ~lane;
-    releaseLanes(lane);
+  if (
+    enableDefaultTransitionIndicator &&
+    !includesSomeLane(lanesOfRunningActions, lane)
+  ) {
+    lanesThatNeedIndicator |= lane;
   }
-
-  if (pendingScopes.length === 0) {
-    if (enableProfilerTimer && enableComponentPerformanceTrack) {
-      if (!hasScheduledTransitionWork()) {
+  const instance = startActionInLane(lane);
+  const onActionFinish = () => {
+    const finishedLanes = finishActionInLane(instance);
+    if (finishedLanes !== NoLanes) {
+      if (
+        enableProfilerTimer &&
+        enableComponentPerformanceTrack &&
+        lanesOfRunningActions === NoLanes &&
+        !hasScheduledTransitionWork()
+      ) {
         // If we have received no updates since we started the entangled Actions
         // that means it didn't lead to a Transition being rendered. We need to
         // clear the timer so that if we start another entangled sequence we use
@@ -164,67 +106,21 @@ function finishActionGroup(group: AsyncActionGroup): void {
         // render a Transition.
         clearAsyncTransitionTimer();
       }
+      lanesThatNeedIndicator &= ~finishedLanes;
+      stopIsomorphicDefaultIndicatorIfNotNeeded();
     }
-  }
-  stopIsomorphicDefaultIndicatorIfNotNeeded();
-
-  // Mark every scope as finished before notifying anyone.
-  for (let i = 0; i < finishedScopes.length; i++) {
-    const fulfilledThenable: FulfilledThenable<void> = finishedScopes[i]
-      .thenable as any;
-    fulfilledThenable.status = 'fulfilled';
-  }
-  for (let i = 0; i < finishedScopes.length; i++) {
-    const listeners = finishedScopes[i].listeners;
-    for (let j = 0; j < listeners.length; j++) {
-      const listener = listeners[j];
-      listener();
-    }
-  }
-}
-
-// The lane that joinPendingActions would return.
-export function peekPendingActionLane(): Lane {
-  return pendingScopes.length === 0 ? NoLane : pendingScopes[0].lane;
+  };
+  thenable.then(onActionFinish, onActionFinish);
 }
 
 // Returns a lane for an update that may be part of any action that is running,
 // or NoLane if there are none. Since we can't tell which one, none of them can
 // be shown before the others from now on.
-export function joinPendingActions(): Lane {
-  if (pendingScopes.length === 0) {
-    return NoLane;
+export function joinRunningActions(): Lane {
+  if (lanesOfRunningActions !== NoLanes) {
+    combineLanes(lanesOfRunningActions);
   }
-  joinActions(pendingScopeLanes);
-  return pendingScopes[0].lane;
-}
-
-// None of these lanes can be shown before the others anymore. At least one of
-// them is part of an action that is running.
-function joinActions(lanesToJoin: Lanes): void {
-  let group: AsyncActionGroup | null = null;
-  let didJoin = false;
-  let lanes = lanesToJoin;
-  while (lanes !== NoLanes) {
-    const lane = pickArbitraryLane(lanes);
-    lanes &= ~lane;
-    const scope = getPendingScope(lane) || createScope(lane, false);
-    const otherGroup = scope.group;
-    if (group === null) {
-      group = otherGroup;
-    } else if (otherGroup !== group) {
-      didJoin = true;
-      group.pendingCount += otherGroup.pendingCount;
-      for (let i = 0; i < pendingScopes.length; i++) {
-        if (pendingScopes[i].group === otherGroup) {
-          pendingScopes[i].group = group;
-        }
-      }
-    }
-  }
-  if (didJoin) {
-    combineLanes(lanesToJoin);
-  }
+  return pickArbitraryLane(lanesOfRunningActions);
 }
 
 // Updates in the same queue have to be applied in order, so a transition can't
@@ -243,26 +139,15 @@ export function entangleTransitionsOfQueue(
   const lanesOfQueue = addLaneToQueue(
     queue,
     lane,
-    root.pendingLanes | pendingScopeLanes,
+    root.pendingLanes | lanesOfRunningActions,
   );
   if (lanesOfQueue !== lane) {
-    if ((lanesOfQueue & pendingScopeLanes) !== NoLanes) {
-      joinActions(lanesOfQueue);
+    if (includesSomeLane(lanesOfQueue, lanesOfRunningActions)) {
+      combineLanes(lanesOfQueue);
     } else {
       markRootEntangled(root, lanesOfQueue);
     }
   }
-}
-
-// If the lane is part of an action that hasn't finished, returns a thenable to
-// suspend on until it has.
-export function peekPendingActionThenable(lane: Lane): Thenable<void> | null {
-  const scope = getPendingScope(lane);
-  return scope === null ? null : scope.thenable;
-}
-
-export function getPendingActionScopes(): Array<AsyncActionScope> {
-  return pendingScopes;
 }
 
 export function chainThenableValue<T>(
@@ -334,7 +219,7 @@ export function startIsomorphicDefaultIndicatorIfNeeded() {
   if (!enableDefaultTransitionIndicator) {
     return;
   }
-  if (!pendingScopes.some(scope => scope.needsIndicator)) {
+  if (lanesThatNeedIndicator === NoLanes) {
     return;
   }
   if (
@@ -368,10 +253,7 @@ function releaseIsomorphicIndicator() {
 }
 
 function stopIsomorphicDefaultIndicatorIfNotNeeded() {
-  if (
-    pendingEntangledRoots === 0 &&
-    !pendingScopes.some(scope => scope.needsIndicator)
-  ) {
+  if (pendingEntangledRoots === 0 && lanesThatNeedIndicator === NoLanes) {
     stopIsomorphicDefaultIndicator();
   }
 }
@@ -386,10 +268,5 @@ export function retainIsomorphicIndicator(): () => void {
 }
 
 export function markIsomorphicIndicatorHandled(lanes: Lanes): void {
-  for (let i = 0; i < pendingScopes.length; i++) {
-    const scope = pendingScopes[i];
-    if ((scope.lane & lanes) !== NoLanes) {
-      scope.needsIndicator = false;
-    }
-  }
+  lanesThatNeedIndicator &= ~lanes;
 }
