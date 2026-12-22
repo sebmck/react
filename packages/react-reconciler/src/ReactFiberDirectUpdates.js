@@ -964,6 +964,12 @@ export function getAddedStaticFlags(
   return flags & ~fiber.flags;
 }
 
+// While a component is in the list, updates inside of it only reach its permanent fiber.
+function connectWork(fiber: Fiber, work: Fiber): void {
+  work.childLanes = fiber.childLanes;
+  fiber.alternate = work;
+}
+
 // The components in the list are compared again, but they don't have to render again.
 function keepEarlyRenders(
   updates: DirectUpdates,
@@ -973,7 +979,7 @@ function keepEarlyRenders(
   for (let i = start; i < end; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null) {
-      updates[i].alternate = work;
+      connectWork(updates[i], work);
     }
     if (updates[i + 3] === Added) {
       keepMounts(updates[i]);
@@ -1030,7 +1036,7 @@ export function takeOutdatedUpdates(
       }
     }
     if (updates[i + 2] !== null) {
-      fiber.alternate = updates[i + 2];
+      connectWork(fiber, updates[i + 2]);
     }
   }
   if (remaining.length > 0) {
