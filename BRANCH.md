@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 10:30 AM CST. 57 of React's open issues are fixed. React in a small app: 79.8 KB, 1.04× larger. If it hydrates: 84.9 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Fix more of React's own bugs; Make the bundle smaller; Fix an extra view transition; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 10:41 AM CST. 57 of React's open issues are fixed. React in a small app: 79.8 KB, 1.04× larger. If it hydrates: 84.9 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Fix more of React's own bugs; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -294,7 +294,6 @@ How well it behaves:
 | Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
 | Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, and the features go with the next merge |
 | Remove the old React Compiler, and `eslint-plugin-react-hooks` | 🧪 Being tested |
-| Fix an extra view transition if an urgent update hides what another one was changing. It only shows in the animation | 🔨 Being fixed |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
 | Fix more of React's own bugs: DOM events and elements, Suspense, hydration, Server Components | 🧪 About 50 more are fixed, and are being tested |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
