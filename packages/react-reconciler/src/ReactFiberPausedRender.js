@@ -65,6 +65,8 @@ import {
   PlacementDEV,
   ScheduleRetry,
   ShouldCapture,
+  Snapshot,
+  StaticMask,
   StoreConsistency,
 } from './ReactFiberFlags';
 import {
@@ -1521,6 +1523,11 @@ export function getResumedWorkStatus(
     // The lanes that this marked in the current tree may be gone.
     (DidPropagateContext | Incomplete | ShouldCapture)
   );
+  // It may have completed before. What its children did then doesn't count if they begin
+  // again, only what's in the list. The rest is found out when it completes.
+  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
+    ? StaticMask | Snapshot
+    : NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

@@ -2093,6 +2093,66 @@ describe('ReactDOMViewTransition', () => {
       restoreStyles();
     });
 
+    // @gate enableViewTransition
+    it('does not animate what a paused transition changed and then changed back', async () => {
+      const {waitFor} = require('internal-test-utils');
+      const startViewTransition = jest.fn(document.startViewTransition);
+      document.startViewTransition = startViewTransition;
+      const elements = [<b title="0">text</b>, <b title="1">text</b>];
+      let setCount;
+      const setSlow = [];
+      let setInput;
+      function Counter() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        Scheduler.log('Counter ' + count);
+        return elements[count % 2];
+      }
+      function Slow({index}) {
+        const [slow, _setSlow] = React.useState(0);
+        setSlow[index] = _setSlow;
+        Scheduler.log('Slow ' + slow);
+        return null;
+      }
+      function Input() {
+        const [input, _setInput] = React.useState('');
+        setInput = _setInput;
+        return input;
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <>
+            <Input />
+            <ViewTransition>
+              <div>
+                <p>
+                  <Counter />
+                </p>
+              </div>
+            </ViewTransition>
+            <Slow index={0} />
+            <Slow index={1} />
+          </>,
+        ),
+      );
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => {
+          setCount(1);
+          setSlow.forEach(setState => setState(1));
+        });
+        await waitFor(['Counter 1', 'Slow 1']);
+        ReactDOM.flushSync(() => setInput('typed'));
+        React.startTransition(() => setCount(2));
+      });
+      Scheduler.unstable_clearLog();
+      expect(container.innerHTML).toBe(
+        'typed<div><p><b title="0">text</b></p></div>',
+      );
+      expect(startViewTransition).not.toHaveBeenCalled();
+    });
+
     it('does not start a view transition if only the state of a component changed', async () => {
       if (!gate(flags => flags.enableViewTransition)) {
         return;
