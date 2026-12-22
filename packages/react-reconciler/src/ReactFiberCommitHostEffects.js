@@ -763,6 +763,11 @@ function insertOrAppendPlacementNode(
 }
 
 function commitPlacement(finishedWork: Fiber): void {
+  if (!supportsMutation) {
+    commitUninsertedPlacement(finishedWork);
+    return;
+  }
+
   // Recursively insert all host nodes into the parent.
   let hostParentFiber;
   let parentFiber = finishedWork.return;
@@ -776,14 +781,6 @@ function commitPlacement(finishedWork: Fiber): void {
   // Fragment ancestry is collected separately so portals remain placement
   // parents while fragment bookkeeping still walks past them to ancestors.
   const parentFragmentInstances = getParentFragmentInstances(finishedWork);
-
-  if (!supportsMutation) {
-    commitImmutablePlacementNodeToFragmentInstances(
-      finishedWork,
-      parentFragmentInstances,
-    );
-    return;
-  }
 
   if (hostParentFiber == null) {
     throw new Error(
@@ -849,39 +846,37 @@ function commitPlacement(finishedWork: Fiber): void {
   }
 }
 
-function commitImmutablePlacementNodeToFragmentInstances(
-  finishedWork: Fiber,
-  parentFragmentInstances: null | Array<FragmentInstanceType>,
+// For nodes that aren't inserted, because the renderer doesn't do that or because
+// they were hydrated.
+function commitNewTreeToFragmentInstances(
+  node: Fiber,
+  parentFragmentInstances: Array<FragmentInstanceType>,
 ): void {
-  const isHost =
-    finishedWork.tag === HostComponent ||
-    (supportsSingletons ? finishedWork.tag === HostSingleton : false);
-  if (isHost) {
-    // A singleton is the fragment child itself, so its own children are
-    // not attributed to the fragment instances above it.
-    commitNewChildToFragmentInstances(finishedWork, parentFragmentInstances);
-    return;
-  } else if (finishedWork.tag === HostPortal) {
-    // If the insertion itself is a portal, then we don't want to traverse
-    // down its children. Instead, we'll get insertions from each child in
-    // the portal directly.
-    return;
+  switch (node.tag) {
+    // A singleton is the fragment child itself, so its own children are not
+    // attributed to the fragment instances above it.
+    case HostSingleton:
+    case HostComponent:
+    case HostText:
+      commitNewChildToFragmentInstances(node, parentFragmentInstances);
+      return;
+    // If the insertion itself is a portal, then we don't want to traverse down
+    // its children. Instead, we'll get insertions from each child in the portal
+    // directly.
+    case HostPortal:
+      return;
   }
+  let child = node.child;
+  while (child !== null) {
+    commitNewTreeToFragmentInstances(child, parentFragmentInstances);
+    child = child.sibling;
+  }
+}
 
-  const child = finishedWork.child;
-  if (child !== null) {
-    commitImmutablePlacementNodeToFragmentInstances(
-      child,
-      parentFragmentInstances,
-    );
-    let sibling = child.sibling;
-    while (sibling !== null) {
-      commitImmutablePlacementNodeToFragmentInstances(
-        sibling,
-        parentFragmentInstances,
-      );
-      sibling = sibling.sibling;
-    }
+export function commitUninsertedPlacement(finishedWork: Fiber): void {
+  const parentFragmentInstances = getParentFragmentInstances(finishedWork);
+  if (parentFragmentInstances !== null) {
+    commitNewTreeToFragmentInstances(finishedWork, parentFragmentInstances);
   }
 }
 

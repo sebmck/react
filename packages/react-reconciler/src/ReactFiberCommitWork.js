@@ -253,6 +253,7 @@ import {
   commitShowHideHostInstance,
   commitShowHideHostTextInstance,
   commitHostPlacement,
+  commitUninsertedPlacement,
   commitHostRootContainerChildren,
   commitHostPortalContainerChildren,
   commitHostHydratedActivity,
@@ -2933,6 +2934,7 @@ function commitReconciliationEffects(
     finishedWork.flags &= ~Placement;
   }
   if (flags & Hydrating) {
+    commitUninsertedPlacement(finishedWork);
     finishedWork.flags &= ~Hydrating;
   }
 }
