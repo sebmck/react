@@ -6620,6 +6620,7 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
-  form.reset();
+  // A field can have the name "reset", and form.reset would be that field.
+  HTMLFormElement.prototype.reset.call(form);
   ReactBrowserEventEmitterSetEnabled(false);
 }

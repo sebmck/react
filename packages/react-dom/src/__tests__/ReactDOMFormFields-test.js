@@ -1,0 +1,438 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ * @emails react-core
+ */
+
+'use strict';
+
+// Fields that something else than React changes: a reset, the browser after a
+// click that was prevented, or a person while something else renders.
+describe('ReactDOMFormFields', () => {
+  let React;
+  let ReactDOM;
+  let ReactDOMClient;
+  let act;
+  let assertConsoleErrorDev;
+  let container;
+  let root;
+  let log;
+
+  beforeEach(() => {
+    jest.resetModules();
+    React = require('react');
+    ReactDOM = require('react-dom');
+    ReactDOMClient = require('react-dom/client');
+    act = require('internal-test-utils').act;
+    assertConsoleErrorDev =
+      require('internal-test-utils').assertConsoleErrorDev;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = ReactDOMClient.createRoot(container);
+    log = [];
+  });
+
+  afterEach(() => {
+    document.body.removeChild(container);
+  });
+
+  const find = id => container.querySelector('#' + id);
+
+  function typeText(node, value) {
+    // Like a person, so without the setter that React follows.
+    Object.getOwnPropertyDescriptor(
+      node.constructor.prototype,
+      'value',
+    ).set.call(node, value);
+    node.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+
+  function readFields() {
+    return {
+      text: find('text').value,
+      number: find('number').value,
+      checkbox: find('checkbox').checked,
+      radio: ['a', 'b', 'c'].filter(it => find('radio-' + it).checked).join(),
+      select: find('select').value,
+      multiple: Array.from(find('multiple').selectedOptions, it => it.value),
+    };
+  }
+
+  function Fields() {
+    const [text, setText] = React.useState('');
+    const [number, setNumber] = React.useState('');
+    const [checked, setChecked] = React.useState(false);
+    const [radio, setRadio] = React.useState('a');
+    const [select, setSelect] = React.useState('a');
+    const [multiple, setMultiple] = React.useState(['a']);
+    return (
+      <>
+        <input id="text" value={text} onChange={e => setText(e.target.value)} />
+        <input
+          id="number"
+          type="number"
+          value={number}
+          onChange={e => setNumber(e.target.value)}
+        />
+        <input
+          id="checkbox"
+          type="checkbox"
+          checked={checked}
+          onChange={e => {
+            log.push('checkbox ' + e.target.checked);
+            setChecked(e.target.checked);
+          }}
+        />
+        {['a', 'b', 'c'].map(option => (
+          <input
+            key={option}
+            id={'radio-' + option}
+            type="radio"
+            name="radio"
+            checked={radio === option}
+            onChange={() => setRadio(option)}
+          />
+        ))}
+        <select
+          id="select"
+          value={select}
+          onChange={e => setSelect(e.target.value)}>
+          <option>a</option>
+          <option>b</option>
+          <option>c</option>
+        </select>
+        <select
+          id="multiple"
+          multiple={true}
+          value={multiple}
+          onChange={e =>
+            setMultiple(Array.from(e.target.selectedOptions, it => it.value))
+          }>
+          <option>a</option>
+          <option>b</option>
+          <option>c</option>
+        </select>
+      </>
+    );
+  }
+
+  async function fillFields() {
+    await act(() => typeText(find('text'), 'hi'));
+    await act(() => typeText(find('number'), '12'));
+    await act(() => find('checkbox').click());
+    await act(() => find('radio-b').click());
+    await act(() => {
+      find('select').value = 'b';
+      find('select').dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    await act(() => {
+      const multiple = find('multiple');
+      multiple.options[0].selected = false;
+      multiple.options[1].selected = true;
+      multiple.options[2].selected = true;
+      multiple.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    expect(readFields()).toEqual(filledFields);
+  }
+  const filledFields = {
+    text: 'hi',
+    number: '12',
+    checkbox: true,
+    radio: 'b',
+    select: 'b',
+    multiple: ['b', 'c'],
+  };
+
+  // Regression tests for #31695 and #30580
+  it('keeps controlled fields when an action resets the form', async () => {
+    await act(() =>
+      root.render(
+        <form action={async () => log.push('action')}>
+          <Fields />
+          <button id="submit" />
+        </form>,
+      ),
+    );
+    await fillFields();
+    log = [];
+    await act(() => find('submit').click());
+    expect(log).toEqual(['action']);
+    expect(readFields()).toEqual(filledFields);
+
+    // The next change is still noticed.
+    log = [];
+    await act(() => find('checkbox').click());
+    expect(log).toEqual(['checkbox false']);
+    expect(find('checkbox').checked).toBe(false);
+  });
+
+  it('keeps controlled fields when a person or code resets the form', async () => {
+    const form = React.createRef();
+    await act(() =>
+      root.render(
+        <form ref={form}>
+          <Fields />
+          <button id="reset" type="reset" />
+          <button
+            id="handler"
+            type="button"
+            onClick={() => form.current.reset()}
+          />
+        </form>,
+      ),
+    );
+    await fillFields();
+    await act(() => find('reset').click());
+    expect(readFields()).toEqual(filledFields);
+    await act(() => find('handler').click());
+    expect(readFields()).toEqual(filledFields);
+    form.current.reset();
+    expect(readFields()).toEqual(filledFields);
+  });
+
+  it('keeps the state that was set in onReset', async () => {
+    function App() {
+      const [checked, setChecked] = React.useState(true);
+      const [value, setValue] = React.useState('b');
+      return (
+        <form
+          onReset={() => {
+            setChecked(false);
+            setValue('c');
+          }}>
+          <input
+            id="checkbox"
+            type="checkbox"
+            checked={checked}
+            readOnly={true}
+          />
+          <select id="select" value={value} onChange={() => {}}>
+            <option>a</option>
+            <option>b</option>
+            <option>c</option>
+          </select>
+          <button id="reset" type="reset" />
+        </form>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => find('reset').click());
+    expect(find('checkbox').checked).toBe(false);
+    expect(find('select').value).toBe('c');
+  });
+
+  // Regression test for #19078
+  it('calls onChange for the first change after a reset', async () => {
+    let preventReset = false;
+    await act(() =>
+      root.render(
+        <form
+          onReset={e => {
+            if (preventReset) {
+              e.preventDefault();
+            }
+          }}>
+          <input
+            id="checkbox"
+            type="checkbox"
+            onChange={e => log.push(e.target.checked)}
+          />
+          <input id="text" onChange={e => log.push(e.target.value)} />
+          <button id="reset" type="reset" />
+        </form>,
+      ),
+    );
+    const change = async () => {
+      log = [];
+      await act(() => find('checkbox').click());
+      await act(() => typeText(find('text'), 'a'));
+      return log;
+    };
+    expect(await change()).toEqual([true, 'a']);
+    await act(() => find('reset').click());
+    expect(find('checkbox').checked).toBe(false);
+    expect(find('text').value).toBe('');
+    expect(await change()).toEqual([true, 'a']);
+
+    // Nothing changes if the reset is prevented.
+    preventReset = true;
+    await act(() => find('reset').click());
+    expect(find('checkbox').checked).toBe(true);
+    expect(await change()).toEqual([false]);
+  });
+
+  // Regression tests for #13424, #21094 and #25282
+  it('does not lose a change if another listener updates the state first', async () => {
+    let setCount;
+    function App() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <div id="parent" data-count={count}>
+          <Fields />
+          <textarea
+            id="textarea"
+            value=""
+            onChange={e => log.push('textarea ' + e.target.value)}
+          />
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    const update = () => ReactDOM.flushSync(() => setCount(n => n + 1));
+    ['click', 'input', 'change'].forEach(type => {
+      container.addEventListener(type, update, true);
+      find('parent').addEventListener(type, update);
+    });
+    await fillFields();
+    log = [];
+    await act(() => typeText(find('textarea'), 'x'));
+    expect(log).toEqual(['textarea x']);
+    // It's controlled to be empty.
+    expect(find('textarea').value).toBe('');
+  });
+
+  it('does not lose a change of a select if onInput updates the state', async () => {
+    function App() {
+      const [, setCount] = React.useState(0);
+      return (
+        <div onInput={() => ReactDOM.flushSync(() => setCount(n => n + 1))}>
+          <Fields />
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    const select = find('select');
+    await act(() => {
+      select.value = 'b';
+      select.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    await act(() => select.dispatchEvent(new Event('change', {bubbles: true})));
+    expect(select.value).toBe('b');
+  });
+
+  it('writes the state that was set for a change right away', async () => {
+    function App() {
+      const [value, setValue] = React.useState('a');
+      const [checked, setChecked] = React.useState('a');
+      return (
+        <>
+          <select
+            id="select"
+            value={value}
+            onChange={e => {
+              ReactDOM.flushSync(() => setValue('c'));
+              log.push(e.target.value);
+            }}>
+            <option>a</option>
+            <option>b</option>
+            <option>c</option>
+          </select>
+          {['a', 'b', 'c'].map(option => (
+            <input
+              key={option}
+              id={'radio-' + option}
+              type="radio"
+              name="radio"
+              checked={checked === option}
+              onChange={() => {
+                ReactDOM.flushSync(() => setChecked('c'));
+                log.push(find('radio-c').checked);
+              }}
+            />
+          ))}
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => {
+      find('select').value = 'b';
+      find('select').dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    await act(() => find('radio-b').click());
+    expect(log).toEqual(['c', true]);
+  });
+
+  // Regression test for #38163
+  it('restores radio buttons if their type is in uppercase', async () => {
+    await act(() =>
+      root.render(
+        <>
+          <input id="a" type="RADIO" name="r" checked={true} readOnly={true} />
+          <input id="b" type="RADIO" name="r" checked={false} readOnly={true} />
+        </>,
+      ),
+    );
+    await act(() => find('b').click());
+    expect(find('a').checked).toBe(true);
+    expect(find('b').checked).toBe(false);
+  });
+
+  // Regression test for #36229
+  it('does not touch fields that did not change', async () => {
+    const fields = n => (
+      <div>
+        <input data-n={n} name="a" value="x" readOnly={true} />
+        <input data-n={n} type="text" name="b" defaultValue="x" />
+        <input data-n={n} type="number" value={1} readOnly={true} />
+        <input data-n={n} type="checkbox" name="d" defaultChecked={true} />
+        <textarea data-n={n} value="x" readOnly={true} />
+        <textarea data-n={n} defaultValue="x" />
+      </div>
+    );
+    await act(() => root.render(fields(1)));
+    const observer = new MutationObserver(records => {
+      records.forEach(it => log.push(it.attributeName));
+    });
+    observer.observe(container, {
+      attributes: true,
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    await act(() => root.render(fields(2)));
+    observer.disconnect();
+    expect(log).toEqual(Array(6).fill('data-n'));
+  });
+
+  // Regression test for #11877
+  it('does not write NaN over an unfinished number', async () => {
+    const render = value =>
+      act(() =>
+        root.render(
+          <input id="n" type="number" value={value} readOnly={true} />,
+        ),
+      );
+    await render(1);
+    const node = find('n');
+    const write = jest.fn();
+    const {get, set} = Object.getOwnPropertyDescriptor(
+      node.constructor.prototype,
+      'value',
+    );
+    // Unfinished text like "1." has no value.
+    set.call(node, '');
+    Object.defineProperty(node, 'value', {
+      configurable: true,
+      get,
+      set(value) {
+        write(value);
+        set.call(this, value);
+      },
+    });
+    await render(NaN);
+    assertConsoleErrorDev([
+      'Received NaN for the `value` attribute. If this is expected, cast the ' +
+        'value to a string.\n' +
+        '    in input (at **)',
+    ]);
+    expect(write).not.toHaveBeenCalled();
+    await render(2);
+    expect(node.value).toBe('2');
+    await render(NaN);
+    expect(node.value).toBe('');
+  });
+});

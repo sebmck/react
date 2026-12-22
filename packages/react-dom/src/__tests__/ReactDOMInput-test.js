@@ -1264,6 +1264,26 @@ describe('ReactDOMInput', () => {
     expect(node.getAttribute('value')).toBe('banana');
   });
 
+  // Regression test for #14785
+  it('should set the default value and name of a submit input', async () => {
+    await act(() => {
+      root.render(<input type="submit" name="save" defaultValue="banana" />);
+    });
+    const node = container.firstChild;
+    expect(node.value).toBe('banana');
+    expect(node.name).toBe('save');
+    expect(
+      ReactDOMServer.renderToStaticMarkup(
+        <input type="submit" name="save" defaultValue="banana" />,
+      ),
+    ).toBe('<input type="submit" name="save" value="banana"/>');
+
+    await act(() => {
+      root.render(<input type="submit" name="save" defaultValue="apple" />);
+    });
+    expect(node.value).toBe('apple');
+  });
+
   it('should not set an undefined value on a submit input', async () => {
     const stub = <input type="submit" value={undefined} />;
     await act(() => {

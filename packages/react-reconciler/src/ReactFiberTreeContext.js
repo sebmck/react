@@ -71,20 +71,27 @@ export type TreeContext = {
   overflow: string,
 };
 
-// TODO: Use the unified fiber stack module instead of this local one?
-// Intentionally not using it yet to derisk the initial implementation, because
-// the way we push/pop these values is a bit unusual. If there's a mistake, I'd
-// rather the ids be wrong than crash the whole reconciler.
-const forkStack: Array<any> = [];
-let forkStackIndex: number = 0;
-let treeForkProvider: Fiber | null = null;
-let treeForkCount: number = 0;
+// Both of these are stacks. The same fiber may appear on them multiple times and for
+// different reasons.
+type TreeContextOnStack = {
+  +id: number,
+  +overflow: string,
+  +provider: Fiber | null,
+  +previous: TreeContextOnStack | null,
+};
+let treeContext: TreeContextOnStack = {
+  id: 1,
+  overflow: '',
+  provider: null,
+  previous: null,
+};
 
-const idStack: Array<any> = [];
-let idStackIndex: number = 0;
-let treeContextProvider: Fiber | null = null;
-let treeContextId: number = 1;
-let treeContextOverflow: string = '';
+type TreeForkOnStack = {
+  +count: number,
+  +provider: Fiber | null,
+  +previous: TreeForkOnStack | null,
+};
+let treeFork: TreeForkOnStack = {count: 0, provider: null, previous: null};
 
 export function isForkedChild(workInProgress: Fiber): boolean {
   warnIfNotHydrating();
@@ -93,12 +100,11 @@ export function isForkedChild(workInProgress: Fiber): boolean {
 
 export function getForksAtLevel(workInProgress: Fiber): number {
   warnIfNotHydrating();
-  return treeForkCount;
+  return treeFork.count;
 }
 
 export function getTreeId(): string {
-  const overflow = treeContextOverflow;
-  const idWithLeadingBit = treeContextId;
+  const {id: idWithLeadingBit, overflow} = treeContext;
   const id = idWithLeadingBit & ~getLeadingBit(idWithLeadingBit);
   return id.toString(32) + overflow;
 }
@@ -124,11 +130,15 @@ export function pushTreeFork(
 
   warnIfNotHydrating();
 
-  forkStack[forkStackIndex++] = treeForkCount;
-  forkStack[forkStackIndex++] = treeForkProvider;
+  treeFork = {
+    count: totalChildren,
+    provider: workInProgress,
+    previous: treeFork,
+  };
+}
 
-  treeForkProvider = workInProgress;
-  treeForkCount = totalChildren;
+function pushTreeContext(provider: Fiber, id: number, overflow: string): void {
+  treeContext = {id, overflow, provider, previous: treeContext};
 }
 
 export function pushTreeId(
@@ -138,14 +148,7 @@ export function pushTreeId(
 ) {
   warnIfNotHydrating();
 
-  idStack[idStackIndex++] = treeContextId;
-  idStack[idStackIndex++] = treeContextOverflow;
-  idStack[idStackIndex++] = treeContextProvider;
-
-  treeContextProvider = workInProgress;
-
-  const baseIdWithLeadingBit = treeContextId;
-  const baseOverflow = treeContextOverflow;
+  const {id: baseIdWithLeadingBit, overflow: baseOverflow} = treeContext;
 
   // The leftmost 1 marks the end of the sequence, non-inclusive. It's not part
   // of the id; we use it to account for leading 0s.
@@ -194,16 +197,13 @@ export function pushTreeId(
     const id = restOfNewBits | restOfBaseId;
     const overflow = newOverflow + baseOverflow;
 
-    treeContextId = (1 << restOfLength) | id;
-    treeContextOverflow = overflow;
+    pushTreeContext(workInProgress, (1 << restOfLength) | id, overflow);
   } else {
     // Normal path
     const newBits = slot << baseLength;
     const id = newBits | baseId;
-    const overflow = baseOverflow;
 
-    treeContextId = (1 << length) | id;
-    treeContextOverflow = overflow;
+    pushTreeContext(workInProgress, (1 << length) | id, baseOverflow);
   }
 }
 
@@ -236,34 +236,19 @@ export function popTreeContext(workInProgress: Fiber) {
   // because the same Fiber may appear on the stack multiple times and for
   // different reasons. We have to keep popping until the work-in-progress is
   // no longer at the top of the stack.
-
-  while (workInProgress === treeForkProvider) {
-    treeForkProvider = forkStack[--forkStackIndex];
-    forkStack[forkStackIndex] = null;
-    treeForkCount = forkStack[--forkStackIndex];
-    forkStack[forkStackIndex] = null;
+  while (workInProgress === treeFork.provider) {
+    treeFork = treeFork.previous as any;
   }
-
-  while (workInProgress === treeContextProvider) {
-    treeContextProvider = idStack[--idStackIndex];
-    idStack[idStackIndex] = null;
-    treeContextOverflow = idStack[--idStackIndex];
-    idStack[idStackIndex] = null;
-    treeContextId = idStack[--idStackIndex];
-    idStack[idStackIndex] = null;
+  while (workInProgress === treeContext.provider) {
+    treeContext = treeContext.previous as any;
   }
 }
 
 export function getSuspendedTreeContext(): TreeContext | null {
   warnIfNotHydrating();
-  if (treeContextProvider !== null) {
-    return {
-      id: treeContextId,
-      overflow: treeContextOverflow,
-    };
-  } else {
-    return null;
-  }
+  return treeContext.provider !== null
+    ? {id: treeContext.id, overflow: treeContext.overflow}
+    : null;
 }
 
 export function restoreSuspendedTreeContext(
@@ -271,14 +256,11 @@ export function restoreSuspendedTreeContext(
   suspendedContext: TreeContext,
 ) {
   warnIfNotHydrating();
-
-  idStack[idStackIndex++] = treeContextId;
-  idStack[idStackIndex++] = treeContextOverflow;
-  idStack[idStackIndex++] = treeContextProvider;
-
-  treeContextId = suspendedContext.id;
-  treeContextOverflow = suspendedContext.overflow;
-  treeContextProvider = workInProgress;
+  pushTreeContext(
+    workInProgress,
+    suspendedContext.id,
+    suspendedContext.overflow,
+  );
 }
 
 function warnIfNotHydrating() {

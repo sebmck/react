@@ -43,7 +43,10 @@ import {
 import {getCurrentFirstChild} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import isArray from 'shared/isArray';
-import {enableSchedulingProfiler} from 'shared/ReactFeatureFlags';
+import {
+  disableLegacyContext,
+  enableSchedulingProfiler,
+} from 'shared/ReactFeatureFlags';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
   getPublicInstance,
@@ -85,7 +88,7 @@ import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {
   createUpdate,
   enqueueUpdate,
-  entangleTransitions,
+  scheduleClassUpdate,
 } from './ReactFiberClassUpdateQueue';
 import {
   isRendering as ReactCurrentFiberIsRendering,
@@ -332,7 +335,9 @@ export function createHydrationContainer(
   registerDefaultIndicator(onDefaultTransitionIndicator);
 
   // TODO: Move this to FiberRoot constructor
-  root.context = getContextForSubtree(null);
+  if (!disableLegacyContext) {
+    root.context = getContextForSubtree(null);
+  }
 
   // Schedule the initial render. In a hydration root, this is different from
   // a regular update because the initial render must match was was rendered
@@ -343,7 +348,7 @@ export function createHydrationContainer(
   const current = root.current;
   let lane = requestUpdateLane(current);
   lane = getBumpedLaneForHydrationByLane(lane);
-  const update = createUpdate(lane);
+  const update = createUpdate();
   update.callback =
     callback !== undefined && callback !== null ? callback : null;
   enqueueUpdate(current, update, lane);
@@ -406,11 +411,13 @@ function updateContainerImpl(
     markRenderScheduled(lane);
   }
 
-  const context = getContextForSubtree(parentComponent);
-  if (container.context === null) {
-    container.context = context;
-  } else {
-    container.pendingContext = context;
+  if (!disableLegacyContext) {
+    const context = getContextForSubtree(parentComponent);
+    if (container.context === null) {
+      container.context = context;
+    } else {
+      container.pendingContext = context;
+    }
   }
 
   if (__DEV__) {
@@ -430,7 +437,7 @@ function updateContainerImpl(
     }
   }
 
-  const update = createUpdate(lane);
+  const update = createUpdate();
   // Caution: React DevTools currently depends on this property
   // being called "element".
   update.payload = {element};
@@ -449,11 +456,8 @@ function updateContainerImpl(
     update.callback = callback;
   }
 
-  const root = enqueueUpdate(rootFiber, update, lane);
-  if (root !== null) {
+  if (scheduleClassUpdate(rootFiber, update, lane) !== null) {
     startUpdateTimerByLane(lane, 'root.render()', null);
-    scheduleUpdateOnFiber(root, rootFiber, lane);
-    entangleTransitions(root, rootFiber, lane);
   }
 }
 

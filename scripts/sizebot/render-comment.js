@@ -41,8 +41,6 @@ const CRITICAL_ARTIFACT_PATHS = new Set([
   'oss-stable/react-dom/cjs/react-dom-client.production.js',
   'oss-experimental/react-dom/cjs/react-dom.production.js',
   'oss-experimental/react-dom/cjs/react-dom-client.production.js',
-  'facebook-www/ReactDOM-prod.classic.js',
-  'facebook-www/ReactDOM-prod.modern.js',
 ]);
 
 // GitHub comments are limited to 65536 characters.

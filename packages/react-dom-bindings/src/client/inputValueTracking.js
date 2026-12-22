@@ -12,183 +12,142 @@ import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 type ValueTracker = {
   getValue(): string,
-  setValue(value: string): void,
-  stopTracking(): void,
+  setValue(value: string | boolean): void,
 };
 interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
 }
 
-function isCheckable(elem: HTMLInputElement) {
-  const type = elem.type;
-  const nodeName = elem.nodeName;
-  return (
-    nodeName &&
-    nodeName.toLowerCase() === 'input' &&
-    (type === 'checkbox' || type === 'radio')
-  );
+// A <textarea> also has a type, but it's always "textarea".
+export function isCheckable(node: HTMLInputElement): boolean {
+  const type = node.type;
+  return type === 'checkbox' || type === 'radio';
 }
 
-function getTracker(node: ElementWithValueTracker) {
-  return node._valueTracker;
+export function getTrackedValue(node: HTMLInputElement): string {
+  return isCheckable(node) ? (node.checked ? 'true' : 'false') : node.value;
 }
 
-function detachTracker(node: ElementWithValueTracker) {
-  node._valueTracker = null;
-}
-
-function getValueFromNode(node: HTMLInputElement): string {
-  let value = '';
-  if (!node) {
-    return value;
-  }
-
-  if (isCheckable(node)) {
-    value = node.checked ? 'true' : 'false';
-  } else {
-    value = node.value;
-  }
-
-  return value;
-}
-
-function trackValueOnNode(
-  node: any,
-  valueField: 'checked' | 'value',
-  currentValue: string,
-): ?ValueTracker {
+/**
+ * Remembers the value that React knows about, to tell later if a person changed
+ * it. Values that are set by code are known, so this also follows the setter.
+ */
+export function track(node: ElementWithValueTracker, knownValue: string): void {
+  const valueField = isCheckable(node) ? 'checked' : 'value';
   const descriptor = Object.getOwnPropertyDescriptor(
     node.constructor.prototype,
     valueField,
   );
-
-  // if someone has already defined a value or Safari, then bail
-  // and don't track value will cause over reporting of changes,
-  // but it's better then a hard failure
-  // (needed for certain tests that spyOn input values and Safari)
+  // If someone else defined the property already, or it isn't one that can be
+  // followed, there's no tracker. Then a change can be reported twice, but that's
+  // better than a hard failure.
   if (
+    node._valueTracker ||
     node.hasOwnProperty(valueField) ||
-    typeof descriptor === 'undefined' ||
-    typeof descriptor.get !== 'function' ||
-    typeof descriptor.set !== 'function'
+    !descriptor ||
+    !descriptor.get ||
+    !descriptor.set
   ) {
     return;
   }
   const {get, set} = descriptor;
+  const setValue = (value: any) => {
+    if (__DEV__) {
+      checkFormFieldValueStringCoercion(value);
+    }
+    knownValue = '' + value;
+  };
   Object.defineProperty(node, valueField, {
     configurable: true,
-    // $FlowFixMe[missing-this-annot]
-    get: function () {
-      return get.call(this);
-    },
+    enumerable: descriptor.enumerable,
+    get,
     // $FlowFixMe[missing-local-annot]
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
-      if (__DEV__) {
-        checkFormFieldValueStringCoercion(value);
-      }
-      currentValue = '' + value;
+      setValue(value);
       set.call(this, value);
     },
   });
-  // We could've passed this the first time
-  // but it triggers a bug in IE11 and Edge 14/15.
-  // Calling defineProperty() again should be equivalent.
-  // https://github.com/react/react/issues/11768
-  Object.defineProperty(node, valueField, {
-    enumerable: descriptor.enumerable,
-  });
-
-  const tracker = {
+  node._valueTracker = {
     getValue() {
-      return currentValue;
+      return knownValue;
     },
-    setValue(value: string) {
-      if (__DEV__) {
-        checkFormFieldValueStringCoercion(value);
-      }
-      currentValue = '' + value;
-    },
-    stopTracking() {
-      detachTracker(node);
-      delete node[valueField];
-    },
+    setValue,
   };
-  return tracker;
 }
 
-export function track(node: ElementWithValueTracker) {
-  if (getTracker(node)) {
-    return;
-  }
-
-  const valueField = isCheckable(node) ? 'checked' : 'value';
-  // This is read from the DOM so always safe to coerce. We really shouldn't
-  // be coercing to a string at all. It's just historical.
-  // eslint-disable-next-line react-internal/safe-string-coercion
-  const initialValue = '' + (node[valueField] as any);
-  node._valueTracker = trackValueOnNode(node, valueField, initialValue);
-}
-
+/**
+ * Returns whether a person changed the field before it hydrated. Then the value
+ * that React knows is still the one from the server.
+ */
 export function trackHydrated(
   node: ElementWithValueTracker,
-  initialValue: string,
-  initialChecked: boolean,
+  serverValue: string,
 ): boolean {
-  // For hydration, the initial value is not the current value but the value
-  // that we last observed which is what the initial server render was.
-  if (getTracker(node)) {
-    return false;
-  }
-
-  let valueField: 'checked' | 'value';
-  let expectedValue;
-  if (isCheckable(node)) {
-    valueField = 'checked';
-    // eslint-disable-next-line react-internal/safe-string-coercion
-    expectedValue = '' + (initialChecked as any);
-  } else {
-    valueField = 'value';
-    expectedValue = initialValue;
-  }
-  const currentValue =
-    // eslint-disable-next-line react-internal/safe-string-coercion
-    '' + // $FlowFixMe[prop-missing]
-    (node[valueField] as any);
+  const value = getTrackedValue(node);
   const changed =
-    currentValue !== expectedValue && wasChangedBeforeHydration(node);
-  node._valueTracker = trackValueOnNode(
-    node,
-    valueField,
-    changed ? expectedValue : currentValue,
-  );
+    !node._valueTracker &&
+    value !== serverValue &&
+    wasChangedBeforeHydration(node);
+  track(node, changed ? serverValue : value);
   return changed;
 }
 
 export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
-  if (!node) {
-    return false;
-  }
-
-  const tracker = getTracker(node);
+  const tracker = node._valueTracker;
   // if there is no tracker at this point it's unlikely
   // that trying again will succeed
   if (!tracker) {
     return true;
   }
 
-  const lastValue = tracker.getValue();
-  const nextValue = getValueFromNode(node);
-  if (nextValue !== lastValue) {
+  const nextValue = getTrackedValue(node);
+  if (nextValue !== tracker.getValue()) {
     tracker.setValue(nextValue);
     return true;
   }
   return false;
 }
 
-export function stopTracking(node: ElementWithValueTracker) {
-  const tracker = getTracker(node);
+/**
+ * Whether a person changed this field, and the event about it is still on its
+ * way to React. Another listener can hear it first and update some state. That
+ * update doesn't know about the change yet, so it must not overwrite the field,
+ * or the change is lost. React restores the field after the event anyway.
+ */
+export function isChanging(node: any): boolean {
+  const event: any = window.event;
+  if (!event || event._reactHandled) {
+    return false;
+  }
+  switch (event.type) {
+    case 'click':
+    case 'input':
+    case 'change':
+      const target = event.target;
+      const tracker = node._valueTracker;
+      return (
+        (target === node ||
+          // Checking a radio button also unchecks another one.
+          (target.type === 'radio' &&
+            node.type === 'radio' &&
+            target.name === node.name)) &&
+        // A select has no tracker. It gets both an input and a change event.
+        (tracker
+          ? tracker.getValue() !== getTrackedValue(node)
+          : event.type !== 'click')
+      );
+    default:
+      return false;
+  }
+}
+
+// Before a form is reset, because that changes the values without the setter.
+export function resetTrackedValue(node: ElementWithValueTracker): void {
+  const tracker = node._valueTracker;
   if (tracker) {
-    tracker.stopTracking();
+    tracker.setValue(
+      isCheckable(node) ? node.defaultChecked : node.defaultValue,
+    );
   }
 }
