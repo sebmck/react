@@ -37,6 +37,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {
   forEachDirectUpdate,
+  discardDirectUpdates,
   getFirstUpdate,
   takeOutdatedUpdates,
 } from './ReactFiberDirectUpdates';
@@ -496,7 +497,7 @@ function markNotStarted(firstSibling: Fiber | null): void {
   while (sibling !== null) {
     if ((sibling.mode & BegunMode) !== NoMode) {
       // What's in it may not have started, but its children are known.
-      sibling.mode = (sibling.mode & ~BegunMode) | IncompleteMode;
+      sibling.mode |= IncompleteMode;
       markNotStarted(sibling.child);
     } else if (!keptFibers.has(sibling)) {
       // If it was kept from an earlier attempt, it's in the same state as then.
@@ -856,6 +857,8 @@ function collectChildrenToReuse(
   if (resumed === null || root === null) {
     return;
   }
+  // The components in its list don't have to render again either.
+  discardDirectUpdates(workInProgress);
   let child = workInProgress.child;
   if (
     child === null ||
@@ -1564,7 +1567,7 @@ export function getResumedWorkStatus(
   }
   const isIncomplete = (workInProgress.mode & IncompleteMode) !== NoMode;
   const isNotStarted = (workInProgress.mode & NotStartedMode) !== NoMode;
-  workInProgress.mode &= ~(IncompleteMode | NotStartedMode);
+  workInProgress.mode &= ~(BegunMode | IncompleteMode | NotStartedMode);
   const lastRendered = renderedAt.get(workInProgress);
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 

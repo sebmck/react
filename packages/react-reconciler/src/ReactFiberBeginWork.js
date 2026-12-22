@@ -391,6 +391,7 @@ function forceUnmountCurrentAndReconcile(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
+  discardDirectUpdates(workInProgress);
   workInProgress.mode &= ~PartialChildrenMode;
   // This function is fork of reconcileChildren. It's used in cases where we
   // want to reconcile without matching against the existing set. This has the

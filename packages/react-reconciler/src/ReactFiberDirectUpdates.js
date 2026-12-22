@@ -330,9 +330,13 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
     return needFiber(fiber, fiber.pendingProps, fiber.ref);
   }
   if (hasOwnWork(fiber)) {
-    return isEarlyRenderedType(fiber)
-      ? updateComponent(fiber, props, props, fiber.ref)
-      : needFiber(fiber, props, fiber.ref);
+    if (!isEarlyRenderedType(fiber)) {
+      return needFiber(fiber, props, fiber.ref);
+    }
+    comparedDepth++;
+    const status = updateComponent(fiber, props, props, fiber.ref);
+    comparedDepth--;
+    return status;
   }
   markSkippedUpdateLanes(fiber.lanes);
   switch (fiber.tag) {
@@ -806,10 +810,16 @@ function updateMemo(
 ): DirectUpdateStatus {
   let nextProps = newProps;
   const component = fiber.child;
-  if (component === null || !isEarlyRenderedType(component)) {
+  const customCompare = fiber.type.compare;
+  if (
+    component === null ||
+    !isEarlyRenderedType(component) ||
+    // It's called in the order of the tree, like the components.
+    (customCompare !== null && !canRenderNow)
+  ) {
     return needFiber(fiber, nextProps, nextRef);
   }
-  const compare = fiber.type.compare || shallowEqual;
+  const compare = customCompare || shallowEqual;
   if (fiber.ref === nextRef) {
     try {
       if (compare(component.memoizedProps, nextProps)) {
