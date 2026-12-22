@@ -14,6 +14,7 @@
     "memory": "node memory.js",
     "interruptions": "node interruptions.js",
     "hydration": "node hydration.js",
+    "development": "node development.js",
     "compare-apps": "node compare-apps.js"
   }
 }
