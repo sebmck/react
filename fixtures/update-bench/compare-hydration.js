@@ -244,6 +244,13 @@ function workOnComponents(session, componentCount) {
   }
 }
 
+// If one build stops right after a commit, the other one may only be able to stop after
+// the late effects of it. They would come next in any case, and at the end of the step
+// everything has to be the same.
+function hasSameStart(log, expectedLog) {
+  return log === expectedLog || log.startsWith(expectedLog + '\n');
+}
+
 // Thrown to end a run early if it only looks for a way to do the same as another
 // run, and did something else.
 const NOT_AS_EXPECTED = new Error('This run is not as expected.');
@@ -569,7 +576,7 @@ async function runInterruptedStep(session, starts) {
     // without any difference at the end of the step.
     if (session.expectedRun !== null && otherCount !== undefined) {
       const expectedStop = session.expectedRun.stops[stopIndex];
-      if (expectedStop === undefined || expectedStop.log !== log) {
+      if (expectedStop === undefined || !hasSameStart(log, expectedStop.log)) {
         throw NOT_AS_EXPECTED;
       }
     }
@@ -850,7 +857,7 @@ async function findRealDifference(firstRunA, runB, runAgain) {
           nextRun = await runAgain(nextCounts, runB);
         }
         const stop = nextRun.stops[index];
-        if (stop === undefined || stop.log !== log) {
+        if (stop === undefined || !hasSameStart(stop.log, log)) {
           continue;
         }
         if (nextRun.expectedStepCount > stepIndex) {
