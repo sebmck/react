@@ -1839,10 +1839,10 @@ describe('ReactDOMEventListener', () => {
       dialog.firstChild.dispatchEvent(new Event('cancel', {bubbles: true}));
       expect(log).toEqual(['inner input', 'dialog', 'div']);
 
-      // It doesn't bubble from the dialog itself.
+      // In the browser, it doesn't bubble from the dialog itself, but in React it does.
       log.length = 0;
       dialog.dispatchEvent(new Event('cancel'));
-      expect(log).toEqual(['dialog']);
+      expect(log).toEqual(['dialog', 'div']);
     } finally {
       document.body.removeChild(container);
     }
