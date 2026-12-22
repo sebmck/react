@@ -1148,6 +1148,53 @@ export function clearSingletonProperties(
   setChangedProps(domElement, tag, props, emptyProps);
 }
 
+function isControlled(props: Object): boolean {
+  return props.type === 'checkbox' || props.type === 'radio'
+    ? props.checked != null
+    : props.value != null;
+}
+
+function validateControlledChangeInDevelopment(
+  tag: string,
+  lastProps: Object,
+  nextProps: Object,
+): void {
+  if (__DEV__) {
+    if (tag !== 'input' && tag !== 'textarea') {
+      return;
+    }
+    const wasControlled = isControlled(lastProps);
+    if (wasControlled === isControlled(nextProps)) {
+      return;
+    }
+    if (wasControlled) {
+      if (!didWarnControlledToUncontrolled) {
+        didWarnControlledToUncontrolled = true;
+        console.error(
+          'A component is changing a controlled %s to be uncontrolled. ' +
+            'This is likely caused by the value changing from a defined to ' +
+            'undefined, which should not happen. ' +
+            'Decide between using a controlled or uncontrolled %s ' +
+            'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
+          tag,
+          tag,
+        );
+      }
+    } else if (!didWarnUncontrolledToControlled) {
+      didWarnUncontrolledToControlled = true;
+      console.error(
+        'A component is changing an uncontrolled %s to be controlled. ' +
+          'This is likely caused by the value changing from undefined to ' +
+          'a defined value, which should not happen. ' +
+          'Decide between using a controlled or uncontrolled %s ' +
+          'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
+        tag,
+        tag,
+      );
+    }
+  }
+}
+
 export function updateProperties(
   domElement: Element,
   tag: string,
@@ -1159,49 +1206,10 @@ export function updateProperties(
   }
 
   setChangedProps(domElement, tag, lastProps, nextProps);
+  validateControlledChangeInDevelopment(tag, lastProps, nextProps);
 
   switch (tag) {
     case 'input':
-      if (__DEV__) {
-        const wasControlled =
-          lastProps.type === 'checkbox' || lastProps.type === 'radio'
-            ? lastProps.checked != null
-            : lastProps.value != null;
-        const isControlled =
-          nextProps.type === 'checkbox' || nextProps.type === 'radio'
-            ? nextProps.checked != null
-            : nextProps.value != null;
-
-        if (
-          !wasControlled &&
-          isControlled &&
-          !didWarnUncontrolledToControlled
-        ) {
-          console.error(
-            'A component is changing an uncontrolled input to be controlled. ' +
-              'This is likely caused by the value changing from undefined to ' +
-              'a defined value, which should not happen. ' +
-              'Decide between using a controlled or uncontrolled input ' +
-              'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
-          );
-          didWarnUncontrolledToControlled = true;
-        }
-        if (
-          wasControlled &&
-          !isControlled &&
-          !didWarnControlledToUncontrolled
-        ) {
-          console.error(
-            'A component is changing a controlled input to be uncontrolled. ' +
-              'This is likely caused by the value changing from a defined to ' +
-              'undefined, which should not happen. ' +
-              'Decide between using a controlled or uncontrolled input ' +
-              'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
-          );
-          didWarnControlledToUncontrolled = true;
-        }
-      }
-
       // Update the wrapper around inputs *after* updating props. This has to
       // happen after updating the rest of props. Otherwise HTML5 input validations
       // raise warnings and prevent the new value from being assigned.
