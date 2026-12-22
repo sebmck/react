@@ -434,29 +434,29 @@ function replayChangeEvent(target: EventTarget): void {
   // Dispatch a fake "change" event for the input.
   const element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =
     target as any;
-  if (element.nodeName === 'INPUT') {
-    if (element.type === 'checkbox' || element.type === 'radio') {
-      // Checkboxes always fire a click event regardless of how the change was made.
-      // The browser also changes the checkbox then, and fires the other events. So
-      // first go back to how it was, or that would undo what the user did.
-      element.checked = !element.checked;
-      const EventCtr =
-        typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
-      target.dispatchEvent(
-        new EventCtr('click', {bubbles: true, cancelable: true}),
-      );
-      return;
-    } else {
-      if (typeof InputEvent === 'function') {
-        target.dispatchEvent(new InputEvent('input', {bubbles: true}));
-      }
-    }
-  } else if (element.nodeName === 'TEXTAREA') {
-    if (typeof InputEvent === 'function') {
-      target.dispatchEvent(new InputEvent('input', {bubbles: true}));
-    }
+  // An element only takes events of its own window.
+  const {Event, InputEvent, PointerEvent, MouseEvent}: any =
+    element.ownerDocument.defaultView || window;
+  if (
+    element.nodeName === 'INPUT' &&
+    (element.type === 'checkbox' || element.type === 'radio')
+  ) {
+    // Checkboxes always fire a click event regardless of how the change was made.
+    // The browser also changes the checkbox then, and fires the other events. So
+    // first go back to how it was, or that would undo what the user did.
+    element.checked = !element.checked;
+    element.dispatchEvent(
+      new (PointerEvent || MouseEvent)('click', {
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    return;
   }
-  target.dispatchEvent(new Event('change', {bubbles: true}));
+  if (element.nodeName !== 'SELECT') {
+    element.dispatchEvent(new InputEvent('input', {bubbles: true}));
+  }
+  element.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
 function replayUnblockedEvents() {
