@@ -485,6 +485,31 @@ describe('ReactDOMServer', () => {
       expect(results).toEqual([2, 1, 3, 1]);
     });
 
+    it('can use hooks after rendering something else to a string', () => {
+      function Inner() {
+        const [text] = React.useState('inner');
+        return text;
+      }
+      function Outer() {
+        const [before] = React.useState('before');
+        const inner = React.useMemo(
+          () => ReactDOMServer.renderToStaticMarkup(<Inner />),
+          [],
+        );
+        const id = React.useId();
+        const again = ReactDOMServer.renderToStaticMarkup(<Inner />);
+        const [after, setAfter] = React.useState('after');
+        if (after === 'after') {
+          setAfter('updated');
+        }
+        const lastId = React.useId();
+        return [before, inner, again, after, id !== lastId].join(' ');
+      }
+      expect(ReactDOMServer.renderToStaticMarkup(<Outer />)).toBe(
+        'before inner inner updated true',
+      );
+    });
+
     it('renders context API, reentrancy', () => {
       const Context = React.createContext(0);
 

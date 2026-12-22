@@ -381,6 +381,50 @@ export function resetHooksState(): void {
   workInProgressHook = null;
 }
 
+// Call this before another render starts inside of a component. The function that
+// it returns continues with the hooks of that component.
+export function saveHooksState(): () => void {
+  const prevCurrentlyRenderingComponent = currentlyRenderingComponent;
+  const prevCurrentlyRenderingTask = currentlyRenderingTask;
+  const prevCurrentlyRenderingRequest = currentlyRenderingRequest;
+  const prevCurrentlyRenderingKeyPath = currentlyRenderingKeyPath;
+  const prevFirstWorkInProgressHook = firstWorkInProgressHook;
+  const prevWorkInProgressHook = workInProgressHook;
+  const prevIsReRender = isReRender;
+  const prevDidScheduleRenderPhaseUpdate = didScheduleRenderPhaseUpdate;
+  const prevLocalIdCounter = localIdCounter;
+  const prevActionStateCounter = actionStateCounter;
+  const prevActionStateMatchingIndex = actionStateMatchingIndex;
+  const prevThenableIndexCounter = thenableIndexCounter;
+  const prevThenableState = thenableState;
+  const prevRenderPhaseUpdates = renderPhaseUpdates;
+  const prevNumberOfReRenders = numberOfReRenders;
+  const prevIsInHookUserCodeInDev = isInHookUserCodeInDev;
+  const prevHookNameInDev = currentHookNameInDev;
+  resetHooksState();
+  return () => {
+    currentlyRenderingComponent = prevCurrentlyRenderingComponent;
+    currentlyRenderingTask = prevCurrentlyRenderingTask;
+    currentlyRenderingRequest = prevCurrentlyRenderingRequest;
+    currentlyRenderingKeyPath = prevCurrentlyRenderingKeyPath;
+    firstWorkInProgressHook = prevFirstWorkInProgressHook;
+    workInProgressHook = prevWorkInProgressHook;
+    isReRender = prevIsReRender;
+    didScheduleRenderPhaseUpdate = prevDidScheduleRenderPhaseUpdate;
+    localIdCounter = prevLocalIdCounter;
+    actionStateCounter = prevActionStateCounter;
+    actionStateMatchingIndex = prevActionStateMatchingIndex;
+    thenableIndexCounter = prevThenableIndexCounter;
+    thenableState = prevThenableState;
+    renderPhaseUpdates = prevRenderPhaseUpdates;
+    numberOfReRenders = prevNumberOfReRenders;
+    if (__DEV__) {
+      isInHookUserCodeInDev = prevIsInHookUserCodeInDev;
+      currentHookNameInDev = prevHookNameInDev;
+    }
+  };
+}
+
 function readContext<T>(context: ReactContext<T>): T {
   if (__DEV__) {
     if (isInHookUserCodeInDev) {
