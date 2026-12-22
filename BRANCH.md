@@ -330,7 +330,7 @@ How well it behaves:
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
 - **Small updates inside of a page are slower than in React today,** and we're fixing it. Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.15, 10,000 components that each set their state 3.5 instead of 2.6, and a context that 10,000 components read 2.9 instead of 2.3. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.17.
 - **React Native** was only tested with its test suites, not in an app.
-- **Safari and Firefox** haven't been tested at all, only Chromium.
+- **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. How fast it is there hasn't been measured yet. Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
 ## 🚫 Not in scope
 
@@ -696,7 +696,7 @@ yarn test ReactResuming
 
 - **Find something that breaks.** This helps the most. Run random apps with seeds that nobody has tried, or use a build in your own app. A good report has the seed or a small component, and what React does today. [Open an issue](https://github.com/sebmck/react/issues) on this fork, not on React's own repository.
 - **Try React DevTools and React Native.** We don't know how well they work, see [Known gaps](#known-gaps). For DevTools, build the extension from this branch, because the one you have installed doesn't work with it. Then look at the component tree, the Profiler and highlighted updates. For React Native, run a real app. It helps to know what works, too.
-- **Try Safari and Firefox.** Everything here was only tested and measured in Chromium. Run the [benchmarks](#-benchmarking) or your own app in another browser, also on a phone. A speedup may only be there in Chromium's JavaScript engine, and focus, forms and view transitions work differently in each browser.
+- **Try Safari, and phones.** We only tested WebKit and Firefox as Playwright brings them, and everything was measured in Chromium. Run the [benchmarks](#-benchmarking) or your own app in Safari or on a phone. A speedup may only be there in Chromium's JavaScript engine, and focus, forms and view transitions work differently in each browser.
 - **Find something slow.** Look for cases that aren't in the benchmarks, and for work that grows faster than the tree.
 - **Take something from [Known gaps](#known-gaps), [Ideas](#-ideas) or [React's open issues](#-reacts-open-issues).** Open a pull request against [`sebmck/one-update-path`](https://github.com/sebmck/react/tree/sebmck/one-update-path) on [sebmck/react](https://github.com/sebmck/react), not on React's own repository. For anything large, open a draft first, so that nobody does the same work twice.
 
