@@ -3308,7 +3308,7 @@ function workLoopConcurrentByScheduler() {
 
 function performUnitOfWork(unitOfWork: Fiber): void {
   if (resumedRender !== null) {
-    switch (getResumedWorkStatus(unitOfWork)) {
+    switch (getResumedWorkStatus(unitOfWork, entangledRenderLanes)) {
       case AlreadyComplete:
         completeResumedUnitOfWork(unitOfWork);
         return;
