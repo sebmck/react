@@ -26,7 +26,8 @@ describe('ReactDOMFizzWholePage', () => {
     Static = require('react-dom/static.node');
   });
 
-  const large = 'large '.repeat(5000);
+  const text = 'large '.repeat(5000);
+  const large = <p>{text}</p>;
 
   function Page({children = large}) {
     return (
@@ -41,8 +42,8 @@ describe('ReactDOMFizzWholePage', () => {
     );
   }
 
-  function lazy(text) {
-    return React.lazy(async () => ({default: () => text}));
+  function lazy(content) {
+    return React.lazy(async () => ({default: () => content}));
   }
 
   function pipeInto(resolve, reject, pipe) {
@@ -79,7 +80,9 @@ describe('ReactDOMFizzWholePage', () => {
 
   function expectWholePage(html) {
     expect(html).toContain(
-      '<!--$--><main>' + large + '</main><!--/$--><footer>footer</footer>',
+      '<!--$--><main><p>' +
+        text +
+        '</p></main><!--/$--><footer>footer</footer>',
     );
     expect(html).not.toContain('<script');
     expect(html).not.toContain('Loading');
@@ -178,14 +181,16 @@ describe('ReactDOMFizzWholePage', () => {
     expect(html).not.toContain('<script');
   });
 
-  // @gate enableSuspenseList
-  it('is only HTML with a SuspenseList', async () => {
-    const SuspenseList = React.unstable_SuspenseList || React.SuspenseList;
-    for (const revealOrder of ['forwards', 'backwards', 'together']) {
-      const html = await render(
+  ['forwards', 'backwards', 'together'].forEach(revealOrder => {
+    // @gate enableSuspenseList
+    it(`is only HTML with a SuspenseList that reveals ${revealOrder}`, async () => {
+      const SuspenseList = React.unstable_SuspenseList || React.SuspenseList;
+      const page = (
         <html>
           <body>
-            <SuspenseList revealOrder={revealOrder} tail="visible">
+            <SuspenseList
+              revealOrder={revealOrder}
+              tail={revealOrder === 'together' ? undefined : 'visible'}>
               <Suspense key="a" fallback="Loading A">
                 <p>{'a'.repeat(20000)}</p>
               </Suspense>
@@ -194,16 +199,17 @@ describe('ReactDOMFizzWholePage', () => {
               </Suspense>
             </SuspenseList>
           </body>
-        </html>,
-        'onAllReady',
+        </html>
       );
+      const html = await render(page, 'onAllReady');
       expect(html).not.toContain('Loading');
       expect(html).not.toContain('<script');
       expect(html.indexOf('aaa')).toBeLessThan(html.indexOf('bbb'));
-    }
+      expect(await read((await Static.prerender(page)).prelude)).toBe(html);
+    });
   });
 
-  // @gate enableViewTransition
+  // @gate __EXPERIMENTAL__
   it('is only HTML with images in a view transition', async () => {
     const html = await render(
       <html>
