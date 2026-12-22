@@ -278,6 +278,7 @@ describe('ReactDOMResumingHydration', () => {
 
   describe('while the page is still loading', () => {
     let isLoading;
+    let now;
     let errors;
     let parent;
     let options;
@@ -285,6 +286,7 @@ describe('ReactDOMResumingHydration', () => {
     beforeEach(() => {
       jest.useFakeTimers({doNotFake: ['setImmediate', 'performance']});
       isLoading = true;
+      now = 0;
       errors = [];
       options = {
         onRecoverableError(error) {
@@ -300,16 +302,28 @@ describe('ReactDOMResumingHydration', () => {
         value: type =>
           type === 'navigation' ? [{domInteractive: isLoading ? 0 : 1}] : [],
       });
+      Object.defineProperty(performance, 'now', {
+        configurable: true,
+        value: () => now,
+      });
       parent = document.createElement('div');
       document.body.appendChild(parent);
     });
 
     afterEach(() => {
       jest.useRealTimers();
+      delete performance.now;
       delete document.readyState;
       delete performance.getEntriesByType;
       parent.remove();
     });
+
+    function wait(duration) {
+      for (let i = 0; i < duration; i += 10) {
+        now += 10;
+        jest.advanceTimersByTime(10);
+      }
+    }
 
     // Returns what the parser does, in steps. It can stop between any two nodes, and
     // in the middle of a text.
@@ -335,7 +349,7 @@ describe('ReactDOMResumingHydration', () => {
     }
 
     async function hydrateWhatHasArrived(expectedLog = []) {
-      jest.advanceTimersByTime(10);
+      wait(10);
       await waitForAll(expectedLog);
     }
 
@@ -374,6 +388,8 @@ describe('ReactDOMResumingHydration', () => {
       for (let i = 1; i <= count; i++) {
         for (let isTransition = 0; isTransition < 2; isTransition++) {
           isLoading = true;
+          // Each of these is another page.
+          wait(2000);
           log.length = 0;
           parent.textContent = '';
           const steps = parse(html);
@@ -489,6 +505,69 @@ describe('ReactDOMResumingHydration', () => {
       await finishLoading();
       expect(errors.length).toBe(2);
       expect(last.innerHTML).toBe('<i>a</i><b>b</b>');
+    });
+
+    it('does not warn about half of an inner HTML', async () => {
+      parent.innerHTML = '<p><i>a</i></p>';
+      const p = parent.firstChild;
+      const html = {__html: '<i>a</i><b>b</b>'};
+      ReactDOMClient.hydrateRoot(
+        parent,
+        <p dangerouslySetInnerHTML={html} />,
+        options,
+      );
+      await waitForAll([]);
+      p.appendChild(document.createElement('b')).textContent = 'b';
+      await finishLoading();
+      expect(errors).toEqual([]);
+      expect(parent.firstChild).toBe(p);
+      expect(p.innerHTML).toBe(html.__html);
+    });
+
+    it('does not wait forever if nothing more arrives', async () => {
+      parent.innerHTML = '<p><i>a</i></p>';
+      const app = (
+        <>
+          <i>a</i>
+          <b>b</b>
+        </>
+      );
+      ReactDOMClient.hydrateRoot(parent.firstChild, app, options);
+      await waitForAll([]);
+      wait(2900);
+      await waitForAll([]);
+      expect(errors).toEqual([]);
+
+      wait(200);
+      await waitForAll([]);
+      expect(errors.length).toBe(1);
+      expect(parent.innerHTML).toBe('<p><i>a</i><b>b</b></p>');
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('does not wait forever if the page keeps growing, and tries less and less often', async () => {
+      function App() {
+        Scheduler.log('render');
+        return (
+          <>
+            <i>a</i>
+            <b>b</b>
+          </>
+        );
+      }
+      parent.innerHTML = '<i>a</i>';
+      ReactDOMClient.hydrateRoot(parent, <App />, options);
+      let attempts = 0;
+      for (let i = 0; i < 1300; i++) {
+        parent.appendChild(document.createElement('hr'));
+        wait(10);
+        await act(() => {});
+        attempts += Scheduler.unstable_clearLog().length;
+      }
+      expect(errors.length).toBe(1);
+      expect(attempts).toBeLessThan(100);
+      expect(parent.querySelectorAll('b').length).toBe(1);
+      expect(jest.getTimerCount()).toBe(0);
     });
   });
 });

@@ -4223,7 +4223,21 @@ function getNextHydratable(node: ?Node) {
   return node as any;
 }
 
-// The last node that has arrived, or null if the browser isn't parsing the page anymore.
+// How often to look for more HTML before it's as if the page had loaded, so 3 seconds or
+// more. The connection can be gone, or the server has nothing to send for now. This isn't
+// a time, because on a busy page the parser also takes longer.
+const CHECK_INTERVAL = 10;
+const MAX_CHECKS_WITHOUT_HTML = 300;
+// Something can also be really missing on a page that keeps growing, for example while it
+// streams an answer. Until React reports that, nobody can use the page.
+const MAX_WAIT_FOR_HTML = 10000;
+// When hydration began to wait, and when it last did.
+let waitingSince = -Infinity;
+let waitedUntil = -Infinity;
+// Where the HTML ended when it had stopped arriving, with the text of that node.
+const stoppedAt: WeakMap<Node, null | string> = new WeakMap();
+
+// The last node that has arrived, or null if nothing more is expected.
 export function getEndOfLoadingHTML(
   instance: Container | HydratableInstance,
 ): null | Node {
@@ -4243,7 +4257,7 @@ export function getEndOfLoadingHTML(
   while (end.lastChild) {
     end = end.lastChild;
   }
-  return end;
+  return stoppedAt.get(end) === end.nodeValue ? null : end;
 }
 
 // Something is missing at the end of this instance, in a render that began when the
@@ -4265,18 +4279,35 @@ export function waitForHTML(
     // The parser is already past it.
     return null;
   }
+  const start = performance.now();
+  if (start - waitedUntil > 1000) {
+    // The last time was about something else.
+    waitingSince = start;
+  }
+  waitedUntil = start;
+  if (start - waitingSince > MAX_WAIT_FOR_HTML) {
+    return null;
+  }
   const text = end.nodeValue;
+  // Each attempt renders everything again that has arrived. So the longer this takes, the
+  // more has to arrive before the next one.
+  const pause = (start - waitingSince) / 4;
+  let checks = 0;
   return new Promise(resolve => {
     const check = () => {
-      if (
-        getEndOfLoadingHTML(instance) !== end ||
+      const now = (waitedUntil = performance.now());
+      const newEnd = getEndOfLoadingHTML(instance);
+      if (newEnd !== null) {
         // The parser also adds to a text that it has already inserted.
-        end.nodeValue !== text
-      ) {
-        resolve();
-      } else {
-        setTimeout(check, 10);
+        const hasGrown = newEnd !== end || newEnd.nodeValue !== text;
+        if (!hasGrown && checks++ === MAX_CHECKS_WITHOUT_HTML) {
+          stoppedAt.set(end, text);
+        } else if (!hasGrown || now - start < pause) {
+          setTimeout(check, CHECK_INTERVAL);
+          return;
+        }
       }
+      resolve();
     };
     check();
   });
@@ -4409,6 +4440,13 @@ export function diffHydratedPropsForDevWarnings(
   props: Props,
   hostContext: HostContext,
 ): null | $ReadOnly<Props> {
+  if (__DEV__ && props.dangerouslySetInnerHTML != null) {
+    const end = getEndOfLoadingHTML(instance);
+    if (end !== null && instance.contains(end)) {
+      // The rest of its content hasn't arrived.
+      return null;
+    }
+  }
   return diffHydratedProperties(instance, type, props, hostContext);
 }
 
