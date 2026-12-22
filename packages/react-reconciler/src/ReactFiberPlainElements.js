@@ -589,10 +589,14 @@ export function comparePlainChildren(
     return PlainNeedsFibers;
   }
   const prevChildren = fiber.memoizedProps.children;
+  // Without siblings, a text is a property of the element around it, and not a node.
+  const canCompare = !isText(prevChildren) && !isText(nextChildren);
   nextPlainNodes = nodes;
   addedNodes = canAddChildren ? nodes.length : -1;
   step = Comparing;
-  const status = updateChildren(null, prevChildren, nextChildren, null, fiber);
+  const status = canCompare
+    ? updateChildren(null, prevChildren, nextChildren, null, fiber)
+    : PlainNeedsFibers;
   if (status === PlainUnchanged || (canUpdate && status === PlainUpdated)) {
     return status;
   }
