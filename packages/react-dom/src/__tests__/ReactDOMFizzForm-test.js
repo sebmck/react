@@ -759,4 +759,36 @@ describe('ReactDOMFizzForm', () => {
 
     expect(invoked).toBe(true);
   });
+  // https://github.com/react/react/issues/37837
+  it('replays a form that has a field named "action"', async () => {
+    const log = [];
+    function App() {
+      return (
+        <form
+          action={data => {
+            log.push(data.get('action'));
+          }}>
+          <button name="action" value="delete">
+            Delete
+          </button>
+        </form>
+      );
+    }
+    const stream = await serverAct(() =>
+      ReactDOMServer.renderToReadableStream(<App />),
+    );
+    await readIntoContainer(stream);
+
+    const button = container.querySelector('button');
+    // Browsers do this by themselves, but jsdom doesn't.
+    Object.defineProperty(button.form, 'action', {value: button});
+    submit(button);
+    expect(log).toEqual([]);
+
+    await act(async () => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    expect(log).toEqual(['delete']);
+  });
+
 });
