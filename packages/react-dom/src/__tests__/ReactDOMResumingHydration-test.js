@@ -17,6 +17,7 @@ let Scheduler;
 let act;
 let assertLog;
 let waitFor;
+let waitForAll;
 let waitForPaint;
 let container;
 
@@ -28,7 +29,13 @@ describe('ReactDOMResumingHydration', () => {
     ReactDOMClient = require('react-dom/client');
     ReactDOMServer = require('react-dom/server');
     Scheduler = require('scheduler');
-    ({act, assertLog, waitFor, waitForPaint} = require('internal-test-utils'));
+    ({
+      act,
+      assertLog,
+      waitFor,
+      waitForAll,
+      waitForPaint,
+    } = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -267,5 +274,221 @@ describe('ReactDOMResumingHydration', () => {
     expect(Array.from(container.querySelectorAll('div, p, h1, span'))).toEqual(
       nodes,
     );
+  });
+
+  describe('while the page is still loading', () => {
+    let isLoading;
+    let errors;
+    let parent;
+    let options;
+
+    beforeEach(() => {
+      jest.useFakeTimers({doNotFake: ['setImmediate', 'performance']});
+      isLoading = true;
+      errors = [];
+      options = {
+        onRecoverableError(error) {
+          errors.push(error.message);
+        },
+      };
+      Object.defineProperty(document, 'readyState', {
+        configurable: true,
+        get: () => (isLoading ? 'loading' : 'interactive'),
+      });
+      Object.defineProperty(performance, 'getEntriesByType', {
+        configurable: true,
+        value: type =>
+          type === 'navigation' ? [{domInteractive: isLoading ? 0 : 1}] : [],
+      });
+      parent = document.createElement('div');
+      document.body.appendChild(parent);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+      delete document.readyState;
+      delete performance.getEntriesByType;
+      parent.remove();
+    });
+
+    // Returns what the parser does, in steps. It can stop between any two nodes, and
+    // in the middle of a text.
+    function parse(html) {
+      const template = document.createElement('div');
+      template.innerHTML = html;
+      const steps = [];
+      function visit(node, target) {
+        node.childNodes.forEach(child => {
+          if (child.nodeType === Node.TEXT_NODE) {
+            const text = document.createTextNode(child.data.slice(0, 1));
+            steps.push(() => target.appendChild(text));
+            steps.push(() => text.appendData(child.data.slice(1)));
+          } else {
+            const clone = child.cloneNode(false);
+            steps.push(() => target.appendChild(clone));
+            visit(child, clone);
+          }
+        });
+      }
+      visit(template, parent);
+      return steps;
+    }
+
+    async function hydrateWhatHasArrived(expectedLog = []) {
+      jest.advanceTimersByTime(10);
+      await waitForAll(expectedLog);
+    }
+
+    async function finishLoading(expectedLog) {
+      isLoading = false;
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+      await hydrateWhatHasArrived(expectedLog);
+    }
+
+    it('waits for HTML that has not arrived yet', async () => {
+      const log = [];
+      function Title({name}) {
+        React.useLayoutEffect(() => {
+          log.push(name);
+        });
+        return <h1>Title</h1>;
+      }
+      const page = (
+        <main>
+          <header>
+            <Title name="header" />
+          </header>
+          <React.Suspense fallback="Loading">
+            <section>
+              <Title name="content" />
+            </section>
+          </React.Suspense>
+          <footer>
+            {'first '}
+            <b>second</b>
+          </footer>
+        </main>
+      );
+      const html = '<div>' + ReactDOMServer.renderToString(page) + '</div><hr>';
+      const count = parse(html).length;
+      for (let i = 1; i <= count; i++) {
+        for (let isTransition = 0; isTransition < 2; isTransition++) {
+          isLoading = true;
+          log.length = 0;
+          parent.textContent = '';
+          const steps = parse(html);
+          steps.splice(0, i).forEach(step => step());
+          const nodes = new Set();
+          const collect = () =>
+            parent.querySelectorAll('*').forEach(node => nodes.add(node));
+          collect();
+          let root;
+          const hydrate = () => {
+            root = ReactDOMClient.hydrateRoot(parent.firstChild, page, options);
+          };
+          if (isTransition) {
+            React.startTransition(hydrate);
+          } else {
+            hydrate();
+          }
+          await waitForAll([]);
+          while (steps.length > 0) {
+            steps.shift()();
+            collect();
+            if (steps.length % 2 === 0) {
+              await hydrateWhatHasArrived();
+            }
+          }
+          await finishLoading();
+          expect(errors).toEqual([]);
+          expect(log).toEqual(['header', 'content']);
+          expect(parent.innerHTML).toBe(html);
+          parent
+            .querySelectorAll('*')
+            .forEach(node => expect(nodes.has(node)).toBe(true));
+          await act(() => root.unmount());
+        }
+      }
+    });
+
+    it('starts over if the HTML arrives in the middle of a render', async () => {
+      function First() {
+        return <i>first</i>;
+      }
+      function Last() {
+        Scheduler.log('Last');
+        return <b>last</b>;
+      }
+      parent.innerHTML = '<div><div><i>first</i></div></div>';
+      const element = parent.firstChild.firstChild;
+      React.startTransition(() => {
+        ReactDOMClient.hydrateRoot(
+          parent.firstChild,
+          <div>
+            <First />
+            <Last />
+          </div>,
+          options,
+        );
+      });
+      // It has already looked for what's after the first element.
+      await waitFor(['Last']);
+      const last = document.createElement('b');
+      last.textContent = 'last';
+      element.appendChild(last);
+      await finishLoading(['Last']);
+      expect(errors).toEqual([]);
+      expect(element.lastChild).toBe(last);
+    });
+
+    it('waits for the body', async () => {
+      const {body} = document;
+      document.documentElement.removeChild(body);
+      const root = ReactDOMClient.hydrateRoot(
+        document,
+        <html>
+          <head />
+          <body>
+            <p>content</p>
+          </body>
+        </html>,
+        options,
+      );
+      await waitForAll([]);
+      const newBody = document.createElement('body');
+      newBody.innerHTML = '<p>content</p>';
+      const p = newBody.firstChild;
+      document.documentElement.appendChild(newBody);
+      await finishLoading();
+      expect(errors).toEqual([]);
+      expect(document.querySelector('p')).toBe(p);
+      await act(() => root.unmount());
+      newBody.remove();
+      document.documentElement.appendChild(body);
+    });
+
+    it('reports what is really missing', async () => {
+      const app = (
+        <>
+          <i>a</i>
+          <b>b</b>
+        </>
+      );
+      // The parser is already further.
+      parent.innerHTML = '<p><i>a</i></p><p><i>a</i></p>';
+      const [first, last] = parent.children;
+      ReactDOMClient.hydrateRoot(first, app, options);
+      await waitForAll([]);
+      expect(errors.length).toBe(1);
+      expect(first.innerHTML).toBe('<i>a</i><b>b</b>');
+
+      // Here it can still come.
+      ReactDOMClient.hydrateRoot(last, app, options);
+      await waitForAll([]);
+      expect(errors.length).toBe(1);
+      await finishLoading();
+      expect(errors.length).toBe(2);
+      expect(last.innerHTML).toBe('<i>a</i><b>b</b>');
+    });
   });
 });

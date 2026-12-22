@@ -192,6 +192,8 @@ export const cloneHiddenTextInstance = $$$config.cloneHiddenTextInstance;
 //     (optional)
 // -------------------
 export const isSuspenseInstancePending = $$$config.isSuspenseInstancePending;
+export const getEndOfLoadingHTML = $$$config.getEndOfLoadingHTML;
+export const waitForHTML = $$$config.waitForHTML;
 export const isSuspenseInstanceFallback = $$$config.isSuspenseInstanceFallback;
 export const getSuspenseInstanceFallbackErrorDetails =
   $$$config.getSuspenseInstanceFallbackErrorDetails;

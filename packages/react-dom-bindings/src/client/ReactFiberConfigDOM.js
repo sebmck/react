@@ -13,7 +13,7 @@ import type {
   IntersectionObserverOptions,
   ObserveVisibleRectsCallback,
 } from 'react-reconciler/src/ReactTestSelectors';
-import type {ReactContext} from 'shared/ReactTypes';
+import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 import type {
@@ -4223,6 +4223,65 @@ function getNextHydratable(node: ?Node) {
   return node as any;
 }
 
+// The last node that has arrived, or null if the browser isn't parsing the page anymore.
+export function getEndOfLoadingHTML(
+  instance: Container | HydratableInstance,
+): null | Node {
+  let end: Node = getOwnerDocumentFromRootContainer(instance as any);
+  if (
+    (end as any as Document).readyState !== DOCUMENT_READY_STATE_LOADING ||
+    // A document can also say that without a parser, for example after
+    // document.open(), or in a test. Then nothing more may come.
+    typeof performance.getEntriesByType !== 'function'
+  ) {
+    return null;
+  }
+  const navigation: any = performance.getEntriesByType('navigation')[0];
+  if (!navigation || navigation.domInteractive !== 0) {
+    return null;
+  }
+  while (end.lastChild) {
+    end = end.lastChild;
+  }
+  return end;
+}
+
+// Something is missing at the end of this instance, in a render that began when the
+// HTML ended with the given node. Returns something that resolves when it makes sense
+// to try again, or null if it's really missing.
+export function waitForHTML(
+  instance: Container | HydratableInstance,
+  end: Node,
+): null | Wakeable {
+  if (
+    getEndOfLoadingHTML(instance) === end &&
+    // What's in a boundary is next to the comment that it starts with.
+    !(
+      (instance.nodeType === COMMENT_NODE
+        ? instance.parentNode
+        : instance) as any
+    ).contains(end)
+  ) {
+    // The parser is already past it.
+    return null;
+  }
+  const text = end.nodeValue;
+  return new Promise(resolve => {
+    const check = () => {
+      if (
+        getEndOfLoadingHTML(instance) !== end ||
+        // The parser also adds to a text that it has already inserted.
+        end.nodeValue !== text
+      ) {
+        resolve();
+      } else {
+        setTimeout(check, 10);
+      }
+    };
+    check();
+  });
+}
+
 export function getNextHydratableSibling(
   instance: HydratableInstance,
 ): null | HydratableInstance {
@@ -4238,9 +4297,9 @@ export function getFirstHydratableChild(
 export function getFirstHydratableChildWithinContainer(
   parentContainer: Container,
 ): null | HydratableInstance {
-  return getNextHydratable(
-    getParentNodeInContainer(parentContainer).firstChild,
-  );
+  // The <body> may not have arrived.
+  const parentNode: null | Node = getParentNodeInContainer(parentContainer);
+  return parentNode !== null ? getNextHydratable(parentNode.firstChild) : null;
 }
 
 export function getFirstHydratableChildWithinActivityInstance(
