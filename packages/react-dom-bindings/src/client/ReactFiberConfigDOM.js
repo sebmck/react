@@ -88,6 +88,7 @@ export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
 import type {SingletonType} from './ReactDOMComponent';
 import {
+  attachOutputs,
   setInitialImageSource,
   setInitialProperties,
   updateProperties,
@@ -111,6 +112,7 @@ import joinTitleChildren from '../shared/joinTitleChildren';
 import {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
+import isImagePreloadWithoutHref from '../shared/isImagePreloadWithoutHref';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -152,7 +154,7 @@ import {
   checkText,
   checkTextInPage,
   isTranslation,
-  lookForTranslator,
+  startCheckingTexts,
   markChangedOutside,
 } from './ReactDOMChangedOutside';
 import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
@@ -315,6 +317,8 @@ const HostContextNamespaceMath: HostContextNamespace = 2;
 
 let eventsEnabled: ?boolean = null;
 let selectionInformation: null | SelectionInformation = null;
+// The container of the current commit, as long as nothing in it could have moved the focus.
+let containerOfFocus: null | Container = null;
 
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
 
@@ -409,19 +413,39 @@ export function getPublicInstance(instance: Instance): Instance {
   return instance;
 }
 
-export function prepareForCommit(containerInfo: Container): Object | null {
+// Most updates only change attributes and texts. Looking for the focused element takes
+// longer than that, so it waits until the first thing that could move the focus.
+export function prepareForCommit(
+  containerInfo: Container,
+  mayRunCallbacks?: boolean,
+): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
-  selectionInformation = getSelectionInformation(containerInfo);
   ReactBrowserEventEmitterSetEnabled(false);
-  lookForTranslator(getOwnerDocumentFromRootContainer(containerInfo));
+  startCheckingTexts(containerInfo);
+  containerOfFocus = containerInfo;
+  if (mayRunCallbacks !== false) {
+    rememberFocus();
+  }
   return null;
 }
 
+function rememberFocus(): void {
+  if (containerOfFocus !== null) {
+    selectionInformation = getSelectionInformation(containerOfFocus);
+    containerOfFocus = null;
+  }
+}
+
 export function resetAfterCommit(containerInfo: Container): void {
-  restoreSelection(selectionInformation, containerInfo);
+  containerOfFocus = null;
+  if (selectionInformation !== null) {
+    restoreSelection(selectionInformation, containerInfo);
+  }
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
+  // This doesn't keep the container in memory.
+  startCheckingTexts(null);
   stylesheetIndexes = null;
 }
 
@@ -461,43 +485,16 @@ export function createHoistableInstance(
 }
 
 let didWarnScriptTags = false;
-function isScriptDataBlock(props: Props): boolean {
-  const scriptType = props.type;
-  if (typeof scriptType !== 'string' || scriptType === '') {
-    return false;
-  }
-  const lower = scriptType.toLowerCase();
-  // Special non-MIME keywords recognized by the HTML spec
-  // TODO: May be fine to also not warn about having these types be parsed as "parser-inserted"
-  if (
-    lower === 'module' ||
-    lower === 'importmap' ||
-    lower === 'speculationrules'
-  ) {
-    return false;
-  }
-  // JavaScript MIME types per https://mimesniff.spec.whatwg.org/#javascript-mime-type
-  switch (lower) {
-    case 'application/ecmascript':
-    case 'application/javascript':
-    case 'application/x-ecmascript':
-    case 'application/x-javascript':
-    case 'text/ecmascript':
-    case 'text/javascript':
-    case 'text/javascript1.0':
-    case 'text/javascript1.1':
-    case 'text/javascript1.2':
-    case 'text/javascript1.3':
-    case 'text/javascript1.4':
-    case 'text/javascript1.5':
-    case 'text/jscript':
-    case 'text/livescript':
-    case 'text/x-ecmascript':
-    case 'text/x-javascript':
-      return false;
-  }
-  // Any other non-empty type value means this is a data block
-  return true;
+// JavaScript MIME types per https://mimesniff.spec.whatwg.org/#javascript-mime-type, and
+// special keywords recognized by the HTML spec.
+// TODO: May be fine to also not warn about having these types be parsed as "parser-inserted"
+const executableScriptType =
+  /^(module|importmap|speculationrules|(application|text)\/(x-)?(ecma|java)script|text\/(javascript1\.[0-5]|jscript|livescript))$/i;
+// Any other non-empty type means that it's only data. Also takes an element.
+function isScriptDataBlock({type}: any): boolean {
+  return (
+    typeof type === 'string' && type !== '' && !executableScriptType.test(type)
+  );
 }
 const warnedUnknownTags: {
   [key: string]: boolean,
@@ -1012,12 +1009,21 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
-  if (type === 'script' && !isScriptDataBlock(newProps)) {
-    const currentType: any = domElement.getAttribute('type');
-    if (isScriptDataBlock({type: currentType})) {
-      // Scripts that we create never run, but this one would if its type changed.
-      newProps = {...newProps, type: currentType};
-    }
+  if (
+    newProps.is != null ||
+    newProps.dangerouslySetInnerHTML != null ||
+    isCustomElement(type, newProps)
+  ) {
+    // A custom element can run its own code when it changes.
+    rememberFocus();
+  }
+  if (
+    type === 'script' &&
+    !isScriptDataBlock(newProps) &&
+    isScriptDataBlock(domElement)
+  ) {
+    // Scripts that we create never run, but this one would if its type changed.
+    newProps = {...newProps, type: (domElement as any).type};
   }
   if (type === 'title' && isMarkedHoistable(domElement)) {
     oldProps = getTitlePropsForUpdate(oldProps);
@@ -1060,6 +1066,7 @@ export function appendChild(
   parentInstance: Instance,
   child: Instance | TextInstance,
 ): void {
+  rememberFocus();
   if (supportsMoveBefore && child.parentNode !== null) {
     // $FlowFixMe[prop-missing]: We've checked this with supportsMoveBefore.
     parentInstance.moveBefore(child, null);
@@ -1153,6 +1160,7 @@ export function insertBefore(
   child: Instance | TextInstance,
   beforeChild: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
+  rememberFocus();
   checkTextInPage(beforeChild);
   try {
     if (supportsMoveBefore && child.parentNode !== null) {
@@ -1186,6 +1194,7 @@ export function removeChild(
   parentInstance: Instance,
   child: Instance | TextInstance | SuspenseInstance | ActivityInstance,
 ): void {
+  rememberFocus();
   checkTextInPage(child);
   try {
     parentInstance.removeChild(child);
@@ -1468,20 +1477,10 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
-type PendingViewTransitionName = {
-  name: string,
-  className: ?string,
-  // Only for an inline element that is shown as a block or inline-block.
-  display: null | string,
-  marginTop: string,
-  marginBottom: string,
-};
-
 // After writing a name, the browser has to calculate styles again before the next
 // element can be measured. With hundreds of names that takes seconds. So we collect
-// them while we measure, and then write them all at once.
-const pendingViewTransitionNames: Map<HTMLElement, PendingViewTransitionName> =
-  new Map();
+// the styles while we measure, and then write them all at once.
+const pendingViewTransitionNames: Map<HTMLElement, any> = new Map();
 
 // How many names the old or the new state of the current transition has.
 let viewTransitionNameCount: number = 0;
@@ -1495,23 +1494,27 @@ export function applyViewTransitionName(
   className: ?string,
 ): void {
   const element: HTMLElement = instance as any;
+  const styles: any = {
+    // If the name isn't valid CSS identifier, base64 encode the name instead.
+    // This doesn't let you select it in custom CSS selectors but it does work in current
+    // browsers.
+    viewTransitionName:
+      CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name,
+  };
   if (className == null) {
     // If an element gets two names, it keeps the class of the first.
     const previous = pendingViewTransitionNames.get(element);
-    className = previous && previous.className;
+    className = previous && previous.viewTransitionClass;
   }
-  pendingViewTransitionNames.set(element, {
-    name,
-    className,
-    display: null,
-    marginTop: '',
-    marginBottom: '',
-  });
+  if (className != null) {
+    styles.viewTransitionClass = className;
+  }
+  pendingViewTransitionNames.set(element, styles);
 }
 
 function flushViewTransitionNames(): void {
   // First read from all of the elements, and then write to them.
-  pendingViewTransitionNames.forEach((pendingName, element) => {
+  pendingViewTransitionNames.forEach((styles, element) => {
     const computedStyle = getComputedStyle(element);
     if (computedStyle.display === 'inline') {
       // WebKit has a bug where assigning a name to display: inline elements errors
@@ -1528,12 +1531,13 @@ function flushViewTransitionNames(): void {
         // If there's literally only one rect, then it's likely on a single line like an
         // inline-block. If it's multiple rects but all but one of them are empty it's
         // likely because it's a single block that caused a line break.
-        pendingName.display = rects.length === 1 ? 'inline-block' : 'block';
+        inlineViewTransitionInstances.add(element);
+        styles.display = rects.length === 1 ? 'inline-block' : 'block';
         // Margin doesn't apply to inline so should be zero. However, padding top/bottom
         // applies to inline-block positioning which we can offset by setting the margin
         // to the negative padding to get it back into original position.
-        pendingName.marginTop = '-' + computedStyle.paddingTop;
-        pendingName.marginBottom = '-' + computedStyle.paddingBottom;
+        styles.marginTop = '-' + computedStyle.paddingTop;
+        styles.marginBottom = '-' + computedStyle.paddingBottom;
       } else {
         // This case cannot be easily fixed if it has blocks but it's also fine if
         // it doesn't have blocks. So we only warn in DEV about this being an issue.
@@ -1541,25 +1545,8 @@ function flushViewTransitionNames(): void {
       }
     }
   });
-  pendingViewTransitionNames.forEach((pendingName, element) => {
-    const {name, className, display} = pendingName;
-    const style = element.style;
-    // If the name isn't valid CSS identifier, base64 encode the name instead.
-    // This doesn't let you select it in custom CSS selectors but it does work in current
-    // browsers.
-    // $FlowFixMe[prop-missing]
-    style.viewTransitionName =
-      CSS.escape(name) !== name ? 'r-' + btoa(name).replace(/=/g, '') : name;
-    if (className != null) {
-      // $FlowFixMe[prop-missing]
-      style.viewTransitionClass = className;
-    }
-    if (display !== null) {
-      inlineViewTransitionInstances.add(element);
-      style.display = display;
-      style.marginTop = pendingName.marginTop;
-      style.marginBottom = pendingName.marginBottom;
-    }
+  pendingViewTransitionNames.forEach((styles, element) => {
+    Object.assign(element.style, styles);
   });
   viewTransitionNameCount = Math.max(
     viewTransitionNameCount,
@@ -6087,7 +6074,9 @@ export function hydrateHoistable(
             node.getAttribute('title') !==
               (props.title == null ? null : props.title) ||
             node.getAttribute('crossorigin') !==
-              (props.crossOrigin == null ? null : props.crossOrigin)
+              (props.crossOrigin == null ? null : props.crossOrigin) ||
+            (isImagePreloadWithoutHref(props) &&
+              node.getAttribute('imagesrcset') !== props.imageSrcSet)
           ) {
             // mismatch, try the next node;
             continue;
@@ -6308,8 +6297,8 @@ export function isHostHoistableType(
     case 'link': {
       if (
         typeof props.rel !== 'string' ||
-        typeof props.href !== 'string' ||
-        props.href === '' ||
+        ((typeof props.href !== 'string' || props.href === '') &&
+          !isImagePreloadWithoutHref(props)) ||
         props.onLoad ||
         props.onError
       ) {
@@ -6916,5 +6905,6 @@ export function resetFormInstance(form: FormInstance): void {
   (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
     form,
   );
+  attachOutputs();
   ReactBrowserEventEmitterSetEnabled(false);
 }

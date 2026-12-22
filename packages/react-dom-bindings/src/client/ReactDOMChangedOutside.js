@@ -70,24 +70,36 @@ export function markChangedOutside(
 }
 
 const initialLanguage = canUseDOM ? (document.documentElement as any).lang : '';
-// Both are only about the current commit.
-let isTranslated = false;
+// These are only about the current commit. It's null until something needs to know.
+let isTranslated: boolean | null = null;
 let checkedTexts = 0;
+// Texts can also be in a portal in an iframe, but what matters is the page of the root.
+let containerOfRoot: any = null;
+
+export function startCheckingTexts(container: any): void {
+  containerOfRoot = container;
+  isTranslated = null;
+  checkedTexts = 0;
+}
 
 // Chrome and Firefox change the root element before they translate anything.
-export function lookForTranslator(ownerDocument: Document): void {
-  const root = ownerDocument.documentElement;
-  isTranslated =
-    // It's null while an app that renders the whole document replaces it.
-    root !== null &&
-    (root.lang !== initialLanguage || root.matches('[class*=translated-]'));
-  checkedTexts = 0;
+function isPageTranslated(node: Node): boolean {
+  if (isTranslated === null) {
+    const container = containerOfRoot || node;
+    // A document has no ownerDocument.
+    const root = (container.ownerDocument || container).documentElement;
+    isTranslated =
+      // It's null while an app that renders the whole document replaces it.
+      root !== null &&
+      (root.lang !== initialLanguage || root.matches('[class*=translated-]'));
+  }
+  return isTranslated;
 }
 
 // Called before a text changes, hides or shows. That doesn't fail if it isn't in the page.
 // In a large update of a page that doesn't look translated, checking a few is enough.
 export function checkText(node: Text, text: string): void {
-  if (isTranslated || checkedTexts++ < 10) {
+  if (isPageTranslated(node) || checkedTexts++ < 10) {
     const isMissing = node.parentNode === null;
     // Firefox puts the translation into the texts that are there, but in others than before.
     if (isMissing || (isTranslated && node.nodeValue !== text)) {
@@ -99,7 +111,7 @@ export function checkText(node: Text, text: string): void {
 
 // Called with what's removed, and with what something is inserted before.
 export function checkTextInPage(node: any): void {
-  if (isTranslated && node.nodeType === TEXT_NODE) {
+  if (node.nodeType === TEXT_NODE && isPageTranslated(node)) {
     const fiber = getInstanceFromNode(node);
     if (fiber !== null && fiber.tag === HostText) {
       checkText(node, getPermanentFiber(fiber).memoizedProps);
@@ -167,10 +179,10 @@ function repairParent(key: Fiber, hasFailed: boolean): boolean {
   );
   const fonts = others.filter(node => node.nodeName === 'FONT');
   // This forgets that a text was missing.
-  lookForTranslator(parent.ownerDocument);
+  startCheckingTexts(parent);
   if (
     !hasFailed &&
-    !isTranslated &&
+    !isPageTranslated(parent) &&
     others.length > 0 &&
     others.length === parent.childNodes.length &&
     others.every(
@@ -235,6 +247,7 @@ setRepairPage(previousErrors => {
     }
   });
   changedParents.clear();
+  startCheckingTexts(null);
   restoreSelection(selection, null);
   setEnabled(wasEnabled);
   return errors;

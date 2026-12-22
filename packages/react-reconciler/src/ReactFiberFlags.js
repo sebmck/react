@@ -47,6 +47,10 @@ export const AffectedParentLayout = ContentReset;
 // LayoutMask. Updates are only for the mutation phase, so the layout phase doesn't
 // have to visit everything that changed.
 export const HostUpdate: number = ForceClientRender;
+// Something was removed without a fiber, and it can have refs and effects to clean up. It's
+// only in the subtree flags of the fiber with the list. In those, nothing looks for DidCapture,
+// so no phase goes through the tree for it.
+export const RemovedDirectly: number = DidCapture;
 // It has a list of what it updates, see ReactFiberDirectUpdates. That can be only the
 // state of components, so this doesn't mean that anything on the page changes.
 export const DirectUpdate = Cloned;

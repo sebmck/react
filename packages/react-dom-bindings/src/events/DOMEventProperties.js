@@ -12,16 +12,6 @@ import type {DOMEventName} from './DOMEventNames';
 
 import {allNativeEvents, registerTwoPhaseEvent} from './EventRegistry';
 import {
-  ANIMATION_CANCEL,
-  ANIMATION_END,
-  ANIMATION_ITERATION,
-  ANIMATION_START,
-  TRANSITION_CANCEL,
-  TRANSITION_END,
-  TRANSITION_RUN,
-  TRANSITION_START,
-} from './DOMEventNames';
-import {
   SyntheticEvent,
   SyntheticKeyboardEvent,
   SyntheticFocusEvent,
@@ -92,162 +82,138 @@ function registerSimpleEvent(
   registerTwoPhaseEvent(reactName);
 }
 
-// NOTE: Capitalization is important in these lists!
-//
-// E.g. it needs "pointerDown", not "pointerdown".
-// This is because we derive both React name ("onPointerDown")
-// and DOM name ("pointerdown") from the same list.
-//
-// Exceptions that don't match this convention are listed separately.
-function registerSimpleEventsOfType(
+function registerLateEvents(
   EventCtor: $FlowFixMe,
-  priority: EventPriority,
-  isReplayable: boolean,
-  eventNames: string,
+  prefix: string,
+  suffixes: Array<string>,
 ): void {
-  setEventPriorities(
-    priority,
-    isReplayable,
-    eventNames.split(' ').map(eventName => {
-      const domEventName: DOMEventName = eventName.toLowerCase() as any;
-      registerSimpleEvent(
-        EventCtor,
-        domEventName,
-        'on' + eventName[0].toUpperCase() + eventName.slice(1),
-        domEventName,
-      );
-      return domEventName;
-    }),
-  );
+  suffixes.forEach(suffix => {
+    const reactName = 'on' + prefix + suffix;
+    const type: DOMEventName = (prefix + suffix).toLowerCase() as any;
+    simpleEvents.set(type, {reactName, type, EventCtor});
+    registerTwoPhaseEvent(reactName, type);
+  });
 }
 
 export function registerSimpleEvents(): void {
-  registerSimpleEventsOfType(
-    SyntheticEvent,
-    DiscreteEventPriority,
-    true,
-    'input reset',
-  );
-  registerSimpleEventsOfType(
-    SyntheticEvent,
-    DiscreteEventPriority,
-    false,
-    'cancel close fullscreenChange fullscreenError invalid pause play ' +
-      'rateChange seeked volumeChange',
-  );
-  registerSimpleEventsOfType(
-    SyntheticEvent,
-    ContinuousEventPriority,
-    false,
-    'resize',
-  );
-  registerSimpleEventsOfType(
-    SyntheticEvent,
-    DefaultEventPriority,
-    false,
-    'abort canPlay canPlayThrough durationChange emptied encrypted ended ' +
-      'error load loadedData loadedMetadata loadStart playing progress ' +
-      'seeking stalled suspend timeUpdate waiting',
-  );
-  registerSimpleEventsOfType(
-    SyntheticMouseEvent,
-    DiscreteEventPriority,
-    true,
-    'auxClick click contextMenu mouseDown mouseUp',
-  );
-  registerSimpleEventsOfType(
-    SyntheticMouseEvent,
-    ContinuousEventPriority,
-    false,
-    'mouseMove mouseOut mouseOver',
-  );
-  registerSimpleEventsOfType(
-    SyntheticPointerEvent,
-    DiscreteEventPriority,
-    true,
-    'pointerCancel pointerDown pointerUp',
-  );
-  registerSimpleEventsOfType(
-    SyntheticPointerEvent,
-    ContinuousEventPriority,
-    false,
-    'pointerMove pointerOut pointerOver',
-  );
-  registerSimpleEventsOfType(
-    SyntheticPointerEvent,
-    DefaultEventPriority,
-    false,
-    'gotPointerCapture lostPointerCapture',
-  );
-  registerSimpleEventsOfType(
-    SyntheticTouchEvent,
-    DiscreteEventPriority,
-    true,
-    'touchCancel touchEnd touchStart',
-  );
-  registerSimpleEventsOfType(
-    SyntheticTouchEvent,
-    ContinuousEventPriority,
-    false,
-    'touchMove',
-  );
-  registerSimpleEventsOfType(
-    SyntheticDragEvent,
-    DiscreteEventPriority,
-    true,
-    'dragEnd dragStart drop',
-  );
-  registerSimpleEventsOfType(
-    SyntheticDragEvent,
-    ContinuousEventPriority,
-    false,
-    'drag dragEnter dragExit dragLeave dragOver',
-  );
-  registerSimpleEventsOfType(
-    SyntheticKeyboardEvent,
-    DiscreteEventPriority,
-    true,
-    'keyDown keyPress keyUp',
-  );
-  registerSimpleEventsOfType(
-    SyntheticClipboardEvent,
-    DiscreteEventPriority,
-    true,
-    'copy cut paste',
-  );
-  registerSimpleEventsOfType(
-    SyntheticSubmitEvent,
-    DiscreteEventPriority,
-    // stopPropagation blocks the replay mechanism
-    false,
-    'submit',
-  );
-  registerSimpleEventsOfType(
-    SyntheticToggleEvent,
-    // MDN claims <details> should not receive ToggleEvent contradicting the spec: https://html.spec.whatwg.org/multipage/indices.html#event-toggle
-    DiscreteEventPriority,
-    false,
-    'beforeToggle toggle',
-  );
-  registerSimpleEventsOfType(
-    SyntheticUIEvent,
-    ContinuousEventPriority,
-    false,
-    'scroll',
-  );
+  // NOTE: Capitalization is important in these lists!
+  //
+  // E.g. it needs "pointerDown", not "pointerdown".
+  // This is because we derive both React name ("onPointerDown")
+  // and DOM name ("pointerdown") from the same list.
+  //
+  // Exceptions that don't match this convention are listed separately.
+  const eventsByPriority: Array<[any, EventPriority, boolean, string]> = [
+    [SyntheticEvent, DiscreteEventPriority, true, 'input reset'],
+    [
+      SyntheticEvent,
+      DiscreteEventPriority,
+      false,
+      'cancel close fullscreenChange fullscreenError invalid pause play ' +
+        'rateChange seeked volumeChange',
+    ],
+    [SyntheticEvent, ContinuousEventPriority, false, 'resize'],
+    [
+      SyntheticEvent,
+      DefaultEventPriority,
+      false,
+      'abort canPlay canPlayThrough durationChange emptied encrypted ended ' +
+        'error load loadedData loadedMetadata loadStart playing progress ' +
+        'seeking stalled suspend timeUpdate waiting',
+    ],
+    [
+      SyntheticMouseEvent,
+      DiscreteEventPriority,
+      true,
+      'auxClick click contextMenu mouseDown mouseUp',
+    ],
+    [
+      SyntheticMouseEvent,
+      ContinuousEventPriority,
+      false,
+      'mouseMove mouseOut mouseOver',
+    ],
+    [
+      SyntheticPointerEvent,
+      DiscreteEventPriority,
+      true,
+      'pointerCancel pointerDown pointerUp',
+    ],
+    [
+      SyntheticPointerEvent,
+      ContinuousEventPriority,
+      false,
+      'pointerMove pointerOut pointerOver',
+    ],
+    [
+      SyntheticPointerEvent,
+      DefaultEventPriority,
+      false,
+      'gotPointerCapture lostPointerCapture',
+    ],
+    [
+      SyntheticTouchEvent,
+      DiscreteEventPriority,
+      true,
+      'touchCancel touchEnd touchStart',
+    ],
+    [SyntheticTouchEvent, ContinuousEventPriority, false, 'touchMove'],
+    [SyntheticDragEvent, DiscreteEventPriority, true, 'dragEnd dragStart drop'],
+    [
+      SyntheticDragEvent,
+      ContinuousEventPriority,
+      false,
+      'drag dragEnter dragExit dragLeave dragOver',
+    ],
+    [
+      SyntheticKeyboardEvent,
+      DiscreteEventPriority,
+      true,
+      'keyDown keyPress keyUp',
+    ],
+    [SyntheticClipboardEvent, DiscreteEventPriority, true, 'copy cut paste'],
+    [
+      SyntheticSubmitEvent,
+      DiscreteEventPriority,
+      // stopPropagation blocks the replay mechanism
+      false,
+      'submit',
+    ],
+    [
+      SyntheticToggleEvent,
+      // MDN claims <details> should not receive ToggleEvent contradicting the spec: https://html.spec.whatwg.org/multipage/indices.html#event-toggle
+      DiscreteEventPriority,
+      false,
+      'beforeToggle toggle',
+    ],
+    [SyntheticUIEvent, ContinuousEventPriority, false, 'scroll'],
+    [SyntheticWheelEvent, ContinuousEventPriority, false, 'wheel'],
+  ];
   if (!enableScrollEndPolyfill) {
-    registerSimpleEventsOfType(
+    eventsByPriority.push([
       SyntheticUIEvent,
       DefaultEventPriority,
       false,
       'scrollEnd',
-    );
+    ]);
   }
-  registerSimpleEventsOfType(
-    SyntheticWheelEvent,
-    ContinuousEventPriority,
-    false,
-    'wheel',
+  eventsByPriority.forEach(
+    ([EventCtor, priority, isReplayable, eventNames]) => {
+      setEventPriorities(
+        priority,
+        isReplayable,
+        eventNames.split(' ').map(eventName => {
+          const domEventName: DOMEventName = eventName.toLowerCase() as any;
+          registerSimpleEvent(
+            EventCtor,
+            domEventName,
+            'on' + eventName[0].toUpperCase() + eventName.slice(1),
+            domEventName,
+          );
+          return domEventName;
+        }),
+      );
+    },
   );
 
   // Special cases where event names don't match.
@@ -259,32 +225,20 @@ export function registerSimpleEvents(): void {
   );
   registerSimpleEvent(SyntheticFocusEvent, 'focusin', 'onFocus', 'focus');
   registerSimpleEvent(SyntheticFocusEvent, 'focusout', 'onBlur', 'blur');
-  [
-    [ANIMATION_CANCEL, 'onAnimationCancel'],
-    [ANIMATION_END, 'onAnimationEnd'],
-    [ANIMATION_ITERATION, 'onAnimationIteration'],
-    [ANIMATION_START, 'onAnimationStart'],
-  ].forEach(([domEventName, reactName]) => {
-    registerSimpleEvent(
-      SyntheticAnimationEvent,
-      domEventName,
-      reactName,
-      domEventName,
-    );
-  });
-  [
-    [TRANSITION_RUN, 'onTransitionRun'],
-    [TRANSITION_START, 'onTransitionStart'],
-    [TRANSITION_CANCEL, 'onTransitionCancel'],
-    [TRANSITION_END, 'onTransitionEnd'],
-  ].forEach(([domEventName, reactName]) => {
-    registerSimpleEvent(
-      SyntheticTransitionEvent,
-      domEventName,
-      reactName,
-      domEventName,
-    );
-  });
+  // A change of the theme can start thousands of these at once, and most apps don't
+  // listen to them.
+  registerLateEvents(SyntheticAnimationEvent, 'Animation', [
+    'Cancel',
+    'End',
+    'Iteration',
+    'Start',
+  ]);
+  registerLateEvents(SyntheticTransitionEvent, 'Transition', [
+    'Cancel',
+    'End',
+    'Run',
+    'Start',
+  ]);
 
   setEventPriorities(DiscreteEventPriority, true, [
     'dblclick',

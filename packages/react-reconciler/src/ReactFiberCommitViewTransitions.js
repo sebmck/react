@@ -46,6 +46,7 @@ import {
   enableComponentPerformanceTrack,
   enableProfilerTimer,
   enableViewTransitionParentEnterExit,
+  enableGestureTransition,
 } from 'shared/ReactFeatureFlags';
 
 // These aren't on the screen, or won't be after the commit.
@@ -479,7 +480,9 @@ export function commitEnterViewTransitions(
         if (!state.paired) {
           scheduleViewTransitionEvent(
             fiber,
-            gesture ? props.onGestureEnter : props.onEnter,
+            enableGestureTransition && gesture
+              ? props.onGestureEnter
+              : props.onEnter,
             gesture,
           );
           if (enableViewTransitionParentEnterExit) {
@@ -908,7 +911,7 @@ function takePreviousMeasurements(
   fiber: Fiber,
   gesture: boolean,
 ): null | Array<InstanceMeasurement> {
-  if (gesture) {
+  if (enableGestureTransition && gesture) {
     const state: ViewTransitionState = fiber.stateNode;
     const clones = state.clones;
     return clones === null ? null : clones.map(measureClonedInstance);
@@ -992,7 +995,9 @@ export function measureNestedViewTransitions(
       } else {
         scheduleViewTransitionEvent(
           child,
-          gesture ? props.onGestureUpdate : props.onUpdate,
+          enableGestureTransition && gesture
+            ? props.onGestureUpdate
+            : props.onUpdate,
           gesture,
         );
       }

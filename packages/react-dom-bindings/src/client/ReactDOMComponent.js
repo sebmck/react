@@ -75,6 +75,7 @@ import {
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
 import {
+  listenToLateEvent,
   listenToNonDelegatedEvent,
   listenToNonDelegatedEventsOfTag,
 } from '../events/DOMPluginEventSystem';
@@ -474,21 +475,6 @@ function setProp(
       setValueForStyles(domElement, value, prevValue);
       return;
     }
-    case 'onClick':
-    case 'onScroll':
-    case 'onScrollEnd': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        // It listens already if there was a handler before. Most handlers are new
-        // in every render.
-        if (prevValue == null) {
-          listenForEventProp(domElement, key);
-        }
-      }
-      return;
-    }
     case 'suppressContentEditableWarning':
     case 'suppressHydrationWarning':
     case 'innerHTML':
@@ -503,27 +489,30 @@ function setProp(
       listenToNonDelegatedEvent('toggle', domElement);
     // Fallthrough
     default: {
-      if (isCustom) {
-        if (!registrationNames.hasOwnProperty(key)) {
-          setValueForPropertyOnCustomComponent(domElement, key, value);
-          // We track mutations inside this call.
-        } else if (__DEV__ && value != null && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
+      if (isCustom && !registrationNames.hasOwnProperty(key)) {
+        setValueForPropertyOnCustomComponent(domElement, key, value);
+        // We track mutations inside this call.
         return;
       }
       if (
-        key.length > 2 &&
-        (key[0] === 'o' || key[0] === 'O') &&
-        (key[1] === 'n' || key[1] === 'N')
+        isCustom ||
+        (key.length > 2 &&
+          (key[0] === 'o' || key[0] === 'O') &&
+          (key[1] === 'n' || key[1] === 'N'))
       ) {
-        if (
-          __DEV__ &&
-          registrationNames.hasOwnProperty(key) &&
-          value != null &&
-          typeof value !== 'function'
-        ) {
-          warnForInvalidEventListener(key, value);
+        if (value != null) {
+          if (
+            __DEV__ &&
+            registrationNames.hasOwnProperty(key) &&
+            typeof value !== 'function'
+          ) {
+            warnForInvalidEventListener(key, value);
+          }
+          // It listens already if there was a handler before. Most handlers are new
+          // in every render.
+          if (prevValue == null) {
+            listenForEventProp(domElement, key);
+          }
         }
         // Updating events doesn't affect the visuals.
         return;
@@ -657,7 +646,7 @@ function setBuiltInProp(
           }
         }
       }
-      if (enableSrcObject && (tag === 'video' || tag === 'audio')) {
+      if (enableSrcObject) {
         clearSrcObject(domElement);
       }
       // Fallthrough
@@ -955,19 +944,23 @@ function setURLAttribute(domElement: Element, key: string, value: mixed): void {
 }
 
 function listenForEventProp(domElement: Element, key: string): void {
-  if (key === 'onClick') {
-    // TODO: This cast may not be sound for SVG, MathML or custom elements.
-    trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
-    return;
-  }
-  if (key === 'onScrollEnd') {
-    listenToNonDelegatedEvent('scrollend', domElement);
-    if (!enableScrollEndPolyfill) {
+  switch (key) {
+    case 'onClick':
+      // TODO: This cast may not be sound for SVG, MathML or custom elements.
+      trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
       return;
-    }
-    // For use by the polyfill.
+    case 'onScrollEnd':
+      listenToNonDelegatedEvent('scrollend', domElement);
+      if (!enableScrollEndPolyfill) {
+        return;
+      }
+    // Fallthrough, for use by the polyfill.
+    case 'onScroll':
+      listenToNonDelegatedEvent('scroll', domElement);
+      return;
+    default:
+      listenToLateEvent(key, domElement);
   }
-  listenToNonDelegatedEvent('scroll', domElement);
 }
 
 function validateNoContent(tag: string): void {
@@ -2443,14 +2436,10 @@ export function hydrateProperties(
     listenToNonDelegatedEvent('toggle', domElement);
   }
 
-  if (props.onScroll != null) {
-    listenForEventProp(domElement, 'onScroll');
-  }
-  if (props.onScrollEnd != null) {
-    listenForEventProp(domElement, 'onScrollEnd');
-  }
-  if (props.onClick != null) {
-    listenForEventProp(domElement, 'onClick');
+  for (const propKey in props) {
+    if (propKey[0] === 'o' && propKey[1] === 'n' && props[propKey] != null) {
+      listenForEventProp(domElement, propKey);
+    }
   }
 
   return true;
@@ -2604,6 +2593,50 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
     return null;
   }
   return textNode.nodeValue;
+}
+
+// Outputs that aren't part of their form during a reset, and their form attribute.
+const detachedOutputs: Map<Element, null | string> = new Map();
+
+/**
+ * A reset replaces everything in an <output> with its text, in Firefox and Safari. React
+ * can't update or remove what was in there anymore, so it leaves the form until the
+ * reset is done. If its only child is a text, React finds the new one.
+ */
+export function detachOutputs(form: HTMLFormElement): void {
+  // A field can have the name "elements", and form.elements would be that field.
+  const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
+  Array.from(fields).forEach((field: any) => {
+    if (field.localName !== 'output') {
+      return;
+    }
+    const props: any = getFiberCurrentPropsFromNode(field);
+    if (
+      props !== null &&
+      (field.childNodes.length > 1 ||
+        field.firstElementChild !== null ||
+        // A component can also return a text, and has to keep that node.
+        (props.children && typeof props.children === 'object'))
+    ) {
+      detachedOutputs.set(field, field.getAttribute('form'));
+      field.setAttribute('form', '');
+    }
+  });
+  if (detachedOutputs.size > 0) {
+    // The browser resets the form after this event, and doesn't tell when it's done.
+    setTimeout(attachOutputs);
+  }
+}
+
+export function attachOutputs(): void {
+  detachedOutputs.forEach((formId, output) => {
+    if (formId === null) {
+      output.removeAttribute('form');
+    } else {
+      output.setAttribute('form', formId);
+    }
+  });
+  detachedOutputs.clear();
 }
 
 /**

@@ -381,7 +381,10 @@ export function keepUpdate(work: Fiber): void {
 // Called when a render is done, or gives up.
 export function forgetKeptEarlyRenders(): void {
   mountedEarly = null;
-  updatedEarly.length = 0;
+  if (updatedEarly.length !== 0) {
+    // V8 calls C++ to set a length, also if it stays the same.
+    updatedEarly.length = 0;
+  }
 }
 
 // Called when a render is paused. Other renders come before it continues.
