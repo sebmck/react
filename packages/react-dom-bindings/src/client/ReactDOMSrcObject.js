@@ -7,11 +7,11 @@
  * @flow
  */
 
-// The browser prefers this over the src.
+// The browser prefers this over the src. Only media elements have it.
 /** @noinline */
-export function clearSrcObject(domElement: Element): void {
-  if ((domElement as any).srcObject) {
-    (domElement as any).srcObject = null;
+export function clearSrcObject(domElement: any): void {
+  if (domElement.srcObject) {
+    domElement.srcObject = null;
   }
 }
 

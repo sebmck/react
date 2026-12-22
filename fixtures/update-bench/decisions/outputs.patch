@@ -1,0 +1,13 @@
+--- a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
++++ b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+@@ -7006,6 +7006,10 @@
+ export type FormInstance = HTMLFormElement;
+ export function resetFormInstance(form: FormInstance): void {
+   ReactBrowserEventEmitterSetEnabled(true);
++  // The reset would replace what's in there with plain text.
++  const outputs = Array.from(form.querySelectorAll('output'));
++  outputs.forEach(output => output.setAttribute('form', ''));
+   form.reset();
++  outputs.forEach(output => output.removeAttribute('form'));
+   ReactBrowserEventEmitterSetEnabled(false);
+ }

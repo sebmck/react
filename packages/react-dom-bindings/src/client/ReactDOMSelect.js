@@ -69,36 +69,31 @@ function getExpectedOptions(
   propValue: any,
 ): Set<HTMLOptionElement> {
   const expected: Set<HTMLOptionElement> = new Set();
+  const values = new Set(
+    (propValue == null
+      ? []
+      : multiple
+        ? Array.from(propValue)
+        : [propValue]
+    ).map(value => toString(getToStringValue(value))),
+  );
   const options = node.options;
-  if (multiple) {
-    const values: Set<string> = new Set();
-    if (propValue != null) {
-      for (let i = 0; i < propValue.length; i++) {
-        values.add(toString(getToStringValue(propValue[i])));
-      }
-    }
-    for (let i = 0; i < options.length; i++) {
-      if (values.has(options[i].value)) {
-        expected.add(options[i]);
-      }
-    }
-    return expected;
-  }
-  const value =
-    propValue == null ? null : toString(getToStringValue(propValue));
   let firstEnabled = null;
   for (let i = 0; i < options.length; i++) {
-    if (options[i].value === value) {
-      expected.add(options[i]);
-      return expected;
+    const option = options[i];
+    if (values.has(option.value)) {
+      expected.add(option);
+      if (!multiple) {
+        return expected;
+      }
     }
-    if (firstEnabled === null && !options[i].disabled) {
-      firstEnabled = options[i];
+    if (firstEnabled === null && !option.disabled) {
+      firstEnabled = option;
     }
   }
   // A dropdown always shows an option. A list, which is what a select with a size
   // looks like, can have none that's selected.
-  if (firstEnabled !== null && !(node.size > 1)) {
+  if (firstEnabled !== null && !multiple && !(node.size > 1)) {
     expected.add(firstEnabled);
   }
   return expected;
