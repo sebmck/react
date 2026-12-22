@@ -13,7 +13,10 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
-import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import {
+  waitForQueuedChangeEvent,
+  queueChangeEvent,
+} from '../events/ReactDOMEventReplaying';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 let didWarnValueDefaultValue;
@@ -270,7 +273,10 @@ export function updateSelect(
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
+    if (
+      !waitForQueuedChangeEvent(node) &&
+      (lastProps === null || !isBeingUsed(node, value, lastProps.value))
+    ) {
       updateOptions(node, !!multiple, value, false);
     }
     observeOptions(node);
