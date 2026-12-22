@@ -426,8 +426,8 @@ function updateInsideFrom(
   rows: Array<Fiber> | null,
   firstIndex: number,
 ): DirectUpdateStatus {
-  let status = statusBefore;
-  let child = firstChild;
+  let status: DirectUpdateStatus = statusBefore;
+  let child: Fiber | null = firstChild;
   let index = firstIndex;
   comparedDepth++;
   while (child !== null) {
@@ -440,11 +440,13 @@ function updateInsideFrom(
         ? continueLater(finishInside, status, next, rows, index)
         : childStatus;
     }
-    status |= childStatus;
+    if (childStatus === UpdatedDirectly) {
+      status = UpdatedDirectly;
+    }
     child = next;
   }
   comparedDepth--;
-  return status as any;
+  return status;
 }
 
 function finishInside(
@@ -591,7 +593,7 @@ function continueWithDeepNode(
   remaining: Array<Continuation>,
 ): DirectUpdateStatus {
   let status: DirectUpdateStatus = TooDeep;
-  while (true) {
+  while (status === TooDeep || remaining.length > 0) {
     comparedDepth = 0;
     if (status === TooDeep) {
       const added = continuations;
@@ -605,10 +607,7 @@ function continueWithDeepNode(
       status = updateElement(deepNode, deepNodeProps, deepNodeRef);
       continue;
     }
-    const continuation = remaining.pop();
-    if (continuation === undefined) {
-      return status;
-    }
+    const continuation: Continuation = remaining.pop() as any;
     if (continuation.leave !== null) {
       continuation.leave();
     }
@@ -618,6 +617,7 @@ function continueWithDeepNode(
       finishFailed(status, continuation.comparedNode);
     }
   }
+  return status;
 }
 
 // Compares an element with its permanent fiber, and adds what changed to the list.
@@ -1408,8 +1408,8 @@ function updateChildrenFrom(
 ): DirectUpdateStatus {
   const isList = isArray(nextChildren);
   const count = isList ? nextChildren.length : 1;
-  let status = statusBefore;
-  let child = firstChild;
+  let status: DirectUpdateStatus = statusBefore;
+  let child: Fiber | null = firstChild;
   let position = firstPosition;
   let removed = removedBefore;
   let reindexed = reindexedBefore;
@@ -1459,17 +1459,18 @@ function updateChildrenFrom(
         }
         // The ones before it are gone, unless they come later. Then they moved.
         while (existing !== null && child !== null && child !== existing) {
+          const missing: Fiber = child;
           for (let j = i + 1; j < count; j++) {
-            if (isSamePlace(child, nextChildren[j], j, isList)) {
+            if (isSamePlace(missing, nextChildren[j], j, isList)) {
               return NeedsFiber;
             }
           }
-          if (!canRemoveDirectly(child, parent)) {
+          if (!canRemoveDirectly(missing, parent)) {
             return NeedsFiber;
           }
           removed = removed === NONE ? [] : removed;
-          removed.push(child);
-          child = child.sibling;
+          removed.push(missing);
+          child = missing.sibling;
         }
       }
     }
