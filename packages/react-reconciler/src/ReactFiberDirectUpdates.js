@@ -47,7 +47,6 @@ import {
   getEarlyRender,
   getEarlyRenderedProps,
   isEarlyRenderedType,
-  forgetUpdate,
   keepMounts,
   keepUpdate,
   needsFiberAfterRender,
@@ -100,6 +99,7 @@ import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
+  ContextConsumer,
   ContextProvider,
   ForwardRef,
   Fragment,
@@ -331,7 +331,9 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
   if (!didContextChange && !hasWork(fiber)) {
     return Unchanged;
   }
-  releaseAbandonedWork(fiber);
+  if (fiber.alternate !== null) {
+    releaseAbandonedWork(fiber);
+  }
   if (
     (parentsOfFailed.size !== 0 && parentsOfFailed.delete(fiber)) ||
     // DevTools changed them, or Fast Refresh replaces it.
@@ -358,7 +360,9 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
     case ActivityComponent:
       return showsContent(fiber) ? GoInside : NeedsFiber;
     default:
-      return canUpdateDirectly(fiber) ? GoInside : NeedsFiber;
+      return canPassThrough(fiber) || isEarlyRenderedType(fiber)
+        ? GoInside
+        : NeedsFiber;
   }
 }
 
@@ -462,11 +466,6 @@ export function canPassThrough(fiber: Fiber): boolean {
   }
 }
 
-// Whether there's a way to update this kind of node without a fiber.
-function canUpdateDirectly(fiber: Fiber): boolean {
-  return canPassThrough(fiber) || isEarlyRenderedType(fiber);
-}
-
 // This is recursive, but a tree can be deeper than the stack.
 const MAX_COMPARED_DEPTH = 100;
 let comparedDepth: number = 0;
@@ -506,9 +505,10 @@ function compareNode(
     return prevProps !== nextProps ? AlwaysNeedsFiber : NeedsFiber;
   }
   comparedDepth++;
-  const status = canUpdateRefDirectly(fiber, nextRef)
-    ? updateByTag(fiber, prevProps, nextProps, nextRef)
-    : AlwaysNeedsFiber;
+  const status =
+    fiber.ref === nextRef || canUpdateRefDirectly(fiber, nextRef)
+      ? updateByTag(fiber, prevProps, nextProps, nextRef)
+      : AlwaysNeedsFiber;
   comparedDepth--;
   if (status === AlwaysNeedsFiber) {
     fiber.mode |= NeedsFiberMode;
@@ -549,16 +549,19 @@ function updateByTag(
     case SuspenseComponent:
     case ActivityComponent:
       return updateBoundary(fiber, prevProps, nextProps);
-    default:
+    case FunctionComponent:
+    case SimpleMemoComponent:
+    case ForwardRef:
+    case ClassComponent:
+    case ContextConsumer:
       return updateComponent(fiber, prevProps, nextProps, nextRef);
+    default:
+      return AlwaysNeedsFiber;
   }
 }
 
 // Refs are detached and attached when this commits, in the same phases as always.
 function canUpdateRefDirectly(fiber: Fiber, nextRef: any): boolean {
-  if (fiber.ref === nextRef) {
-    return true;
-  }
   switch (fiber.tag) {
     case HostComponent:
     case ClassComponent:
@@ -841,7 +844,8 @@ function updateComponent(
     work.dependencies = fiber.dependencies;
   }
   disconnectEarlyWork(fiber, work);
-  forgetUpdate(work);
+  // It isn't one of those that need a fiber after all.
+  render.isKept = false;
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 
@@ -1379,7 +1383,9 @@ function releaseAbandonedWork(fiber: Fiber): void {
 
 // Updates a node with the next child that's in the same place.
 function updateChild(child: Fiber, nextChild: any): DirectUpdateStatus {
-  releaseAbandonedWork(child);
+  if (child.alternate !== null) {
+    releaseAbandonedWork(child);
+  }
   if (
     __DEV__ &&
     typeof nextChild === 'object' &&
@@ -1393,7 +1399,7 @@ function updateChild(child: Fiber, nextChild: any): DirectUpdateStatus {
     return NeedsFiber;
   }
   const status = updateNode(child, nextProps, refOfNextProps);
-  if (status <= UpdatedDirectly) {
+  if (status <= UpdatedDirectly && child.alternate !== null) {
     releaseFinishedWork(child);
   }
   return status;
@@ -1422,9 +1428,7 @@ function updateNode(
     flagsOfUpdates |= HostUpdate;
     return pushUpdate(Unchanged, fiber, nextProps, null, null);
   }
-  return canUpdateDirectly(fiber)
-    ? updateElement(fiber, nextProps, nextRef)
-    : AlwaysNeedsFiber;
+  return updateElement(fiber, nextProps, nextRef);
 }
 
 function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
