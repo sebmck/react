@@ -538,7 +538,6 @@ Most of the tests that used to fail here only did so with Node 26. They pass wit
 | Test | What goes wrong |
 | --- | --- |
 | `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
-| `ReactClassEquivalence` | It passes, but only if you start it with `yarn test` |
 | Two tests with very deep trees, in `ReactDOMFizzShellHydration` and `ReactDOMFizzServer` | Only with Node 26. Once the stack is used up, `__DEV__` "is not defined" |
 
 Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
