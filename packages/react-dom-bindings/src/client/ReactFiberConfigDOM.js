@@ -7,7 +7,6 @@
  * @flow
  */
 
-import type {DOMEventName} from '../events/DOMEventNames';
 import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {
   BoundingRect,
@@ -130,7 +129,6 @@ import {
 } from '../events/ReactDOMEventReplaying';
 
 import {
-  enableCreateEventHandleAPI,
   enableScopeAPI,
   enableMoveBefore,
   enableSrcObject,
@@ -400,34 +398,8 @@ export function getPublicInstance(instance: Instance): Instance {
 export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   selectionInformation = getSelectionInformation(containerInfo);
-  let activeInstance = null;
-  if (enableCreateEventHandleAPI) {
-    const focusedElem = selectionInformation.focusedElem;
-    if (focusedElem !== null) {
-      activeInstance = getClosestInstanceFromNode(focusedElem);
-    }
-  }
   ReactBrowserEventEmitterSetEnabled(false);
-  return activeInstance;
-}
-
-export function beforeActiveInstanceBlur(internalInstanceHandle: Object): void {
-  if (enableCreateEventHandleAPI) {
-    ReactBrowserEventEmitterSetEnabled(true);
-    dispatchBeforeDetachedBlur(
-      (selectionInformation as any).focusedElem,
-      internalInstanceHandle,
-    );
-    ReactBrowserEventEmitterSetEnabled(false);
-  }
-}
-
-export function afterActiveInstanceBlur(): void {
-  if (enableCreateEventHandleAPI) {
-    ReactBrowserEventEmitterSetEnabled(true);
-    dispatchAfterDetachedBlur((selectionInformation as any).focusedElem);
-    ReactBrowserEventEmitterSetEnabled(false);
-  }
+  return null;
 }
 
 export function resetAfterCommit(containerInfo: Container): void {
@@ -1150,38 +1122,6 @@ export function insertInContainerBefore(
 
 export function isSingletonScope(type: string): boolean {
   return type === 'head';
-}
-
-function createEvent(type: DOMEventName, bubbles: boolean): Event {
-  const event = document.createEvent('Event');
-  event.initEvent(type as any as string, bubbles, false);
-  return event;
-}
-
-function dispatchBeforeDetachedBlur(
-  target: HTMLElement,
-  internalInstanceHandle: Object,
-): void {
-  if (enableCreateEventHandleAPI) {
-    const event = createEvent('beforeblur', true);
-    // Dispatch "beforeblur" directly on the target,
-    // so it gets picked up by the event system and
-    // can propagate through the React internal tree.
-    // $FlowFixMe[prop-missing]: internal field
-    event._detachedInterceptFiber = internalInstanceHandle;
-    target.dispatchEvent(event);
-  }
-}
-
-function dispatchAfterDetachedBlur(target: HTMLElement): void {
-  if (enableCreateEventHandleAPI) {
-    const event = createEvent('afterblur', false);
-    // So we know what was detached, make the relatedTarget the
-    // detached target on the "afterblur" event.
-    (event as any).relatedTarget = target;
-    // Dispatch the event on the document.
-    document.dispatchEvent(event);
-  }
 }
 
 export function removeChild(

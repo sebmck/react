@@ -106,7 +106,6 @@ describe('ReactDOMServerPartialHydration', () => {
 
     ReactFeatureFlags = require('shared/ReactFeatureFlags');
     ReactFeatureFlags.enableSuspenseCallback = true;
-    ReactFeatureFlags.enableCreateEventHandleAPI = true;
 
     React = require('react');
     ReactDOMClient = require('react-dom/client');

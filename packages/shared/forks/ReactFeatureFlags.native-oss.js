@@ -25,7 +25,6 @@ export const enableFlightTee: boolean = false;
 export const enableFlightObjectReferences: boolean = false;
 export const enableFlightLedgers: boolean = false;
 export const enableCPUSuspense: boolean = false;
-export const enableCreateEventHandleAPI: boolean = false;
 export const enableMoveBefore: boolean = true;
 export const enableFizzExternalRuntime: boolean = true;
 export const enableConditionalUseWarning: boolean = false;

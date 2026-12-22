@@ -590,14 +590,6 @@ export function getInstanceFromNode(node): null {
   return null;
 }
 
-export function beforeActiveInstanceBlur(internalInstanceHandle: Object) {
-  // noop
-}
-
-export function afterActiveInstanceBlur() {
-  // noop
-}
-
 export function preparePortalMount(portalInstance: any): void {
   // noop
 }

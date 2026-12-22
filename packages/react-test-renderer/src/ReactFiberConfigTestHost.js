@@ -529,14 +529,6 @@ export function getCurrentGestureOffset(provider: GestureTimeline): number {
   return 0;
 }
 
-export function beforeActiveInstanceBlur(internalInstanceHandle: Object) {
-  // noop
-}
-
-export function afterActiveInstanceBlur() {
-  // noop
-}
-
 export function preparePortalMount(portalInstance: Instance): void {
   // noop
 }

@@ -44,7 +44,6 @@ import {
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
 import {
-  enableCreateEventHandleAPI,
   enableProfilerTimer,
   enableProfilerCommitHooks,
   enableProfilerNestedUpdatePhase,
@@ -107,7 +106,6 @@ import {
   scheduleTimeout,
   cancelTimeout,
   noTimeout,
-  afterActiveInstanceBlur,
   startSuspendingCommit,
   suspendOnActiveViewTransition,
   waitForCommitToBeReady,
@@ -246,7 +244,6 @@ import {
 } from './ReactFiberThrow';
 import {
   commitBeforeMutationEffects,
-  shouldFireAfterActiveInstanceBlur,
   commitAfterMutationEffects,
   commitLayoutEffects,
   commitMutationEffects,
@@ -4199,11 +4196,6 @@ function flushMutationEffects(): void {
       // The next phase is the mutation phase, where we mutate the host tree.
       commitMutationEffects(root, finishedWork, lanes);
 
-      if (enableCreateEventHandleAPI) {
-        if (shouldFireAfterActiveInstanceBlur) {
-          afterActiveInstanceBlur();
-        }
-      }
       resetAfterCommit(root.containerInfo);
     } finally {
       // Reset the priority to the previous non-sync value.

@@ -12,13 +12,10 @@ import type {EventSystemFlags} from './EventSystemFlags';
 import type {AnyNativeEvent} from './PluginModuleType';
 import type {ReactSyntheticEvent} from './ReactSyntheticEventType';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactScopeInstance} from 'shared/ReactTypes';
-
 import {allNativeEvents} from './EventRegistry';
 import {
   SHOULD_NOT_PROCESS_POLYFILL_EVENT_PLUGINS,
   IS_CAPTURE_PHASE,
-  IS_EVENT_HANDLE_NON_MANAGED_NODE,
   IS_NON_DELEGATED,
 } from './EventSystemFlags';
 import {
@@ -28,25 +25,16 @@ import {
   HostHoistable,
   HostSingleton,
   HostText,
-  ScopeComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 
 import getEventTarget from './getEventTarget';
-import {
-  getClosestInstanceFromNode,
-  getEventListenerSet,
-  getEventHandlerListeners,
-} from '../client/ReactDOMComponentTree';
+import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
 import {DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
 import getListener from './getListener';
 import {passiveBrowserEventsSupported} from './checkPassiveEvents';
 
-import {
-  enableCreateEventHandleAPI,
-  enableScopeAPI,
-  enableScrollEndPolyfill,
-} from 'shared/ReactFeatureFlags';
+import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
 import {createEventListenerWrapperWithPriority} from './ReactDOMEventListener';
 import * as BeforeInputEventPlugin from './plugins/BeforeInputEventPlugin';
 import * as ChangeEventPlugin from './plugins/ChangeEventPlugin';
@@ -390,33 +378,6 @@ export function listenToNativeEvent(
   );
 }
 
-// This is only used by createEventHandle when the
-// target is not a DOM element. E.g. window.
-export function listenToNativeEventForNonManagedEventTarget(
-  domEventName: DOMEventName,
-  isCapturePhaseListener: boolean,
-  target: EventTarget,
-): void {
-  let eventSystemFlags: number = IS_EVENT_HANDLE_NON_MANAGED_NODE;
-  const listenerSet = getEventListenerSet(target);
-  const listenerSetKey = getListenerSetKey(
-    domEventName,
-    isCapturePhaseListener,
-  );
-  if (!listenerSet.has(listenerSetKey)) {
-    if (isCapturePhaseListener) {
-      eventSystemFlags |= IS_CAPTURE_PHASE;
-    }
-    addTrappedEventListener(
-      target,
-      domEventName,
-      eventSystemFlags,
-      isCapturePhaseListener,
-    );
-    listenerSet.add(listenerSetKey);
-  }
-}
-
 const listeningMarker = '_reactListening' + Math.random().toString(36).slice(2);
 
 export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
@@ -495,10 +456,7 @@ export function dispatchEventForPluginEventSystem(
   targetContainer: EventTarget,
 ): void {
   let ancestorInst = targetInst;
-  if (
-    (eventSystemFlags & IS_EVENT_HANDLE_NON_MANAGED_NODE) === 0 &&
-    (eventSystemFlags & IS_NON_DELEGATED) === 0
-  ) {
+  if ((eventSystemFlags & IS_NON_DELEGATED) === 0) {
     const targetContainerNode = targetContainer as any as Node;
 
     if (targetInst !== null) {
@@ -624,30 +582,6 @@ function addDispatchListener(
   }
 }
 
-function addEventHandleListeners(
-  listeners: Array<DispatchListener>,
-  instance: null | Fiber,
-  target: EventTarget | ReactScopeInstance,
-  currentTarget: EventTarget,
-  eventType: string,
-  inCapturePhase: boolean,
-): void {
-  const eventHandlerListeners = getEventHandlerListeners(target);
-  if (eventHandlerListeners !== null) {
-    eventHandlerListeners.forEach(entry => {
-      if (entry.type === eventType && entry.capture === inCapturePhase) {
-        addDispatchListener(
-          listeners,
-          instance,
-          entry.callback,
-          currentTarget,
-          inCapturePhase,
-        );
-      }
-    });
-  }
-}
-
 // Finds the listeners between a target and its root, or the common ancestor of
 // two targets, in the order in which they're called. A plugin that emulates both
 // phases passes the names for both.
@@ -657,11 +591,9 @@ export function accumulateListeners(
   bubbleName: string | null,
   common: Fiber | null,
   accumulateTargetOnly: boolean,
-  nativeEvent: AnyNativeEvent | null,
 ): Array<DispatchListener> {
-  let listeners: Array<DispatchListener> = [];
+  const listeners: Array<DispatchListener> = [];
   let instance = targetFiber;
-  let lastHostComponent = null;
 
   while (instance !== null) {
     const {alternate, stateNode, tag} = instance;
@@ -674,26 +606,6 @@ export function accumulateListeners(
     // Handle listeners that are on HostComponents (i.e. <div>)
     const isHost =
       tag === HostComponent || tag === HostHoistable || tag === HostSingleton;
-    if (isHost && stateNode !== null) {
-      lastHostComponent = stateNode;
-    }
-    if (
-      enableCreateEventHandleAPI &&
-      nativeEvent !== null &&
-      stateNode !== null &&
-      lastHostComponent !== null &&
-      (isHost || (enableScopeAPI && tag === ScopeComponent))
-    ) {
-      // createEventHandle listeners, also those of scopes
-      addEventHandleListeners(
-        listeners,
-        instance,
-        stateNode,
-        lastHostComponent as any,
-        nativeEvent.type,
-        bubbleName === null && captureName !== null,
-      );
-    }
 
     // Standard React on* listeners, i.e. onClick or onClickCapture
     if (isHost && stateNode !== null) {
@@ -719,27 +631,6 @@ export function accumulateListeners(
     // listeners.
     if (accumulateTargetOnly || tag === HostRoot) {
       return listeners;
-    }
-    // If we are processing the onBeforeBlur event, then we need to take
-    // into consideration that part of the React tree might have been hidden
-    // or deleted (as we're invoking this event during commit). We can find
-    // this out by checking if intercept fiber set on the event matches the
-    // current instance fiber. In which case, we should clear all existing
-    // listeners.
-    if (
-      enableCreateEventHandleAPI &&
-      nativeEvent !== null &&
-      nativeEvent.type === 'beforeblur'
-    ) {
-      // $FlowFixMe[prop-missing] internal field
-      const detachedInterceptFiber = nativeEvent._detachedInterceptFiber;
-      if (
-        detachedInterceptFiber !== null &&
-        (detachedInterceptFiber === instance ||
-          detachedInterceptFiber === instance.alternate)
-      ) {
-        listeners = [];
-      }
     }
     instance = instance.return;
   }
@@ -773,7 +664,6 @@ export function queueTwoPhaseEvent(
       reactName,
       null,
       false,
-      null,
     ),
     EventCtor,
     reactName,
@@ -800,29 +690,4 @@ export function getParent(inst: Fiber | null): Fiber | null {
     return inst;
   }
   return null;
-}
-
-export function accumulateEventHandleNonManagedNodeListeners(
-  reactEventType: DOMEventName,
-  currentTarget: EventTarget,
-  inCapturePhase: boolean,
-): Array<DispatchListener> {
-  const listeners: Array<DispatchListener> = [];
-
-  addEventHandleListeners(
-    listeners,
-    null,
-    currentTarget,
-    currentTarget,
-    reactEventType,
-    inCapturePhase,
-  );
-  return listeners;
-}
-
-export function getListenerSetKey(
-  domEventName: DOMEventName,
-  capture: boolean,
-): string {
-  return `${domEventName}__${capture ? 'capture' : 'bubble'}`;
 }

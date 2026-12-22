@@ -636,14 +636,6 @@ function createReactNoop(
       throw new Error('Not yet implemented.');
     },
 
-    beforeActiveInstanceBlur() {
-      // NO-OP
-    },
-
-    afterActiveInstanceBlur() {
-      // NO-OP
-    },
-
     preparePortalMount() {
       // NO-OP
     },

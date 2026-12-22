@@ -620,16 +620,6 @@ export function replaceContainerChildren(
 
 export {getClosestInstanceFromNode as getInstanceFromNode};
 
-export function beforeActiveInstanceBlur(
-  internalInstanceHandle: InternalInstanceHandle,
-) {
-  // noop
-}
-
-export function afterActiveInstanceBlur() {
-  // noop
-}
-
 export function preparePortalMount(portalInstance: Instance): void {
   // noop
 }

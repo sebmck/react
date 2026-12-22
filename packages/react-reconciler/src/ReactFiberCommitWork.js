@@ -45,7 +45,6 @@ import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 import {
   alwaysThrottleRetries,
   enableSuspenseThrottleConfig,
-  enableCreateEventHandleAPI,
   enableProfilerTimer,
   enableProfilerCommitHooks,
   enableSuspenseCallback,
@@ -166,7 +165,6 @@ import {
   clearContainer,
   prepareScopeUpdate,
   prepareForCommit,
-  beforeActiveInstanceBlur,
   detachDeletedInstance,
   getHoistableRoot,
   acquireResource,
@@ -208,7 +206,6 @@ import {
   Insertion as HookInsertion,
   Passive as HookPassive,
 } from './ReactHookEffectTags';
-import {doesFiberContain} from './ReactFiberTreeReflection';
 import {isDevToolsPresent, onCommitUnmount} from './ReactFiberDevToolsHook';
 import {clearTransitionsForLanes} from './ReactFiberLane';
 import {
@@ -268,7 +265,6 @@ import {
   Added,
   DirectUpdateLength,
   Removed,
-  findRemovedParent,
   forEachDirectUpdate,
   getDirectUpdates,
   getEndOfUpdatesBefore,
@@ -336,9 +332,6 @@ let nextEffect: Fiber | null = null;
 let inProgressLanes: Lanes | null = null;
 let inProgressRoot: FiberRoot | null = null;
 
-let focusedInstanceHandle: null | Fiber = null;
-export let shouldFireAfterActiveInstanceBlur: boolean = false;
-
 // Used during the commit phase to track whether a parent ViewTransition component
 // might have been affected by any mutations / relayouts below.
 let viewTransitionContextChanged: boolean = false;
@@ -374,11 +367,7 @@ export function commitBeforeMutationEffects(
   firstChild: Fiber,
   committedLanes: Lanes,
 ): void {
-  focusedInstanceHandle = prepareForCommit(root.containerInfo);
-  shouldFireAfterActiveInstanceBlur = false;
-  if (enableCreateEventHandleAPI) {
-    checkIfFocusedIsRemovedDirectly(firstChild.renderId);
-  }
+  prepareForCommit(root.containerInfo);
 
   const isViewTransitionEligible =
     enableViewTransition &&
@@ -391,8 +380,6 @@ export function commitBeforeMutationEffects(
   nextEffect = firstChild;
   commitBeforeMutationEffects_begin(isViewTransitionEligible);
 
-  // We no longer need to track the active instance fiber
-  focusedInstanceHandle = null;
   // We've found any matched pairs and can now reset.
   resetAppearingViewTransitions();
 }
@@ -406,9 +393,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
   while (nextEffect !== null) {
     const fiber = nextEffect;
 
-    // This phase is only used for beforeActiveInstanceBlur.
-    // Let's skip the whole loop if it's off.
-    if (enableCreateEventHandleAPI || isViewTransitionEligible) {
+    if (isViewTransitionEligible) {
       // TODO: Should wrap this in flags check, too, as optimization
       const deletions = fiber.deletions;
       if (deletions !== null) {
@@ -537,23 +522,6 @@ function commitBeforeMutationEffectsOnFiber(
   const current = finishedWork.alternate;
   const flags = finishedWork.flags;
 
-  if (enableCreateEventHandleAPI) {
-    if (!shouldFireAfterActiveInstanceBlur && focusedInstanceHandle !== null) {
-      // Check to see if the focused element was inside of a hidden (Suspense) subtree.
-      // TODO: Move this out of the hot path using a dedicated effect tag.
-      // TODO: This should consider Offscreen in general and not just SuspenseComponent.
-      if (
-        finishedWork.tag === SuspenseComponent &&
-        isSuspenseBoundaryBeingHidden(current, finishedWork) &&
-        // $FlowFixMe[incompatible-type] found when upgrading Flow
-        doesFiberContain(finishedWork, focusedInstanceHandle)
-      ) {
-        shouldFireAfterActiveInstanceBlur = true;
-        beforeActiveInstanceBlur(finishedWork);
-      }
-    }
-  }
-
   switch (finishedWork.tag) {
     case ClassComponent: {
       if ((flags & Snapshot) !== NoFlags) {
@@ -614,45 +582,10 @@ function commitBeforeMutationEffectsOnFiber(
   }
 }
 
-// Elements that are removed without a fiber aren't in the deletions of their parent.
-function checkIfFocusedIsRemovedDirectly(finishedRenderId: number): void {
-  if (focusedInstanceHandle === null) {
-    return;
-  }
-  const focused = getPermanentFiber(focusedInstanceHandle);
-  let parent: Fiber | null = focused.return;
-  while (parent !== null) {
-    const work = parent.alternate;
-    if (
-      work !== null &&
-      work.renderId === finishedRenderId &&
-      hasDirectUpdates(work)
-    ) {
-      const removed = findRemovedParent(work, focused);
-      if (removed !== null) {
-        shouldFireAfterActiveInstanceBlur = true;
-        beforeActiveInstanceBlur(removed);
-        return;
-      }
-    }
-    parent = parent.return;
-  }
-}
-
 function commitBeforeMutationEffectsDeletion(
   deletion: Fiber,
   isViewTransitionEligible: boolean,
 ) {
-  if (enableCreateEventHandleAPI) {
-    // TODO (effects) It would be nice to avoid calling doesFiberContain()
-    // Maybe we can repurpose one of the subtreeFlags positions for this instead?
-    // Use it to store which part of the tree the focused instance is in?
-    // This assumes we can safely determine that instance during the "render" phase.
-    if (doesFiberContain(deletion, focusedInstanceHandle as any as Fiber)) {
-      shouldFireAfterActiveInstanceBlur = true;
-      beforeActiveInstanceBlur(deletion);
-    }
-  }
   if (isViewTransitionEligible) {
     commitExitViewTransitions(deletion);
   }
@@ -2073,23 +2006,6 @@ function attachSuspenseRetryListeners(
       attachContextPreservingListener(wakeable, retry);
     }
   });
-}
-
-// This function detects when a Suspense boundary goes from visible to hidden.
-// It returns false if the boundary is already hidden.
-// TODO: Use an effect tag.
-function isSuspenseBoundaryBeingHidden(
-  current: Fiber | null,
-  finishedWork: Fiber,
-): boolean {
-  if (current !== null) {
-    const oldState: SuspenseState | null = current.memoizedState;
-    if (oldState === null || oldState.dehydrated !== null) {
-      const newState: SuspenseState | null = finishedWork.memoizedState;
-      return newState !== null && newState.dehydrated === null;
-    }
-  }
-  return false;
 }
 
 // For something that was removed without a fiber around it.

@@ -51,9 +51,6 @@ export const enableSuspenseCallback: boolean = false;
 // Experimental Scope support.
 export const enableScopeAPI: boolean = false;
 
-// Experimental Create Event Handle API.
-export const enableCreateEventHandleAPI: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Ongoing experiments
 //

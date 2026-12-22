@@ -10,10 +10,6 @@
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {ReactScopeInstance} from 'shared/ReactTypes';
 import type {
-  ReactDOMEventHandle,
-  ReactDOMEventHandleListener,
-} from './ReactDOMEventHandleTypes';
-import type {
   Container,
   TextInstance,
   Instance,
@@ -38,28 +34,18 @@ import {standIns} from 'react-reconciler/src/ReactFiberPermanentFiber';
 
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
-import {
-  enableCreateEventHandleAPI,
-  enableScopeAPI,
-} from 'shared/ReactFeatureFlags';
+import {enableScopeAPI} from 'shared/ReactFeatureFlags';
 
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
 const internalPropsKey = '__reactProps$' + randomKey;
 const internalContainerInstanceKey = '__reactContainer$' + randomKey;
-const internalEventHandlersKey = '__reactEvents$' + randomKey;
-const internalEventHandlerListenersKey = '__reactListeners$' + randomKey;
-const internalEventHandlesSetKey = '__reactHandles$' + randomKey;
 const internalRootNodeResourcesKey = '__reactResources$' + randomKey;
 const internalHoistableMarker = '__reactMarker$' + randomKey;
 const internalScrollTimer = '__reactScroll$' + randomKey;
 const internalLoadPendingKey = '__reactLoad$' + randomKey;
 
 export function detachDeletedInstance(node: Instance): void {
-  if (enableCreateEventHandleAPI) {
-    delete (node as any)[internalEventHandlerListenersKey];
-    delete (node as any)[internalEventHandlesSetKey];
-  }
   // The one that was added last goes first. In the other order, this takes the largest
   // part of removing a tree.
   delete (node as any)[internalPropsKey];
@@ -242,16 +228,6 @@ export function updateFiberProps(node: Instance, props: Props): void {
   (node as any)[internalPropsKey] = props;
 }
 
-export function getEventListenerSet(node: EventTarget): Set<string> {
-  let elementListenerSet: Set<string> | void = (node as any)[
-    internalEventHandlersKey
-  ];
-  if (elementListenerSet === undefined) {
-    elementListenerSet = (node as any)[internalEventHandlersKey] = new Set();
-  }
-  return elementListenerSet;
-}
-
 export function getFiberFromScopeInstance(
   scope: ReactScopeInstance,
 ): null | Fiber {
@@ -259,41 +235,6 @@ export function getFiberFromScopeInstance(
     return (scope as any)[internalInstanceKey] || null;
   }
   return null;
-}
-
-export function setEventHandlerListeners(
-  scope: EventTarget | ReactScopeInstance,
-  listeners: Set<ReactDOMEventHandleListener>,
-): void {
-  (scope as any)[internalEventHandlerListenersKey] = listeners;
-}
-
-export function getEventHandlerListeners(
-  scope: EventTarget | ReactScopeInstance,
-): null | Set<ReactDOMEventHandleListener> {
-  return (scope as any)[internalEventHandlerListenersKey] || null;
-}
-
-export function addEventHandleToTarget(
-  target: EventTarget | ReactScopeInstance,
-  eventHandle: ReactDOMEventHandle,
-): void {
-  let eventHandles = (target as any)[internalEventHandlesSetKey];
-  if (eventHandles === undefined) {
-    eventHandles = (target as any)[internalEventHandlesSetKey] = new Set();
-  }
-  eventHandles.add(eventHandle);
-}
-
-export function doesTargetHaveEventHandle(
-  target: EventTarget | ReactScopeInstance,
-  eventHandle: ReactDOMEventHandle,
-): boolean {
-  const eventHandles = (target as any)[internalEventHandlesSetKey];
-  if (eventHandles === undefined) {
-    return false;
-  }
-  return eventHandles.has(eventHandle);
 }
 
 export function getResourcesFromRoot(root: HoistableRoot): RootResources {
