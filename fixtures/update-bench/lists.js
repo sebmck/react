@@ -1,7 +1,8 @@
 'use strict';
 
-// Checks what adding and removing many elements costs, and whether deep trees
-// work. The times should grow with the number of rows, not faster.
+// Checks what adding, removing and updating many elements costs, and whether deep
+// trees work. Each time is measured for one, two and four times as many rows, because
+// a benchmark with one size can't show that something gets slow with more of them.
 // See the README for how to run it.
 
 const {
@@ -13,6 +14,10 @@ const {
 } = require('./builds');
 
 const RUNS = 7;
+// Four times as many rows should take about four times as long. It can be more, for
+// example because the memory doesn't fit in the caches of the processor anymore. If
+// each row looks at all others, it's 16.
+const MAX_GROWTH = 8;
 const DEPTHS = [1000, 1800, 3000];
 
 // Calls one of the functions of src/lists-app.js.
@@ -31,52 +36,88 @@ async function measureRuns(page, name, ...args) {
 async function checkBuild(build) {
   const script = (await bundleWithBuild(build, 'src/lists-app.js')).text;
   const print = (label, result) =>
-    console.log(`  ${label.padEnd(64)}${result}`);
+    console.log(`  ${label.padEnd(80)}${result}`);
   const durations = {};
-  const printMedian = (label, runs) => {
-    durations[label] = runs;
-    print(label, `${getMedian(runs).toFixed(1)} ms`);
+  const tooSlow = [];
+  // Calls a function of the page with each size, and prints how the time grows.
+  const measureGrowth = async (page, getLabel, sizes, name, ...args) => {
+    // The first time is slower, because the browser hasn't optimized the code yet.
+    await callInPage(page, name, sizes[0], ...args);
+    const medians = [];
+    for (const size of sizes) {
+      const runs = await measureRuns(page, name, size, ...args);
+      durations[getLabel(size)] = runs;
+      medians.push(getMedian(runs));
+    }
+    const growth = medians[medians.length - 1] / medians[0];
+    const label = getLabel(sizes.join('/'));
+    print(
+      label,
+      medians.map(ms => ms.toFixed(1)).join(' / ') +
+        ` ms, ${growth.toFixed(1)}x for 4x as many`
+    );
+    if (growth > MAX_GROWTH) {
+      tooSlow.push(label);
+    }
   };
 
   console.log(build.name);
   await withNewPage(script, async page => {
-    for (const rows of [4000, 8000, 16000]) {
-      printMedian(
-        `Fill an empty list with ${rows} rows`,
-        await measureRuns(page, 'measureFill', rows)
-      );
-    }
-    for (const pairs of [1000, 2000, 4000]) {
-      printMedian(
-        `Replace siblings and add nested children in ${pairs} pairs`,
-        await measureRuns(page, 'measureNestedInsertions', pairs)
-      );
-      printMedian(
-        `Update ${pairs} pairs with one snapshot`,
-        await measureRuns(page, 'measureMixedSnapshots', pairs)
-      );
-    }
-    for (const cells of [1000, 2000, 4000]) {
-      printMedian(
-        `Reveal ${cells} empty cells before a stable tail`,
-        await measureRuns(page, 'measureRevealingCells', cells, false)
-      );
-      printMedian(
-        `Reveal ${cells} empty cells through their own state`,
-        await measureRuns(page, 'measureRevealingCells', cells, true)
-      );
-      printMedian(
-        `Move ${cells} keyed elements past empty cells`,
-        await measureRuns(page, 'measureMovesPastEmptyCells', cells)
-      );
-    }
+    await measureGrowth(
+      page,
+      rows => `Fill an empty list with ${rows} rows`,
+      [4000, 8000, 16000],
+      'measureFill'
+    );
+    await measureGrowth(
+      page,
+      pairs => `Replace siblings and add nested children in ${pairs} pairs`,
+      [1000, 2000, 4000],
+      'measureNestedInsertions'
+    );
+    await measureGrowth(
+      page,
+      pairs => `Update ${pairs} pairs with one snapshot`,
+      [1000, 2000, 4000],
+      'measureMixedSnapshots'
+    );
+    await measureGrowth(
+      page,
+      cells => `Reveal ${cells} empty cells before a stable tail`,
+      [1000, 2000, 4000],
+      'measureRevealingCells',
+      false
+    );
+    await measureGrowth(
+      page,
+      cells => `Reveal ${cells} empty cells through their own state`,
+      [1000, 2000, 4000],
+      'measureRevealingCells',
+      true
+    );
+    await measureGrowth(
+      page,
+      cells => `Move ${cells} keyed elements past empty cells`,
+      [1000, 2000, 4000],
+      'measureMovesPastEmptyCells'
+    );
     for (const mode of ['end', 'holes', 'alternate']) {
-      for (const rows of [8000, 16000]) {
-        printMedian(
-          `Remove half of ${rows} rows (${mode})`,
-          await measureRuns(page, 'measureRemoval', rows, rows / 2, mode)
-        );
-      }
+      await measureGrowth(
+        page,
+        rows => `Remove half of ${rows} rows (${mode})`,
+        [4000, 8000, 16000],
+        'measureRemoval',
+        mode
+      );
+    }
+    for (const name of await page.evaluate(() => window.growingUpdateNames)) {
+      await measureGrowth(
+        page,
+        rows => `${name}: ${rows}`,
+        [2000, 4000, 8000],
+        'measureGrowingUpdate',
+        name
+      );
     }
     for (const name of await page.evaluate(() => window.lastChildNames)) {
       print(
@@ -109,7 +150,11 @@ async function checkBuild(build) {
       print(`Update a tree of ${depth} nested ${name}`, result);
     }
   }
-  return durations;
+  if (tooSlow.length > 0) {
+    console.log(`  These grow faster than the number of elements:`);
+    tooSlow.forEach(label => console.log(`    ${label}`));
+  }
+  return {durations, tooSlow};
 }
 
 async function main() {
@@ -122,12 +167,18 @@ async function main() {
   for (const build of builds) {
     results.push(await checkBuild(build));
   }
-  for (const label of Object.keys(results[0])) {
+  for (const label of Object.keys(results[0].durations)) {
     saveRuns(
       label,
       builds,
-      results.map(durations => durations[label])
+      results.map(({durations}) => durations[label])
     );
+  }
+  // The first build is what the others are compared to.
+  if (
+    results.slice(builds.length > 1 ? 1 : 0).some(r => r.tooSlow.length > 0)
+  ) {
+    process.exitCode = 1;
   }
 }
 
