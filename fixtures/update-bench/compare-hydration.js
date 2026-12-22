@@ -50,7 +50,7 @@
  *   only counted. That's why the first build has to be the one that is known to
  *   be right.
  *
- *   It searches for at most 20 seconds for each app, and says which ones took longer.
+ *   It searches for at most 3 minutes for each app, and says which ones took longer.
  *   If only one build has an uncaught error, it doesn't search.
  *
  *   What's left can still be fine, for example if one build does in one commit
@@ -103,7 +103,7 @@ const TIME_BETWEEN_ATTEMPTS = 600;
 const MAX_STOP_DISTANCE = 200;
 const MAX_ATTEMPTS = 500;
 // If every app is different, that would take hours. So this ends the search for one app.
-const MAX_SEARCH_TIME = 20 * 1000;
+const MAX_SEARCH_TIME = 3 * 60 * 1000;
 // If one step of an app takes this long, it never ends.
 const MAX_STEP_TIME = 60 * 1000;
 
