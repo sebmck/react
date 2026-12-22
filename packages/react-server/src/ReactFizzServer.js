@@ -5145,7 +5145,7 @@ function abortRemainingSuspenseBoundary(
   const resumedBoundary = createSuspenseBoundary(
     request,
     null,
-    new Set(),
+    createAbortSet(),
     null,
     false,
   );
