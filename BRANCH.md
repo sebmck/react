@@ -53,7 +53,7 @@ Compared to React today:
 2. **The first time.** Opening a page and going to another one have to be at least as fast as today, not only after a warm-up.
 3. **Size.** Simplify the rest of React's source, and get real apps [as small as today](#-es-modules), not only small ones.
 4. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-5. **React's own bugs.** 131 of its [open issues](ISSUES.md) are fixed here so far.
+5. **React's own bugs.** 134 of its [open issues](ISSUES.md) are fixed here so far.
 6. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
@@ -94,8 +94,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-4c6f6c52d2/react-4c6f6c52d2.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-4c6f6c52d2/react-dom-4c6f6c52d2.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-daa6e545b2/react-daa6e545b2.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-daa6e545b2/react-dom-daa6e545b2.tgz"
   }
 }
 ```
@@ -126,7 +126,7 @@ The release has our own `@types/react`. It's the published one, plus what's stab
 ```json
 {
   "devDependencies": {
-    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-4c6f6c52d2/types-react-4c6f6c52d2.tgz",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-daa6e545b2/types-react-daa6e545b2.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -190,7 +190,10 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
-- **Dec 22, 13:59:** [Changing a few rows of a long list](https://github.com/sebmck/react/commit/a621f1ebf3) is faster than with React today. In a list of 2,000, adding or removing one takes 29% fewer instructions, and 9% fewer the first time. A review of it found that new components could [get each other's state](https://github.com/sebmck/react/commit/e29d1ea2f3), an older bug of ours. That's fixed too.
+- **Dec 22, 14:17:** 3 more of React's open issues are fixed, all about forms and elements, 134 in total. While someone composes text, as in Japanese or with most keyboards on Android, React [leaves the field alone](https://github.com/sebmck/react/commit/db755c6db2). Fields that the browser fills in again after going back [show their state](https://github.com/sebmck/react/commit/83cfa3f62a), and custom elements that are defined late [get their properties](https://github.com/sebmck/react/commit/7d2abf7339).
+- **Dec 22, 14:17:** Closing a dialog [doesn't call the handlers of the ones around it](https://github.com/sebmck/react/commit/3edb0c9afb) anymore, and [`autoFocus` works on links](https://github.com/sebmck/react/commit/21dce97239) and everything else that can have the focus. React had closed both issues without a fix.
+- **Dec 22, 14:02:** The [eighth release](https://github.com/sebmck/react/releases/tag/one-update-path-daa6e545b2) has everything since the last one, above all that new components can't get each other's state anymore. It also makes a small app 0.9 KB larger, so size is what we work on most now.
+- **Dec 22, 13:58:** [Changing a few rows of a long list](https://github.com/sebmck/react/commit/a621f1ebf3) is faster than with React today. In a list of 2,000, adding or removing one takes 29% fewer instructions, and 9% fewer the first time. A review of it found that new components could [get each other's state](https://github.com/sebmck/react/commit/e29d1ea2f3), an older bug of ours. That's fixed too.
 - **Dec 22, 13:54:** Typing next to a page that opens [doesn't start it over anymore](https://github.com/sebmck/react/commit/7d6b376a70) if the text is in the same component. A page with 240 rows with `memo` renders 240 of them instead of 1,414.
 - **Dec 22, 13:54:** 2 more of React's open issues are fixed, 131 in total. A page from a server [isn't thrown away](https://github.com/sebmck/react/commit/ad8d992ec4) anymore because React hydrates faster than the HTML arrives, and a `<title>` with several parts [shows all of them](https://github.com/sebmck/react/commit/57bcdce389). Also 4 that React had closed without a fix, for example an error that [stopped the whole page for good](https://github.com/sebmck/react/commit/b69e96e66f).
 - **Dec 22, 13:54:** Packing the packages for npm [takes 0.06 s instead of 8.6](https://github.com/sebmck/react/commit/10ae391b78). [Sam Saccone](https://github.com/samccone) found that, together with other ways to make our tools faster.
@@ -334,6 +337,7 @@ How well it behaves:
 
 ### Known gaps
 
+- **Content can stay hidden behind its fallback,** although all of its data is there. It happened in 1 of about 3,500 random apps, when a `SuspenseList` ran out of time while other updates came in. We're looking for the cause.
 - **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, while Chromium takes about as long as with React today, and is what we measured everything with until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. All of it comes from the objects that we create for each update, and from collecting them again. The compiled code runs as many instructions as with React today. About a third [is fixed](https://github.com/sebmck/react/commit/c2317702b3): Firefox only keeps 16 fields inside of an object, and a fiber has 23.
 - **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
 - **Without `memo`, an interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [What we tried against that](#-lessons-and-dead-ends) had worse problems.
@@ -435,6 +439,11 @@ Don't change these without asking. If one changes, update it here.
 | Updates from scrolling and resizing render before the browser paints | Otherwise a list shows an empty frame first. An app that takes long to render then scrolls less smoothly, unless it uses `startTransition` or `useDeferredValue`. This differs from React today |
 | A `<title>` with several parts shows them joined | React today warns, and leaves the title empty on the server |
 | If the HTML of a page is still arriving, hydration waits for what's missing, for at most 3 to 10 seconds | Otherwise React hydrates faster than the browser reads the HTML, and throws away a page that's right. A real mismatch directly in `<body>` is repaired later because of that |
+| While someone composes text, React doesn't write to the field, unless the app empties it | Writing breaks what they compose, and letters appear twice. A message that was sent has to disappear, though. This differs from React today |
+| If the browser fills in a field again, for example after going back, `onChange` runs for it | Otherwise the app doesn't know what's in the field. This differs from React today |
+| `onClose` and `onCancel` of a dialog aren't called on the elements around it | Browsers don't do that either. A handler on a parent has to use `onCloseCapture` or move to the dialog. This differs from React today |
+| `autoFocus` works on every element that can have the focus | Like in HTML. A link or an element with a `tabIndex` takes the focus when it mounts, and the page can scroll to it. React today ignores it there |
+| Custom elements that are defined after React rendered them get their properties then | Otherwise they're lost until something changes. This differs from React today |
 | Custom elements get their properties when a page hydrates | Until now, they only got them once something changed. This differs from React today |
 | If a click on a checkbox or radio button is prevented, `onChange` isn't called | The browser undoes the change, so the app would have the wrong state. A page without React behaves the same. This differs from React today |
 | `import React from 'react'` is read-only in production | Bundlers can then leave out what an app doesn't use. `require('react')` can still be changed |
@@ -847,6 +856,11 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#37323](https://github.com/react/react/issues/37323) (closed) | After an error that can't be read, nothing on the page updates anymore |
 | [#25969](https://github.com/react/react/issues/25969) (closed) | Text with a quote in `<noscript>` causes a mismatch |
 | [#29235](https://github.com/react/react/issues/29235), [#27573](https://github.com/react/react/issues/27573) (closed) | Nested lazy components render again and again |
+| [#21801](https://github.com/react/react/issues/21801) | A checkbox or another field shows something other than its state after going back |
+| [#20065](https://github.com/react/react/issues/20065) | Text appears twice if the app changes a field while someone composes in it |
+| [#35446](https://github.com/react/react/issues/35446) | Events and properties of custom elements are lost when a page hydrates |
+| [#34038](https://github.com/react/react/issues/34038) (closed) | Closing an inner dialog also calls `onClose` of the outer one |
+| [#35656](https://github.com/react/react/issues/35656), [#26603](https://github.com/react/react/issues/26603) (closed) | `autoFocus` does nothing on a link |
 
 ## 📬 React's open issues
 
