@@ -107,7 +107,15 @@ const LIST_OPERATIONS = [
   'replace all',
   'clear',
 ];
-const ROW_KINDS = ['li', 'nested', 'component', 'memo', 'text', 'class'];
+const ROW_KINDS = [
+  'li',
+  'nested',
+  'component',
+  'memo',
+  'compared',
+  'text',
+  'class',
+];
 
 function createRandom(seed) {
   let state = seed * 7919 + 1;
@@ -393,10 +401,12 @@ function createComponents({React, ReactDOM}, document, isHydrating) {
       ),
     component: ({key, value}) => h(RowComponent, {key, value}),
     memo: ({key, value}) => h(MemoRow, {key, value}),
+    compared: ({key, value}) => h(ComparedRow, {key, value}),
     class: ({key, value}) => h(ClassRow, {key, value}),
   };
   const RowComponent = ({value}) => h('li', null, h('b', null, value), 'row');
   const MemoRow = React.memo(RowComponent);
+  const ComparedRow = React.memo(RowComponent, (a, b) => a.value === b.value);
   class ClassRow extends React.Component {
     render() {
       return h('li', {title: this.props.value}, 'row');
@@ -595,7 +605,11 @@ function createComponents({React, ReactDOM}, document, isHydrating) {
     },
     refs({node, value}) {
       const count = useCounter(node.id);
-      return h('article', {ref: () => {}, title: count}, renderChildren(node, value));
+      return h(
+        'article',
+        {ref: () => {}, title: count},
+        renderChildren(node, value)
+      );
     },
     html({node}) {
       const count = useCounter(node.id);
@@ -653,9 +667,9 @@ function createComponents({React, ReactDOM}, document, isHydrating) {
       isHydrating()
         ? null
         : ReactDOM.createPortal(
-        h('div', null, 'portal', renderChildren(node, value)),
-        document.getElementById('portal')
-      ),
+            h('div', null, 'portal', renderChildren(node, value)),
+            document.getElementById('portal')
+          ),
     svg: ({value}) =>
       h(
         'svg',

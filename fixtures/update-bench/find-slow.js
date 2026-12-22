@@ -2,7 +2,7 @@
 
 // Finds what needs more work than in another build, without knowing where to look.
 //
-//   node find-slow.js <build of React today> <build> [seeds, 1-400]
+//   yarn find-slow <build of React today> <build> [seeds, 1-400]
 //
 // Random apps do the same steps with both builds, and what React does in
 // each is counted. The steps with many more operations are made smaller until only what
@@ -16,6 +16,10 @@
 //   JSON=file   Also save them, with the apps.
 //   CHECK=file  Count the instructions for causes that JSON saved, to see how much of it
 //               is real. This needs what process-counters.py says.
+//   MAX_SLOWER=3  Exit with 1 if a step needs over 3% more operations, for comparing with
+//               the batch before. Without this it shows those with over 25%.
+//   COMPARE_APPS=100  How many apps of compare-apps.js to run too. Those come from a seed,
+//               so they can't be made smaller.
 //   CASES=1     Compare the apps in src/slow-cases.js, with the functions that do more
 //               work than today. CASES=3. only takes those with that in their name.
 //               With CHECK=1 it counts instructions instead.
@@ -29,11 +33,8 @@ const {fork} = require('child_process');
 const {JSDOM} = require('jsdom');
 const {chromium} = require('playwright');
 const {bundleWithBuild, findBuilds, getMedian} = require('./builds');
-const {
-  JS_FLAGS,
-  findRendererProcess,
-  startCounters,
-} = require('./counters');
+const {JS_FLAGS, findRendererProcess, startCounters} = require('./counters');
+const compareApps = require('./compare-apps');
 const {installGlobals} = require('./src/compare-runs');
 const {loadCountedVersion} = require('./src/count-calls');
 const {
@@ -45,17 +46,14 @@ const {
 } = require('./src/slow-apps');
 const slowCases = require('./src/slow-cases');
 const {loadServer} = require('./src/render-page');
-const {
-  PAGE,
-  installClock,
-  startApp,
-} = require('./src/run-slow-app');
+const {PAGE, installClock, startApp} = require('./src/run-slow-app');
 
 // Less than this is only code that's split up differently.
-const MIN_RATIO = 1.25;
+const MAX_SLOWER = process.env.MAX_SLOWER;
+const MIN_RATIO = 1 + Number(MAX_SLOWER ?? 25) / 100;
 const MIN_OPERATIONS = 100;
+const MAX_COUNT_TIME = 4 * 60 * 1000;
 const MAX_RUNS_TO_MAKE_SMALLER = 400;
-
 
 // What the server sends for an app, with all of its data.
 function renderToHTML(server, {tree}) {
@@ -152,6 +150,32 @@ async function compareApp({today, ours, server}, app) {
   return before.map((step, i) => compareStep(step, after[i], i));
 }
 
+// Does the same with an app of compare-apps.js.
+async function compareSeed({today, ours}, seed) {
+  const run = async version => {
+    const results = [];
+    await compareApps.runApp(version, seed, {
+      features: compareApps.parseFeatures('all'),
+      onStart({steps}) {
+        version.reset();
+        // It adds a step to these when React has done everything for it.
+        steps.push = ({description, html}) => {
+          results.push({...version.take(), html, description});
+          return results.length;
+        };
+      },
+    });
+    return results;
+  };
+  const before = await run(today);
+  const after = await run(ours);
+  return before.map((step, i) => ({
+    // One of them can have stopped with an error.
+    ...compareStep(step, after[i] ?? {...step, html: null}, i),
+    description: step.description,
+  }));
+}
+
 async function makeSmaller(versions, app, first) {
   let current = {app, result: first};
   let runs = 0;
@@ -167,7 +191,7 @@ async function makeSmaller(versions, app, first) {
         result.isSame &&
         isSlow(result) &&
         result.top === first.top &&
-        result.ratio >= first.ratio * 0.9
+        result.ratio - 1 >= (first.ratio - 1) * 0.9
       ) {
         current = {app: smaller, result};
         hasChanged = true;
@@ -210,12 +234,14 @@ async function loadVersions(folders) {
 
 async function runWorker(folders) {
   const versions = await loadVersions(folders);
-  process.on('message', async ({app, first}) => {
-    process.send(
-      first === undefined
-        ? await compareApp(versions, app)
-        : await makeSmaller(versions, app, first)
-    );
+  process.on('message', async ({app, seed, first}) => {
+    if (seed !== undefined) {
+      process.send(await compareSeed(versions, seed));
+    } else if (first === undefined) {
+      process.send(await compareApp(versions, app));
+    } else {
+      process.send(await makeSmaller(versions, app, first));
+    }
   });
   process.send('ready');
 }
@@ -253,15 +279,17 @@ function groupSlowSteps(apps, results) {
   const kinds = new Map();
   let different = 0;
   results.forEach((steps, i) => {
-    const {tree, steps: appSteps} = apps[i];
+    const {tree, steps: appSteps, seed} = apps[i];
     for (const result of steps) {
       // Everything after it can be different too.
       if (!result.isSame) {
         different++;
         break;
       }
-      const step = appSteps[result.index];
-      const name = describeStep(step);
+      const isSeed = seed !== undefined;
+      const name = isSeed
+        ? 'compare-apps.js'
+        : describeStep(appSteps[result.index]);
       if (!kinds.has(name)) {
         kinds.set(name, {name, count: 0, calls: [0, 0], operations: [0, 0]});
       }
@@ -273,12 +301,16 @@ function groupSlowSteps(apps, results) {
       }
       if (isSlow(result)) {
         // Which event it is rarely matters.
-        const key = `${step.do === 'event' ? 'event' : name}, ${result.top}`;
+        const isEvent = !isSeed && appSteps[result.index].do === 'event';
+        const key = `${isEvent ? 'event' : name}, ${result.top}`;
         if (!groups.has(key)) {
           groups.set(key, {key, cases: []});
         }
         groups.get(key).cases.push({
-          app: {tree, steps: appSteps.slice(0, result.index + 1)},
+          app: isSeed
+            ? null
+            : {tree, steps: appSteps.slice(0, result.index + 1)},
+          seed,
           first: result,
         });
       }
@@ -360,11 +392,21 @@ async function checkInstructions(folders, cases) {
     );
   };
   console.log('Instructions of a step, the first 10 times and after 1,500:');
+  let hasStopped = false;
   const waiting = [...cases];
   const work = async () => {
     while (waiting.length > 0) {
       const {name, app} = waiting.shift();
-      const results = await count(app);
+      // With several at once, the counters of a process sometimes never answer.
+      const results = await Promise.race([
+        count(app),
+        new Promise(resolve => setTimeout(resolve, MAX_COUNT_TIME, null)),
+      ]);
+      if (results === null) {
+        console.log(`${name}: not counted, try it alone with CORES=1`);
+        hasStopped = true;
+        continue;
+      }
       console.log(
         format(results, 'first') +
           format(results, 'later') +
@@ -373,6 +415,9 @@ async function checkInstructions(folders, cases) {
     }
   };
   await Promise.all(Array.from({length: getCores()}, work));
+  if (hasStopped) {
+    process.exit(1);
+  }
 }
 
 const getCores = () =>
@@ -436,24 +481,35 @@ async function main() {
       return worker;
     })
   );
-  const apps = Array.from({length: to - from + 1}, (_, i) =>
-    createApp(from + i)
-  );
+  const apps = [
+    ...slowCases.map(({app}) => app),
+    ...Array.from({length: to - from + 1}, (_, i) => createApp(from + i)),
+    ...Array.from(
+      {length: Number(process.env.COMPARE_APPS ?? 100)},
+      (_, i) => ({
+        seed: i + 1,
+      })
+    ),
+  ];
   const results = await runInWorkers(
     workers,
-    apps.map(app => ({app}))
+    apps.map(app => (app.seed === undefined ? {app} : app))
   );
   const {groups, kinds, different} = groupSlowSteps(apps, results);
   const middle = Date.now();
 
-  const jobs = groups.flatMap(({key, cases}) => {
+  const all = groups.flatMap(({key, cases}) => {
     const getWorst = name =>
       cases.reduce((a, b) => (b.first[name] > a.first[name] ? b : a));
     return [...new Set([getWorst('ratio'), getWorst('difference')])].map(
       worst => ({...worst, key, count: cases.length})
     );
   });
-  const smaller = await runInWorkers(workers, jobs);
+  const jobs = all.filter(({app}) => app !== null);
+  const smaller = await runInWorkers(
+    workers,
+    jobs.map(({app, first}) => ({app, first}))
+  );
   workers.forEach(worker => worker.disconnect());
 
   const seen = new Set();
@@ -501,12 +557,39 @@ async function main() {
         `${indent}${describeNode(app.tree)}: ` +
           app.steps.map(describeStep).join(', ')
       );
-      console.log(
-        indent + formatExtra(result.extra)
-      );
+      console.log(indent + formatExtra(result.extra));
     });
+  const otherSteps = all.filter(({app}) => app === null);
+  if (otherSteps.length > 0) {
+    console.log('\nThe slowest of compare-apps.js:');
+    otherSteps
+      .sort((a, b) => b.first.ratio - a.first.ratio)
+      .slice(0, 20)
+      .forEach(({seed, first, count}) => {
+        console.log(
+          `${formatRatio(first.operations)}${formatRatio(first.calls)}  ` +
+            `seed ${seed}, step ${first.index}, ${first.description}, ` +
+            `${first.operations.join(' -> ')} operations, ${count} times`
+        );
+        console.log(' '.repeat(16) + formatExtra(first.extra));
+      });
+  }
   if (process.env.JSON !== undefined) {
     fs.writeFileSync(process.env.JSON, JSON.stringify(causes));
+  }
+  if (MAX_SLOWER !== undefined) {
+    // A small step can have less than MIN_OPERATIONS more each time.
+    const slower = kinds.filter(
+      ({operations}) => operations[1] > operations[0] * MIN_RATIO
+    );
+    const isFine = slower.length === 0 && groups.length === 0;
+    console.log(
+      isFine
+        ? `\nNo step got more than ${MAX_SLOWER}% slower.`
+        : `\nSlower: ${groups.length} groups of steps, and all steps together ` +
+            `of these: ${slower.map(({name}) => name).join(', ') || 'none'}.`
+    );
+    process.exitCode = isFine ? 0 : 1;
   }
 }
 

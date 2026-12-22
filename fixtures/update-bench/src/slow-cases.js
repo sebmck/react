@@ -1,7 +1,7 @@
 'use strict';
 
 // Small apps where an update needed more work than with React today. find-slow.js found
-// them. `CASES=1 node find-slow.js <build of React today> <build>` counts all of them.
+// them. `CASES=1 yarn find-slow <build of React today> <build>` counts all of them.
 
 const node = (id, kind, children = [], options = {}) => ({
   id,
@@ -53,4 +53,6 @@ module.exports = [
     [list(100, 'li')],
     dispatch('scroll', 50)
   ),
+  createCase('9. form action', [node(1, 'action')], dispatch('submit', 2)),
+  createCase('10. remove a root and add it again', [], {do: 'remount'}),
 ];

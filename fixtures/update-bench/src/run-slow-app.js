@@ -38,7 +38,8 @@ function dispatchEvent(window, {name, at}) {
     );
     set.call(element, element.value + 'a');
   }
-  const Type = window[EVENTS[name][0]] ?? window.Event;
+  // jsdom has no PointerEvent. A MouseEvent has what React reads from it.
+  const Type = window[EVENTS[name][0]] ?? window.MouseEvent;
   element.dispatchEvent(
     new Type(name, {
       bubbles: !EVENTS_THAT_STAY.includes(name),
@@ -62,7 +63,11 @@ function installClock(getTime) {
 
 // Returns a function that does a step. `window` has to have PAGE, and `scheduleTask` has to
 // call something after the microtasks.
-function startApp(instance, {tree}, {window, clock, scheduleTask, html, onRecoverableError}) {
+function startApp(
+  instance,
+  {tree},
+  {window, clock, scheduleTask, html, onRecoverableError}
+) {
   const {React, ReactDOM, ReactDOMClient, Scheduler} = instance;
   const {createElement: h} = React;
   const {document} = window;
