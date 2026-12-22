@@ -534,109 +534,86 @@ export function createInstance(
   );
 
   let domElement: Instance;
-  switch (hostContextProd) {
-    case HostContextNamespaceSvg:
-      domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
-      break;
-    case HostContextNamespaceMath:
-      domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-      break;
-    default:
-      switch (type) {
-        case 'svg': {
-          domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
-          break;
-        }
-        case 'math': {
-          domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-          break;
-        }
-        case 'script': {
-          // Create the script via .innerHTML so its "parser-inserted" flag is
-          // set to true and it does not execute
-          const div = ownerDocument.createElement('div');
-          if (__DEV__) {
-            if (
-              !didWarnScriptTags &&
-              // Data block scripts are not executed by UAs anyway so
-              // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
-              !isScriptDataBlock(props)
-            ) {
-              console.error(
-                'Encountered a script tag while rendering React component. ' +
-                  'Scripts inside React components are never executed when rendering ' +
-                  'on the client. Consider using template tag instead ' +
-                  '(https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).',
-              );
-              didWarnScriptTags = true;
-            }
-          }
-          div.innerHTML = '<script><' + '/script>';
-          // This is guaranteed to yield a script element.
-          const firstChild = div.firstChild as any as HTMLScriptElement;
-          domElement = div.removeChild(firstChild);
-          break;
-        }
-        case 'select': {
-          if (typeof props.is === 'string') {
-            domElement = ownerDocument.createElement('select', {is: props.is});
-          } else {
-            // Separate else branch instead of using `props.is || undefined` above because of a Firefox bug.
-            // See discussion in https://github.com/react/react/pull/6896
-            // and discussion in https://bugzilla.mozilla.org/show_bug.cgi?id=1276240
-            domElement = ownerDocument.createElement('select');
-          }
-          if (props.multiple) {
-            domElement.multiple = true;
-          } else if (props.size) {
-            // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
-            // it is possible that no option is selected.
-            //
-            // This is only necessary when a select in "single selection mode".
-            domElement.size = props.size;
-          }
-          break;
-        }
-        default: {
-          if (typeof props.is === 'string') {
-            domElement = ownerDocument.createElement(type, {is: props.is});
-          } else {
-            // Separate else branch instead of using `props.is || undefined` above because of a Firefox bug.
-            // See discussion in https://github.com/react/react/pull/6896
-            // and discussion in https://bugzilla.mozilla.org/show_bug.cgi?id=1276240
-            domElement = ownerDocument.createElement(type);
-          }
+  const isHTML = hostContextProd === HostContextNamespaceNone;
+  if (
+    hostContextProd === HostContextNamespaceSvg ||
+    (isHTML && type === 'svg')
+  ) {
+    domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
+  } else if (!isHTML || type === 'math') {
+    domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
+  } else if (type === 'script') {
+    // Create the script via .innerHTML so its "parser-inserted" flag is
+    // set to true and it does not execute
+    const div = ownerDocument.createElement('div');
+    if (__DEV__) {
+      if (
+        !didWarnScriptTags &&
+        // Data block scripts are not executed by UAs anyway so
+        // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
+        !isScriptDataBlock(props)
+      ) {
+        console.error(
+          'Encountered a script tag while rendering React component. ' +
+            'Scripts inside React components are never executed when rendering ' +
+            'on the client. Consider using template tag instead ' +
+            '(https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).',
+        );
+        didWarnScriptTags = true;
+      }
+    }
+    div.innerHTML = '<script><' + '/script>';
+    // This is guaranteed to yield a script element.
+    const firstChild = div.firstChild as any as HTMLScriptElement;
+    domElement = div.removeChild(firstChild);
+  } else {
+    // Not using `props.is || undefined` because of a Firefox bug.
+    // See discussion in https://github.com/react/react/pull/6896
+    // and discussion in https://bugzilla.mozilla.org/show_bug.cgi?id=1276240
+    domElement =
+      typeof props.is === 'string'
+        ? ownerDocument.createElement(type, {is: props.is})
+        : ownerDocument.createElement(type);
+    if (type === 'select') {
+      if (props.multiple) {
+        domElement.multiple = true;
+      } else if (props.size) {
+        // Setting a size greater than 1 causes a select to behave like `multiple=true`, where
+        // it is possible that no option is selected.
+        //
+        // This is only necessary when a select in "single selection mode".
+        domElement.size = props.size;
+      }
+    }
 
-          if (__DEV__) {
-            if (type.indexOf('-') === -1) {
-              // We're not SVG/MathML and we don't have a dash, so we're not a custom element
-              // Even if you use `is`, these should be of known type and lower case.
-              if (type !== type.toLowerCase()) {
-                console.error(
-                  '<%s /> is using incorrect casing. ' +
-                    'Use PascalCase for React components, ' +
-                    'or lowercase for HTML elements.',
-                  type,
-                );
-              }
-              if (
-                // $FlowFixMe[method-unbinding]
-                Object.prototype.toString.call(domElement) ===
-                  '[object HTMLUnknownElement]' &&
-                !hasOwnProperty.call(warnedUnknownTags, type)
-              ) {
-                warnedUnknownTags[type] = true;
-                console.error(
-                  'The tag <%s> is unrecognized in this browser. ' +
-                    'If you meant to render a React component, start its name with ' +
-                    'an uppercase letter.',
-                  type,
-                );
-              }
-            }
-          }
+    if (__DEV__) {
+      if (type.indexOf('-') === -1) {
+        // We're not SVG/MathML and we don't have a dash, so we're not a custom element
+        // Even if you use `is`, these should be of known type and lower case.
+        if (type !== type.toLowerCase()) {
+          console.error(
+            '<%s /> is using incorrect casing. ' +
+              'Use PascalCase for React components, ' +
+              'or lowercase for HTML elements.',
+            type,
+          );
+        }
+        if (
+          // $FlowFixMe[method-unbinding]
+          Object.prototype.toString.call(domElement) ===
+            '[object HTMLUnknownElement]' &&
+          !hasOwnProperty.call(warnedUnknownTags, type)
+        ) {
+          warnedUnknownTags[type] = true;
+          console.error(
+            'The tag <%s> is unrecognized in this browser. ' +
+              'If you meant to render a React component, start its name with ' +
+              'an uppercase letter.',
+            type,
+          );
         }
       }
+    }
   }
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
