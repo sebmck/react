@@ -21,7 +21,7 @@ It started as [react/react#38863](https://github.com/react/react/pull/38863). Un
 
 I'm not on the React team, and I don't know if any of this will end up in React. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
-### What works
+### ✅ What works
 
 Compared to React today:
 
@@ -30,7 +30,7 @@ Compared to React today:
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 292 of the last 293 were the same. The other one doesn't run an animation that React today runs only because a `ref` changed. That's [on purpose](#decisions).
 
-### What doesn't yet
+### ⚠️ What doesn't yet
 
 - **It's larger.** `react-dom/client` is 90.9 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities).
 - **Small updates deep in a page are slower.** They take 1.3 to 1.8x as long as in React today.
@@ -38,7 +38,7 @@ Compared to React today:
 
 [Status](#status) has the rest.
 
-### What we're working on
+### 🚧 What we're working on
 
 1. **No fibers for plain elements.** They have nothing to remember, so most of a page would need no fibers at all. That's less memory, and faster to mount.
 2. **Small updates.** They have to be at least as fast as today, also deep in a page.
@@ -270,25 +270,25 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| Update 1 row of 10,000. The other rows are memoized | 0.40 ms | 0.0016 ms | 250x faster |
-| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 6.1x faster |
-| Fill an empty list. 16,000 rows, script only | 211.7 ms | 4.10 ms | 52x faster |
-| Reverse a list. 10,000 rows with their own lists | 141.6 ms | 23.7 ms | 6.0x faster |
-| Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 2.0x faster |
-| Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 17% faster |
-| Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | About the same |
-| Update 100 of 4,000 rows. Each one sets its own state | 0.20 ms | 0.0550 ms | 3.6x faster |
-| Update 100 places in a page. State that is 10 levels deep | 0.16 ms | 0.21 ms | 35% slower |
-| Change a context for 1 reader. In a page with 2,000 rows | 0.11 ms | 0.14 ms | 33% slower |
-| Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | Unclear |
-| Update nested components. 100 chains, each 300 deep | 3.80 ms | 6.80 ms | 79% slower |
-| Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | Unclear |
-| Remove 10,000 rows. After a warm-up | 3.40 ms | 3.30 ms | About the same |
-| Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | Unclear |
-| Memory after an update. 10,000 rows | 21.0 MB | 12.7 MB | 40% less |
-| Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | About the same |
-| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 19.3 MB | 9% less |
-| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.9 KB | 18% larger |
+| Update 1 row of 10,000. The other rows are memoized | 0.40 ms | 0.0016 ms | 🟢 250x faster |
+| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 🟢 6.1x faster |
+| Fill an empty list. 16,000 rows, script only | 211.7 ms | 4.10 ms | 🟢 52x faster |
+| Reverse a list. 10,000 rows with their own lists | 141.6 ms | 23.7 ms | 🟢 6.0x faster |
+| Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 🟢 2.0x faster |
+| Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 🟢 17% faster |
+| Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | ⚪ About the same |
+| Update 100 of 4,000 rows. Each one sets its own state | 0.20 ms | 0.0550 ms | 🟢 3.6x faster |
+| Update 100 places in a page. State that is 10 levels deep | 0.16 ms | 0.21 ms | 🔴 35% slower |
+| Change a context for 1 reader. In a page with 2,000 rows | 0.11 ms | 0.14 ms | 🔴 33% slower |
+| Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | ⚪ Unclear |
+| Update nested components. 100 chains, each 300 deep | 3.80 ms | 6.80 ms | 🔴 79% slower |
+| Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | ⚪ Unclear |
+| Remove 10,000 rows. After a warm-up | 3.40 ms | 3.30 ms | ⚪ About the same |
+| Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | ⚪ Unclear |
+| Memory after an update. 10,000 rows | 21.0 MB | 12.7 MB | 🟢 40% less |
+| Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | ⚪ About the same |
+| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 19.3 MB | 🟢 9% less |
+| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.9 KB | 🔴 18% larger |
 
 Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`3a68d63`](https://github.com/sebmck/react/commit/3a68d6361c) and [`738d185`](https://github.com/sebmck/react/commit/738d185273).
 
@@ -303,11 +303,12 @@ How well it behaves:
 
 | Work | State |
 | --- | --- |
-| Bundle size, on three branches | The first part is merged. The largest that are left are 3.2 KB in React DOM and 2.3 KB in the reconciler, and they're being tested |
-| Mounting, hydrating and moving: what's still slower than it could be | Measuring |
-| An extra view transition if an urgent update hides what another one was changing | Open |
-| ES modules in the same packages, so that apps only ship what they use | They work, and are being tested |
-| An API for DevTools, so that they don't read or change fibers | Planned |
+| Bundle size, on three branches | 🧪 The first part is merged. The largest that are left are 3.2 KB in React DOM and 2.3 KB in the reconciler, and they're being tested |
+| Mounting, hydrating and moving: what's still slower than it could be | 🔨 Measuring |
+| An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
+| ES modules in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
+| An API for DevTools, so that they don't read or change fibers | 💤 Planned |
+| Updates after an `await` belong to their action in compiled code | 🔨 The compiler's part works. React's part is being built |
 
 ### Known gaps
 
