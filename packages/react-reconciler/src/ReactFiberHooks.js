@@ -1343,23 +1343,17 @@ function useReducerImpl<S, I, A>(
       queue,
     ) as any;
   }
-  return updateReducer(hook, reducer);
-}
-
-function updateReducer<S, A>(
-  hook: Hook,
-  reducer: (S, A) => S,
-): [S, Dispatch<A>] {
-  return isReusedHook
-    ? rerenderReducer(hook, reducer)
-    : processUpdatesOfHook(hook, currentHook as any as Hook, reducer);
+  return processUpdatesOfHook(hook, reducer);
 }
 
 function processUpdatesOfHook<S, A>(
   hook: Hook,
-  current: Hook,
   reducer: (S, A) => S,
 ): [S, Dispatch<A>] {
+  // If this pass renders again because of an update from the render phase, that update
+  // goes on top of what the last one did. It doesn't persist past this render, so it's
+  // not added to the current hook.
+  const current = isReusedHook ? null : currentHook;
   const queue = hook.queue;
 
   if (queue === null) {
@@ -1387,7 +1381,7 @@ function processUpdatesOfHook<S, A>(
       pendingQueue.next = baseFirst;
     }
     if (__DEV__) {
-      if (current.baseQueue !== baseQueue) {
+      if (current !== null && current.baseQueue !== baseQueue) {
         // Internal invariant that should never happen, but feasibly could in
         // the future if we implement resuming, or some form of that.
         console.error(
@@ -1396,7 +1390,10 @@ function processUpdatesOfHook<S, A>(
         );
       }
     }
-    current.baseQueue = baseQueue = pendingQueue;
+    baseQueue = pendingQueue;
+    if (current !== null) {
+      current.baseQueue = baseQueue;
+    }
     queue.pending = null;
   }
 
@@ -1635,7 +1632,9 @@ function processUpdatesOfHook<S, A>(
       // do nothing again. Remove them from the current hook now, so that
       // bailoutHooks can remove their lanes from the current fiber. A lane
       // leaves a fiber only together with its updates.
-      current.baseQueue = null;
+      if (current !== null) {
+        current.baseQueue = null;
+      }
     } else {
       didSkipUpdateOrChangeState = true;
     }
@@ -1670,7 +1669,7 @@ function processUpdatesOfHook<S, A>(
     queue.lastRenderId = currentRenderId;
   }
 
-  if (baseQueue === null) {
+  if (baseQueue === null && !isReusedHook) {
     // `queue.lanes` is used for entangling transitions. We can set it back to
     // zero once the queue is empty. Keep the lanes of updates that were
     // dispatched during this render. Those may be for this queue, and they
@@ -1680,94 +1679,6 @@ function processUpdatesOfHook<S, A>(
 
   const dispatch: Dispatch<A> = queue.dispatch as any;
   return [hook.memoizedState, dispatch];
-}
-
-function rerenderReducer<S, A>(
-  hook: Hook,
-  reducer: (S, A) => S,
-): [S, Dispatch<A>] {
-  // This is a re-render. Apply the new render phase updates to the previous
-  // work-in-progress hook.
-  const queue = hook.queue;
-
-  if (queue === null) {
-    throw new Error(
-      'Should have a queue. You are likely calling Hooks conditionally, ' +
-        'which is not allowed. (https://react.dev/link/invalid-hook-call)',
-    );
-  }
-
-  queue.lastRenderedReducer = reducer;
-
-  // This is a re-render. Apply the new render phase updates to the previous
-  // work-in-progress hook.
-  const dispatch: Dispatch<A> = queue.dispatch as any;
-  const lastRenderPhaseUpdate = queue.pending;
-  let newState = hook.memoizedState;
-  if (lastRenderPhaseUpdate !== null) {
-    // The queue doesn't persist past this render pass.
-    queue.pending = null;
-
-    const firstRenderPhaseUpdate = lastRenderPhaseUpdate.next;
-    let update = firstRenderPhaseUpdate;
-    do {
-      // Process this render phase update. We don't have to check the
-      // priority because it will always be the same as the current
-      // render's.
-      const action = update.action;
-      newState = reducer(newState, action);
-
-      const baseQueueLast = hook.baseQueue;
-      if (baseQueueLast !== null) {
-        // There are skipped updates in the base queue. This update needs to
-        // be rebased on top of them when the base queue is processed, so
-        // append a clone to the end. Use NoLane so it's never skipped.
-        const clone: Update<S, A> = {
-          lane: NoLane,
-          revertLane: NoLane,
-          gesture: null,
-          action,
-          hasEagerState: update.hasEagerState,
-          eagerState: update.eagerState,
-          next: null as any,
-        };
-        clone.next = baseQueueLast.next;
-        baseQueueLast.next = clone;
-        hook.baseQueue = clone;
-      }
-
-      update = update.next;
-    } while (update !== firstRenderPhaseUpdate);
-
-    // Mark that the fiber performed work, but only if the new state is
-    // different from the current state.
-    if (!is(newState, hook.memoizedState)) {
-      markWorkInProgressReceivedUpdate();
-    }
-
-    hook.memoizedState = newState;
-    // Don't persist the state accumulated from the render phase updates to
-    // the base state unless the queue is empty. If it's not empty, the
-    // render phase updates were appended to the base queue above so that
-    // they're replayed when it's processed.
-    if (hook.baseQueue === null) {
-      hook.baseState = newState;
-    }
-
-    queue.lastRenderedState = newState;
-    queue.lastRenderId = currentRenderId;
-
-    // dispatchSetState computes the next state eagerly if neither fiber has lanes: then the queue is
-    // empty, and that state is the one on the screen. A render phase update
-    // does not add a lane, and this render may be thrown away. Add the lanes
-    // of this render to the current fiber, so that it isn't computed until the
-    // fiber renders again.
-    const current = currentlyRenderingFiber.alternate;
-    if (current !== null) {
-      current.lanes = mergeLanes(current.lanes, renderLanes);
-    }
-  }
-  return [newState, dispatch];
 }
 
 function useSyncExternalStore<T>(
@@ -1996,7 +1907,7 @@ function useStateImpl<S>(
       queue,
     ) as any;
   }
-  return updateReducer(hook, basicStateReducer as any);
+  return processUpdatesOfHook(hook, basicStateReducer as any);
 }
 
 function useOptimistic<S, A>(
@@ -2031,7 +1942,6 @@ function useOptimistic<S, A>(
   // the passthrough value changed. So a rerender does the same as an update.
   return processUpdatesOfHook(
     hook,
-    currentHook as any as Hook,
     // If a reducer is not provided, default to the same one used by useState.
     typeof reducer === 'function' ? reducer : (basicStateReducer as any),
   );
@@ -2411,7 +2321,7 @@ function useActionStateImpl<S, P>(
   const [actionResult, setState] = processUpdatesOfHook<
     S | Thenable<S>,
     S | Thenable<S>,
-  >(stateHook, currentHook as any as Hook, actionStateReducer);
+  >(stateHook, actionStateReducer);
 
   // Pending state. This is used to store the pending state of the action.
   // Tracked optimistically, like a transition pending state.
@@ -2431,7 +2341,6 @@ function useActionStateImpl<S, P>(
   }
   const [isPending, setPendingState] = processUpdatesOfHook<boolean, any>(
     pendingStateHook,
-    currentHook as any as Hook,
     basicStateReducer,
   );
 
@@ -3242,10 +3151,10 @@ function useTransition(): [
   if (isNewHook) {
     initializeStateHook<any, any>(stateHook, false, basicStateReducer);
   }
-  const [booleanOrThenable] = updateReducer<Thenable<boolean> | boolean, any>(
-    stateHook,
-    basicStateReducer,
-  );
+  const [booleanOrThenable] = processUpdatesOfHook<
+    Thenable<boolean> | boolean,
+    any,
+  >(stateHook, basicStateReducer);
   const hook = getNextHook();
   if (isNewHook) {
     hook.memoizedState = startTransition.bind(
@@ -3652,6 +3561,8 @@ function enqueueRenderPhaseUpdate<S, A>(
   // and apply the stashed updates on top of the work-in-progress hook.
   didScheduleRenderPhaseUpdateDuringThisPass =
     didScheduleRenderPhaseUpdate = true;
+  // It's never skipped.
+  update.lane = NoLane;
   const pending = queue.pending;
   if (pending === null) {
     // This is the first update. Create a circular list.
