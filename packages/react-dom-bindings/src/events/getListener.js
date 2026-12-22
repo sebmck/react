@@ -46,8 +46,11 @@ export default function getListener(
     listener != null &&
     isInteractive(inst.type) &&
     mouseEventPropPattern.test(registrationName) &&
-    // A fieldset can disable it too.
-    (props.disabled || stateNode.matches(':disabled'))
+    (props.disabled ||
+      // A fieldset can disable it too. Without one, don't ask for :disabled. Older
+      // versions of JSDOM match that for any button in a fieldset with a legend.
+      (stateNode.closest('fieldset[disabled]') !== null &&
+        stateNode.matches(':disabled')))
   ) {
     return null;
   }

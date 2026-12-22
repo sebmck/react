@@ -9,8 +9,12 @@ class SizeBalancedSequencer extends Sequencer {
       tests: [],
       size: 0,
     }));
+    // Each shard is another process, and they can find the files in another order. So
+    // files with the same size need an order too.
     const sorted = [...tests].sort(
-      (a, b) => fs.statSync(b.path).size - fs.statSync(a.path).size
+      (a, b) =>
+        fs.statSync(b.path).size - fs.statSync(a.path).size ||
+        (a.path < b.path ? -1 : 1)
     );
 
     for (let i = 0; i < sorted.length; i++) {

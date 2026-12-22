@@ -13,6 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
+import {restoreAfterEvent} from '../events/ReactDOMControlledComponent';
 import {
   waitForQueuedChangeEvent,
   queueChangeEvent,
@@ -139,16 +140,35 @@ let optionObserver: any = null;
  */
 function observeOptions(node: HTMLSelectElement) {
   if (optionObserver === null) {
-    // If only the window is a global, as in some setups with JSDOM, this isn't one.
-    const view: any = node.ownerDocument.defaultView || window;
-    optionObserver = new view.MutationObserver(records => {
+    // All selects share this, so it can't come from the window of the select. That one
+    // could be an iframe, and then it stops when the iframe is removed. If only the
+    // window is a global, as in some setups with JSDOM, there's no global one.
+    const Observer =
+      typeof MutationObserver === 'function'
+        ? MutationObserver
+        : (node.ownerDocument.defaultView as any).MutationObserver;
+    optionObserver = new Observer(records => {
       const selects: Set<any> = new Set();
       records.forEach(({target}: any) => {
-        selects.add(
-          (target.closest ? target : target.parentNode).closest('select'),
-        );
+        // It's null for a text that was removed after it changed.
+        const element = target.closest ? target : target.parentNode;
+        // The browser copies the option that a person chose into <selectedcontent>,
+        // before it tells anyone about the choice.
+        if (element && element.closest('selectedcontent') === null) {
+          selects.add(element.closest('select'));
+        }
       });
+      const event: any = window.event;
       selects.forEach(select => {
+        if (
+          event &&
+          event.type === 'input' &&
+          event.target === select &&
+          !event._reactHandled
+        ) {
+          // Someone chose an option. The `change` event is next, and restores the select.
+          return;
+        }
         const props = select && getFiberCurrentPropsFromNode(select);
         if (props) {
           updateSelect(select, props, null);
@@ -273,11 +293,12 @@ export function updateSelect(
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (
-      !waitForQueuedChangeEvent(node) &&
-      (lastProps === null || !isBeingUsed(node, value, lastProps.value))
-    ) {
-      updateOptions(node, !!multiple, value, false);
+    if (!waitForQueuedChangeEvent(node)) {
+      if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
+        updateOptions(node, !!multiple, value, false);
+      } else if (window.event.type === 'change') {
+        restoreAfterEvent(node);
+      }
     }
     observeOptions(node);
   } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {

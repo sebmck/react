@@ -43,7 +43,9 @@ import {
   getEarlyRenderedChildren,
   getEarlyRenderedProps,
   isEarlyRenderedType,
+  forgetUpdate,
   keepMounts,
+  keepUpdate,
   needsFiberAfterRender,
   releaseWork,
   renderEarly,
@@ -736,6 +738,7 @@ function updateComponent(
   }
   rememberReplacedWork(previousWork);
   if (needsFiberAfterRender(work)) {
+    keepUpdate(work);
     return NeedsFiber;
   }
   const children = getEarlyRenderedChildren(work);
@@ -750,6 +753,9 @@ function updateComponent(
       previousWork !== null && isPausedRenderId(previousWork.renderId)
         ? previousWork
         : null;
+    forgetUpdate(work);
+  } else {
+    keepUpdate(work);
   }
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
@@ -1408,6 +1414,7 @@ function keepEarlyRenders(
     const work: Fiber | null = updates[i + 2];
     if (work !== null) {
       connectWork(updates[i], work);
+      keepUpdate(work);
     }
     if (updates[i + 3] === Added) {
       keepMounts(updates[i]);
