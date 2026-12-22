@@ -308,7 +308,8 @@ How well it behaves:
 | Work | State |
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
-| Continue an interrupted page if a context changes, as in many routers | 🧪 Works: 0.97 s instead of 5.92 until a page with a router opens while someone types. It's being reviewed |
+| Continue an interrupted page if a context changes, as in many routers | 🧪 Works: 0.97 s instead of 5.92 until a page with a router opens while someone types. It passed all tests, and the review is almost done |
+| Continue also if the text that someone types is in the same component as the page | 🔨 That still starts over with each key, like in React today |
 | Need less memory on ordinary pages too, not only in long lists | 🧪 The first fix brings an ordinary page to what React needs today. Code for rare cases was compiled along with what always runs |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
