@@ -267,4 +267,138 @@ describe('ReactResumingLanes', () => {
     clearLog();
     expect(root).toMatchRenderedOutput('111ab');
   });
+
+  describe('if an update goes directly to a component deep in the tree', () => {
+    let resolves;
+    let setCount;
+    let setOtherCount;
+
+    beforeEach(() => {
+      resolves = [];
+    });
+
+    function Counter() {
+      const [count, _setCount] = React.useState('');
+      const [otherCount, _setOtherCount] = React.useState('');
+      setCount = _setCount;
+      setOtherCount = _setOtherCount;
+      return <b>{count + otherCount}</b>;
+    }
+
+    // Once it has an update, it can't do without a fiber.
+    const setProfilers = [];
+    function OptionalProfiler({index}) {
+      const [hasProfiler, setProfiler] = React.useState(false);
+      setProfilers[index] = setProfiler;
+      return hasProfiler ? (
+        <React.Profiler id="profiler" onRender={() => {}}>
+          text
+        </React.Profiler>
+      ) : null;
+    }
+
+    const suspends = [];
+    function Data({index}) {
+      const [promises, setPromises] = React.useState([]);
+      suspends[index] = count =>
+        setPromises(
+          Array.from(
+            {length: count},
+            () => new Promise(resolve => resolves.push(resolve)),
+          ),
+        );
+      promises.forEach(React.use);
+      return null;
+    }
+
+    it('continues with the state that another update committed', async () => {
+      const Page = React.memo(() => (
+        <>
+          <div>
+            <p>
+              <Counter />
+            </p>
+          </div>
+          <Data index={0} />
+          <Data index={1} />
+        </>
+      ));
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Page />));
+      React.startTransition(() => {
+        setCount('a');
+        suspends[0](2);
+      });
+      await waitForAll([]);
+      React.startTransition(() => {
+        setOtherCount('b');
+        suspends[1](1);
+      });
+      await waitForAll([]);
+      // The first one renders again after the update of the second one was made.
+      await act(() => resolves[0]());
+      expect(getText(root)).toBe('');
+      await act(() => resolves[2]());
+      expect(getText(root)).toBe('b');
+      await act(() => resolves[1]());
+      expect(getText(root)).toBe('ab');
+    });
+
+    it('continues if an urgent update did not need a fiber for it', async () => {
+      const Page = React.memo(() => (
+        <>
+          <div>
+            <p>
+              <OptionalProfiler index={0} />
+              <Counter />
+            </p>
+            <p>
+              <OptionalProfiler index={1} />
+            </p>
+          </div>
+          <Data index={0} />
+        </>
+      ));
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Page />));
+      // The counter has a fiber here, because it comes after something that needs one.
+      React.startTransition(() => {
+        setProfilers[0](true);
+        setCount(count => count + 'a');
+        suspends[0](1);
+      });
+      await waitForAll([]);
+      // And here it doesn't, but what's around both of its elements does after all.
+      ReactNoop.flushSync(() => {
+        setCount(count => count + 'b');
+        setProfilers[1](true);
+      });
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>
+            <b>b</b>
+          </p>
+          <p>text</p>
+        </div>,
+      );
+      await act(() => resolves[0]());
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>
+            text<b>ab</b>
+          </p>
+          <p>text</p>
+        </div>,
+      );
+      await act(() => setCount('c'));
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>
+            text<b>c</b>
+          </p>
+          <p>text</p>
+        </div>,
+      );
+    });
+  });
 });

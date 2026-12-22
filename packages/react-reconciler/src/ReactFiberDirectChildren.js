@@ -16,19 +16,17 @@ import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
+
 import {
   mountChildFibers,
   resetChildReconcilerOnUnwind,
 } from './ReactChildFiber';
 import {
   Added,
-  MAX_COMPARED_DEPTH,
   canAddElement,
   needsFiberToAdd,
   forEachDirectUpdate,
-  getComparedDepth,
   isText,
-  setComparedDepth,
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
@@ -152,6 +150,10 @@ export function getHostContextInside(
     : context;
 }
 
+// This is recursive, but a tree can be deeper than the stack. What's deeper gets fibers.
+const MAX_MOUNTED_DEPTH = 100;
+let mountedDepth: number = 0;
+
 // Creates the children of a new fiber. Returns false if it's made of anything else than
 // elements, text and components. Its instances are created later, once it's sure that
 // nothing next to it needs a fiber, or they would all be created again.
@@ -161,11 +163,10 @@ function mount(
   container: Container,
   renderLanes: Lanes,
 ): boolean {
-  const depth = getComparedDepth();
-  if (depth >= MAX_COMPARED_DEPTH) {
+  if (mountedDepth >= MAX_MOUNTED_DEPTH) {
     return false;
   }
-  setComparedDepth(depth + 1);
+  mountedDepth++;
   if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
     // If it's a component, it sets this again when it renders.
     fiber.actualStartTime = getProfilerTime();
@@ -173,7 +174,7 @@ function mount(
   if (!mountNode(fiber, hostContext, container, renderLanes)) {
     return false;
   }
-  setComparedDepth(depth);
+  mountedDepth--;
   if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
     const ownDuration = isEarlyRenderedType(fiber)
       ? (fiber.selfBaseDuration as any)
@@ -439,7 +440,7 @@ export function createDirectly(
   const hostContext = getHostContextInside(parent, parentWithFiber);
   const container = getRootHostContainer();
   let didMount = false;
-  const depth = getComparedDepth();
+  mountedDepth = 0;
   try {
     didMount = __DEV__
       ? runWithFiberInDEV(
@@ -454,7 +455,6 @@ export function createDirectly(
   } catch {
     // It throws again when it renders with a fiber.
   }
-  setComparedDepth(depth);
   if (!didMount) {
     // It may still have the promises that it unwrapped, for a next attempt. But the one
     // that comes next is for something else.
