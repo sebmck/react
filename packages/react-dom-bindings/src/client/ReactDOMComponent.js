@@ -3306,10 +3306,11 @@ export function diffHydratedProperties(
   const serverDifferences: {[propName: string]: mixed} = {};
   if (__DEV__) {
     const extraAttributes: Set<string> = new Set();
-    const attributes = domElement.attributes;
-    for (let i = 0; i < attributes.length; i++) {
-      const name = attributes[i].name.toLowerCase();
-      switch (name) {
+    // Unlike `attributes`, this doesn't create an object for each one.
+    const attributeNames = domElement.getAttributeNames();
+    for (let i = 0; i < attributeNames.length; i++) {
+      const attributeName = attributeNames[i];
+      switch (attributeName.toLowerCase()) {
         // Controlled attributes are not validated
         // TODO: Only ignore them on controlled tags.
         case 'value':
@@ -3335,7 +3336,7 @@ export function diffHydratedProperties(
         default:
           // Intentionally use the original name.
           // See discussion in https://github.com/react/react/pull/10676.
-          extraAttributes.add(attributes[i].name);
+          extraAttributes.add(attributeName);
       }
     }
     if (isCustomElement(tag, props)) {
