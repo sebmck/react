@@ -19,8 +19,6 @@ export const disableSchedulerTimeoutInWorkLoop: boolean = __VARIANT__;
 export const enableNoCloningMemoCache: boolean = __VARIANT__;
 // Always on here, so that it's also tested without the next one. Other channels
 // test with both off.
-export const enablePermanentTree: boolean = true;
-export const enableResumingInterruptedRenders: boolean = true;
 export const enableObjectFiber: boolean = __VARIANT__;
 export const enableRetryLaneExpiration: boolean = __VARIANT__;
 export const enableTransitionTracing: boolean = __VARIANT__;

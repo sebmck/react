@@ -12,7 +12,6 @@ import type {Lanes} from './ReactFiberLane';
 
 import {
   enableOptimisticKey,
-  enablePermanentTree,
   enableProfilerTimer,
   enableViewTransition,
 } from 'shared/ReactFeatureFlags';
@@ -131,9 +130,6 @@ function isDirectlyInViewTransition(fiber: Fiber): boolean {
 
 // Called when a ViewTransition mounts.
 export function markViewTransitionInParents(viewTransition: Fiber): void {
-  if (!enablePermanentTree) {
-    return;
-  }
   let parent = viewTransition.return;
   while (parent !== null && (parent.mode & HasViewTransitionMode) === NoMode) {
     parent.mode |= HasViewTransitionMode;
@@ -266,7 +262,7 @@ function settleChildren(
 // the permanent tree as well.
 export function settlePermanentTree(): void {
   const work = unsettledRootFiber;
-  if (!enablePermanentTree || work === null) {
+  if (work === null) {
     return;
   }
   markTreeSettled();

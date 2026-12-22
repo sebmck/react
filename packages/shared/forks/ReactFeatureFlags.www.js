@@ -21,7 +21,6 @@ export const {
   enableInfiniteRenderLoopDetectionForceThrow,
   enableConditionalUseWarning,
   enableNoCloningMemoCache,
-  enablePermanentTree,
   enableObjectFiber,
   enableRetryLaneExpiration,
   enableTransitionTracing,
@@ -63,9 +62,6 @@ export const enableSchedulingProfiler: boolean =
   __PROFILE__ && dynamicFeatureFlags.enableSchedulingProfiler;
 
 // It doesn't work without the other one.
-export const enableResumingInterruptedRenders: boolean =
-  dynamicFeatureFlags.enablePermanentTree &&
-  dynamicFeatureFlags.enableResumingInterruptedRenders;
 
 export const disableLegacyContext = __EXPERIMENTAL__;
 

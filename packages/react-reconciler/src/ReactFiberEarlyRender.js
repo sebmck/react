@@ -18,7 +18,6 @@ import {NoLanes} from './ReactFiberLane';
 import {
   disableLegacyContext,
   disableLegacyContextForFunctionComponents,
-  enablePermanentTree,
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
 
@@ -172,7 +171,7 @@ export function getEarlyRenderedWork(
   current: Fiber,
   nextProps: any,
 ): Fiber | null {
-  if (!enablePermanentTree || !isEarlyRenderedType(current)) {
+  if (!isEarlyRenderedType(current)) {
     return null;
   }
   const work = current.alternate;
@@ -566,9 +565,6 @@ export function commitEarlyRender(
 
 // Called when the fiber begins after all.
 export function takeEarlyRender(workInProgress: Fiber): EarlyRender | null {
-  if (!enablePermanentTree) {
-    return null;
-  }
   const render = getEarlyRender(workInProgress);
   if (render !== null) {
     setEarlyRender(workInProgress, null);

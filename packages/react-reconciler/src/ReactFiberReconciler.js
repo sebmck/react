@@ -43,10 +43,7 @@ import {
 import {getCurrentFirstChild} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import isArray from 'shared/isArray';
-import {
-  enablePermanentTree,
-  enableSchedulingProfiler,
-} from 'shared/ReactFeatureFlags';
+import {enableSchedulingProfiler} from 'shared/ReactFeatureFlags';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
   getPublicInstance,
@@ -891,10 +888,8 @@ export function injectIntoDevTools(): boolean {
     // which may not match for third party renderers.
     reconcilerVersion: ReactVersion,
   };
-  if (enablePermanentTree) {
-    // What an update changed without a fiber.
-    internals.forEachDirectUpdate = forEachDirectUpdate;
-  }
+  // What an update changed without a fiber.
+  internals.forEachDirectUpdate = forEachDirectUpdate;
   // $FlowFixMe[invalid-compare]
   if (extraDevToolsConfig !== null) {
     internals.rendererConfig = extraDevToolsConfig as RendererInspectionConfig;

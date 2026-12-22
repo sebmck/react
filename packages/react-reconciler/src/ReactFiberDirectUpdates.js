@@ -13,7 +13,6 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {RemovalKind} from './ReactFiberDirectChildren';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
@@ -122,7 +121,6 @@ function setDirectUpdates(
 
 export function hasDirectUpdates(workInProgress: Fiber): boolean {
   return (
-    enablePermanentTree &&
     (workInProgress.flags & HostUpdate) !== NoFlags &&
     canHaveDirectUpdates(workInProgress) &&
     (getDirectUpdates(workInProgress) as DirectUpdates | null) !== null

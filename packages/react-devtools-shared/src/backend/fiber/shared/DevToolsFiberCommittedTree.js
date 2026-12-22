@@ -9,8 +9,8 @@
 
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
-// A node used to have two fibers that took turns being the current one. With
-// enablePermanentTree, it has one that stays. A render creates another one for
+// A node used to have two fibers that took turns being the current one. Now it
+// has one that stays. A render creates another one for
 // each node that it works on, and that's only used until its result has moved
 // into the permanent one, after the effects have run.
 //

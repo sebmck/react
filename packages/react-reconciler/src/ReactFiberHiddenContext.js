@@ -11,7 +11,6 @@ import type {Fiber} from './ReactInternalTypes';
 import type {StackCursor} from './ReactFiberStack';
 import type {Lanes} from './ReactFiberLane';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
 import {createCursor, push, pop} from './ReactFiberStack';
 
 import {
@@ -57,7 +56,7 @@ export function isInRevealedTree(): boolean {
 }
 
 export function pushHiddenContext(fiber: Fiber, context: HiddenContext): void {
-  if (enablePermanentTree && isBeingRevealed(fiber)) {
+  if (isBeingRevealed(fiber)) {
     revealedTrees++;
   }
   const prevEntangledRenderLanes = getEntangledRenderLanes();
@@ -86,7 +85,7 @@ export function reuseHiddenContextOnStack(fiber: Fiber): void {
 }
 
 export function popHiddenContext(fiber: Fiber): void {
-  if (enablePermanentTree && isBeingRevealed(fiber)) {
+  if (isBeingRevealed(fiber)) {
     revealedTrees--;
   }
   // Restore the previous render lanes from the stack

@@ -61,10 +61,7 @@ import {checkPropStringCoercion} from 'shared/CheckStringCoercion';
 
 import {getPublicInstance} from './ReactFiberConfigTestHost';
 import {ConcurrentRoot, LegacyRoot} from 'react-reconciler/src/ReactRootTags';
-import {
-  enablePermanentTree,
-  enableReactTestRendererWarning,
-} from 'shared/ReactFeatureFlags';
+import {enableReactTestRendererWarning} from 'shared/ReactFeatureFlags';
 
 import noop from 'shared/noop';
 import type {WorkTag} from 'react-reconciler/src/ReactWorkTags';
@@ -277,9 +274,6 @@ function collectChildren(
 ): void {
   let node = getCurrentFirstChild(parent);
   while (node !== null) {
-    if (!enablePermanentTree) {
-      node.return = parent;
-    }
     if (validWrapperTypes.has(node.tag)) {
       children.push(wrapFiber(node));
     } else if (node.tag === HostText) {

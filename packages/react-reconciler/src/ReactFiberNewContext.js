@@ -18,7 +18,6 @@ import type {Lanes} from './ReactFiberLane';
 import type {TransitionStatus} from './ReactFiberConfig';
 import type {Hook} from './ReactFiberHooks';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
 import {isPrimaryRenderer, HostTransitionContext} from './ReactFiberConfig';
 import {createCursor, push, pop} from './ReactFiberStack';
 import {
@@ -127,7 +126,7 @@ export function pushProvider<T>(
   context: ReactContext<T>,
   nextValue: T,
 ): void {
-  if (enablePermanentTree && didProviderChange(providerFiber)) {
+  if (didProviderChange(providerFiber)) {
     changedProviders++;
   }
   // $FlowFixMe[constant-condition]
@@ -176,7 +175,7 @@ export function popProvider(
   context: ReactContext<any>,
   providerFiber: Fiber,
 ): void {
-  if (enablePermanentTree && didProviderChange(providerFiber)) {
+  if (didProviderChange(providerFiber)) {
     changedProviders--;
   }
   const currentValue = valueCursor.current;

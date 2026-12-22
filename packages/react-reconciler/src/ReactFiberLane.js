@@ -29,7 +29,6 @@ import {
   enableDefaultTransitionIndicator,
   enableGestureTransition,
   disableClientCache,
-  enableResumingInterruptedRenders,
 } from 'shared/ReactFeatureFlags';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {clz32} from './clz32';
@@ -339,14 +338,12 @@ export function getNextLanes(
     return NoLanes;
   }
 
-  if (enableResumingInterruptedRenders) {
-    const newerLanes = getNewerTransitionLanes(root, wipLanes);
-    if (
-      newerLanes !== NoLanes &&
-      getHighestPriorityLane(nextLanes) >= getHighestPriorityLane(wipLanes)
-    ) {
-      return wipLanes | newerLanes;
-    }
+  const newerLanes = getNewerTransitionLanes(root, wipLanes);
+  if (
+    newerLanes !== NoLanes &&
+    getHighestPriorityLane(nextLanes) >= getHighestPriorityLane(wipLanes)
+  ) {
+    return wipLanes | newerLanes;
   }
 
   // If we're already in the middle of a render, switching lanes will interrupt
@@ -1123,9 +1120,7 @@ export function markRootFinished(
   }
 
   root.expiredLanes &= remainingLanes;
-  if (enableResumingInterruptedRenders) {
-    root.replacedLanes &= remainingLanes;
-  }
+  root.replacedLanes &= remainingLanes;
 
   root.entangledLanes &= remainingLanes;
 

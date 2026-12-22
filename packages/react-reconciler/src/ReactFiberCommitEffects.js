@@ -22,7 +22,6 @@ import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 import {getViewTransitionName} from './ReactFiberViewTransitionComponent';
 
 import {
-  enablePermanentTree,
   enableProfilerTimer,
   enableProfilerCommitHooks,
   enableProfilerNestedUpdatePhase,
@@ -765,15 +764,11 @@ export function safelyCallComponentWillUnmount(
 const refCleanups: WeakMap<Fiber, () => void> = new WeakMap();
 
 function getRefCleanup(fiber: Fiber): (() => void) | null | void {
-  return enablePermanentTree
-    ? refCleanups.get(getPermanentFiber(fiber))
-    : fiber.refCleanup;
+  return refCleanups.get(getPermanentFiber(fiber));
 }
 
 function setRefCleanup(fiber: Fiber, refCleanup: any): void {
-  if (!enablePermanentTree) {
-    fiber.refCleanup = refCleanup;
-  } else if (typeof refCleanup === 'function') {
+  if (typeof refCleanup === 'function') {
     refCleanups.set(getPermanentFiber(fiber), refCleanup);
   } else {
     refCleanups.delete(getPermanentFiber(fiber));

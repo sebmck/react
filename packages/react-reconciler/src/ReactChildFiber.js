@@ -55,7 +55,6 @@ import {
 } from './ReactWorkTags';
 import isArray from 'shared/isArray';
 import {
-  enablePermanentTree,
   enableAsyncIterableChildren,
   enableOptimisticKey,
 } from 'shared/ReactFeatureFlags';
@@ -463,7 +462,7 @@ function createOrTakeFiber(
   lanes: Lanes,
 ): Fiber {
   return (
-    (enablePermanentTree ? takeMount(element, mode, lanes) : null) ||
+    takeMount(element, mode, lanes) ||
     createFiberFromElement(element, mode, lanes)
   );
 }
@@ -2286,7 +2285,6 @@ export function addChildrenWithWork(
 ): void {
   const current = workInProgress.alternate;
   if (
-    enablePermanentTree &&
     current !== null &&
     (workInProgress.child === current.child ||
       hasPartialChildren(workInProgress))
@@ -2314,7 +2312,6 @@ export function cloneChildFibers(
   }
 
   if (
-    enablePermanentTree &&
     current !== null &&
     canRenderPartialChildren(current, renderLanes) &&
     !hasChangedProvider() &&

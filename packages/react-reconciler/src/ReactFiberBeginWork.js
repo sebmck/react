@@ -100,7 +100,6 @@ import {
   LayoutStatic,
 } from './ReactFiberFlags';
 import {
-  enablePermanentTree,
   disableLegacyContext,
   disableLegacyContextForFunctionComponents,
   enableProfilerCommitHooks,
@@ -355,18 +354,15 @@ export function reconcileChildren(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
-  if (enablePermanentTree) {
-    discardDirectUpdates(workInProgress);
-    if (nextChildren === null && current !== null && current.child === null) {
-      // There's nothing to compare, for example in an element with only text.
-      workInProgress.child = null;
-      return;
-    }
-    // It may have begun before, and thrown.
-    workInProgress.mode &= ~PartialChildrenMode;
+  discardDirectUpdates(workInProgress);
+  if (nextChildren === null && current !== null && current.child === null) {
+    // There's nothing to compare, for example in an element with only text.
+    workInProgress.child = null;
+    return;
   }
+  // It may have begun before, and thrown.
+  workInProgress.mode &= ~PartialChildrenMode;
   if (
-    enablePermanentTree &&
     current !== null &&
     current.child !== null &&
     canRenderPartialChildren(current, renderLanes)
@@ -418,9 +414,7 @@ function forceUnmountCurrentAndReconcile(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
-  if (enablePermanentTree) {
-    workInProgress.mode &= ~PartialChildrenMode;
-  }
+  workInProgress.mode &= ~PartialChildrenMode;
   // This function is fork of reconcileChildren. It's used in cases where we
   // want to reconcile without matching against the existing set. This has the
   // effect of all current children being unmounted; even if the type and key
@@ -590,7 +584,7 @@ function updateMemoComponent(
   );
   if (
     !hasScheduledUpdateOrContext &&
-    (!enablePermanentTree || (workInProgress.flags & PerformedWork) === NoFlags)
+    (workInProgress.flags & PerformedWork) === NoFlags
   ) {
     // This will be the props with resolved defaultProps,
     // unlike current.memoizedProps which will be the unresolved ones.
@@ -621,10 +615,7 @@ function updateSimpleMemoComponent(
   // TODO: current can be non-null here even if the component
   // hasn't yet mounted. This happens when the inner render suspends.
   // We'll need to figure out if this is fine or can cause issues.
-  if (
-    current !== null &&
-    (!enablePermanentTree || (workInProgress.flags & PerformedWork) === NoFlags)
-  ) {
+  if (current !== null && (workInProgress.flags & PerformedWork) === NoFlags) {
     const prevProps = current.memoizedProps;
     if (
       shallowEqual(prevProps, nextProps) &&

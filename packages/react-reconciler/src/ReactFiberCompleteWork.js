@@ -31,7 +31,6 @@ import type {
 } from './ReactFiberOffscreenComponent';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import {
-  enablePermanentTree,
   enableLegacyHidden,
   enableSuspenseCallback,
   enableScopeAPI,
@@ -505,7 +504,7 @@ function updateHostComponent(
       // we won't touch this node even if children changed.
       return;
     }
-    if (enablePermanentTree && !needsHostUpdate(type, oldProps, newProps)) {
+    if (!needsHostUpdate(type, oldProps, newProps)) {
       return;
     }
 
@@ -726,9 +725,7 @@ function updateHostText(
       const currentHostContext = getHostContext();
       markCloned(workInProgress);
       // The native node keeps this.
-      const internalInstanceHandle = enablePermanentTree
-        ? current
-        : workInProgress;
+      const internalInstanceHandle = current;
       workInProgress.stateNode =
         cloneTextInstance != null
           ? cloneTextInstance(
@@ -919,7 +916,7 @@ function bubbleDurationsOfPartialChildren(
 let renderLanesOfCompletedWork: Lanes = NoLanes;
 
 function bubbleProperties(completedWork: Fiber) {
-  if (enablePermanentTree && completedWork.alternate !== null) {
+  if (completedWork.alternate !== null) {
     const current: Fiber = completedWork.alternate;
     const isPartial = hasPartialChildren(completedWork);
     if (
@@ -1077,14 +1074,6 @@ function bubbleProperties(completedWork: Fiber) {
         // ignore them.
         subtreeFlags |= child.subtreeFlags & StaticMask;
         subtreeFlags |= child.flags & StaticMask;
-
-        if (!enablePermanentTree) {
-          // Update the return pointer so the tree is consistent. This is a code
-          // smell because it assumes the commit phase is never concurrent with
-          // the render phase. Will address during refactor to alternate model.
-          // With permanent fibers, these children already have the right one.
-          child.return = completedWork;
-        }
 
         child = child.sibling;
       }

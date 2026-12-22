@@ -27,7 +27,6 @@ import {
 import {resolveEventType, resolveEventTimeStamp} from './ReactFiberConfig';
 
 import {
-  enableResumingInterruptedRenders,
   enableProfilerCommitHooks,
   enableProfilerNestedUpdatePhase,
   enableProfilerTimer,
@@ -601,13 +600,13 @@ export function startProfilerTimer(fiber: Fiber): void {
 const ownDurations: WeakMap<Fiber, number> = new WeakMap();
 
 export function rememberOwnDuration(fiber: Fiber): void {
-  if (enableProfilerTimer && enableResumingInterruptedRenders) {
+  if (enableProfilerTimer) {
     ownDurations.set(fiber, fiber.actualDuration as any);
   }
 }
 
 export function resetToOwnDuration(fiber: Fiber): void {
-  if (enableProfilerTimer && enableResumingInterruptedRenders) {
+  if (enableProfilerTimer) {
     const duration = ownDurations.get(fiber);
     if (duration !== undefined) {
       fiber.actualDuration = duration;

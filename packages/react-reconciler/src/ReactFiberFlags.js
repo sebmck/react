@@ -7,10 +7,7 @@
  * @flow
  */
 
-import {
-  enablePermanentTree,
-  enableCreateEventHandleAPI,
-} from 'shared/ReactFeatureFlags';
+import {enableCreateEventHandleAPI} from 'shared/ReactFeatureFlags';
 
 export type Flags = number;
 
@@ -52,9 +49,7 @@ export const AffectedParentLayout = ContentReset;
 // The props of a host component or the text of a host text changed. It's not in
 // LayoutMask. Updates are only for the mutation phase, so the layout phase doesn't
 // have to visit everything that changed.
-export const HostUpdate: number = enablePermanentTree
-  ? ForceClientRender
-  : Update;
+export const HostUpdate: number = ForceClientRender;
 
 // Union of all commit flags (flags with the lifetime of a particular commit)
 export const HostEffectMask = /*               */ 0b0000000000000000111111111111111;

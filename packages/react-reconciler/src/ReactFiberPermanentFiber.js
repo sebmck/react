@@ -10,8 +10,6 @@
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
-import {enablePermanentTree} from 'shared/ReactFeatureFlags';
-
 import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
@@ -24,36 +22,28 @@ export const PermanentFiberId = 0;
 // Something may still have a fiber that was only used for one render. Returns
 // the one that stays.
 export function getPermanentFiber(fiber: Fiber): Fiber {
-  if (enablePermanentTree) {
-    const alternate = fiber.alternate;
-    if (alternate !== null && fiber.renderId !== PermanentFiberId) {
-      return alternate;
-    }
+  const alternate = fiber.alternate;
+  if (alternate !== null && fiber.renderId !== PermanentFiberId) {
+    return alternate;
   }
   return fiber;
 }
 
 export function isSameNode(a: Fiber, b: Fiber): boolean {
-  return (
-    a === b || a.alternate === b || (enablePermanentTree && b.alternate === a)
-  );
+  return a === b || a.alternate === b || b.alternate === a;
 }
 
 // Whether the children of this work-in-progress fiber are only those that have
 // work. All the others are in the permanent fiber.
 export function hasPartialChildren(workInProgress: Fiber): boolean {
-  return (
-    enablePermanentTree &&
-    (workInProgress.mode & PartialChildrenMode) !== NoMode
-  );
+  return (workInProgress.mode & PartialChildrenMode) !== NoMode;
 }
 
 // Children that a fiber shares with the permanent one point to that one. To walk
 // through them, use what this returns as their parent.
 export function getParentOfChildren(fiber: Fiber): Fiber {
   const permanent = fiber.alternate;
-  return enablePermanentTree &&
-    fiber.renderId !== PermanentFiberId &&
+  return fiber.renderId !== PermanentFiberId &&
     permanent !== null &&
     permanent.child === fiber.child
     ? permanent
@@ -63,7 +53,7 @@ export function getParentOfChildren(fiber: Fiber): Fiber {
 // If a fiber was worked on in the render that's committing, returns the fiber
 // that has the result.
 function getFinishedFiber(fiber: Fiber | null, renderId: number): Fiber | null {
-  if (enablePermanentTree && fiber !== null && fiber.renderId !== renderId) {
+  if (fiber !== null && fiber.renderId !== renderId) {
     const work = fiber.alternate;
     if (work !== null && work.renderId === renderId) {
       return work;
@@ -112,10 +102,8 @@ let unsettledRenderId: number = PermanentFiberId;
 export let unsettledRootFiber: Fiber | null = null;
 
 export function markTreeUnsettled(finishedWork: Fiber): void {
-  if (enablePermanentTree) {
-    unsettledRenderId = finishedWork.renderId;
-    unsettledRootFiber = finishedWork;
-  }
+  unsettledRenderId = finishedWork.renderId;
+  unsettledRootFiber = finishedWork;
 }
 
 // While something commits, the permanent fibers have to point to the ones in its tree.
@@ -172,9 +160,6 @@ function isInCommittedTree(work: Fiber): boolean {
 
 // Returns the fiber with what's on the screen, for any fiber of a node.
 export function getCurrentFiber(fiber: Fiber): Fiber {
-  if (!enablePermanentTree) {
-    return fiber;
-  }
   const permanent = getPermanentFiber(fiber);
   const finished: Fiber = getFinishedFiber(permanent, unsettledRenderId) as any;
   return finished === permanent || isInCommittedTree(finished)
@@ -189,9 +174,6 @@ export function getCurrentFirstChild(fiber: Fiber): Fiber | null {
 }
 
 export function getCurrentSibling(fiber: Fiber): Fiber | null {
-  if (!enablePermanentTree) {
-    return fiber.sibling;
-  }
   const current = getCurrentFiber(fiber);
   const parent = current.return;
   return parent === null
@@ -210,9 +192,6 @@ let hasOnlyChildWithWork: boolean = false;
 
 // Called before an update is added to the lanes of a parent.
 export function markChildWithWork(parent: Fiber, child: Fiber): void {
-  if (!enablePermanentTree) {
-    return;
-  }
   if (parent.childLanes === NoLanes && child.index >= MANY_CHILDREN) {
     onlyChildWithWork.set(parent, child);
     hasOnlyChildWithWork = true;

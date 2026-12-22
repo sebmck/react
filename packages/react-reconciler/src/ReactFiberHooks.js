@@ -37,13 +37,11 @@ import {
 } from './ReactFiberConfig';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
-  enablePermanentTree,
   enableSchedulingProfiler,
   enableTransitionTracing,
   enableNoCloningMemoCache,
   enableViewTransition,
   enableGestureTransition,
-  enableResumingInterruptedRenders,
 } from 'shared/ReactFeatureFlags';
 import {
   REACT_CONTEXT_TYPE,
@@ -1229,7 +1227,7 @@ function useMemoCache(size: number): Array<mixed> {
     memoCache = updateQueue.memoCache;
   }
   // Or what it had memoized before this render was interrupted.
-  if (enableResumingInterruptedRenders && memoCache == null) {
+  if (memoCache == null) {
     const data = getKeptMemoCache(currentlyRenderingFiber);
     if (data !== undefined) {
       memoCache = {data, index: 0 as number};
@@ -1833,13 +1831,8 @@ function mountSyncExternalStore<T>(
     }
 
     const rootRenderLanes = getWorkInProgressRootRenderLanes();
-    if (
-      !includesBlockingLane(rootRenderLanes) ||
-      // If something suspends, this can be kept behind the fallback for later.
-      enableResumingInterruptedRenders
-    ) {
-      pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
-    }
+    // If something suspends, this can be kept behind the fallback for later.
+    pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
   }
 
   // Read the current snapshot from the store on every render. This breaks the
@@ -3816,10 +3809,7 @@ function dispatchSetStateInternal<S, A>(
     // effects run. The other one isn't up to date then.
     const current = getCurrentFiber(fiber);
     const alternate = fiber.alternate;
-    if (
-      current.lanes === NoLanes &&
-      (enablePermanentTree || alternate === null || alternate.lanes === NoLanes)
-    ) {
+    if (current.lanes === NoLanes) {
       // The queue is currently empty, which means we can eagerly compute the
       // next state before entering the render phase. If the new state is the
       // same as the current state, we may be able to bail out entirely.
@@ -3831,13 +3821,11 @@ function dispatchSetStateInternal<S, A>(
       // append this update ahead of it. See bailoutHooks, which keeps those
       // lanes when a component bails out.
       const lastRenderedReducer = queue.lastRenderedReducer;
-      const committedHook = enablePermanentTree
-        ? findCommittedHook(current, queue)
-        : null;
+      const committedHook = findCommittedHook(current, queue);
       if (
         lastRenderedReducer !== null &&
         // It's still mounting.
-        (!enablePermanentTree || committedHook !== null)
+        committedHook !== null
       ) {
         let prevDispatcher = null;
         if (__DEV__) {
@@ -3862,12 +3850,10 @@ function dispatchSetStateInternal<S, A>(
             // if the component re-renders for a different reason and by that
             // time the reducer has changed.
             // TODO: Do we still need to entangle transitions in this case?
-            if (enablePermanentTree) {
-              // Nothing was in the queue, and this doesn't change the state. The
-              // reducer of useState never changes, so it can be forgotten. It
-              // would stay in memory until the component renders again.
-              return false;
-            }
+            // Nothing was in the queue, and this doesn't change the state. The
+            // reducer of useState never changes, so it can be forgotten. It
+            // would stay in memory until the component renders again.
+            return false;
             enqueueConcurrentHookUpdateAndEagerlyBailout(fiber, queue, update);
             return false;
           }

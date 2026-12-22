@@ -56,7 +56,6 @@ import {
   enableComponentPerformanceTrack,
   enableViewTransition,
   enableDefaultTransitionIndicator,
-  enablePermanentTree,
 } from 'shared/ReactFeatureFlags';
 import {
   getFirstChildInFinishedTree,
@@ -375,7 +374,7 @@ export function commitBeforeMutationEffects(
 ): void {
   focusedInstanceHandle = prepareForCommit(root.containerInfo);
   shouldFireAfterActiveInstanceBlur = false;
-  if (enableCreateEventHandleAPI && enablePermanentTree) {
+  if (enableCreateEventHandleAPI) {
     checkIfFocusedIsRemovedDirectly(firstChild.renderId);
   }
 
@@ -1399,9 +1398,7 @@ export function detachFiberAfterEffects(fiber: Fiber) {
   const alternate = fiber.alternate;
   if (alternate !== null) {
     fiber.alternate = null;
-    if (!enablePermanentTree) {
-      detachFiberAfterEffects(alternate);
-    }
+
     // Otherwise it's from one render. If that's paused, it still needs it.
   }
 
@@ -3125,9 +3122,7 @@ function recursivelyTraverseLayoutEffects(
 ) {
   // The refs and effects before a child come before it, like for all siblings.
   const hasDirectEffects =
-    enablePermanentTree &&
-    (parentFiber.flags & Callback) !== NoFlags &&
-    hasDirectUpdates(parentFiber);
+    (parentFiber.flags & Callback) !== NoFlags && hasDirectUpdates(parentFiber);
   let committed = 0;
   if (parentFiber.subtreeFlags & LayoutMask) {
     let child = parentFiber.child;
@@ -3898,9 +3893,7 @@ function recursivelyTraversePassiveMountEffects(
 
 function hasDirectPassiveEffects(parentFiber: Fiber): boolean {
   return (
-    enablePermanentTree &&
-    (parentFiber.flags & Passive) !== NoFlags &&
-    hasDirectUpdates(parentFiber)
+    (parentFiber.flags & Passive) !== NoFlags && hasDirectUpdates(parentFiber)
   );
 }
 

@@ -15,9 +15,7 @@ import type {RetryQueue} from './ReactFiberSuspenseComponent';
 
 import {
   disableLegacyContext,
-  enablePermanentTree,
   enableProfilerTimer,
-  enableResumingInterruptedRenders,
 } from 'shared/ReactFeatureFlags';
 
 import is from 'shared/objectIs';
@@ -263,18 +261,14 @@ function getNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
 }
 
 export function markFiberOwner(current: Fiber, workInProgress: Fiber): void {
-  if (enablePermanentTree) {
-    current.renderId = PermanentFiberId;
-    workInProgress.renderId = currentRenderId;
+  current.renderId = PermanentFiberId;
+  workInProgress.renderId = currentRenderId;
+  // It's about to be overwritten.
+  if (childrenToReuse.size !== 0) {
+    childrenToReuse.delete(current);
   }
-  if (enableResumingInterruptedRenders) {
-    // It's about to be overwritten.
-    if (childrenToReuse.size !== 0) {
-      childrenToReuse.delete(current);
-    }
-    if (keptFibers.size !== 0) {
-      keptFibers.delete(workInProgress);
-    }
+  if (keptFibers.size !== 0) {
+    keptFibers.delete(workInProgress);
   }
 }
 
@@ -293,10 +287,9 @@ function markChanged(root: FiberRoot, fiber: Fiber): void {
 // Called when an update was added to the queue of a node.
 export function markUpdatedWhilePaused(root: FiberRoot, fiber: Fiber): void {
   if (
-    enableResumingInterruptedRenders &&
-    (root.pausedRenders !== null ||
-      // Not paused anymore, but we haven't looked at it yet.
-      (resumedRender !== null && currentRoot === root))
+    root.pausedRenders !== null ||
+    // Not paused anymore, but we haven't looked at it yet.
+    (resumedRender !== null && currentRoot === root)
   ) {
     markChanged(root, fiber);
   }
@@ -308,11 +301,7 @@ export function markClassInstanceUsed(
   fiber: Fiber,
   root: FiberRoot | null = currentRoot,
 ): void {
-  if (
-    enableResumingInterruptedRenders &&
-    root !== null &&
-    root.pausedRenders !== null
-  ) {
+  if (root !== null && root.pausedRenders !== null) {
     markChanged(root, fiber);
   }
 }
@@ -336,7 +325,7 @@ export function trackChangesOfCommit(
   finishedWork: Fiber,
 ): void {
   const pausedRenders = root.pausedRenders;
-  if (!enableResumingInterruptedRenders || pausedRenders === null) {
+  if (pausedRenders === null) {
     return;
   }
   const change = ++lastChange;
@@ -411,12 +400,10 @@ function isTransitionAwareForm(fiber: Fiber): boolean {
 // Called when a node throws. It has to begin again to find out whether it still
 // does.
 export function markThrew(workInProgress: Fiber, didSuspend: boolean): void {
-  if (enableResumingInterruptedRenders) {
-    const currentAttempt = getAttempt();
-    currentAttempt.notStarted.add(workInProgress);
-    if (!didSuspend) {
-      currentAttempt.mustStartOver = true;
-    }
+  const currentAttempt = getAttempt();
+  currentAttempt.notStarted.add(workInProgress);
+  if (!didSuspend) {
+    currentAttempt.mustStartOver = true;
   }
 }
 
@@ -425,9 +412,6 @@ export function markUnwound(
   workInProgress: Fiber,
   didSkipSiblings: boolean,
 ): void {
-  if (!enableResumingInterruptedRenders) {
-    return;
-  }
   const {incomplete, notStarted, deletions} = getAttempt();
   if (didSkipSiblings) {
     markNotStarted(notStarted, workInProgress.sibling);
@@ -497,9 +481,6 @@ function isDehydrated(boundary: Fiber | null): boolean {
 
 // Called when a boundary has captured something, before it begins again.
 export function markCaptured(boundary: Fiber): void {
-  if (!enableResumingInterruptedRenders) {
-    return;
-  }
   const {boundaries, boundariesToRestart, behindFallback} = getAttempt();
   const primaryChild = boundary.child;
   if (
@@ -536,7 +517,7 @@ export function pauseRender(
   paused: PausedRender,
   next: Fiber | null,
 ): void {
-  if (!enableResumingInterruptedRenders || paused.mustStartOver) {
+  if (paused.mustStartOver) {
     return;
   }
   const {incomplete, notStarted, deletions, boundaries, boundariesToRestart} =
@@ -596,10 +577,8 @@ export function pauseRender(
 }
 
 export function discardPausedRenders(root: FiberRoot): void {
-  if (enableResumingInterruptedRenders) {
-    root.pausedRenders = null;
-    root.changedNodes = null;
-  }
+  root.pausedRenders = null;
+  root.changedNodes = null;
 }
 
 // Called when a paused render continues with other lanes. What it finished is the
@@ -635,13 +614,9 @@ export function startRender(
   lanes: Lanes,
   entangledLanes: Lanes,
 ): PausedRender | null {
-  if (enablePermanentTree) {
-    currentRenderId = ++lastRenderId;
-    currentRootRenderLanes = lanes;
-  }
-  if (!enableResumingInterruptedRenders) {
-    return null;
-  }
+  currentRenderId = ++lastRenderId;
+  currentRootRenderLanes = lanes;
+
   currentRoot = root;
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);
   forgetAttempt();
@@ -682,18 +657,11 @@ export function startRender(
 }
 
 export function didResumePausedRender(root: FiberRoot): boolean {
-  return (
-    enableResumingInterruptedRenders &&
-    resumedRender !== null &&
-    currentRoot === root
-  );
+  return resumedRender !== null && currentRoot === root;
 }
 
 // Called when a render commits, after its lanes were marked as finished.
 export function releasePausedRendersOnCommit(root: FiberRoot): void {
-  if (!enableResumingInterruptedRenders) {
-    return;
-  }
   if (currentRoot === root) {
     if (attempt !== null && !attempt.mustStartOver) {
       keepBehindFallbacks(attempt, isCurrentRenderDeferred);
@@ -719,16 +687,12 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
 
 // Called when a boundary that isn't hydrated yet begins.
 export function markDehydratedBoundary(workInProgress: Fiber): void {
-  if (enableResumingInterruptedRenders) {
-    getAttempt().boundariesToRestart.add(workInProgress);
-  }
+  getAttempt().boundariesToRestart.add(workInProgress);
 }
 
 // Called when a component reads from an external store.
 export function markDidReadStore(): void {
-  if (enableResumingInterruptedRenders) {
-    getAttempt().didReadStore = true;
-  }
+  getAttempt().didReadStore = true;
 }
 
 // Marks the components that read something that has a different value now.
@@ -910,19 +874,11 @@ export function isPausedRenderId(id: number): boolean {
 }
 
 export function isKeptFiber(workInProgress: Fiber): boolean {
-  return (
-    enableResumingInterruptedRenders &&
-    keptFibers.size !== 0 &&
-    keptFibers.has(workInProgress)
-  );
+  return keptFibers.size !== 0 && keptFibers.has(workInProgress);
 }
 
 export function hasChildToReuse(current: Fiber): boolean {
-  return (
-    enableResumingInterruptedRenders &&
-    childrenToReuse.size !== 0 &&
-    childrenToReuse.has(current)
-  );
+  return childrenToReuse.size !== 0 && childrenToReuse.has(current);
 }
 
 // Whether something that a component rendered with has changed since. That's only
@@ -933,11 +889,7 @@ export function isRenderOutdated(
   since: number,
 ): boolean {
   const root = currentRoot;
-  if (
-    !enableResumingInterruptedRenders ||
-    root === null ||
-    since === lastChange
-  ) {
+  if (root === null || since === lastChange) {
     return false;
   }
   const changes =
@@ -953,11 +905,7 @@ export function isRenderOutdated(
 // these props.
 export function reuseChild(current: Fiber, nextProps: any): Fiber | null {
   const root = currentRoot;
-  if (
-    !enableResumingInterruptedRenders ||
-    root === null ||
-    childrenToReuse.size === 0
-  ) {
+  if (root === null || childrenToReuse.size === 0) {
     return null;
   }
   const child = childrenToReuse.get(current);
@@ -1023,9 +971,7 @@ export function discardAllBehindFallbacks(): void {
 
 // Called when a boundary commits without its fallback.
 export function discardBehindFallback(boundary: Fiber): void {
-  if (enableResumingInterruptedRenders) {
-    keptBehindFallback.delete(getPermanentFiber(boundary));
-  }
+  keptBehindFallback.delete(getPermanentFiber(boundary));
 }
 
 function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
@@ -1172,7 +1118,7 @@ export function reuseMountedChildren(
   firstChild: Fiber | null,
 ): Fiber | null {
   const root = currentRoot;
-  if (!enableResumingInterruptedRenders || root === null) {
+  if (root === null) {
     return firstChild;
   }
   const isOffscreen = returnFiber.tag === OffscreenComponent;
@@ -1291,7 +1237,6 @@ function canAddChildrenWithWork(
 ): boolean {
   const current = workInProgress.alternate;
   return (
-    enablePermanentTree &&
     current !== null &&
     canRenderPartialChildren(current, renderLanes) &&
     !hasChangedProvider()
