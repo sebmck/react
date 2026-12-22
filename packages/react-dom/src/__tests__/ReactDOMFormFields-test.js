@@ -15,6 +15,7 @@ describe('ReactDOMFormFields', () => {
   let React;
   let ReactDOM;
   let ReactDOMClient;
+  let ReactDOMServer;
   let act;
   let assertConsoleErrorDev;
   let container;
@@ -26,6 +27,7 @@ describe('ReactDOMFormFields', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
+    ReactDOMServer = require('react-dom/server');
     act = require('internal-test-utils').act;
     assertConsoleErrorDev =
       require('internal-test-utils').assertConsoleErrorDev;
@@ -471,4 +473,160 @@ describe('ReactDOMFormFields', () => {
     );
     expect(select.value).toBe('a');
   });
+
+  it('keeps all changes from before hydration if the fields share a component', async () => {
+    let state;
+    function App() {
+      const [values, setValues] = React.useState({
+        text: '',
+        textarea: '',
+        checkbox: false,
+        radio: 'a',
+        select: 'a',
+      });
+      state = values;
+      const change = (name, value) =>
+        setValues(previous => ({...previous, [name]: value}));
+      return (
+        <>
+          <input
+            id="text"
+            value={values.text}
+            onChange={e => change('text', e.target.value)}
+          />
+          <textarea
+            id="textarea"
+            value={values.textarea}
+            onChange={e => change('textarea', e.target.value)}
+          />
+          <input
+            id="checkbox"
+            type="checkbox"
+            checked={values.checkbox}
+            onChange={e => change('checkbox', e.target.checked)}
+          />
+          {['a', 'b'].map(option => (
+            <input
+              key={option}
+              id={'radio-' + option}
+              type="radio"
+              name="radio"
+              checked={values.radio === option}
+              onChange={() => change('radio', option)}
+            />
+          ))}
+          <select
+            id="select"
+            value={values.select}
+            onChange={e => change('select', e.target.value)}>
+            <option>a</option>
+            <option>b</option>
+          </select>
+        </>
+      );
+    }
+    const changed = {
+      text: 'hi',
+      textarea: 'hey',
+      checkbox: true,
+      radio: 'b',
+      select: 'b',
+    };
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    find('text').value = 'hi';
+    find('textarea').value = 'hey';
+    find('checkbox').checked = true;
+    find('radio-b').checked = true;
+    find('select').value = 'b';
+
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    expect(state).toEqual(changed);
+    expect({
+      text: find('text').value,
+      textarea: find('textarea').value,
+      checkbox: find('checkbox').checked,
+      radio: find('radio-b').checked ? 'b' : 'a',
+      select: find('select').value,
+    }).toEqual(changed);
+  });
+
+  it.each(['in another form', 'removed', 'disabled', 'not reaching React'])(
+    'writes a field that waited for a change from before hydration that is %s',
+    async kind => {
+      let setOther;
+      function App() {
+        const [text, setText] = React.useState('');
+        const [other, _setOther] = React.useState('a');
+        setOther = _setOther;
+        const changed = text !== '';
+        const onChange = () => {};
+        return (
+          <>
+            <input
+              id="text"
+              value={text}
+              onChange={e => setText(e.target.value)}
+            />
+            <form>
+              <input
+                id="a"
+                type="radio"
+                name="radio"
+                checked={other === 'a'}
+                onChange={onChange}
+              />
+              {kind === 'removed' && changed ? null : (
+                <input
+                  id="b"
+                  type="radio"
+                  name="radio"
+                  disabled={kind === 'disabled' && changed}
+                  checked={other === 'b'}
+                  onChange={onChange}
+                />
+              )}
+            </form>
+            <form>
+              <input
+                id="c"
+                type="radio"
+                name="radio"
+                checked={!changed}
+                onChange={onChange}
+              />
+              <input
+                id="d"
+                type="radio"
+                name="radio"
+                checked={changed}
+                onChange={onChange}
+              />
+            </form>
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('text').value = 'hi';
+      find('b').checked = true;
+      if (kind === 'not reaching React') {
+        find('b').addEventListener('click', e => e.stopPropagation());
+      }
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      expect(find('text').value).toBe('hi');
+      expect(find('a').checked).toBe(true);
+      expect(find('c').checked).toBe(false);
+      expect(find('d').checked).toBe(true);
+      // Nothing waits anymore.
+      if (kind !== 'removed') {
+        await act(() => setOther('b'));
+        expect(find('b').checked).toBe(true);
+      }
+    },
+  );
 });

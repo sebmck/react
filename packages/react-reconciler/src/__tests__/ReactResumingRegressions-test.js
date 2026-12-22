@@ -852,6 +852,303 @@ describe('ReactResumingRegressions', () => {
     expect(refB.current).not.toBe(null);
   });
 
+  it('updates a reader that was mounted while a finished context change was paused', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const row = <Row />;
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <Context value={value}>
+          <div>{row}</div>
+        </Context>
+      );
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    // Nothing read the context when this got to the provider.
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    expect(root).toMatchRenderedOutput(<div>0</div>);
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(<div>1</div>);
+  });
+
+  it('updates a new reader that a finished provider has no fiber for', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setText;
+    function Reader() {
+      return React.useContext(Context);
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Reader /> : null;
+    }
+    const children = [
+      <div key="row">
+        <Row />
+      </div>,
+      // This one needs a fiber when the context changes, so the provider has one too.
+      <React.Activity key="hidden" mode="hidden">
+        <b />
+      </React.Activity>,
+    ];
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return <Context value={value}>{children}</Context>;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>0</div>
+        <b hidden={true} />
+      </>,
+    );
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>1</div>
+        <b hidden={true} />
+      </>,
+    );
+  });
+
+  it('continues after a provider with a new value was removed', async () => {
+    const Context = React.createContext(0);
+    let setValue;
+    let setShow;
+    let setIsRemoved;
+    let setText;
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <b /> : null;
+    }
+    const row = <Row />;
+    function Provider({value}) {
+      const [isRemoved, _setIsRemoved] = useState(false);
+      setIsRemoved = _setIsRemoved;
+      return (
+        <div>{isRemoved ? null : <Context value={value}>{row}</Context>}</div>
+      );
+    }
+    function App() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <p>
+          <Provider value={value} />
+        </p>
+      );
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+
+    startTransition(() => {
+      setValue(1);
+      setText('B');
+    });
+    await waitFor(['B1']);
+    ReactNoop.flushSync(() => setShow(true));
+    ReactNoop.flushSync(() => setIsRemoved(true));
+    // If this threw, it would start over.
+    await waitForAll(['B2']);
+    expect(root).toMatchRenderedOutput(
+      <p>
+        <div />
+      </p>,
+    );
+  });
+
+  it.each(['context', 'context as a child', 'store'])(
+    'updates a new reader of a %s that changed while it was paused',
+    async kind => {
+      const Context = React.createContext(0);
+      let value = 0;
+      const listeners = new Set();
+      function subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+      let setValue;
+      let setShow;
+      let setText;
+      function Reader() {
+        return kind === 'store'
+          ? React.useSyncExternalStore(subscribe, () => value)
+          : React.useContext(Context);
+      }
+      function Row({show}) {
+        return (
+          <p>
+            {show ? (
+              kind === 'context as a child' ? (
+                <b>{Context}</b>
+              ) : (
+                <b>
+                  <Reader />
+                </b>
+              )
+            ) : null}
+          </p>
+        );
+      }
+      function Rows() {
+        const [show, _setShow] = useState(false);
+        setShow = _setShow;
+        return (
+          <div>
+            <Row show={show} />
+          </div>
+        );
+      }
+      const rows = <Rows />;
+      function App() {
+        const [state, _setState] = useState(0);
+        setValue = _setState;
+        return <Context value={state}>{rows}</Context>;
+      }
+      function Text({text}) {
+        Scheduler.log(text);
+        return null;
+      }
+      function Texts() {
+        const [text, _setText] = useState('A');
+        setText = _setText;
+        return (
+          <>
+            <Text text={text + 1} />
+            <Text text={text + 2} />
+          </>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() =>
+        root.render(
+          <>
+            <App />
+            <Texts />
+          </>,
+        ),
+      );
+      assertLog(['A1', 'A2']);
+
+      startTransition(() => {
+        setShow(true);
+        setText('B');
+      });
+      await waitFor(['B1']);
+      ReactNoop.flushSync(() => {
+        value = 1;
+        listeners.forEach(listener => listener());
+        setValue(1);
+      });
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>
+            <b>1</b>
+          </p>
+        </div>,
+      );
+    },
+  );
+
   describe('with several paused renders or updates in between', () => {
     function createApp() {
       const app = {log: [], suspended: new Map()};

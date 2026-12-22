@@ -51,6 +51,9 @@ import {
   attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
+import {isSameField} from '../client/inputValueTracking';
+import {enqueueStateRestore} from './ReactDOMControlledComponent';
+import {batchedUpdates} from './ReactDOMUpdateBatching';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 
 // TODO: Upgrade this definition once we're on a newer version of Flow that
@@ -289,6 +292,11 @@ function replayUnblockedEvents() {
     let target = queuedChangeEventTargets.shift();
     while (target !== undefined) {
       replayChangeEvent(target);
+      if (fieldsToRestore.size > 0) {
+        // The event may not have got to React, for example if the field was removed or
+        // disabled by an event before it. And it only restores its own radio group.
+        batchedUpdates(restoreFields);
+      }
       target = queuedChangeEventTargets.shift();
     }
   }
@@ -309,6 +317,26 @@ export function queueChangeEvent(target: EventTarget): void {
       hasScheduledReplayAttempt = true;
     }
   }
+}
+
+// The fields that weren't written because of an event that's still in the queue.
+const fieldsToRestore: Set<Node> = new Set();
+
+function restoreFields(): void {
+  fieldsToRestore.forEach(enqueueStateRestore);
+  fieldsToRestore.clear();
+}
+
+// Whether React still has to tell the app that this field changed before hydration. If
+// so, the field can't be written now, and is restored after that.
+export function waitForQueuedChangeEvent(node: any): boolean {
+  const isQueued = queuedChangeEventTargets.some(target =>
+    isSameField(target, node),
+  );
+  if (isQueued) {
+    fieldsToRestore.add(node);
+  }
+  return isQueued;
 }
 
 function scheduleCallbackIfUnblocked(

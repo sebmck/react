@@ -36,6 +36,7 @@ import {
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {
+  Added,
   forEachDirectUpdate,
   hasDirectUpdates,
   takeOutdatedUpdates,
@@ -46,6 +47,7 @@ import {getIsHydrating} from './ReactFiberHydrationContext';
 import {
   checkIfContextChanged,
   hasChangedProvider,
+  providesChangedContext,
 } from './ReactFiberNewContext';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
@@ -767,8 +769,13 @@ function markOutdatedReadsInTree(
     if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
       markChanged(root, node, change);
     }
-    forEachDirectUpdate(node, (fiber, nextProps, work) => {
-      if (work !== null && readsChangedContext(work, changedContexts)) {
+    forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
+      if (addedOrRemoved === Added) {
+        if (anyReadsChangedContext(fiber, changedContexts)) {
+          // It was created with the old value, so its parent has to add it again.
+          markChanged(root, nextProps, change);
+        }
+      } else if (work !== null && readsChangedContext(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -786,6 +793,24 @@ function markOutdatedReadsInTree(
       }
     }
   }
+}
+
+// The same for a new node, and everything in it.
+function anyReadsChangedContext(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  if (readsChangedContext(fiber, changedContexts)) {
+    return true;
+  }
+  let child = fiber.child;
+  while (child !== null) {
+    if (anyReadsChangedContext(child, changedContexts)) {
+      return true;
+    }
+    child = child.sibling;
+  }
+  return false;
 }
 
 function readsChangedContext(
@@ -1259,12 +1284,20 @@ function findOutdatedChildren(
   since: number,
   renderLanes: Lanes,
 ): OutdatedChildren | null {
-  return takeOutdatedUpdates(
-    workInProgress,
-    fiber =>
-      readNodeChanges(root, fiber).self > since ||
-      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes),
-  );
+  return takeOutdatedUpdates(workInProgress, (fiber, nextProps) => {
+    const changes = readNodeChanges(root, fiber);
+    return (
+      changes.self > since ||
+      // Something in it may read the context since, and only knows the old value.
+      (changes.below > since &&
+        fiber.tag === ContextProvider &&
+        nextProps !== null &&
+        // If it was removed since, it has no props anymore.
+        fiber.memoizedProps !== null &&
+        !is(fiber.memoizedProps.value, nextProps.value)) ||
+      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
+    );
+  });
 }
 
 export const RenderNormally = 0;
@@ -1442,7 +1475,9 @@ export function getResumedWorkStatus(
     ((isShared ||
       hasPartialChildren(workInProgress) ||
       hasDirectUpdates(workInProgress)) &&
-      !canAddChildrenWithWork(workInProgress, renderLanes))
+      (!canAddChildrenWithWork(workInProgress, renderLanes) ||
+        // Something in a child that it left out may read the context since.
+        (changes.below > since && providesChangedContext(workInProgress))))
   ) {
     collectChildrenToReuse(workInProgress);
     renderedAt.set(workInProgress, lastChange);

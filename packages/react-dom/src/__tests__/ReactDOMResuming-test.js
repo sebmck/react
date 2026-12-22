@@ -583,4 +583,60 @@ describe('ReactDOMResuming', () => {
     expect(reader.seen.length).toBeGreaterThan(3);
     expectSameAsPage(reader.seen);
   });
+
+  it('updates the status of a form in what was mounted while its action finished', async () => {
+    let setShow;
+    let setText;
+    let finish;
+    function Status() {
+      return ReactDOM.useFormStatus().pending ? 'pending' : 'idle';
+    }
+    function Row() {
+      const [show, _setShow] = useState(false);
+      setShow = _setShow;
+      return show ? <Status /> : null;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return null;
+    }
+    function Texts() {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      return (
+        <>
+          <Text text={text + 1} />
+          <Text text={text + 2} />
+        </>
+      );
+    }
+    async function action() {
+      await new Promise(resolve => (finish = resolve));
+      startTransition(() => setText('B'));
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <>
+          <form action={action}>
+            <p>
+              <Row />
+            </p>
+            <div>
+              <Status />
+            </div>
+          </form>
+          <Texts />
+        </>,
+      ),
+    );
+    assertLog(['A1', 'A2']);
+    await act(() => container.querySelector('form').requestSubmit());
+    finish();
+    await waitFor(['B1']);
+    ReactDOM.flushSync(() => setShow(true));
+    expect(container.textContent).toBe('pendingpending');
+    await waitForAll(['B2']);
+    expect(container.textContent).toBe('idleidle');
+  });
 });
