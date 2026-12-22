@@ -936,6 +936,16 @@ function isHookName(functionName: void | string): boolean {
   );
 }
 
+function isSameCall(a: void | ParsedStackFrame, b: ParsedStackFrame): boolean {
+  // Not the source, because that has the name of what the function was called on.
+  return (
+    a !== undefined &&
+    a.fileName === b.fileName &&
+    a.lineNumber === b.lineNumber &&
+    a.columnNumber === b.columnNumber
+  );
+}
+
 function findPrimitiveIndex(hookStack: ParsedStackFrame[], hook: HookLogEntry) {
   const stackCache = getPrimitiveStackCache();
   const primitiveStack = stackCache.get(hook.primitive);
@@ -957,7 +967,9 @@ function findPrimitiveIndex(hookStack: ParsedStackFrame[], hook: HookLogEntry) {
         const {functionName} = hookStack[i];
         if (
           isReactWrapper(functionName, hook.dispatcherHookName) ||
-          (i === 1 && !isHookName(functionName))
+          (i > 0 &&
+            isSameCall(primitiveStack[i - 1], hookStack[i - 1]) &&
+            !isHookName(functionName))
         ) {
           i++;
         }
