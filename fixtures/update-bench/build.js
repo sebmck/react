@@ -44,6 +44,9 @@ function linkPackages(from, to) {
   }
 }
 
+// React's packages don't need these, and they're two thirds of all files.
+const NEEDED_FILES = ['.', ':(exclude)compiler', ':(exclude)fixtures'];
+
 // Lists the files of a commit, or those that are in the checkout now.
 function copySource(folder, commit) {
   const git = (args, options) =>
@@ -53,12 +56,15 @@ function copySource(folder, commit) {
       ...options,
     });
   if (commit !== undefined) {
-    const archive = git(['archive', commit]);
+    const archive = git(['archive', commit, '--', ...NEEDED_FILES]);
     execFileSync('tar', ['-x', '-C', folder], {input: archive});
     return;
   }
   const files = git(
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    [
+      ...['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--'],
+      ...NEEDED_FILES,
+    ],
     {encoding: 'utf8'}
   );
   for (const file of new Set(files.split('\0'))) {
