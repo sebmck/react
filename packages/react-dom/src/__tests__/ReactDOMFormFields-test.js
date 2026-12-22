@@ -435,4 +435,40 @@ describe('ReactDOMFormFields', () => {
     await render(NaN);
     expect(node.value).toBe('');
   });
+
+  // Regression test for #6951
+  it('does not lose a change of a select if focusing it updates the state', async () => {
+    function App() {
+      const [value, setValue] = React.useState(['a']);
+      const [focused, setFocused] = React.useState(0);
+      return (
+        <select
+          id="select"
+          multiple={true}
+          value={focused === 2 ? ['a'] : [...value]}
+          onFocus={() => ReactDOM.flushSync(() => setFocused(n => n + 1))}
+          onChange={e =>
+            setValue(Array.from(e.target.selectedOptions, it => it.value))
+          }>
+          <option>a</option>
+          <option>b</option>
+        </select>
+      );
+    }
+    await act(() => root.render(<App />));
+    const select = find('select');
+    // Firefox selects the option before the focus event.
+    await act(() => {
+      select.value = 'b';
+      select.dispatchEvent(new Event('focusin', {bubbles: true}));
+    });
+    await act(() => select.dispatchEvent(new Event('change', {bubbles: true})));
+    expect(select.value).toBe('b');
+
+    // If the event does change the value, it's written.
+    await act(() =>
+      select.dispatchEvent(new Event('focusin', {bubbles: true})),
+    );
+    expect(select.value).toBe('a');
+  });
 });
