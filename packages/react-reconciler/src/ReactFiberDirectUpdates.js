@@ -636,11 +636,10 @@ function pushUpdate(
     if ((flags & Update) !== NoFlags) {
       flagsOfUpdates |= Callback | HostUpdate;
     }
-    flagsOfUpdates |= flags & Passive;
+    flagsOfUpdates |= flags & (Passive | StoreConsistency);
     // This is for what's inside of the owner. It can mean something else for itself.
     staticFlagsOfUpdates |=
-      (flags & StaticMask & ~fiber.flags) |
-      (flags & (Snapshot | StoreConsistency));
+      (flags & StaticMask & ~fiber.flags) | (flags & Snapshot);
   }
   return UpdatedDirectly;
 }

@@ -1731,7 +1731,7 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
   workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot | StoreConsistency
+    ? StaticMask | Snapshot
     : NoFlags;
   while (child !== null) {
     keptFibers.add(child);

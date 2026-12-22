@@ -1681,8 +1681,9 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
       // Found an inconsistent store.
       return false;
     }
-    if ((node.subtreeFlags & StoreConsistency) !== NoFlags) {
-      // What was updated without a fiber.
+    if ((node.flags & StoreConsistency) !== NoFlags) {
+      // What was updated without a fiber. That isn't in subtreeFlags, because the children
+      // can still be what's on the page, with the values from before.
       let update = getFirstUpdate(node);
       for (; update !== null; update = update.next) {
         const {fiber, change, work} = update;

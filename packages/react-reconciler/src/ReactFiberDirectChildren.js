@@ -395,8 +395,8 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
     if ((flags & (Update | Ref)) !== NoFlags) {
       workInProgress.flags |= Callback;
     }
-    workInProgress.flags |= flags & Passive;
-    workInProgress.subtreeFlags |= flags & (StaticMask | StoreConsistency);
+    workInProgress.flags |= flags & (Passive | StoreConsistency);
+    workInProgress.subtreeFlags |= flags & StaticMask;
   });
   return didCreateAll;
 }

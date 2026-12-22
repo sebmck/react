@@ -3381,6 +3381,34 @@ describe('ReactDOMDirectUpdates', () => {
       expect(fibers).toBe(0);
     });
 
+    it('does not compare what they had read before this update', async () => {
+      // If that changed since, it would render everything again without a pause.
+      const steps = [];
+      const ReaderOfStep = ({step}) => {
+        React.useSyncExternalStore(noSubscription, () => {
+          steps.push(step);
+          return value;
+        });
+        return <b title={step} />;
+      };
+      const Page = ({step}) => (
+        <p>
+          <ReaderOfStep step={step} />
+        </p>
+      );
+      await render(<Page step={0} />);
+      await act(() =>
+        React.startTransition(() => root.render(<Page step={1} />)),
+      );
+      steps.length = 0;
+      value = 'b';
+      await act(() =>
+        React.startTransition(() => root.render(<Page step={2} />)),
+      );
+      expect(container.innerHTML).toBe('<p><b title="2"></b></p>');
+      expect(new Set(steps)).toEqual(new Set([2]));
+    });
+
     [1, 2].forEach(count => {
       it(`never shows two values if it ${
         count === 1 ? 'updates' : 'adds'
