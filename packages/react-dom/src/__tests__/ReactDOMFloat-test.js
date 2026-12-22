@@ -10467,4 +10467,29 @@ background-color: green;
       expect(document.body.textContent).toContain('content');
     });
   });
+
+  // https://github.com/react/react/issues/38359
+  it('can unmount a hoistable that something else removed from the head', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    await clientAct(() => {
+      root.render(
+        <div>
+          <link rel="icon" href="icon.png" />
+          <meta name="description" content="a page" />
+        </div>,
+      );
+    });
+    document.head.querySelector('link').remove();
+
+    await clientAct(() => {
+      root.render(
+        <div>
+          <title>next page</title>
+        </div>,
+      );
+    });
+    expect(getMeaningfulChildren(document.head)).toEqual(
+      <title>next page</title>,
+    );
+  });
 });

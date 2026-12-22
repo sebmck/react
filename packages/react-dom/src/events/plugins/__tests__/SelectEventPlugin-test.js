@@ -218,4 +218,80 @@ describe('SelectEventPlugin', () => {
 
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  async function renderIntoDocument(onSelect) {
+    const doc = document.implementation.createHTMLDocument();
+    const iframe = document.createElement('iframe');
+    container.appendChild(iframe);
+    const iframeDocument = iframe.contentDocument;
+    iframeDocument.replaceChild(
+      iframeDocument.importNode(doc.documentElement, true),
+      iframeDocument.documentElement,
+    );
+    const root = ReactDOMClient.createRoot(iframeDocument);
+    await act(() => {
+      root.render(
+        <html>
+          <head />
+          <body>
+            <input type="text" defaultValue="hello" onSelect={onSelect} />
+          </body>
+        </html>,
+      );
+    });
+    return iframeDocument;
+  }
+
+  // https://github.com/react/react/issues/37695
+  it('handles selectionchange if the root is the document', async () => {
+    const onSelect = jest.fn();
+    const doc = await renderIntoDocument(onSelect);
+    doc.querySelector('input').focus();
+    expect(onSelect).toHaveBeenCalledTimes(0);
+
+    doc.dispatchEvent(new Event('selectionchange'));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles selectionchange that starts at the input', async () => {
+    const onSelect = jest.fn();
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(<input type="text" onSelect={onSelect} />);
+    });
+    const node = container.firstChild;
+    node.focus();
+
+    // Browsers fire it at the text control, from where it bubbles to the document.
+    node.dispatchEvent(new Event('selectionchange', {bubbles: true}));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0].target).toBe(node);
+  });
+
+  // https://github.com/react/react/issues/38176
+  ['open', 'closed'].forEach(mode => {
+    it(`works inside of a shadow root that is ${mode}`, async () => {
+      const onSelect = jest.fn();
+      const shadowRoot = container.attachShadow({mode});
+      const root = ReactDOMClient.createRoot(shadowRoot);
+      await act(() => {
+        root.render(
+          <input type="text" defaultValue="hello" onSelect={onSelect} />,
+        );
+      });
+      const node = shadowRoot.firstChild;
+      node.focus();
+      node.setSelectionRange(0, 1);
+      node.dispatchEvent(
+        new KeyboardEvent('keyup', {bubbles: true, composed: true}),
+      );
+      expect(onSelect).toHaveBeenCalledTimes(1);
+
+      // Nothing was selected since then.
+      node.dispatchEvent(
+        new KeyboardEvent('keyup', {bubbles: true, composed: true}),
+      );
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+  });
 });

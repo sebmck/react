@@ -93,7 +93,6 @@ function extractEvents(
       // If the event has no props, there's no prop with this name either.
       inCapturePhase ? (reactName || '') + 'Capture' : null,
       inCapturePhase ? null : reactName,
-      null,
       accumulateTargetOnly,
       nativeEvent,
     );

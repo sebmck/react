@@ -496,6 +496,10 @@ function setProp(
       // Noop
       return;
     }
+    case 'popover':
+      listenToNonDelegatedEvent('beforetoggle', domElement);
+      listenToNonDelegatedEvent('toggle', domElement);
+    // Fallthrough
     default: {
       if (isCustom) {
         if (!registrationNameDependencies.hasOwnProperty(key)) {
@@ -608,6 +612,7 @@ function setBuiltInProp(
       // We could have excluded it in the property list instead of
       // adding a special case here, but then it wouldn't be emitted
       // on server rendering (but we *do* want to emit it in SSR).
+      updateAutoFocusAttribute(domElement, value);
       trackHostMutation();
       return;
     }
@@ -779,6 +784,7 @@ function setBuiltInProp(
       break;
     }
     // Boolean
+    case 'credentialless':
     case 'inert': {
       if (__DEV__) {
         if (value === '' && !didWarnForNewBooleanPropsWithEmptyValue[key]) {
@@ -798,7 +804,6 @@ function setBuiltInProp(
     case 'async':
     case 'autoPlay':
     case 'controls':
-    case 'credentialless':
     case 'default':
     case 'defer':
     case 'disabled':
@@ -850,10 +855,6 @@ function setBuiltInProp(
       }
       break;
     }
-    case 'popover':
-      listenToNonDelegatedEvent('beforetoggle', domElement);
-      listenToNonDelegatedEvent('toggle', domElement);
-      break;
     case 'xlinkHref':
       setURLAttribute(domElement, key, value);
       return;
@@ -917,6 +918,19 @@ function setBuiltInProp(
   }
   setValueForAttribute(domElement, attributeName, value);
   trackHostMutation();
+}
+
+// Opening a dialog or a popover focuses the element in it that has this attribute. By
+// then, it's too late for the focus() that React calls when the element mounts.
+export function updateAutoFocusAttribute(
+  domElement: Element,
+  value: mixed,
+): void {
+  if (!isTruthyValue(value)) {
+    domElement.removeAttribute('autofocus');
+  } else if (domElement.closest('dialog,[popover]') !== null) {
+    domElement.setAttribute('autofocus', '');
+  }
 }
 
 // These must not allow javascript: URLS.
@@ -1134,6 +1148,53 @@ export function clearSingletonProperties(
   setChangedProps(domElement, tag, props, emptyProps);
 }
 
+function isControlled(props: Object): boolean {
+  return props.type === 'checkbox' || props.type === 'radio'
+    ? props.checked != null
+    : props.value != null;
+}
+
+function validateControlledChangeInDevelopment(
+  tag: string,
+  lastProps: Object,
+  nextProps: Object,
+): void {
+  if (__DEV__) {
+    if (tag !== 'input' && tag !== 'textarea') {
+      return;
+    }
+    const wasControlled = isControlled(lastProps);
+    if (wasControlled === isControlled(nextProps)) {
+      return;
+    }
+    if (wasControlled) {
+      if (!didWarnControlledToUncontrolled) {
+        didWarnControlledToUncontrolled = true;
+        console.error(
+          'A component is changing a controlled %s to be uncontrolled. ' +
+            'This is likely caused by the value changing from a defined to ' +
+            'undefined, which should not happen. ' +
+            'Decide between using a controlled or uncontrolled %s ' +
+            'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
+          tag,
+          tag,
+        );
+      }
+    } else if (!didWarnUncontrolledToControlled) {
+      didWarnUncontrolledToControlled = true;
+      console.error(
+        'A component is changing an uncontrolled %s to be controlled. ' +
+          'This is likely caused by the value changing from undefined to ' +
+          'a defined value, which should not happen. ' +
+          'Decide between using a controlled or uncontrolled %s ' +
+          'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
+        tag,
+        tag,
+      );
+    }
+  }
+}
+
 export function updateProperties(
   domElement: Element,
   tag: string,
@@ -1145,49 +1206,10 @@ export function updateProperties(
   }
 
   setChangedProps(domElement, tag, lastProps, nextProps);
+  validateControlledChangeInDevelopment(tag, lastProps, nextProps);
 
   switch (tag) {
     case 'input':
-      if (__DEV__) {
-        const wasControlled =
-          lastProps.type === 'checkbox' || lastProps.type === 'radio'
-            ? lastProps.checked != null
-            : lastProps.value != null;
-        const isControlled =
-          nextProps.type === 'checkbox' || nextProps.type === 'radio'
-            ? nextProps.checked != null
-            : nextProps.value != null;
-
-        if (
-          !wasControlled &&
-          isControlled &&
-          !didWarnUncontrolledToControlled
-        ) {
-          console.error(
-            'A component is changing an uncontrolled input to be controlled. ' +
-              'This is likely caused by the value changing from undefined to ' +
-              'a defined value, which should not happen. ' +
-              'Decide between using a controlled or uncontrolled input ' +
-              'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
-          );
-          didWarnUncontrolledToControlled = true;
-        }
-        if (
-          wasControlled &&
-          !isControlled &&
-          !didWarnControlledToUncontrolled
-        ) {
-          console.error(
-            'A component is changing a controlled input to be uncontrolled. ' +
-              'This is likely caused by the value changing from a defined to ' +
-              'undefined, which should not happen. ' +
-              'Decide between using a controlled or uncontrolled input ' +
-              'element for the lifetime of the component. More info: https://react.dev/link/controlled-components',
-          );
-          didWarnControlledToUncontrolled = true;
-        }
-      }
-
       // Update the wrapper around inputs *after* updating props. This has to
       // happen after updating the rest of props. Otherwise HTML5 input validations
       // raise warnings and prevent the new value from being assigned.
@@ -2079,7 +2101,6 @@ function diffHydratedGenericElement(
       case 'async':
       case 'autoPlay':
       case 'controls':
-      case 'credentialless':
       case 'default':
       case 'defer':
       case 'disabled':
@@ -2257,6 +2278,7 @@ function diffHydratedGenericElement(
           serverDifferences,
         );
         continue;
+      case 'credentialless':
       case 'inert':
         if (__DEV__) {
           if (
@@ -2401,6 +2423,21 @@ export function hydrateProperties(
   }
 
   return true;
+}
+
+// Adds the listeners for a custom element's own events. React doesn't listen to these at
+// the root, because it only knows their names once an element uses them.
+export function listenToCustomEvents(domElement: Element, props: Object): void {
+  for (const propKey in props) {
+    if (
+      propKey.startsWith('on') &&
+      typeof props[propKey] === 'function' &&
+      props.hasOwnProperty(propKey) &&
+      !registrationNameDependencies.hasOwnProperty(propKey)
+    ) {
+      setValueForPropertyOnCustomComponent(domElement, propKey, props[propKey]);
+    }
+  }
 }
 
 export function diffHydratedProperties(

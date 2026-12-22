@@ -6,17 +6,10 @@
  */
 
 import getActiveElement from './getActiveElement';
+import getNodeName from './getNodeName';
 
 import {getOffsets, setOffsets} from './ReactDOMSelection';
 import {ELEMENT_NODE} from './HTMLNodeType';
-
-function isInDocument(node) {
-  return (
-    node &&
-    node.ownerDocument &&
-    node.ownerDocument.documentElement.contains(node)
-  );
-}
 
 function isSameOriginFrame(iframe) {
   try {
@@ -42,13 +35,24 @@ function getActiveElementDeep(containerInfo) {
       ? containerInfo.ownerDocument.defaultView
       : window;
   let element = getActiveElement(win.document);
-  while (element instanceof win.HTMLIFrameElement) {
-    if (isSameOriginFrame(element)) {
+  // If something in a shadow root has the focus, everything outside only sees the element
+  // that has the shadow root. A closed one can only be found from the inside.
+  const root = containerInfo != null ? containerInfo.getRootNode() : null;
+  if (root !== null && root.host && root.activeElement) {
+    element = root.activeElement;
+  }
+  while (element) {
+    if (element instanceof win.HTMLIFrameElement) {
+      if (!isSameOriginFrame(element)) {
+        break;
+      }
       win = element.contentWindow;
+      element = getActiveElement(win.document);
+    } else if (element.shadowRoot && element.shadowRoot.activeElement) {
+      element = element.shadowRoot.activeElement;
     } else {
-      return element;
+      break;
     }
-    element = getActiveElement(win.document);
   }
   return element;
 }
@@ -66,7 +70,7 @@ function getActiveElementDeep(containerInfo) {
  * and `selectionEnd` rows.
  */
 export function hasSelectionCapabilities(elem) {
-  const nodeName = elem && elem.nodeName && elem.nodeName.toLowerCase();
+  const nodeName = elem && getNodeName(elem);
   return (
     nodeName &&
     ((nodeName === 'input' &&
@@ -99,7 +103,11 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
   const curFocusedElem = getActiveElementDeep(containerInfo);
   const priorFocusedElem = priorSelectionInformation.focusedElem;
   const priorSelectionRange = priorSelectionInformation.selectionRange;
-  if (curFocusedElem !== priorFocusedElem && isInDocument(priorFocusedElem)) {
+  if (
+    curFocusedElem !== priorFocusedElem &&
+    priorFocusedElem &&
+    priorFocusedElem.isConnected
+  ) {
     if (
       priorSelectionRange !== null &&
       hasSelectionCapabilities(priorFocusedElem)
@@ -110,7 +118,8 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
     // Focusing a node can change the scroll position, which is undesirable
     const ancestors = [];
     let ancestor = priorFocusedElem;
-    while ((ancestor = ancestor.parentNode)) {
+    // The parent of a shadow root is the element that has it.
+    while ((ancestor = ancestor.parentNode || ancestor.host)) {
       if (ancestor.nodeType === ELEMENT_NODE) {
         ancestors.push({
           element: ancestor,

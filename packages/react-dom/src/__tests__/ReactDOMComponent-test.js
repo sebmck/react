@@ -3892,4 +3892,71 @@ describe('ReactDOMComponent', () => {
       expect(typeof portalContainer.onclick).toBe('function');
     });
   });
+
+  // https://github.com/react/react/issues/23301
+  describe('autoFocus in a dialog', () => {
+    async function getAutoFocused(element, container) {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => {
+        root.render(element);
+      });
+      return Array.from(container.querySelectorAll('[autofocus]'), node =>
+        node.nodeName.toLowerCase(),
+      );
+    }
+
+    it('sets the attribute, so that the browser finds it when the dialog opens', async () => {
+      const container = document.createElement('div');
+      expect(
+        await getAutoFocused(
+          <dialog>
+            <input />
+            <p>
+              <button autoFocus={true} />
+            </p>
+          </dialog>,
+          container,
+        ),
+      ).toEqual(['button']);
+    });
+
+    it('sets the attribute in a popover, and on elements that React does not focus', async () => {
+      const container = document.createElement('div');
+      expect(
+        await getAutoFocused(
+          <div popover="auto">
+            <a href="#top" autoFocus={true} />
+          </div>,
+          container,
+        ),
+      ).toEqual(['a']);
+    });
+
+    it('does not set the attribute outside of a dialog', async () => {
+      const container = document.createElement('div');
+      expect(
+        await getAutoFocused(<input autoFocus={true} />, container),
+      ).toEqual([]);
+    });
+
+    it('updates the attribute', async () => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const App = ({first}) => (
+        <dialog>
+          <input autoFocus={first} />
+          <input autoFocus={!first} />
+        </dialog>
+      );
+      await act(() => {
+        root.render(<App first={true} />);
+      });
+      const [a, b] = container.querySelectorAll('input');
+      expect([a.autofocus, b.autofocus]).toEqual([true, false]);
+      await act(() => {
+        root.render(<App first={false} />);
+      });
+      expect([a.autofocus, b.autofocus]).toEqual([false, true]);
+    });
+  });
 });

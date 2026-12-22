@@ -762,7 +762,8 @@ export function listenToFormSubmissionsForReplaying() {
     }
     const form = event.target;
     const submitter = event['submitter'];
-    let action = form.action;
+    // Not form.action, because that's the field with the name "action" if there is one.
+    let action = form.getAttribute('action');
     let formDataSubmitter = submitter;
     if (submitter) {
       const submitterAction = submitter.getAttribute('formAction');

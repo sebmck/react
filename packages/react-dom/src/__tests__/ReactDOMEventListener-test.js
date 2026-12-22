@@ -1439,4 +1439,192 @@ describe('ReactDOMEventListener', () => {
       container.remove();
     }
   });
+
+  // https://github.com/react/react/issues/37695
+  it('should dispatch events if the document is a root that was created after another one', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    try {
+      const doc = iframe.contentDocument;
+      const widget = ReactDOMClient.createRoot(doc.createElement('div'));
+      await act(() => {
+        widget.render(<span />);
+      });
+
+      const onClick = jest.fn();
+      const root = ReactDOMClient.createRoot(doc);
+      await act(() => {
+        root.render(
+          <html>
+            <head />
+            <body>
+              <button onClick={onClick}>click me</button>
+            </body>
+          </html>,
+        );
+      });
+      doc.querySelector('button').click();
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeChild(iframe);
+    }
+  });
+
+  // https://github.com/react/react/issues/7711
+  it('should not dispatch clicks to buttons that a fieldset disables', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    function App({disabled}) {
+      return (
+        <fieldset disabled={disabled} onMouseDown={() => log.push('fieldset')}>
+          <legend>
+            <button onMouseDown={() => log.push('legend button')}>
+              <span id="in-legend" />
+            </button>
+          </legend>
+          <button
+            onMouseDown={() => log.push('button')}
+            onMouseDownCapture={() => log.push('button capture')}>
+            <span id="in-button" onMouseDown={() => log.push('span')} />
+          </button>
+        </fieldset>
+      );
+    }
+    function press(id) {
+      log.length = 0;
+      document
+        .getElementById(id)
+        .dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+      return log.slice();
+    }
+    try {
+      await act(() => {
+        root.render(<App disabled={true} />);
+      });
+      expect(press('in-button')).toEqual(['span', 'fieldset']);
+      // The controls in the first legend stay enabled.
+      expect(press('in-legend')).toEqual(['legend button', 'fieldset']);
+
+      await act(() => {
+        root.render(<App disabled={false} />);
+      });
+      expect(press('in-button')).toEqual([
+        'button capture',
+        'span',
+        'button',
+        'fieldset',
+      ]);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
+
+  // https://github.com/react/react/issues/21559
+  it('should ignore an event of a text that was removed by an earlier listener', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    const onClick = jest.fn();
+    const errors = [];
+    const onError = event => {
+      event.preventDefault();
+      errors.push(event.message);
+    };
+    window.addEventListener('error', onError);
+    try {
+      await act(() => {
+        root.render(
+          <div onClick={onClick}>
+            {'some '}
+            {'text'}
+          </div>,
+        );
+      });
+      const text = container.firstChild.lastChild;
+      text.addEventListener('click', () => {
+        root.unmount();
+        text.remove();
+      });
+      text.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(errors).toEqual([]);
+      expect(onClick).toHaveBeenCalledTimes(0);
+    } finally {
+      window.removeEventListener('error', onError);
+      document.body.removeChild(container);
+    }
+  });
+
+  // https://github.com/react/react/issues/24136
+  it('should not dispatch an event twice if it comes from a portal into a shadow root', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const button = React.createRef();
+    function App() {
+      const [shadowRoot, setShadowRoot] = React.useState(null);
+      const host = React.useCallback(node => {
+        if (node !== null) {
+          setShadowRoot(node.shadowRoot || node.attachShadow({mode: 'open'}));
+        }
+      }, []);
+      return (
+        <div
+          onClick={() => log.push('div')}
+          onClickCapture={() => log.push('div capture')}>
+          <p id="host" ref={host} />
+          {shadowRoot !== null &&
+            ReactDOM.createPortal(<button ref={button} />, shadowRoot)}
+        </div>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    try {
+      await act(() => {
+        root.render(<App />);
+      });
+      button.current.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, composed: true}),
+      );
+      expect(log).toEqual(['div capture', 'div']);
+
+      // The host itself isn't a part of the portal.
+      log.length = 0;
+      document
+        .getElementById('host')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      expect(log).toEqual(['div capture', 'div']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
+
+  it('should dispatch events from another root in a shadow root to the outer root', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const host = React.createRef();
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <div onClick={() => log.push('outer')}>
+            <p ref={host} />
+          </div>,
+        );
+      });
+      const shadowRoot = host.current.attachShadow({mode: 'open'});
+      await act(() => {
+        ReactDOMClient.createRoot(shadowRoot).render(
+          <button onClick={() => log.push('inner')} />,
+        );
+      });
+      shadowRoot.firstChild.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, composed: true}),
+      );
+      expect(log).toEqual(['inner', 'outer']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });

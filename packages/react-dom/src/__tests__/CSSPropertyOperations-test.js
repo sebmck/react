@@ -287,4 +287,38 @@ describe('CSSPropertyOperations', () => {
 
     expect(container.children[0].style.getPropertyValue('--foo')).toEqual('5');
   });
+
+  // https://github.com/react/react/issues/38042
+  // https://github.com/react/react/issues/38351
+  it('should not add units to properties that only accept plain numbers', async () => {
+    const style = {
+      fontSizeAdjust: 0.5,
+      hyphenateLimitChars: 6,
+      hyphenateLimitLines: 2,
+      initialLetter: 3,
+      maskBorderOutset: 1,
+      maskBorderSlice: 30,
+      maskBorderWidth: 2,
+      mathDepth: 1,
+      readingOrder: 1,
+      shapeImageThreshold: 0.5,
+      WebkitInitialLetter: 3,
+    };
+    expect(ReactDOMServer.renderToStaticMarkup(<div style={style} />)).toBe(
+      '<div style="font-size-adjust:0.5;hyphenate-limit-chars:6;' +
+        'hyphenate-limit-lines:2;initial-letter:3;mask-border-outset:1;' +
+        'mask-border-slice:30;mask-border-width:2;math-depth:1;' +
+        'reading-order:1;shape-image-threshold:0.5;-webkit-initial-letter:3"></div>',
+    );
+
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(<div style={style} />);
+    });
+    // jsdom doesn't know these properties, so they're ordinary ones on its object.
+    for (const name in style) {
+      expect(container.firstChild.style[name]).toBe(String(style[name]));
+    }
+  });
 });

@@ -91,6 +91,8 @@ import type {SingletonType} from './ReactDOMComponent';
 import {
   setInitialProperties,
   updateProperties,
+  updateAutoFocusAttribute,
+  listenToCustomEvents,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -106,6 +108,9 @@ import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import {setValueForStyle} from './CSSPropertyOperations';
 import setTextContent from './setTextContent';
+import getNodeName from './getNodeName';
+import {getInlineStyle} from './CSSPropertyOperations';
+import isCustomElement from '../shared/isCustomElement';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -666,15 +671,10 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'button':
-    case 'input':
-    case 'select':
-    case 'textarea':
-      return !!props.autoFocus;
     case 'img':
       return true;
     default:
-      return false;
+      return !!props.autoFocus;
   }
 }
 
@@ -695,7 +695,7 @@ export function finalizeHydratedChildren(
     case 'img':
       return true;
     default:
-      return false;
+      return isCustomElement(type, props);
   }
 }
 
@@ -906,6 +906,9 @@ export function commitMount(
   // does to implement the `autoFocus` attribute on the client). But
   // there are also other cases when this might happen (such as patching
   // up text content during hydration mismatch). So we'll check this again.
+  if (newProps.autoFocus) {
+    updateAutoFocusAttribute(domElement, true);
+  }
   switch (type) {
     case 'button':
     case 'input':
@@ -999,6 +1002,10 @@ export function commitHydratedInstance(
     case 'img':
       // TODO: Should we replay onLoad events?
       break;
+    default:
+      if (isCustomElement(type, props)) {
+        listenToCustomEvents(domElement, props);
+      }
   }
 }
 
@@ -1364,7 +1371,7 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  instance.style.setProperty('display', 'none', 'important');
+  getInlineStyle(instance).setProperty('display', 'none', 'important');
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -1378,10 +1385,7 @@ export function unhideDehydratedBoundary(
 }
 
 export function unhideInstance(instance: Instance, props: Props): void {
-  (instance as any as HTMLElement).style.display = getStyleValue(
-    props[STYLE],
-    'display',
-  );
+  getInlineStyle(instance).display = getStyleValue(props[STYLE], 'display');
 }
 
 // What the style prop says that a style should be, for one that we changed in
@@ -3896,7 +3900,7 @@ export function canHydrateInstance(
   while (instance.nodeType === ELEMENT_NODE) {
     const element: Element = instance as any;
     const anyProps = props as any;
-    if (element.nodeName.toLowerCase() !== type.toLowerCase()) {
+    if (getNodeName(element) !== type.toLowerCase()) {
       if (!inRootOrSingleton) {
         // Usually we error for mismatched tags.
         if (
@@ -4328,7 +4332,7 @@ export function describeHydratableInstanceForDevWarnings(
   if (instance.nodeType === ELEMENT_NODE) {
     // Reverse engineer a set of props that can print for dev warnings
     return {
-      type: instance.nodeName.toLowerCase(),
+      type: getNodeName(instance),
       props: getPropsFromElement(instance as any),
     };
   } else if (instance.nodeType === COMMENT_NODE) {
@@ -6003,7 +6007,8 @@ export function mountHoistable(
 }
 
 export function unmountHoistable(instance: Instance): void {
-  (instance.parentNode as any).removeChild(instance);
+  // Something else could've removed it from the head, such as a browser extension.
+  instance.remove();
 }
 
 export function isHostHoistableType(

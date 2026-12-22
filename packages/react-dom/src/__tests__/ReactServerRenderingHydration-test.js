@@ -852,4 +852,46 @@ describe('ReactDOMServerHydration', () => {
 
     expect(ref.current).toBe(button);
   });
+
+  // https://github.com/react/react/issues/35446
+  it('should listen to custom events of a custom element', async () => {
+    const log = [];
+    function myEvent() {
+      const event = document.createEvent('Event');
+      event.initEvent('my-event', false, false);
+      return event;
+    }
+    function App({count}) {
+      return (
+        <my-custom-element
+          onmy-event={() => log.push('my-event ' + count)}
+          onmy-eventCapture={() => log.push('capture ' + count)}
+          onClick={() => log.push('click ' + count)}
+        />
+      );
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    try {
+      container.innerHTML = ReactDOMServer.renderToString(<App count={1} />);
+      const element = container.firstChild;
+      const root = await act(() =>
+        ReactDOMClient.hydrateRoot(container, <App count={1} />),
+      );
+      expect(container.firstChild).toBe(element);
+
+      element.dispatchEvent(myEvent());
+      element.click();
+      expect(log).toEqual(['capture 1', 'my-event 1', 'click 1']);
+
+      log.length = 0;
+      await act(() => root.render(<App count={2} />));
+      element.dispatchEvent(myEvent());
+      element.click();
+      expect(log).toEqual(['capture 2', 'my-event 2', 'click 2']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });
