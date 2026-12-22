@@ -317,6 +317,7 @@ How well it behaves:
 
 ### Known gaps
 
+- **A memo component in a hidden tree can still keep an old context value.** One of about 4,400 random apps showed it, also with the current release. We're fixing it.
 - **`forwardRef` components with a `ref` got slower** with [a fix from today](https://github.com/sebmck/react/commit/0f643492dc). A theme change in react-admin takes about 10% more work than with React today, and most of that comes from it. We're fixing it.
 - **In Chrome, a controlled `<select>` with a `<selectedcontent>` can't be changed.** And a field can show something other than its state if a listener outside of React stops its event. Both are in the current release as well. They're fixed, and go into the next one.
 - **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
