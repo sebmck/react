@@ -31,11 +31,10 @@ import {
   shouldSetTextContent,
 } from './ReactFiberConfig';
 import {
-  CannotRemove,
+  canRemoveTree,
   createDirectly,
   getFlagsOfTree,
   getHostParentInList,
-  getRemovalKind,
 } from './ReactFiberDirectChildren';
 import {
   canRenderEarly,
@@ -986,7 +985,7 @@ function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
     !canChangeChildrenDirectly(parent) ||
     // It could be the same as one with another key.
     (enableOptimisticKey && removed.key === REACT_OPTIMISTIC_KEY) ||
-    getRemovalKind(removed) === CannotRemove
+    !canRemoveTree(removed)
   ) {
     return false;
   }
@@ -1422,6 +1421,27 @@ export function getChildOf(permanentParent: Fiber | null, fiber: Fiber): Fiber {
     child = child.return;
   }
   return child;
+}
+
+// Where the entries end that come before the child with this index. An effect of what's
+// in a child runs between those of its siblings.
+export function getEndOfUpdatesBefore(
+  finishedWork: Fiber,
+  updates: DirectUpdates,
+  start: number,
+  beforeIndex: number,
+): number {
+  if (beforeIndex === Infinity) {
+    return updates.length;
+  }
+  let end = start;
+  while (
+    end < updates.length &&
+    getChildOfUpdate(finishedWork.alternate, updates, end).index < beforeIndex
+  ) {
+    end += DirectUpdateLength;
+  }
+  return end;
 }
 
 // The same for an entry. Something that was removed doesn't have its parent anymore.

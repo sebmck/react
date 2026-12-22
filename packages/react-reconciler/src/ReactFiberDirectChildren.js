@@ -9,7 +9,6 @@
 
 import type {Fiber} from './ReactInternalTypes';
 import type {Container, HostContext, Instance} from './ReactFiberConfig';
-import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 import type {Lanes} from './ReactFiberLane';
 import type {Flags} from './ReactFiberFlags';
 
@@ -33,12 +32,8 @@ import {
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
-  commitMutationEffectsOfMount,
-  commitHostRemoveChild,
-  insertDirectly,
-} from './ReactFiberCommitHostEffects';
-import {
   commitDirectDeletion,
+  commitDirectPlacement,
   detachFiberAfterEffects,
 } from './ReactFiberCommitWork';
 import {
@@ -70,6 +65,7 @@ import {
   takeMount,
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
+import {getProfilerTime} from './ReactProfilerTimer';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
@@ -127,70 +123,44 @@ export function getHostParentInList(
   return null;
 }
 
-function hasEffects(fiber: Fiber): boolean {
-  const updateQueue: FunctionComponentUpdateQueue | null =
-    fiber.updateQueue as any;
-  return updateQueue !== null && updateQueue.lastEffect !== null;
-}
-
-export type RemovalKind = 0 | 1 | 2;
-export const CannotRemove = 0;
-export const CanRemove = 1;
-export const CanRemoveWithEffects = 2;
-
-// Whether something can be removed without a fiber around it, and whether something has
-// to be told about it.
-export function getRemovalKind(fiber: Fiber): RemovalKind {
+// Whether something can be removed without a fiber around it.
+export function canRemoveTree(fiber: Fiber): boolean {
   if ((fiber.lanes | fiber.childLanes) !== NoLanes) {
     // Its parents have to forget these updates.
-    return CannotRemove;
+    return false;
   }
-  let kind: RemovalKind =
-    fiber.ref !== null || (fiber.flags & StaticMask) !== NoFlags
-      ? CanRemoveWithEffects
-      : CanRemove;
   switch (fiber.tag) {
     case HostText:
     case MemoComponent:
     case ContextProvider:
     case ContextConsumer:
     case Mode:
+    case FunctionComponent:
+    case SimpleMemoComponent:
+    case ForwardRef:
+    case ClassComponent:
       break;
     case Fragment:
       if (fiber.ref !== null) {
-        return CannotRemove;
+        return false;
       }
       break;
     case HostComponent:
       if (fiber.memoizedState !== null) {
-        return CannotRemove;
+        return false;
       }
-      break;
-    case FunctionComponent:
-    case SimpleMemoComponent:
-    case ForwardRef:
-      if (hasEffects(fiber)) {
-        kind = CanRemoveWithEffects;
-      }
-      break;
-    case ClassComponent:
-      kind = CanRemoveWithEffects;
       break;
     default:
-      return CannotRemove;
+      return false;
   }
   let child = fiber.child;
   while (child !== null) {
-    const childKind = getRemovalKind(child);
-    if (childKind === CannotRemove) {
-      return CannotRemove;
-    }
-    if (childKind === CanRemoveWithEffects) {
-      kind = CanRemoveWithEffects;
+    if (!canRemoveTree(child)) {
+      return false;
     }
     child = child.sibling;
   }
-  return kind;
+  return true;
 }
 
 export function getFlagsOfTree(fiber: Fiber): Flags {
@@ -244,6 +214,10 @@ function mount(
     return false;
   }
   setComparedDepth(depth + 1);
+  if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
+    // If it's a component, it sets this again when it renders.
+    fiber.actualStartTime = getProfilerTime();
+  }
   if (!mountNode(fiber, hostContext, container, renderLanes)) {
     return false;
   }
@@ -530,18 +504,6 @@ function finishMount(fiber: Fiber): void {
   }
 }
 
-function removeHostNodes(parent: Fiber, fiber: Fiber, hostParent: Fiber): void {
-  if (fiber.tag === HostComponent || fiber.tag === HostText) {
-    commitHostRemoveChild(fiber, parent, hostParent.stateNode, fiber.stateNode);
-    return;
-  }
-  let child = fiber.child;
-  while (child !== null) {
-    removeHostNodes(parent, child, hostParent);
-    child = child.sibling;
-  }
-}
-
 function detachTree(fiber: Fiber): void {
   let child = fiber.child;
   while (child !== null) {
@@ -611,16 +573,7 @@ export function commitRemoved(
       -(removed.treeBaseDuration as any),
     );
   }
-  if (getRemovalKind(removed) === CanRemove) {
-    const hostParent: Fiber = getHostParentInList(
-      parent,
-      parentWithFiber,
-    ) as any;
-    removeHostNodes(parent, removed, hostParent);
-  } else {
-    // It has effects, or got an update since it rendered.
-    commitDirectDeletion(removed, parent);
-  }
+  commitDirectDeletion(removed, parent);
   removedTrees.push(removed);
 }
 
@@ -630,11 +583,7 @@ export function commitAdded(
   parentWithFiber: Fiber | null,
 ): void {
   finishMount(added);
-  const flags = getFlagsOfTree(added);
-  if ((flags & Update) !== NoFlags) {
-    commitMutationEffectsOfMount(added);
-  }
-  const staticFlags = flags & StaticMask;
+  const staticFlags = getFlagsOfTree(added) & StaticMask;
   if (staticFlags !== NoFlags) {
     let node: Fiber | null = parent;
     while (node !== null && node !== parentWithFiber) {
@@ -654,6 +603,5 @@ export function commitAdded(
     before.sibling = added;
   }
   previousSiblings.set(parent, added);
-  const hostParent: Fiber = getHostParentInList(parent, parentWithFiber) as any;
-  insertDirectly(added, parent, hostParent);
+  commitDirectPlacement(added);
 }

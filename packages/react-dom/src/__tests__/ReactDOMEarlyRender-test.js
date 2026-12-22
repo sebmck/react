@@ -541,6 +541,27 @@ describe('ReactDOMEarlyRender', () => {
     );
   });
 
+  it('runs the insertion effect of an added component once it is on the page', async () => {
+    document.body.appendChild(container);
+    const Added = () => {
+      React.useInsertionEffect(() => {
+        Scheduler.log(document.querySelector('#added') !== null);
+      }, []);
+      return <b id="added" />;
+    };
+    await mount(
+      isShown => (
+        <div>
+          <p>{isShown && <Added />}</p>
+        </div>
+      ),
+      false,
+    );
+    await act(() => setApp(true));
+    assertLog([true]);
+    document.body.removeChild(container);
+  });
+
   it('keeps the state and lifecycle of classes', async () => {
     const log = [];
     const instances = {};
