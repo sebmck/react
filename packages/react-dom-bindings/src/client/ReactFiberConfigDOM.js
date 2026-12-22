@@ -1357,7 +1357,13 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  getInlineStyle(instance).setProperty('display', 'none', 'important');
+  const style = getInlineStyle(instance);
+  if (style.setProperty) {
+    style.setProperty('display', 'none', 'important');
+  } else {
+    // React Aria has a portal into a document of its own, made of plain objects.
+    style.display = 'none';
+  }
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -6870,8 +6876,12 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
   ReactBrowserEventEmitterSetEnabled(true);
-  // A field can have the name "reset", and form.reset would be that field.
+  // A field can have the name "reset", and form.reset would be that field. Otherwise,
+  // libraries like React Aria put their own function there, to know who resets it.
+  const reset: any = form.reset;
   // $FlowFixMe[method-unbinding]
-  HTMLFormElement.prototype.reset.call(form);
+  (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
+    form,
+  );
   ReactBrowserEventEmitterSetEnabled(false);
 }
