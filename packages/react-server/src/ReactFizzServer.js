@@ -7,11 +7,7 @@
  * @flow
  */
 
-import type {
-  Destination,
-  Chunk,
-  PrecomputedChunk,
-} from './ReactServerStreamConfig';
+import type {Destination, Chunk} from './ReactServerStreamConfig';
 import type {
   ReactNodeList,
   ReactContext,
@@ -79,6 +75,7 @@ import {
   pushStartInstance,
   pushEndInstance,
   pushSegmentFinale,
+  pushEncodedChunks,
   getChildFormatContext,
   getSuspenseFallbackFormatContext,
   getSuspenseContentFormatContext,
@@ -365,8 +362,8 @@ type Segment = {
   status: 0 | 1 | 2 | 3 | 4 | 5,
   parentFlushed: boolean, // typically a segment will be flushed by its parent, except if its parent was already flushed
   id: number, // starts as 0 and is lazily assigned if the parent flushes early
-  +index: number, // the index within the parent's chunks or 0 at the root
-  +chunks: Array<Chunk | PrecomputedChunk>,
+  index: number, // the index within the parent's chunks or 0 at the root
+  chunks: Array<any>, // what the config pushed, and once it's finished, one Chunk for everything between two children
   +children: Array<Segment>,
   +preambleChildren: Array<Segment>,
   // The context that this segment was created in.
@@ -5393,10 +5390,28 @@ function finishedSegment(
   boundary: Root | SuspenseBoundary,
   segment: Segment,
 ) {
+  // Nothing gets added to this segment anymore, so we can encode everything
+  // between two children at once, instead of each tag and text on its own.
+  const pushed = segment.chunks;
+  const children = segment.children;
+  const chunks: Array<Chunk> = [];
+  let start = 0;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.index > start) {
+      pushEncodedChunks(chunks, pushed, start, child.index);
+      start = child.index;
+    }
+    child.index = chunks.length;
+  }
+  if (pushed.length > start) {
+    pushEncodedChunks(chunks, pushed, start, pushed.length);
+  }
+  segment.chunks = chunks;
+
   // $FlowFixMe[invalid-compare]
   if (byteLengthOfChunk !== null) {
     // Count the bytes of all the chunks of this segment.
-    const chunks = segment.chunks;
     let segmentByteSize = 0;
     for (let i = 0; i < chunks.length; i++) {
       segmentByteSize += byteLengthOfChunk(chunks[i]);

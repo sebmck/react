@@ -22,11 +22,7 @@ import {
   writePreambleStart as writePreambleStartImpl,
 } from 'react-dom-bindings/src/server/ReactFizzConfigDOM';
 
-import type {
-  Destination,
-  Chunk,
-  PrecomputedChunk,
-} from 'react-server/src/ReactServerStreamConfig';
+import type {Destination} from 'react-server/src/ReactServerStreamConfig';
 
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
 
@@ -39,8 +35,6 @@ export const isPrimaryRenderer = false;
 
 // Disable Client Hooks
 export const supportsClientAPIs = false;
-
-import {stringToChunk} from 'react-server/src/ReactServerStreamConfig';
 
 export type {
   RenderState,
@@ -58,6 +52,7 @@ export {
   pushEndInstance,
   pushFormStateMarkerIsMatching,
   pushFormStateMarkerIsNotMatching,
+  pushEncodedChunks,
   writeStartSegment,
   writeEndSegment,
   writeCompletedSegmentInstruction,
@@ -107,7 +102,7 @@ export function getViewTransitionFormatContext(
 }
 
 export function pushStartInstance(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   type: string,
   props: Object,
   resumableState: ResumableState,
@@ -150,18 +145,18 @@ export function pushStartInstance(
 }
 
 export function pushTextInstance(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   text: string,
   renderState: RenderState,
   textEmbedded: boolean,
 ): boolean {
   // Markup doesn't need any termination.
-  target.push(stringToChunk(escapeTextForBrowser(text)));
+  target.push(escapeTextForBrowser(text));
   return false;
 }
 
 export function pushSegmentFinale(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
   lastPushedText: boolean,
   textEmbedded: boolean,
@@ -171,7 +166,7 @@ export function pushSegmentFinale(
 }
 
 export function pushStartActivityBoundary(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
 ): void {
   // Markup doesn't have any instructions.
@@ -179,7 +174,7 @@ export function pushStartActivityBoundary(
 }
 
 export function pushEndActivityBoundary(
-  target: Array<Chunk | PrecomputedChunk>,
+  target: Array<string>,
   renderState: RenderState,
 ): void {
   // Markup doesn't have any instructions.
