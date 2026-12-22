@@ -325,7 +325,8 @@ function commitAppearingPairViewTransition(fiber: Fiber): void {
   const instance: ViewTransitionState = fiber.stateNode;
   if (instance.paired) {
     const props: ViewTransitionProps = fiber.memoizedProps;
-    if (props.name == null || props.name === 'auto') {
+    const name = props.name;
+    if (name == null || name === 'auto') {
       throw new Error(
         'Found a pair with an auto name. This is a bug in React.',
       );
@@ -344,7 +345,7 @@ function commitAppearingPairViewTransition(fiber: Fiber): void {
       // on snapshot. We have know was for it to paint onto the original group.
       // TODO: This will lead to things unexpectedly having exit animations that normally
       // wouldn't happen. Consider if we should just let this fly off the screen instead.
-      animateIfInViewport(fiber, props.name, className);
+      animateIfInViewport(fiber, name, className);
     }
   }
 }
@@ -496,9 +497,10 @@ export function commitEnterViewTransitions(
 export function takeAppearingViewTransition(
   name: string,
 ): ViewTransitionState | void {
-  if (appearingViewTransitions !== null) {
-    const pair = appearingViewTransitions.get(name);
-    appearingViewTransitions.delete(name);
+  const pairs = appearingViewTransitions;
+  if (pairs !== null) {
+    const pair = pairs.get(name);
+    pairs.delete(name);
     return pair;
   }
 }

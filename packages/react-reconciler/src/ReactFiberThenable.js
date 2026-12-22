@@ -108,7 +108,7 @@ export function createThenableState(): ThenableState {
   }
 }
 
-export function isThenableResolved(thenable: Thenable<mixed>): boolean {
+export function isThenableResolved<T>(thenable: Thenable<T>): boolean {
   const status = thenable.status;
   return status === 'fulfilled' || status === 'rejected';
 }
@@ -362,7 +362,8 @@ export function trackUsedThenable<T>(
   }
 
   // The thenable may also have resolved synchronously just now.
-  switch ((thenable as Thenable<T>).status) {
+  const trackedThenable = thenable as Thenable<T>;
+  switch (trackedThenable.status) {
     case 'fulfilled': {
       // This could be a bad instrumentation that doesn't set .value.
       // We're not type-checking since this is a hot path where you can
@@ -370,7 +371,7 @@ export function trackUsedThenable<T>(
       if (__DEV__) {
         readThenables.add(thenable);
       }
-      const fulfilledValue: T = thenable.value;
+      const fulfilledValue: T = trackedThenable.value;
       return fulfilledValue;
     }
     case 'rejected': {
@@ -378,7 +379,7 @@ export function trackUsedThenable<T>(
         // Someone can retry this with another promise, as often as they like.
         readThenables.add(thenable);
       }
-      const rejectedError = thenable.reason;
+      const rejectedError = trackedThenable.reason;
       checkIfUseWrappedInAsyncCatch(rejectedError);
 
       // Rejected Promises are rarer so we're doing an extra type-check in

@@ -2,13 +2,15 @@ name: (Shared) Lint
 
 on:
   push:
-    branches: [main]
+    branches: [sebmck/one-update-path]
   pull_request:
+    branches: [sebmck/one-update-path]
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # A newer push to the same branch or pull request cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
