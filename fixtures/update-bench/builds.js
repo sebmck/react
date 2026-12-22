@@ -4,11 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 const playwright = require('playwright');
+const {FAST_BUILD_MARKER} = require('./build');
 
 const PACKAGES = ['react', 'react-dom', 'scheduler'];
 
 // Each argument is a folder that has react, react-dom and scheduler in it.
-function findBuilds(folders) {
+function findBuilds(folders, {allowFastBuilds = false} = {}) {
   return folders.map(folder => {
     const given = path.resolve(folder);
     // Bundlers follow links in some imports. If the folder is a link, like /tmp on a
@@ -19,6 +20,12 @@ function findBuilds(folders) {
         console.error(`There's no build of ${name} in ${root}.`);
         process.exit(2);
       }
+    }
+    if (!allowFastBuilds && fs.existsSync(path.join(root, FAST_BUILD_MARKER))) {
+      console.error(
+        `${root} was built with FAST=1. That isn't what we ship, so it can't be measured.`
+      );
+      process.exit(2);
     }
     return {name: path.basename(given), root};
   });

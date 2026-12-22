@@ -136,6 +136,7 @@ import {
   getKeptMemoCache,
   currentRenderId,
   lastUncommittedRenderId,
+  takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
   getThenablesFromState,
@@ -559,8 +560,16 @@ export function renderWithHooks<Props, SecondArg>(
     }
   }
 
-  workInProgress.memoizedState = null;
-  workInProgress.updateQueue = null;
+  const hasKeptHooks =
+    current === null &&
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    workInProgress.memoizedState = null;
+    workInProgress.updateQueue = null;
+  } else if (workInProgress.updateQueue !== null) {
+    resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+  }
   workInProgress.lanes = NoLanes;
 
   // The following should have already been reset
@@ -606,6 +615,16 @@ export function renderWithHooks<Props, SecondArg>(
     ? callComponentInDEV(Component, props, secondArg)
     : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
+
+  if (hasKeptHooks) {
+    // It's still mounting, so it doesn't need to have the same number of hooks as
+    // before. If there are fewer, the others are gone.
+    if (workInProgressHook === null) {
+      workInProgress.memoizedState = null;
+    } else {
+      workInProgressHook.next = null;
+    }
+  }
 
   // Check if there was a render phase update
   if (didScheduleRenderPhaseUpdateDuringThisPass) {
@@ -1490,8 +1509,10 @@ function useSyncExternalStore<T>(
     if (
       !isHydrating &&
       // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused.
-      (isNew || !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+      // can be blocking, but this render can still be paused. And what mounts next to
+      // something that suspends is kept until later, also if it's called again before that.
+      (currentHook === null ||
+        !includesBlockingLane(getWorkInProgressRootRenderLanes()))
     ) {
       pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
     }
@@ -2086,6 +2107,7 @@ function useActionStateImpl<S, P>(
     // to detect when the action function changes so we can update it in
     // an effect. If this is a rerender, it may have changed since the last one.
     actionQueueHook.memoizedState = action;
+    actionQueue.action = action;
   } else if (action !== actionQueueHook.memoizedState) {
     // A new action was passed. Update it in an effect.
     fiber.flags |= PassiveEffect;
