@@ -1556,6 +1556,9 @@ async function runApp(version, seed, options) {
   if (options.features.includes('viewtransition')) {
     installViewTransitions(window, line => session.app.log.push(line));
   }
+  if (options.onStart) {
+    options.onStart(session);
+  }
   try {
     await runSteps(session, tree);
   } catch (error) {
@@ -1818,4 +1821,14 @@ async function main() {
   process.exitCode = differences.length > 0 ? 1 : 0;
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  loadVersion,
+  runApp,
+  findDifference,
+  printDifference,
+  parseFeatures,
+};
