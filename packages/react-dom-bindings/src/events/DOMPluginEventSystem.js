@@ -561,15 +561,14 @@ export function dispatchEventForPluginEventSystem(
           // we need to traverse up through the DOM till we find the correct
           // node that is from the other tree.
           let parentNode = getHostParentOfContainer(container);
-          if (parentNode === null) {
-            const host = container.getRootNode().host;
-            if (host) {
-              // It's in a shadow root.
-              parentNode = getHostParentOfContainer(host);
+          let outerNode = container;
+          while (parentNode === null) {
+            // It can be in a shadow root, and that one in another.
+            outerNode = outerNode.getRootNode().host;
+            if (!outerNode) {
+              return;
             }
-          }
-          if (parentNode === null) {
-            return;
+            parentNode = getHostParentOfContainer(outerNode);
           }
           node = ancestorInst = parentNode;
           continue mainLoop;

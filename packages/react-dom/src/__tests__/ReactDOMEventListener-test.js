@@ -1627,4 +1627,34 @@ describe('ReactDOMEventListener', () => {
       document.body.removeChild(container);
     }
   });
+
+  it('should dispatch events from a root in nested shadow roots to the outer root', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const log = [];
+    const host = React.createRef();
+    try {
+      await act(() => {
+        ReactDOMClient.createRoot(container).render(
+          <div onClick={() => log.push('outer')}>
+            <p ref={host} />
+          </div>,
+        );
+      });
+      const innerHost = document.createElement('p');
+      host.current.attachShadow({mode: 'open'}).appendChild(innerHost);
+      const shadowRoot = innerHost.attachShadow({mode: 'open'});
+      await act(() => {
+        ReactDOMClient.createRoot(shadowRoot).render(
+          <button onClick={() => log.push('inner')} />,
+        );
+      });
+      shadowRoot.firstChild.dispatchEvent(
+        new MouseEvent('click', {bubbles: true, composed: true}),
+      );
+      expect(log).toEqual(['inner', 'outer']);
+    } finally {
+      document.body.removeChild(container);
+    }
+  });
 });
