@@ -23,7 +23,6 @@ const INPUTS = [
   '../../error-codes/invertObject.js',
   '../../error-codes/transform-error-messages.js',
   '../../shared/evalToString.js',
-  '../../../yarn.lock',
 ];
 
 // Files that Babel compiled can import its helpers. Only its own plugin has this module.
@@ -35,6 +34,43 @@ const hash = parts => {
   return result.digest('hex');
 };
 
+const COMPILERS =
+  /^(@babel\/(core|helper|parser|plugin|preset-(flow|react))|babel-plugin|flow-remove-types|hermes-parser|@rollup\/plugin-(babel|replace)|rollup-plugin-strip-banner)/;
+
+// The installed versions of everything that compiles, and of what those use. A lockfile
+// doesn't say that: it can be newer or older than node_modules.
+function getCompilerVersions() {
+  const {devDependencies} = require('../../../package.json');
+  const versions = new Map();
+  const visit = (name, folder, isOptional) => {
+    while (!fs.existsSync(path.join(folder, 'node_modules', name))) {
+      if (folder === path.dirname(folder)) {
+        if (isOptional) {
+          return;
+        }
+        throw new Error(`${name} isn't installed.`);
+      }
+      folder = path.dirname(folder);
+    }
+    const found = fs.realpathSync(path.join(folder, 'node_modules', name));
+    if (!versions.has(found)) {
+      const file = path.join(found, 'package.json');
+      const {version, dependencies, peerDependencies} = JSON.parse(
+        fs.readFileSync(file, 'utf8')
+      );
+      versions.set(found, `${name}@${version}`);
+      Object.keys(dependencies || {}).forEach(key => visit(key, found, false));
+      Object.keys(peerDependencies || {}).forEach(key =>
+        visit(key, found, true)
+      );
+    }
+  };
+  Object.keys(devDependencies)
+    .filter(name => COMPILERS.test(name))
+    .forEach(name => visit(name, __dirname, false));
+  return [...versions.values()].sort();
+}
+
 let inputs = null;
 const files = new Map();
 
@@ -44,9 +80,10 @@ const files = new Map();
  * that it doesn't know yet, because loading Babel takes longer than such a build.
  */
 module.exports = function cachedTransforms(options, getPlugins) {
-  inputs ??= hash(
-    INPUTS.map(file => fs.readFileSync(path.join(__dirname, file)))
-  );
+  inputs ??= hash([
+    ...INPUTS.map(file => fs.readFileSync(path.join(__dirname, file))),
+    ...getCompilerVersions(),
+  ]);
   const optionsHash = hash([inputs, JSON.stringify(options)]);
   fs.mkdirSync(FOLDER, {recursive: true});
   let plugins = null;
@@ -86,8 +123,8 @@ module.exports = function cachedTransforms(options, getPlugins) {
             code = typeof result === 'string' ? result : result.code;
           }
         }
-        // Another build can write the same file.
-        const temporary = `${file}.${process.pid}`;
+        // Another build can write the same file, also one in another container.
+        const temporary = `${file}.${crypto.randomUUID()}`;
         fs.writeFileSync(temporary, code);
         fs.renameSync(temporary, file);
       }
