@@ -62,8 +62,13 @@ Each takes the folders of the builds. The first is what the others are compared 
 - Times only mean something on a machine that isn't doing anything else. `rows` and `updates` measure the first build a second time, as `<name> again`. If another build differs by less than that one did in any round, there's a `?` behind the number, because it could be chance. For small differences, use `yarn instructions`.
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
-- A seed is only the same app with the same version of `compare-apps` and the same features. `all` includes `children` since December 22, 2026, so an older seed with `all` is another app now. To run one again, list the features from before: `portal,suspense,store,activity,error,deferred,toggle,suspenselist,viewtransition,kinds,lateeffect,single,memorows`.
-- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps`, it only reports what none of these explains:
+- A seed is only the same app with the same version of `compare-apps` and the same features. `all` got more features on December 22, 2026: `children`, and later `editable`, `forms`, `throws` and `inputs`. So an older seed with `all` is another app now. To run one again, list the features from before: `portal,suspense,store,activity,error,deferred,toggle,suspenselist,viewtransition,kinds,lateeffect,single,memorows`, with `children` at the end if it had that.
+- When you add a hook or a feature to React, add it to [random-inputs.js](src/random-inputs.js) too. It uses each hook with values from every place that they can come from. A test that only uses own state missed that `useDeferredValue` never showed a new value from props.
+- Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps` or `compare-hydration`, they only report what none of these explains:
+  - `actions`: actions that start in different events don't wait for each other.
+  - `contexts`: a context that's a child of an element, like `<b>{Theme}</b>`, always shows its latest value. That's a bug in React today.
+  - `fields`: if someone changed several fields of a component before it hydrated, the app hears about all of them.
+  - `resets`: a reset, also after an action, sets controlled fields to their state.
   - `refs`: a changed `ref` doesn't count as a change in a view transition.
   - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
   - `names`: elements don't keep the names of a view transition that's done.
