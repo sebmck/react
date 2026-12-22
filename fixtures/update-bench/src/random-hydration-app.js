@@ -116,6 +116,8 @@ function createAppState(isServer) {
     // replays an event later, and that's how handlers know.
     currentEvent: null,
     replayedCount: 0,
+    // What the mouse is over, by path.
+    enteredPaths: new Set(),
   };
 }
 
@@ -272,6 +274,7 @@ function createComponents({React, Scheduler}, app) {
     const [state, setState] = useCounter(id);
     useLoggedEffects(node, id, state);
     const comparableId = useComparableId(id);
+    React.useLayoutEffect(() => () => app.enteredPaths.delete(id), [id]);
     const logClick = logEvent('click', id, state);
     return createElement(
       'div',
@@ -285,6 +288,16 @@ function createComponents({React, Scheduler}, app) {
           }
         },
         onMouseOver: logEvent('mouseover', id, state),
+        onPointerOver: logEvent('pointerover', id, state),
+        onMouseEnter() {
+          // React today misses it if the mouse comes from what isn't hydrated, so this
+          // isn't compared. But nothing is entered twice.
+          if (app.enteredPaths.has(id)) {
+            log(`entered ${id} twice`);
+          }
+          app.enteredPaths.add(id);
+        },
+        onMouseLeave: () => app.enteredPaths.delete(id),
         onFocus: logEvent('focus', id, state),
       },
       createElement('small', null, comparableId),
