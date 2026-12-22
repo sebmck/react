@@ -1159,6 +1159,8 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       (node.mode & NotStartedMode) !== NoMode ||
       hasDifferentContext(node) ||
       readsChangedStore(node) ||
+      // It handled an error, which may be gone now.
+      (node.tag === ClassComponent && (node.flags & DidCapture) !== NoFlags) ||
       // An update to something that never mounted has nowhere to go.
       includesUpdate(node.lanes)
     ) {

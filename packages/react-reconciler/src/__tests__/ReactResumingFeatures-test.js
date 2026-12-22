@@ -164,6 +164,47 @@ describe('ReactResumingFeatures', () => {
     expect(root).toMatchRenderedOutput('[2]Caught: OopsABC');
   });
 
+  it('tries again after an error that was handled next to missing data', async () => {
+    class ErrorBoundary extends React.Component {
+      state = {hasError: false};
+      static getDerivedStateFromError() {
+        return {hasError: true};
+      }
+      render() {
+        return this.state.hasError ? 'Caught' : this.props.children;
+      }
+    }
+    let isBroken = true;
+    function Widget() {
+      if (isBroken) {
+        throw new Error('Oops');
+      }
+      return 'Works';
+    }
+    let resolve;
+    const promise = new Promise(_resolve => {
+      resolve = _resolve;
+    });
+    function Data() {
+      return React.use(promise);
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <Suspense fallback="Loading">
+          <ErrorBoundary>
+            <Widget />
+          </ErrorBoundary>
+          <Data />
+        </Suspense>,
+      ),
+    );
+    expect(root).toMatchRenderedOutput('Loading');
+    isBroken = false;
+    await act(() => resolve('Data'));
+    expect(root).toMatchRenderedOutput('WorksData');
+  });
+
   // @gate enableSuspenseList
   it('continues inside of a row of a list', async () => {
     const root = await setup(() => (
