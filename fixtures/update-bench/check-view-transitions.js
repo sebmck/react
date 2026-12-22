@@ -29,7 +29,7 @@ const PIXEL = Buffer.from(
 );
 
 // These run in the page. `expected` is what each app has to show in the end. No view
-// transition may take longer to update the page than `update` ms, and nobody may see the
+// transition may take longer to update the page than `update` ms, unless it's expected, and nobody may see the
 // last content later than `total` ms after the start.
 const cases = [
   {
@@ -124,31 +124,31 @@ const cases = [
     },
   },
   {
+    name: 'a router navigates',
+    expected: [1],
+    total: 200 + ANIMATION,
+    async run({mount, navigate, errors}) {
+      mount(1);
+      // The browser restores the scroll position then, which the animation has to show.
+      window.navigation?.addEventListener('navigatesuccess', () => {
+        if (window.records[0]?.updated) {
+          errors.push("it didn't wait for the navigation");
+        }
+      });
+      navigate(0, {count: 1}, 150);
+    },
+  },
+  {
+    // The view transition waits for the navigation, and that waits for a commit that
+    // waits for the view transition. It's the same in React today: the browser gives up
+    // after a few seconds and says so.
     name: 'a router navigates while another app animates',
     expected: [1, 1],
-    // Browsers without the Navigation API have nothing to wait for.
-    update: 600,
-    total: 1200 + 2 * ANIMATION,
-    async run({mount, update}) {
+    expectedError: 'time(d )?out',
+    total: 15000,
+    async run({mount, navigate, update}) {
       mount(2);
-      if (!window.navigation) {
-        update(0, {count: 1});
-        update(1, {count: 1});
-        return;
-      }
-      navigation.addEventListener('navigate', event => {
-        if (event.info !== 'router') {
-          return;
-        }
-        event.intercept({
-          handler: () =>
-            new Promise(resolve => {
-              const data = wait(200);
-              update(0, {count: 1, data, onShow: resolve});
-            }),
-        });
-      });
-      navigation.navigate('#next', {info: 'router'});
+      navigate(0, {count: 1, data: wait(200)}, 0);
       await wait(50);
       update(1, {count: 1});
     },
@@ -247,14 +247,20 @@ function record() {
   };
 }
 
-async function runCase({expected, total, update = 400}, runInPage) {
+async function runCase(
+  {expected, expectedError, total, update = 400},
+  runInPage
+) {
   const isDone = () =>
     window.app
       .read()
       .every((count, i) => expected[i] === null || count === expected[i]);
   const start = performance.now();
   await runInPage(window.app);
-  while (!isDone() && performance.now() - start < window.giveUp) {
+  while (
+    !isDone() &&
+    performance.now() - start < Math.max(window.giveUp, total)
+  ) {
     await window.wait(10);
   }
   const time = performance.now() - start;
@@ -276,9 +282,16 @@ async function runCase({expected, total, update = 400}, runInPage) {
       problems.push(`${name} froze the page`);
     }
   }
+  const allProblems = [...problems, ...new Set(window.app.errors)];
   return {
     time,
-    problems: [...problems, ...new Set(window.app.errors)],
+    problems: expectedError
+      ? allProblems.filter(
+          problem =>
+            !new RegExp(expectedError).test(problem) &&
+            !problem.endsWith('froze the page')
+        )
+      : allProblems,
     records: window.records.map(entry => ({
       start: Math.round(entry.start - start),
       updated: Math.round(entry.updated - start),

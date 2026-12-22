@@ -79,6 +79,24 @@ window.app = {
       optimisticSetters[index](state)
     );
   },
+  // Like a router, which finishes a navigation some time after the page is there.
+  navigate(index, state, delay) {
+    const show = onShow =>
+      startTransition(() => setters[index]({...state, onShow}));
+    if (!window.navigation) {
+      show();
+      return;
+    }
+    navigation.addEventListener('navigate', event => {
+      if (event.info === 'router') {
+        event.intercept({
+          handler: () =>
+            new Promise(resolve => show(() => setTimeout(resolve, delay))),
+        });
+      }
+    });
+    navigation.navigate('#next', {info: 'router'});
+  },
   updateSync(index, state) {
     flushSync(() => setters[index](state));
   },

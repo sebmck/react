@@ -2023,8 +2023,7 @@ export function hasInstanceAffectedParent(
 // an issue when it's a new load and slow, yet long enough that you have a chance to load
 // it. Otherwise we wait for no reason. The assumption here is that you likely have
 // either cached the font or preloaded it earlier.
-// This timeout is also used for Suspensey Images and navigations when they're blocking a
-// View Transition.
+// This timeout is also used for Suspensey Images when they're blocking a View Transition.
 const SUSPENSEY_FONT_AND_IMAGE_TIMEOUT = 500;
 
 function customizeViewTransitionError(
@@ -2137,17 +2136,6 @@ function getPendingNavigation(ownerDocument: any): any {
     : null;
 }
 
-// This freezes the screen, so it can't take long. A navigation can even be waiting for a
-// commit that waits for this view transition.
-function waitForAll(promises: Array<Promise<any>>): Promise<mixed> {
-  return Promise.race([
-    Promise.all(promises),
-    new Promise(resolve =>
-      setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
-    ),
-  ]);
-}
-
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2240,18 +2228,18 @@ export function startViewTransition(
                 : 'Waiting on Images';
             blockedCallback(blockedReason);
           }
-          allReady = waitForAll(blockingPromises).then(
-            layoutCallback,
-            layoutCallback,
-          );
+          allReady = Promise.race([
+            Promise.all(blockingPromises),
+            new Promise(resolve =>
+              setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
+            ),
+          ]).then(layoutCallback, layoutCallback);
         } else {
           layoutCallback();
         }
         if (pendingNavigation) {
-          allReady = Promise.allSettled([
-            allReady,
-            waitForAll([pendingNavigation.finished]),
-          ]);
+          // Then the browser restores the scroll position before the animation starts.
+          allReady = Promise.allSettled([allReady, pendingNavigation.finished]);
         }
         if (allReady) {
           return allReady.then(nameNewState, nameNewState);

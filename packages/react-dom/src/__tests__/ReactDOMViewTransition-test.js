@@ -3166,9 +3166,12 @@ describe('ReactDOMViewTransition', () => {
         expect(transitions[0].isAnimating).toBe(true);
       });
 
-      it('does not wait long for a navigation that could wait for it', async () => {
+      it('waits until a navigation of the app has finished', async () => {
+        let finishNavigation;
         window.navigation = {
-          transition: {finished: new Promise(() => {})},
+          transition: {
+            finished: new Promise(resolve => (finishNavigation = resolve)),
+          },
           addEventListener() {},
           removeEventListener() {},
         };
@@ -3177,8 +3180,12 @@ describe('ReactDOMViewTransition', () => {
         await render(b, <p>B</p>);
         transitions[0].start();
         await flush();
+        jest.advanceTimersByTime(3000);
+        await flush();
+        expect(container.textContent).toBe('A');
         expect(transitions[0].isAnimating).toBe(undefined);
-        jest.advanceTimersByTime(500);
+
+        finishNavigation();
         await flush();
         expect(transitions[0].isAnimating).toBe(true);
         transitions[0].finish();
