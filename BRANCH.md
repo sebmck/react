@@ -92,7 +92,7 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [can still crash](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [crash often](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
@@ -265,7 +265,7 @@ How well it behaves:
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **DevTools on this branch can still crash** when a `Suspense` boundary that was visible suspends again, and in the Profiler. Seven of their own tests fail because of that.
+- **DevTools on this branch crash often,** and we're fixing it. In 198 of 200 random apps they had an error, for example when a visible `Suspense` boundary suspends again. Seven of their own tests fail because of it.
 - **Small updates inside of a page are slower than in React today.** Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.16, a context that 1 of 2,000 rows reads 0.14 instead of 0.11, and a store that 4,000 components read 2.3 instead of 1.9. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.20.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
