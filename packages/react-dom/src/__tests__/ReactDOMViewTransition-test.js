@@ -2094,6 +2094,30 @@ describe('ReactDOMViewTransition', () => {
     });
 
     // @gate enableViewTransition
+    it('does not animate an element that already rendered in an urgent update', async () => {
+      const elements = [<i key="i">{null}</i>, <i key="i">{null}</i>];
+      let setCount;
+      function Empty() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return elements[Math.min(count, 1)];
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <ViewTransition>
+            <Empty />
+          </ViewTransition>,
+        ),
+      );
+      await act(() => setCount(1));
+      const start = jest.fn(document.startViewTransition);
+      document.startViewTransition = start;
+      await act(() => startTransition(() => setCount(2)));
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    // @gate enableViewTransition
     it('does not animate what a paused transition changed and then changed back', async () => {
       const {waitFor} = require('internal-test-utils');
       const startViewTransition = jest.fn(document.startViewTransition);

@@ -108,6 +108,7 @@ import {
   reuseChild,
   reuseMountedChildren,
   currentRenderId,
+  hasViewTransitions,
 } from './ReactFiberPausedRender';
 import {pushTreeFork} from './ReactFiberTreeContext';
 import {
@@ -2482,7 +2483,9 @@ function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
       }
     }
     case HostComponent:
-      return canSkipUpdate(child.type) && hasSameProps(prevProps, nextProps)
+      return !hasViewTransitions && // It may have moved, see updateChangedElement.
+        canSkipUpdate(child.type) &&
+        hasSameProps(prevProps, nextProps)
         ? Unchanged
         : NeedsWork;
     default:
