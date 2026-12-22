@@ -19,6 +19,7 @@ import type {
   ReactOptimisticKey,
 } from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
+import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
 import type {ThenableState} from './ReactFiberThenable';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
@@ -68,11 +69,12 @@ import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {hasPartialChildren} from './ReactFiberPermanentFiber';
 import {PartialChildrenMode} from './ReactTypeOfMode';
 import {
+  beginChildrenAgain,
   getUpdatedChildren,
   needsToRemountChild,
   updateChildrenDirectly,
 } from './ReactFiberDirectUpdates';
-import {getEarlyRenderedWork} from './ReactFiberEarlyRender';
+import {getEarlyRenderedWork, takeMount} from './ReactFiberEarlyRender';
 import {hasChangedProvider} from './ReactFiberNewContext';
 import {includesSomeLane} from './ReactFiberLane';
 import {getIsHydrating} from './ReactFiberHydrationContext';
@@ -424,9 +426,25 @@ type ChildReconciler = (
 ) => Fiber | null;
 
 // What was kept from before the render was interrupted, or a new fiber to work on.
-export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+// A component may have rendered already, before something next to it threw.
+export function createOrTakeFiber(
+  element: ReactElement,
+  mode: TypeOfMode,
+  lanes: Lanes,
+): Fiber {
   return (
-    getEarlyRenderedWork(current, pendingProps) ||
+    takeMount(element, mode, lanes) ||
+    createFiberFromElement(element, mode, lanes)
+  );
+}
+
+export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+  const early = getEarlyRenderedWork(current, pendingProps);
+  if (early !== null) {
+    beginChildrenAgain(early, current);
+    return early;
+  }
+  return (
     reuseChild(current, pendingProps) ||
     createWorkInProgress(current, pendingProps)
   );
@@ -683,7 +701,7 @@ function createChildReconciler(
       }
     }
     // Insert
-    const created = createFiberFromElement(element, returnFiber.mode, lanes);
+    const created = createOrTakeFiber(element, returnFiber.mode, lanes);
     coerceRef(created, element);
     created.return = returnFiber;
     if (__DEV__) {
@@ -796,11 +814,7 @@ function createChildReconciler(
     if (typeof newChild === 'object' && newChild !== null) {
       switch (newChild.$$typeof) {
         case REACT_ELEMENT_TYPE: {
-          const created = createFiberFromElement(
-            newChild,
-            returnFiber.mode,
-            lanes,
-          );
+          const created = createOrTakeFiber(newChild, returnFiber.mode, lanes);
           coerceRef(created, newChild);
           created.return = returnFiber;
           if (__DEV__) {
@@ -1657,7 +1671,7 @@ function createChildReconciler(
       validateFragmentProps(element, created, returnFiber);
       return created;
     } else {
-      const created = createFiberFromElement(element, returnFiber.mode, lanes);
+      const created = createOrTakeFiber(element, returnFiber.mode, lanes);
       coerceRef(created, element);
       created.return = returnFiber;
       if (__DEV__) {

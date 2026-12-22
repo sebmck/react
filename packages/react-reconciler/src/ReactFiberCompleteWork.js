@@ -825,7 +825,16 @@ function bubbleDurationsOfPartialChildren(
     child = child.sibling;
   }
   // Components that rendered without being a part of the tree.
-  forEachDirectUpdate(completedWork, (permanent, _, earlyWork) => {
+  forEachDirectUpdate(completedWork, (permanent, _, earlyWork, change) => {
+    if (change !== null) {
+      const duration: number = permanent.treeBaseDuration as any;
+      if (change === 1) {
+        actualDuration += permanent.actualDuration as any;
+        treeBaseDuration += duration;
+      } else {
+        treeBaseDuration -= duration;
+      }
+    }
     if (earlyWork !== null) {
       actualDuration += earlyWork.actualDuration as any;
       treeBaseDuration +=

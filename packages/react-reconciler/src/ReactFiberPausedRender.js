@@ -49,6 +49,7 @@ import {
   hasChangedProvider,
   providesChangedContext,
 } from './ReactFiberNewContext';
+import {forgetMounts} from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -413,7 +414,10 @@ export function trackChangesOfCommit(
     }
     if (getFirstUpdate(finished) !== null) {
       getNodeChanges(root, permanent).below = change;
-      forEachDirectUpdate(finished, (leaf, nextProps) => {
+      forEachDirectUpdate(finished, (leaf, nextProps, _, addedOrRemoved) => {
+        if (addedOrRemoved !== null) {
+          return;
+        }
         // What's around it may not be in the list.
         markChanged(root, leaf, change);
         if (
@@ -671,6 +675,7 @@ function forgetAttempt(): void {
   keptFibers.clear();
   childrenToReuse.clear();
   mountsToReuse.clear();
+  forgetMounts();
 }
 
 // Called when a render starts. If it continues a paused one, returns that.
@@ -797,8 +802,11 @@ function markOutdatedReadsInTree(
     if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
       markChanged(root, node, change);
     }
-    forEachDirectUpdate(node, (fiber, _, work) => {
-      if (work !== null && readsChangedContext(work, changedContexts)) {
+    forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
+      if (addedOrRemoved === 1) {
+        // It can have the old value, so its parent has to add it again.
+        markChanged(root, nextProps, change);
+      } else if (work !== null && readsChangedContext(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });

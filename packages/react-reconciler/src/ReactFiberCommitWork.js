@@ -1606,6 +1606,22 @@ function attachSuspenseRetryListeners(
   });
 }
 
+// For something that was removed without a fiber around it.
+export function commitDirectDeletion(removed: Fiber, parent: Fiber): void {
+  commitDeletionEffects(inProgressRoot as any, parent, removed);
+}
+
+// For something that was added without a fiber around it. It's in the tree already, and
+// from here on it commits like everything else that mounts.
+export function commitDirectPlacement(added: Fiber): void {
+  added.flags |= Placement;
+  commitMutationEffectsOnFiber(
+    added,
+    inProgressRoot as any,
+    inProgressLanes as any,
+  );
+}
+
 export function commitMutationEffects(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -2660,8 +2676,10 @@ function commitDirectLayoutEffects(
 ): ListedUpdate | null {
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, work} = update;
-    if (work !== null && hasEffectsInPhase(work, Update)) {
+    const {fiber, flags, work} = update;
+    if ((flags & Placement) !== NoFlags) {
+      commitLayoutEffectOnFiber(root, null, fiber, lanes);
+    } else if (work !== null && hasEffectsInPhase(work, Update)) {
       commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
     }
     if (
@@ -3271,7 +3289,16 @@ function commitDirectPassiveMountEffects(
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
-    if (work !== null && hasEffectsInPhase(work, Passive)) {
+    if ((update.flags & Placement) !== NoFlags) {
+      commitPassiveMountOnFiber(
+        root,
+        fiber,
+        committedLanes,
+        enableProfilerTimer && enableComponentPerformanceTrack
+          ? (fiber.actualStartTime as any) + (fiber.actualDuration as any)
+          : 0,
+      );
+    } else if (work !== null && hasEffectsInPhase(work, Passive)) {
       commitEffects(fiber, work, commitPassiveMountEffectsOfUpdate);
     }
     update = update.next;
@@ -4311,7 +4338,10 @@ function commitDirectPassiveUnmountEffects(
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
-    if (work !== null && hasEffectsInPhase(work, Passive)) {
+    if ((update.flags & ChildDeletion) !== NoFlags) {
+      nextEffect = fiber;
+      commitPassiveUnmountEffectsInsideOfDeletedTree_begin(fiber, update.props);
+    } else if (work !== null && hasEffectsInPhase(work, Passive)) {
       commitEffects(fiber, work, commitPassiveUnmountEffectsOfUpdate);
     }
     update = update.next;
@@ -4356,7 +4386,7 @@ function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
   }
 
   let update =
-    (parentFiber.flags & Passive) !== NoFlags
+    (parentFiber.flags & (Passive | ChildDeletion)) !== NoFlags
       ? getFirstUpdate(parentFiber)
       : null;
   // TODO: Split PassiveMask into separate masks for mount and unmount?

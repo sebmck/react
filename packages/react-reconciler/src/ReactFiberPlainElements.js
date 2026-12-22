@@ -43,7 +43,7 @@ import {
   needsKeyWarning,
   rendersNothing,
 } from './ReactFiberDirectUpdates';
-import {getRootHostContainer} from './ReactFiberHostContext';
+import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {NoLanes} from './ReactFiberLane';
 import {trackHostMutation} from './ReactFiberMutationTracking';
 import {markClassInstanceUsed} from './ReactFiberPausedRender';
@@ -568,8 +568,8 @@ export function comparePlainChildren(
   fiber: Fiber,
   nextChildren: any,
   canUpdate: boolean,
-  // Only an element that has a fiber can add something.
-  hostContext: HostContext | null,
+  // Returns null if it can only add something with a fiber.
+  getContextToAdd: (fiber: Fiber) => HostContext | null,
 ): PlainStatus {
   const nodes = getPlainNodes(fiber);
   if (nodes === null) {
@@ -588,6 +588,7 @@ export function comparePlainChildren(
     return status;
   }
   if (canUpdate && status === PlainRestructured) {
+    const hostContext = getContextToAdd(fiber);
     if (hostContext === null) {
       return PlainNeedsOwnFiber;
     }
@@ -601,6 +602,12 @@ export function comparePlainChildren(
       updateChildren(fiber, prevChildren, nextChildren, hostContext, fiber);
       nextPlainNodes = mountingNodes.slice();
       return PlainUpdated;
+    } catch (error) {
+      if (getContextToAdd === getHostContext) {
+        throw error;
+      }
+      // It throws again when this element begins, so that the right boundary handles it.
+      return PlainNeedsOwnFiber;
     } finally {
       mountingFiber = mountingNodes = null as any;
     }

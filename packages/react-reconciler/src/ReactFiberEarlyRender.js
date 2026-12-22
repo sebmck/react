@@ -10,6 +10,8 @@
 import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
+import type {ReactElement} from 'shared/ReactElementType';
+import type {TypeOfMode} from './ReactTypeOfMode';
 import {NoLanes, includesSomeLane, removeLanes} from './ReactFiberLane';
 
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
@@ -47,6 +49,7 @@ import {
 import {
   currentRenderId,
   hasChildToReuse,
+  isMountOutdated,
   isRenderOutdated,
   rememberReplacedWork,
   lastChange,
@@ -188,7 +191,8 @@ export function getEarlyRenderedProps(current: Fiber): any {
 }
 
 function renderWork(
-  current: Fiber,
+  // It's null for a component that's added.
+  current: Fiber | null,
   work: Fiber,
   renderLanes: Lanes,
 ): EarlyRender {
@@ -264,6 +268,76 @@ function renderWork(
   }
   setEarlyRender(work, render);
   return render;
+}
+
+// If something that was added without a fiber around it threw, the components in it that
+// did render don't have to again. These are by their props, in the order of the tree, because
+// an element can be used more than once.
+let mounts: Map<any, Array<EarlyRender>> = new Map();
+
+// Renders a component that an update adds, before it begins. Returns false if it threw or
+// suspended.
+export function mountEarly(
+  fiber: Fiber,
+  renderLanes: Lanes,
+  rendered: Array<EarlyRender>,
+): boolean {
+  let render = getEarlyRender(fiber);
+  if (render === null) {
+    render = renderWork(null, fiber, renderLanes);
+  }
+  rendered.push(render);
+  return !render.didThrow && render.thenables === null;
+}
+
+export function keepMounts(rendered: Array<EarlyRender>): void {
+  for (let i = 0; i < rendered.length; i++) {
+    const render = rendered[i];
+    const {work} = render;
+    setEarlyRender(work, render);
+    const others = mounts.get(work.pendingProps);
+    if (others === undefined) {
+      mounts.set(work.pendingProps, [render]);
+    } else {
+      others.push(render);
+    }
+  }
+}
+
+export function forgetMounts(): void {
+  if (mounts.size !== 0) {
+    mounts = new Map();
+  }
+}
+
+export function takeMount(
+  element: ReactElement,
+  mode: TypeOfMode,
+  lanes: Lanes,
+): Fiber | null {
+  const renders = mounts.size !== 0 ? mounts.get(element.props) : undefined;
+  if (renders === undefined || renders.length === 0) {
+    return null;
+  }
+  const {work, change} = renders.shift() as any;
+  if (
+    work.elementType !== element.type ||
+    work.key !== element.key ||
+    isMountOutdated(work, change)
+  ) {
+    return null;
+  }
+  // It may have begun and completed.
+  work.mode = mode;
+  work.lanes = lanes;
+  work.child = work.sibling = null;
+  work.index = work.childLanes = 0;
+  work.subtreeFlags = NoFlags;
+  if (enableProfilerTimer && (mode & ProfileMode) !== NoMode) {
+    // Without what's inside of it, because that's added again.
+    work.actualDuration = work.selfBaseDuration;
+  }
+  return work;
 }
 
 // Returns null if it can't render yet.
@@ -430,7 +504,6 @@ export function commitEarlyRender(
 // Called when its children were compared as well, and one of them needs a fiber.
 export function beginEarlyWork(work: Fiber): void {
   work.lanes = (getEarlyRender(work) as any).lanes;
-  setEarlyRender(work, null);
 }
 
 // Called when the fiber begins after all.

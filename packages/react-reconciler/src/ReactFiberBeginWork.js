@@ -2016,7 +2016,7 @@ function updateHostComponent(
       nextProps.children,
       // It clones what changed.
       !isGestureRender(renderLanes),
-      getHostContext(),
+      getHostContext,
     );
     if (status !== PlainNeedsFibers) {
       if (status === PlainUpdated) {
@@ -4116,6 +4116,7 @@ function beginWork(
 
   if ((workInProgress.mode & BegunMode) !== NoMode) {
     workInProgress.mode &= ~BegunMode;
+    takeEarlyRender(workInProgress);
     if (enableProfilerTimer) {
       stopProfilerTimerIfRunning(workInProgress);
     }

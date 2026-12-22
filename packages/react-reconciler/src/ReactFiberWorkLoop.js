@@ -328,6 +328,7 @@ import {
   startProfilerTimer,
   stopProfilerTimerIfRunningAndRecordDuration,
   stopProfilerTimerIfRunningAndRecordIncompleteDuration,
+  pauseProfilerTimer,
   trackSuspendedTime,
   startYieldTimer,
   yieldStartTime,
@@ -434,7 +435,14 @@ import {
   rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
 import {discardDirectUpdates} from './ReactFiberDirectUpdates';
-import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
+import type {EarlyRender} from './ReactFiberEarlyRender';
+import {
+  getEarlyRenderedWork,
+  isEarlyRenderedType,
+  keepMounts,
+  mountEarly,
+  takeEarlyRender,
+} from './ReactFiberEarlyRender';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
 
@@ -2994,6 +3002,7 @@ function performUnitOfWork(unitOfWork: Fiber): void {
       case ContinueWithChildren:
         resetToOwnDuration(unitOfWork);
         pushResumedWork(unitOfWork, entangledRenderLanes);
+        takeEarlyRender(unitOfWork);
         addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);
         if (
           unitOfWork.child !== null &&
@@ -3064,6 +3073,88 @@ function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
     completeUnitOfWork(unitOfWork);
   } else {
     workInProgress = next;
+  }
+}
+
+// Creates something new while its parent is compared, with everything in it. Returns false
+// if that has to happen with a fiber around it instead, because it threw or suspended.
+export function mountDirectly(fiber: Fiber): boolean {
+  let unit: Fiber = fiber;
+  const isProfiling =
+    enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode;
+  const continueTimer = isProfiling ? pauseProfilerTimer() : null;
+  const rendered: Array<EarlyRender> = [];
+  try {
+    while (true) {
+      if (
+        isEarlyRenderedType(unit) &&
+        !mountEarly(unit, entangledRenderLanes, rendered)
+      ) {
+        break;
+      }
+      if (isProfiling) {
+        startProfilerTimer(unit);
+      }
+      let next = __DEV__
+        ? runWithFiberInDEV(unit, beginWork, null, unit, entangledRenderLanes)
+        : beginWork(null, unit, entangledRenderLanes);
+      unit.memoizedProps = unit.pendingProps;
+      if (isProfiling) {
+        stopProfilerTimerIfRunningAndRecordDuration(unit);
+      }
+      while (next === null) {
+        if (isProfiling) {
+          startProfilerTimer(unit);
+        }
+        next = __DEV__
+          ? runWithFiberInDEV(
+              unit,
+              completeWork,
+              null,
+              unit,
+              entangledRenderLanes,
+            )
+          : completeWork(null, unit, entangledRenderLanes);
+        if (isProfiling) {
+          stopProfilerTimerIfRunningAndRecordIncompleteDuration(unit);
+        }
+        if (next === null) {
+          if (unit === fiber) {
+            if ((unit.lanes | unit.childLanes) === NoLanes) {
+              return true;
+            }
+            // Its parents have to know that there's more to do later.
+            break;
+          }
+          next = unit.sibling;
+          if (next === null) {
+            unit = unit.return as any;
+          }
+        }
+      }
+      if (next === null) {
+        break;
+      }
+      unit = next;
+    }
+  } catch (thrownValue) {
+    if (thrownValue === SuspenseException) {
+      getSuspendedThenable();
+    }
+    resetHooksAfterThrow();
+  } finally {
+    if (continueTimer !== null) {
+      continueTimer();
+    }
+  }
+  resetSuspendedWorkLoopOnUnwind(unit);
+  keepMounts(rendered);
+  while (true) {
+    unwindInterruptedWork(null, unit, entangledRenderLanes);
+    if (unit === fiber) {
+      return false;
+    }
+    unit = unit.return as any;
   }
 }
 
