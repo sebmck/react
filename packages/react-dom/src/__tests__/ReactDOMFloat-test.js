@@ -1417,6 +1417,28 @@ body {
     );
   });
 
+  it('keeps texts apart if there is a title between them', async () => {
+    const app = (
+      <div>
+        {'before'}
+        <title>Title</title>
+        {'after'}
+      </div>
+    );
+    await act(() => {
+      renderToPipeableStream(app).pipe(writable);
+    });
+    expect(container.querySelector('div').textContent).toBe('beforeafter');
+    const errors = [];
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        errors.push(error.message);
+      },
+    });
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+  });
+
   it('hoists late stylesheets the correct precedence', async () => {
     function PresetPrecedence() {
       ReactDOM.preinit('preset', {as: 'style', precedence: 'preset'});
