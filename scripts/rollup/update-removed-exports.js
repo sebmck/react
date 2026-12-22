@@ -2,9 +2,8 @@
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
 
-// Collects the names that react and react-dom exported since React 15, from the
-// versions on npm, and writes those that they don't have anymore to
-// removedExports.json.
+// Collects the names that react and react-dom don't export anymore, but that code
+// still imports, and writes them to removedExports.json.
 //
 //   node scripts/rollup/update-removed-exports.js
 //
@@ -52,11 +51,41 @@ async function fetchText(url) {
   return response.text();
 }
 
-// Libraries with ES modules became common after this version. What only older ones,
-// or canary and experimental versions had isn't worth it: many libraries use React in
-// a way that makes bundlers keep every name, and all 72 names were 0.5 KB in each of
+// The rule for what's in the list:
+//
+// - Every name that a stable version had since React 15. Libraries with ES modules
+//   became common after that.
+// - From canary, experimental and older versions, only names that someone imports. See
+//   USED_NAMES.
+//
+// Not every name that ever existed, because many libraries use React in a way that
+// makes bundlers keep all of them, like {...React}. Each one is a few bytes in all of
 // those apps.
 const OLDEST_MAJOR = 15;
+
+// Found in December 2026 with a regular expression for imports by name, in the
+// repositories that Sourcegraph has, and in TypeScript files on GitHub. Copies of React
+// don't count. If someone's build stops because of another name, add it here.
+const USED_NAMES = {
+  react: [
+    'createServerContext',
+    'experimental_taintObjectReference',
+    'experimental_taintUniqueValue',
+    'experimental_use',
+    'experimental_useEffectEvent',
+    'findDOMNode',
+    'unstable_Offscreen',
+    'unstable_Scope',
+    'unstable_addTransitionType',
+    'unstable_createMutableSource',
+    'unstable_getCacheForType',
+    'unstable_postpone',
+    'unstable_useDeferredValue',
+    'unstable_useMutableSource',
+    'unstable_useTransition',
+  ],
+  'react-dom': ['experimental_useFormState', 'experimental_useFormStatus'],
+};
 
 // The newest patch of each stable minor.
 function selectVersions(times) {
@@ -139,11 +168,11 @@ async function main() {
   for (const name of Object.keys(FILES)) {
     const published = await getPublishedNames(name);
     const current = getNamesInSource(name);
-    result[name] = [...published.keys()]
+    result[name] = [...new Set([...published.keys(), ...USED_NAMES[name]])]
       .filter(found => !current.has(found) && found !== 'default')
       .sort();
     for (const found of result[name]) {
-      const versions = published.get(found);
+      const versions = published.get(found) ?? ['only a used name'];
       console.log(`${name} ${found}: ${versions[0]} to ${versions.at(-1)}`);
     }
   }
