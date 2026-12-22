@@ -1575,7 +1575,8 @@ export function getUpdatedChildren(workInProgress: Fiber): Set<Fiber> | null {
   }
   const children: Set<Fiber> = new Set();
   for (; update !== null; update = update.next) {
-    children.add(update.child);
+    // The one of what was removed isn't in the tree, see getChildWithChange.
+    children.add(update.child).add(update.fiber);
   }
   return children;
 }

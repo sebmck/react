@@ -4116,8 +4116,7 @@ function beginWork(
 
   if ((workInProgress.mode & BegunMode) !== NoMode) {
     workInProgress.mode &= ~BegunMode;
-    takeEarlyRender(workInProgress);
-    if (enableProfilerTimer) {
+    if (takeEarlyRender(workInProgress) === null && enableProfilerTimer) {
       stopProfilerTimerIfRunning(workInProgress);
     }
     pushResumedWork(workInProgress, renderLanes);
