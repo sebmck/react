@@ -2426,4 +2426,65 @@ describe('ReactDOMForm', () => {
 
     assertLog(['[unrelated form] pending: false, state: 1']);
   });
+
+  // Regression test for #38043
+  it('supports fields that are named like the properties of a form', async () => {
+    function Status() {
+      const {pending, method} = useFormStatus();
+      return pending ? method : 'idle';
+    }
+    let finish;
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <form
+          action={() =>
+            new Promise(resolve => {
+              finish = resolve;
+            })
+          }>
+          <input name="reset" defaultValue="old" />
+          <input name="method" type="hidden" defaultValue="DELETE" />
+          <p>
+            <Status />
+          </p>
+          <button />
+        </form>,
+      ),
+    );
+    const input = container.querySelector('input');
+    const status = container.querySelector('p');
+    // Browsers do this by themselves, but jsdom doesn't.
+    Array.from(container.querySelectorAll('input')).forEach(field =>
+      Object.defineProperty(field.form, field.name, {value: field}),
+    );
+    input.value = 'new';
+    await submit(container.querySelector('button'));
+    expect(status.textContent).toBe('get');
+    await act(() => finish());
+    expect(status.textContent).toBe('idle');
+    expect(input.value).toBe('old');
+  });
+
+  // Regression test for #38183
+  it('runs the action if onSubmit removes the button', async () => {
+    let data;
+    function App() {
+      const [submitted, setSubmitted] = useState(false);
+      return (
+        <form
+          onSubmit={() => ReactDOM.flushSync(() => setSubmitted(true))}
+          action={formData => {
+            data = formData.get('message');
+          }}>
+          <input name="message" defaultValue="hi" />
+          {submitted ? null : <button name="intent" value="save" />}
+        </form>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await submit(container.querySelector('button'));
+    expect(data).toBe('hi');
+  });
 });
