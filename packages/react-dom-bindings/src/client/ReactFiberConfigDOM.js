@@ -5816,6 +5816,8 @@ export function hydrateHoistable(
           instance,
           ownerDocument.querySelector('head > title'),
         );
+      } else {
+        moveIntoHead(ownerDocument, instance);
       }
       setInitialProperties(instance, type, props);
       precacheFiberNode(internalInstanceHandle, instance);
@@ -5845,6 +5847,7 @@ export function hydrateHoistable(
           }
           instance = node;
           nodes.splice(i, 1);
+          moveIntoHead(ownerDocument, node);
           break getInstance;
         }
       }
@@ -5889,6 +5892,7 @@ export function hydrateHoistable(
           }
           instance = node;
           nodes.splice(i, 1);
+          moveIntoHead(ownerDocument, node);
           break getInstance;
         }
       }
@@ -5907,6 +5911,15 @@ export function hydrateHoistable(
   precacheFiberNode(internalInstanceHandle, instance);
   markNodeAsHoistable(instance);
   return instance;
+}
+
+// What streams in after the shell is in the body, because the head has already
+// been sent. Some tags only count in the head, such as a canonical link.
+function moveIntoHead(ownerDocument: Document, instance: Element): void {
+  const head: Element = ownerDocument.head as any;
+  if (!head.contains(instance)) {
+    head.appendChild(instance);
+  }
 }
 
 function getHydratableHoistableCache(

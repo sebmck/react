@@ -9611,15 +9611,15 @@ background-color: green;
             <link rel="rel4" href="linkhref" />
             <meta name="name3" content="metacontent" />
             <meta name="name4" content="metacontent" />
+            <link rel="rel5" href="linkhref" />
+            <link rel="rel6" href="linkhref" />
+            <meta name="name5" content="metacontent" />
+            <meta name="name6" content="metacontent" />
           </head>
           <body>
             <meta name="3rdparty" content="metacontent" />
             <link rel="3rdparty" href="linkhref" />
             <div>hello world</div>
-            <link rel="rel5" href="linkhref" />
-            <link rel="rel6" href="linkhref" />
-            <meta name="name5" content="metacontent" />
-            <meta name="name6" content="metacontent" />
           </body>
         </html>,
       );
@@ -10352,5 +10352,50 @@ background-color: green;
     // The boundary should be outlined because the suspensey image motivates
     // outlining for animation reveals, even during the shell flush.
     expect(streamedContent).toContain('Image Fallback');
+  });
+
+  it('moves tags that stream in after the shell into the head', async () => {
+    function App() {
+      return (
+        <html>
+          <head />
+          <body>
+            <Suspense fallback={null}>
+              <BlockedOn value="metadata">
+                <title>title</title>
+                <meta name="description" content="description" />
+                <link rel="canonical" href="/canonical" />
+                content
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App />).pipe(writable);
+    });
+    await act(() => resolveText('metadata'));
+    const link = document.querySelector('link[rel=canonical]');
+    expect(link.parentNode).toBe(document.body);
+
+    const root = ReactDOMClient.hydrateRoot(document, <App />);
+    await waitForAll([]);
+    expect(getMeaningfulChildren(document)).toEqual(
+      <html>
+        <head>
+          <title>title</title>
+          <meta name="description" content="description" />
+          <link rel="canonical" href="/canonical" />
+        </head>
+        <body>content</body>
+      </html>,
+    );
+    expect(document.querySelector('link[rel=canonical]')).toBe(link);
+
+    root.unmount();
+    expect(document.querySelector('title, meta, link[rel=canonical]')).toBe(
+      null,
+    );
   });
 });
