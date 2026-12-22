@@ -137,4 +137,35 @@ describe('ReactDOMSkippedRenders', () => {
     );
     expect(container.textContent).toBe('2');
   });
+
+  it('only listens for clicks on an element once if its handler changes', async () => {
+    const log = [];
+    let changes = 0;
+    const ref = node => {
+      Object.defineProperty(node, 'onclick', {
+        set() {
+          changes++;
+        },
+      });
+      return () => {};
+    };
+    function App({step}) {
+      return (
+        <p ref={ref} onClick={step === null ? null : () => log.push(step)} />
+      );
+    }
+    document.body.appendChild(container);
+    try {
+      await act(() => root.render(<App step={null} />));
+      expect(changes).toBe(0);
+      await act(() => root.render(<App step={1} />));
+      expect(changes).toBe(1);
+      await act(() => root.render(<App step={2} />));
+      expect(changes).toBe(1);
+      container.firstChild.click();
+      expect(log).toEqual([2]);
+    } finally {
+      container.remove();
+    }
+  });
 });

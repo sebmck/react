@@ -612,7 +612,9 @@ function setProp(
         if (__DEV__ && typeof value !== 'function') {
           warnForInvalidEventListener(key, value);
         }
-        trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+        if (prevValue == null) {
+          trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+        }
       }
       return;
     }
@@ -1060,7 +1062,9 @@ function setPropOnCustomElement(
         if (__DEV__ && typeof value !== 'function') {
           warnForInvalidEventListener(key, value);
         }
-        trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+        if (prevValue == null) {
+          trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+        }
       }
       return;
     }
