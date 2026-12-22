@@ -383,7 +383,6 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
 
 // Called when a tree is about to commit.
 /** @noinline */
-/** @noinline */
 export function trackChangesOfCommit(
   root: FiberRoot,
   pausedRenders: Array<PausedRender>,

@@ -1119,7 +1119,7 @@ export function completeDehydratedSuspenseBoundary(
   }
 }
 
-// These are rare. As parts of completeWork, they would be compiled in every app.
+// This is rare. As a part of completeWork, it would be compiled in every app.
 /** @noinline */
 function completeSuspenseListComponent(
   current: Fiber | null,
