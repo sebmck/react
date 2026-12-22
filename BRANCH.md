@@ -37,7 +37,7 @@ Compared to React today:
 - **An interrupted render can continue.** If someone types while a page opens, it takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over. That works with a router too, although [not in every app yet](#known-gaps).
 - **Long lists need less memory.** 10,000 rows take less than half after an update, and 23% less after they mount. An ordinary page [needs a bit more](#known-gaps).
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
-- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. All of the last 60 were the same, and so were 200 pages that hydrate. Some others differ, but only [on purpose](#-decisions).
+- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. All of the last 60 were the same, and so were 200 pages that hydrate. Some others differ, but only [on purpose](#-differences-from-react-today).
 
 ### ⚠️ What doesn't yet
 
@@ -68,6 +68,7 @@ Compared to React today:
 - [🚫 Not in scope](#-not-in-scope)
 - [🥇 Priorities](#-priorities)
 - [🧠 How it works](#-how-it-works)
+- [🆚 Differences from React today](#-differences-from-react-today)
 - [📌 Decisions](#-decisions)
 - [💡 Ideas](#-ideas)
 - [🌳 ES modules](#-es-modules)
@@ -166,7 +167,7 @@ Please don't use this in production. If something in your app breaks, that's wha
 
 **An app must not notice that it runs on this branch, except that it's faster.** This comes before everything else here, also before speed.
 
-- **React's semantics don't change.** The same updates give the same page, with the same effects, refs, lifecycles, events and errors, in the same order. Something may only differ if it's clearly better, and then it's listed under [Decisions](#-decisions).
+- **React's semantics don't change.** The same updates give the same page, with the same effects, refs, lifecycles, events and errors, in the same order. Something may only differ if it's clearly better, and then it's listed under [Decisions](#-decisions). [The list of differences](#-differences-from-react-today) has all of them.
 - **React's tests decide.** Don't change what a test expects to make it pass. The only exception is a component that renders fewer times than before, because its work was kept.
 - **It works in the browsers that people use today.** Nothing may rely on something that isn't in all of them, such as `AsyncContext`.
 - **It doesn't need a compiler.** Everything has to work, and be fast, with plain JSX. A compiler can make it faster, but nothing here may depend on one.
@@ -373,7 +374,7 @@ How well it behaves:
 | Make the bundle smaller, above all in real apps | 🔨 The first 0.5 KB are found. Nearly all of the 7 KB that real apps are larger by is our own code for speed, so we're trying to write that again with half the size |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
 | Element templates: with a compiler, React only compares values | 🧪 Finished and reviewed, also with components and lists inside. Compared to the same compiler without templates, rows take 16 to 28% fewer instructions to mount, and 34 to 44% fewer to update, but only 11% if there's a component inside. Hydrating those takes 5.6% more. It costs every app 0.5 to 0.6 KB, also those without a compiler, so we may wait with it until one can be used |
-| Only listen to CSS transitions and animations if an app uses them | 🧪 A theme change in antd takes 16 to 28% fewer instructions. In one rare case, an app would see its own listener run before React's, so we have to decide if that's fine |
+| Only listen to CSS transitions and animations if an app uses them | 🔨 A theme change in antd takes 16 to 28% fewer instructions. In one rare case, an app's own listener would run before React's. That's decided, and goes into the [list of differences](#-differences-from-react-today) with it |
 | Copy props faster in `createElement` | 🔨 Being built |
 | More fixes for pages from a server and Server Components | 🧪 In the last 6,020 random pages, React today never finished 575, and all of ours finish |
 | Measure more than instructions in real apps, and profile every batch | 🔨 Time from a click to the next paint, battery, garbage collection, compiling, and what the processor waits for. Instructions alone have misled us before |
@@ -462,6 +463,49 @@ If you change one of these on purpose, change it here too. They were checked wit
 13. A list that's cleared leaves none of its flags behind, except `Passive` on its parent. That only makes the commit look for effects.
 14. After a commit, `child`, `sibling` and `return` only lead to permanent fibers. `alternate` can still point to work that was given up, until the node renders again.
 
+## 🆚 Differences from React today
+
+Everything that an app could notice when it changes from React today to this branch. Bugs that are fixed aren't here, they [have their own list](#-react-issues-that-this-fixes). Whoever changes how something behaves adds it here, in the same commit.
+
+**Events and forms**
+
+| Here | React today | What to do |
+| --- | --- | --- |
+| `onClose` and `onCancel` of a dialog aren't called on the elements around it. Browsers don't do that either | They are | Use `onCloseCapture`, or move the handler to the dialog |
+| If a click on a checkbox or radio button is prevented, `onChange` isn't called. The browser undoes the change, so the app would have the wrong state | It's called | Nothing, or use `onClick` |
+| `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
+| `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
+| While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
+| `autoFocus` works on every element that can have the focus, like in HTML. The page can scroll to it | Only on buttons and fields | Remove `autoFocus` where you don't want it |
+
+**Rendering**
+
+| Here | React today | What to do |
+| --- | --- | --- |
+| Actions that start in different events don't wait for each other. One slow action held back all others and every navigation | They finish together | If one needs the result of another, await it |
+| Updates from scrolling and resizing render before the browser paints, so that a list doesn't show an empty frame | They can render later | If that takes long, use `startTransition` or `useDeferredValue` |
+| If an urgent update fails while a transition waits, the content stays, unless the transition fixes the error | Fallbacks replace what was on the page | Nothing |
+| If something suspends, what finished next to it doesn't render again. That's the point of keeping unfinished work | It renders again | Tests that count renders may need other numbers |
+| The comparison of a `memo` component can run before the components next to it render | It runs after them | Don't rely on side effects in it |
+| A `ref` that changed doesn't count as a change to the page in a view transition. An inline `ref` is new in every render | It's animated | Nothing |
+| A `Profiler` only calls `onPostCommit` if something in it rendered, and the `startTime` of a render that continued is when it first began | It also calls it with a duration of 0 | Nothing |
+
+**Servers and custom elements**
+
+| Here | React today | What to do |
+| --- | --- | --- |
+| If a server waits for the whole page, with `onAllReady` or `allReady`, its HTML is complete and in order. Prerendered pages stay as they are, because they can be continued | Large parts are hidden until a script moves them | Nothing |
+| Custom elements get their properties when a page hydrates, and when they're defined after React rendered them | They only get them once something changes | Nothing |
+| A `<title>` with several parts shows them joined | It warns, and the title is empty on the server | Nothing |
+
+**Builds**
+
+| Here | React today | What to do |
+| --- | --- | --- |
+| `import React from 'react'` is read-only in production, so that bundlers can leave out what an app doesn't use | It can be changed | [Use `require('react')`, or turn the ES modules off](#-es-modules) |
+| Names that no stable version of React ever had, like `useMutableSource`, stop the build | They're `undefined` | Remove the import, or tell us |
+| The React DevTools extension doesn't work, and very old browsers aren't supported | Both work | [Build DevTools from this branch](#-use-it-in-your-app) |
+
 ## 📌 Decisions
 
 Don't change these without asking. If one changes, update it here.
@@ -475,26 +519,7 @@ Don't change these without asking. If one changes, update it here.
 | There are no flags for one tree or for resuming | Two versions of everything made each change harder to get right. The pull request still has the flags |
 | Fixes made here don't go into the pull request | It stays as it is, and this branch moves on without it |
 | Lists move the same rows as in React today | Moving fewer is faster, but then other rows move, and that can reset an iframe, a video or the focus |
-| A `ref` that changed doesn't count as a change to the page in a view transition | An inline `ref` is new in every render, so boundaries were animated although they look the same. This differs from React today |
-| If something suspends, what finished next to it doesn't render again | That's the point of keeping unfinished work. Some tests expect fewer renders because of it |
-| If an urgent update fails while a transition waits, the content stays, unless the transition fixes the error | Rendering again to recover included the transition, which was still waiting for data. So fallbacks replaced what was on the page. This differs from React today |
-| `onChange` runs for what someone typed before hydration | Otherwise an app doesn't know about it, and can overwrite it. This differs from React today, where it's still experimental |
-| A `Profiler` only calls `onPostCommit` if something in it rendered | React today also calls it for some that didn't, with a duration of 0, depending on what's around them |
-| The `startTime` of a render that continued is when it first began | Its duration includes the work from before the pause |
-| The comparison of a `memo` component can run before the components next to it render | It shouldn't have side effects, and it still runs once |
-| Actions that start in different events don't wait for each other | One slow action held back all others and every navigation, and one that never finished stopped them for good. This differs from React today |
-| Updates from scrolling and resizing render before the browser paints | Otherwise a list shows an empty frame first. An app that takes long to render then scrolls less smoothly, unless it uses `startTransition` or `useDeferredValue`. This differs from React today |
-| A `<title>` with several parts shows them joined | React today warns, and leaves the title empty on the server |
 | If the HTML of a page is still arriving, hydration waits for what's missing, for at most 3 to 10 seconds | Otherwise React hydrates faster than the browser reads the HTML, and throws away a page that's right. A real mismatch directly in `<body>` is repaired later because of that |
-| While someone composes text, React doesn't write to the field, unless the app empties it | Writing breaks what they compose, and letters appear twice. A message that was sent has to disappear, though. This differs from React today |
-| If the browser fills in a field again, for example after going back, `onChange` runs for it | Otherwise the app doesn't know what's in the field. This differs from React today |
-| `onClose` and `onCancel` of a dialog aren't called on the elements around it | Browsers don't do that either. A handler on a parent has to use `onCloseCapture` or move to the dialog. This differs from React today |
-| `autoFocus` works on every element that can have the focus | Like in HTML. A link or an element with a `tabIndex` takes the focus when it mounts, and the page can scroll to it. React today ignores it there |
-| Custom elements that are defined after React rendered them get their properties then | Otherwise they're lost until something changes. This differs from React today |
-| If a server waits for the whole page, its HTML is complete and in order | React can see that someone waited, with `onAllReady` or `allReady`. Then nothing has to be hidden until a script moves it. Prerendered pages stay as they are, because they can be continued. This differs from React today |
-| Custom elements get their properties when a page hydrates | Until now, they only got them once something changed. This differs from React today |
-| If a click on a checkbox or radio button is prevented, `onChange` isn't called | The browser undoes the change, so the app would have the wrong state. A page without React behaves the same. This differs from React today |
-| `import React from 'react'` is read-only in production | Bundlers can then leave out what an app doesn't use. `require('react')` can still be changed |
 | After 100 levels of elements with new props, comparing continues from a fiber | It's recursive there, and a deep tree would overflow the stack. Levels that don't change have no limit, because going through them isn't recursive |
 | A render that can pause adds at most 200 elements at once without fibers | They're all created in one go, and that would block the page |
 
@@ -596,7 +621,7 @@ Larger problems that this design may make possible. Each has its own branch, and
 | Does everything work if someone uses a page while it still loads? A real mouse and keyboard clicked and typed in 250 random pages per browser, while the HTML arrived in pieces and hydrated. | Not public yet | **Yes, and better than today.** Nothing that someone typed or clicked was lost, in Chromium, Firefox and Safari's engine. If React today starts before the HTML is complete, it threw away the server's elements in 95 to 121 of the 250 pages, and lost input in some. The other side: because we keep the elements and wait for the rest, 81% of mouse moves onto an element reached their handler right away in those pages, and 87% with React today |
 | Can we find what's slower than today without knowing where to look? Until now, we only found it where someone thought of measuring. Mouse moves were slower in nine releases, because no benchmark of ours has events. | Not public yet | Running. Random apps do the same steps with both versions, and we compare how many functions React calls for each |
 | Where does the time go in react-admin, antd, tldraw and our own app, with all of the browser's work? | Not public yet | **React is only 9 to 38% of it, and the browser and the libraries are most of the rest.** We take as many instructions as React today or fewer in most actions, once they've happened a few times. Two things can get faster than today. React listens to every CSS transition of a page although nearly no app asks for them, and that's 16 to 28% of a theme change in antd. And `createElement`, which MUI and antd use, copies props slowly, which is 5 to 7% in react-admin. We're building both |
-| Can React's own code start faster? Browsers compile each function when it's first called, and that blocks the page. | Not public yet | **Yes, in Chrome.** With parentheses around the 450 functions that run at the start, Chrome compiles them on another thread and keeps them for the next visit. Opening a small page takes 50% fewer instructions on the main thread, and a realistic one 10%. It costs 0.45 KB and up to 0.08 MB of memory. Firefox and Safari gain nothing, and Terser removes the parentheses. We haven't measured the time yet |
+| Can React's own code start faster? Browsers compile each function when it's first called, and that blocks the page. | Not public yet | **Yes, in Chrome.** With parentheses around the 450 functions that run at the start, Chrome compiles them on another thread and keeps them for the next visit. Opening a small page takes 50% fewer instructions on the main thread, and a realistic one 10%. It costs 0.45 KB and up to 0.08 MB of memory. Firefox and Safari gain nothing, and Terser removes the parentheses. We're still finding out if pages really open faster, also on slow phones and connections, and if that's worth the size |
 | Can a commit pause? The page can't be half updated, and layout effects expect to see all of it. So which parts are independent? | Tests only | **Not worth it.** React's part of a commit takes about 1 to 10 ms for 10,000 components. Most of the rest is the browser's layout, which React can't split. Only passive effects could pause, but that broke ordinary code, and updates didn't show any sooner |
 | Can React hydrate a page without running every component? Event handlers, state and effects only exist after a component has run. | [`sebmck/wip-lazy-hydration`](https://github.com/sebmck/react/tree/sebmck/wip-lazy-hydration) | **Not completely.** Without a compiler, nobody knows a component's handlers and effects before it has run. But an `Activity` can wait until someone uses it. In the best case, loading 1,000 cards takes 37 ms instead of 149. It stays an experiment, because effects run later |
 | Can a store outside of React update in a transition? Each render needs its own version of it, while the page still shows an older one. | [`sebmck/wip-concurrent-stores`](https://github.com/sebmck/react/tree/sebmck/wip-concurrent-stores) | **Yes.** Each root keeps the updates that wait, and works out what each render sees. Stores like Zustand work as they are, and stores like Redux need about 30 lines. It stays an experiment, because it needs a new hook. It would fit next to what the React team is doing in [react/react#38728](https://github.com/react/react/pull/38728), which isn't meant for these stores |
