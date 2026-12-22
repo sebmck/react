@@ -354,15 +354,15 @@ With a compiler. These are being tried together with [a port of React Compiler](
 
 | Idea | What we know |
 | --- | --- |
-| A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | It was faster in all the cases we tried. Updating every row, for example, took 5.8 ms instead of 10.6. It's only a prototype so far |
+| A compiler that splits JSX into a template and its values ([`sebmck/element-templates`](https://github.com/sebmck/react/tree/sebmck/element-templates)) | It was faster in all the cases we tried. Updating every row, for example, took 5.8 ms instead of 10.6. It's only a prototype so far. The compiler can do this now, also with components and lists inside. React's side comes after elements without fibers |
 | Tell React which action an update after an `await` belongs to | Browsers can't do that yet, so such an update joins all running actions. A compiler could remember it |
-| Hydrate only components that have state, effects or handlers | React can't know that before a component has run, but a compiler may |
 | Run only the part of a component that reads what changed | Unsure. It may break what people expect from a render |
 
 Didn't work out:
 
 | Idea | Why not |
 | --- | --- |
+| Have a compiler say which components don't need to run when a page hydrates | In a large app, that's true for 1 to 5% of its 2,138 components. Most use a hook, a handler or something that isn't known |
 | Order functions in the bundle so that similar ones are next to each other | 1.4% smaller with gzip, but only 0.3% with Brotli, and React today gains the same |
 | Skip the bookkeeping of server rendering if nothing suspends | No difference that could be measured |
 | Shorter markers in server HTML, such as `<!$>` | Saves 0.4% once it's compressed, and changes what tests expect |
