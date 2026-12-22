@@ -91,6 +91,39 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
   return false;
 }
 
+/**
+ * Whether a person changed this field, and the event about it is still on its
+ * way to React. Another listener can hear it first and update some state. That
+ * update doesn't know about the change yet, so it must not overwrite the field,
+ * or the change is lost. React restores the field after the event anyway.
+ */
+export function isChanging(node: any): boolean {
+  const event: any = window.event;
+  if (!event || event._reactHandled) {
+    return false;
+  }
+  switch (event.type) {
+    case 'click':
+    case 'input':
+    case 'change':
+      const target = event.target;
+      const tracker = node._valueTracker;
+      return (
+        (target === node ||
+          // Checking a radio button also unchecks another one.
+          (target.type === 'radio' &&
+            node.type === 'radio' &&
+            target.name === node.name)) &&
+        // A select has no tracker. It gets both an input and a change event.
+        (tracker
+          ? tracker.getValue() !== getTrackedValue(node)
+          : event.type !== 'click')
+      );
+    default:
+      return false;
+  }
+}
+
 // Before a form is reset, because that changes the values without the setter.
 export function resetTrackedValue(node: ElementWithValueTracker): void {
   const tracker = node._valueTracker;

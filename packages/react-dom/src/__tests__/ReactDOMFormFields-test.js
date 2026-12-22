@@ -13,6 +13,7 @@
 // click that was prevented, or a person while something else renders.
 describe('ReactDOMFormFields', () => {
   let React;
+  let ReactDOM;
   let ReactDOMClient;
   let act;
   let container;
@@ -22,6 +23,7 @@ describe('ReactDOMFormFields', () => {
   beforeEach(() => {
     jest.resetModules();
     React = require('react');
+    ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     act = require('internal-test-utils').act;
     container = document.createElement('div');
@@ -257,5 +259,97 @@ describe('ReactDOMFormFields', () => {
     await act(() => find('reset').click());
     expect(find('checkbox').checked).toBe(true);
     expect(await change()).toEqual([false]);
+  });
+
+  // Regression tests for #13424, #21094 and #25282
+  it('does not lose a change if another listener updates the state first', async () => {
+    let setCount;
+    function App() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <div id="parent" data-count={count}>
+          <Fields />
+          <textarea
+            id="textarea"
+            value=""
+            onChange={e => log.push('textarea ' + e.target.value)}
+          />
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    const update = () => ReactDOM.flushSync(() => setCount(n => n + 1));
+    ['click', 'input', 'change'].forEach(type => {
+      container.addEventListener(type, update, true);
+      find('parent').addEventListener(type, update);
+    });
+    await fillFields();
+    log = [];
+    await act(() => typeText(find('textarea'), 'x'));
+    expect(log).toEqual(['textarea x']);
+    // It's controlled to be empty.
+    expect(find('textarea').value).toBe('');
+  });
+
+  it('does not lose a change of a select if onInput updates the state', async () => {
+    function App() {
+      const [, setCount] = React.useState(0);
+      return (
+        <div onInput={() => ReactDOM.flushSync(() => setCount(n => n + 1))}>
+          <Fields />
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    const select = find('select');
+    await act(() => {
+      select.value = 'b';
+      select.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    await act(() => select.dispatchEvent(new Event('change', {bubbles: true})));
+    expect(select.value).toBe('b');
+  });
+
+  it('writes the state that was set for a change right away', async () => {
+    function App() {
+      const [value, setValue] = React.useState('a');
+      const [checked, setChecked] = React.useState('a');
+      return (
+        <>
+          <select
+            id="select"
+            value={value}
+            onChange={e => {
+              ReactDOM.flushSync(() => setValue('c'));
+              log.push(e.target.value);
+            }}>
+            <option>a</option>
+            <option>b</option>
+            <option>c</option>
+          </select>
+          {['a', 'b', 'c'].map(option => (
+            <input
+              key={option}
+              id={'radio-' + option}
+              type="radio"
+              name="radio"
+              checked={checked === option}
+              onChange={() => {
+                ReactDOM.flushSync(() => setChecked('c'));
+                log.push(find('radio-c').checked);
+              }}
+            />
+          ))}
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => {
+      find('select').value = 'b';
+      find('select').dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    await act(() => find('radio-b').click());
+    expect(log).toEqual(['c', true]);
   });
 });

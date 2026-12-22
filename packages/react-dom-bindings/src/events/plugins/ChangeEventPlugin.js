@@ -125,6 +125,8 @@ function extractEvents(
     default:
       return;
   }
+  // From now on, updates know about the change.
+  (nativeEvent as any)._reactHandled = true;
   // Flag this event loop as needing state restore.
   enqueueStateRestore(nativeEventTarget as any as Node);
   const listeners = accumulateTwoPhaseListeners(targetInst, 'onChange');

@@ -15,6 +15,7 @@ import {getToStringValue, toString} from './ToStringValue';
 import {
   getTrackedValue,
   isCheckable,
+  isChanging,
   track,
   updateValueIfChanged,
 } from './inputValueTracking';
@@ -107,6 +108,7 @@ export function updateInput(
   name: ?string,
 ) {
   const node: HTMLInputElement = element as any;
+  const canWrite = !isChanging(node);
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value
@@ -129,7 +131,9 @@ export function updateInput(
   }
 
   if (value != null) {
-    if (type === 'number') {
+    if (!canWrite) {
+      // It's restored after the event.
+    } else if (type === 'number') {
       if (
         // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
         // $FlowFixMe[incompatible-type]
@@ -206,7 +210,7 @@ export function updateInput(
     }
   }
 
-  if (checked != null) {
+  if (checked != null && canWrite) {
     // Important to set this even if it's not a change in order to update input
     // value tracking with radio buttons
     // TODO: Should really update input value tracking for the whole radio
