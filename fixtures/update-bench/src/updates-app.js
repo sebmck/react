@@ -60,6 +60,24 @@ function Nested({depth, value}) {
   );
 }
 
+function createChains(depth) {
+  return {
+    create: value =>
+      range(30000 / depth, i => <Nested key={i} depth={depth} value={value} />),
+  };
+}
+
+function NestedNextToText({depth, value}) {
+  return depth === 0 ? (
+    <b title={value}>text</b>
+  ) : (
+    <div>
+      <NestedNextToText depth={depth - 1} value={value} />
+      <Row index={depth} value={value} />
+    </div>
+  );
+}
+
 function TextRow({value}) {
   return (
     <div>
@@ -282,9 +300,17 @@ const CASES = {
       </ValueContext>
     ),
   },
-  '300 components inside of each other': {
+  // All of these update 30,000 components. Comparing is recursive, but the stack isn't
+  // deep enough for all of them, so this shows whether that costs something.
+  '5 components inside of each other': createChains(5),
+  '50 components inside of each other': createChains(50),
+  '150 components inside of each other': createChains(150),
+  '300 components inside of each other': createChains(300),
+  '600 components inside of each other': createChains(600),
+  '2,000 components inside of each other': createChains(2000),
+  '300 components inside of elements with siblings': {
     create: value =>
-      range(100, i => <Nested key={i} depth={300} value={value} />),
+      range(50, i => <NestedNextToText key={i} depth={300} value={value} />),
   },
   // Only every other update removes something. That one was slow while the other wasn't.
   'add to and remove from 45 elements around 8,000 rows': {
