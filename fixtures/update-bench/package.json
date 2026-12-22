@@ -25,6 +25,7 @@
     "development": "node development.js",
     "check-browsers": "node check-browsers.js",
     "check-forms": "node check-forms.js",
+    "find-slow": "node find-slow.js",
     "compare-apps": "node compare-apps.js",
     "compare-apps-in-browser": "node compare-apps-in-browser.js",
     "compare-props": "node compare-props.js",
