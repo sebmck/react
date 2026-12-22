@@ -1588,6 +1588,41 @@ describe('ReactDOMFizzSuspenseList', () => {
       });
 
       // @gate enableSuspenseList
+      it(`isn't complete if only the list in it is (${revealOrder})`, async () => {
+        const small = name => (
+          <Suspense key={name} fallback={<i title={'Loading ' + name} />}>
+            <p title={name} />
+          </Suspense>
+        );
+        let resolve;
+        const promise = new Promise(r => (resolve = r));
+        function Data() {
+          React.use(promise);
+          return <p title="C" />;
+        }
+        const Outer = () => (
+          <Suspense fallback={<i title="Loading" />}>
+            {list([small('A'), small('B')])}
+            <Data />
+          </Suspense>
+        );
+        const app = (
+          <div>
+            <Outer />
+          </div>
+        );
+        await serverAct(async () => {
+          ReactDOMFizzServer.renderToPipeableStream(app).pipe(writable);
+        });
+        expect(getShown()).toEqual(['Loading']);
+        await serverAct(async () => {
+          resolve();
+          await waitForEnd();
+        });
+        expect(getShown()).toEqual([...sort(revealOrder, ['A', 'B']), 'C']);
+      });
+
+      // @gate enableSuspenseList
       it.each(['right away', 'later', 'in a component'])(
         `shows the next rows if one fails %s when it resumes (${revealOrder})`,
         async when => {

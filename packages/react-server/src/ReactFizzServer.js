@@ -1823,6 +1823,9 @@ function renderSuspenseBoundary(
       prevContext,
     );
     task.row = null;
+    // What's in here can finish before all of it is rendered. That can't complete this
+    // boundary yet.
+    newBoundary.pendingTasks++;
     try {
       // We use the safe form because we don't handle suspending here. Only error handling.
       renderNode(request, task, content, -1);
@@ -1835,6 +1838,7 @@ function renderSuspenseBoundary(
       contentRootSegment.status = COMPLETED;
       finishedSegment(request, newBoundary, contentRootSegment);
       queueCompletedSegment(newBoundary, contentRootSegment);
+      newBoundary.pendingTasks--;
       if (newBoundary.pendingTasks === 0 && newBoundary.status === PENDING) {
         // This must have been the last segment we were waiting on. This boundary is now complete.
         newBoundary.status = COMPLETED;
@@ -1862,6 +1866,7 @@ function renderSuspenseBoundary(
         }
       }
     } catch (thrownValue: mixed) {
+      newBoundary.pendingTasks--;
       newBoundary.status = CLIENT_RENDERED;
       let error: mixed;
       if (request.aborted) {
@@ -2015,6 +2020,8 @@ function replaySuspenseBoundary(
   );
   task.row = null;
   task.replay = {nodes: childNodes, slots: childSlots, pendingTasks: 1};
+  // Same as in renderSuspenseBoundary.
+  resumedBoundary.pendingTasks++;
 
   try {
     // We use the safe form because we don't handle suspending here. Only error handling.
@@ -2027,6 +2034,7 @@ function replaySuspenseBoundary(
       );
     }
     task.replay.pendingTasks--;
+    resumedBoundary.pendingTasks--;
     if (
       resumedBoundary.pendingTasks === 0 &&
       resumedBoundary.status === PENDING
@@ -2066,6 +2074,7 @@ function replaySuspenseBoundary(
     );
 
     task.replay.pendingTasks--;
+    resumedBoundary.pendingTasks--;
 
     // The parent already flushed in the prerender so we need to schedule this to be emitted.
     request.clientRenderedBoundaries.push(resumedBoundary);
