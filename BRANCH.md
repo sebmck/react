@@ -337,7 +337,7 @@ How well it behaves:
 
 ### Known gaps
 
-- **Content can stay hidden behind its fallback,** although all of its data is there. It happened in 1 of about 3,500 random apps, when a `SuspenseList` ran out of time while other updates came in. We're looking for the cause.
+- **A row of a `SuspenseList` can stay on its fallback for good,** although its data is there, also in the current release. It happened in 1 of about 3,500 random apps, when the rows were slow and other updates came in. We're looking for the cause.
 - **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, while Chromium takes about as long as with React today, and is what we measured everything with until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. All of it comes from the objects that we create for each update, and from collecting them again. The compiled code runs as many instructions as with React today. About a third [is fixed](https://github.com/sebmck/react/commit/c2317702b3): Firefox only keeps 16 fields inside of an object, and a fiber has 23.
 - **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
 - **Without `memo`, an interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [What we tried against that](#-lessons-and-dead-ends) had worse problems.
