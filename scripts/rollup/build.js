@@ -1,22 +1,16 @@
 'use strict';
 
-const shortenHydrationNames = require('./plugins/hydration-names-plugin');
-const chalk = require('chalk');
 const fs = require('fs');
-const os = require('os');
 const {performance} = require('perf_hooks');
 const argv = require('minimist')(process.argv.slice(2));
 const Modules = require('./modules');
 const Bundles = require('./bundles');
 const useForks = require('./plugins/use-forks-plugin');
-const cachedTransforms = require('./plugins/cached-transforms-plugin');
 const fastStrip = require('./plugins/fast-strip-plugin');
 const resolveDynamicFeatureFlags = require('../shared/resolveDynamicFeatureFlags');
 const dynamicImports = require('./plugins/dynamic-imports');
 const externalRuntime = require('./plugins/external-runtime-plugin');
 const Packaging = require('./packaging');
-const {selectShard, writeShardTimings} = require('./sharding');
-const {asyncRimRaf} = require('./utils');
 const Wrappers = require('./wrappers');
 const {
   isESModuleOfApp,
@@ -25,7 +19,19 @@ const {
   checkWhatBundlersLeaveOut,
 } = require('./es-modules');
 
-// Lazy-loaded heavy modules not needed by FAST_BUILD=1 (saves ~175 ms startup).
+// Lazy-loaded modules not needed by FAST_BUILD=1 (saves ~210 ms startup).
+let _chalk;
+const getChalk = () => (_chalk ??= require('chalk'));
+let _cachedTransforms;
+const getCachedTransforms = () =>
+  (_cachedTransforms ??= require('./plugins/cached-transforms-plugin'));
+let _shortenHydrationNames;
+const getShortenHydrationNames = () =>
+  (_shortenHydrationNames ??= require('./plugins/hydration-names-plugin'));
+let _sharding;
+const getSharding = () => (_sharding ??= require('./sharding'));
+let _utils;
+const getUtils = () => (_utils ??= require('./utils'));
 let _closure;
 const getClosure = () => (_closure ??= require('./plugins/closure-plugin'));
 let _compression;
@@ -474,7 +480,7 @@ function getPlugins(
           ]
         : IS_FAST_BUILD
           ? [
-              cachedTransforms(
+              getCachedTransforms()(
                 {
                   isProduction,
                   isProfiling,
@@ -486,7 +492,7 @@ function getPlugins(
               ),
             ]
           : getFileTransforms()),
-      needsCompression && shortenHydrationNames(),
+      needsCompression && getShortenHydrationNames()(),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),
       {
@@ -599,7 +605,9 @@ function getPlugins(
     ].filter(Boolean);
   } catch (error) {
     console.error(
-      chalk.red(`There was an error preparing plugins for entry "${entry}"`)
+      getChalk().red(
+        `There was an error preparing plugins for entry "${entry}"`
+      )
     );
     throw error;
   }
@@ -675,6 +683,7 @@ function isBundleOfESModules(bundle, bundleType) {
 }
 
 async function createBundle(bundle, bundleType) {
+  const chalk = getChalk();
   const filename = getFilename(bundle, bundleType);
   const logKey =
     chalk.white.bold(filename) + chalk.dim(` (${bundleType.toLowerCase()})`);
@@ -916,32 +925,36 @@ function handleRollupError(error) {
 
 // Most of the time, a build waits for Closure, which is another process. CI splits the
 // bundles by how long each one takes, so there they have to run one at a time.
-const CONCURRENT_BUNDLES = process.env.CI
-  ? 1
-  : IS_FAST_BUILD
-    ? Math.max(4, os.cpus().length)
-    : 4;
+const CONCURRENT_BUNDLES = process.env.CI ? 1 : 4;
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Fast-path Rolldown builder for IS_FAST_BUILD that shares ONE parsed/tree-shaken
-// module graph across multiple compatible bundle types (e.g. NODE_PROD + ESM_PROD)
-// and evaluates external / moduleSideEffects natively in Rust (zero N-API crossings).
-async function createFastBundleGroup(bundle, bundleTypes) {
+// Fast-path Rolldown builder for IS_FAST_BUILD: runs each (bundle, bundleType) in its
+// own parallel Rolldown instance (avoiding Rolldown's per-instance write serialization),
+// evaluates external / moduleSideEffects / resolveId filters natively in Rust, and merges
+// chunk wrappers into a single renderChunk pass.
+async function createFastBundle(bundle, bundleType) {
   const {rolldown} = await getRolldown();
-  const primaryType = bundleTypes[0];
-  const isProduction = isProductionBundleType(primaryType);
-  const isProfiling = isProfilingBundleType(primaryType);
+  const isProduction = isProductionBundleType(bundleType);
+  const isProfiling = isProfilingBundleType(bundleType);
   const packageName = Packaging.getPackageName(bundle.entry);
+  const filename = getFilename(bundle, bundleType);
+  const format = getFormat(bundleType);
+  const mainOutputPath = Packaging.getBundleOutputPath(
+    bundle,
+    bundleType,
+    filename,
+    packageName
+  );
   const resolvedEntry = resolveEntryFork(
     require.resolve(bundle.entry),
     !isProduction
   );
 
-  const peerGlobals = Modules.getPeerGlobals(bundle.externals, primaryType);
-  const deps = Modules.getDependencies(primaryType, bundle.entry);
+  const peerGlobals = Modules.getPeerGlobals(bundle.externals, bundleType);
+  const deps = Modules.getDependencies(bundleType, bundle.entry);
   const externals = [...Object.keys(peerGlobals), ...deps];
   const externalMatchers = externals.map(
     pkg => new RegExp(`^${escapeRegExp(pkg)}(?:/|$)`)
@@ -966,12 +979,12 @@ async function createFastBundleGroup(bundle, bundleTypes) {
       : true;
 
   const forks = Modules.getForks(
-    primaryType,
+    bundleType,
     bundle.entry,
     bundle.moduleType,
     bundle
   );
-  const useRustFast = !isWatchMode && !bundle.babel && fastStrip.isAvailable();
+  const isESMApp = isBundleOfESModules(bundle, bundleType);
 
   const plugins = [
     dynamicImports(),
@@ -998,43 +1011,35 @@ async function createFastBundleGroup(bundle, bundleTypes) {
     },
     forbidFBJSImports(true),
     resolveOwnPackages(true),
-    useRustFast
-      ? fastStrip.createFastTransformPlugin({
-          minifyErrorCodes:
-            isProduction && bundle.minifyWithProdErrorCodes !== false,
-        })
-      : cachedTransforms(
-          {
-            isProduction,
-            isProfiling,
-            __EXPERIMENTAL__,
-            minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
-            updateBabelOptions: String(bundle.babel),
-          },
-          () =>
-            getPlugins(
-              bundle.entry,
-              bundle.babel,
-              getFilename(bundle, primaryType),
-              packageName,
-              primaryType,
-              bundle.global,
-              bundle.moduleType,
-              pureExternalModules,
-              bundle
-            )
-        ),
+    fastStrip.createFastTransformPlugin({
+      minifyErrorCodes:
+        isProduction && bundle.minifyWithProdErrorCodes !== false,
+    }),
     bundle.entry.includes('server-external-runtime') && externalRuntime(),
+    {
+      name: 'fast-wrap-and-exports',
+      renderChunk(source) {
+        let out = Wrappers.wrapWithTopLevelDefinitions(
+          source,
+          bundleType,
+          bundle.global,
+          filename,
+          bundle.moduleType,
+          bundle.wrapWithModuleBoundaries
+        );
+        if (isESMApp) {
+          out = addExports(out, bundle.entry);
+        }
+        return Wrappers.wrapWithLicenseHeader(
+          out,
+          bundleType,
+          bundle.global,
+          filename,
+          bundle.moduleType
+        );
+      },
+    },
   ].filter(Boolean);
-
-  const define = useRustFast
-    ? {
-        __DEV__: isProduction ? 'false' : 'true',
-        __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
-        'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
-        __EXPERIMENTAL__: String(__EXPERIMENTAL__),
-      }
-    : undefined;
 
   const result = await rolldown({
     input: resolvedEntry,
@@ -1045,70 +1050,30 @@ async function createFastBundleGroup(bundle, bundleTypes) {
     external: externalMatchers,
     onwarn: handleRollupWarning,
     plugins,
-    ...(define ? {transform: {define}} : null),
+    transform: {
+      define: {
+        __DEV__: isProduction ? 'false' : 'true',
+        __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
+        'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
+        __EXPERIMENTAL__: String(__EXPERIMENTAL__),
+      },
+    },
     checks: {preferBuiltinFeature: false, bundlerTimings: false},
     optimization: {inlineConst: false},
   });
 
   try {
-    await Promise.all(
-      bundleTypes.map(async bundleType => {
-        const filename = getFilename(bundle, bundleType);
-        const format = getFormat(bundleType);
-        const mainOutputPath = Packaging.getBundleOutputPath(
-          bundle,
-          bundleType,
-          filename,
-          packageName
-        );
-        const outputPlugins = [
-          {
-            name: 'top-level-definitions',
-            renderChunk(source) {
-              return Wrappers.wrapWithTopLevelDefinitions(
-                source,
-                bundleType,
-                bundle.global,
-                filename,
-                bundle.moduleType,
-                bundle.wrapWithModuleBoundaries
-              );
-            },
-          },
-          isBundleOfESModules(bundle, bundleType) && {
-            name: 'exports-of-es-modules',
-            renderChunk(source) {
-              return addExports(source, bundle.entry);
-            },
-          },
-          {
-            name: 'license-and-signature-header',
-            renderChunk(source) {
-              return Wrappers.wrapWithLicenseHeader(
-                source,
-                bundleType,
-                bundle.global,
-                filename,
-                bundle.moduleType
-              );
-            },
-          },
-        ].filter(Boolean);
-
-        await result.write({
-          file: mainOutputPath,
-          format,
-          esModule: false,
-          exports: 'auto',
-          externalLiveBindings: false,
-          comments: {legal: true, annotation: true, jsdoc: false},
-          plugins: outputPlugins,
-        });
-        if (isBundleOfESModules(bundle, bundleType)) {
-          writeESModuleEntries(mainOutputPath, bundle.entry);
-        }
-      })
-    );
+    await result.write({
+      file: mainOutputPath,
+      format,
+      esModule: false,
+      exports: 'auto',
+      externalLiveBindings: false,
+      comments: {legal: true, annotation: true, jsdoc: false},
+    });
+    if (isESMApp) {
+      writeESModuleEntries(mainOutputPath, bundle.entry);
+    }
   } finally {
     await result.close();
   }
@@ -1170,7 +1135,7 @@ async function buildEverything() {
     if (IS_FAST_BUILD) {
       fs.rmSync('build', {recursive: true, force: true});
     } else {
-      await asyncRimRaf('build');
+      await getUtils().asyncRimRaf('build');
     }
   }
   await warmUpPromise;
@@ -1188,63 +1153,37 @@ async function buildEverything() {
   if (process.env.CI_TOTAL && process.env.CI_INDEX) {
     const nodeTotal = parseInt(process.env.CI_TOTAL, 10);
     const nodeIndex = parseInt(process.env.CI_INDEX, 10);
-    bundles = selectShard(bundles, shardKeyOf, nodeTotal, nodeIndex);
+    bundles = getSharding().selectShard(
+      bundles,
+      shardKeyOf,
+      nodeTotal,
+      nodeIndex
+    );
   }
 
   const shardTimings = [];
   if (IS_FAST_BUILD && !isWatchMode && fastStrip.isAvailable()) {
-    // Group (bundle, bundleType) pairs that share identical Rolldown inputs/forks/externals
-    // (e.g. NODE_PROD + ESM_PROD) so Rolldown parses & tree-shakes the module graph ONCE.
-    const groups = new Map();
-    const standalone = [];
-    for (let i = 0; i < bundles.length; i++) {
-      const [bundle, bundleType] = bundles[i];
-      if (bundle.babel) {
-        standalone.push([bundle, bundleType]);
-        continue;
-      }
-      const isProduction = isProductionBundleType(bundleType);
-      const isProfiling = isProfilingBundleType(bundleType);
-      const forks = Modules.getForks(
-        bundleType,
-        bundle.entry,
-        bundle.moduleType,
-        bundle
-      );
-      const peerGlobals = Modules.getPeerGlobals(bundle.externals, bundleType);
-      const deps = Modules.getDependencies(bundleType, bundle.entry);
-      const key = JSON.stringify([
-        bundle.entry,
-        isProduction,
-        isProfiling,
-        forks,
-        Object.keys(peerGlobals),
-        deps,
-      ]);
-      let group = groups.get(key);
-      if (group === undefined) {
-        group = {bundle, bundleTypes: []};
-        groups.set(key, group);
-      }
-      group.bundleTypes.push(bundleType);
-    }
-    const work = [
-      ...Array.from(groups.values()).map(
-        g => () => createFastBundleGroup(g.bundle, g.bundleTypes)
-      ),
-      ...standalone.map(
-        ([bundle, bundleType]) =>
-          () =>
-            createBundle(bundle, bundleType)
-      ),
-    ];
+    // Schedule heavy bundles (react-dom/client, server) first so the longest pole
+    // starts immediately while small bundles fill remaining cores.
+    const sorted = [...bundles].sort(([a], [b]) => {
+      const rank = e =>
+        e.includes('client') || e.includes('server') || e.includes('native')
+          ? 0
+          : 1;
+      return rank(a.entry) - rank(b.entry);
+    });
     let next = 0;
     await Promise.all(
       Array.from(
-        {length: Math.min(CONCURRENT_BUNDLES, Math.max(1, work.length))},
+        {length: Math.min(CONCURRENT_BUNDLES, Math.max(1, sorted.length))},
         async () => {
-          while (next < work.length) {
-            await work[next++]();
+          while (next < sorted.length) {
+            const [bundle, bundleType] = sorted[next++];
+            if (bundle.babel) {
+              await createBundle(bundle, bundleType);
+            } else {
+              await createFastBundle(bundle, bundleType);
+            }
           }
         }
       )
@@ -1266,9 +1205,13 @@ async function buildEverything() {
       Array.from({length: CONCURRENT_BUNDLES}, buildRemainingBundles)
     );
   }
-  writeShardTimings(shardTimings);
+  if (!IS_FAST_BUILD) {
+    getSharding().writeShardTimings(shardTimings);
+  }
 
-  await Packaging.copyRNShims();
+  if (!IS_FAST_BUILD || fs.existsSync('build/react-native')) {
+    await Packaging.copyRNShims();
+  }
   await Packaging.prepareNpmPackages();
 
   if (IS_FAST_BUILD) {
