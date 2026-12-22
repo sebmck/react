@@ -12,6 +12,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
+import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isChanging} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
 
@@ -126,6 +127,44 @@ function updateOptions(
   }
 }
 
+let optionObserver: null | MutationObserver = null;
+
+/**
+ * Options can come from components that render without the select, for example
+ * after they loaded. The browser doesn't know that one of them should be
+ * selected, so the select has to be restored when its options change.
+ */
+function observeOptions(node: HTMLSelectElement) {
+  if (optionObserver === null) {
+    optionObserver = new MutationObserver(records => {
+      const selects: Set<any> = new Set();
+      records.forEach(({target}: any) => {
+        selects.add(
+          (target.closest ? target : target.parentNode).closest('select'),
+        );
+      });
+      selects.forEach(select => {
+        const props = select && getFiberCurrentPropsFromNode(select);
+        if (props) {
+          updateSelect(
+            select,
+            props.value,
+            null,
+            props.multiple,
+            props.multiple,
+          );
+        }
+      });
+    });
+  }
+  optionObserver.observe(node, {
+    attributeFilter: ['value'],
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+}
+
 /**
  * Implements a <select> host component that allows optionally setting the
  * props `value` and `defaultValue`. If `multiple` is false, the prop must be a
@@ -172,6 +211,7 @@ export function initSelect(
   node.multiple = !!multiple;
   if (value != null) {
     updateOptions(node, !!multiple, value, false);
+    observeOptions(node);
   } else if (defaultValue != null) {
     updateOptions(node, !!multiple, defaultValue, true);
   }
@@ -184,6 +224,9 @@ export function hydrateSelect(
   multiple: ?boolean,
 ): void {
   const node: HTMLSelectElement = element as any;
+  if (value != null) {
+    observeOptions(node);
+  }
   const options = node.options;
   const expected = getExpectedOptions(
     node,
@@ -213,6 +256,7 @@ export function updateSelect(
     if (!isChanging(node)) {
       updateOptions(node, !!multiple, value, false);
     }
+    observeOptions(node);
   } else if (!!wasMultiple !== !!multiple) {
     // For simplicity, reapply `defaultValue` if `multiple` is toggled.
     if (defaultValue != null) {
