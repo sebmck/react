@@ -1198,6 +1198,14 @@ function useThenable<T>(thenable: Thenable<T>): T {
     // only do that when nothing suspends).
     const currentFiber = workInProgressFiber.alternate;
     if (__DEV__) {
+      if (
+        hookTypesDev !== null &&
+        ReactSharedInternals.H === HooksDispatcherOnRerenderInDEV
+      ) {
+        // The next Hooks are recorded again. Forget the ones that the previous
+        // attempt recorded after this point, like useContext, which has no state.
+        hookTypesDev.length = hookTypesUpdateIndexDev + 1;
+      }
       if (currentFiber !== null && currentFiber.memoizedState !== null) {
         ReactSharedInternals.H = HooksDispatcherOnUpdateInDEV;
       } else {

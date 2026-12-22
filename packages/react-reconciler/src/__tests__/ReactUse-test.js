@@ -2348,4 +2348,28 @@ describe('ReactUse', () => {
     assertLog(['Hi']);
     expect(root).toMatchRenderedOutput('Hi');
   });
+
+  it('does not warn about the order of Hooks if a component suspends twice', async () => {
+    const Context = React.createContext('context');
+    const promiseA = Promise.resolve('A');
+    const promiseB = Promise.resolve('B');
+    let setCount;
+    function App() {
+      const a = use(promiseA);
+      // This has no state, so it's like it was never called.
+      const context = React.useContext(Context);
+      const b = use(promiseB);
+      React.useContext(Context);
+      const [count, _setCount] = useState(0);
+      setCount = _setCount;
+      return a + context + b + count;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => {
+      startTransition(() => root.render(<App />));
+    });
+    expect(root).toMatchRenderedOutput('AcontextB0');
+    await act(() => setCount(1));
+    expect(root).toMatchRenderedOutput('AcontextB1');
+  });
 });
