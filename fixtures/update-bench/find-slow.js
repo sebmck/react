@@ -9,6 +9,8 @@
 // causes them is left. Those are grouped by step and by the function with most of the
 // extra operations. There's no time in it, so it says the same on each computer.
 //
+//   SERVER=folder  The build for the HTML of pages that hydrate. Without this it's the
+//               first of the two that has react-dom/server.
 //   CORES=8     How many processes to use.
 //   SHOW=30     How many causes to show.
 //   JSON=file   Also save them, with the apps.
@@ -22,6 +24,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {PassThrough} = require('stream');
 const {fork} = require('child_process');
 const {JSDOM} = require('jsdom');
 const {chromium} = require('playwright');
@@ -35,12 +38,18 @@ const {installGlobals} = require('./src/compare-runs');
 const {loadCountedVersion} = require('./src/count-calls');
 const {
   createApp,
+  createComponents,
   describeNode,
   describeStep,
   getSmallerApps,
 } = require('./src/slow-apps');
 const slowCases = require('./src/slow-cases');
-const {PAGE, installClock, startApp} = require('./src/run-slow-app');
+const {loadServer} = require('./src/render-page');
+const {
+  PAGE,
+  installClock,
+  startApp,
+} = require('./src/run-slow-app');
 
 // Less than this is only code that's split up differently.
 const MIN_RATIO = 1.25;
@@ -48,7 +57,30 @@ const MIN_OPERATIONS = 100;
 const MAX_RUNS_TO_MAKE_SMALLER = 400;
 
 
-async function runApp(version, app) {
+// What the server sends for an app, with all of its data.
+function renderToHTML(server, {tree}) {
+  const {React, ReactDOMServer} = server;
+  const {Node} = createComponents(server, null, () => true);
+  return new Promise((resolve, reject) => {
+    const {pipe} = ReactDOMServer.renderToPipeableStream(
+      React.createElement(Node, {node: tree, value: 0}),
+      {
+        onAllReady() {
+          const output = new PassThrough({encoding: 'utf8'});
+          let html = '';
+          output.on('data', text => (html += text));
+          output.on('end', () => resolve(html));
+          pipe(output);
+        },
+        onShellError: reject,
+        onError() {},
+        progressiveChunkSize: Infinity,
+      }
+    );
+  });
+}
+
+async function runApp(version, app, html) {
   const {window} = new JSDOM(PAGE);
   const restore = installGlobals({
     window,
@@ -70,6 +102,10 @@ async function runApp(version, app) {
       window,
       clock,
       scheduleTask: setImmediate,
+      html,
+      onRecoverableError(error) {
+        throw error;
+      },
     });
     for (const step of app.steps) {
       version.reset();
@@ -107,10 +143,13 @@ function compareStep(today, ours, index) {
 const isSlow = ({ratio, difference}) =>
   ratio >= MIN_RATIO && difference >= MIN_OPERATIONS;
 
-async function compareApp(versions, app) {
-  const today = await runApp(versions[0], app);
-  const ours = await runApp(versions[1], app);
-  return today.map((step, i) => compareStep(step, ours[i], i));
+const isHydrated = ({steps}) => steps[0].do === 'hydrate';
+
+async function compareApp({today, ours, server}, app) {
+  const html = isHydrated(app) ? await renderToHTML(server, app) : undefined;
+  const before = await runApp(today, app, html);
+  const after = await runApp(ours, app, html);
+  return before.map((step, i) => compareStep(step, after[i], i));
 }
 
 async function makeSmaller(versions, app, first) {
@@ -143,11 +182,31 @@ async function makeSmaller(versions, app, first) {
   return {...current, later};
 }
 
-const loadVersions = folders =>
-  Promise.all([
+// Builds without it still have the file that loads it.
+const hasServer = folder =>
+  fs.existsSync(
+    path.join(folder, 'react-dom/cjs/react-dom-server.node.production.js')
+  );
+
+// Both hydrate the same HTML, so only one of them needs the server.
+function loadServerOf(folders) {
+  const folder = [process.env.SERVER, ...folders].find(
+    name => name !== undefined && hasServer(name)
+  );
+  if (folder === undefined) {
+    throw new Error('One of the builds needs SERVER=1, for the HTML.');
+  }
+  return loadServer(path.resolve(folder));
+}
+
+async function loadVersions(folders) {
+  const [today, ours, server] = await Promise.all([
     loadCountedVersion('today', path.resolve(folders[0])),
     loadCountedVersion('ours', path.resolve(folders[1])),
+    loadServerOf(folders),
   ]);
+  return {today, ours, server};
+}
 
 async function runWorker(folders) {
   const versions = await loadVersions(folders);
@@ -230,13 +289,13 @@ function groupSlowSteps(apps, results) {
 
 // Counts what the processor does for the last step of an app, in Chromium. A new one for
 // each, so that nothing is compiled before.
-async function countInstructions(counters, script, app) {
+async function countInstructions(counters, script, app, html) {
   const browser = await chromium.launch({args: [`--js-flags=${JS_FLAGS}`]});
   try {
     const page = await browser.newPage();
     await page.setContent(PAGE);
     await page.addScriptTag({content: script});
-    await page.evaluate(({tree, steps}) => window.start({tree, steps}), app);
+    await page.evaluate(args => window.start(...args), [app, html]);
     const id = await findRendererProcess(browser);
     const measure = async times => {
       const before = await counters.read(id);
@@ -269,13 +328,15 @@ async function checkInstructions(folders, cases) {
     });
     scripts.push(text);
   }
+  const server = await loadServerOf(folders);
   const count = async app => {
     const counters = startCounters();
+    const html = isHydrated(app) ? await renderToHTML(server, app) : undefined;
     const results = [];
     for (const script of scripts) {
       const runs = [];
       for (let i = 0; i < 3; i++) {
-        runs.push(await countInstructions(counters, script, app));
+        runs.push(await countInstructions(counters, script, app, html));
       }
       results.push({
         first: getMedian(runs.map(({first}) => first)),

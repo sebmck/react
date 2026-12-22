@@ -61,6 +61,8 @@ const STATEFUL = [
   'deferred',
   'store',
   'input',
+  'typing',
+  'action',
   'checkbox',
   'textarea',
   'select',
@@ -194,7 +196,8 @@ function createApp(seed) {
         ]);
     }
   });
-  return {tree, steps: [{do: 'mount'}, ...steps]};
+  const start = {do: random(4) === 0 ? 'hydrate' : 'mount'};
+  return {tree, steps: [start, ...steps]};
 }
 
 function getNodes(node) {
@@ -236,6 +239,9 @@ function* getSmallerApps({tree, steps}) {
   for (let i = steps.length - 2; i > 0; i--) {
     yield {tree, steps: steps.filter((_, j) => j !== i)};
   }
+  if (steps.length > 1 && steps[0].do === 'hydrate') {
+    yield {tree, steps: [{do: 'mount'}, ...steps.slice(1)]};
+  }
   const variants = [];
   const visit = (node, replace) => {
     node.children.forEach((child, i) => {
@@ -268,8 +274,10 @@ function* getSmallerApps({tree, steps}) {
   }
 }
 
-// The components for each kind of node.
-function createComponents({React, ReactDOM}, document) {
+// The components for each kind of node. Those with children use elements that can have
+// all others in them, because the browser moves them in the HTML of a page otherwise.
+// There's no `document` on the server.
+function createComponents({React, ReactDOM}, document, isHydrating) {
   const {createElement: h, useState, useEffect, useLayoutEffect} = React;
   const setters = new Map();
   const requests = new Map();
@@ -300,7 +308,14 @@ function createComponents({React, ReactDOM}, document) {
 
   function readData(key) {
     let request = requests.get(key);
-    if (request === undefined) {
+    if (request === undefined && isHydrating()) {
+      // The page has it already.
+      const promise = Promise.resolve(key);
+      promise.status = 'fulfilled';
+      promise.value = key;
+      request = {promise, isDone: true};
+      requests.set(key, request);
+    } else if (request === undefined) {
       let resolve;
       request = {promise: new Promise(r => (resolve = r)), isDone: false};
       request.resolve = () => {
@@ -332,7 +347,7 @@ function createComponents({React, ReactDOM}, document) {
     render() {
       const {node} = this.props;
       return h(
-        'p',
+        'article',
         null,
         this.state.count,
         renderChildren(node, this.state.count)
@@ -409,14 +424,19 @@ function createComponents({React, ReactDOM}, document) {
     );
   }
 
+  function SendButton({count}) {
+    const {pending} = ReactDOM.useFormStatus();
+    return h('button', {disabled: pending, title: count}, 'send');
+  }
+
   const Memo = React.memo(({node}) => {
     const count = useCounter(node.id);
-    return h('p', {title: count}, 'memo', renderChildren(node, 0));
+    return h('article', {title: count}, 'memo', renderChildren(node, 0));
   });
   const Forwarding = React.forwardRef(({node}, ref) => {
     const count = useCounter(node.id);
     React.useImperativeHandle(ref, () => ({count}), [count]);
-    return h('p', null, count, renderChildren(node, count));
+    return h('article', null, count, renderChildren(node, count));
   });
   const ForwardingParent = props =>
     h(Forwarding, {...props, ref: React.useRef(null)});
@@ -439,7 +459,7 @@ function createComponents({React, ReactDOM}, document) {
     reducer({node}) {
       const [count, dispatch] = React.useReducer((c, update) => update(c), 0);
       setters.set(node.id, dispatch);
-      return h('p', null, count, renderChildren(node, count));
+      return h('article', null, count, renderChildren(node, count));
     },
     forwardref: ForwardingParent,
     provider({node}) {
@@ -482,20 +502,20 @@ function createComponents({React, ReactDOM}, document) {
       const count = useCounter(node.id);
       const [size, setSize] = useState(0);
       useLayoutEffect(() => setSize(count), [count]);
-      return h('p', {title: size}, count, renderChildren(node, size));
+      return h('article', {title: size}, count, renderChildren(node, size));
     },
     effectset({node}) {
       const count = useCounter(node.id);
       const [size, setSize] = useState(0);
       useEffect(() => setSize(count), [count]);
-      return h('p', {title: size}, count, renderChildren(node, size));
+      return h('article', {title: size}, count, renderChildren(node, size));
     },
     effects({node, value}) {
       const count = useCounter(node.id);
       useEffect(() => noop, [count, value]);
       useLayoutEffect(() => noop, [count, value]);
       React.useInsertionEffect(() => noop, [count, value]);
-      return h('p', null, renderChildren(node, value));
+      return h('article', null, renderChildren(node, value));
     },
     manyhooks({node, value}) {
       const count = useCounter(node.id);
@@ -507,16 +527,47 @@ function createComponents({React, ReactDOM}, document) {
       React.useContext(contexts[0]);
       useEffect(noop, []);
       React.useTransition();
-      return h('p', {ref, onClick}, total, renderChildren(node, total));
+      return h('article', {ref, onClick}, total, renderChildren(node, total));
     },
     deferred({node}) {
       const count = React.useDeferredValue(useCounter(node.id));
-      return h('p', null, count, renderChildren(node, count));
+      return h('article', null, count, renderChildren(node, count));
     },
     store({node}) {
       const count = useCounter(node.id);
-      const value = React.useSyncExternalStore(store.subscribe, store.get);
+      const value = React.useSyncExternalStore(
+        store.subscribe,
+        store.get,
+        store.get
+      );
       return h('p', {title: count}, value);
+    },
+    typing({node}) {
+      const [text, setText] = useState('');
+      setters.set(node.id, () => setText(previous => previous + 'a'));
+      return h(
+        'label',
+        null,
+        h('input', {
+          value: text,
+          onChange: event => setText(event.target.value),
+        }),
+        text.length
+      );
+    },
+    action({node}) {
+      const count = useCounter(node.id);
+      const [sent, send] = React.useActionState(
+        async previous => previous + 1,
+        0
+      );
+      return h(
+        'form',
+        {action: send},
+        h('input', {name: 'a', defaultValue: 'a'}),
+        h(SendButton, {count}),
+        sent
+      );
     },
     input({node}) {
       const count = useCounter(node.id);
@@ -544,7 +595,7 @@ function createComponents({React, ReactDOM}, document) {
     },
     refs({node, value}) {
       const count = useCounter(node.id);
-      return h('p', {ref: () => {}, title: count}, renderChildren(node, value));
+      return h('article', {ref: () => {}, title: count}, renderChildren(node, value));
     },
     html({node}) {
       const count = useCounter(node.id);
@@ -556,10 +607,10 @@ function createComponents({React, ReactDOM}, document) {
     attributes({node, value}) {
       const count = useCounter(node.id);
       return h(
-        'a',
+        'div',
         {
           className: 'a' + count,
-          href: '/' + count,
+          id: 'a' + count,
           style: {color: count % 2 ? 'red' : 'blue', width: count},
           'data-count': count,
           'aria-label': 'label',
@@ -598,7 +649,10 @@ function createComponents({React, ReactDOM}, document) {
     handlers: ({node, value}) =>
       h('div', handlers, renderChildren(node, value)),
     portal: ({node, value}) =>
-      ReactDOM.createPortal(
+      // A page can only have these after it hydrated.
+      isHydrating()
+        ? null
+        : ReactDOM.createPortal(
         h('div', null, 'portal', renderChildren(node, value)),
         document.getElementById('portal')
       ),
@@ -609,12 +663,17 @@ function createComponents({React, ReactDOM}, document) {
         h('g', null, h('path', {d: 'M0 0', strokeWidth: value}))
       ),
     static: () => h('div', null, h('p', null, 'static'), h('hr')),
+    // A form can't be in another one.
     form: ({node, value}) =>
       h(
-        'form',
-        {onSubmit: event => event.preventDefault()},
-        h('input', {name: 'a', defaultValue: 'a'}),
-        h('button', null, 'send'),
+        React.Fragment,
+        null,
+        h(
+          'form',
+          {onSubmit: event => event.preventDefault()},
+          h('input', {name: 'a', defaultValue: 'a'}),
+          h('button', null, 'send')
+        ),
         renderChildren(node, value)
       ),
     button: ({value}) =>

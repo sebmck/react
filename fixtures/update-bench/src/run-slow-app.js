@@ -5,6 +5,8 @@
 const {createClock} = require('./clock');
 const {EVENTS, createComponents} = require('./slow-apps');
 
+const ignoreError = () => {};
+
 const PAGE = '<!doctype html><body><main></main><div id="portal"></div></body>';
 const EVENTS_THAT_STAY = [
   'scroll',
@@ -48,8 +50,6 @@ function dispatchEvent(window, {name, at}) {
   );
 }
 
-const ignoreError = () => {};
-
 // Replaces what depends on the real time. React keeps `setTimeout` when it's loaded, so
 // this has to come before.
 function installClock(getTime) {
@@ -62,22 +62,27 @@ function installClock(getTime) {
 
 // Returns a function that does a step. `window` has to have PAGE, and `scheduleTask` has to
 // call something after the microtasks.
-function startApp(instance, {tree}, {window, clock, scheduleTask}) {
+function startApp(instance, {tree}, {window, clock, scheduleTask, html, onRecoverableError}) {
   const {React, ReactDOM, ReactDOMClient, Scheduler} = instance;
   const {createElement: h} = React;
   const {document} = window;
+  let isHydrating = html !== undefined;
   const {flushSync} = ReactDOM;
   const {Node, setters, requests, store, add} = createComponents(
     instance,
-    document
+    document,
+    () => isHydrating
   );
   const container = document.querySelector('main');
-  const createRoot = element =>
-    ReactDOMClient.createRoot(element, {
-      onCaughtError: ignoreError,
-      onUncaughtError: ignoreError,
-      onRecoverableError: ignoreError,
-    });
+  const rootOptions = {
+    onCaughtError: ignoreError,
+    onUncaughtError: ignoreError,
+    onRecoverableError,
+  };
+  const createRoot = element => ReactDOMClient.createRoot(element, rootOptions);
+  if (html !== undefined) {
+    container.innerHTML = html;
+  }
   let root = null;
   let value = 0;
   const render = () => {
@@ -95,6 +100,13 @@ function startApp(instance, {tree}, {window, clock, scheduleTask}) {
 
   const actions = {
     mount: render,
+    hydrate() {
+      root = ReactDOMClient.hydrateRoot(
+        container,
+        h(Node, {node: tree, value}),
+        rootOptions
+      );
+    },
     event: step => dispatchEvent(window, step),
     focus({at}) {
       const elements = document.querySelectorAll(
@@ -149,6 +161,7 @@ function startApp(instance, {tree}, {window, clock, scheduleTask}) {
   return async step => {
     actions[step.do](step);
     await finishAllWork(Scheduler, clock, scheduleTask);
+    isHydrating = false;
   };
 }
 

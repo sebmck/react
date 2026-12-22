@@ -19,9 +19,15 @@ const scheduleTask = newCallback => {
 };
 
 let doLastStep;
-window.start = async app => {
+window.start = async (app, html) => {
   const instance = {React, ReactDOM, ReactDOMClient, Scheduler};
-  const doStep = startApp(instance, app, {window, clock, scheduleTask});
+  const doStep = startApp(instance, app, {
+    window,
+    clock,
+    scheduleTask,
+    html,
+    onRecoverableError() {},
+  });
   for (const step of app.steps) {
     await doStep(step);
   }
