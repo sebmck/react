@@ -49,44 +49,97 @@ def wait_for_slot(slots):
         time.sleep(0.2)
 
 
-def keep_quiet(locks, timing_gate, series):
-    """Starts a process that has the locks until no timing run waits anymore."""
+def take(name):
+    lock = open_lock(name)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
+def take_when_nothing_urgent_waits(name):
+    while True:
+        urgent, lock = open_lock('timing-urgent'), open_lock(name)
+        is_taken = try_lock(urgent) and try_lock(lock)
+        os.close(urgent)
+        if is_taken:
+            return lock
+        os.close(lock)
+        time.sleep(0.2)
+
+
+def find_series():
+    """Returns the process that keeps the machine quiet and since when, or none."""
+    series = open_lock('timing-series')
+    try:
+        if try_lock(series):
+            return None
+        keeper, start = os.pread(series, 100, 0).split()
+        return int(keeper), float(start)
+    finally:
+        os.close(series)
+
+
+def start_series(slots):
+    """Takes all slots, for a new process that has them while timing runs wait."""
+    for slot in slots:
+        fcntl.flock(slot, fcntl.LOCK_EX)
+    series = take('timing-series')
+    is_ready, set_ready = os.pipe()
     if os.fork() != 0:
-        for lock in [*locks, series]:
+        os.close(set_ready)
+        os.read(is_ready, 1)
+        for lock in [*slots, series, is_ready]:
             os.close(lock)
         return
+    # This process lives longer than the command, so it can't keep anything else open,
+    # such as its output or the locks of this timing run.
     os.setsid()
     os.ftruncate(series, 0)
     os.pwrite(series, f'{os.getpid()} {time.time()}'.encode(), 0)
-    # This process lives longer than the command, so it can't keep its output open.
-    output = os.open(os.devnull, os.O_RDWR)
-    for stream in (0, 1, 2):
-        os.dup2(output, stream)
-    os.close(timing_gate)
-    timing_gate = open_lock('timing-gate')
-    while not try_lock(timing_gate):
+    kept = {*slots, series, set_ready}
+    for file in range(1024):
+        if file not in kept:
+            try:
+                os.close(file)
+            except OSError:
+                pass
+    os.close(set_ready)
+    while True:
+        lines = [open_lock('timing-gate'), open_lock('timing-urgent')]
+        if all([try_lock(line) for line in lines]):
+            os._exit(0)
+        for line in lines:
+            os.close(line)
         time.sleep(0.2)
-    os._exit(0)
 
 
-def wait_until_quiet(slots):
-    """Waits for the other timing runs, and until nothing else runs either."""
-    timing_gate = open_lock('timing-gate')
-    fcntl.flock(timing_gate, fcntl.LOCK_EX)
-    series = open_lock('timing-series')
-    if not try_lock(series):
-        # The process of an earlier timing run still keeps the machine quiet.
-        keeper, start = os.pread(series, 100, 0).split()
-        if time.time() - float(start) < MAX_TIMING_SERIES:
-            return timing_gate
-        os.kill(int(keeper), signal.SIGTERM)
-        fcntl.flock(series, fcntl.LOCK_EX)
-    gate = open_lock('gate')
-    fcntl.flock(gate, fcntl.LOCK_EX)
-    for slot in slots:
-        fcntl.flock(slot, fcntl.LOCK_EX)
-    keep_quiet([gate, *slots], timing_gate, series)
-    return timing_gate
+def wait_until_quiet(slots, is_urgent):
+    """Waits for its turn, and until nothing else runs. Returns what it has to keep."""
+    if is_urgent:
+        locks = [take('timing-urgent'), take('timing-running')]
+        if find_series() is None:
+            start_series(slots)
+        return locks
+    line = take('timing-gate')
+    gate = None
+    while True:
+        running = take_when_nothing_urgent_waits('timing-running')
+        series = find_series()
+        if series is not None:
+            keeper, start = series
+            if gate is not None or time.time() - start < MAX_TIMING_SERIES:
+                break
+            os.kill(keeper, signal.SIGTERM)
+        elif gate is not None:
+            start_series(slots)
+            # Something urgent may have come meanwhile, and goes first.
+            os.close(running)
+            continue
+        # Stand in line with everything else.
+        os.close(running)
+        gate = take('gate')
+    if gate is not None:
+        os.close(gate)
+    return [line, running]
 
 
 if len(sys.argv) < 3 or sys.argv[1] not in TIME_LIMITS:
@@ -99,7 +152,7 @@ start = time.time()
 
 slots = [open_lock(f'slot-{i}') for i in range(SLOTS)]
 if kind == 'timing':
-    timing_gate = wait_until_quiet(slots)
+    timing_locks = wait_until_quiet(slots, is_urgent)
     # Let the machine calm down.
     time.sleep(3)
 else:
