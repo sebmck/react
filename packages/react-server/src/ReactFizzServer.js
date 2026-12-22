@@ -6448,6 +6448,21 @@ function flushSubtree(
 // flushing root or completed boundary.
 let flushedByteSize = 0;
 
+// The boundary around a fallback waits for the stylesheets in it. If the fallback isn't
+// done yet, what's still missing adds them there directly.
+function hoistFallbackHoistables(
+  boundary: SuspenseBoundary,
+  parentState: HoistableState,
+): void {
+  const fallbackState = boundary.fallbackState;
+  hoistHoistables(parentState, fallbackState);
+  forEachAbortableTask(boundary.fallbackAbortableTasks, task => {
+    if (task.hoistableState === fallbackState) {
+      task.hoistableState = parentState;
+    }
+  });
+}
+
 function flushSegment(
   request: Request,
   destination: Destination,
@@ -6496,7 +6511,7 @@ function flushSegment(
       );
     }
     if (hoistableState) {
-      hoistHoistables(hoistableState, boundary.fallbackState);
+      hoistFallbackHoistables(boundary, hoistableState);
     }
     // Flush the fallback.
     flushSubtree(request, destination, segment, hoistableState);
@@ -6523,7 +6538,7 @@ function flushSegment(
     writeStartPendingSuspenseBoundary(destination, request.renderState, id);
 
     if (hoistableState) {
-      hoistHoistables(hoistableState, boundary.fallbackState);
+      hoistFallbackHoistables(boundary, hoistableState);
     }
     // Flush the fallback.
     flushSubtree(request, destination, segment, hoistableState);

@@ -5833,6 +5833,76 @@ body {
     );
   });
 
+  it('waits for a stylesheet that another boundary was the first to need', async () => {
+    await act(() => {
+      renderToPipeableStream(
+        <html>
+          <body>
+            <Suspense fallback="loading A">
+              <BlockedOn value="A1">
+                <link rel="stylesheet" href="shared" precedence="default" />
+              </BlockedOn>
+              <BlockedOn value="A2">A</BlockedOn>
+            </Suspense>
+            <Suspense fallback="loading B">
+              <BlockedOn value="B">
+                <link rel="stylesheet" href="shared" precedence="default" />
+                <div>B</div>
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>,
+      ).pipe(writable);
+    });
+    // The first boundary only preloads it.
+    await act(() => resolveText('A1'));
+    await act(() => resolveText('B'));
+    expect(
+      document.querySelector('link[rel="stylesheet"][href="shared"]'),
+    ).not.toBe(null);
+    expect(document.body.textContent).toContain('loading B');
+    await act(() => loadStylesheets());
+    assertLog(['load stylesheet: shared']);
+    expect(document.body.textContent).toContain('loading A');
+    expect(document.body.textContent).not.toContain('loading B');
+  });
+
+  it('waits for a stylesheet that is added late to a fallback', async () => {
+    function Throws() {
+      throw new Error('Oops');
+    }
+    await act(() => {
+      renderToPipeableStream(
+        <html>
+          <body>
+            <Suspense fallback="loading...">
+              <Suspense
+                fallback={
+                  <BlockedOn value="fallback">
+                    <link rel="stylesheet" href="late" precedence="default" />
+                    <div>fallback</div>
+                  </BlockedOn>
+                }>
+                <Throws />
+              </Suspense>
+              <BlockedOn value="content">content</BlockedOn>
+            </Suspense>
+          </body>
+        </html>,
+        {onError() {}},
+      ).pipe(writable);
+    });
+    await act(() => resolveText('content'));
+    await act(() => resolveText('fallback'));
+    expect(
+      document.querySelector('link[rel="stylesheet"][href="late"]'),
+    ).not.toBe(null);
+    expect(document.body.textContent).toContain('loading...');
+    await act(() => loadStylesheets());
+    assertLog(['load stylesheet: late']);
+    expect(document.body.textContent).not.toContain('loading...');
+  });
+
   it('does not wait for stylesheets of completed fallbacks', async () => {
     function Unblock({value}) {
       resolveText(value);

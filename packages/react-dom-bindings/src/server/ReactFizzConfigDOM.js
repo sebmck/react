@@ -5465,8 +5465,8 @@ function preloadLateStyle(this: Destination, stylesheet: StylesheetResource) {
 }
 
 function preloadLateStyles(this: Destination, styleQueue: StyleQueue) {
+  // They stay in here, because other boundaries can need them later.
   styleQueue.sheets.forEach(preloadLateStyle, this);
-  styleQueue.sheets.clear();
 }
 
 const blockingRenderChunkStart = '<link rel="expect" href="#';
