@@ -1391,4 +1391,36 @@ describe('ReactTransition', () => {
       await act(() => startTransition(() => setUrgent(-i)));
     }
   });
+
+  it('puts an update behind older transitions if it shares a lane with one that finished', async () => {
+    const setters = [];
+    function Item({index}) {
+      const [value, setValue] = useState(0);
+      setters[index] = setValue;
+      return [1, 2].map(n => <Text key={n} text={`${index}.${n}: ${value}`} />);
+    }
+    const root = ReactNoop.createRoot();
+    const indexes = Array.from({length: 11}, (_, index) => index);
+    await act(() =>
+      root.render(indexes.map(index => <Item key={index} index={index} />)),
+    );
+    Scheduler.unstable_clearLog();
+
+    await act(async () => {
+      // These use all lanes, so the last one has to share the lane of the first.
+      for (let index = 0; index < 10; index++) {
+        startTransition(() => setters[index](1));
+        await null;
+      }
+      await waitFor(['0.1: 1']);
+      startTransition(() => setters[10](1));
+      await null;
+      await waitForAll([
+        '0.2: 1',
+        ...indexes
+          .slice(1)
+          .flatMap(index => [`${index}.1: 1`, `${index}.2: 1`]),
+      ]);
+    });
+  });
 });
