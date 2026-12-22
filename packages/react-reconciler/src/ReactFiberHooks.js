@@ -652,7 +652,6 @@ function finishRenderingHooks<Props, SecondArg>(
     if (workInProgress.dependencies === null) {
       if (thenableState !== null) {
         workInProgress.dependencies = {
-          lanes: NoLanes,
           firstContext: null,
           _debugThenableState: thenableState,
         };

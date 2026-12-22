@@ -26,7 +26,6 @@ import {
   SuspenseComponent,
 } from './ReactWorkTags';
 import {
-  NoLanes,
   addChildLanesToNode,
   addLanesToNode,
   includesSomeLane,
@@ -549,12 +548,7 @@ export function prepareToReadContext(
 ): void {
   currentlyRenderingFiber = workInProgress;
   lastContextDependency = null;
-
-  const dependencies = workInProgress.dependencies;
-  if (dependencies !== null) {
-    // Reset the work-in-progress list
-    dependencies.firstContext = null;
-  }
+  workInProgress.dependencies = null;
 }
 
 export function readContext<T>(context: ReactContext<T>): T {
@@ -615,13 +609,11 @@ function readContextForConsumer<T>(
     consumer.dependencies = __DEV__
       ? // $FlowFixMe[incompatible-type]
         {
-          lanes: NoLanes,
           firstContext: contextItem,
           _debugThenableState: null,
         }
       : // $FlowFixMe[incompatible-type]
         {
-          lanes: NoLanes,
           firstContext: contextItem,
         };
     consumer.flags |= NeedsPropagation;
