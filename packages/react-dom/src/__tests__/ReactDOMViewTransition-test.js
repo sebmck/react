@@ -2992,6 +2992,9 @@ describe('ReactDOMViewTransition', () => {
           transition.finished = new Promise(resolve => {
             transition.finish = resolve;
           });
+          // An error in the clean-up is one that nobody handles.
+          transition.finished.finally = callback =>
+            transition.finished.then(callback).catch(() => {});
           transitions.push(transition);
           return transition;
         };
@@ -3062,21 +3065,25 @@ describe('ReactDOMViewTransition', () => {
       it('goes on if a view transition could not be cleaned up', async () => {
         const [a, b] = createRoots(2);
         await render(a, <p>A</p>);
-        await render(b, <p>B</p>);
         const [first] = transitions;
+        let didThrow = false;
+        Element.prototype.getAnimations = () => [
+          {
+            effect: {
+              pseudoElement: '::view-transition-group(a)',
+              getKeyframes: () => [],
+            },
+            cancel() {
+              didThrow = true;
+              throw new Error('Could not cancel');
+            },
+          },
+        ];
         first.start();
         await flush();
-        // For example, because an animation could not be cancelled.
-        Object.defineProperty(document, '__reactViewTransition', {
-          configurable: true,
-          get: () => first,
-          set() {
-            if (++resets > 1) {
-              delete document.__reactViewTransition;
-            }
-          },
-        });
-        let resets = 0;
+        Element.prototype.getAnimations = () => [];
+
+        await render(b, <p>B</p>);
         let checks = 0;
         const then = first.finished.then;
         first.finished.then = function (...args) {
@@ -3087,7 +3094,7 @@ describe('ReactDOMViewTransition', () => {
         };
         first.finish();
         await flush();
-        expect(checks).toBeLessThan(5);
+        expect(didThrow).toBe(true);
         expect(transitions.length).toBe(2);
         await play(transitions[1]);
         expect(container.textContent).toBe('AB');

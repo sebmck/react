@@ -2135,10 +2135,11 @@ function getPendingNavigation(ownerDocument: any): any {
     : null;
 }
 
-function waitForNavigation(pendingNavigation: any): Promise<mixed> {
-  // The navigation can be waiting for a commit that waits for this view transition.
+// This freezes the screen, so it can't take long. A navigation can even be waiting for a
+// commit that waits for this view transition.
+function waitForAll(promises: Array<Promise<any>>): Promise<mixed> {
   return Promise.race([
-    pendingNavigation.finished,
+    Promise.all(promises),
     new Promise(resolve =>
       setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
     ),
@@ -2226,6 +2227,7 @@ export function startViewTransition(
             }
           }
         }
+        let allReady: void | Promise<mixed>;
         if (blockingPromises.length > 0) {
           if (enableProfilerTimer) {
             const blockedReason =
@@ -2236,29 +2238,23 @@ export function startViewTransition(
                 : 'Waiting on Images';
             blockedCallback(blockedReason);
           }
-          const blockingReady = Promise.race([
-            Promise.all(blockingPromises),
-            new Promise(resolve =>
-              setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
-            ),
-          ]).then(layoutCallback, layoutCallback);
-          const allReady = pendingNavigation
-            ? Promise.allSettled([
-                waitForNavigation(pendingNavigation),
-                blockingReady,
-              ])
-            : blockingReady;
-          return allReady.then(nameNewState, nameNewState);
-        }
-        layoutCallback();
-        if (pendingNavigation) {
-          return waitForNavigation(pendingNavigation).then(
-            nameNewState,
-            nameNewState,
+          allReady = waitForAll(blockingPromises).then(
+            layoutCallback,
+            layoutCallback,
           );
         } else {
-          nameNewState();
+          layoutCallback();
         }
+        if (pendingNavigation) {
+          allReady = Promise.allSettled([
+            allReady,
+            waitForAll([pendingNavigation.finished]),
+          ]);
+        }
+        if (allReady) {
+          return allReady.then(nameNewState, nameNewState);
+        }
+        nameNewState();
       },
       types: transitionTypes,
     });
@@ -2382,16 +2378,17 @@ export function startViewTransition(
     };
     transition.ready.then(readyCallback, handleError);
     transition.finished.finally(() => {
+      // First, because commits would wait forever if the rest throws.
+      // $FlowFixMe[prop-missing]
+      if (ownerDocument.__reactViewTransition === transition) {
+        // $FlowFixMe[prop-missing]
+        ownerDocument.__reactViewTransition = null;
+      }
       for (let i = 0; i < viewTransitionAnimations.length; i++) {
         // In Safari, we need to manually cancel all manually started animations
         // or it'll block or interfer with future transitions.
         // We can't use getAnimations() due to #35336 so we collect them in an array.
         viewTransitionAnimations[i].cancel();
-      }
-      // $FlowFixMe[prop-missing]
-      if (ownerDocument.__reactViewTransition === transition) {
-        // $FlowFixMe[prop-missing]
-        ownerDocument.__reactViewTransition = null;
       }
       if (enableProfilerTimer) {
         finishedAnimation();
@@ -2832,6 +2829,12 @@ export function startGestureTransition(
     };
     transition.ready.then(readyForAnimations, handleError);
     transition.finished.finally(() => {
+      // First, because commits would wait forever if the rest throws.
+      // $FlowFixMe[prop-missing]
+      if (ownerDocument.__reactViewTransition === transition) {
+        // $FlowFixMe[prop-missing]
+        ownerDocument.__reactViewTransition = null;
+      }
       for (let i = 0; i < viewTransitionAnimations.length; i++) {
         // In Safari, we need to manually cancel all manually started animations
         // or it'll block or interfer with future transitions.
@@ -2841,11 +2844,6 @@ export function startGestureTransition(
       for (let i = 0; i < customTimelineCleanup.length; i++) {
         const cleanup = customTimelineCleanup[i];
         cleanup();
-      }
-      // $FlowFixMe[prop-missing]
-      if (ownerDocument.__reactViewTransition === transition) {
-        // $FlowFixMe[prop-missing]
-        ownerDocument.__reactViewTransition = null;
       }
       if (enableProfilerTimer) {
         // Signal that the Transition was unable to continue. We do that here
@@ -6498,7 +6496,6 @@ export opaque type SuspendedState = {
   imgBytes: number, // number of bytes we estimate needing to download
   suspenseyImages: Array<HTMLImageElement>, // instances of suspensey images (whether loaded or not)
   waitingForImages: boolean, // false when we're no longer blocking on images
-  waitingForViewTransition: boolean,
   // Set if this has to wait for view transitions in there.
   viewTransitionDocument: null | Document,
   unsuspend: null | (() => void),
@@ -6512,7 +6509,6 @@ export function startSuspendingCommit(): SuspendedState {
     imgBytes: 0,
     suspenseyImages: [],
     waitingForImages: true,
-    waitingForViewTransition: false,
     viewTransitionDocument: null,
     // We use a noop function when we begin suspending because if possible we want the
     // waitfor step to finish synchronously. If it doesn't we'll return a function to
@@ -6631,10 +6627,11 @@ export function suspendResource(
   }
 }
 
+// Returns whether there is one.
 export function suspendOnActiveViewTransition(
   state: SuspendedState,
   rootContainer: Container,
-): void {
+): boolean {
   const ownerDocument =
     rootContainer.nodeType === DOCUMENT_NODE
       ? rootContainer
@@ -6643,12 +6640,12 @@ export function suspendOnActiveViewTransition(
   // $FlowFixMe[prop-missing]
   const activeViewTransition = ownerDocument.__reactViewTransition;
   if (activeViewTransition == null) {
-    return;
+    return false;
   }
   state.count++;
-  state.waitingForViewTransition = true;
   const ping = onUnsuspend.bind(state);
   activeViewTransition.finished.then(ping, ping);
+  return true;
 }
 
 const SUSPENSEY_STYLESHEET_TIMEOUT = 60000;
@@ -6667,28 +6664,17 @@ function stopWaiting(state: SuspendedState): void {
 }
 
 function unsuspendCommit(state: SuspendedState): void {
-  const unsuspend = state.unsuspend;
-  if (unsuspend === null) {
-    return;
+  const {unsuspend, viewTransitionDocument} = state;
+  if (
+    unsuspend !== null &&
+    // Another root may have started one while this was waiting. Committing now would
+    // skip it.
+    (viewTransitionDocument === null ||
+      !suspendOnActiveViewTransition(state, viewTransitionDocument))
+  ) {
+    state.unsuspend = null;
+    unsuspend();
   }
-  const ownerDocument: any = state.viewTransitionDocument;
-  const activeViewTransition =
-    ownerDocument && ownerDocument.__reactViewTransition;
-  if (activeViewTransition != null) {
-    // Another root started one while this was waiting. Committing now would skip it.
-    const retry = () => {
-      // It's still there if something threw while it was cleaned up. Waiting for it
-      // again would never end.
-      if (ownerDocument.__reactViewTransition === activeViewTransition) {
-        ownerDocument.__reactViewTransition = null;
-      }
-      unsuspendCommit(state);
-    };
-    activeViewTransition.finished.then(retry, retry);
-    return;
-  }
-  state.unsuspend = null;
-  unsuspend();
 }
 
 export function waitForCommitToBeReady(
@@ -6760,7 +6746,11 @@ export function getSuspendedCommitReason(
   state: SuspendedState,
   rootContainer: Container,
 ): null | string {
-  if (state.waitingForViewTransition) {
+  const viewTransitionDocument: any = state.viewTransitionDocument;
+  if (
+    viewTransitionDocument !== null &&
+    viewTransitionDocument.__reactViewTransition != null
+  ) {
     return 'Waiting for the previous Animation';
   }
   if (state.count > 0) {
