@@ -12,10 +12,7 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
-import type {
-  RetryQueue,
-  SuspenseListRenderState,
-} from './ReactFiberSuspenseComponent';
+import type {RetryQueue} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {
@@ -871,16 +868,6 @@ function collectChildrenToReuse(
     return;
   }
   let child = workInProgress.child;
-  // A list only gets a row that's rendering as a child once that's done.
-  let lastRow: Fiber | null = null;
-  if (workInProgress.tag === SuspenseListComponent) {
-    const listState: SuspenseListRenderState | null =
-      workInProgress.memoizedState;
-    lastRow = listState !== null ? listState.rendering : null;
-    if (child === null) {
-      child = lastRow;
-    }
-  }
   if (
     child === null ||
     child.renderId !== workInProgress.renderId ||
@@ -937,10 +924,7 @@ function collectChildrenToReuse(
         mounts.set(getKeyOrIndex(child), child);
       }
     }
-    if (child === lastRow) {
-      lastRow = null;
-    }
-    child = child.sibling || lastRow;
+    child = child.sibling;
   }
 }
 
