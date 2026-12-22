@@ -838,6 +838,28 @@ export function canSkipUpdate(type: string): boolean {
       return true;
   }
 }
+
+// Whether an element only has to be created and get its attributes. The others do more
+// once they're on the page, or are found or placed in another way.
+export function canCreateWithoutFiber(type: string, props: Props): boolean {
+  switch (type) {
+    case 'img':
+    case 'title':
+    case 'meta':
+    case 'link':
+    case 'style':
+    case 'script':
+    case 'html':
+    case 'head':
+    case 'body':
+      return false;
+    default:
+      return canSkipUpdate(type) && !props.autoFocus;
+  }
+}
+
+export {precacheFiberNode as connectInstance};
+
 // This initialization code may run even on server environments
 // if a component just imports ReactDOM (e.g. for findDOMNode).
 // Some environments might not have setTimeout or clearTimeout.

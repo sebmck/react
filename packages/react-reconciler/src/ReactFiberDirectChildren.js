@@ -69,6 +69,11 @@ import {
   takeMount,
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
+import {
+  arePlain,
+  createPlainChildren,
+  plainNodeCount,
+} from './ReactFiberPlainElements';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
@@ -326,6 +331,7 @@ function mountNode(
         (supportsResources && isHostHoistableType(type, props, hostContext)) ||
         maySuspendCommit(type, props) ||
         (!shouldSetTextContent(type, props) &&
+          !mountPlain(fiber, props.children) &&
           !mountChildren(
             fiber,
             props.children,
@@ -341,6 +347,15 @@ function mountNode(
     default:
       return false;
   }
+}
+
+// Everything in it is created at once, so that has to fit in what this render can add.
+function mountPlain(fiber: Fiber, children: any): boolean {
+  if (arePlain(children) && canAddElement(plainNodeCount)) {
+    fiber.updateQueue = [];
+    return true;
+  }
+  return false;
 }
 
 function createInstances(
@@ -385,6 +400,17 @@ function createInstances(
     const {type, pendingProps: props} = fiber;
     const instance = createInstance(type, props, container, hostContext, fiber);
     appendToInstance(instance, fiber.child);
+    if (fiber.updateQueue !== null) {
+      createPlainChildren(
+        instance,
+        props.children,
+        fiber.updateQueue as any,
+        container,
+        getChildHostContext(hostContext, type),
+        fiber,
+        fiber,
+      );
+    }
     fiber.stateNode = instance;
     if (finalizeInitialChildren(instance, type, props, hostContext)) {
       // There's more to do once it's on the page, like to focus it.

@@ -76,6 +76,13 @@ import {
   StaticMask,
   Update,
 } from './ReactFiberFlags';
+import {
+  PlainNeedsFibers,
+  PlainUpdated,
+  comparePlainChildren,
+  createPermanentChildren,
+  getPlainNodes,
+} from './ReactFiberPlainElements';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
@@ -476,11 +483,11 @@ export function hasAddedElements(): boolean {
   return didAddDirectly;
 }
 
-export function canAddElement(): boolean {
+export function canAddElement(count: number = 1): boolean {
   if (shouldPauseComparing()) {
     return false;
   }
-  addedElements++;
+  addedElements += count;
   return addedElements <= MAX_ADDED_AT_ONCE || !canPauseRender();
 }
 
@@ -588,11 +595,23 @@ function updateChangedElement(
     // It's a property of the element. In other renderers, it's a child.
     didChildrenChange = prevChildren !== nextChildren;
   } else if (prevChildren !== nextChildren) {
-    const status = updateChildren(fiber, nextChildren, updates);
-    if (status > UpdatedDirectly) {
-      return status;
+    let plainStatus = PlainNeedsFibers;
+    if (getPlainNodes(fiber) !== null) {
+      plainStatus = comparePlainChildren(fiber, nextChildren);
+      if (plainStatus === PlainNeedsFibers) {
+        createPermanentChildren(fiber);
+      } else if (plainStatus === PlainUpdated) {
+        flagsOfUpdates |= HostUpdate;
+        didChildrenChange = true;
+      }
     }
-    didChildrenChange = status === UpdatedDirectly;
+    if (plainStatus === PlainNeedsFibers) {
+      const status = updateChildren(fiber, nextChildren, updates);
+      if (status > UpdatedDirectly) {
+        return status;
+      }
+      didChildrenChange = status === UpdatedDirectly;
+    }
   } else if (getStatusOfUnchangedChildren(fiber) !== Unchanged) {
     return NeedsFiber;
   }

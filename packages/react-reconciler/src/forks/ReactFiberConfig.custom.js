@@ -74,6 +74,10 @@ export const canMoveInitialChildren: (type: mixed) => boolean =
   $$$config.canMoveInitialChildren || (() => false);
 export const canSkipUpdate: (type: mixed) => boolean =
   $$$config.canSkipUpdate || (() => false);
+export const canCreateWithoutFiber: (type: mixed, props: mixed) => boolean =
+  $$$config.canCreateWithoutFiber || (() => false);
+export const connectInstance: (fiber: mixed, instance: mixed) => void =
+  $$$config.connectInstance || (() => {});
 export const supportsMutation = $$$config.supportsMutation;
 export const supportsPersistence = $$$config.supportsPersistence;
 export const supportsHydration = $$$config.supportsHydration;

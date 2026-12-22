@@ -622,6 +622,12 @@ function createReactNoop(
       return type !== 'always-update';
     },
 
+    canCreateWithoutFiber(type: string, props: Props): boolean {
+      return false;
+    },
+
+    connectInstance(fiber: Object, instance: Object): void {},
+
     getInstanceFromNode() {
       throw new Error('Not yet implemented.');
     },

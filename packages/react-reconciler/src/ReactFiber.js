@@ -712,6 +712,22 @@ export function createFiberFromElement(
   return fiber;
 }
 
+// For an element that's known to be a HostComponent. Whether others are hoisted depends on
+// where they are, and this can be called from anywhere.
+export function createFiberFromPlainElement(
+  element: ReactElement,
+  mode: TypeOfMode,
+): Fiber {
+  const fiber = createFiber(HostComponent, element.props, element.key, mode);
+  fiber.elementType = fiber.type = element.type;
+  if (__DEV__) {
+    fiber._debugOwner = element._owner;
+    fiber._debugStack = element._debugStack;
+    fiber._debugTask = element._debugTask;
+  }
+  return fiber;
+}
+
 export function createFiberFromFragment(
   elements: ReactFragment,
   mode: TypeOfMode,

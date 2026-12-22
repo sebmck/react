@@ -1,0 +1,534 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ * @emails react-core
+ */
+
+'use strict';
+
+let React;
+let ReactDOM;
+let ReactDOMClient;
+let act;
+let container;
+
+// Elements in an element get no fibers until something needs them. These check
+// that nobody can tell.
+describe('ReactDOMPlainElements', () => {
+  beforeEach(() => {
+    jest.resetModules();
+    React = require('react');
+    ReactDOM = require('react-dom');
+    ReactDOMClient = require('react-dom/client');
+    ({act} = require('internal-test-utils'));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    document.body.removeChild(container);
+  });
+
+  function countFibers(node) {
+    const key = Object.keys(node).find(name =>
+      name.startsWith('__reactContainer'),
+    );
+    let count = 0;
+    const fibers = [node[key]];
+    while (fibers.length > 0) {
+      count++;
+      for (let child = fibers.pop().child; child; child = child.sibling) {
+        fibers.push(child);
+      }
+    }
+    return count;
+  }
+
+  it('does not create fibers for elements in an element', async () => {
+    function Row() {
+      return (
+        <li>
+          <b>name</b>
+          <i>
+            <u>deep</u> text
+          </i>
+        </li>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<Row />));
+    expect(container.innerHTML).toBe(
+      '<li><b>name</b><i><u>deep</u> text</i></li>',
+    );
+    // The root, the component and the li.
+    expect(countFibers(container)).toBe(3);
+  });
+
+  it('updates attributes and text of the same nodes', async () => {
+    function Row({n}) {
+      return (
+        <li title={'li ' + n}>
+          <b className={'b' + n}>static</b>
+          <i>
+            {n} of <u data-n={n}>{n * 2}</u>
+          </i>
+        </li>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<Row n={1} />));
+    const nodes = Array.from(container.querySelectorAll('*'));
+    await act(() => root.render(<Row n={2} />));
+    expect(container.innerHTML).toBe(
+      '<li title="li 2"><b class="b2">static</b><i>2 of <u data-n="2">4</u></i></li>',
+    );
+    expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
+  });
+
+  it('keeps the nodes when the number of children changes', async () => {
+    function List({items, isBold}) {
+      return (
+        <section>
+          <ul>
+            {items.map(item => (
+              <li key={item}>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+          <p>{isBold ? <b>text</b> : 'text'}</p>
+        </section>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<List items={['a', 'b', 'c']} />));
+    const [a, b, c] = container.querySelectorAll('li');
+    const p = container.querySelector('p');
+    await act(() => root.render(<List items={['c', 'd', 'a']} />));
+    expect(container.querySelector('ul').textContent).toBe('cda');
+    const next = container.querySelectorAll('li');
+    expect(next[0]).toBe(c);
+    expect(next[2]).toBe(a);
+    expect(b.parentNode).toBe(null);
+    await act(() => root.render(<List items={['a']} isBold={true} />));
+    expect(container.innerHTML).toBe(
+      '<section><ul><li><span>a</span></li></ul><p><b>text</b></p></section>',
+    );
+    expect(container.querySelector('p')).toBe(p);
+    await act(() => root.render(<List items={[]} />));
+    expect(container.innerHTML).toBe('<section><ul></ul><p>text</p></section>');
+  });
+
+  it('can replace elements with text, and the other way around', async () => {
+    const App = ({children}) => <div>{children}</div>;
+    const root = ReactDOMClient.createRoot(container);
+    const states = [
+      [
+        <p key="p">
+          <b />
+        </p>,
+        '<div><p><b></b></p></div>',
+      ],
+      ['text', '<div>text</div>'],
+      [
+        <p key="p">
+          <i>1</i>
+        </p>,
+        '<div><p><i>1</i></p></div>',
+      ],
+      [null, '<div></div>'],
+      [<p key="q">text</p>, '<div><p>text</p></div>'],
+    ];
+    const twice = states.concat(states);
+    for (let i = 0; i < twice.length; i++) {
+      const [children, html] = twice[i];
+      await act(() => root.render(<App>{children}</App>));
+      expect(container.innerHTML).toBe(html);
+    }
+  });
+
+  it('calls the current handlers in the right order', async () => {
+    const log = [];
+    function Row({n}) {
+      const on = name => event =>
+        log.push(
+          `${name} ${n} ${event.currentTarget.localName} ${event.target.localName}`,
+        );
+      return (
+        <li onClick={on('li')} onClickCapture={on('li capture')}>
+          <div onClick={on('div')} onClickCapture={on('div capture')}>
+            <span />
+            <button onClick={on('button')}>
+              <b>x</b>
+            </button>
+            <button disabled={true} onClick={on('disabled')}>
+              y
+            </button>
+          </div>
+        </li>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<Row n={1} />));
+    const b = container.querySelector('b');
+    b.click();
+    expect(log).toEqual([
+      'li capture 1 li b',
+      'div capture 1 div b',
+      'button 1 button b',
+      'div 1 div b',
+      'li 1 li b',
+    ]);
+    log.length = 0;
+    await act(() => root.render(<Row n={2} />));
+    b.click();
+    expect(log).toEqual([
+      'li capture 2 li b',
+      'div capture 2 div b',
+      'button 2 button b',
+      'div 2 div b',
+      'li 2 li b',
+    ]);
+  });
+
+  it('stops where a handler stops the event', async () => {
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <li onClick={() => log.push('li')}>
+          <p
+            onClick={event => {
+              log.push('p');
+              event.stopPropagation();
+            }}>
+            <b />
+          </p>
+        </li>,
+      ),
+    );
+    container.querySelector('b').click();
+    expect(log).toEqual(['p']);
+  });
+
+  it('calls handlers of a parent for nodes that are not from React', async () => {
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <li onClick={() => log.push('li')}>
+          <p onClick={() => log.push('p')}>
+            <i />
+          </p>
+        </li>,
+      ),
+    );
+    const foreign = document.createElement('em');
+    container.querySelector('i').appendChild(foreign);
+    foreign.click();
+    expect(log).toEqual(['p', 'li']);
+  });
+
+  it('updates the right nodes if something else added some', async () => {
+    const App = ({n}) => (
+      <div>
+        <b>{n}</b>
+        <i>{n}</i>
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    const [b, i] = container.firstChild.children;
+    b.before(document.createElement('em'), document.createTextNode('?'));
+    i.before(document.createElement('em'));
+    await act(() => root.render(<App n={2} />));
+    expect(b.textContent).toBe('2');
+    expect(i.textContent).toBe('2');
+  });
+
+  it('updates the right nodes if something else sorted them', async () => {
+    const App = ({n}) => (
+      <ul>
+        <li>a{n}</li>
+        <li>b{n}</li>
+        {n === 3 ? <li>c{n}</li> : null}
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    const [a, b] = container.firstChild.children;
+    a.before(b);
+    await act(() => root.render(<App n={2} />));
+    expect(a.textContent).toBe('a2');
+    expect(b.textContent).toBe('b2');
+    // They get fibers now, for the same nodes.
+    await act(() => root.render(<App n={3} />));
+    expect(a.textContent).toBe('a3');
+    expect(b.textContent).toBe('b3');
+  });
+
+  it('calls handlers of a node that something else moved away', async () => {
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <div onClick={() => log.push('div')}>
+          <p onClick={() => log.push('p')}>
+            <b />
+          </p>
+        </div>,
+      ),
+    );
+    const b = container.querySelector('b');
+    container.appendChild(b);
+    b.click();
+    expect(log).toEqual(['p', 'div']);
+  });
+
+  it('tells which elements the mouse left and entered', async () => {
+    const log = [];
+    const on = event =>
+      log.push(
+        `${event.type} ${event.currentTarget.localName} to ` +
+          event.relatedTarget.localName,
+      );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <div onMouseEnter={on} onMouseLeave={on}>
+          <p onMouseEnter={on} onMouseLeave={on}>
+            <b>1</b>
+          </p>
+          <ul onMouseEnter={on} onMouseLeave={on}>
+            <li>2</li>
+          </ul>
+        </div>,
+      ),
+    );
+    container.querySelector('b').dispatchEvent(
+      new MouseEvent('mouseout', {
+        bubbles: true,
+        cancelable: true,
+        relatedTarget: container.querySelector('li'),
+      }),
+    );
+    expect(log).toEqual(['mouseleave p to li', 'mouseenter ul to b']);
+  });
+
+  it('leaves what something else replaced, and updates the rest', async () => {
+    // This is what translating a page does.
+    const App = ({n}) => (
+      <p>
+        {'text ' + n} <b>{n}</b>
+      </p>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    const p = container.firstChild;
+    const translated = document.createElement('font');
+    translated.textContent = 'texto 1';
+    p.replaceChild(translated, p.firstChild);
+    await act(() => root.render(<App n={2} />));
+    expect(p.querySelector('b').textContent).toBe('2');
+    expect(translated.parentNode).toBe(p);
+    await act(() => root.unmount());
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('uses fibers for what needs them', async () => {
+    const ref = React.createRef();
+    const log = [];
+    function App({n}) {
+      return (
+        <div>
+          <p>
+            <b ref={ref}>{n}</b>
+          </p>
+          <p onMouseEnter={() => log.push('enter')}>
+            <input defaultValue="a" />
+          </p>
+          <svg>
+            <g>
+              <circle r={n} />
+            </g>
+          </svg>
+        </div>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    expect(ref.current).toBe(container.querySelector('b'));
+    expect(container.querySelector('circle').namespaceURI).toBe(
+      'http://www.w3.org/2000/svg',
+    );
+    await act(() => root.render(<App n={2} />));
+    expect(container.querySelector('circle').getAttribute('r')).toBe('2');
+  });
+
+  it('attaches a ref that is added later', async () => {
+    const ref = React.createRef();
+    const App = ({withRef}) => (
+      <div>
+        <p>
+          <b ref={withRef ? ref : undefined}>text</b>
+        </p>
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App withRef={false} />));
+    const b = container.querySelector('b');
+    await act(() => root.render(<App withRef={true} />));
+    expect(ref.current).toBe(b);
+    await act(() => root.render(<App withRef={false} />));
+    expect(ref.current).toBe(null);
+  });
+
+  it('can add a component later, and keeps its state', async () => {
+    let setCount;
+    function Counter() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return <u>{count}</u>;
+    }
+    const App = ({n, withCounter}) => (
+      <div>
+        <p>
+          <b>{n}</b>
+          {withCounter ? <Counter /> : null}
+        </p>
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={0} withCounter={false} />));
+    const b = container.querySelector('b');
+    await act(() => root.render(<App n={1} withCounter={true} />));
+    await act(() => setCount(5));
+    await act(() => root.render(<App n={2} withCounter={true} />));
+    expect(container.innerHTML).toBe('<div><p><b>2</b><u>5</u></p></div>');
+    expect(container.querySelector('b')).toBe(b);
+  });
+
+  it('continues a paused render after another one needed fibers', async () => {
+    const setters = {};
+    function Item({name}) {
+      const [items, setItems] = React.useState(['a']);
+      setters[name] = setItems;
+      return (
+        <ul title={name}>
+          {items.map(item => (
+            <li key={item}>
+              <b>{item}</b>
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    const Page = React.memo(function Page({page}) {
+      return (
+        <p>
+          <i>{page}</i>
+        </p>
+      );
+    });
+    let setPage;
+    function App() {
+      const [page, _setPage] = React.useState(0);
+      setPage = _setPage;
+      return (
+        <>
+          <Item name="first" />
+          <Page page={page} />
+          <Item name="second" />
+        </>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await act(async () => {
+      React.startTransition(() => {
+        setPage(1);
+        setters.first(['a', 'b']);
+      });
+      ReactDOM.flushSync(() => setters.first(items => [...items, 'c']));
+      ReactDOM.flushSync(() => setters.second(['b', 'a']));
+    });
+    expect(container.innerHTML).toBe(
+      '<ul title="first"><li><b>a</b></li><li><b>b</b></li><li><b>c</b></li></ul>' +
+        '<p><i>1</i></p>' +
+        '<ul title="second"><li><b>b</b></li><li><b>a</b></li></ul>',
+    );
+  });
+
+  describe('on a page from the server', () => {
+    function Row({n, onClick}) {
+      return (
+        <li>
+          <b className="name">Row {n}</b>
+          <i onClick={onClick}>
+            <u>deep</u> text {n} {n * 2}
+          </i>
+          {null}
+        </li>
+      );
+    }
+
+    it('hydrates without fibers, updates and gets events', async () => {
+      const ReactDOMServer = require('react-dom/server');
+      const log = [];
+      const onClick = () => log.push('click');
+      container.innerHTML = ReactDOMServer.renderToString(
+        <Row n={1} onClick={onClick} />,
+      );
+      const nodes = Array.from(container.querySelectorAll('*'));
+      const errors = [];
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(
+          container,
+          <Row n={1} onClick={onClick} />,
+          {onRecoverableError: error => errors.push(error)},
+        );
+      });
+      expect(errors).toEqual([]);
+      expect(countFibers(container)).toBe(3);
+      container.querySelector('u').click();
+      expect(log).toEqual(['click']);
+      await act(() => root.render(<Row n={2} onClick={onClick} />));
+      expect(container.textContent).toBe('Row 2deep text 2 4');
+      expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
+    });
+
+    it('renders again if something is different', async () => {
+      container.innerHTML = '<li><b class="name">Row 1</b><i>other</i></li>';
+      const errors = [];
+      await act(() => {
+        ReactDOMClient.hydrateRoot(container, <Row n={1} />, {
+          onRecoverableError: error => errors.push(error),
+        });
+      });
+      expect(errors.length).toBe(1);
+      expect(container.textContent).toBe('Row 1deep text 1 2');
+    });
+  });
+
+  it('names the right element in a warning', async () => {
+    const {assertConsoleErrorDev} = require('internal-test-utils');
+    const App = () => (
+      <div>
+        <p>
+          <b class="x" />
+        </p>
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    assertConsoleErrorDev([
+      'Invalid DOM property `class`. Did you mean `className`?\n' +
+        '    in b (at **)\n' +
+        '    in App (at **)',
+    ]);
+  });
+});

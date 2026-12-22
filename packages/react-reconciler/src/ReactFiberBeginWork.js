@@ -98,6 +98,7 @@ import {
   ViewTransitionNamedStatic,
   ViewTransitionNamedMount,
   LayoutStatic,
+  HostUpdate,
 } from './ReactFiberFlags';
 import {
   disableLegacyContext,
@@ -156,8 +157,17 @@ import {
   getLanesWithHiddenUpdates,
   getBumpedLaneForHydration,
   pickArbitraryLane,
+  isGestureRender,
 } from './ReactFiberLane';
 import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  PlainNeedsFibers,
+  PlainUpdated,
+  arePlain,
+  comparePlainChildren,
+  createPermanentChildren,
+  getPlainNodes,
+} from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
   markStructureChanged,
@@ -256,6 +266,7 @@ import {
   resetHydrationState,
   claimHydratableSingleton,
   tryToClaimNextHydratableInstance,
+  tryToHydratePlainChildren,
   tryToClaimNextHydratableTextInstance,
   claimNextHydratableActivityInstance,
   claimNextHydratableSuspenseInstance,
@@ -2197,6 +2208,31 @@ function updateHostComponent(
   }
 
   markRef(current, workInProgress);
+  if (current === null) {
+    if (
+      !isDirectTextChild &&
+      arePlain(nextChildren) &&
+      tryToHydratePlainChildren(workInProgress)
+    ) {
+      return null;
+    }
+  } else if (getPlainNodes(current) !== null) {
+    const status = comparePlainChildren(current, nextProps.children);
+    if (
+      status === PlainNeedsFibers ||
+      // It clones what changed.
+      (status === PlainUpdated && isGestureRender(renderLanes))
+    ) {
+      createPermanentChildren(current);
+      workInProgress.child = current.child;
+      workInProgress.updateQueue = null;
+    } else {
+      if (status === PlainUpdated) {
+        workInProgress.flags |= HostUpdate;
+      }
+      return null;
+    }
+  }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }

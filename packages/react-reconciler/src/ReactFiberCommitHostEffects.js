@@ -139,6 +139,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {trackHostMutation} from './ReactFiberMutationTracking';
+import {commitPlainChildren} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
@@ -216,6 +217,7 @@ export function commitHostUpdate(
       );
     }
     // Mutations are tracked manually from within commitUpdate.
+    commitPlainChildren(finishedWork, oldProps.children, newProps.children);
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);
   }
@@ -247,7 +249,10 @@ function commitDirectUpdate(
     if (nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
     }
-    if (needsHostUpdate(leaf.type, leaf.memoizedProps, nextProps)) {
+    if (
+      leaf.updateQueue !== null ||
+      needsHostUpdate(leaf.type, leaf.memoizedProps, nextProps)
+    ) {
       commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
     }
   } else if (work !== null) {

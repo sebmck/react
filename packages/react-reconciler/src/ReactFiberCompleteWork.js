@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {PlainNodes} from './ReactFiberPlainElements';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {RootState} from './ReactFiberRoot';
 import type {Lanes, Lane} from './ReactFiberLane';
@@ -73,6 +74,7 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
+import {createPlainChildren, getPlainNodes} from './ReactFiberPlainElements';
 import {
   Added,
   forEachDirectUpdate,
@@ -128,6 +130,7 @@ import {
   mayResourceSuspendCommit,
   preloadInstance,
   preloadResource,
+  getChildHostContext,
 } from './ReactFiberConfig';
 import {
   getRootHostContainer,
@@ -1594,7 +1597,21 @@ function completeWork(
           // TODO: For persistent renderers, we should pass children as part
           // of the initial instance creation
           markCloned(workInProgress);
-          appendAllChildren(instance, workInProgress, false, false);
+          if (getPlainNodes(workInProgress) !== null) {
+            const nodes: PlainNodes = [];
+            createPlainChildren(
+              instance,
+              newProps.children,
+              nodes,
+              rootContainerInstance,
+              getChildHostContext(currentHostContext, type),
+              workInProgress,
+              workInProgress,
+            );
+            workInProgress.updateQueue = nodes;
+          } else {
+            appendAllChildren(instance, workInProgress, false, false);
+          }
           workInProgress.stateNode = instance;
 
           // Certain renderers require commit-time effects for initial mount.

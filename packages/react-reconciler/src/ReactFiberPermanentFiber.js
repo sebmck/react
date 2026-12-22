@@ -10,6 +10,7 @@
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
+import {getFirstStandIn} from './ReactFiberPlainElements';
 import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
@@ -170,7 +171,8 @@ export function getCurrentFiber(fiber: Fiber): Fiber {
 // To go through what's on the screen from outside of a render or commit. These
 // work with any fiber of a node, and also while effects run.
 export function getCurrentFirstChild(fiber: Fiber): Fiber | null {
-  return getFirstChildInFinishedTree(getCurrentFiber(fiber));
+  const current = getCurrentFiber(fiber);
+  return getFirstChildInFinishedTree(current) || getFirstStandIn(current);
 }
 
 export function getCurrentSibling(fiber: Fiber): Fiber | null {
