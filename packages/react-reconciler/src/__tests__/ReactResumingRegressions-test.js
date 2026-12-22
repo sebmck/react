@@ -912,6 +912,101 @@ describe('ReactResumingRegressions', () => {
     expect(root).toMatchRenderedOutput(<div>1</div>);
   });
 
+  it.each(['context', 'context as a child', 'store'])(
+    'updates a new reader of a %s that changed while it was paused',
+    async kind => {
+      const Context = React.createContext(0);
+      let value = 0;
+      const listeners = new Set();
+      function subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+      let setValue;
+      let setShow;
+      let setText;
+      function Reader() {
+        return kind === 'store'
+          ? React.useSyncExternalStore(subscribe, () => value)
+          : React.useContext(Context);
+      }
+      function Row({show}) {
+        return (
+          <p>
+            {show ? (
+              kind === 'context as a child' ? (
+                <b>{Context}</b>
+              ) : (
+                <b>
+                  <Reader />
+                </b>
+              )
+            ) : null}
+          </p>
+        );
+      }
+      function Rows() {
+        const [show, _setShow] = useState(false);
+        setShow = _setShow;
+        return (
+          <div>
+            <Row show={show} />
+          </div>
+        );
+      }
+      const rows = <Rows />;
+      function App() {
+        const [state, _setState] = useState(0);
+        setValue = _setState;
+        return <Context value={state}>{rows}</Context>;
+      }
+      function Text({text}) {
+        Scheduler.log(text);
+        return null;
+      }
+      function Texts() {
+        const [text, _setText] = useState('A');
+        setText = _setText;
+        return (
+          <>
+            <Text text={text + 1} />
+            <Text text={text + 2} />
+          </>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() =>
+        root.render(
+          <>
+            <App />
+            <Texts />
+          </>,
+        ),
+      );
+      assertLog(['A1', 'A2']);
+
+      startTransition(() => {
+        setShow(true);
+        setText('B');
+      });
+      await waitFor(['B1']);
+      ReactNoop.flushSync(() => {
+        value = 1;
+        listeners.forEach(listener => listener());
+        setValue(1);
+      });
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>
+            <b>1</b>
+          </p>
+        </div>,
+      );
+    },
+  );
+
   describe('with several paused renders or updates in between', () => {
     function createApp() {
       const app = {log: [], suspended: new Map()};

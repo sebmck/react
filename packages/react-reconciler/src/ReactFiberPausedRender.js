@@ -36,6 +36,7 @@ import {
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {
+  Added,
   forEachDirectUpdate,
   hasDirectUpdates,
   takeOutdatedUpdates,
@@ -767,8 +768,13 @@ function markOutdatedReadsInTree(
     if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
       markChanged(root, node, change);
     }
-    forEachDirectUpdate(node, (fiber, nextProps, work) => {
-      if (work !== null && readsChangedContext(work, changedContexts)) {
+    forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
+      if (addedOrRemoved === Added) {
+        if (anyReadsChangedContext(fiber, changedContexts)) {
+          // It was created with the old value, so its parent has to add it again.
+          markChanged(root, nextProps, change);
+        }
+      } else if (work !== null && readsChangedContext(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -786,6 +792,24 @@ function markOutdatedReadsInTree(
       }
     }
   }
+}
+
+// The same for a new node, and everything in it.
+function anyReadsChangedContext(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  if (readsChangedContext(fiber, changedContexts)) {
+    return true;
+  }
+  let child = fiber.child;
+  while (child !== null) {
+    if (anyReadsChangedContext(child, changedContexts)) {
+      return true;
+    }
+    child = child.sibling;
+  }
+  return false;
 }
 
 function readsChangedContext(
