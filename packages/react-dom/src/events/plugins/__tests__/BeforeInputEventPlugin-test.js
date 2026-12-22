@@ -549,4 +549,36 @@ describe('BeforeInputEventPlugin', () => {
   it('should extract onBeforeInput when simulating in env with only CompositionEvent on contenteditable', async () => {
     await testContentEditableComponent(environments[1], scenarios);
   });
+
+  it('should accept a composition event without details from a script', async () => {
+    ({ReactDOMClient, act} = loadReactDOMClientAndAct());
+    React = require('react');
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <input
+          onCompositionStart={() => log.push('start')}
+          onCompositionEnd={() => log.push('end')}
+          onBeforeInput={() => log.push('before input')}
+        />,
+      );
+    });
+    const errors = [];
+    const onError = event => {
+      event.preventDefault();
+      errors.push(event.message);
+    };
+    window.addEventListener('error', onError);
+    try {
+      // The detail of a CustomEvent is null if there is none.
+      const input = container.firstChild;
+      input.dispatchEvent(new CustomEvent('compositionstart', {bubbles: true}));
+      input.dispatchEvent(new CustomEvent('compositionend', {bubbles: true}));
+      expect(errors).toEqual([]);
+      expect(log).toEqual(['start', 'end']);
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+  });
 });

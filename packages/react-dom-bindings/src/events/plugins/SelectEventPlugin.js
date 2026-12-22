@@ -24,17 +24,7 @@ import {DOCUMENT_NODE} from '../../client/HTMLNodeType';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 
 function registerEvents() {
-  registerTwoPhaseEvent('onSelect', [
-    'focusout',
-    'contextmenu',
-    'dragend',
-    'focusin',
-    'keydown',
-    'keyup',
-    'mousedown',
-    'mouseup',
-    'selectionchange',
-  ]);
+  registerTwoPhaseEvent('onSelect');
 }
 
 let activeElement: any = null;

@@ -26,7 +26,7 @@ import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
 function registerEvents() {
-  registerTwoPhaseEvent('onChange', ['change', 'click', 'input']);
+  registerTwoPhaseEvent('onChange');
 }
 
 /**

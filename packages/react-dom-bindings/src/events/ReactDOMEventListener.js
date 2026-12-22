@@ -30,6 +30,7 @@ import {
 } from 'react-reconciler/src/ReactWorkTags';
 import {eventPriorities} from './DOMEventProperties';
 import type {EventSystemFlags} from './EventSystemFlags';
+import {IS_CAPTURE_PHASE, IS_NON_DELEGATED} from './EventSystemFlags';
 
 import getEventTarget from './getEventTarget';
 import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
@@ -86,31 +87,39 @@ export function isEnabled(): boolean {
   return _enabled;
 }
 
-export function createEventListenerWrapperWithPriority(
-  targetContainer: null | EventTarget,
-  domEventName: DOMEventName,
-  eventSystemFlags: EventSystemFlags,
-): Function {
-  const priority = getEventPriority(domEventName);
-  return priority === DiscreteEventPriority ||
-    priority === ContinuousEventPriority
-    ? dispatchEventWithPriority.bind(
-        null,
-        priority,
-        domEventName,
-        eventSystemFlags,
-        targetContainer,
-      )
-    : dispatchEvent.bind(null, domEventName, eventSystemFlags, targetContainer);
+// These are the listeners for every event and every root. The browser tells which event
+// it is, and where it was caught.
+export function onCapturedEvent(nativeEvent: AnyNativeEvent): void {
+  dispatchEventWithPriority(
+    IS_CAPTURE_PHASE,
+    nativeEvent.currentTarget as any,
+    nativeEvent,
+  );
+}
+
+export function onBubbledEvent(nativeEvent: AnyNativeEvent): void {
+  dispatchEventWithPriority(0, nativeEvent.currentTarget as any, nativeEvent);
+}
+
+export function onNonDelegatedEvent(nativeEvent: AnyNativeEvent): void {
+  dispatchEventWithPriority(
+    IS_NON_DELEGATED,
+    nativeEvent.currentTarget as any,
+    nativeEvent,
+  );
 }
 
 function dispatchEventWithPriority(
-  priority: EventPriority,
-  domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
   container: EventTarget,
   nativeEvent: AnyNativeEvent,
 ) {
+  const domEventName: DOMEventName = nativeEvent.type as any;
+  const priority = getEventPriority(domEventName);
+  if (priority === DefaultEventPriority) {
+    dispatchEvent(domEventName, eventSystemFlags, container, nativeEvent);
+    return;
+  }
   const prevTransition = ReactSharedInternals.T;
   ReactSharedInternals.T = null;
   const previousPriority = getCurrentUpdatePriority();

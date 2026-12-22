@@ -38,10 +38,10 @@ import {
 } from 'react-reconciler/src/ReactFiberTreeReflection';
 
 function registerEvents() {
-  registerDirectEvent('onMouseEnter', ['mouseout', 'mouseover']);
-  registerDirectEvent('onMouseLeave', ['mouseout', 'mouseover']);
-  registerDirectEvent('onPointerEnter', ['pointerout', 'pointerover']);
-  registerDirectEvent('onPointerLeave', ['pointerout', 'pointerover']);
+  registerDirectEvent('onMouseEnter');
+  registerDirectEvent('onMouseLeave');
+  registerDirectEvent('onPointerEnter');
+  registerDirectEvent('onPointerLeave');
 }
 
 // Where the last out event said that the mouse or pointer goes next.
