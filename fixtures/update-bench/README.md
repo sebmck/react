@@ -29,6 +29,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | Script | Purpose |
 | --- | --- |
 | `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. `PROFILE=1` records a CPU profile of each instead. |
+| `yarn plain-rows /tmp/before /tmp/after` | How long it takes to mount, update and unmount 10,000 rows that are mostly plain elements. |
 | `yarn lists /tmp/before /tmp/after` | Adding and removing thousands of elements, how many are created, and updates of deep trees. |
 | `yarn memory /tmp/before /tmp/after` | The memory that 10,000 rows take when mounted, updated, paused in the middle of a render, interrupted repeatedly, and unmounted. |
 | `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, and how often its components render. |

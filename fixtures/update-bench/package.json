@@ -9,6 +9,7 @@
   "scripts": {
     "build-react": "node build.js",
     "rows": "node rows.js",
+    "plain-rows": "node plain-rows.js",
     "lists": "node lists.js",
     "size": "node size.js",
     "memory": "node memory.js",
