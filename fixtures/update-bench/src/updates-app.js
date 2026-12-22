@@ -1,4 +1,16 @@
-import {createContext, memo, useContext, useState} from 'react';
+import {
+  Activity,
+  createContext,
+  memo,
+  startTransition,
+  Suspense,
+  use,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
@@ -79,12 +91,121 @@ function RowsWithLists({ids, itemCount}) {
   );
 }
 
+const store = {
+  value: 0,
+  listeners: new Set(),
+  subscribe(listener) {
+    store.listeners.add(listener);
+    return () => store.listeners.delete(listener);
+  },
+  getSnapshot: () => store.value,
+  set(value) {
+    store.value = value;
+    store.listeners.forEach(listener => listener());
+  },
+};
+
+const StoreReader = memo(function StoreReader() {
+  const value = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return <b title={value}>text</b>;
+});
+
+function RowWithEffects({value}) {
+  useLayoutEffect(() => () => {}, [value]);
+  useEffect(() => () => {}, [value]);
+  return <b title={value}>text</b>;
+}
+
+const HiddenRows = memo(function HiddenRows({hasEffects}) {
+  return (
+    <ul>
+      {range(1000, i =>
+        hasEffects ? (
+          <RowWithEffects key={i} value={0} />
+        ) : (
+          <Row key={i} index={i} value={0} />
+        )
+      )}
+    </ul>
+  );
+});
+
+const Field = memo(function Field() {
+  const [text, setText] = useState('');
+  return <input value={text} onChange={event => setText(event.target.value)} />;
+});
+
+function FormWithOneState() {
+  const [text, setText] = useState('');
+  return range(1000, i => (
+    <input
+      key={i}
+      value={text}
+      onChange={event => setText(event.target.value)}
+    />
+  ));
+}
+
+const setInputValue = Object.getOwnPropertyDescriptor(
+  HTMLInputElement.prototype,
+  'value'
+).set;
+
+// What a browser does if someone types.
+function typeInto(input, text) {
+  setInputValue.call(input, text);
+  input.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+function Data({promise}) {
+  return <b>{use(promise)}</b>;
+}
+
+function BoundariesWithData({promise}) {
+  return range(1000, i => (
+    <Suspense key={i} fallback={<i>Loading</i>}>
+      <Data promise={promise} />
+    </Suspense>
+  ));
+}
+
+const nestedContexts = range(200, () => createContext(0));
+const readers = <Readers />;
+
+let lastClick;
+function ClickTarget({depth}) {
+  const onClick = event => (lastClick = event.detail);
+  return depth === 0 ? (
+    <button />
+  ) : (
+    <div onClick={onClick} onClickCapture={onClick}>
+      <ClickTarget depth={depth - 1} />
+    </div>
+  );
+}
+
+let roots = [];
+let resolveData;
+const neverResolves = new Promise(() => {});
+
+function createRoots() {
+  roots.forEach(({element}) => element.remove());
+  roots = range(500, () => {
+    const element = document.createElement('div');
+    container.append(element);
+    const newRoot = createRoot(element);
+    flushSync(() => newRoot.render(<Row index={0} value={0} />));
+    return {element, root: newRoot};
+  });
+}
+
 // What each case shows for a value. Options:
 //
 // - update: changes the value, instead of a render from the top
 // - before: runs before each update, and isn't measured
 // - isShown: whether the page shows the value. Without this, it has to be the title
 //   of the first <b>.
+// - isAsync: the update isn't done when it returns, so wait until it's shown
 // - repeat: how often to update for one result, if it's too fast for the clock of
 //   the browser. That has steps of 0.1 ms.
 // - runs: how many results are enough, if one takes long
@@ -165,6 +286,120 @@ const CASES = {
     create: value =>
       range(100, i => <Nested key={i} depth={300} value={value} />),
   },
+  '200 nested providers with 10,000 readers of one': {
+    create: value =>
+      nestedContexts.reduceRight(
+        (children, Context) => <Context value={value}>{children}</Context>,
+        <ValueContext value={value}>{readers}</ValueContext>
+      ),
+  },
+  '10,000 components read a store': {
+    create: () => range(10000, i => <StoreReader key={i} />),
+    update: value => store.set(value),
+  },
+  'a store changes during a transition': {
+    create: value => (
+      <ul title={value}>
+        {range(2000, i => (
+          <li key={i} title={value}>
+            <StoreReader />
+          </li>
+        ))}
+      </ul>
+    ),
+    update: value => {
+      startTransition(() => setValue(value));
+      store.set(value);
+    },
+    isShown: value => container.querySelector('ul').title === String(value),
+    isAsync: true,
+  },
+  '4,000 components run their effects again': {
+    create: value => range(4000, i => <RowWithEffects key={i} value={value} />),
+  },
+  'type into 1 of 1,000 inputs': {
+    create: () => range(1000, i => <Field key={i} />),
+    update: value => typeInto(container.querySelectorAll('input')[500], value),
+    isShown: value =>
+      container.querySelectorAll('input')[500].value === String(value),
+    repeat: 100,
+  },
+  'type into 1,000 inputs with the same state': {
+    create: () => <FormWithOneState />,
+    update: value => typeInto(container.querySelector('input'), value),
+    isShown: value =>
+      container.querySelectorAll('input')[999].value === String(value),
+  },
+  'click inside of 30 elements with listeners': {
+    create: () => <ClickTarget depth={30} />,
+    update: value =>
+      container
+        .querySelector('button')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true, detail: value})),
+    isShown: value => lastClick === value,
+    repeat: 100,
+  },
+  'hide and show 1,000 rows with Activity': {
+    create: value => (
+      <Activity mode={value % 2 === 1 ? 'hidden' : 'visible'}>
+        <HiddenRows hasEffects={false} />
+      </Activity>
+    ),
+    isShown: isActivityToggled,
+    repeat: 100,
+  },
+  'hide and show 1,000 effects with Activity': {
+    create: value => (
+      <Activity mode={value % 2 === 1 ? 'hidden' : 'visible'}>
+        <HiddenRows hasEffects={true} />
+      </Activity>
+    ),
+    isShown: isActivityToggled,
+    repeat: 100,
+  },
+  'show the data of 1,000 Suspense boundaries': {
+    before: async () => {
+      show(null);
+      const promise = new Promise(resolve => (resolveData = resolve));
+      show(<BoundariesWithData promise={promise} />);
+      // React shows new content at most every 300 ms.
+      await new Promise(resolve => setTimeout(resolve, 350));
+    },
+    create: () => null,
+    update: () => resolveData('data'),
+    isShown: () => container.querySelectorAll('b').length === 1000,
+    isAsync: true,
+    runs: 7,
+  },
+  'update 500 roots': {
+    before: () => {
+      if (roots.length === 0) {
+        createRoots();
+      }
+    },
+    create: () => null,
+    update: value =>
+      roots.forEach(({root: other}) =>
+        other.render(<Row index={0} value={value} />)
+      ),
+    isShown: value =>
+      roots[499].element.querySelector('span').title === String(value),
+  },
+  'unmount 500 roots': {
+    before: createRoots,
+    create: () => null,
+    update: () => roots.forEach(({root: other}) => other.unmount()),
+    isShown: () => roots[499].element.firstChild === null,
+  },
+  'mount 2,000 boundaries that suspend': {
+    create: () =>
+      range(2000, i => (
+        <Suspense key={i} fallback={<i>Loading</i>}>
+          <Data promise={neverResolves} />
+        </Suspense>
+      )),
+    isMount: true,
+  },
   'mount 10,000 rows': {
     create: () => range(10000, i => <Row key={i} index={i} value={0} />),
     isMount: true,
@@ -182,10 +417,27 @@ const RowsWithReader = memo(function RowsWithReader() {
   ];
 });
 
+function isActivityToggled(value) {
+  const isHidden = value % 2 === 1;
+  return (container.querySelector('ul').style.display === 'none') === isHidden;
+}
+
 function measure(callback) {
   const start = performance.now();
   flushSync(callback);
   return performance.now() - start;
+}
+
+// Checks between all tasks of the browser, so also between those of React.
+async function waitUntil(condition) {
+  const {port1, port2} = new MessageChannel();
+  while (!condition()) {
+    await new Promise(resolve => {
+      port1.onmessage = resolve;
+      port2.postMessage(null);
+    });
+  }
+  port1.close();
 }
 
 window.caseNames = Object.keys(CASES);
@@ -204,6 +456,7 @@ window.mountCase = async (name, warmUp) => {
     update = value => setValue(value),
     before,
     isShown = value => container.querySelector('b').title === String(value),
+    isAsync,
     isMount,
     isUnmount,
     isVisible,
@@ -242,6 +495,9 @@ window.mountCase = async (name, warmUp) => {
       for (let i = 0; i < repeat; i++) {
         const value = ++step;
         flushSync(() => update(value));
+        if (isAsync) {
+          await waitUntil(() => isShown(value));
+        }
       }
       const duration = (performance.now() - start) / repeat;
       if (!isShown(step)) {
