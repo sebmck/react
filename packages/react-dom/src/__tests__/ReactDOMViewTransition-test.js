@@ -3100,6 +3100,38 @@ describe('ReactDOMViewTransition', () => {
         expect(container.textContent).toBe('AB');
       });
 
+      it('waits for one if its own transition began more than a minute ago', async () => {
+        const [a, b] = createRoots(2);
+        const resolves = {};
+        const data = {
+          A: new Promise(resolve => (resolves.A = resolve)),
+          B: new Promise(resolve => (resolves.B = resolve)),
+        };
+        function Data({name}) {
+          React.use(data[name]);
+          return name;
+        }
+        await render(a, <Data name="A" />);
+        await render(b, <Data name="B" />);
+        Scheduler.unstable_advanceTime(61000);
+
+        resolves.A();
+        await flush();
+        transitions[0].start();
+        await flush();
+        resolves.B();
+        await flush();
+        jest.advanceTimersByTime(1000);
+        await flush();
+        expect(transitions.length).toBe(1);
+
+        transitions[0].finish();
+        await flush();
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(container.textContent).toBe('AB');
+      });
+
       // @gate enableDefaultTransitionIndicator
       it('does not wait for the loading indicator of another root', async () => {
         const navigation = new EventTarget();

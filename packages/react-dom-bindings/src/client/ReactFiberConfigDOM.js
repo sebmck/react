@@ -6702,9 +6702,11 @@ export function waitForCommitToBeReady(
       // consider aligning our behavior with that.
       const stylesheetTimer = setTimeout(() => {
         // Don't wait any longer for a view transition either.
+        // This counts from now, unlike the timer for images. If someone waited a minute
+        // for data, it would skip a view transition that has only just started.
         state.viewTransitionDocument = null;
         stopWaiting(state);
-      }, SUSPENSEY_STYLESHEET_TIMEOUT + timeoutOffset);
+      }, SUSPENSEY_STYLESHEET_TIMEOUT);
 
       if (state.imgBytes > 0 && estimatedBytesWithinLimit === 0) {
         // Estimate how many bytes we can download in 500ms.
