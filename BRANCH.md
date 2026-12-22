@@ -10,12 +10,12 @@ I'm not on the React team, and I don't know if any of this will end up in React.
 
 What works so far, compared to React today:
 
-- **You can type while a page opens.** The page takes 0.98 s to open instead of 5.9 s, because typing doesn't make React start over.
+- **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
 - **It needs less memory.** 10,000 rows take 25% less after a few updates.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** Random apps ran the same in 199 of 200 cases. The last one shows one view transition too many.
 
-What doesn't: **it's larger.** `react-dom/client` is 90.5 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities). [Status](#status) has the rest.
+What doesn't: **it's larger.** `react-dom/client` is 90.6 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities). [Status](#status) has the rest.
 
 What's being looked into:
 
@@ -98,20 +98,19 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
-| When | Commit | What | Metric |
-| --- | --- | --- | --- |
-| Dec 19, 00:55 | [`31ed0e3`](https://github.com/sebmck/react/commit/31ed0e357c) | An interrupted render continues instead of starting over | 2,000 rows interrupted 8 times: 2,000 component calls instead of 9,992 |
-| Dec 19, 05:22 | [`a8e0fa0`](https://github.com/sebmck/react/commit/a8e0fa0016) | Every node has one permanent fiber | Updating one of 10,000 rows: 0.02 ms instead of 0.48. 42% less memory after updating all of them, but that update took 8.2 ms instead of 6.4 |
-| Dec 19, 08:25 | [`1792105`](https://github.com/sebmck/react/commit/1792105749) | Both work together | |
-| Dec 19, 16:19 | [`adcb519`](https://github.com/sebmck/react/commit/adcb51928d) | Plain elements update without a temporary fiber | Updating all 10,000 rows is faster than in React today for the first time, by 9% |
-| Dec 20, 05:05 | [`ccd916d`](https://github.com/sebmck/react/commit/ccd916da07) | An update goes straight to the only child with work | Updating one of 10,000 rows: 0.004 ms instead of 0.03 before |
-| Dec 20, 14:33 | [`66804d5`](https://github.com/sebmck/react/commit/66804d5937) | Content that waits for data doesn't render over and over | The main thread was 96% busy before, for a page that looked done |
-| Dec 21, 03:58 | [`9140a8c`](https://github.com/sebmck/react/commit/9140a8c73d) | Components render while their parent's children are compared | 4,000 rows that are split into components update in 22 to 44% less time than in React today |
-| Dec 21, 21:52 | [`08d4df2`](https://github.com/sebmck/react/commit/08d4df26e1) | The flags are gone, so there's only one way to update | |
-| Dec 22, 01:51 | [`c1b94d3`](https://github.com/sebmck/react/commit/c1b94d35b5) | Interruptions don't add up in memory | 10,000 rows after 10 interruptions: 22 MB instead of 73 before. React today needs 21 |
-| Dec 22, 03:10 | [`4864af3`](https://github.com/sebmck/react/commit/4864af3ae7) | What T3 Code found is fixed | `setState` in a component with 1,200 hooks: 58 ns instead of 2,382 before. React today needs 227 |
-| Dec 22, 03:40 | [Release](https://github.com/sebmck/react/releases/tag/one-update-path-e9f3e9fd74) | The first packages that an app can install | `react-dom/client` is 90.5 KB in an app. React today is 77.0 |
-| Dec 22, 03:52 | [`dcb2d48`](https://github.com/sebmck/react/commit/dcb2d48ec2) | The first pull request from someone else is merged, by Suvesh Moza | |
+- **Dec 19, 00:55:** An interrupted render [continues instead of starting over](https://github.com/sebmck/react/commit/31ed0e357c), so 2,000 rows that are interrupted 8 times take 2,000 component calls instead of 9,992.
+- **Dec 19, 05:22:** Every node has [one permanent fiber](https://github.com/sebmck/react/commit/a8e0fa0016), which makes updating one of 10,000 rows take 0.02 ms instead of 0.48 and needs 42% less memory after updating all of them, although that update got slower at first.
+- **Dec 19, 08:25:** Both of these [work together](https://github.com/sebmck/react/commit/1792105749).
+- **Dec 19, 16:19:** Plain elements [update without a temporary fiber](https://github.com/sebmck/react/commit/adcb51928d), and updating all 10,000 rows is faster than in React today for the first time, by 9%.
+- **Dec 20, 05:05:** An update [goes straight to the only child with work](https://github.com/sebmck/react/commit/ccd916da07), so updating one of 10,000 rows takes 0.004 ms instead of 0.03.
+- **Dec 20, 14:33:** Content that waits for data [no longer renders over and over](https://github.com/sebmck/react/commit/66804d5937), which had kept the main thread 96% busy on a page that looked done.
+- **Dec 21, 03:58:** Components render [while their parent's children are compared](https://github.com/sebmck/react/commit/9140a8c73d), and 4,000 rows that are split into components update in 22 to 44% less time than in React today.
+- **Dec 21, 21:52:** The [flags are gone](https://github.com/sebmck/react/commit/08d4df26e1), so there's only one way to update.
+- **Dec 22, 01:51:** Interruptions [don't add up in memory](https://github.com/sebmck/react/commit/c1b94d35b5), so 10,000 rows need 22 MB after 10 of them instead of 73.
+- **Dec 22, 03:10:** What T3 Code found [is fixed](https://github.com/sebmck/react/commit/4864af3ae7), for example `setState` in a component with 1,200 hooks, which takes 58 ns instead of 2,382.
+- **Dec 22, 03:40:** The [first packages](https://github.com/sebmck/react/releases/tag/one-update-path-e9f3e9fd74) that an app can install are out, with `react-dom/client` at 90.5 KB instead of today's 77.0.
+- **Dec 22, 03:52:** The [first pull request from someone else](https://github.com/sebmck/react/commit/dcb2d48ec2) is merged, by Suvesh Moza.
+- **Dec 22, 04:49:** Released React DevTools [don't attach anymore](https://github.com/sebmck/react/commit/fa97c0c5f6), because they could break the page.
 
 ## Not in scope
 
@@ -174,17 +173,51 @@ If you change one of these on purpose, change it here too. They were checked wit
 
 Last updated December 22, 2026. Update this in the same commit as the work that changes it.
 
-| Compared to React today | Result | Measured on the latest code? |
-| --- | --- | --- |
-| Updating 4,000 rows | Faster for all 36 kinds of rows | No, has to be repeated with nothing else running |
-| Filling an empty list with 16,000 rows | About 50 times faster | No, same |
-| Opening a page while someone types | 0.98 s instead of 5.9 s | Yes |
-| Hydrating 10,000 rows | About the same | No, only a short run |
-| Memory after updating 10,000 rows | 15.7 MB instead of 21.0 MB | Yes |
-| Memory after 10 interruptions | 22.3 MB instead of 21.3 MB | Yes |
-| `react-dom/client` in an app, gzipped | 90.5 KB instead of 77.0 KB, 17% larger | Yes |
-| Random apps with every feature | 199 of 200 behave the same | Yes |
-| Full test suite in all release channels | Only [known failures](#tests) | No, related tests only since the last fixes |
+<!-- graphs -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/speed-dark.png">
+  <img alt="Rendering time: this branch compared to React today" src="branch-graphs/speed-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/cost-dark.png">
+  <img alt="Memory and size: this branch compared to React today" src="branch-graphs/cost-light.png">
+</picture>
+
+<!-- /graphs -->
+
+"Similar" and "Unclear" mean that the runs overlap too much to be sure. [Known gaps](#known-gaps) has smaller updates that are slower.
+
+<!-- numbers -->
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Update 1 row of 10,000. The other rows are memoized | 0.40 ms | 0.0016 ms | 250 times faster |
+| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 6.1 times faster |
+| Fill an empty list. 16,000 rows, script only | 211.7 ms | 4.10 ms | 52 times faster |
+| Reverse a list. 10,000 rows with their own lists | 141.6 ms | 23.7 ms | 6.0 times faster |
+| Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 2.0 times faster |
+| Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 17% faster |
+| Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | About the same |
+| Change a context. 10,000 components read it | 3.20 ms | 3.00 ms | Unclear, the runs overlap |
+| Update nested components. 100 chains, each 300 deep | 4.10 ms | 5.30 ms | 29% slower |
+| Mount 10,000 rows. After a warm-up | 8.60 ms | 9.80 ms | Unclear, the runs overlap |
+| Remove 10,000 rows. After a warm-up | 3.40 ms | 3.30 ms | About the same |
+| Hydrate 10,000 rows. The first time in a page | 24.9 ms | 29.0 ms | Unclear, the runs overlap |
+| Memory after an update. 10,000 rows | 21.0 MB | 15.8 MB | 25% less |
+| Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | About the same |
+| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 22.3 MB | 5% more |
+| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.6 KB | 18% larger |
+
+Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345).
+
+<!-- /numbers -->
+
+How well it behaves:
+
+- **Random apps:** 199 of 200 with every feature do the same as with React today.
+- **React's own tests:** only [known failures](#tests) in the experimental, www and stable channels, on the released version. After newer fixes, only the related tests ran.
 
 ### In progress
 
@@ -333,11 +366,14 @@ The numbers in this file are from this machine. Times from another one can't be 
 
 ```sh
 PROFILE=1 yarn rows /tmp/before /tmp/after --only plain
+PROFILE=1 yarn updates /tmp/before /tmp/after --only inside
 ```
 
-This prints the slowest functions per update, and saves a profile of each build in `fixtures/update-bench/profiles`. Open those in the Performance panel of Chrome DevTools. Function names are readable, because these builds aren't minified.
+This prints the functions with the largest difference between two builds: how long each takes in one update, and how often it's called. The number of calls is exact and doesn't need an idle machine, so look at that first. If a function is called twice as often as there are components, something is done twice.
 
-Compare the totals of whole phases first, then functions. Work often only moves: here, `commitDirectUpdates` does what `commitMutationEffectsOnFiber` and others do in React today.
+It also saves a profile of each build in `fixtures/update-bench/profiles`. Open those in the Performance panel of Chrome DevTools. Function names are readable, because these builds aren't minified.
+
+Compare the totals of whole phases before single functions. Work often only moves: here, `commitDirectUpdates` does what `commitMutationEffectsOnFiber` and others do in React today.
 
 ## Tests
 
