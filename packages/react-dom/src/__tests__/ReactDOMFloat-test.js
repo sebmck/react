@@ -3081,9 +3081,7 @@ body {
     );
   });
 
-  // eslint-disable-next-line jest/no-disabled-tests
-  it.skip('can delay commit until css resources error', async () => {
-    // TODO: This test fails and crashes jest. need to figure out why before unskipping.
+  it('can delay commit until css resources error', async () => {
     const root = ReactDOMClient.createRoot(container);
     expect(getMeaningfulChildren(container)).toBe(undefined);
     React.startTransition(() => {
@@ -3118,7 +3116,7 @@ body {
     errorStylesheets(['bar']);
 
     loadStylesheets(['foo']);
-    assertLog(['load stylesheet: foo', 'error stylesheet: bar']);
+    assertLog(['error stylesheet: bar', 'load stylesheet: foo']);
 
     // We expect that the commit finishes synchronously after the stylesheet loads.
     expect(getMeaningfulChildren(container)).toEqual(<div>hello</div>);
@@ -10397,5 +10395,60 @@ background-color: green;
     expect(document.querySelector('title, meta, link[rel=canonical]')).toBe(
       null,
     );
+  });
+
+  describe('a stylesheet that fails to load', () => {
+    let rejections;
+    function onUnhandledRejection(reason) {
+      rejections.push(reason);
+    }
+    beforeEach(() => {
+      rejections = [];
+      process.on('unhandledRejection', onUnhandledRejection);
+    });
+    afterEach(() => {
+      process.off('unhandledRejection', onUnhandledRejection);
+    });
+
+    it('does not cause an unhandled rejection on the client', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      ReactDOM.preinit('preinit', {as: 'style'});
+      root.render(<link rel="stylesheet" href="render" precedence="default" />);
+      await waitForAll([]);
+      loadPreloads(['render']);
+      assertLog(['load preload: render']);
+      errorStylesheets(['preinit', 'render']);
+      assertLog(['error stylesheet: preinit', 'error stylesheet: render']);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+    });
+
+    it('does not cause an unhandled rejection if its media does not match', async () => {
+      await act(() => {
+        renderToPipeableStream(
+          <html>
+            <body>
+              <Suspense fallback="loading">
+                <BlockedOn value="content">
+                  <link
+                    rel="stylesheet"
+                    href="print"
+                    precedence="default"
+                    media="print"
+                  />
+                  content
+                </BlockedOn>
+              </Suspense>
+            </body>
+          </html>,
+        ).pipe(writable);
+      });
+      await act(() => resolveText('content'));
+      errorStylesheets(['print']);
+      assertLog(['error stylesheet: print']);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+      expect(document.body.textContent).toContain('content');
+    });
   });
 });

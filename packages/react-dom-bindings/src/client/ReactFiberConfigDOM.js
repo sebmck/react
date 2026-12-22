@@ -5307,10 +5307,14 @@ function createStylesheetInstance(
   markNodeAsHoistable(instance);
   // This Promise is a loading state used by the Fizz runtime. We need this incase there is a race
   // between this resource being rendered on the client and being rendered with a late completed boundary.
-  (instance as any)._p = new Promise((resolve, reject) => {
-    instance.onload = resolve;
-    instance.onerror = reject;
-  });
+  const loadingState = ((instance as any)._p = new Promise(
+    (resolve, reject) => {
+      instance.onload = resolve;
+      instance.onerror = reject;
+    },
+  ));
+  // Often nothing waits for it, and then a failure isn't an unhandled rejection.
+  loadingState.catch(() => {});
   setInitialProperties(instance, 'link', stylesheetProps);
   return instance;
 }

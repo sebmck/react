@@ -667,6 +667,8 @@ export function completeBoundaryWithStyles(
           resourceEl.onload = cleanupWith.bind(resourceEl, resolve);
           resourceEl.onerror = cleanupWith.bind(resourceEl, reject);
         });
+        // Nothing waits for it if its media doesn't match.
+        loadingState.catch(() => {});
         // Save this resource element so we can bailout if it is used again
         window['$RM'].set(href, resourceEl);
       }
