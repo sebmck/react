@@ -599,7 +599,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 | What's slower | State |
 | --- | --- |
-| The first 500 small updates | 🔨 A short path for a single component makes most of them as fast as today or faster. [The first 10, and those from 100 to 500](#known-gaps), still take 12 to 29% longer. The browser prepares and optimizes each of our functions then, and we have more of them |
+| The first 500 small updates | 🔨 A short path for a single component makes most of them as fast as today or faster. [The first 10, and those from 100 to 500](#known-gaps), still take 12 to 29% longer. We compared every function that one update runs with a [tiny React](#-experiments): about a third of what ours still does is for nothing, like asking whether something is paused or setting up contexts for children that nobody visits. So we're trying one question at the start instead, whether anything special is going on |
 | Rows with their own comparison, and a context that nothing reads | 🧪 Faster than today with the fixes, which aren't merged yet |
 | Clicks in long lists, keys, scrolling, nested components | 🧪 [Fixes are merged](https://github.com/sebmck/react/commit/8b7fe2f48c), and being timed |
 | Rows in a portal | 🧪 19% fewer instructions than today with the fix, which isn't merged yet |
