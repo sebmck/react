@@ -24,7 +24,15 @@ What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5
 
 ## Goal
 
-An update is a list of changes, and there's one way to compare, render and commit, not a fast one and a slow one.
+**Make React as small and as fast as possible, without changing how it behaves.**
+
+These are the ways to get there. The first started this branch, and the others became possible because of it:
+
+- **One way to update.** An update is a list of changes, and there's one way to compare, render and commit, not a fast one and a slow one.
+- **Remove what two trees needed.** Hooks, update queues and effects still have parts that are only there because React used to keep two fibers for each node.
+- **Keep less in memory.** Most fibers are for plain elements like `<b>`, which have nothing to remember. They may not need one at all.
+- **Simplify the rest of what ships.** That's events, properties, forms, hydration, scheduling and everything else in `react-dom/client`, also if it's older than this branch.
+- **Solve what wasn't possible before.** Several problems that people have with React may have an answer now, see [Experiments](#experiments).
 
 ## Priorities
 
@@ -34,7 +42,7 @@ Check every change for these:
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
 
-4. **Bundle size.** This is the biggest problem of this branch. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to get as close to today's size as possible. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
+4. **Bundle size.** This is the biggest problem of this branch. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
