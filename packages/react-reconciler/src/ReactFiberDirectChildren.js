@@ -71,7 +71,7 @@ import {
 import {NoLanes} from './ReactFiberLane';
 import {
   NoPlainNodes,
-  arePlain,
+  hasPlainChildren,
   mountPlainChildren,
   plainNodeCount,
 } from './ReactFiberPlainElements';
@@ -332,7 +332,7 @@ function mountNode(
         (supportsResources && isHostHoistableType(type, props, hostContext)) ||
         maySuspendCommit(type, props) ||
         (!shouldSetTextContent(type, props) &&
-          !mountPlain(fiber, props.children) &&
+          !mountPlain(fiber) &&
           !mountChildren(
             fiber,
             props.children,
@@ -351,8 +351,11 @@ function mountNode(
 }
 
 // Everything in it is created at once, so that has to fit in what this render can add.
-function mountPlain(fiber: Fiber, children: any): boolean {
-  if (arePlain(children) && canAddElement(plainNodeCount)) {
+function mountPlain(fiber: Fiber): boolean {
+  if (
+    hasPlainChildren(fiber.type, fiber.pendingProps) &&
+    canAddElement(plainNodeCount)
+  ) {
     fiber.updateQueue = NoPlainNodes;
     return true;
   }

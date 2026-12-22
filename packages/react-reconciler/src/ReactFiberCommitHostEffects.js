@@ -197,6 +197,7 @@ export function commitHostUpdate(
   oldProps: any,
 ): void {
   try {
+    commitPlainChildren(finishedWork, oldProps.children, newProps.children);
     if (__DEV__) {
       runWithFiberInDEV(
         finishedWork,
@@ -217,7 +218,6 @@ export function commitHostUpdate(
       );
     }
     // Mutations are tracked manually from within commitUpdate.
-    commitPlainChildren(finishedWork, oldProps.children, newProps.children);
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);
   }

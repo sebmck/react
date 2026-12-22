@@ -840,7 +840,7 @@ export function canSkipUpdate(type: string): boolean {
 }
 
 // Whether an element only has to be created and get its attributes. The others do more
-// once they're on the page, or are found or placed in another way.
+// once they're on the page, are found or placed in another way, or run code of the app.
 export function canCreateWithoutFiber(type: string, props: Props): boolean {
   switch (type) {
     case 'img':
@@ -854,7 +854,13 @@ export function canCreateWithoutFiber(type: string, props: Props): boolean {
     case 'body':
       return false;
     default:
-      return canSkipUpdate(type) && !props.autoFocus;
+      return (
+        canSkipUpdate(type) &&
+        !props.autoFocus &&
+        // Custom elements.
+        type.indexOf('-') === -1 &&
+        props.is == null
+      );
   }
 }
 

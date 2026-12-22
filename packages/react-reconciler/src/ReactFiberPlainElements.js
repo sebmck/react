@@ -22,6 +22,7 @@ import {
   canCreateWithoutFiber,
   canHydrateInstance,
   canHydrateTextInstance,
+  canSkipUpdate,
   commitTextUpdate,
   commitUpdate,
   connectInstance,
@@ -48,7 +49,7 @@ import {getRootHostContainer} from './ReactFiberHostContext';
 import {NoLanes} from './ReactFiberLane';
 import {trackHostMutation} from './ReactFiberMutationTracking';
 import {markClassInstanceUsed} from './ReactFiberPausedRender';
-import {PermanentFiberId} from './ReactFiberPermanentFiber';
+import {PermanentFiberId, getPermanentFiber} from './ReactFiberPermanentFiber';
 import {HostComponent} from './ReactWorkTags';
 
 // Most elements only have other elements and text in them. They have no state and no
@@ -69,7 +70,7 @@ const MAX_PLAIN_NODES = 200;
 // For a new element until its nodes are created.
 export const NoPlainNodes: PlainNodes = [];
 
-// How many nodes the last call of arePlain found.
+// How many nodes the last call of hasPlainChildren found.
 export let plainNodeCount: number = 0;
 
 function hasNoNode(child: any): boolean {
@@ -113,9 +114,15 @@ function areAllPlain(children: any): boolean {
 }
 
 // Whether the children of a new element don't need fibers.
-export function arePlain(children: any): boolean {
+export function hasPlainChildren(type: any, props: any): boolean {
   plainNodeCount = 0;
-  return areAllPlain(children) && plainNodeCount > 0;
+  return (
+    // A form uses its updateQueue for something else once it has an action.
+    canSkipUpdate(type) &&
+    !shouldSetTextContent(type, props) &&
+    areAllPlain(props.children) &&
+    plainNodeCount > 0
+  );
 }
 
 export function getPlainNodes(fiber: Fiber): PlainNodes | null {
@@ -445,7 +452,8 @@ function createFibers(
       fiber.renderId = PermanentFiberId;
       fiber.stateNode = nodes[nextNode];
       fiber.index = i;
-      fiber.return = parent;
+      // While effects run, the parent can be one that's only used for this commit.
+      fiber.return = getPermanentFiber(parent);
     }
     nextNode++;
     // eslint-disable-next-line react-internal/safe-string-coercion

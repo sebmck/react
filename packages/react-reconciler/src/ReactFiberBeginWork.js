@@ -163,8 +163,8 @@ import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
 import {
   PlainNeedsFibers,
   PlainUpdated,
-  arePlain,
   comparePlainChildren,
+  hasPlainChildren,
 } from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
@@ -2208,8 +2208,7 @@ function updateHostComponent(
   markRef(current, workInProgress);
   if (current === null) {
     if (
-      !isDirectTextChild &&
-      arePlain(nextChildren) &&
+      hasPlainChildren(type, nextProps) &&
       tryToHydratePlainChildren(workInProgress)
     ) {
       return null;

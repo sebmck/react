@@ -462,6 +462,58 @@ describe('ReactDOMPlainElements', () => {
     );
   });
 
+  it('updates what is in a form after its action ran', async () => {
+    const App = ({n}) => (
+      <form action={async () => {}}>
+        <p>{n}</p>
+        <button>
+          send <b>{n}</b>
+        </button>
+      </form>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    await act(() => container.querySelector('form').requestSubmit());
+    await act(() => root.render(<App n={2} />));
+    expect(container.textContent).toBe('2send 2');
+  });
+
+  it('ignores events after an effect asked for a node and it unmounted', async () => {
+    const log = [];
+    const click = node =>
+      node.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    function App({n}) {
+      React.useLayoutEffect(() => {
+        if (n === 2) {
+          click(container.querySelector('b'));
+        }
+      });
+      return (
+        <ul onClick={() => log.push('ul ' + n)} title={n}>
+          <li onClick={() => log.push('li ' + n)}>
+            <b>{n}</b>
+          </li>
+        </ul>
+      );
+    }
+    const other = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App n={1} />));
+    const b = container.querySelector('b');
+    await act(() => root.render(<App n={2} />));
+    expect(log).toEqual(['li 2', 'ul 2']);
+    await act(() => root.render(<App n={3} />));
+    log.length = 0;
+    click(b);
+    expect(log).toEqual(['li 3', 'ul 3']);
+    await act(() => root.render(<p />));
+    log.length = 0;
+    container.appendChild(other);
+    other.appendChild(b);
+    click(b);
+    expect(log).toEqual([]);
+  });
+
   describe('on a page from the server', () => {
     function Row({n, onClick}) {
       return (
