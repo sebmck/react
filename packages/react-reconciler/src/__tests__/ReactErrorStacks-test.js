@@ -378,4 +378,31 @@ describe('ReactFragment', () => {
       Object.getOwnPropertyDescriptor(FailingClassComponent.prototype, 'props'),
     ).toBeUndefined();
   });
+
+  it('finds the frame of a component only once', async () => {
+    let calls = 0;
+    function Throws() {
+      // React calls it without props to find its line.
+      calls++;
+      React.useState(0);
+      throw new Error('uh oh');
+    }
+    const root = ReactNoop.createRoot({onCaughtError});
+    const errors = [];
+    for (let i = 0; i < 3; i++) {
+      calls = 0;
+      root.render(
+        <CatchingBoundary key={i}>
+          <Throws />
+        </CatchingBoundary>,
+      );
+      await waitForAll([]);
+      errors.push(calls);
+    }
+    // The second render checks if the error was only a coincidence.
+    expect(errors).toEqual([3, 2, 2]);
+    expect(rootCaughtErrors.filter((_, i) => i % 3 === 1)).toEqual(
+      Array(3).fill(componentStack(['Throws', 'CatchingBoundary'])),
+    );
+  });
 });
