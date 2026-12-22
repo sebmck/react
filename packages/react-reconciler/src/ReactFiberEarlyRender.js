@@ -99,6 +99,8 @@ export type EarlyRender = {
   work: Fiber,
   // Whether shouldComponentUpdate returned false.
   didBailOut: boolean,
+  // Whether it's in mountedEarly.
+  isKept: boolean,
 };
 
 export function isEarlyRenderedType(fiber: Fiber): boolean {
@@ -225,6 +227,7 @@ function renderWork(
     change: lastChange,
     work,
     didBailOut: false,
+    isKept: false,
   };
   const isProfiling =
     enableProfilerTimer && (work.mode & ProfileMode) !== NoMode;
@@ -360,8 +363,8 @@ function needsMountWarning(type: any): boolean {
 
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once.
-const mountedEarly: Map<any, Array<Fiber>> = new Map();
+// but it can be used more than once. Then they're taken in the same order.
+const mountedEarly: Map<any, {fibers: Array<Fiber>, next: number}> = new Map();
 let mountedEarlyId = 0;
 
 export function keepMounts(fiber: Fiber): void {
@@ -369,13 +372,15 @@ export function keepMounts(fiber: Fiber): void {
     mountedEarly.clear();
     mountedEarlyId = currentRenderId;
   }
-  if (getEarlyRender(fiber) !== null) {
+  const render = getEarlyRender(fiber);
+  if (render !== null && !render.isKept) {
+    render.isKept = true;
     const props = fiber.pendingProps;
-    const fibers = mountedEarly.get(props);
-    if (fibers === undefined) {
-      mountedEarly.set(props, [fiber]);
-    } else if (!fibers.includes(fiber)) {
-      fibers.push(fiber);
+    const mounts = mountedEarly.get(props);
+    if (mounts === undefined) {
+      mountedEarly.set(props, {fibers: [fiber], next: 0});
+    } else {
+      mounts.fibers.push(fiber);
     }
   }
   let child = fiber.child;
@@ -404,14 +409,18 @@ export function takeMount(
   if (mountedEarly.size === 0 || mountedEarlyId !== currentRenderId) {
     return null;
   }
-  const fibers = mountedEarly.get(element.props);
-  const fiber = fibers !== undefined ? fibers.shift() : undefined;
-  if (fiber === undefined || fiber.elementType !== element.type) {
+  const mounts = mountedEarly.get(element.props);
+  if (mounts === undefined || mounts.next === mounts.fibers.length) {
     return null;
   }
+  const fiber = mounts.fibers[mounts.next++];
   const render = getEarlyRender(fiber);
+  if (render === null) {
+    return null;
+  }
+  render.isKept = false;
   if (
-    render === null ||
+    fiber.elementType !== element.type ||
     render.change !== lastChange ||
     fiber.key !== element.key
   ) {
