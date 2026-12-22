@@ -11,7 +11,7 @@ What it has achieved so far, compared to React today:
 - **Long lists don't get slow.** Filling an empty list takes time in proportion to its length. Today, twice as many rows take four times as long.
 - **The same behavior.** Random apps ran the same in 130 of 131 cases, and the last one is being looked at.
 
-What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5 KB instead of 77.0 KB, minified and gzipped. That's 17% more, and [Status](#status) has all other numbers and what's open.
+What it costs: **the bundle is larger.** `react-dom/client` in an app takes 90.5 KB instead of 77.0 KB, minified and gzipped. That's 17% more, and getting it down is one of the [most important things](#priorities) left. [Status](#status) has all other numbers and what's open.
 
 ## This has to stay React
 
@@ -34,13 +34,15 @@ Check every change for these:
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
 
+4. **Bundle size.** This is the biggest problem of this branch. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 17% larger than React's today, and the goal is to get as close to today's size as possible. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. If a change makes it larger, it has to be worth that, and a small speedup for a rare case isn't.
+
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
 What we work on, in this order:
 
 1. Bugs, and anything that behaves differently than React today without a reason
-2. Slowdowns, and work that grows faster than the tree
-3. Bundle size, by removing code that isn't needed anymore
+2. Bundle size, by removing code that isn't needed anymore
+3. Slowdowns, and work that grows faster than the tree
 4. One way to compare children, and one way to commit
 5. Experiments that this design makes possible
 
