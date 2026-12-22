@@ -4745,4 +4745,36 @@ describe('ReactDOMServerPartialHydration', () => {
     expect(container.querySelector('span')).toBe(span);
     expect(span.textContent).toBe('dark');
   });
+
+  // Regression test for https://github.com/react/react/issues/38478
+  it.each(['Suspense', 'Activity'])(
+    'does not block events on foreign nodes next to a hydrated %s boundary',
+    async kind => {
+      const Boundary = kind === 'Suspense' ? Suspense : Activity;
+      let clicks = 0;
+      const app = (
+        <button onClick={() => clicks++}>
+          <Boundary>Submit</Boundary>
+        </button>
+      );
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      await act(() => {
+        ReactDOMClient.hydrateRoot(container, app);
+      });
+
+      // This is what browsers do when they translate a page.
+      const button = container.firstChild;
+      const text = Array.from(button.childNodes).find(
+        node => node.nodeType === Node.TEXT_NODE,
+      );
+      const font = document.createElement('font');
+      font.textContent = 'Soumettre';
+      button.replaceChild(font, text);
+      font.click();
+      expect(clicks).toBe(1);
+      document.body.removeChild(container);
+    },
+  );
 });
