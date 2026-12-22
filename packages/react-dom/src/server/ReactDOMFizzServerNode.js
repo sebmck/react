@@ -46,6 +46,8 @@ import {
 
 import {textEncoder} from 'react-server/src/ReactServerStreamConfigNode';
 
+import {defineAllReady} from './ReactDOMFizzAllReady';
+
 import {ensureCorrectIsomorphicReactVersion} from '../shared/ensureCorrectIsomorphicReactVersion';
 ensureCorrectIsomorphicReactVersion();
 
@@ -256,15 +258,8 @@ function renderToReadableStream(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 0},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      Object.defineProperty(stream, 'allReady', {
-        configurable: true,
-        enumerable: true,
-        get() {
-          // Whoever reads this waits for the whole page.
-          waitsForAll = true;
-          return allReady;
-        },
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
       });
       resolve(stream);
     }
@@ -427,15 +422,8 @@ function resume(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 0},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      Object.defineProperty(stream, 'allReady', {
-        configurable: true,
-        enumerable: true,
-        get() {
-          // Whoever reads this waits for the whole page.
-          waitsForAll = true;
-          return allReady;
-        },
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
       });
       resolve(stream);
     }
