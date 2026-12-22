@@ -720,18 +720,17 @@ export function runQueuedAction<A, B>(
 // Until this is undone, transitions join the action that has updated this queue
 // and is still running, if there is one. This is for the functions returned by
 // useTransition: if one is called outside of an event while its own action is
-// running, then that's what it continues. Returns what to pass to
-// exitActionOfQueue.
-export function enterActionOfQueue(queue: interface {}): Lane {
-  const prevActionLane = currentActionLane;
-  if (prevActionLane === NoLane && !ReactSharedInternals.E) {
-    currentActionLane = getRunningActionLaneOfQueue(queue);
+// running, then that's what it continues. Returns whether there is one.
+export function enterActionOfQueue(queue: interface {}): boolean {
+  if (currentActionLane !== NoLane || ReactSharedInternals.E) {
+    return false;
   }
-  return prevActionLane;
+  currentActionLane = getRunningActionLaneOfQueue(queue);
+  return currentActionLane !== NoLane;
 }
 
-export function exitActionOfQueue(prevActionLane: Lane): void {
-  currentActionLane = prevActionLane;
+export function exitActionOfQueue(): void {
+  currentActionLane = NoLane;
 }
 
 // The lane that a transition update would receive if something was already

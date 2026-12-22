@@ -332,9 +332,8 @@ describe('ReactDOMOverlappingActions', () => {
     await click('a');
     await fail('a2');
     expect(text('a-item')).toBe('a2? (pending)');
-    // The error is never shown, because the first save calls start again.
     await respond('a1', 'first');
-    expect(text('a-item')).toBe('first');
+    expect(text('a-item')).toBe('a2 failed');
   });
 
   it('an Action fails after an update that follows an await', async () => {
@@ -365,9 +364,8 @@ describe('ReactDOMOverlappingActions', () => {
     await click('start');
     await respond('1');
     expect(text('item')).toBe('0 (pending)');
-    // The error is lost.
     await fail('2');
-    expect(text('item')).toBe('1');
+    expect(text('item')).toBe('2 failed');
   });
 
   it('optimistic items of several Actions in one list', async () => {
