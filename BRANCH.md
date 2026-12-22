@@ -561,6 +561,7 @@ Seven tests of React DevTools fail because of this branch, and we're fixing thos
 Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
 
 - **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js). All checkouts on a machine also share the files that Babel transformed, so the first tests in a new one take 11 seconds instead of 26. That's the `id` line.
+- **Node 26** runs React's tests with about a third less processor time than Node 24, which React uses. All tests that passed with 24 also pass with 26.
 - **Random apps** take about 15 seconds for 100 apps instead of 75.
 - **`yarn instructions`** counts what the processor does instead of measuring time, so it doesn't need an idle machine. It finds a difference of 5%, and only works on a Mac. Use it to look for slowdowns, and `yarn rows` for how large they are.
 - **Prettier and ESLint** only look at files that changed. `yarn prettier-check` takes 2 seconds instead of 15, and `yarn lint` 2 instead of 13.

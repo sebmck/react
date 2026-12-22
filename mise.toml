@@ -1,6 +1,6 @@
 # The versions that this repository is tested with. `mise install` gets all of them.
 [tools]
-node = "24.22.1" # The same as in .nvmrc. It comes with npm.
+node = "26.15.1" # The same as in .nvmrc. It comes with npm.
 yarn = "1.22.22" # The same as in package.json.
 aube = "2.13.0"
 pnpm = "11.29.1"
