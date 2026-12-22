@@ -358,8 +358,10 @@ export function commitBeforeMutationEffects(
     // If only the state of components changed, nothing on the page can move.
     (flags & (MutationMask & ~DirectUpdate)) !== NoFlags;
 
-  nextEffect = firstChild;
-  commitBeforeMutationEffects_begin(isViewTransitionEligible);
+  if (isViewTransitionEligible || (flags & BeforeMutationMask) !== NoFlags) {
+    nextEffect = firstChild;
+    commitBeforeMutationEffects_begin(isViewTransitionEligible);
+  }
 
   // We've found any matched pairs and can now reset.
   resetAppearingViewTransitions();

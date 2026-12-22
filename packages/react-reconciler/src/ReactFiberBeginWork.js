@@ -149,7 +149,12 @@ import {
   getLaneInstancesOfRunningActions,
   isGestureRender,
 } from './ReactFiberLane';
-import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  NoMode,
+  PartialChildrenMode,
+  ProfileMode,
+  StrictLegacyMode,
+} from './ReactTypeOfMode';
 import {
   NoPlainNodes,
   PlainNeedsFibers,
@@ -162,6 +167,7 @@ import {
 import {
   discardDirectUpdates,
   markStructureChanged,
+  updateOnlyComponent,
 } from './ReactFiberDirectUpdates';
 import {needsFiberForEffects, takeEarlyRender} from './ReactFiberEarlyRender';
 import type {EarlyRender} from './ReactFiberEarlyRender';
@@ -188,6 +194,7 @@ import {
   getHostContext,
   pushHostContext,
   pushHostContainer,
+  popHostContainer,
   getRootHostContainer,
 } from './ReactFiberHostContext';
 import {
@@ -1798,6 +1805,34 @@ function callRender(workInProgress: Fiber, instance: any): any {
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
   pushHostContainer(workInProgress, root.containerInfo);
+}
+
+// Begins and completes the root at once if all there is to do is to update one component.
+// Otherwise it returns false, and the root begins like always.
+export function updateRootForOneComponent(
+  updated: Fiber,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  const current: Fiber = workInProgress.alternate as any;
+  if (
+    current.memoizedState.isDehydrated ||
+    !canRenderPartialChildren(current, renderLanes) ||
+    (enableProfilerTimer && (current.mode & ProfileMode) !== NoMode)
+  ) {
+    return false;
+  }
+  pushHostRootContext(workInProgress);
+  resetHydrationState();
+  const isDone = updateOnlyComponent(updated, workInProgress, renderLanes);
+  popHostContainer(workInProgress);
+  if (isDone) {
+    markSkippedUpdateLanes(workInProgress.lanes);
+    workInProgress.memoizedProps = workInProgress.pendingProps;
+    workInProgress.childLanes = removeLanes(current.childLanes, renderLanes);
+    workInProgress.subtreeFlags |= current.subtreeFlags & StaticMask;
+  }
+  return isDone;
 }
 
 function updateHostRoot(

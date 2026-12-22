@@ -69,7 +69,10 @@ function isStillWaiting({queue, update}: WaitingUpdate): boolean {
   return update !== null || queue === null || queue.pending !== null;
 }
 
-export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
+// If only one node was updated, this returns it.
+export function finishQueueingConcurrentUpdates(root: FiberRoot): Fiber | null {
+  let updatedFiber: Fiber | null = null;
+  let isOnlyOne = true;
   if (queuedFibers.size !== 0) {
     queuedFibers.clear();
   }
@@ -94,7 +97,10 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
     if (lane !== NoLane) {
       markUpdateLaneFromFiberToRoot(fiber, update, lane);
     }
+    isOnlyOne = isOnlyOne && (updatedFiber === null || updatedFiber === fiber);
+    updatedFiber = fiber;
   }
+  return isOnlyOne ? updatedFiber : null;
 }
 
 // The fibers of the updates up to the last one that was looked at, so that looking for one doesn't go through all

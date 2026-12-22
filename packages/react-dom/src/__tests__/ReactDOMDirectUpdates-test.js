@@ -3513,6 +3513,183 @@ describe('ReactDOMDirectUpdates', () => {
     await checkElement({}, undefined);
   });
 
+  describe('if only one component has an update', () => {
+    let update;
+    let log;
+
+    beforeEach(() => {
+      log = [];
+    });
+
+    function Counter({children}) {
+      const [count, setCount] = React.useState(0);
+      update = setCount;
+      return children(count);
+    }
+
+    // Not even for the lane, as long as nothing is stored in it. The next update uses that
+    // again.
+    // @gate !__DEV__
+    it('creates no collections', async () => {
+      const created = [];
+      const originals = {};
+      ['Map', 'Set', 'WeakMap', 'WeakSet'].forEach(name => {
+        const Original = (originals[name] = global[name]);
+        global[name] = class extends Original {
+          constructor(...args) {
+            super(...args);
+            created.push(name);
+          }
+        };
+      });
+      try {
+        jest.resetModules();
+        React = require('react');
+        ReactDOM = require('react-dom');
+        ReactDOMClient = require('react-dom/client');
+        const testRoot = ReactDOMClient.createRoot(container);
+        ReactDOM.flushSync(() =>
+          testRoot.render(<Counter>{count => <b>{count}</b>}</Counter>),
+        );
+        ReactDOM.flushSync(() => update(1));
+        created.length = 0;
+        ReactDOM.flushSync(() => update(2));
+        ReactDOM.flushSync(() => update(3));
+        expect(container.innerHTML).toBe('<b>3</b>');
+        expect(created).toEqual([]);
+        ReactDOM.flushSync(() => testRoot.unmount());
+      } finally {
+        Object.assign(global, originals);
+      }
+    });
+
+    it('reads the nearest of several values of a context', async () => {
+      const Outer = React.createContext('none');
+      const Inner = React.createContext('none');
+      const Reader = ({count}) =>
+        `${React.useContext(Outer)} ${React.useContext(Inner)} ${count}`;
+      await render(
+        <Outer value="a">
+          <Inner value="b">
+            <Outer value="c">
+              <main>
+                <Counter>
+                  {count => (count > 1 ? <Reader count={count} /> : count)}
+                </Counter>
+              </main>
+            </Outer>
+          </Inner>
+          <Reader count="last" />
+        </Outer>,
+      );
+      ReactDOM.flushSync(() => update(1));
+      expect(container.innerHTML).toBe('<main>1</main>a none last');
+      ReactDOM.flushSync(() => update(2));
+      expect(container.innerHTML).toBe('<main>c b 2</main>a none last');
+      ReactDOM.flushSync(() => update(3));
+      expect(container.innerHTML).toBe('<main>c b 3</main>a none last');
+    });
+
+    it('lets the nearest boundary handle an error', async () => {
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error !== null
+            ? this.state.error.message
+            : this.props.children;
+        }
+      }
+      await render(
+        <main>
+          <Boundary>
+            <Counter>
+              {count => {
+                if (count > 0) {
+                  throw new Error('thrown');
+                }
+                return <b>{count}</b>;
+              }}
+            </Counter>
+          </Boundary>
+          <i />
+        </main>,
+      );
+      await act(() => ReactDOM.flushSync(() => update(1)));
+      expect(container.innerHTML).toBe('<main>thrown<i></i></main>');
+    });
+
+    it('shows a fallback, and updates what is behind it', async () => {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      await render(
+        <React.Suspense fallback="loading">
+          <Counter>
+            {count => <b>{count === 1 ? React.use(promise) : count}</b>}
+          </Counter>
+        </React.Suspense>,
+      );
+      await act(() => ReactDOM.flushSync(() => update(1)));
+      expect(container.textContent).toBe('0loading');
+      await act(() => resolve('loaded'));
+      expect(container.innerHTML).toBe('<b style="">loaded</b>');
+      ReactDOM.flushSync(() => update(2));
+      expect(container.textContent).toBe('2');
+    });
+
+    it('does not lose an update of a component around it', async () => {
+      let updateOuter;
+      const Outer = () => {
+        const [outer, setOuter] = React.useState(0);
+        updateOuter = setOuter;
+        return (
+          <main title={outer}>
+            <Counter>{count => <b>{`${outer} ${count}`}</b>}</Counter>
+          </main>
+        );
+      };
+      await render(<Outer />);
+      await act(() => {
+        React.startTransition(() => updateOuter(1));
+        ReactDOM.flushSync(() => update(1));
+        expect(container.innerHTML).toBe('<main title="0"><b>0 1</b></main>');
+      });
+      expect(container.innerHTML).toBe('<main title="1"><b>1 1</b></main>');
+      ReactDOM.flushSync(() => {
+        update(2);
+        updateOuter(2);
+      });
+      expect(container.innerHTML).toBe('<main title="2"><b>2 2</b></main>');
+    });
+
+    it('updates below an Activity once that is visible again', async () => {
+      const App = ({mode}) => (
+        <React.Activity mode={mode}>
+          <Counter>{count => <b>{count}</b>}</Counter>
+        </React.Activity>
+      );
+      await render(<App mode="visible" />);
+      await render(<App mode="hidden" />);
+      await act(() => ReactDOM.flushSync(() => update(1)));
+      expect(container.textContent).toBe('1');
+      await render(<App mode="visible" />);
+      ReactDOM.flushSync(() => update(2));
+      expect(container.innerHTML).toBe('<b style="">2</b>');
+    });
+
+    it('attaches refs of what the root renders again', async () => {
+      const App = ({value}) => (
+        <b ref={node => void (node && log.push('ref ' + value))}>{value}</b>
+      );
+      await render(<App value={0} />);
+      await render(<App value={1} />);
+      expect(log).toEqual(['ref 0', 'ref 1']);
+      expect(container.innerHTML).toBe('<b>1</b>');
+    });
+  });
+
   describe('if something has the focus', () => {
     it('gives it back after a cleanup or a custom element took it', async () => {
       class Greedy extends HTMLElement {

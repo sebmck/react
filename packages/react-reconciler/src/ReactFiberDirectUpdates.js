@@ -363,22 +363,89 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
       : NeedsFiber;
   }
   markSkippedUpdateLanes(fiber.lanes);
+  return fiber.tag === HostText
+    ? Unchanged
+    : canGoInside(fiber)
+      ? GoInside
+      : NeedsFiber;
+}
+
+function canGoInside(fiber: Fiber): boolean {
   switch (fiber.tag) {
-    case HostText:
-      return Unchanged;
     case HostComponent:
       // A form that was submitted has state, and what's in it can read that.
-      return fiber.memoizedState === null ? GoInside : NeedsFiber;
+      return fiber.memoizedState === null;
     case HostPortal:
-      return mayAnimateMoves ? NeedsFiber : GoInside;
+      return !mayAnimateMoves;
     case SuspenseComponent:
     case ActivityComponent:
-      return showsContent(fiber) ? GoInside : NeedsFiber;
+      return showsContent(fiber);
     default:
-      return canPassThrough(fiber) || isEarlyRenderedType(fiber)
-        ? GoInside
-        : NeedsFiber;
+      return canPassThrough(fiber) || isEarlyRenderedType(fiber);
   }
+}
+
+// Most renders are for one component. This updates it right away, instead of going from the
+// root to it and back, and the root gets the list. Returns false if there's more to do.
+export function updateOnlyComponent(
+  updated: Fiber,
+  workInProgressRoot: Fiber,
+  lanes: Lanes,
+): boolean {
+  const root: Fiber = workInProgressRoot.alternate as any;
+  startDirectUpdates(root, lanes, false);
+  let providers: Array<Fiber> | null = null;
+  let child = updated;
+  let parent = child.return;
+  while (parent !== null && parent !== root) {
+    if (!canGoInside(parent)) {
+      return false;
+    }
+    markSkippedUpdateLanes(parent.lanes);
+    if (parent.tag === ContextProvider) {
+      providers = providers === null ? [] : providers;
+      providers.push(parent);
+    } else {
+      enterUnchanged(parent);
+    }
+    child = parent;
+    parent = parent.return;
+  }
+  if (parent === null) {
+    return false;
+  }
+  childOfOwner = child;
+  canRenderNow = true;
+  didCompareProps = false;
+  if (providers !== null) {
+    // From the outside to the inside.
+    for (let i = providers.length - 1; i >= 0; i--) {
+      enterUnchanged(providers[i]);
+    }
+  }
+  let status;
+  try {
+    status = compareUnchanged(updated);
+  } catch {
+    // It throws again when it renders from the root, so that the right boundary handles it.
+    status = NeedsFiber;
+  }
+  if (providers !== null) {
+    for (let i = 0; i < providers.length; i++) {
+      leaveUnchanged(providers[i]);
+    }
+  }
+  portalDepth = 0;
+  if (status > UpdatedDirectly) {
+    // They don't have to render again.
+    keepEarlyRenders(firstUpdate);
+    return false;
+  }
+  if (!finishDirectUpdates(workInProgressRoot)) {
+    discardDirectUpdates(workInProgressRoot);
+    return false;
+  }
+  return true;
 }
 
 // Goes through everything in a node that isn't in the list itself. This isn't recursive,

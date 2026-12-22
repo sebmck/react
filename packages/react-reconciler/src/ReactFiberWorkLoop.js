@@ -222,6 +222,7 @@ import {
   beginWork,
   replayFunctionComponent,
   pushResumedWork,
+  updateRootForOneComponent,
 } from './ReactFiberBeginWork';
 import {completeWork} from './ReactFiberCompleteWork';
 import {unwindWork, unwindInterruptedWork} from './ReactFiberUnwindWork';
@@ -438,7 +439,11 @@ import {
   discardDirectUpdates,
   getFirstUpdate,
 } from './ReactFiberDirectUpdates';
-import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
+import {
+  getEarlyRenderedWork,
+  isEarlyRenderedType,
+  takeEarlyRender,
+} from './ReactFiberEarlyRender';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
 
@@ -2065,7 +2070,11 @@ function cancelSuspendedCommit(root: FiberRoot): void {
   }
 }
 
-function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
+function prepareFreshStack(
+  root: FiberRoot,
+  lanes: Lanes,
+  isSync?: boolean,
+): Fiber {
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
     // effects of another one still run.
@@ -2310,7 +2319,8 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   }
   pauseUncommittedRenders(root);
   resetWorkInProgressStack();
-  const resumed = startRender(root, lanes, getEntangledLanes(root, lanes));
+  const entangledLanes = getEntangledLanes(root, lanes);
+  const resumed = startRender(root, lanes, entangledLanes);
   workInProgressRoot = root;
   const rootWorkInProgress: Fiber =
     resumed !== null ? resumed.root : createWorkInProgress(root.current, null);
@@ -2354,9 +2364,28 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   // and Sync lane in the same batch, but at Transition priority, because the
   // Sync lane already suspended.
   entangledRenderLanes = workInProgressRootEntangledRenderLanes =
-    getEntangledLanes(root, lanes);
+    entangledLanes;
 
-  finishQueueingConcurrentUpdates(root);
+  const current = root.current;
+  // Usually there's only one component with an update.
+  const hadOtherWork = includesSomeLane(
+    current.lanes | current.childLanes,
+    entangledLanes,
+  );
+  const updatedFiber = finishQueueingConcurrentUpdates(root);
+  isRenderingConcurrently = isSync !== true;
+  if (
+    isSync === true &&
+    updatedFiber !== null &&
+    !hadOtherWork &&
+    root.pausedRenders === null &&
+    resumed === null &&
+    isEarlyRenderedType(updatedFiber) &&
+    updateRootForOneComponent(updatedFiber, rootWorkInProgress, entangledLanes)
+  ) {
+    workInProgress = null;
+    workInProgressRootExitStatus = RootCompleted;
+  }
 
   if (__DEV__) {
     resetOwnerStackLimit();
@@ -2733,7 +2762,7 @@ function renderRoot(
     if (isConcurrent) {
       resetRenderTimer();
     }
-    prepareFreshStack(root, lanes);
+    prepareFreshStack(root, lanes, !isConcurrent);
   } else if (isConcurrent) {
     // This is a continuation of an existing work-in-progress.
     //
