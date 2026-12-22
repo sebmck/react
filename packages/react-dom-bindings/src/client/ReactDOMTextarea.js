@@ -12,7 +12,12 @@ import isArray from 'shared/isArray';
 import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCurrentFiber';
 import {getToStringValue, toString} from './ToStringValue';
 
-import {isChanging, track, trackHydrated} from './inputValueTracking';
+import {
+  isChanging,
+  track,
+  trackHydrated,
+  updateDefaultValue,
+} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
 let didWarnValDefaultVal = false;
@@ -75,13 +80,10 @@ export function updateTextarea(
   ) {
     node.value = stringValue;
   }
-  const newDefaultValue =
-    defaultValue != null
-      ? toString(getToStringValue(defaultValue))
-      : stringValue || '';
-  if (node.defaultValue !== newDefaultValue) {
-    node.defaultValue = newDefaultValue;
-  }
+  updateDefaultValue(
+    node as any,
+    defaultValue != null ? defaultValue : stringValue || '',
+  );
 }
 
 /** @noinline */

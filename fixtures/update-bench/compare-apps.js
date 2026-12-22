@@ -678,7 +678,11 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     const state = useCounter(id);
     return createElement(
       React.Suspense,
-      {fallback: createElement('s', null, 'waiting for ', id)},
+      {
+        fallback: createElement('s', null, 'waiting for ', id),
+        // The first time, it shows its fallback although it doesn't wait for anything.
+        defer: app.time !== null && node.variant === 2,
+      },
       createElement('q', null, state),
       state % 2 === 1 ? createElement(SuspendingText, {id, state}) : null,
       renderChildren(node, id, state)

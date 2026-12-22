@@ -54,16 +54,33 @@ function createFormData(
   );
 }
 
+function getMethod(
+  form: HTMLFormElement,
+  submitter: null | void | HTMLInputElement | HTMLButtonElement,
+): string {
+  if (submitter) {
+    // The server adds the attribute to buttons with a Server Action.
+    const props: any = getFiberCurrentPropsFromNode(submitter);
+    const formMethod = submitter.getAttribute('formmethod');
+    if (formMethod != null && (!props || props.formMethod != null)) {
+      const method = formMethod.toLowerCase();
+      return method === 'post' || method === 'dialog' ? method : 'get';
+    }
+  }
+  // A field can have the name "method", and form.method would be that field.
+  return Reflect.get(HTMLFormElement.prototype, 'method', form);
+}
+
 function createPendingStatus(
   form: HTMLFormElement,
+  submitter: null | void | HTMLInputElement | HTMLButtonElement,
   formData: FormData,
   action: FormStatus['action'],
 ): FormStatus {
   const pendingStatus: FormStatus = {
     pending: true,
     data: formData,
-    // A field can have the name "method", and form.method would be that field.
-    method: Reflect.get(HTMLFormElement.prototype, 'method', form),
+    method: getMethod(form, submitter),
     action,
   };
   if (__DEV__) {
@@ -101,6 +118,7 @@ function extractEvents(
   let submitter: null | void | HTMLInputElement | HTMLButtonElement = (
     nativeEvent as any
   ).submitter;
+  const clickedButton = submitter;
   let submitterAction;
   if (submitter) {
     const submitterProps = getFiberCurrentPropsFromNode(submitter);
@@ -136,7 +154,7 @@ function extractEvents(
         const formData = createFormData(form, submitter);
         startHostTransition(
           formInst,
-          createPendingStatus(form, formData, action),
+          createPendingStatus(form, clickedButton, formData, action),
           // Pass `null` as the action
           // TODO: Consider splitting up startHostTransition into two separate
           // functions, one that sets the form status and one that invokes
@@ -156,7 +174,7 @@ function extractEvents(
       const formData = createFormData(form, submitter);
       startHostTransition(
         formInst,
-        createPendingStatus(form, formData, action),
+        createPendingStatus(form, clickedButton, formData, action),
         action,
         formData,
       );
@@ -181,14 +199,15 @@ function extractEvents(
 export {extractEvents};
 
 export function dispatchReplayedFormAction(
-  formInst: Fiber,
   form: HTMLFormElement,
+  clickedButton: null | void | HTMLInputElement | HTMLButtonElement,
   action: FormData => void | Promise<void>,
   formData: FormData,
+  formInst: Fiber,
 ): void {
   startHostTransition(
     formInst,
-    createPendingStatus(form, formData, action),
+    createPendingStatus(form, clickedButton, formData, action),
     action,
     formData,
   );
