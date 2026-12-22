@@ -49,6 +49,7 @@ import {
 import {
   Callback,
   NoFlags,
+  Passive,
   Ref,
   RefStatic,
   StaticMask,
@@ -174,13 +175,6 @@ function mount(
     return false;
   }
   setComparedDepth(depth);
-  let node = fiber.child;
-  let subtreeFlags: Flags = NoFlags;
-  while (node !== null) {
-    subtreeFlags |= getFlagsOfTree(node);
-    node = node.sibling;
-  }
-  fiber.subtreeFlags = subtreeFlags;
   if (enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode) {
     const ownDuration = isEarlyRenderedType(fiber)
       ? (fiber.selfBaseDuration as any)
@@ -286,11 +280,11 @@ function createInstances(
   }
   const isElement = fiber.tag === HostComponent;
   let child = fiber.child;
+  let subtreeFlags: Flags = NoFlags;
   if (child !== null) {
     const childContext = isElement
       ? getChildHostContext(hostContext, fiber.type)
       : hostContext;
-    let subtreeFlags: Flags = NoFlags;
     while (child !== null) {
       if (__DEV__) {
         runWithFiberInDEV(
@@ -306,8 +300,8 @@ function createInstances(
       subtreeFlags |= getFlagsOfTree(child);
       child = child.sibling;
     }
-    fiber.subtreeFlags = subtreeFlags;
   }
+  fiber.subtreeFlags = subtreeFlags;
   if (isElement) {
     const {type, pendingProps: props} = fiber;
     const instance = createInstance(type, props, container, hostContext, fiber);
@@ -353,9 +347,13 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
       needsFiberToAdd.add(parent);
       didCreateAll = false;
     }
-    if ((getFlagsOfTree(added) & Update) !== NoFlags) {
+    // It runs its effects between those of its siblings.
+    const flags = getFlagsOfTree(added);
+    if ((flags & (Update | Ref)) !== NoFlags) {
       workInProgress.flags |= Callback;
     }
+    workInProgress.flags |= flags & Passive;
+    workInProgress.subtreeFlags |= flags & StaticMask;
   });
   return didCreateAll;
 }

@@ -23,7 +23,6 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ThenableState} from './ReactFiberThenable';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
-import {createAddedInstances} from './ReactFiberDirectChildren';
 
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {
@@ -85,8 +84,9 @@ import {
   OtherNode,
   getNextProps,
   refOfNextProps,
-  hasAddedElements,
-  resetAddedElements,
+  startDirectUpdates,
+  abandonDirectUpdates,
+  finishDirectUpdates,
   unwrapTopLevelFragment,
   updateDirectly,
 } from './ReactFiberDirectUpdates';
@@ -2512,11 +2512,11 @@ export function reconcileChildrenInPlace(
   // Something in the children may read a context that changed.
   const mayHaveContextChange = hasChangedProvider();
   const mayHaveDirectUpdates = canHaveDirectUpdates(workInProgress);
+  startDirectUpdates(current, lanes, mayHaveContextChange);
   const firstChild = current.child;
   let previous: Fiber | null = null;
   let child = firstChild;
   let i = 0;
-  resetAddedElements();
   for (; i < count; i++) {
     const nextChild = (isList ? nextChildren[i] : nextChildren) as any;
     if (rendersNothing(nextChild)) {
@@ -2553,13 +2553,10 @@ export function reconcileChildrenInPlace(
       // A component somewhere below may have work, even if its element is the same.
       !includesSomeLane(child.lanes | child.childLanes, lanes) &&
       updateDirectly(
-        workInProgress,
         child,
         nextProps,
         nextRef,
-        lanes,
         previous === null,
-        mayHaveContextChange,
         didCompareProps,
       )
     ) {
@@ -2591,7 +2588,7 @@ export function reconcileChildrenInPlace(
   if (i < count || child !== null) {
     // Something was added, removed or moved.
     workInProgress.child = firstChild;
-    discardDirectUpdates(workInProgress);
+    abandonDirectUpdates();
     markStructureChanged(current);
     return false;
   }
@@ -2599,7 +2596,7 @@ export function reconcileChildrenInPlace(
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (hasAddedElements() && !createAddedInstances(workInProgress)) {
+  if (!finishDirectUpdates(workInProgress)) {
     // What's around those that failed gets fibers now. They can't fail in here again.
     workInProgress.child = firstChild;
     workInProgress.mode &= ~PartialChildrenMode;
