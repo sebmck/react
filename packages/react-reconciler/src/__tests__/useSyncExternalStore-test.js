@@ -241,6 +241,81 @@ describe('useSyncExternalStore', () => {
     },
   );
 
+  it('checks the snapshot in effect order without resubscribing on each change', async () => {
+    const store = createExternalStore('initial');
+    let betweenEffects = false;
+
+    function subscribe(listener) {
+      Scheduler.log('subscribe');
+      const unsubscribe = store.subscribe(listener);
+      return () => {
+        Scheduler.log('unsubscribe');
+        unsubscribe();
+      };
+    }
+
+    function getSnapshot() {
+      if (betweenEffects) {
+        Scheduler.log('check');
+      }
+      return store.getState();
+    }
+
+    function App({listen}) {
+      React.useEffect(() => {
+        betweenEffects = true;
+      });
+      const value = useSyncExternalStore(listen, getSnapshot);
+      React.useEffect(() => {
+        betweenEffects = false;
+      });
+      return value;
+    }
+
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App listen={subscribe} />));
+    assertLog(['subscribe', 'check']);
+
+    await act(() => store.set('changed'));
+    assertLog(['check']);
+    expect(root).toMatchRenderedOutput('changed');
+
+    // A new subscription still needs a check, even with the same value.
+    await act(() => root.render(<App listen={fn => subscribe(fn)} />));
+    assertLog(['unsubscribe', 'subscribe', 'check']);
+    await act(() => root.render(null));
+    assertLog(['unsubscribe']);
+    expect(store.getSubscriberCount()).toBe(0);
+  });
+
+  it('does not keep a new subscription from a render that bailed out', async () => {
+    const first = createExternalStore('same');
+    const second = createExternalStore('same');
+    let store = first;
+    let dispatch;
+    function App() {
+      const [, dispatchNoop] = React.useReducer(state => state, 0);
+      dispatch = dispatchNoop;
+      return useSyncExternalStore(store.subscribe, store.getState);
+    }
+
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    // Neither the state nor the snapshot changes. The subscription effect
+    // from this render will not run.
+    store = second;
+    await act(() => dispatch());
+    expect(first.getSubscriberCount()).toBe(1);
+    expect(second.getSubscriberCount()).toBe(0);
+
+    // When the parent renders, it still needs to switch subscriptions.
+    await act(() => root.render(<App />));
+    expect(first.getSubscriberCount()).toBe(0);
+    expect(second.getSubscriberCount()).toBe(1);
+    await act(() => second.set('new'));
+    expect(root).toMatchRenderedOutput('new');
+  });
+
   it('next value is correctly cached when state is dispatched in render phase', async () => {
     const store = createExternalStore('value:initial');
 

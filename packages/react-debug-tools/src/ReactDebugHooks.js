@@ -64,6 +64,7 @@ let primitiveStackCache: null | Map<string, Array<any>> = null;
 
 type Hook = {
   memoizedState: any,
+  queue: mixed,
   next: Hook | null,
 };
 
@@ -476,14 +477,19 @@ function useSyncExternalStore<T>(
   getSnapshot: () => T,
   getServerSnapshot?: () => T,
 ): T {
-  // useSyncExternalStore() composes multiple hooks internally.
-  // Advance the current hook index the same number of times
-  // so that subsequent hooks have the right memoized state.
-  const hook = nextHook(); // SyncExternalStore
-  nextHook(); // Effect
-  // Read from hook.memoizedState to get the value that was used during render,
-  // not the current value from getSnapshot() which may have changed.
-  const value = hook !== null ? hook.memoizedState : getSnapshot();
+  const hook = nextHook();
+  let value: T;
+  if (hook === null) {
+    value = getSnapshot();
+  } else if (hook.queue !== null) {
+    // Older renderers keep the store instance in the queue, the rendered
+    // snapshot in this hook, and the subscription in the next one.
+    value = hook.memoizedState;
+    nextHook();
+  } else {
+    // The effect holds the snapshot that was used during render.
+    value = hook.memoizedState.value;
+  }
   hookLog.push({
     displayName: null,
     primitive: 'SyncExternalStore',

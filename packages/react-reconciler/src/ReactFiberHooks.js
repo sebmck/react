@@ -225,13 +225,27 @@ type EffectInstance = {
   destroy: void | (() => void),
 };
 
-export type Effect = {
+type SimpleEffect = {
   tag: HookFlags,
   inst: EffectInstance,
   create: () => (() => void) | void,
   deps: Array<mixed> | void | null,
   next: Effect,
 };
+
+type StoreEffect = {
+  tag: HookFlags,
+  inst: EffectInstance,
+  create: () => (() => void) | void,
+  next: Effect,
+  subscribe: (() => void) => () => void,
+  store: StoreSnapshot<any>,
+  value: any,
+  getSnapshot: () => any,
+  changed: boolean,
+};
+
+export type Effect = SimpleEffect | StoreEffect;
 
 type EventFunctionPayload<Args, Return, F: (...Array<Args>) => Return> = {
   ref: {
@@ -1413,7 +1427,6 @@ function useSyncExternalStore<T>(
   }
   const hook = getNextHook();
   const fiber = currentlyRenderingFiber;
-  const isNew = isNewHook;
   // Read the current snapshot from the store on every render. This breaks the
   // normal rules of React, and only works because store updates are
   // always synchronous.
@@ -1451,69 +1464,63 @@ function useSyncExternalStore<T>(
       }
     }
   }
-  let snapshotChanged = false;
-  if (isNew) {
-    hook.memoizedState = nextSnapshot;
-    hook.queue = {value: nextSnapshot, getSnapshot} as StoreSnapshot<T>;
-  } else {
-    snapshotChanged = !is((currentHook || hook).memoizedState, nextSnapshot);
-    if (snapshotChanged) {
-      hook.memoizedState = nextSnapshot;
-      markWorkInProgressReceivedUpdate();
+  // Like other effects, keep this in memoizedState so a bailout restores
+  // the subscription that actually committed. On a rerender we reuse the
+  // instances from the last pass, but still compare with the committed one.
+  const rendered: StoreEffect | null = hook.memoizedState;
+  const previous: StoreEffect | null =
+    currentHook !== null ? currentHook.memoizedState : null;
+  const snapshotChanged =
+    rendered !== null && !is((previous || rendered).value, nextSnapshot);
+  if (snapshotChanged) {
+    markWorkInProgressReceivedUpdate();
+  }
+  const inst: StoreSnapshot<T> =
+    rendered !== null ? rendered.store : {value: nextSnapshot, getSnapshot};
+
+  // Keep the subscription and the snapshot it checks in the same effect.
+  // Only a change of subscribe should tear down the subscription. Even if
+  // nothing changed, reconnecting the effect has to check the snapshot.
+  const subscribeChanged =
+    previous === null ||
+    previous.subscribe !== subscribe ||
+    (__DEV__ && ignorePreviousDependencies);
+  const storeChanged =
+    subscribeChanged || inst.getSnapshot !== getSnapshot || snapshotChanged;
+  if (subscribeChanged) {
+    fiber.flags |= PassiveStaticEffect;
+    if (
+      __DEV__ &&
+      rendered === null &&
+      (fiber.mode & StrictEffectsMode) !== NoMode
+    ) {
+      fiber.flags |= MountPassiveDevEffect;
     }
   }
-  const inst: StoreSnapshot<T> = hook.queue;
-
-  // Schedule an effect to subscribe to the store. Usually that's the same as before. Many
-  // components can read a store, so this doesn't create it again then.
-  const nextCurrentHook = currentHook !== null ? currentHook.next : null;
-  const previousEffect: Effect | null =
-    nextCurrentHook !== null ? (nextCurrentHook.memoizedState as any) : null;
-  if (
-    previousEffect !== null &&
-    previousEffect.deps !== null &&
-    previousEffect.deps !== undefined &&
-    previousEffect.deps[0] === subscribe
-  ) {
-    pushPassiveEffect(previousEffect.create, previousEffect.deps);
-  } else {
-    pushPassiveEffect(
-      subscribeToStore.bind(null, getPermanentFiber(fiber), inst, subscribe),
-      [subscribe],
-    );
-  }
-
-  // Whenever getSnapshot or subscribe changes, we need to check in the
-  // commit phase if there was an interleaved mutation. In concurrent mode
-  // this can happen all the time, but even in synchronous mode, an earlier
-  // effect may have mutated the store.
-  const storeChanged =
-    inst.getSnapshot !== getSnapshot ||
-    snapshotChanged ||
-    // Check if the subscribe function changed. We can save some memory by
-    // checking whether we scheduled a subscription effect above.
-    (workInProgressHook !== null &&
-      (workInProgressHook.memoizedState.tag & HookHasEffect) !== HookNoFlags);
-
-  // Even if nothing changed during this render, we push the effect so it is
-  // always in the effect list. That way it re-runs whenever the passive
-  // effects are reconnected, like when a hidden Activity tree is shown again.
-  // While the tree was hidden we were not subscribed to the store, so
-  // mutations during that window notified nobody, and if the reveal didn't
-  // re-render this component (or rendered before the mutation), nothing
-  // would ever detect them. When nothing changed, the effect is pushed
-  // without the HasEffect tag so a regular commit skips it.
-  //
-  // Many components can read a store. So this has what was rendered in the fields of the
-  // effect, instead of a function that has it.
-  pushSimpleEffect(
-    storeChanged
-      ? HookHasEffect | HookPassive | HookStore
-      : HookPassive | HookStore,
-    inst as any,
-    getSnapshot as any,
-    nextSnapshot as any,
-  );
+  const effect: StoreEffect = {
+    tag:
+      HookPassive |
+      HookStore |
+      (subscribeChanged ? HookHasEffect : HookNoFlags),
+    inst: rendered !== null ? rendered.inst : createEffectInstance(),
+    create:
+      previous !== null && previous.subscribe === subscribe
+        ? previous.create
+        : subscribeToStore.bind(
+            null,
+            getPermanentFiber(fiber),
+            inst,
+            subscribe,
+          ),
+    next: null as any,
+    subscribe,
+    store: inst,
+    value: nextSnapshot,
+    getSnapshot,
+    changed: storeChanged,
+  };
+  hook.memoizedState = effect;
+  pushEffect(effect);
 
   if (storeChanged) {
     fiber.flags |= PassiveEffect;
@@ -1564,11 +1571,11 @@ function pushStoreConsistencyCheck<T>(
   }
 }
 
-export function updateStoreInstance(finishedWork: Fiber, effect: Effect): void {
-  const inst: StoreSnapshot<mixed> = effect.inst as any;
+export function updateStoreInstance(fiber: Fiber, effect: StoreEffect): void {
   // These are updated in the passive phase
-  inst.value = effect.deps;
-  inst.getSnapshot = effect.create;
+  const inst = effect.store;
+  inst.value = effect.value;
+  inst.getSnapshot = effect.getSnapshot;
 
   // Something may have been mutated in between render and commit. This could
   // have been in an event that fired before the passive effects, or it could
@@ -1579,7 +1586,7 @@ export function updateStoreInstance(finishedWork: Fiber, effect: Effect): void {
     // Force a re-render.
     // We intentionally don't log update times and stacks here because this
     // was not an external trigger but rather an internal one.
-    forceStoreRerender(getPermanentFiber(finishedWork));
+    forceStoreRerender(getPermanentFiber(fiber));
   }
 }
 
@@ -2155,7 +2162,7 @@ function pushSimpleEffect(
   create: () => (() => void) | void,
   deps: Array<mixed> | void | null,
 ): Effect {
-  const effect: Effect = {
+  const effect: SimpleEffect = {
     tag,
     create,
     deps,
@@ -2163,6 +2170,11 @@ function pushSimpleEffect(
     // Circular
     next: null as any,
   };
+  pushEffect(effect);
+  return effect;
+}
+
+function pushEffect(effect: Effect): void {
   const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   const lastEffect = updateQueue.lastEffect;
   if (lastEffect === null) {
@@ -2172,7 +2184,6 @@ function pushSimpleEffect(
     lastEffect.next = effect;
   }
   updateQueue.lastEffect = effect;
-  return effect;
 }
 
 function createEffectInstance(): EffectInstance {

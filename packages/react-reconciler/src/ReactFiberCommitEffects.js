@@ -65,6 +65,7 @@ import {
 } from './ReactFiberWorkLoop';
 import {
   NoFlags as NoHookEffect,
+  HasEffect as HookHasEffect,
   Layout as HookLayout,
   Insertion as HookInsertion,
   Passive as HookPassive,
@@ -180,18 +181,7 @@ export function commitHookEffectListMount(
           if ((flags & HookInsertion) !== NoHookEffect) {
             willRunCallback();
           }
-          if ((effect.tag & HookStore) !== NoHookEffect) {
-            if (__DEV__) {
-              runWithFiberInDEV(
-                finishedWork,
-                updateStoreInstance,
-                finishedWork,
-                effect,
-              );
-            } else {
-              updateStoreInstance(finishedWork, effect);
-            }
-          } else if (__DEV__) {
+          if (__DEV__) {
             if ((flags & HookInsertion) !== NoHookEffect) {
               setIsRunningInsertionEffect(true);
             }
@@ -266,6 +256,31 @@ export function commitHookEffectListMount(
                 addendum,
               );
             }
+          }
+        }
+        // The subscription above only changes with subscribe. Check a new
+        // snapshot in its place in the effect list, also on every reconnect.
+        if (
+          (flags & HookPassive) !== NoHookEffect &&
+          (effect.tag & HookStore) !== NoHookEffect &&
+          'store' in effect &&
+          (effect.changed || (flags & HookHasEffect) === NoHookEffect)
+        ) {
+          if (enableSchedulingProfiler) {
+            markComponentPassiveEffectMountStarted(finishedWork);
+          }
+          if (__DEV__) {
+            runWithFiberInDEV(
+              finishedWork,
+              updateStoreInstance,
+              finishedWork,
+              effect,
+            );
+          } else {
+            updateStoreInstance(finishedWork, effect);
+          }
+          if (enableSchedulingProfiler) {
+            markComponentPassiveEffectMountStopped();
           }
         }
         effect = effect.next;
