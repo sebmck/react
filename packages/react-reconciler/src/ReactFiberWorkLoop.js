@@ -1919,7 +1919,6 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     includesBlockingLane(entangledLanes) ||
     isGestureRender(lanes) ||
     workInProgressSuspendedReason === SuspendedOnError ||
-    workInProgressRootConcurrentErrors !== null ||
     workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
     // Some boundaries wait for the next retry, and that has to look at all of them.
@@ -1949,7 +1948,11 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // The render got to the end. It may still not commit, for example because
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
-  root.finishedRender = getPausableRender(root, lanes);
+  root.finishedRender =
+    // After an error, all of it renders again.
+    workInProgressRootConcurrentErrors === null
+      ? getPausableRender(root, lanes)
+      : null;
 }
 
 // Called when a render got to something that has to hydrate first. It can continue
@@ -3142,7 +3145,7 @@ function throwAndUnwindWorkLoop(
   // Return to the normal work loop. This will unwind the stack, and potentially
   // result in showing a fallback.
   resetSuspendedWorkLoopOnUnwind(unitOfWork);
-  markThrew(unitOfWork, suspendedReason !== SuspendedOnError);
+  markThrew(unitOfWork);
 
   const returnFiber = unitOfWork.return;
   try {

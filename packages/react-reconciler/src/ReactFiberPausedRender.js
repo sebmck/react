@@ -12,7 +12,10 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
-import type {RetryQueue} from './ReactFiberSuspenseComponent';
+import type {
+  RetryQueue,
+  SuspenseListRenderState,
+} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {
@@ -155,7 +158,8 @@ export type PausedRender = {
   boundaries: Map<Fiber, SuspenseBoundaryCheckpoint>,
   // Boundaries that have to begin again. Those that weren't hydrated, because
   // what was decided about them, like whether to give up on hydrating, may be
-  // different now. And those that suspended, but can't go back to a checkpoint.
+  // different now. Those that suspended, but can't go back to a checkpoint. And those
+  // that handled an error, because it may be gone, or has to be reported again.
   boundariesToRestart: Set<Fiber>,
   // Contexts that another tree changed since, and whether external stores were
   // read. Those can have changed without a change to the nodes that read them.
@@ -168,7 +172,7 @@ export type PausedRender = {
   earlyRenders: KeptEarlyRenders | null,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
-  // Whether something threw an error, or something changed that isn't tracked.
+  // Whether the root handled an error, or something changed that isn't tracked.
   mustStartOver: boolean,
 };
 
@@ -451,12 +455,8 @@ function isTransitionAwareForm(fiber: Fiber): boolean {
 
 // Called when a node throws. It has to begin again to find out whether it still
 // does.
-export function markThrew(workInProgress: Fiber, didSuspend: boolean): void {
-  const currentAttempt = getAttempt();
+export function markThrew(workInProgress: Fiber): void {
   workInProgress.mode |= NotStartedMode;
-  if (!didSuspend) {
-    currentAttempt.mustStartOver = true;
-  }
 }
 
 // Called for each node that is unwound without having captured something.
@@ -536,7 +536,10 @@ export function markCaptured(boundary: Fiber): void {
   keepMountedContent(boundary);
   // It completes with its fallback, unless the render is paused before it commits.
   boundary.mode &= ~IncompleteMode;
-  if (
+  if (boundary.tag === HostRoot) {
+    // No boundary handled an error.
+    getAttempt().mustStartOver = true;
+  } else if (
     boundary.tag === SuspenseComponent &&
     primaryChild !== null &&
     canContinueInside(boundary)
@@ -868,6 +871,16 @@ function collectChildrenToReuse(
     return;
   }
   let child = workInProgress.child;
+  // A list only gets a row that's rendering as a child once that's done.
+  let lastRow: Fiber | null = null;
+  if (workInProgress.tag === SuspenseListComponent) {
+    const listState: SuspenseListRenderState | null =
+      workInProgress.memoizedState;
+    lastRow = listState !== null ? listState.rendering : null;
+    if (child === null) {
+      child = lastRow;
+    }
+  }
   if (
     child === null ||
     child.renderId !== workInProgress.renderId ||
@@ -924,7 +937,10 @@ function collectChildrenToReuse(
         mounts.set(getKeyOrIndex(child), child);
       }
     }
-    child = child.sibling;
+    if (child === lastRow) {
+      lastRow = null;
+    }
+    child = child.sibling || lastRow;
   }
 }
 

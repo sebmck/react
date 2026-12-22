@@ -337,22 +337,23 @@ function needsMountWarning(type: any): boolean {
 
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once. Then they're taken in the same order.
-let mountedEarly: Map<any, {fibers: Array<Fiber>, next: number}> = new Map();
+// but it can be used more than once. Then they're taken in the same order. What created
+// the element can render again before that, so nothing in here keeps these in memory.
+type EarlyMounts = WeakMap<any, {fibers: Array<Fiber>, next: number}>;
+let mountedEarly: EarlyMounts | null = null;
 // The same for components that were there already. Their permanent fibers point to these,
 // until another render works on them.
 let updatedEarly: Array<Fiber> = [];
 let keptEarlyId = 0;
 
 export type KeptEarlyRenders = {
-  mounts: typeof mountedEarly,
+  mounts: EarlyMounts | null,
   updates: Array<Fiber>,
 };
 
 function startKeeping(): void {
   if (keptEarlyId !== currentRenderId) {
-    mountedEarly.clear();
-    updatedEarly.length = 0;
+    forgetKeptEarlyRenders();
     keptEarlyId = currentRenderId;
   }
 }
@@ -376,18 +377,29 @@ export function forgetUpdate(work: Fiber): void {
 
 // Called when a render is done, or gives up.
 export function forgetKeptEarlyRenders(): void {
-  mountedEarly.clear();
+  mountedEarly = null;
   updatedEarly.length = 0;
 }
 
 // Called when a render is paused. Other renders come before it continues.
 export function takeKeptEarlyRenders(id: number): KeptEarlyRenders | null {
-  if (keptEarlyId !== id || mountedEarly.size + updatedEarly.length === 0) {
+  if (keptEarlyId !== id) {
     return null;
   }
-  const kept = {mounts: mountedEarly, updates: updatedEarly};
-  mountedEarly = new Map();
-  updatedEarly = [];
+  const kept = {
+    mounts: mountedEarly,
+    // Without those that began, or that rendered again since.
+    updates: updatedEarly.filter(work => {
+      const render = getEarlyRender(work);
+      return (
+        render !== null &&
+        render.isKept &&
+        work.alternate !== null &&
+        work.alternate.alternate === work
+      );
+    }),
+  };
+  forgetKeptEarlyRenders();
   return kept;
 }
 
@@ -399,12 +411,8 @@ export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
   for (let i = 0; i < updatedEarly.length; i++) {
     const work = updatedEarly[i];
     const permanent = work.alternate;
-    const render = getEarlyRender(work);
     if (
       permanent !== null &&
-      // Otherwise it began since.
-      render !== null &&
-      render.isKept &&
       (permanent.alternate === null ||
         permanent.alternate.renderId !== currentRenderId)
     ) {
@@ -420,6 +428,7 @@ export function keepMounts(fiber: Fiber): void {
   if (render !== null && !render.isKept) {
     render.isKept = true;
     const props = fiber.pendingProps;
+    mountedEarly = mountedEarly || new WeakMap();
     const mounts = mountedEarly.get(props);
     if (mounts === undefined) {
       mountedEarly.set(props, {fibers: [fiber], next: 0});
@@ -446,7 +455,7 @@ export function takeMount(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber | null {
-  if (mountedEarly.size === 0 || keptEarlyId !== currentRenderId) {
+  if (mountedEarly === null || keptEarlyId !== currentRenderId) {
     return null;
   }
   const mounts = mountedEarly.get(element.props);
