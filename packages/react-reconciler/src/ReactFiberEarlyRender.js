@@ -12,7 +12,6 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
-import type {Hook} from './ReactFiberHooks';
 import {NoLanes, includesSomeLane, removeLanes} from './ReactFiberLane';
 
 import {
@@ -97,8 +96,6 @@ export type EarlyRender = {
   thenables: Array<Thenable<any>> | null,
   // The lanes of updates that it skipped.
   lanes: Lanes,
-  // The lanes that it has only because it updated itself while it rendered.
-  ownLanes: Lanes,
   // The lanes that it rendered with. Their updates are done once this commits.
   renderedLanes: Lanes,
   // The number of the last change to anything when it rendered.
@@ -222,14 +219,12 @@ function renderWork(
   work: Fiber,
   renderLanes: Lanes,
 ): EarlyRender {
-  const previousLanes = current !== null ? current.lanes : NoLanes;
   const render: EarlyRender = {
     children: null,
     didThrow: false,
     error: null,
     thenables: null,
     lanes: 0,
-    ownLanes: 0,
     renderedLanes: renderLanes,
     change: lastChange,
     work,
@@ -266,9 +261,6 @@ function renderWork(
           renderLanes,
         );
     render.lanes = work.lanes;
-    if (current !== null) {
-      render.ownLanes = current.lanes & ~previousLanes;
-    }
   } catch (thrownValue) {
     if (thrownValue === SuspenseException) {
       // The fiber waits for the same one.
@@ -551,18 +543,6 @@ export function needsFiberAfterRender(
   );
 }
 
-// Another update can have arrived since, with the same lanes.
-function hasPendingUpdate(firstHook: Hook | null): boolean {
-  let hook = firstHook;
-  while (hook !== null) {
-    if (hook.queue != null && hook.queue.pending != null) {
-      return true;
-    }
-    hook = hook.next;
-  }
-  return false;
-}
-
 // Its updates are done, so neither it nor what's around it has these lanes anymore. If
 // something else in there does, it's in the list as well, and comes later. An update that
 // arrived since the render started is only added to the parents after this.
@@ -611,10 +591,7 @@ export function commitEarlyRender(
     }
   }
   if (permanent.lanes !== NoLanes) {
-    const {ownLanes, renderedLanes} = getEarlyRender(work) as any;
-    if (ownLanes !== NoLanes && !hasPendingUpdate(permanent.memoizedState)) {
-      permanent.lanes &= ~ownLanes;
-    }
+    const {renderedLanes} = getEarlyRender(work) as any;
     finishLanes(permanent, renderedLanes, parentWithFiber);
   }
   if (work.tag === ClassComponent) {

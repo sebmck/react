@@ -267,6 +267,7 @@ import {
 import {
   Added,
   DirectUpdateLength,
+  Reindexed,
   Removed,
   findRemovedParent,
   forEachDirectUpdate,
@@ -3209,13 +3210,13 @@ function commitDirectLayoutEffects(
   beforeIndex: number,
 ): number {
   const updates = getDirectUpdates(finishedWork);
-  const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
+  const end = getEndOfUpdatesBefore(updates, start, beforeIndex);
   for (let i = start; i < end; i += DirectUpdateLength) {
     const leaf: Fiber = updates[i];
-    const change = updates[i + 3];
+    const change = updates[i + 5];
     if (change === Added) {
       commitLayoutEffectOnFiber(root, null, leaf, lanes);
-    } else if (typeof change !== 'number') {
+    } else if (change !== Reindexed) {
       const work: Fiber | null = updates[i + 2];
       if (work !== null && hasEffectsInPhase(work, Update)) {
         commitEffects(leaf, work, commitLayoutEffectsOfUpdate);
@@ -3904,11 +3905,11 @@ function commitDirectPassiveMountEffects(
   beforeIndex: number,
 ): number {
   const updates = getDirectUpdates(finishedWork);
-  const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
+  const end = getEndOfUpdatesBefore(updates, start, beforeIndex);
   for (let i = start; i < end; i += DirectUpdateLength) {
     const leaf: Fiber = updates[i];
     const work: Fiber | null = updates[i + 2];
-    if (updates[i + 3] === Added) {
+    if (updates[i + 5] === Added) {
       commitPassiveMountOnFiber(
         root,
         leaf,
@@ -5144,11 +5145,11 @@ function commitDirectPassiveUnmountEffects(
   beforeIndex: number,
 ): number {
   const updates = getDirectUpdates(finishedWork);
-  const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
+  const end = getEndOfUpdatesBefore(updates, start, beforeIndex);
   for (let i = start; i < end; i += DirectUpdateLength) {
     const leaf: Fiber = updates[i];
     const work: Fiber | null = updates[i + 2];
-    if (updates[i + 3] === Removed) {
+    if (updates[i + 5] === Removed) {
       if ((getFlagsOfTree(leaf) & PassiveStatic) !== NoFlags) {
         nextEffect = leaf;
         commitPassiveUnmountEffectsInsideOfDeletedTree_begin(

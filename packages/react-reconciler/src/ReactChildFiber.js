@@ -2207,15 +2207,14 @@ function finishChildren(current: Fiber, workInProgress: Fiber): boolean {
   return false;
 }
 
-// Works on the children that have work, and leaves out the others. Returns false if
-// there are none.
+// Works on the children that have work, and leaves out the others.
 function cloneChildrenWithWork(
   current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
   // Children that also have to be worked on.
   outdatedChildren: OutdatedChildren | null,
-): boolean {
+): void {
   const isShared = workInProgress.child === current.child;
   // If this was paused, these are done, but they keep their lanes until it commits.
   const updatedChildren = getUpdatedChildren(workInProgress);
@@ -2229,7 +2228,6 @@ function cloneChildrenWithWork(
   if (canUpdateDirectly) {
     startDirectUpdates(current, renderLanes, mayHaveContextChange);
   }
-  let didUpdateDirectly = false;
   const rows =
     isShared && outdatedChildren === null && !mayHaveContextChange
       ? getChildrenWithWork(current)
@@ -2267,7 +2265,6 @@ function cloneChildrenWithWork(
           false,
         )
       ) {
-        didUpdateDirectly = true;
         disconnectUnusedWork(child, workInProgress);
       } else {
         work = reuseOrCreateWork(child, child.pendingProps);
@@ -2291,9 +2288,8 @@ function cloneChildrenWithWork(
     workInProgress.mode |= PartialChildrenMode;
   }
   if (canUpdateDirectly && !finishChildren(current, workInProgress)) {
-    return cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
   }
-  return previous !== null || didUpdateDirectly;
 }
 
 // If a paused tree only has the children that had work, adds those that got some
@@ -2318,41 +2314,29 @@ export function addChildrenWithWork(
   }
 }
 
-// If a context changed, the children may read it, and this finds out. Returns false if
-// that needs all of them.
-export function updateChildrenDirectly(
+// Called if a node has nothing to do, but something inside of it may. Returns false if that
+// needs all of its children.
+export function continueWithUpdatedChildren(
   current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): boolean {
   if (
-    workInProgress.child !== current.child ||
-    !canHaveDirectUpdates(workInProgress) ||
-    !canRenderPartialChildren(current, renderLanes) ||
-    needsToRemountChild(workInProgress)
+    canRenderPartialChildren(current, renderLanes) &&
+    !needsToRemountChild(workInProgress) &&
+    // If a context changed, comparing the children finds what reads it.
+    (!hasChangedProvider() ||
+      (workInProgress.child === current.child &&
+        canHaveDirectUpdates(workInProgress)))
   ) {
-    return false;
+    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+    return true;
   }
-  cloneChildrenWithWork(current, workInProgress, renderLanes, null);
-  return true;
+  return false;
 }
 
-export function cloneChildFibers(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-): void {
+export function cloneChildFibers(workInProgress: Fiber): void {
   if (workInProgress.child === null) {
-    return;
-  }
-
-  if (
-    current !== null &&
-    canRenderPartialChildren(current, renderLanes) &&
-    !hasChangedProvider() &&
-    !needsToRemountChild(workInProgress) &&
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null)
-  ) {
     return;
   }
 

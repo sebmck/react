@@ -75,8 +75,8 @@ import {
 import {
   Added,
   Reindexed,
+  Removed,
   DirectUpdateLength,
-  getChildOfUpdate,
   getAddedStaticFlags,
   getDirectUpdates,
   getEndOfUpdatesBefore,
@@ -390,30 +390,29 @@ export function commitDirectUpdates(
   const updates = getDirectUpdates(finishedWork);
   const permanentParent = finishedWork.alternate;
   // Something that's removed can't be found by its parent once that's committed.
-  const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
+  const end = getEndOfUpdatesBefore(updates, start, beforeIndex);
   for (let i = start; i < end; i += DirectUpdateLength) {
-    if (typeof updates[i + 3] === 'number') {
-      if (updates[i + 3] === Added) {
-        commitAdded(updates[i], updates[i + 1], permanentParent);
-      } else if (updates[i + 3] === Reindexed) {
-        updates[i].index = updates[i + 4];
-      } else {
-        commitRemoved(updates[i], updates[i + 1], permanentParent);
-      }
-      continue;
+    const changeOrNodes = updates[i + 5];
+    if (changeOrNodes === Added) {
+      commitAdded(updates[i], updates[i + 1], permanentParent);
+    } else if (changeOrNodes === Reindexed) {
+      updates[i].index = updates[i + 4];
+    } else if (changeOrNodes === Removed) {
+      commitRemoved(updates[i], updates[i + 1], permanentParent);
+    } else {
+      const previousProps = updates[i].memoizedProps;
+      commitDirectUpdate(
+        updates[i],
+        updates[i + 1],
+        updates[i + 2],
+        updates[i + 4],
+        isHidden,
+        permanentParent,
+        changeOrNodes,
+      );
+      // Its next props are in the fiber now. DevTools compares them with these.
+      updates[i + 1] = previousProps;
     }
-    const previousProps = updates[i].memoizedProps;
-    commitDirectUpdate(
-      updates[i],
-      updates[i + 1],
-      updates[i + 2],
-      updates[i + 4],
-      isHidden,
-      permanentParent,
-      updates[i + 5],
-    );
-    // Its next props are in the fiber now. DevTools compares them with these.
-    updates[i + 1] = previousProps;
   }
   return end;
 }
@@ -741,7 +740,7 @@ export function commitDirectSnapshots(
   for (; i < updates.length; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
-      if (getChildOfUpdate(updates, i).index >= beforeIndex) {
+      if (updates[i + 3].index >= beforeIndex) {
         break;
       }
       work.memoizedProps = updates[i + 1];

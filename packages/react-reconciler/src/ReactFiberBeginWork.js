@@ -129,7 +129,7 @@ import {
   mountChildFibers,
   reconcileChildFibers,
   cloneChildFibers,
-  updateChildrenDirectly,
+  continueWithUpdatedChildren,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
   compareMemo,
@@ -3912,7 +3912,7 @@ function bailoutOnAlreadyFinishedWork(
     current !== null &&
     (hasChangedProvider() ||
       includesSomeLane(renderLanes, workInProgress.childLanes)) &&
-    updateChildrenDirectly(current, workInProgress, renderLanes)
+    continueWithUpdatedChildren(current, workInProgress, renderLanes)
   ) {
     return workInProgress.child;
   }
@@ -3937,7 +3937,7 @@ function bailoutOnAlreadyFinishedWork(
 
   // This fiber doesn't have work, but its subtree does. Clone the child
   // fibers and continue.
-  cloneChildFibers(current, workInProgress, renderLanes);
+  cloneChildFibers(workInProgress);
   return workInProgress.child;
 }
 
