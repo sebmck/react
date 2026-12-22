@@ -23,6 +23,8 @@ import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 // These are the same as in ReactFiberPermanentFiber and ReactTypeOfMode.
 const PermanentFiberId = 0;
 const PartialChildrenMode = 0b1000000;
+// This is the same as in ReactFiberDirectUpdates.
+const Added = 1;
 
 // Returns the fiber of a node that stays. That's the only one to remember, or to
 // compare with.
@@ -55,16 +57,16 @@ function isInCommittedTree(work: Fiber): boolean {
 }
 
 // React calls back with each thing that an update changed without creating a fiber for
-// it: the permanent fiber, its props from before, a fiber with the state from before if
-// it's a component, and which children were removed and added, if any. What's inside
-// of something comes before it.
+// it: the permanent fiber, its props from before, and a fiber with the state from before
+// if it's a component. If it was added or removed, it's the fiber, its parent, null, and
+// which of both it is. What's inside of something comes before it.
 export type ForEachDirectUpdate = (
   fiber: Fiber,
   callback: (
     permanent: Fiber,
     previousProps: any,
     previousFiber: Fiber | null,
-    childChanges: Array<Fiber | null> | null,
+    change: number | null,
   ) => void,
 ) => void;
 
@@ -151,47 +153,45 @@ export function createCommittedTree(
     const parent = getPermanentFiber(fiber);
     // What's inside of something comes first, so this has the sum when we get to it.
     const durations: Map<Fiber, number> = new Map();
+    const addDuration = (returnFiber: Fiber | null, duration: number) => {
+      if (returnFiber !== null && returnFiber !== parent) {
+        durations.set(
+          returnFiber,
+          (durations.get(returnFiber) || 0) + duration,
+        );
+      }
+    };
     let didUpdate = false;
-    forEachDirectUpdate(
-      fiber,
-      (permanent, previousProps, previousFiber, childChanges) => {
-        didUpdate = true;
-        const durationInside = durations.get(permanent);
-        let actualDuration =
-          (durationInside || 0) +
-          (previousFiber !== null ? previousFiber.actualDuration || 0 : 0);
-        if (childChanges !== null) {
-          for (let i = 1; i < childChanges.length; i += 2) {
-            const added = childChanges[i];
-            actualDuration += added !== null ? added.actualDuration || 0 : 0;
-          }
-        }
-        let previous = previousFiber;
-        if (previous === null) {
-          // It has everything that didn't change.
-          previous = Object.create(permanent) as any as Fiber;
-          previous.memoizedProps = previousProps;
-          // This isn't known, so that it's always sent.
-          previous.treeBaseDuration = -1;
-          if (childChanges !== null) {
-            previous.child = null;
-          }
-        }
-        directUpdates.set(permanent, {
-          previousFiber: previous,
-          didChildrenChange:
-            durationInside !== undefined || childChanges !== null,
-          actualDuration,
-        });
-        const returnFiber = permanent.return;
-        if (returnFiber !== null && returnFiber !== parent) {
-          durations.set(
-            returnFiber,
-            (durations.get(returnFiber) || 0) + actualDuration,
-          );
-        }
-      },
-    );
+    forEachDirectUpdate(fiber, (permanent, previousProps, previous, change) => {
+      didUpdate = true;
+      if (change !== null) {
+        const changedParent: Fiber = previousProps;
+        addDuration(
+          changedParent,
+          change === Added ? permanent.actualDuration || 0 : 0,
+        );
+        return;
+      }
+      const durationInside = durations.get(permanent);
+      const actualDuration =
+        (durationInside || 0) +
+        (previous !== null ? previous.actualDuration || 0 : 0);
+      let previousFiber = previous;
+      if (previousFiber === null) {
+        // It has everything that didn't change.
+        previousFiber = Object.create(permanent) as any as Fiber;
+        previousFiber.memoizedProps = previousProps;
+        // This isn't known, so that it's always sent.
+        previousFiber.treeBaseDuration = -1;
+        previousFiber.child = null;
+      }
+      directUpdates.set(permanent, {
+        previousFiber,
+        didChildrenChange: durationInside !== undefined,
+        actualDuration,
+      });
+      addDuration(permanent.return, actualDuration);
+    });
     return didUpdate;
   }
 

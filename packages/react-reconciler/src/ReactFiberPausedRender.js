@@ -370,7 +370,10 @@ export function trackChangesOfCommit(
     }
     if (hasDirectUpdates(finished)) {
       getNodeChanges(root, permanent).below = change;
-      forEachDirectUpdate(finished, (leaf, nextProps) => {
+      forEachDirectUpdate(finished, (leaf, nextProps, _, addedOrRemoved) => {
+        if (addedOrRemoved !== null) {
+          return;
+        }
         getNodeChanges(root, leaf).self = change;
         if (
           leaf.tag === ContextProvider &&

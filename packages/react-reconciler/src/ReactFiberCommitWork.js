@@ -269,6 +269,7 @@ import {
   resetInsertionPoints,
 } from './ReactFiberCommitHostEffects';
 import {
+  Added,
   findRemovedParent,
   forEachDirectUpdate,
   hasDirectUpdates,
@@ -3794,37 +3795,32 @@ function logEarlyMounts(fiber: Fiber | null, committedLanes: Lanes): void {
 
 // The ones that rendered without being a part of the tree.
 function logEarlyRenders(parentFiber: Fiber, committedLanes: Lanes): void {
-  forEachDirectUpdate(
-    parentFiber,
-    (permanent, previousProps, work, changes) => {
-      if (changes !== null) {
-        for (let i = 1; i < changes.length; i += 2) {
-          logEarlyMounts(changes[i], committedLanes);
-        }
-      }
-      if (
-        work === null ||
-        (work.mode & ProfileMode) === NoMode ||
-        (work.flags & PerformedWork) === NoFlags
-      ) {
-        return;
-      }
-      const nextProps = permanent.memoizedProps;
-      const startTime: number = work.actualStartTime as any;
-      // It compares the props with those of the other fiber.
-      permanent.memoizedProps = previousProps;
-      work.memoizedProps = nextProps;
-      logComponentRender(
-        work,
-        startTime,
-        startTime + (work.actualDuration as any as number),
-        inHydratedSubtree,
-        committedLanes,
-      );
-      permanent.memoizedProps = nextProps;
-      work.memoizedProps = previousProps;
-    },
-  );
+  forEachDirectUpdate(parentFiber, (permanent, previousProps, work, change) => {
+    if (change === Added) {
+      logEarlyMounts(permanent, committedLanes);
+    }
+    if (
+      work === null ||
+      (work.mode & ProfileMode) === NoMode ||
+      (work.flags & PerformedWork) === NoFlags
+    ) {
+      return;
+    }
+    const nextProps = permanent.memoizedProps;
+    const startTime: number = work.actualStartTime as any;
+    // It compares the props with those of the other fiber.
+    permanent.memoizedProps = previousProps;
+    work.memoizedProps = nextProps;
+    logComponentRender(
+      work,
+      startTime,
+      startTime + (work.actualDuration as any as number),
+      inHydratedSubtree,
+      committedLanes,
+    );
+    permanent.memoizedProps = nextProps;
+    work.memoizedProps = previousProps;
+  });
 }
 
 function recursivelyTraversePassiveMountEffects(

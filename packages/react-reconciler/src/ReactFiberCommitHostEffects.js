@@ -73,15 +73,19 @@ import {
   isSingletonScope,
 } from './ReactFiberConfig';
 import {
+  Added,
   DirectUpdateLength,
   getAddedStaticFlags,
-  getChildOf,
+  getChildOfUpdate,
   getDirectUpdates,
   hasDirectUpdates,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
-import type {ChildChanges} from './ReactFiberDirectChildren';
-import {commitChildChanges, getFlagsOfTree} from './ReactFiberDirectChildren';
+import {
+  commitAdded,
+  commitRemoved,
+  getFlagsOfTree,
+} from './ReactFiberDirectChildren';
 import {commitPassiveEffectsOfDirectDeletion} from './ReactFiberCommitWork';
 import {
   commitClassLayoutLifecycles,
@@ -217,7 +221,6 @@ function commitDirectUpdate(
   leaf: Fiber,
   nextProps: any,
   work: Fiber | null,
-  childChanges: ChildChanges | null,
   nextRef: any,
   isHidden: boolean,
   permanentParent: Fiber | null,
@@ -233,9 +236,6 @@ function commitDirectUpdate(
       parent.subtreeFlags |= addedFlags;
       parent = parent.return;
     }
-  }
-  if (childChanges !== null) {
-    commitChildChanges(leaf, childChanges, permanentParent);
   }
   if (leaf.tag === HostText) {
     commitHostTextUpdate(leaf, nextProps, leaf.memoizedProps);
@@ -403,16 +403,24 @@ export function commitDirectUpdates(
   let i = start;
   while (i < updates.length) {
     if (beforeIndex !== Infinity) {
-      if (getChildOf(permanentParent, updates[i]).index >= beforeIndex) {
+      if (getChildOfUpdate(permanentParent, updates, i).index >= beforeIndex) {
         break;
       }
+    }
+    if (updates[i + 3] !== null) {
+      if (updates[i + 3] === Added) {
+        commitAdded(updates[i], updates[i + 1], permanentParent);
+      } else {
+        commitRemoved(updates[i], updates[i + 1], permanentParent);
+      }
+      i += DirectUpdateLength;
+      continue;
     }
     const previousProps = updates[i].memoizedProps;
     commitDirectUpdate(
       updates[i],
       updates[i + 1],
       updates[i + 2],
-      updates[i + 3],
       updates[i + 4],
       isHidden,
       permanentParent,
@@ -717,33 +725,6 @@ function commitPassiveEffectsOfMount(fiber: Fiber): void {
   commitEffects(fiber, null, commitPassiveMountEffects);
 }
 
-function commitLayoutEffectsOfChanges(changes: ChildChanges): void {
-  for (let i = 1; i < changes.length; i += 2) {
-    const added = changes[i];
-    if (added !== null) {
-      forEachMounted(added, Update | Ref, commitLayoutEffectsOfMount);
-    }
-  }
-}
-
-function commitPassiveEffectsOfChanges(
-  changes: ChildChanges,
-  parent: Fiber,
-  isUnmount: boolean,
-): void {
-  for (let i = isUnmount ? 0 : 1; i < changes.length; i += 2) {
-    const fiber = changes[i];
-    if (fiber === null) {
-      continue;
-    }
-    if (!isUnmount) {
-      forEachMounted(fiber, Passive, commitPassiveEffectsOfMount);
-    } else if ((getFlagsOfTree(fiber) & PassiveStatic) !== NoFlags) {
-      commitPassiveEffectsOfDirectDeletion(fiber, parent);
-    }
-  }
-}
-
 // Attaches the refs and runs the layout effects of everything in the list that comes
 // before a child.
 export function commitDirectLayoutEffects(
@@ -758,12 +739,15 @@ export function commitDirectLayoutEffects(
     const leaf: Fiber = updates[i];
     if (
       beforeIndex !== Infinity &&
-      getChildOf(permanentParent, leaf).index >= beforeIndex
+      getChildOfUpdate(permanentParent, updates, i).index >= beforeIndex
     ) {
       break;
     }
     if (updates[i + 3] !== null) {
-      commitLayoutEffectsOfChanges(updates[i + 3]);
+      if (updates[i + 3] === Added) {
+        forEachMounted(leaf, Update | Ref, commitLayoutEffectsOfMount);
+      }
+      continue;
     }
     const work: Fiber | null = updates[i + 2];
     if (work !== null && hasEffectsInPhase(work, Update)) {
@@ -792,12 +776,22 @@ export function commitDirectPassiveEffects(
     const leaf: Fiber = updates[i];
     if (
       beforeIndex !== Infinity &&
-      getChildOf(permanentParent, leaf).index >= beforeIndex
+      getChildOfUpdate(permanentParent, updates, i).index >= beforeIndex
     ) {
       break;
     }
     if (updates[i + 3] !== null) {
-      commitPassiveEffectsOfChanges(updates[i + 3], leaf, isUnmount);
+      if (updates[i + 3] === Added) {
+        if (!isUnmount) {
+          forEachMounted(leaf, Passive, commitPassiveEffectsOfMount);
+        }
+      } else if (
+        isUnmount &&
+        (getFlagsOfTree(leaf) & PassiveStatic) !== NoFlags
+      ) {
+        commitPassiveEffectsOfDirectDeletion(leaf, updates[i + 1]);
+      }
+      continue;
     }
     const work: Fiber | null = updates[i + 2];
     if (work !== null && hasEffectsInPhase(work, Passive)) {

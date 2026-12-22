@@ -39,15 +39,7 @@ import {
   shouldSetTextContent,
   supportsResources,
 } from './ReactFiberConfig';
-import {
-  NoFlags,
-  Passive,
-  Placement,
-  Ref,
-  RefStatic,
-  StaticMask,
-  Update,
-} from './ReactFiberFlags';
+import {NoFlags, Ref, RefStatic, StaticMask, Update} from './ReactFiberFlags';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
@@ -78,10 +70,6 @@ import {
 // doesn't
 // need fibers for the elements around it. The new ones are created while comparing,
 // and added to the permanent tree and the page when that commits.
-
-// What changed in the children of an element, in their order: the child that was
-// removed, or null, and the one that was added, or null.
-export type ChildChanges = Array<Fiber | null>;
 
 // The element that has the DOM nodes of these children. It has to be inside of the one
 // with the list. Everything in there is in the permanent tree, so that's where to find
@@ -175,22 +163,6 @@ export function getRemovalKind(fiber: Fiber): RemovalKind {
 
 export function getFlagsOfTree(fiber: Fiber): Flags {
   return fiber.flags | fiber.subtreeFlags;
-}
-
-// Whether adding or removing any of these runs an effect or changes a ref.
-export function haveEffects(changes: ChildChanges): boolean {
-  for (let i = 0; i < changes.length; i++) {
-    const fiber = changes[i];
-    if (
-      fiber !== null &&
-      (i % 2 === 0
-        ? getRemovalKind(fiber) === CanRemoveWithEffects
-        : (getFlagsOfTree(fiber) & (Update | Passive | Ref)) !== NoFlags)
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 // The host context inside of an element that has no fiber in this render. The stack
@@ -462,92 +434,103 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
+  previousAdded = null;
   forgetMounts();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }
 }
 
-// How much longer it takes to render everything with these changes.
-export function getDurationOfChanges(changes: ChildChanges): number {
-  let duration = 0;
-  for (let i = 0; i < changes.length; i++) {
-    const fiber = changes[i];
-    if (fiber !== null) {
-      const ownDuration: number = fiber.treeBaseDuration as any;
-      duration += i % 2 === 0 ? -ownDuration : ownDuration;
-    }
+function addToTreeDuration(
+  parent: Fiber,
+  parentWithFiber: Fiber | null,
+  duration: number,
+): void {
+  let node: Fiber | null = parent;
+  while (node !== null && node !== parentWithFiber) {
+    (node as any).treeBaseDuration += duration;
+    node = node.return;
   }
-  return duration;
 }
 
-export function commitChildChanges(
+// The one that was added before this, to not search a long list from the start each time.
+let previousAdded: Fiber | null = null;
+
+function getChildBefore(parent: Fiber, index: number): Fiber | null {
+  let before =
+    previousAdded !== null &&
+    previousAdded.return === parent &&
+    previousAdded.index < index
+      ? previousAdded
+      : null;
+  let child = before !== null ? before.sibling : parent.child;
+  while (child !== null && child.index < index) {
+    before = child;
+    child = child.sibling;
+  }
+  return before;
+}
+
+export function commitRemoved(
+  removed: Fiber,
   parent: Fiber,
-  changes: ChildChanges,
   parentWithFiber: Fiber | null,
 ): void {
-  const hostParent: Fiber = getHostParentInList(parent, parentWithFiber) as any;
-  // Both are in the order of the children, so this goes through them once.
-  let previous: Fiber | null = null;
-  let child = parent.child;
-  for (let i = 0; i < changes.length; i += 2) {
-    const removed = changes[i];
-    const added = changes[i + 1];
-    const index = ((removed || added) as any as Fiber).index;
-    while (child !== null && child.index < index) {
-      previous = child;
-      child = child.sibling;
-    }
-    if (removed !== null) {
-      child = removed.sibling;
-      if (getRemovalKind(removed) === CanRemoveWithEffects) {
-        commitDirectDeletion(removed, parent);
-      } else {
-        removeHostNodes(parent, removed, hostParent);
-      }
-      removedTrees.push(removed);
-    }
-    let next = child;
-    if (added !== null) {
-      added.sibling = child;
-      // So that it isn't used as the sibling of another one that's added.
-      added.flags |= Placement;
-      next = added;
-    }
-    if (previous === null) {
-      parent.child = next;
-    } else {
-      previous.sibling = next;
-    }
-    if (added !== null) {
-      previous = added;
-    }
+  const before = getChildBefore(parent, removed.index);
+  if (before === null) {
+    parent.child = removed.sibling;
+  } else {
+    before.sibling = removed.sibling;
   }
   if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
-    const difference = getDurationOfChanges(changes);
+    addToTreeDuration(
+      parent,
+      parentWithFiber,
+      -(removed.treeBaseDuration as any),
+    );
+  }
+  if (getRemovalKind(removed) === CanRemoveWithEffects) {
+    commitDirectDeletion(removed, parent);
+  } else {
+    const hostParent: Fiber = getHostParentInList(
+      parent,
+      parentWithFiber,
+    ) as any;
+    removeHostNodes(parent, removed, hostParent);
+  }
+  removedTrees.push(removed);
+}
+
+export function commitAdded(
+  added: Fiber,
+  parent: Fiber,
+  parentWithFiber: Fiber | null,
+): void {
+  finishMount(added);
+  const flags = getFlagsOfTree(added);
+  if ((flags & Update) !== NoFlags) {
+    commitMutationEffectsOfMount(added);
+  }
+  const staticFlags = flags & StaticMask;
+  if (staticFlags !== NoFlags) {
     let node: Fiber | null = parent;
     while (node !== null && node !== parentWithFiber) {
-      (node as any).treeBaseDuration += difference;
+      node.subtreeFlags |= staticFlags;
       node = node.return;
     }
   }
-  for (let i = 1; i < changes.length; i += 2) {
-    const added = changes[i];
-    if (added !== null) {
-      finishMount(added);
-      const flags = getFlagsOfTree(added);
-      if ((flags & Update) !== NoFlags) {
-        commitMutationEffectsOfMount(added);
-      }
-      if ((flags & StaticMask) !== NoFlags) {
-        let node: Fiber | null = parent;
-        while (node !== null && node !== parentWithFiber) {
-          node.subtreeFlags |= flags & StaticMask;
-          node = node.return;
-        }
-      }
-      insertDirectly(added, parent, hostParent);
-      added.flags &= ~Placement;
-    }
+  if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
+    addToTreeDuration(parent, parentWithFiber, added.treeBaseDuration as any);
   }
+  const before = getChildBefore(parent, added.index);
+  if (before === null) {
+    added.sibling = parent.child;
+    parent.child = added;
+  } else {
+    added.sibling = before.sibling;
+    before.sibling = added;
+  }
+  previousAdded = added;
+  const hostParent: Fiber = getHostParentInList(parent, parentWithFiber) as any;
+  insertDirectly(added, parent, hostParent);
 }
