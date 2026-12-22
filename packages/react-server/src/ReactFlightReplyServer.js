@@ -1273,7 +1273,8 @@ function getOutlinedCollection<T: Map<any, any> | Set<any>>(
   collection: T,
   initialize: (response: Response, collection: T, model: Array<any>) => void,
 ): T {
-  const value = getOutlinedModel(
+  // It's null while it waits for something.
+  const value: null | T = getOutlinedModel(
     response,
     reference,
     parentObject,
