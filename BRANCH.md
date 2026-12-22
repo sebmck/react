@@ -322,7 +322,7 @@ How well it behaves:
 | Make the bundle smaller | 🧪 Without view transitions, an app that never uses them gets 3.6 KB less, so 70.4 KB instead of 73.95. React today is 68.8. But if any library still uses `require('react')`, it's 0.8 KB more, so we're trying it in real apps first |
 | Send complete HTML if a server waited for the whole page | 🧪 Works, and is being reviewed. Prerendered pages stay as they are |
 | Hydrate while the HTML is still arriving, instead of throwing the page away ([react/react#37321](https://github.com/react/react/issues/37321)) | 🧪 Reviewed, and about to be merged. Of 240 pages that load slowly, React today throws away 36 in Chromium and 120 in Firefox for no reason. Now it's none |
-| An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
+| An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
 | Element templates: with a compiler, React only compares values | 🧪 Works, also with components and lists inside, and is being reviewed. 10,000 rows mount in 11.1 ms instead of 18.2, and update in 3.6 instead of 6.6. It costs every app 0.75 KB for now, which has to get down to about 0.3 |
 | One way to update instead of two, for less code and a faster first time | 🔨 An experiment. Updates without fibers and normal renders compare children in nearly the same way |
 | More realistic benchmarks | 🔨 Being built |
