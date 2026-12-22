@@ -1575,10 +1575,14 @@ export function cancelRootViewTransitionName(rootContainer: Container): void {
     // so that the transition doesn't capture any clicks. We don't set pointer-events
     // on this one as that would apply to all running transitions. This lets animations
     // that are running to block clicks so that they don't end up incorrectly hitting
-    // whatever is below the animation.
+    // whatever is below the animation. By default, it's attached to all four sides. If
+    // the text goes from right to left, the size would apply from the right, and
+    // everything that animates would move out of the page with it.
     setDuringViewTransition(documentElement, '::view-transition', {
       width: [0, 0],
       height: [0, 0],
+      right: ['auto', 'auto'],
+      bottom: ['auto', 'auto'],
     });
   }
 }
