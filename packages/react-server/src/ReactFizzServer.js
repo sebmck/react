@@ -2541,6 +2541,14 @@ function renderPreamble(
   }
 }
 
+// Lets the browser show where the element was created, in what this logs or
+// throws. This is only for calls that don't render what's inside of the element.
+// Nested, each of them would take more of the stack.
+function runInDebugTaskDEV<T>(task: Task, callback: () => T): T {
+  const debugTask = task.debugTask;
+  return debugTask ? debugTask.run(callback) : callback();
+}
+
 function renderHostElement(
   request: Request,
   task: Task,
@@ -2568,17 +2576,31 @@ function renderHostElement(
   } else {
     // Render
     // RenderTask always has a preambleState
-    const children = pushStartInstance(
-      segment.chunks,
-      type,
-      props,
-      request.resumableState,
-      request.renderState,
-      task.blockedPreamble,
-      task.hoistableState,
-      task.formatContext,
-      segment.lastPushedText,
-    );
+    const children = __DEV__
+      ? runInDebugTaskDEV(task, () =>
+          pushStartInstance(
+            segment.chunks,
+            type,
+            props,
+            request.resumableState,
+            request.renderState,
+            task.blockedPreamble,
+            task.hoistableState,
+            task.formatContext,
+            segment.lastPushedText,
+          ),
+        )
+      : pushStartInstance(
+          segment.chunks,
+          type,
+          props,
+          request.resumableState,
+          request.renderState,
+          task.blockedPreamble,
+          task.hoistableState,
+          task.formatContext,
+          segment.lastPushedText,
+        );
     segment.lastPushedText = false;
     const prevContext = task.formatContext;
     const prevKeyPath = task.keyPath;
@@ -2638,12 +2660,22 @@ function renderWithHooks<Props, SecondArg>(
     componentIdentity,
     prevThenableState,
   );
-  let result;
   if (__DEV__) {
-    result = callComponentInDEV(Component, props, secondArg);
-  } else {
-    result = Component(props, secondArg);
+    return runInDebugTaskDEV(
+      task,
+      callComponentWithHooksInDEV.bind(null, Component, props, secondArg),
+    );
   }
+  const result = Component(props, secondArg);
+  return finishHooks(Component, props, result, secondArg);
+}
+
+function callComponentWithHooksInDEV<Props, SecondArg>(
+  Component: (p: Props, arg: SecondArg) => any,
+  props: Props,
+  secondArg: SecondArg,
+): any {
+  const result = callComponentInDEV(Component, props, secondArg);
   return finishHooks(Component, props, result, secondArg);
 }
 
@@ -2657,7 +2689,10 @@ function finishClassComponent(
 ): ReactNodeList {
   let nextChildren;
   if (__DEV__) {
-    nextChildren = callRenderInDEV(instance) as any;
+    nextChildren = runInDebugTaskDEV(
+      task,
+      callRenderInDEV.bind(null, instance),
+    ) as any;
   } else {
     nextChildren = instance.render();
   }
@@ -2737,6 +2772,16 @@ export function resolveClassComponentProps(
   return newProps;
 }
 
+function createClassInstance(
+  Component: any,
+  props: any,
+  maskedContext: any,
+): any {
+  const instance = constructClassInstance(Component, props, maskedContext);
+  mountClassInstance(instance, Component, props, maskedContext);
+  return instance;
+}
+
 function renderClassComponent(
   request: Request,
   task: Task,
@@ -2748,12 +2793,12 @@ function renderClassComponent(
   const maskedContext = !disableLegacyContext
     ? getMaskedContext(Component, task.legacyContext)
     : undefined;
-  const instance = constructClassInstance(
-    Component,
-    resolvedProps,
-    maskedContext,
-  );
-  mountClassInstance(instance, Component, resolvedProps, maskedContext);
+  const instance = __DEV__
+    ? runInDebugTaskDEV(
+        task,
+        createClassInstance.bind(null, Component, resolvedProps, maskedContext),
+      )
+    : createClassInstance(Component, resolvedProps, maskedContext);
   finishClassComponent(
     request,
     task,
@@ -3039,7 +3084,9 @@ function renderContextConsumer(
   }
 
   const newValue = readContext(context);
-  const newChildren = render(newValue);
+  const newChildren = __DEV__
+    ? runInDebugTaskDEV(task, render.bind(null, newValue))
+    : render(newValue);
   if (request.aborted) {
     // eslint-disable-next-line no-throw-literal
     throw null;
@@ -3089,7 +3136,10 @@ function renderLazyComponent(
 ): void {
   let Component;
   if (__DEV__) {
-    Component = callLazyInitInDEV(lazyComponent);
+    Component = runInDebugTaskDEV(
+      task,
+      callLazyInitInDEV.bind(null, lazyComponent),
+    );
   } else {
     const payload = lazyComponent._payload;
     const init = lazyComponent._init;
@@ -3668,8 +3718,6 @@ function retryNode(request: Request, task: Task): void {
         const refProp = props.ref;
         const ref = refProp !== undefined ? refProp : null;
 
-        const debugTask: null | ConsoleTask = __DEV__ ? task.debugTask : null;
-
         const name = getComponentNameFromType(type);
         const keyOrIndex =
           key == null || key === REACT_OPTIMISTIC_KEY
@@ -3679,55 +3727,23 @@ function retryNode(request: Request, task: Task): void {
             : key;
         const keyPath = [task.keyPath, name, keyOrIndex];
         if (task.replay !== null) {
-          if (debugTask) {
-            debugTask.run(
-              replayElement.bind(
-                null,
-                request,
-                task,
-                keyPath,
-                name,
-                keyOrIndex,
-                childIndex,
-                type,
-                props,
-                ref,
-                task.replay,
-              ),
-            );
-          } else {
-            replayElement(
-              request,
-              task,
-              keyPath,
-              name,
-              keyOrIndex,
-              childIndex,
-              type,
-              props,
-              ref,
-              task.replay,
-            );
-          }
+          replayElement(
+            request,
+            task,
+            keyPath,
+            name,
+            keyOrIndex,
+            childIndex,
+            type,
+            props,
+            ref,
+            task.replay,
+          );
           // No matches found for this node. We assume it's already emitted in the
           // prelude and skip it during the replay.
         } else {
           // We're doing a plain render.
-          if (debugTask) {
-            debugTask.run(
-              renderElement.bind(
-                null,
-                request,
-                task,
-                keyPath,
-                type,
-                props,
-                ref,
-              ),
-            );
-          } else {
-            renderElement(request, task, keyPath, type, props, ref);
-          }
+          renderElement(request, task, keyPath, type, props, ref);
         }
         return;
       }
