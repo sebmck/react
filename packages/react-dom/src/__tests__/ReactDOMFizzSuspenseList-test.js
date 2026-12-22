@@ -392,7 +392,8 @@ describe('ReactDOMFizzSuspenseList', () => {
     const bufferedContent = buffer;
     buffer = '';
 
-    assertLog(['A', 'B', 'C', 'Loading A', 'Loading B', 'Loading C']);
+    // All of it is ready right away, so no fallback is rendered.
+    assertLog(['A', 'B', 'C']);
 
     expect(bufferedContent).toMatchInlineSnapshot(
       `"<div><!--$--><span>A</span><!--/$--><!--$--><span>B</span><!--/$--><!--$--><span>C</span><!--/$--></div>"`,
@@ -1533,6 +1534,35 @@ describe('ReactDOMFizzSuspenseList', () => {
 
         container.innerHTML = '';
         expect(await prerender(app, null)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+      });
+
+      // @gate enableSuspenseList
+      it(`doesn't wait for a boundary in a fallback that isn't used (${revealOrder})`, async () => {
+        const app = (
+          <div>
+            {list([
+              <Suspense key="A" fallback={row('Loading A')}>
+                <p title="A" />
+              </Suspense>,
+              row('B'),
+              row('C', 1),
+            ])}
+          </div>
+        );
+        const postponed = await prerender(app, null, true);
+        expect(postponed).not.toBe(null);
+        stage = 1;
+        expect(await prerender(app, postponed)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+
+        container.innerHTML = '';
+        expect(await prerender(app, null)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+
+        container.innerHTML = '';
+        restartStream();
+        await renderAll(app);
         expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
       });
 

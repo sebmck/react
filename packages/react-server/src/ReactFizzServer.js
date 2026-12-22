@@ -1745,6 +1745,9 @@ function renderSuspenseBoundary(
     const parentAbortSet = task.abortSet;
     addFallbackAbortSet(parentAbortSet, fallbackAbortSet);
     task.abortSet = fallbackAbortSet;
+    // The row waits for the content. The fallback might never be written, and then
+    // neither are the boundaries in it.
+    task.row = null;
     try {
       renderNode(request, task, fallback, -1);
       pushSegmentFinale(
@@ -1764,6 +1767,7 @@ function renderSuspenseBoundary(
       throw thrownValue;
     } finally {
       task.abortSet = parentAbortSet;
+      task.row = prevRow;
       task.blockedSegment = parentSegment;
       task.blockedPreamble = parentPreamble;
       task.keyPath = prevKeyPath;
@@ -1928,7 +1932,7 @@ function renderSuspenseBoundary(
       ),
       task.context,
       task.treeContext,
-      task.row,
+      null, // Same as in a prerender. The row only waits for the content.
       replaceSuspenseComponentStackWithSuspenseFallbackStack(
         task.componentStack,
       ),
@@ -2103,7 +2107,7 @@ function replaySuspenseBoundary(
     ),
     task.context,
     task.treeContext,
-    task.row,
+    null, // Same as in renderSuspenseBoundary.
     replaceSuspenseComponentStackWithSuspenseFallbackStack(task.componentStack),
     __DEV__ ? task.debugTask : null,
   );
@@ -2620,6 +2624,9 @@ function renderSuspenseList(
     renderNodeDestructive(request, task, children, -1);
     if (--newRow.pendingTasks === 0) {
       finishSuspenseListRow(request, newRow);
+    } else {
+      // If only its boundaries are left, they don't need their fallbacks.
+      tryToResolveTogetherRow(request, newRow);
     }
     task.keyPath = prevKeyPath;
     task.row = prevRow;
