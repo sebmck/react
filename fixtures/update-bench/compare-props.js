@@ -456,6 +456,10 @@ function runElement(version, seed) {
         target.focus?.();
       }
       const type = pick(EVENTS);
+      if (type === 'reset' && target.localName !== 'form') {
+        // Browsers only send this one to forms.
+        continue;
+      }
       const event = createEvent(window, random, pick, type, container);
       runStep(
         () => {
@@ -508,7 +512,12 @@ async function loadVersion(build) {
   virtualConsole.removeAllListeners();
   virtualConsole.on('error', () => {});
   window.addEventListener('error', event => {
-    warnings.push(`uncaught: ${event.message}`);
+    // This has the name of a variable in React, which is different in each build.
+    const message = event.message.replace(
+      /\S+ is not a function/,
+      'a listener is not a function'
+    );
+    warnings.push(`uncaught: ${message}`);
     event.preventDefault();
   });
   window.eval(text);
