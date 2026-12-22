@@ -21,6 +21,28 @@ function findBuilds(folders) {
   });
 }
 
+// Finds the file that a bundler gets for an import. It's not the same as in Node,
+// which doesn't use the ES modules.
+function resolveInBuild(build, request) {
+  const [name, ...rest] = request.split('/');
+  const folder = path.join(build.root, name);
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(folder, 'package.json'), 'utf8')
+  );
+  let target = manifest.exports?.[['.', ...rest].join('/')];
+  while (typeof target === 'object') {
+    target =
+      target[
+        Object.keys(target).find(condition =>
+          ['module', 'production', 'default'].includes(condition)
+        )
+      ];
+  }
+  return target === undefined
+    ? require.resolve(path.join(build.root, request))
+    : path.join(folder, target);
+}
+
 // Bundles a file of this fixture with the React of one build.
 async function bundleWithBuild(build, file, options) {
   const result = await esbuild.build({
@@ -38,7 +60,7 @@ async function bundleWithBuild(build, file, options) {
         setup(bundler) {
           bundler.onResolve(
             {filter: /^(react|react-dom|scheduler)(\/|$)/},
-            args => ({path: require.resolve(path.join(build.root, args.path))})
+            args => ({path: resolveInBuild(build, args.path)})
           );
         },
       },

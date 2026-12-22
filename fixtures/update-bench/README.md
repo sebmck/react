@@ -20,7 +20,7 @@ yarn build-react /tmp/before main
 yarn build-react /tmp/after
 ```
 
-The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build.
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
 
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install.
 
@@ -35,8 +35,10 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn memory /tmp/before /tmp/after` | The memory that 10,000 rows take when mounted, updated, paused in the middle of a render, interrupted repeatedly, and unmounted. |
 | `yarn interruptions /tmp/before /tmp/after` | How long a page takes to open in a transition, with and without someone typing, and how often its components render. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
-| `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
+| `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app that only uses `createRoot`, and in one that only uses `hydrateRoot`, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
+
+`yarn check-es-modules /tmp/after` checks that an app gets one copy of React, no matter how it and its libraries import it. It needs a build with the development and the production files. It skips bundlers that aren't installed, and says which. To include Vite, add a folder that has it in `node_modules`.
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
 
