@@ -852,6 +852,64 @@ describe('ReactResumingRegressions', () => {
     expect(refB.current).not.toBe(null);
   });
 
+  it.each(['pauses', 'suspends'])(
+    'shows what a generator component returned if the render %s after it',
+    async kind => {
+      let setCount;
+      function* Generator({count}) {
+        yield <b key="count">{count}</b>;
+        yield 'text';
+      }
+      const Lazy = React.lazy(async () => ({default: () => 'lazy'}));
+      function Rest({count}) {
+        Scheduler.log('Rest' + count);
+        return null;
+      }
+      function App() {
+        const [count, _setCount] = useState(0);
+        setCount = _setCount;
+        return (
+          <div>
+            <p>{count > 0 && <Generator count={count} />}</p>
+            {count > 0 && kind === 'suspends' && (
+              <React.Suspense fallback="loading">
+                <Lazy />
+              </React.Suspense>
+            )}
+            <Rest count={count} />
+            <Rest count={count} />
+          </div>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      assertLog(['Rest0', 'Rest0']);
+
+      await act(async () => {
+        startTransition(() => setCount(1));
+        if (kind === 'pauses') {
+          await waitFor(['Rest1']);
+        }
+      });
+      Scheduler.unstable_clearLog();
+      const content = (
+        <p>
+          <b>1</b>text
+        </p>
+      );
+      expect(root).toMatchRenderedOutput(
+        kind === 'suspends' ? (
+          <div>
+            {content}
+            lazy
+          </div>
+        ) : (
+          <div>{content}</div>
+        ),
+      );
+    },
+  );
+
   it('updates a reader that was mounted while a finished context change was paused', async () => {
     const Context = React.createContext(0);
     let setValue;
