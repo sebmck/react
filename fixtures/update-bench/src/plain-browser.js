@@ -11,9 +11,14 @@ const os = require('os');
 const path = require('path');
 const {chromium} = require('playwright');
 
-// Playwright only says where the browser with a window is, but it may only have
-// installed the one without.
+// Chromium, or with BROWSER=chrome Google's own chrome-headless-shell in CHROME. The Chrome
+// that's installed would show up in the Dock of a Mac each time that it starts.
 function findBrowser() {
+  if (process.env.BROWSER === 'chrome') {
+    return process.env.CHROME;
+  }
+  // Playwright only says where the browser with a window is, but it may only have
+  // installed the one without.
   const [, folder, version] = chromium
     .executablePath()
     .match(/^(.*)chromium-(\d+)/);
@@ -35,6 +40,7 @@ async function waitFor(getValue) {
 }
 
 // Makes the processor of the page this many times slower, and then opens its URL.
+// Returns the version of the browser.
 async function openSlowedDown(folder, url, slowdown) {
   const portFile = path.join(folder, 'DevToolsActivePort');
   const port = await waitFor(
@@ -59,16 +65,19 @@ async function openSlowedDown(folder, url, slowdown) {
   commands.forEach(([method, params], id) =>
     socket.send(JSON.stringify({id, method, params}))
   );
+  const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+  return (await response.json()).Browser;
 }
 
 // `files` has the content for each path. The page at `/` sends its result as JSON to
-// `/`, or `{error}`. Each call starts a new browser.
+// `/`, or `{error}`. Each call starts a new browser, and adds its version as `browser`.
 async function runInPlainBrowser(files, {slowdown = 1, flags = []} = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-browser-'));
   let browser;
+  let version;
   const server = http.createServer();
   try {
-    return await new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       server.on('request', (request, response) => {
         if (request.method === 'POST') {
           let body = '';
@@ -110,9 +119,11 @@ async function runInPlainBrowser(files, {slowdown = 1, flags = []} = {}) {
         );
         browser.on('error', reject);
         browser.on('exit', () => reject(new Error('The browser stopped.')));
-        openSlowedDown(folder, `${url}/`, slowdown).catch(reject);
+        version = openSlowedDown(folder, `${url}/`, slowdown);
+        version.catch(reject);
       });
     });
+    return {...result, browser: await version};
   } finally {
     server.closeAllConnections();
     server.close();

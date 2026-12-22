@@ -8,7 +8,8 @@
 //   CPU=6        Make the processor that many times slower, like a slow phone's.
 //   ROUNDS=9     How often to run each scenario with each build. Always in a new
 //                browser.
-//   JSON=<file>  Also write down every run.
+//   JSON=<file>  Also write down every run, and the version of the browser.
+//   BROWSER=chrome CHROME=<file>   Use Google's chrome-headless-shell, not Chromium.
 //
 // Each scenario has two times. `done` is when the change is in the document, which is
 // React and the app. `painted` is when the browser has also done its part of it: the
@@ -295,6 +296,10 @@ async function main() {
       }
       printResults(builds, runs);
       compareRuns(name, builds, runs);
+      const {browser} = runs[0][0];
+      if (browser !== undefined) {
+        saveRuns('browser', builds, Array(builds.length).fill([browser]));
+      }
       runs.forEach((ofBuild, i) =>
         loops[i].push(...ofBuild.map(({loop}) => loop).filter(Boolean))
       );
