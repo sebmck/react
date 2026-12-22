@@ -657,12 +657,12 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 
 These are in React today, and we found them while working on this. The next section has the ones that people reported. We're still checking which others belong here.
 
-- An error in an action only shows once all other actions are done, or never if the action calls `start` after an `await`.
-- Elements keep the names they had during a view transition.
-- A boundary is animated in a view transition if only a `ref` changed.
+- One slow action [holds back all others](https://github.com/sebmck/react/commit/6dacda8c08) and every navigation, and one that never finishes stops them for good.
+- An error [only shows once all actions are done](https://github.com/sebmck/react/commit/7edf808765). If the action calls `start` after an `await`, its error [is lost](https://github.com/sebmck/react/commit/42a4cb1894).
+- Elements [keep the names](https://github.com/sebmck/react/commit/4f62c0f0d2) they had during a view transition.
+- A boundary is animated in a view transition [if only a `ref` changed](https://github.com/sebmck/react/commit/29a853d967).
 - If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. That's very rare in React today.
-- Filling a long nested list gets slow much faster than the list gets longer: 16,000 rows take 210 ms, and here 4.3.
-- Elements keep the previous version of everything in them in memory after an update.
+- Filling a list [gets slow much faster](https://github.com/sebmck/react/commit/16a0f24dd6) than the list gets longer: 16,000 rows take 210 ms, and here 4.3.
 
 ## 🩹 React issues that this fixes
 
