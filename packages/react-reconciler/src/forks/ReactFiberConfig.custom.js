@@ -91,6 +91,8 @@ export const setCurrentUpdatePriority = $$$config.setCurrentUpdatePriority;
 export const getCurrentUpdatePriority = $$$config.getCurrentUpdatePriority;
 export const resolveUpdatePriority = $$$config.resolveUpdatePriority;
 export const trackSchedulerEvent = $$$config.trackSchedulerEvent;
+// Optional.
+export const scheduleBeforePaint = $$$config.scheduleBeforePaint;
 export const resolveEventType = $$$config.resolveEventType;
 export const resolveEventTimeStamp = $$$config.resolveEventTimeStamp;
 export const shouldAttemptEagerTransition =

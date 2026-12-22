@@ -808,6 +808,12 @@ const localRequestAnimationFrame =
     ? requestAnimationFrame
     : scheduleTimeout;
 
+// Null if there's nothing to paint, such as in some tests.
+export const scheduleBeforePaint: null | ((callback: () => void) => mixed) =
+  typeof requestAnimationFrame === 'function'
+    ? callback => localRequestAnimationFrame(callback)
+    : null;
+
 export {getClosestInstanceFromNode as getInstanceFromNode};
 
 export function preparePortalMount(portalInstance: Instance): void {

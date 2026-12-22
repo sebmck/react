@@ -585,6 +585,15 @@ export function pauseRender(
     fiber.child = primaryChild;
     fiber.memoizedState = null;
     fiber.flags = checkpoint.flags & ~flagsOfSuspended;
+    if (
+      __DEV__ &&
+      fiber.alternate === null &&
+      (fiber.flags & Placement) !== NoFlags
+    ) {
+      // It's gone since something suspended, and the parent may not render again.
+      // Without it, Strict Mode doesn't run the effects in here twice.
+      fiber.flags |= PlacementDEV;
+    }
     fiber.subtreeFlags = NoFlags;
     fiber.childLanes = checkpoint.childLanes;
     if (enableProfilerTimer) {
