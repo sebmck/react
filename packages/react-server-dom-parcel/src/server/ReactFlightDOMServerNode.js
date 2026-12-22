@@ -451,6 +451,11 @@ export function prerenderToNodeStream(
         read() {
           startFlowing(request, writable);
         },
+        destroy(error, callback) {
+          stopFlowing(request);
+          abort(request, error === null ? undefined : error);
+          callback(error);
+        },
       });
       const writable = createFakeWritableFromNodeReadable(readable);
       resolve({prelude: readable});

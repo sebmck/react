@@ -130,6 +130,11 @@ function prerenderToNodeStream(
         read() {
           startFlowing(request, writable);
         },
+        destroy(error, callback) {
+          stopFlowing(request);
+          abort(request, error === null ? undefined : error);
+          callback(error);
+        },
       });
       const writable = createFakeWritableFromReadable(readable);
 
@@ -286,6 +291,11 @@ function resumeAndPrerenderToNodeStream(
       const readable: Readable = new Readable({
         read() {
           startFlowing(request, writable);
+        },
+        destroy(error, callback) {
+          stopFlowing(request);
+          abort(request, error === null ? undefined : error);
+          callback(error);
         },
       });
       const writable = createFakeWritableFromReadable(readable);
