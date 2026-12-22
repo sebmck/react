@@ -160,8 +160,14 @@ function checkTree(devTools) {
           ['type', version.type !== info.type],
           ['key', version.key !== info.key],
           ['props', !hasSameValues(version.memoizedProps, info.props)],
-          // React changes the one of a view transition after the commit.
-          ['state', version.memoizedState !== info.state && info.kind !== 30],
+          // React changes the one of a view transition after the commit, and the one of a
+          // form when someone submits it. DevTools don't show those.
+          [
+            'state',
+            version.memoizedState !== info.state &&
+              info.kind !== 30 &&
+              info.kind !== 5,
+          ],
         ].find(([, isDifferent]) => isDifferent);
         if (difference !== undefined) {
           const name = info.type && (info.type.name || info.type);
