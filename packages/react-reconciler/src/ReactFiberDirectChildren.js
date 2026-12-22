@@ -501,14 +501,15 @@ export function commitRemoved(
       -(removed.treeBaseDuration as any),
     );
   }
-  if (getRemovalKind(removed) === CanRemoveWithEffects) {
-    commitDirectDeletion(removed, parent);
-  } else {
+  if (getRemovalKind(removed) === CanRemove) {
     const hostParent: Fiber = getHostParentInList(
       parent,
       parentWithFiber,
     ) as any;
     removeHostNodes(parent, removed, hostParent);
+  } else {
+    // It has effects, or got an update since it rendered.
+    commitDirectDeletion(removed, parent);
   }
   removedTrees.push(removed);
 }
