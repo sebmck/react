@@ -1565,9 +1565,10 @@ function giveUpdatesToOwners(): void {
   while (update !== null) {
     const {next} = update;
     let child = update.fiber;
-    let work = null;
-    while ((work = getBegunWork(child.return as any)) === null) {
+    let work = getBegunWork(child.return as any);
+    while (work === null) {
       child = child.return as any;
+      work = getBegunWork(child.return as any);
     }
     update.child =
       child === update.fiber

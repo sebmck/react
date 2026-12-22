@@ -3173,13 +3173,12 @@ export function mountDirectly(fiber: Fiber): boolean {
   }
   resetSuspendedWorkLoopOnUnwind(unit);
   keepMounts(rendered);
-  while (true) {
+  while (unit !== fiber) {
     unwindInterruptedWork(null, unit, entangledRenderLanes);
-    if (unit === fiber) {
-      return false;
-    }
     unit = unit.return as any;
   }
+  unwindInterruptedWork(null, fiber, entangledRenderLanes);
+  return false;
 }
 
 function replaySuspendedUnitOfWork(unitOfWork: Fiber): void {
