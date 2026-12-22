@@ -30,6 +30,7 @@ All of these are in [Experiments](#experiments), with the answers we have.
 - [Use it in your app](#use-it-in-your-app)
 - [This has to stay React](#this-has-to-stay-react)
 - [Goal](#goal)
+- [Milestones](#milestones)
 - [Not in scope](#not-in-scope)
 - [Priorities](#priorities)
 - [How it works](#how-it-works)
@@ -92,6 +93,25 @@ These are the ways to get there. The first started this branch, and the others b
 - **Keep less in memory.** Most fibers are for plain elements like `<b>`, which have nothing to remember. They may not need one at all.
 - **Simplify the rest of what ships.** That's events, properties, forms, hydration, scheduling and everything else in `react-dom/client`, also if it's older than this branch.
 - **Solve what wasn't possible before.** Several problems that people have with React may have an answer now, see [Experiments](#experiments).
+
+## Milestones
+
+When the branch got somewhere, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
+
+| When          | Commit                                                                             | What                                                               | Metric                                                                                                                                       |
+| ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dec 19, 00:55 | [`31ed0e3`](https://github.com/sebmck/react/commit/31ed0e357c)                     | An interrupted render continues instead of starting over           | 2,000 rows interrupted 8 times: 2,000 component calls instead of 9,992                                                                       |
+| Dec 19, 05:22 | [`a8e0fa0`](https://github.com/sebmck/react/commit/a8e0fa0016)                     | Every node has one permanent fiber                                 | Updating one of 10,000 rows: 0.02 ms instead of 0.48. 42% less memory after updating all of them, but that update took 8.2 ms instead of 6.4 |
+| Dec 19, 08:25 | [`1792105`](https://github.com/sebmck/react/commit/1792105749)                     | Both work together                                                 |                                                                                                                                              |
+| Dec 19, 16:19 | [`adcb519`](https://github.com/sebmck/react/commit/adcb51928d)                     | Plain elements update without a temporary fiber                    | Updating all 10,000 rows is faster than in React today for the first time, by 9%                                                             |
+| Dec 20, 05:05 | [`ccd916d`](https://github.com/sebmck/react/commit/ccd916da07)                     | An update goes straight to the only child with work                | Updating one of 10,000 rows: 0.004 ms instead of 0.03 before                                                                                 |
+| Dec 20, 14:33 | [`66804d5`](https://github.com/sebmck/react/commit/66804d5937)                     | Content that waits for data doesn't render over and over           | The main thread was 96% busy before, for a page that looked done                                                                             |
+| Dec 21, 03:58 | [`9140a8c`](https://github.com/sebmck/react/commit/9140a8c73d)                     | Components render while their parent's children are compared       | 4,000 rows that are split into components update in 22 to 44% less time than in React today                                                  |
+| Dec 21, 21:52 | [`08d4df2`](https://github.com/sebmck/react/commit/08d4df26e1)                     | The flags are gone, so there's only one way to update              |                                                                                                                                              |
+| Dec 22, 01:51 | [`c1b94d3`](https://github.com/sebmck/react/commit/c1b94d35b5)                     | Interruptions don't add up in memory                               | 10,000 rows after 10 interruptions: 22 MB instead of 73 before. React today needs 21                                                         |
+| Dec 22, 03:10 | [`4864af3`](https://github.com/sebmck/react/commit/4864af3ae7)                     | What T3 Code found is fixed                                        | `setState` in a component with 1,200 hooks: 58 ns instead of 2,382 before. React today needs 227                                             |
+| Dec 22, 03:40 | [Release](https://github.com/sebmck/react/releases/tag/one-update-path-e9f3e9fd74) | The first packages that an app can install                         | `react-dom/client` is 90.5 KB in an app. React today is 77.0                                                                                 |
+| Dec 22, 03:52 | [`dcb2d48`](https://github.com/sebmck/react/commit/dcb2d48ec2)                     | The first pull request from someone else is merged, by Suvesh Moza |                                                                                                                                              |
 
 ## Not in scope
 
@@ -168,12 +188,15 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 ### In progress
 
-| Work                                                                             | State                           |
-| -------------------------------------------------------------------------------- | ------------------------------- |
-| Bundle size                                                                      | 0.4 KB saved so far, not merged |
-| Mounting, hydrating and moving: what's still slower than it could be             | Measuring                       |
-| An extra view transition if an urgent update hides what another one was changing | Open                            |
-| Random apps for hydration                                                        | Being written                   |
+| Work                                                                             | State                                                                                              |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Bundle size, on three branches                                                   | The largest savings are 3.2 KB in React DOM and 2.3 KB in the reconciler. Being tested, not merged |
+| Mounting, hydrating and moving: what's still slower than it could be             | Measuring                                                                                          |
+| An extra view transition if an urgent update hides what another one was changing | Open                                                                                               |
+| Random apps for hydration                                                        | Written, being tested                                                                              |
+| ES modules in the same packages, so that apps only ship what they use            | They work, and are being tested                                                                    |
+| DevTools that work with this branch, and released ones that don't attach to it   | Being tested                                                                                       |
+| Faster tests and builds                                                          | Being looked into                                                                                  |
 
 ### Known gaps
 
@@ -348,10 +371,10 @@ Several people or agents can work on this at once:
   python3 fixtures/update-bench/run.py timing node fixtures/update-bench/rows.js /tmp/before /tmp/after
   ```
 
-  Keep each command under 5 minutes, because a timing run waits for all of them, and everyone waits for a timing run. Those are stopped after 4 minutes. Use `low` instead of `heavy` for experiments, so that bugs, size and speed go first.
+  Keep each command under 5 minutes, because a timing run waits for all of them, and everyone waits for a timing run. Those are stopped after 4 minutes. Use `low` instead of `heavy` for experiments, so that bugs, size and speed go first. `URGENT=1` in front goes before everyone who waits, for example for a bug in a release.
 
 - **Review before merging.** Check the main claim of a report yourself, then the change against the [priorities](#priorities). The measurement can be right and the explanation wrong.
-- **Change this file with the work.** A finished task updates [Status](#status), and an idea that failed goes in [Ideas](#ideas).
+- **Change this file with the work.** A finished task updates [Status](#status), and [Milestones](#milestones) if it's a big step. An idea that failed goes in [Ideas](#ideas).
 
 ## How to help
 
