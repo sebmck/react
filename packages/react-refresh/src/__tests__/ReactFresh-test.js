@@ -4779,6 +4779,34 @@ describe('ReactFresh', () => {
     }
   });
 
+  it('can add the first effect below a condition without a warning', async () => {
+    if (__DEV__) {
+      await render(() => {
+        function Hello() {
+          return 'A';
+        }
+        $RefreshReg$(Hello, 'Hello');
+        $RefreshSig$(Hello, 'useEffect{}');
+        return Hello;
+      });
+      const log = [];
+      // Hooks below a return count as well, so the signature is the same.
+      await patch(() => {
+        function Hello() {
+          React.useEffect(() => {
+            log.push('effect');
+          }, []);
+          return 'B';
+        }
+        $RefreshReg$(Hello, 'Hello');
+        $RefreshSig$(Hello, 'useEffect{}');
+        return Hello;
+      });
+      expect(container.textContent).toBe('B');
+      expect(log).toEqual(['effect']);
+    }
+  });
+
   // This simulates the scenario in https://github.com/react/react/issues/20100
   it('does not block DevTools when an unsupported legacy renderer is injected', () => {
     if (__DEV__) {

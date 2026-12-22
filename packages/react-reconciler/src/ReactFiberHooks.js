@@ -632,6 +632,48 @@ export function renderWithHooks<Props, SecondArg>(
   return children;
 }
 
+function checkIfEffectsWereAddedInDEV(
+  current: Fiber | null,
+  workInProgress: Fiber,
+): void {
+  if (__DEV__) {
+    if (
+      current === null ||
+      (current.flags & StaticMaskEffect) ===
+        (workInProgress.flags & StaticMaskEffect)
+    ) {
+      return;
+    }
+    if (current.type !== workInProgress.type) {
+      // Someone just added the effect, and the component was hot reloaded.
+      return;
+    }
+    const hookTypes = hookTypesDev;
+    if (current._debugHookTypes === null && hookTypes !== null) {
+      // There were no Hooks at all, so nothing has compared them yet.
+      hookTypesDev = [];
+      hookTypesUpdateIndexDev = 0;
+      warnOnHookMismatchInDev(hookTypes[0]);
+      return;
+    }
+    if (
+      didWarnAboutMismatchedHooksForComponent.has(
+        getComponentNameFromFiber(workInProgress),
+      )
+    ) {
+      return;
+    }
+    // A static flag must not be added or removed after the first render. If this
+    // fires, it suggests that we incorrectly reset the static flags in some
+    // other part of the codebase. This has happened before, for example, in the
+    // SuspenseList implementation.
+    console.error(
+      'Internal React error: Expected static flag was missing. Please ' +
+        'notify the React team.',
+    );
+  }
+}
+
 function finishRenderingHooks<Props, SecondArg>(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -639,6 +681,7 @@ function finishRenderingHooks<Props, SecondArg>(
 ): void {
   if (__DEV__) {
     workInProgress._debugHookTypes = hookTypesDev;
+    checkIfEffectsWereAddedInDEV(current, workInProgress);
     // Stash the thenable state for use by DevTools.
     if (workInProgress.dependencies === null) {
       if (thenableState !== null) {
@@ -673,21 +716,6 @@ function finishRenderingHooks<Props, SecondArg>(
     currentHookNameInDev = null;
     hookTypesDev = null;
     hookTypesUpdateIndexDev = -1;
-
-    // Confirm that a static flag was not added or removed since the last
-    // render. If this fires, it suggests that we incorrectly reset the static
-    // flags in some other part of the codebase. This has happened before, for
-    // example, in the SuspenseList implementation.
-    if (
-      current !== null &&
-      (current.flags & StaticMaskEffect) !==
-        (workInProgress.flags & StaticMaskEffect)
-    ) {
-      console.error(
-        'Internal React error: Expected static flag was missing. Please ' +
-          'notify the React team.',
-      );
-    }
   }
 
   didScheduleRenderPhaseUpdate = false;
