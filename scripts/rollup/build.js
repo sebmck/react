@@ -34,6 +34,7 @@ const {
   isESModuleOfApp,
   addExports,
   writeESModuleEntries,
+  checkWhatBundlersLeaveOut,
 } = require('./es-modules');
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
@@ -685,6 +686,7 @@ async function createBundle(bundle, bundleType) {
       if (usesRolldown(bundle, bundleType)) {
         await buildWithRolldown(rollupConfig, mainOutputPath, format);
         writeESModuleEntries(mainOutputPath, bundle.entry);
+        await checkWhatBundlersLeaveOut(mainOutputPath, bundle.entry);
       } else {
         const result = await rollup.rollup(rollupConfig);
         await result.write(rollupOutputOptions);
