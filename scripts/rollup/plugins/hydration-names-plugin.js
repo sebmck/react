@@ -8,7 +8,7 @@ const START = 'function createHydrationImplementation(';
 
 // An app that never hydrates doesn't have the code for it, but it has every call to it
 // with its name, and minifiers don't shorten the names of properties. Nothing else uses
-// these, so the ES modules have numbers instead.
+// these, so the ES modules have short names instead.
 module.exports = function shortenHydrationNames() {
   const source = fs.readFileSync(
     path.join(
@@ -30,7 +30,7 @@ module.exports = function shortenHydrationNames() {
           /^( {4})(\w+)(,?)$/gm,
           (line, space, name, comma) =>
             missing.delete(name)
-              ? `${space}${names.indexOf(name)}: ${name}${comma}`
+              ? `${space}h${names.indexOf(name)}: ${name}${comma}`
               : line
         );
         if (missing.size > 0) {
@@ -42,7 +42,7 @@ module.exports = function shortenHydrationNames() {
         if (!names.includes(name)) {
           throw new Error(`${name} isn't in ${IMPLEMENTATION}.`);
         }
-        return `hydration[${names.indexOf(name)}]`;
+        return `hydration.h${names.indexOf(name)}`;
       });
     },
   };
