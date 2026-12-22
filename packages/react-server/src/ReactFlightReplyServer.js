@@ -728,15 +728,16 @@ function reviveModel(
             reference !== undefined && key.indexOf(':') === -1
               ? reference + ':' + key
               : undefined;
+          const oldValue = value[key];
           const newValue = reviveModel(
             response,
             value,
             key,
-            value[key],
+            oldValue,
             childRef,
             null, // The array context resets when we're entering a non-array
           );
-          if (newValue !== undefined) {
+          if (newValue !== undefined || oldValue === '$undefined') {
             // $FlowFixMe[cannot-write]
             value[key] = newValue;
           } else {
@@ -1764,11 +1765,12 @@ function parseModelString(
       }
       case 'K': {
         // FormData
-        const stringId = value.slice(2);
+        // The reference has the id in hex, but the keys have it in decimal.
+        const id = parseInt(value.slice(2), 16);
 
         // Use the special marker from the Client to distinguish keys that should
         // be consumed by referenced FormData.
-        const formPrefix = response._prefix + '_' + stringId + '_';
+        const formPrefix = response._prefix + '_' + id + '_';
         return consumeBackingEntries(response._formData, formPrefix);
       }
       case 'i': {

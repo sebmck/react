@@ -193,4 +193,56 @@ describe('ReactFlight', () => {
         '\n    in <stack>',
     ]);
   });
+
+  it('can render code from the compiler', async () => {
+    // Simulate the condition resolution
+    const {c} = require('react/compiler-runtime.react-server');
+    function App({name}) {
+      const $ = c(2);
+      let t0;
+      if ($[0] !== name) {
+        t0 = 'Hello ' + name;
+        $[0] = name;
+        $[1] = t0;
+      } else {
+        t0 = $[1];
+      }
+      return t0;
+    }
+    const errors = [];
+    const transport = ReactNoopFlightServer.render(
+      ReactServer.createElement(App, {name: 'Seb'}),
+      {
+        onError(error) {
+          errors.push(error);
+        },
+      },
+    );
+    expect(errors).toEqual([]);
+    expect(
+      transport.map(chunk => Buffer.from(chunk).toString()).join(''),
+    ).toContain('"Hello Seb"');
+  });
+
+  // @gate experimental
+  it('can call startTransition', () => {
+    const calls = [];
+    function App() {
+      ReactServer.startTransition(() => {
+        calls.push('outer');
+        ReactServer.startTransition(async () => {
+          calls.push('inner');
+        });
+      });
+      return 'done';
+    }
+    const errors = [];
+    ReactNoopFlightServer.render(ReactServer.createElement(App), {
+      onError(error) {
+        errors.push(error);
+      },
+    });
+    expect(errors).toEqual([]);
+    expect(calls).toEqual(['outer', 'inner']);
+  });
 });

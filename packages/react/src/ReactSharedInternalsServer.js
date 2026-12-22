@@ -10,6 +10,8 @@
 import type {Dispatcher} from 'react-reconciler/src/ReactInternalTypes';
 import type {AsyncDispatcher} from 'react-reconciler/src/ReactInternalTypes';
 
+import type {Transition} from './ReactStartTransition';
+
 import type {
   Reference,
   TaintEntry,
@@ -28,6 +30,9 @@ import {enableTaint} from 'shared/ReactFeatureFlags';
 export type SharedStateServer = {
   H: null | Dispatcher, // ReactCurrentDispatcher for Hooks
   A: null | AsyncDispatcher, // ReactCurrentCache for Cache
+  // Only startTransition uses these. It just calls the function here.
+  T: null | Transition,
+  S: null,
 
   // enableTaint
   TaintRegistryObjects: WeakMap<Reference, string>,
@@ -36,6 +41,8 @@ export type SharedStateServer = {
   TaintRegistryPendingRequests: Set<RequestCleanupQueue>,
 
   // DEV-only
+
+  asyncTransitions: number,
 
   // ReactDebugCurrentFrame
   getCurrentStack: null | (() => string),
@@ -49,6 +56,8 @@ export type RendererTask = boolean => RendererTask | null;
 const ReactSharedInternals: SharedStateServer = {
   H: null,
   A: null,
+  T: null,
+  S: null,
 } as any;
 
 if (enableTaint) {
@@ -60,6 +69,7 @@ if (enableTaint) {
 }
 
 if (__DEV__) {
+  ReactSharedInternals.asyncTransitions = 0;
   // Stack implementation injected by the current renderer.
   ReactSharedInternals.getCurrentStack = null as null | (() => string);
   ReactSharedInternals.recentlyCreatedOwnerStacks = 0;

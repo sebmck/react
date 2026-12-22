@@ -598,7 +598,29 @@ function decodeReplyFromBusboy<T>(
     }
   }
 
-  busboyStream.on('field', (name, value) => {
+  function fail(error: mixed) {
+    if (!closed) {
+      closed = true;
+      head = tail = null;
+      // $FlowFixMe[incompatible-type] types Error and mixed are incompatible
+      reportGlobalError(response, error);
+    }
+  }
+
+  function failAtLimit() {
+    const error = new Error(
+      'The arguments of a Server Function are larger than a limit that was ' +
+        'passed to Busboy, so a part of them is missing.',
+    );
+    fail(error);
+    busboyStream.destroy(error);
+  }
+
+  busboyStream.on('field', (name, value, {nameTruncated, valueTruncated}) => {
+    if (nameTruncated || valueTruncated) {
+      failAtLimit();
+      return;
+    }
     if (tail !== null) {
       // A file is in flight; queue the field on the tail (most recent) pending
       // file so it resolves after that file, preserving payload order.
@@ -650,6 +672,12 @@ function decodeReplyFromBusboy<T>(
       busboyStream.destroy(error);
     });
     value.on('end', () => {
+      // Busboy sets this if the file was larger than the limit. We don't use its
+      // "limit" event, because Busboy can't be destroyed while it emits that.
+      if ((value as any).truncated) {
+        failAtLimit();
+        return;
+      }
       pendingFile.complete = true;
       flush();
     });
@@ -657,22 +685,18 @@ function decodeReplyFromBusboy<T>(
   busboyStream.on('finish', () => {
     bodyFinished = true;
     flush();
-    if (!closed) {
-      // Invariant: busboy delays 'finish' until every file's 'end' event has
-      // fired, so the flush above should always close the response.
-      reportGlobalError(
-        response,
-        new Error('Reply finished with incomplete file part.'),
-      );
-    }
+    // Invariant: busboy delays 'finish' until every file's 'end' event has
+    // fired, so the flush above should always close the response.
+    fail(new Error('Reply finished with incomplete file part.'));
   });
-  busboyStream.on('error', err => {
-    reportGlobalError(
-      response,
-      // $FlowFixMe[incompatible-call] types Error and mixed are incompatible
-      // $FlowFixMe[incompatible-type]
-      err,
-    );
+  // There's no event for the "parts" limit here, because Busboy also emits it if
+  // there are exactly as many parts as allowed.
+  busboyStream.on('fieldsLimit', failAtLimit);
+  busboyStream.on('filesLimit', failAtLimit);
+  busboyStream.on('error', fail);
+  busboyStream.on('close', () => {
+    // Busboy can be destroyed before it's done and without an error.
+    fail(new Error('Connection closed.'));
   });
   return getRoot(response);
 }

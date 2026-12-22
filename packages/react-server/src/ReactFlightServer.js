@@ -796,6 +796,39 @@ function cleanupTaintQueue(request: Request): void {
   cleanupQueue.length = 0;
 }
 
+// Async work that was started during the render, like a timer, can keep the
+// request in memory long after it's done. So we let go of everything that isn't
+// needed anymore. The cache stays, because that work can still read it.
+function releaseRequest(request: Request): void {
+  request.onError = defaultErrorHandler;
+  request.onAllReady = noop;
+  request.onFatalError = noop;
+  request.writtenServerReferences = new Map();
+  request.writtenObjects = new WeakMap();
+  if (__DEV__) {
+    request.writtenDebugObjects = new WeakMap();
+  }
+}
+
+// Once an aborted render is done nothing else is serialized. We can't wait until
+// everything is written like for other renders, because that never happens if
+// the stream was cancelled.
+function cleanupTaintQueueAfterAbort(request: Request): void {
+  if (enableTaint) {
+    if (__DEV__) {
+      const deferredDebugObjects = request.deferredDebugObjects;
+      if (
+        deferredDebugObjects !== null &&
+        deferredDebugObjects.retained.size > 0
+      ) {
+        // The client can still ask for these through the debug channel.
+        return;
+      }
+    }
+    cleanupTaintQueue(request);
+  }
+}
+
 export type RequestContext = <R>(
   callback: (request: Request) => R,
   request: Request,
@@ -3907,8 +3940,9 @@ function copyObjectForTee(
       if (teeChild === NEEDS_DECODE) {
         teeChild = teeDispatcher.d(tee, copy, key, resolvedChild as any);
       }
-      // The client deletes keys whose value is undefined.
-      if (teeChild !== undefined) {
+      // Like on the client, a key is only kept if its value is there or if it was
+      // undefined from the beginning.
+      if (teeChild !== undefined || resolvedChild === '$undefined') {
         copy[key] = teeChild;
       }
     }
@@ -5584,11 +5618,13 @@ function serializeDebugErrorValue(
       const errorsId = outlineDebugModel(request, counter, errors);
       errorInfo.errors = serializeByValueID(errorsId);
     }
-    // +1 compared to the stack alone since errorInfo itself also counts
-    // against the limit.
+    // Nothing in here can be deferred, because the client needs all of it to
+    // create the Error. Strings count too if they're large. So that's errorInfo,
+    // its stack, name, message and env, and for each frame the frame itself,
+    // its function name and its file name.
     const id = outlineDebugModel(
       request,
-      {objectLimit: stack.length * 2 + 2},
+      {objectLimit: stack.length * 3 + 5},
       errorInfo,
     );
     return '$Z' + id.toString(16);
@@ -8312,6 +8348,9 @@ function flushCompletedChunks(request: Request): void {
       close(request.debugDestination);
       request.debugDestination = null;
     }
+    if (request.status === CLOSED) {
+      releaseRequest(request);
+    }
   }
 }
 
@@ -8457,6 +8496,7 @@ function finishHalt(request: Request, abortedTasks: Set<Task>): void {
     const onAllReady = request.onAllReady;
     onAllReady();
     flushCompletedChunks(request);
+    cleanupTaintQueueAfterAbort(request);
   } catch (error) {
     logRecoverableError(request, error, null);
     fatalError(request, error);
@@ -8474,6 +8514,7 @@ function finishAbort(
     const onAllReady = request.onAllReady;
     onAllReady();
     flushCompletedChunks(request);
+    cleanupTaintQueueAfterAbort(request);
   } catch (error) {
     logRecoverableError(request, error, null);
     fatalError(request, error);
@@ -8524,7 +8565,17 @@ export function abort(request: Request, reason: mixed): void {
     if (enableProfilerTimer) {
       request.abortTime = performance.now();
     }
-    request.cacheController.abort(reason);
+    // Everything that's aborted has to get the same error, also what listens to
+    // the cache signal, like streams.
+    const error =
+      reason === undefined
+        ? new Error('The render was aborted by the server without a reason.')
+        : typeof reason === 'object' &&
+            reason !== null &&
+            typeof reason.then === 'function'
+          ? new Error('The render was aborted by the server with a promise.')
+          : reason;
+    request.cacheController.abort(error);
     const abortableTasks = request.abortableTasks;
     if (abortableTasks.size > 0) {
       if (request.type === PRERENDER) {
@@ -8533,18 +8584,6 @@ export function abort(request: Request, reason: mixed): void {
         abortableTasks.forEach(task => haltTask(task, request));
         scheduleWork(() => finishHalt(request, abortableTasks));
       } else {
-        const error =
-          reason === undefined
-            ? new Error(
-                'The render was aborted by the server without a reason.',
-              )
-            : typeof reason === 'object' &&
-                reason !== null &&
-                typeof reason.then === 'function'
-              ? new Error(
-                  'The render was aborted by the server with a promise.',
-                )
-              : reason;
         const digest = logRecoverableError(request, error, null);
         // When rendering we produce a shared error chunk and then
         // fulfill each task with a reference to that chunk.
@@ -8560,6 +8599,7 @@ export function abort(request: Request, reason: mixed): void {
       const onAllReady = request.onAllReady;
       onAllReady();
       flushCompletedChunks(request);
+      cleanupTaintQueueAfterAbort(request);
     }
   } catch (error) {
     logRecoverableError(request, error, null);
@@ -8672,4 +8712,7 @@ export function closeDebugChannel(request: Request): void {
   });
   completeWork(request);
   enqueueFlush(request);
+  if (request.status === ABORTING && request.destination === null) {
+    cleanupTaintQueueAfterAbort(request);
+  }
 }

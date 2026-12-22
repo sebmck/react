@@ -431,7 +431,6 @@ describe('ReactFlight', () => {
     expect(ReactNoop).toMatchRenderedOutput(null);
   });
 
-  // @gate FIXME
   it('should transport undefined object values', async () => {
     function ServerComponent(props) {
       return 'prop' in props
@@ -4559,5 +4558,92 @@ describe('ReactFlight', () => {
       Array.from(chunk, byte => new Uint8Array([byte])),
     );
     expect(await ReactNoopFlightClient.read(chunks)).toBe(text);
+  });
+
+  it('describes a value that cannot be serialized inside of an object that contains itself', async () => {
+    const object = {fn() {}};
+    object.self = object;
+    object.other = {a: object, b: object};
+    const array = [() => {}];
+    array.push(array);
+    // Every path through these is different, so there are too many to try all.
+    const nodes = [];
+    for (let i = 0; i < 30; i++) {
+      nodes.push([]);
+    }
+    nodes.forEach(node => node.push(...nodes));
+
+    const errors = [];
+    function render(model) {
+      ReactNoopFlightServer.render(model, {
+        onError(error) {
+          errors.push(error.message);
+        },
+      });
+    }
+    render(object);
+    render(array);
+    render({fn() {}, nodes});
+
+    const message =
+      'Functions cannot be passed directly to Client Components ' +
+      'unless you explicitly expose it by marking it with "use server". ' +
+      'Or maybe you meant to call this function rather than return it.\n';
+    expect(errors).toEqual([
+      message +
+        '  {fn: function fn, self: ..., other: ...}\n' +
+        '       ^^^^^^^^^^^',
+      message + '  [function, ...]\n' + '   ^^^^^^^^',
+      message + '  {fn: function fn, nodes: ...}\n' + '       ^^^^^^^^^^^',
+    ]);
+  });
+
+  it.each(['name', 'message', 'environmentName', 'function name'])(
+    'can transport a debug error without stack frames and with a large %s',
+    async field => {
+      const large = 'x'.repeat(1024);
+      const error = new Error('hi');
+      error.stack = 'Error: hi';
+      if (field === 'function name') {
+        error.stack += '\n    at ' + large + ' (/' + large + '.js:1:1)';
+      } else {
+        error[field] = large;
+      }
+
+      function App() {
+        return 'ok';
+      }
+      const transport = ReactNoopFlightServer.render({
+        root: ReactServer.createElement(App, {error}),
+      });
+      const {root} = await ReactNoopFlightClient.read(transport);
+      expect(await root).toBe('ok');
+      const info = getDebugInfo({_debugInfo: root._debugInfo});
+      expect(info).not.toBe(null);
+    },
+  );
+
+  // @gate __DEV__
+  it('turns file paths from a server on Windows into file URLs', async () => {
+    const error = new Error('hi');
+    error.stack =
+      'Error: hi\n' +
+      '    at one (C:\\my app\\index.js:10:5)\n' +
+      '    at two (d:/app/index.js:10:5)';
+    function App() {
+      throw error;
+    }
+    const transport = ReactNoopFlightServer.render(
+      ReactServer.createElement(App),
+      {onError() {}},
+    );
+    let clientError;
+    try {
+      await ReactNoopFlightClient.read(transport);
+    } catch (x) {
+      clientError = x;
+    }
+    expect(clientError.stack).toContain('file:///C:/my%20app/index.js');
+    expect(clientError.stack).toContain('file:///d:/app/index.js');
   });
 });

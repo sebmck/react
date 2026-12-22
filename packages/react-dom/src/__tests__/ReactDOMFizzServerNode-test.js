@@ -1171,4 +1171,52 @@ describe('ReactDOMFizzServerNode', () => {
     expect(output.error).toBe(undefined);
     expect(output.result).toContain('$ACTION_KEY');
   });
+
+  it('does not keep the callbacks of a finished render while async work from it is pending', async () => {
+    const {AsyncResource} = require('async_hooks');
+    const refs = [];
+    let resource;
+    function App() {
+      // Keeps the async context of the render, like a timer does.
+      resource = new AsyncResource('test');
+      return 'hi';
+    }
+    // This loads the renderer. Errors that it creates while it loads keep the
+    // functions that are being called, so that can't be the ones below.
+    ReactDOMFizzServer.renderToPipeableStream('');
+    const element = <App />;
+    async function render() {
+      const options = {};
+      [
+        'onError',
+        'onShellReady',
+        'onShellError',
+        'onAllReady',
+        'onHeaders',
+      ].forEach(name => {
+        options[name] = () => {};
+        refs.push([name, new WeakRef(options[name])]);
+      });
+      const {writable, completed, output} = getTestWritable();
+      await act(() => {
+        ReactDOMFizzServer.renderToPipeableStream(element, options).pipe(
+          writable,
+        );
+      });
+      await completed;
+      expect(output.result).toBe('hi');
+    }
+    await render();
+
+    require('v8').setFlagsFromString('--expose-gc');
+    const gc = require('vm').runInNewContext('gc');
+    for (let i = 0; i < 3; i++) {
+      await require('timers/promises').setImmediate();
+      gc();
+    }
+    expect(
+      refs.filter(([, ref]) => ref.deref() !== undefined).map(([name]) => name),
+    ).toEqual([]);
+    expect(resource).not.toBe(undefined);
+  });
 });
