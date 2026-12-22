@@ -42,7 +42,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // `act` does something and returns a check for the result. `done` is when it's in the
 // document, `painted` when the browser has also calculated the styles, the layout and
 // what to paint.
-async function measure(act, start = performance.now()) {
+async function measure(act, start = performance.now(), isInPage = true) {
   const end = start + 60000;
   let isDone = null;
   let done = null;
@@ -69,7 +69,11 @@ async function measure(act, start = performance.now()) {
       throw new Error(`This never happened: ${isDone}`);
     }
     await nextTask();
-    check();
+    // Looking through the page after each task would be a part of the time, and more of
+    // it the more often React pauses.
+    if (!isInPage) {
+      check();
+    }
   }
   observer.disconnect();
   await nextPaint();
@@ -135,7 +139,9 @@ const SCENARIOS = {
     const card = container.querySelector('.card');
     const result = await measure(
       () => hydrateApp(container, {page: 'tasks'}).isOpen,
-      start
+      start,
+      // It's done when the effects ran, and those don't change the page.
+      false
     );
     if (container.querySelector('.card') !== card) {
       throw new Error('The page was replaced.');
@@ -175,9 +181,10 @@ const SCENARIOS = {
     const list = [];
     for (const text of ['i', 'in', 'inv', 'invo', 'inv', 'in', 'i', '']) {
       const start = performance.now();
-      const isFiltered = app.search(text);
+      // Both at once, because the list can be there before the letter is painted.
+      const filtering = measure(() => app.search(text), start);
       field.push(await measure(() => () => app.hasTyped(text), start));
-      list.push(await measure(() => isFiltered, start));
+      list.push(await filtering);
       await pause(20);
     }
     return {
@@ -238,21 +245,24 @@ const SCENARIOS = {
     const waits = [];
     let text = '';
     const start = performance.now();
-    let isOpen;
-    const opening = measure(() => (isOpen = app.goTo('orders')), start);
+    let isOpen = false;
+    const opening = measure(() => {
+      const checkPage = app.goTo('orders');
+      return () => (isOpen = checkPage());
+    }, start);
     while (true) {
       // When someone pressed the key, also if the page was busy at that time.
       const pressed = start + 20 + waits.length * MS_BETWEEN_KEYS;
-      while (performance.now() < pressed && !isOpen()) {
+      while (performance.now() < pressed && !isOpen) {
         await nextTask();
       }
-      if (isOpen()) {
+      if (isOpen) {
         break;
       }
       text += 'abcdefghij'[waits.length % 10];
       app.search(text);
       await null;
-      if (!isOpen() && !app.hasTyped(text)) {
+      if (!isOpen && !app.hasTyped(text)) {
         throw new Error('The letter is missing.');
       }
       const done = performance.now() - pressed;
