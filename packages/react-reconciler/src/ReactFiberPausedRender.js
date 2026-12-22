@@ -697,7 +697,11 @@ export function startRender(
     currentRenderId = resumed.id;
     keptFibers.add(resumed.root);
     connectToPermanent(resumed.root);
-    resumed.replacedWork.forEach(connectToPermanent);
+    resumed.replacedWork.forEach(work => {
+      const permanent: Fiber = work.alternate as any;
+      rememberReplacedWork(permanent.alternate);
+      connectToPermanent(work);
+    });
     resumed.replacedWork.length = 0;
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {

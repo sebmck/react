@@ -673,6 +673,70 @@ describe('ReactResumingContextFuzz', () => {
     return;
   }
 
+  // Two renders were paused, and both had worked on the same component. When the second one
+  // continued, the first one lost it.
+  it('keeps components that belong to two paused renders', async () => {
+    const node = (id, kind, variant, ...children) => ({
+      id,
+      kind,
+      variant,
+      children,
+    });
+    const tree = node(
+      0,
+      'fragment',
+      0,
+      node(
+        1,
+        'A',
+        94,
+        node(
+          3,
+          'suspense',
+          23,
+          node(
+            42,
+            'B',
+            75,
+            node(43, 'B', 89),
+            node(
+              48,
+              'suspense',
+              55,
+              node(49, 'toggle', 21),
+              node(53, 'reader', 91),
+            ),
+          ),
+        ),
+      ),
+      node(61, 'B', 94),
+    );
+    const actions = [
+      [
+        'sync',
+        [
+          [1, 2],
+          [48, 3],
+        ],
+      ],
+      ['transition', [['48x', 2]]],
+      ['transition', [[42, 2]]],
+      ['work', 6],
+      [
+        'sync',
+        [
+          [61, 3],
+          [3, 3],
+        ],
+      ],
+      ['work', 4],
+      ['load'],
+      ['sync', [[61, 0]]],
+      ['work', 5],
+    ];
+    await check('This case', tree, actions, null);
+  });
+
   it('shows the same as a new root', async () => {
     const failures = [];
     for (let seed = START; seed < START + SEEDS; seed++) {
