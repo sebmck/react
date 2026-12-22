@@ -1340,4 +1340,55 @@ describe('ReactTransition', () => {
       </>,
     );
   });
+
+  it('finishes a transition before newer ones, whichever lanes they have', async () => {
+    let setPage;
+    let setOther;
+    let setUrgent;
+    function Page() {
+      const [page, _setPage] = useState(0);
+      setPage = _setPage;
+      return ['A', 'B', 'C'].map(name => (
+        <Text key={name} text={name + page} />
+      ));
+    }
+    function Other() {
+      const [other, _setOther] = useState(0);
+      setOther = _setOther;
+      return <Text text={'Other' + other} />;
+    }
+    function Urgent() {
+      const [urgent, _setUrgent] = useState(0);
+      setUrgent = _setUrgent;
+      return urgent;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Urgent />
+          <Page />
+          <Other />
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+
+    // Each transition gets the next lane, and after the last one, it starts over. So
+    // these go through all the ways in which the lanes can be ordered.
+    for (let i = 1; i <= 20; i++) {
+      await act(async () => {
+        startTransition(() => setPage(i));
+        await waitFor(['A' + i]);
+        startTransition(() => setOther(i));
+        await waitFor(['B' + i]);
+        // After this, React has to pick one of them again.
+        ReactNoop.flushSync(() => setUrgent(i));
+        await waitForPaint(['C' + i]);
+        await waitForAll(['Other' + i]);
+      });
+      // There's an even number of lanes, so the next page doesn't get the same ones.
+      await act(() => startTransition(() => setUrgent(-i)));
+    }
+  });
 });

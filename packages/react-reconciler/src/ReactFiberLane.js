@@ -167,12 +167,51 @@ let nextTransitionUpdateLane: Lane = TransitionLane1;
 let nextTransitionDeferredLane: Lane = TransitionLane11;
 let nextRetryLane: Lane = RetryLane1;
 
+// Transitions that are pending have the same priority, but each renders on its own. Which
+// lane they got says nothing about who was first, because lanes are used again.
+let lastTransitionOrder = 0;
+const transitionOrders: LaneMap<number> = createLaneMap(0);
+
+function getOldestTransitionLane(transitionLanes: Lanes): Lane {
+  let oldestLane = NoLane;
+  let oldestOrder = Infinity;
+  let lanes = transitionLanes;
+  while (lanes > 0) {
+    const index = pickArbitraryLaneIndex(lanes);
+    if (transitionOrders[index] < oldestOrder) {
+      oldestOrder = transitionOrders[index];
+      oldestLane = 1 << index;
+    }
+    lanes &= ~(1 << index);
+  }
+  return oldestLane;
+}
+
+// Whether to stop working on a render to start with something else.
+function hasHigherPriority(nextLanes: Lanes, wipLanes: Lanes): boolean {
+  const nextLane = getHighestPriorityLane(nextLanes);
+  const wipLane = getHighestPriorityLane(wipLanes);
+  // The bits decrease in priority as you go left.
+  return (
+    nextLane < wipLane &&
+    // Default updates don't interrupt transitions, and neither do other transitions.
+    !(nextLane === DefaultLane && (wipLane & TransitionLanes) !== NoLanes) &&
+    !(
+      (nextLane & TransitionUpdateLanes) !== NoLanes &&
+      (wipLane & TransitionUpdateLanes) !== NoLanes
+    )
+  );
+}
+
 function getHighestPriorityLanes(lanes: Lanes | Lane): Lanes {
   const pendingSyncLanes = lanes & SyncUpdateLanes;
   if (pendingSyncLanes !== 0) {
     return pendingSyncLanes;
   }
   const lane = getHighestPriorityLane(lanes);
+  if (lane & TransitionUpdateLanes) {
+    return getOldestTransitionLane(lanes & TransitionUpdateLanes);
+  }
   if (lane & TransitionDeferredLanes) {
     return lanes & TransitionDeferredLanes;
   }
@@ -254,10 +293,7 @@ export function getNextLanes(
   }
 
   const newerLanes = getNewerTransitionLanes(root, wipLanes);
-  if (
-    newerLanes !== NoLanes &&
-    getHighestPriorityLane(nextLanes) >= getHighestPriorityLane(wipLanes)
-  ) {
+  if (newerLanes !== NoLanes && !hasHigherPriority(nextLanes, wipLanes)) {
     return wipLanes | newerLanes;
   }
 
@@ -271,17 +307,7 @@ export function getNextLanes(
     // bother waiting until the root is complete.
     (wipLanes & suspendedLanes) === NoLanes
   ) {
-    const nextLane = getHighestPriorityLane(nextLanes);
-    const wipLane = getHighestPriorityLane(wipLanes);
-    if (
-      // Tests whether the next lane is equal or lower priority than the wip
-      // one. This works because the bits decrease in priority as you go left.
-      nextLane >= wipLane ||
-      // Default priority updates should not interrupt transition updates. The
-      // only difference between default updates and transition updates is that
-      // default updates do not support refresh transitions.
-      (nextLane === DefaultLane && (wipLane & TransitionLanes) !== NoLanes)
-    ) {
+    if (!hasHigherPriority(nextLanes, wipLanes)) {
       // Keep working on the existing in-progress tree. Do not interrupt.
       return wipLanes;
     }
@@ -686,6 +712,10 @@ export function claimNextTransitionUpdateLane(): Lane {
     if (lane === nextTransitionUpdateLane) {
       break;
     }
+  }
+  const index = laneToIndex(lane);
+  if (laneInstances[index] === null) {
+    transitionOrders[index] = ++lastTransitionOrder;
   }
   nextTransitionUpdateLane = getTransitionUpdateLaneAfter(lane);
   return lane;
