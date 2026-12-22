@@ -518,6 +518,38 @@ describe('ReactDOMViewTransition', () => {
     });
 
     // @gate enableViewTransition
+    it('restores the names of what stays if something next to it is removed', async () => {
+      const onUpdate = jest.fn();
+      const App = ({items}) => (
+        <ViewTransition onUpdate={onUpdate}>
+          {items.map(item => (
+            <p key={item} style={{viewTransitionName: item}}>
+              {item}
+            </p>
+          ))}
+        </ViewTransition>
+      );
+      const root = ReactDOMClient.createRoot(container);
+      const show = items =>
+        act(() => startTransition(() => root.render(<App items={items} />)));
+      await show(['a', 'b', 'c', 'd']);
+      const stays = container.childNodes[1];
+      const steps = [
+        ['b', 'c'],
+        ['b', 'e', 'c'],
+        ['c', 'b'],
+      ];
+      for (let i = 0; i < steps.length; i++) {
+        const items = steps[i];
+        onUpdate.mockClear();
+        await show(items);
+        expect(onUpdate).toHaveBeenCalledTimes(1);
+        expect(container.textContent).toBe(items.join(''));
+        expect(stays.style.viewTransitionName).toBe('b');
+      }
+    });
+
+    // @gate enableViewTransition
     it('fires onUpdate when an Activity inside a ViewTransition is revealed or hidden', async () => {
       const onUpdate = jest.fn();
 
