@@ -1438,11 +1438,21 @@ function findOutdatedChildren(
   });
   const current = workInProgress.alternate;
   if (mayHaveNewReader && current !== null) {
-    // The ones that the tree left out. It keeps those that it has.
+    // The ones that the tree left out. It keeps those that it has, and doesn't add those again
+    // that are about to be removed.
+    const removed: Set<Fiber> = new Set();
+    forEachDirectUpdate(workInProgress, (fiber, _, __, addedOrRemoved) => {
+      if (addedOrRemoved === 2) {
+        removed.add(fiber);
+      }
+    });
     let child = current.child;
     while (child !== null) {
       const changes = readNodeChanges(root, child);
-      if (changes.self > since || changes.below > since) {
+      if (
+        (changes.self > since || changes.below > since) &&
+        !removed.has(child)
+      ) {
         outdated = outdated || new Map();
         if (!outdated.has(child)) {
           outdated.set(child, {props: child.memoizedProps, ref: child.ref});

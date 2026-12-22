@@ -1787,6 +1787,50 @@ describe('ReactDOMEarlyRender', () => {
     },
   );
 
+  it('does not bring back what it removes if that changed during a pause', async () => {
+    const Context = React.createContext('a');
+    const Row = ({value, index}) => {
+      Scheduler.log(value + index);
+      return <b>{value + index}</b>;
+    };
+    let setCount;
+    const Reader = () => {
+      const value = React.useContext(Context);
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      React.useLayoutEffect(() => {
+        Scheduler.log('mount ' + value + count);
+        return () => Scheduler.log('unmount ' + value + count);
+      }, [value, count]);
+      return value + count;
+    };
+    await mount(
+      value => (
+        <Context value={value}>
+          <p>
+            <Row index={0} value={value} />
+            <Row index={1} value={value} />
+            <Row index={2} value={value} />
+            {value === 'a' && (
+              <i>
+                <Reader />
+              </i>
+            )}
+          </p>
+        </Context>
+      ),
+      'a',
+    );
+    assertLog(['a0', 'a1', 'a2', 'mount a0']);
+    React.startTransition(() => setApp('b'));
+    await waitFor(['b0', 'b1']);
+    ReactDOM.flushSync(() => setCount(1));
+    assertLog(['unmount a0', 'mount a1']);
+    expect(container.textContent).toBe('a0a1a2a1');
+    await waitForAll(['b2', 'unmount a1']);
+    expect(container.textContent).toBe('b0b1b2');
+  });
+
   it('can pause between components', async () => {
     const Row = ({value, index}) => {
       Scheduler.log(value + index);
