@@ -1,5 +1,7 @@
 'use strict';
 
+/* eslint-disable no-for-of-loops/no-for-of-loops */
+
 // These rewrite the ES modules for apps so that gzip and Brotli make them smaller.
 // They don't change what the code does or how fast it is.
 
@@ -131,8 +133,8 @@ function moveDeclarations(functionPath, code, edits) {
     },
   });
   functionPath.traverse({
-    Function(path) {
-      path.skip();
+    Function(innerFunctionPath) {
+      innerFunctionPath.skip();
     },
     VariableDeclaration({node: declaration, parentPath}) {
       if (declaration.kind !== 'var') {
