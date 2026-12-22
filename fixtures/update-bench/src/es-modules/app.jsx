@@ -44,6 +44,23 @@ const isSame = {
   'class of a library': transpiled.LibraryClass.prototype instanceof Component,
 };
 
+// In production, the default import is the module itself. So it can't be changed, and
+// that has to be an error instead of something that silently does nothing.
+function checkDefaultImport(ReactObject) {
+  if (process.env.NODE_ENV !== 'production') {
+    ReactObject.createElement('b');
+    return patching.types.at(-1) === 'b'
+      ? []
+      : ["The default import doesn't have a replaced createElement."];
+  }
+  try {
+    ReactObject.createElement = ReactObject.createElement;
+  } catch (error) {
+    return error instanceof TypeError ? [] : [String(error)];
+  }
+  return ['The default import can be changed in production.'];
+}
+
 window.getResult = () => {
   const problems = Object.keys(isSame)
     .filter(name => !isSame[name])
@@ -54,10 +71,18 @@ window.getResult = () => {
   ) {
     problems.push('Names that React removed have to be undefined.');
   }
-  // From its default import, a library sees what another one replaced.
-  React.createElement('a');
+  // What one library replaces, others see that require() React, too.
+  commonjs.React.createElement('a');
   if (patching.types.at(-1) !== 'a') {
     problems.push("A replaced createElement isn't used.");
+  }
+  problems.push(...checkDefaultImport(React));
+  if (
+    ['default', '__esModule', 'createFactory'].some(
+      name => name in commonjs.React
+    )
+  ) {
+    problems.push("require('react') has names that it doesn't have in Node.");
   }
   // This only works if react-dom and react-dom/client know each other.
   flushSync(() => root.render(<Reader />));
