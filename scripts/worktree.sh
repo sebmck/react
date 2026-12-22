@@ -14,7 +14,7 @@ WORKTREE_PATH=""
 
 # --- Usage ---
 usage() {
-  echo "Usage: $0 [name] [--claude] [--compiler]"
+  echo "Usage: $0 [name] [--claude]"
   echo ""
   echo "Creates a new git worktree with dependencies installed."
   echo ""
@@ -23,7 +23,6 @@ usage() {
   echo ""
   echo "Options:"
   echo "  --claude      Launch Claude Code after setup"
-  echo "  --compiler    When used with --claude, launch Claude in the compiler directory"
   exit 1
 }
 
@@ -46,16 +45,11 @@ trap cleanup ERR
 # --- Argument parsing ---
 NAME=""
 USE_CLAUDE=false
-USE_COMPILER=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --claude)
       USE_CLAUDE=true
-      shift
-      ;;
-    --compiler)
-      USE_COMPILER=true
       shift
       ;;
     -h|--help)
@@ -133,22 +127,14 @@ git worktree add "$WORKTREE_PATH" -b "$NAME"
 WORKTREE_CREATED=true
 
 # --- Install dependencies ---
-echo "Installing compiler dependencies..."
-(cd "$WORKTREE_PATH/compiler" && yarn install)
-
-echo "Installing root dependencies..."
+echo "Installing dependencies..."
 (cd "$WORKTREE_PATH" && yarn install)
 
 echo "Worktree '$NAME' created successfully at $WORKTREE_PATH"
 
 # --- Launch Claude (optional) ---
 if [[ "$USE_CLAUDE" == "true" ]]; then
-  if [[ "$USE_COMPILER" == "true" ]]; then
-    echo "Launching Claude in compiler directory..."
-    cd "$WORKTREE_PATH/compiler"
-  else
-    echo "Launching Claude in worktree root..."
-    cd "$WORKTREE_PATH"
-  fi
+  echo "Launching Claude..."
+  cd "$WORKTREE_PATH"
   exec claude
 fi
