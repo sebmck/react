@@ -12,7 +12,12 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {getToStringValue, toString} from './ToStringValue';
-import {track, trackHydrated, updateValueIfChanged} from './inputValueTracking';
+import {
+  getTrackedValue,
+  isCheckable,
+  track,
+  updateValueIfChanged,
+} from './inputValueTracking';
 import {
   disableInputAttributeSyncing,
   enableHydrationChangeEvent,
@@ -250,7 +255,7 @@ export function initInput(
     // default value provided by the browser. See: #12872
     if (isButton && (value === undefined || value === null)) {
       // We track the value just in case it changes type later on.
-      track(element as any);
+      track(node, getTrackedValue(node));
       return;
     }
 
@@ -357,7 +362,7 @@ export function initInput(
     }
     node.name = name;
   }
-  track(element as any);
+  track(node, getTrackedValue(node));
 }
 
 export function hydrateInput(
@@ -385,8 +390,14 @@ export function hydrateInput(
   // Detach .checked from .defaultChecked but leave user input alone
   node.checked = node.checked;
 
-  const changed = trackHydrated(node as any, initialValue, initialChecked);
-  if (changed) {
+  // The value that we last observed is the one from the server.
+  const knownValue = isCheckable(node)
+    ? initialChecked
+      ? 'true'
+      : 'false'
+    : initialValue;
+  track(node, knownValue);
+  if (getTrackedValue(node) !== knownValue) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     // For radio buttons the change event only fires on the selected one.

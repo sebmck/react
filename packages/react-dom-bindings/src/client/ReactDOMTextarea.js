@@ -13,7 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import {disableTextareaChildren} from 'shared/ReactFeatureFlags';
 
-import {track, trackHydrated} from './inputValueTracking';
+import {track} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
 
 let didWarnValDefaultVal = false;
@@ -146,7 +146,7 @@ export function initTextarea(
     }
   }
 
-  track(element as any);
+  track(node as any, node.value);
 }
 
 export function hydrateTextarea(
@@ -166,8 +166,8 @@ export function hydrateTextarea(
   // that any change event that fires will trigger onChange on the actual
   // current value.
   const stringValue = toString(getToStringValue(initialValue));
-  const changed = trackHydrated(node as any, stringValue, false);
-  if (changed) {
+  track(node as any, stringValue);
+  if (node.value !== stringValue) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);
