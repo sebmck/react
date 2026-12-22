@@ -158,7 +158,6 @@ import {
   nextPlainNodes,
 } from './ReactFiberPlainElements';
 import {
-  compareMemo,
   discardDirectUpdates,
   markStructureChanged,
 } from './ReactFiberDirectUpdates';
@@ -178,7 +177,7 @@ import {
 } from './ReactFiberConfig';
 import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
 import {shouldError, shouldSuspend} from './ReactFiberReconciler';
-import {markDehydratedBoundary} from './ReactFiberPausedRender';
+import {compareMemo, markDehydratedBoundary} from './ReactFiberPausedRender';
 import {
   canRenderPartialChildren,
   markViewTransitionInParents,
@@ -556,7 +555,7 @@ function updateMemoComponent(
     const compare = Component.compare;
     if (
       (compare !== null
-        ? compareMemo(current, nextProps)
+        ? compareMemo(current, compare, nextProps)
         : shallowEqual(prevProps, nextProps)) &&
       current.ref === workInProgress.ref
     ) {

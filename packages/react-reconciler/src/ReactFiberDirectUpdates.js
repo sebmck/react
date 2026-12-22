@@ -69,8 +69,8 @@ import {
   shouldPauseRender,
 } from './ReactFiberWorkLoop';
 import {
+  compareMemo,
   currentRenderId,
-  lastRenderId,
   hasViewTransitions,
   isPausedRenderId,
   mayAnimateMoves,
@@ -844,44 +844,6 @@ function updateComponent(
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 
-// The last time that a memo component called its own comparison. It stays on the permanent
-// fiber, which has no other use for its stateNode, so that updates don't create one each.
-type MemoComparison = {
-  renderId: number,
-  nextProps: any,
-  areEqual: boolean,
-};
-
-// The children can be compared again if one of them needs something else, and when they
-// begin. An app can see how often its comparison is called, so that's once per render. A
-// render that continues has the same id as before, but the previous props can be others by
-// then. So this has the number of the last one that started.
-export function compareMemo(permanent: Fiber, nextProps: any): boolean {
-  let last: MemoComparison | null = permanent.stateNode;
-  if (
-    last !== null &&
-    last.renderId === lastRenderId &&
-    last.nextProps === nextProps
-  ) {
-    return last.areEqual;
-  }
-  // Those have default props.
-  const prevProps = (permanent.child as any as Fiber).memoizedProps;
-  const areEqual = !!permanent.type.compare(prevProps, nextProps);
-  if (last === null) {
-    last = permanent.stateNode = {
-      renderId: lastRenderId,
-      nextProps,
-      areEqual,
-    };
-  } else {
-    last.renderId = lastRenderId;
-    last.nextProps = nextProps;
-    last.areEqual = areEqual;
-  }
-  return areEqual;
-}
-
 // It renders the component in it, unless the props are the same.
 function updateMemo(
   fiber: Fiber,
@@ -893,12 +855,13 @@ function updateMemo(
   if (component === null || !isEarlyRenderedType(component)) {
     return AlwaysNeedsFiber;
   }
+  const compare = fiber.type.compare;
   let areEqual;
-  if (fiber.type.compare === null) {
+  if (compare === null) {
     areEqual = shallowEqual(component.memoizedProps, nextProps);
   } else if (canRenderNow) {
     try {
-      areEqual = compareMemo(fiber, nextProps);
+      areEqual = compareMemo(fiber, compare, nextProps);
     } catch {
       // It throws again when it begins, so that it's the one that failed.
       return NeedsFiber;

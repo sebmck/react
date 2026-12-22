@@ -75,7 +75,6 @@ import {
 } from './ReactFiberPermanentFiber';
 import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
 import {
-  compareMemo,
   canHaveDirectUpdates,
   discardDirectUpdates,
   hasSameAttributes,
@@ -107,6 +106,7 @@ import {
   hasChildToReuse,
   reuseChild,
   reuseMountedChildren,
+  compareMemo,
 } from './ReactFiberPausedRender';
 import {pushTreeFork} from './ReactFiberTreeContext';
 import {
@@ -2344,10 +2344,11 @@ function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
       }
       // Those have default props.
       prevProps = child.child.memoizedProps;
+      const compare = child.type.compare;
       try {
         return (
-          child.type.compare !== null
-            ? compareMemo(child, nextProps)
+          compare !== null
+            ? compareMemo(child, compare, nextProps)
             : hasSameProps(prevProps, nextProps)
         )
           ? Unchanged
