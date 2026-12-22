@@ -508,6 +508,26 @@ describe('ReactDOMPlainElements', () => {
     }
   });
 
+  it('changes between an element and a text that is the only child', async () => {
+    const App = ({child}) => <p>{child}</p>;
+    const root = ReactDOMClient.createRoot(container);
+    // Without siblings, a text isn't a node of its own. An empty one removes it.
+    const b = <b />;
+    const i = <i />;
+    const children = [b, 'a', '', 'b', b, 'c', b, null, 'd', i];
+    for (let n = 0; n < children.length * 2; n++) {
+      const child = children[n % children.length];
+      await act(() => root.render(<App child={child} />));
+      const expected = document.createElement('p');
+      if (typeof child === 'string') {
+        expected.textContent = child;
+      } else if (child !== null) {
+        expected.appendChild(document.createElement(child.type));
+      }
+      expect(container.firstChild.outerHTML).toBe(expected.outerHTML);
+    }
+  });
+
   it('only adds and removes elements with a key at the end of a list', async () => {
     const App = ({keys}) => (
       <ul>
