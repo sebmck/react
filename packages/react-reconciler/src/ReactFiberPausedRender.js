@@ -1205,6 +1205,7 @@ export function reuseMountedChildren(
   firstChild: Fiber | null,
 ): Fiber | null {
   const root = currentRoot;
+  const resumed = resumedRender;
   if (root === null) {
     return firstChild;
   }
@@ -1249,7 +1250,7 @@ export function reuseMountedChildren(
         }
         keptFibers.add(child);
       } else if (
-        resumedRender !== null &&
+        resumed !== null &&
         canKeepHooks(mounted, created.pendingProps)
       ) {
         child = mounted;
@@ -1263,7 +1264,7 @@ export function reuseMountedChildren(
           previous.sibling = child;
         }
         keptFibers.add(child);
-        resumedRender.mountsWithHooks.add(child);
+        resumed.mountsWithHooks.add(child);
       } else {
         created.mode |= mounted.mode & HasViewTransitionMode;
         reuseOnlyChildren(root, mounted, created.pendingProps, created);
