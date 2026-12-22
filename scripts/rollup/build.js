@@ -435,11 +435,14 @@ function getPlugins(
     return [
       // Keep dynamic imports as externals
       dynamicImports(),
-      // Rollup leaves calls of require as they are.
+      // Rollup leaves calls of require as they are. Filter out relative imports in Rust.
       IS_FAST_BUILD && {
         name: 'external-require-calls',
-        resolveId(id, importer, {kind}) {
-          return kind === 'require-call' ? {id, external: true} : null;
+        resolveId: {
+          filter: {id: /^[^./]/},
+          handler(id, importer, {kind}) {
+            return kind === 'require-call' ? {id, external: true} : null;
+          },
         },
       },
       // Shim any modules that need forking in this environment.
@@ -919,23 +922,199 @@ const CONCURRENT_BUNDLES = process.env.CI
     ? Math.max(4, os.cpus().length)
     : 4;
 
-async function buildEverything() {
-  // Start Rust pre-strip and Rolldown ESM import in parallel with cleaning build/.
-  const warmUpPromise =
-    !isWatchMode && fastStrip.isAvailable()
-      ? fastStrip.warmUp({
-          stripUseStrict: IS_FAST_BUILD,
-          includeErrorCodes: IS_FAST_BUILD,
-        })
-      : Promise.resolve();
-  if (IS_FAST_BUILD) {
-    getRolldown();
-  }
-  if (!argv['unsafe-partial']) {
-    await asyncRimRaf('build');
-  }
-  await warmUpPromise;
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
+// Fast-path Rolldown builder for IS_FAST_BUILD that shares ONE parsed/tree-shaken
+// module graph across multiple compatible bundle types (e.g. NODE_PROD + ESM_PROD)
+// and evaluates external / moduleSideEffects natively in Rust (zero N-API crossings).
+async function createFastBundleGroup(bundle, bundleTypes) {
+  const {rolldown} = await getRolldown();
+  const primaryType = bundleTypes[0];
+  const isProduction = isProductionBundleType(primaryType);
+  const isProfiling = isProfilingBundleType(primaryType);
+  const packageName = Packaging.getPackageName(bundle.entry);
+  const resolvedEntry = resolveEntryFork(
+    require.resolve(bundle.entry),
+    !isProduction
+  );
+
+  const peerGlobals = Modules.getPeerGlobals(bundle.externals, primaryType);
+  const deps = Modules.getDependencies(primaryType, bundle.entry);
+  const externals = [...Object.keys(peerGlobals), ...deps];
+  const externalMatchers = externals.map(
+    pkg => new RegExp(`^${escapeRegExp(pkg)}(?:/|$)`)
+  );
+
+  const importSideEffects = Modules.getImportSideEffects();
+  const pureExternalModules = Object.keys(importSideEffects).filter(
+    module => !importSideEffects[module]
+  );
+  const moduleSideEffects =
+    pureExternalModules.length > 0
+      ? [
+          {
+            test: new RegExp(
+              `^(?:${pureExternalModules.map(escapeRegExp).join('|')})$`
+            ),
+            external: true,
+            sideEffects: false,
+          },
+          {test: /.*/, sideEffects: true},
+        ]
+      : true;
+
+  const forks = Modules.getForks(
+    primaryType,
+    bundle.entry,
+    bundle.moduleType,
+    bundle
+  );
+  const useRustFast = !isWatchMode && !bundle.babel && fastStrip.isAvailable();
+
+  const plugins = [
+    dynamicImports(),
+    {
+      name: 'external-require-calls',
+      resolveId: {
+        filter: {id: /^[^./]/},
+        handler(id, importer, {kind}) {
+          return kind === 'require-call' ? {id, external: true} : null;
+        },
+      },
+    },
+    useForks(forks, true),
+    {
+      name: 'experimental-feature-flags',
+      resolveId: {
+        filter: {id: /^ReactFeatureFlagsDynamic$/},
+        handler(id) {
+          return id === 'ReactFeatureFlagsDynamic'
+            ? resolveDynamicFeatureFlags()
+            : null;
+        },
+      },
+    },
+    forbidFBJSImports(true),
+    resolveOwnPackages(true),
+    useRustFast
+      ? fastStrip.createFastTransformPlugin({
+          minifyErrorCodes:
+            isProduction && bundle.minifyWithProdErrorCodes !== false,
+        })
+      : cachedTransforms(
+          {
+            isProduction,
+            isProfiling,
+            __EXPERIMENTAL__,
+            minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
+            updateBabelOptions: String(bundle.babel),
+          },
+          () =>
+            getPlugins(
+              bundle.entry,
+              bundle.babel,
+              getFilename(bundle, primaryType),
+              packageName,
+              primaryType,
+              bundle.global,
+              bundle.moduleType,
+              pureExternalModules,
+              bundle
+            )
+        ),
+    bundle.entry.includes('server-external-runtime') && externalRuntime(),
+  ].filter(Boolean);
+
+  const define = useRustFast
+    ? {
+        __DEV__: isProduction ? 'false' : 'true',
+        __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
+        'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
+        __EXPERIMENTAL__: String(__EXPERIMENTAL__),
+      }
+    : undefined;
+
+  const result = await rolldown({
+    input: resolvedEntry,
+    treeshake: {
+      moduleSideEffects,
+      propertyReadSideEffects: false,
+    },
+    external: externalMatchers,
+    onwarn: handleRollupWarning,
+    plugins,
+    ...(define ? {transform: {define}} : null),
+    checks: {preferBuiltinFeature: false, bundlerTimings: false},
+    optimization: {inlineConst: false},
+  });
+
+  try {
+    await Promise.all(
+      bundleTypes.map(async bundleType => {
+        const filename = getFilename(bundle, bundleType);
+        const format = getFormat(bundleType);
+        const mainOutputPath = Packaging.getBundleOutputPath(
+          bundle,
+          bundleType,
+          filename,
+          packageName
+        );
+        const outputPlugins = [
+          {
+            name: 'top-level-definitions',
+            renderChunk(source) {
+              return Wrappers.wrapWithTopLevelDefinitions(
+                source,
+                bundleType,
+                bundle.global,
+                filename,
+                bundle.moduleType,
+                bundle.wrapWithModuleBoundaries
+              );
+            },
+          },
+          isBundleOfESModules(bundle, bundleType) && {
+            name: 'exports-of-es-modules',
+            renderChunk(source) {
+              return addExports(source, bundle.entry);
+            },
+          },
+          {
+            name: 'license-and-signature-header',
+            renderChunk(source) {
+              return Wrappers.wrapWithLicenseHeader(
+                source,
+                bundleType,
+                bundle.global,
+                filename,
+                bundle.moduleType
+              );
+            },
+          },
+        ].filter(Boolean);
+
+        await result.write({
+          file: mainOutputPath,
+          format,
+          esModule: false,
+          exports: 'auto',
+          externalLiveBindings: false,
+          comments: {legal: true, annotation: true, jsdoc: false},
+          plugins: outputPlugins,
+        });
+        if (isBundleOfESModules(bundle, bundleType)) {
+          writeESModuleEntries(mainOutputPath, bundle.entry);
+        }
+      })
+    );
+  } finally {
+    await result.close();
+  }
+}
+
+async function buildEverything() {
   let bundles = [];
   // eslint-disable-next-line no-for-of-loops/no-for-of-loops
   for (const bundle of Bundles.bundles) {
@@ -959,6 +1138,43 @@ async function buildEverything() {
     return !shouldSkipBundle(bundle, bundleType);
   });
 
+  const requestedPackages =
+    requestedBundleNames.length > 0
+      ? new Set(
+          bundles.map(([bundle]) => {
+            const pkg = Packaging.getPackageName(bundle.entry);
+            return bundle.entry.includes('server') ? `${pkg}-server` : pkg;
+          })
+        )
+      : null;
+  if (requestedPackages !== null) {
+    // Ensure base package names (e.g. react-dom) are always present alongside server hint.
+    for (let i = 0; i < bundles.length; i++) {
+      requestedPackages.add(Packaging.getPackageName(bundles[i][0].entry));
+    }
+  }
+
+  // Start Rust pre-strip and Rolldown ESM import in parallel with cleaning build/.
+  const warmUpPromise =
+    !isWatchMode && fastStrip.isAvailable()
+      ? fastStrip.warmUp({
+          stripUseStrict: IS_FAST_BUILD,
+          includeErrorCodes: IS_FAST_BUILD,
+          packageNames: requestedPackages,
+        })
+      : Promise.resolve();
+  if (IS_FAST_BUILD) {
+    getRolldown();
+  }
+  if (!argv['unsafe-partial']) {
+    if (IS_FAST_BUILD) {
+      fs.rmSync('build', {recursive: true, force: true});
+    } else {
+      await asyncRimRaf('build');
+    }
+  }
+  await warmUpPromise;
+
   // Prefixed with the channel because feature-flag forks change the cost of
   // some heavy bundles.
   const shardKeyOf = ([bundle, bundleType]) =>
@@ -976,21 +1192,80 @@ async function buildEverything() {
   }
 
   const shardTimings = [];
-  const remainingBundles = [...bundles];
-  const buildRemainingBundles = async () => {
-    while (remainingBundles.length > 0) {
-      const [bundle, bundleType] = remainingBundles.shift();
-      const start = performance.now();
-      await createBundle(bundle, bundleType);
-      shardTimings.push({
-        key: shardKeyOf([bundle, bundleType]),
-        seconds: (performance.now() - start) / 1000,
-      });
+  if (IS_FAST_BUILD && !isWatchMode && fastStrip.isAvailable()) {
+    // Group (bundle, bundleType) pairs that share identical Rolldown inputs/forks/externals
+    // (e.g. NODE_PROD + ESM_PROD) so Rolldown parses & tree-shakes the module graph ONCE.
+    const groups = new Map();
+    const standalone = [];
+    for (let i = 0; i < bundles.length; i++) {
+      const [bundle, bundleType] = bundles[i];
+      if (bundle.babel) {
+        standalone.push([bundle, bundleType]);
+        continue;
+      }
+      const isProduction = isProductionBundleType(bundleType);
+      const isProfiling = isProfilingBundleType(bundleType);
+      const forks = Modules.getForks(
+        bundleType,
+        bundle.entry,
+        bundle.moduleType,
+        bundle
+      );
+      const peerGlobals = Modules.getPeerGlobals(bundle.externals, bundleType);
+      const deps = Modules.getDependencies(bundleType, bundle.entry);
+      const key = JSON.stringify([
+        bundle.entry,
+        isProduction,
+        isProfiling,
+        forks,
+        Object.keys(peerGlobals),
+        deps,
+      ]);
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = {bundle, bundleTypes: []};
+        groups.set(key, group);
+      }
+      group.bundleTypes.push(bundleType);
     }
-  };
-  await Promise.all(
-    Array.from({length: CONCURRENT_BUNDLES}, buildRemainingBundles)
-  );
+    const work = [
+      ...Array.from(groups.values()).map(
+        g => () => createFastBundleGroup(g.bundle, g.bundleTypes)
+      ),
+      ...standalone.map(
+        ([bundle, bundleType]) =>
+          () =>
+            createBundle(bundle, bundleType)
+      ),
+    ];
+    let next = 0;
+    await Promise.all(
+      Array.from(
+        {length: Math.min(CONCURRENT_BUNDLES, Math.max(1, work.length))},
+        async () => {
+          while (next < work.length) {
+            await work[next++]();
+          }
+        }
+      )
+    );
+  } else {
+    const remainingBundles = [...bundles];
+    const buildRemainingBundles = async () => {
+      while (remainingBundles.length > 0) {
+        const [bundle, bundleType] = remainingBundles.shift();
+        const start = performance.now();
+        await createBundle(bundle, bundleType);
+        shardTimings.push({
+          key: shardKeyOf([bundle, bundleType]),
+          seconds: (performance.now() - start) / 1000,
+        });
+      }
+    };
+    await Promise.all(
+      Array.from({length: CONCURRENT_BUNDLES}, buildRemainingBundles)
+    );
+  }
   writeShardTimings(shardTimings);
 
   await Packaging.copyRNShims();

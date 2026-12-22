@@ -2038,6 +2038,7 @@ fn main() {
     let mut incremental = false;
     let mut single_file: Option<String> = None;
     let mut stdout_bundle = false;
+    let mut walk_dirs: Vec<String> = Vec::new();
 
     let mut idx = 1;
     while idx < args.len() {
@@ -2054,6 +2055,12 @@ fn main() {
             }
             "--stdout-bundle" => {
                 stdout_bundle = true;
+            }
+            "--walk" => {
+                idx += 1;
+                if let Some(d) = args.get(idx) {
+                    walk_dirs.push(d.clone());
+                }
             }
             "--single" => {
                 idx += 1;
@@ -2084,18 +2091,48 @@ fn main() {
         return;
     }
 
-    // In-memory streaming mode: read one source path per line from stdin, strip all
+    // In-memory streaming mode: read source paths from --walk dirs or stdin, strip all
     // files in parallel across CPU cores, and write length-prefixed binary frames to
     // stdout: [u32 path_len, path, u32 plain_len, plain, u32 err_len, err].
     // Zero temp files, zero disk writes, zero cleanup.
     if stdout_bundle {
-        let mut input = String::new();
-        io::stdin().read_to_string(&mut input).expect("read stdin");
-        let files: Vec<String> = input
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| l.to_string())
-            .collect();
+        let mut files: Vec<String> = Vec::new();
+        if !walk_dirs.is_empty() {
+            fn walk_js(dir: &Path, out: &mut Vec<String>) {
+                let Ok(entries) = fs::read_dir(dir) else { return };
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name_str = name.to_string_lossy();
+                    if matches!(
+                        name_str.as_ref(),
+                        "__tests__" | "npm" | "node_modules" | ".git"
+                    ) {
+                        continue;
+                    }
+                    let path = entry.path();
+                    if let Ok(ft) = entry.file_type() {
+                        if ft.is_dir() {
+                            walk_js(&path, out);
+                        } else if name_str.ends_with(".js") {
+                            if let Some(s) = path.to_str() {
+                                out.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            for d in &walk_dirs {
+                walk_js(Path::new(d), &mut files);
+            }
+        } else {
+            let mut input = String::new();
+            io::stdin().read_to_string(&mut input).expect("read stdin");
+            for l in input.lines() {
+                if !l.trim().is_empty() {
+                    files.push(l.to_string());
+                }
+            }
+        }
         if files.is_empty() {
             return;
         }

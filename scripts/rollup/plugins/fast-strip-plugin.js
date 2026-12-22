@@ -60,27 +60,43 @@ function ensureBinary() {
   return cachedBinPath;
 }
 
-function walkPackageJsFiles(rootDir, out, isTopLevel) {
-  const entries = fs.readdirSync(rootDir, {withFileTypes: true});
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    const name = entry.name;
-    if (
-      name === '__tests__' ||
-      name === 'npm' ||
-      name === 'node_modules' ||
-      name === '.git' ||
-      (isTopLevel && name.startsWith('react-devtools'))
-    ) {
-      continue;
+// Picks which top-level package directories to pre-strip in Rust.
+// Always includes shared internal packages; includes any package referenced by
+// `packageNames` (or all non-devtools packages when `packageNames` is omitted).
+// Any file outside the pre-stripped dirs still works via the on-demand fallback.
+const CORE_SHARED_DIRS = [
+  'shared',
+  'react-reconciler',
+  'react-dom-bindings',
+  'react-client',
+];
+
+function selectPackageDirs(packagesDir, packageNames) {
+  const entries = fs.readdirSync(packagesDir, {withFileTypes: true});
+  const dirs = [];
+  if (packageNames && packageNames.size > 0) {
+    const wanted = new Set(CORE_SHARED_DIRS);
+    packageNames.forEach(pkg => {
+      wanted.add(pkg);
+      if (pkg.includes('server') || pkg === 'react-markup') {
+        wanted.add('react-server');
+      }
+    });
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e.isDirectory() && wanted.has(e.name)) {
+        dirs.push(path.join(packagesDir, e.name));
+      }
     }
-    const full = path.join(rootDir, name);
-    if (entry.isDirectory()) {
-      walkPackageJsFiles(full, out, false);
-    } else if (name.endsWith('.js')) {
-      out.push(full);
+  } else {
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e.isDirectory() && !e.name.startsWith('react-devtools')) {
+        dirs.push(path.join(packagesDir, e.name));
+      }
     }
   }
+  return dirs;
 }
 
 function getCacheKey(options) {
@@ -96,9 +112,8 @@ function getStripInvocation(options) {
   if (!fs.existsSync(packagesDir)) {
     return null;
   }
-  const files = [];
-  walkPackageJsFiles(packagesDir, files, true);
-  if (files.length === 0) {
+  const walkDirs = selectPackageDirs(packagesDir, options.packageNames);
+  if (walkDirs.length === 0) {
     return null;
   }
   const args = ['--stdout-bundle'];
@@ -112,7 +127,10 @@ function getStripInvocation(options) {
     );
     args.push('--codes', fs.existsSync(localCodes) ? localCodes : CODES_JSON);
   }
-  return {bin, args, packagesDir, stdinText: files.join('\n')};
+  for (let i = 0; i < walkDirs.length; i++) {
+    args.push('--walk', walkDirs[i]);
+  }
+  return {bin, args, packagesDir};
 }
 
 // Indexes binary stdout frames into lightweight buffer-slice descriptors; UTF-8 strings
@@ -176,7 +194,8 @@ function readEntry(entry, minifyErrorCodes) {
   return entry.plain;
 }
 
-// Starts Rust stripping asynchronously so it overlaps with asyncRimRaf + import('rolldown').
+// Starts Rust directory walk + stripping asynchronously so it overlaps with
+// asyncRimRaf('build') + import('rolldown').
 function warmUp(options) {
   const cacheKey = getCacheKey(options);
   if (strippedCaches.has(cacheKey)) {
@@ -190,7 +209,7 @@ function warmUp(options) {
     return Promise.resolve(null);
   }
   const promise = new Promise((resolve, reject) => {
-    const child = spawn(inv.bin, inv.args, {stdio: ['pipe', 'pipe', 'pipe']});
+    const child = spawn(inv.bin, inv.args, {stdio: ['ignore', 'pipe', 'pipe']});
     const chunks = [];
     const errChunks = [];
     child.stdout.on('data', c => chunks.push(c));
@@ -210,7 +229,6 @@ function warmUp(options) {
       pendingWarmUps.delete(cacheKey);
       resolve(map);
     });
-    child.stdin.end(inv.stdinText);
   });
   pendingWarmUps.set(cacheKey, promise);
   return promise;
@@ -227,7 +245,6 @@ function getStrippedMapSync(options) {
     return null;
   }
   const buf = execFileSync(inv.bin, inv.args, {
-    input: inv.stdinText,
     maxBuffer: 256 * 1024 * 1024,
   });
   map = indexStdoutBuffer(buf, inv.packagesDir);
@@ -247,11 +264,9 @@ function createFastFlowPlugin() {
   let fallbackFlowRemoveTypes = null;
   return {
     name: 'rollup-plugin-fast-strip-flow',
-    async transform(code, id) {
+    transform(code, id) {
       if (map === undefined) {
-        map = pendingWarmUps.has(cacheKey)
-          ? await pendingWarmUps.get(cacheKey)
-          : getStrippedMapSync(opts);
+        map = getStrippedMapSync(opts);
       }
       const entry = map && map.get(id);
       if (entry !== undefined) {
@@ -263,8 +278,10 @@ function createFastFlowPlugin() {
   };
 }
 
-// Fast transform plugin for FAST_BUILD=1: strips Flow, removes 'use strict', and
-// optionally minifies production error codes in one pre-computed Rust pass.
+// Synchronous O(1) load plugin for FAST_BUILD=1:
+// Serves pre-stripped files directly from load() (skipping Rolldown's duplicate disk
+// read and raw-source N-API marshaling into V8), with a Rust-filtered @flow fallback
+// in transform() so pre-stripped files never cross the N-API transform boundary.
 function createFastTransformPlugin({minifyErrorCodes}) {
   const opts = {stripUseStrict: true, includeErrorCodes: true};
   const cacheKey = getCacheKey(opts);
@@ -272,17 +289,19 @@ function createFastTransformPlugin({minifyErrorCodes}) {
   let fallbackFlowRemoveTypes = null;
   return {
     name: 'rollup-plugin-fast-strip',
-    async transform(code, id) {
+    load(id) {
       if (map === undefined) {
-        map = pendingWarmUps.has(cacheKey)
-          ? await pendingWarmUps.get(cacheKey)
-          : getStrippedMapSync(opts);
+        map = getStrippedMapSync(opts);
       }
       const entry = map && map.get(id);
       if (entry !== undefined) {
-        return {code: readEntry(entry, minifyErrorCodes), map: null};
+        return readEntry(entry, minifyErrorCodes);
       }
-      if (code.includes('@flow')) {
+      return null;
+    },
+    transform: {
+      filter: {code: /@flow/},
+      handler(code) {
         fallbackFlowRemoveTypes ??= require('flow-remove-types');
         return {
           code: fallbackFlowRemoveTypes(code)
@@ -290,8 +309,7 @@ function createFastTransformPlugin({minifyErrorCodes}) {
             .replace(/['"]use strict["']/g, ''),
           map: null,
         };
-      }
-      return null;
+      },
     },
   };
 }
