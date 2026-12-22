@@ -23,11 +23,11 @@ import type {
   MemoCache,
 } from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
+import type {BasicStateAction, StateUpdate} from './ReactFiberStateQueue';
 import type {HookFlags} from './ReactHookEffectTags';
 import type {Flags} from './ReactFiberFlags';
 import type {StoreSnapshot} from './ReactFiberStoreSnapshot';
 import type {TransitionStatus} from './ReactFiberConfig';
-import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 
 import {
   HostTransitionContext,
@@ -53,19 +53,13 @@ import {NoMode, StrictEffectsMode, StrictLegacyMode} from './ReactTypeOfMode';
 import {
   NoLane,
   SyncLane,
-  OffscreenLane,
   DeferredLane,
   NoLanes,
-  isSubsetOfLanes,
   includesBlockingLane,
   includesOnlyNonUrgentLanes,
   mergeLanes,
   removeLanes,
-  intersectLanes,
-  isTransitionLane,
-  markRootEntangled,
   includesSomeLane,
-  isGestureRender,
   GestureLane,
   UpdateLanes,
 } from './ReactFiberLane';
@@ -75,6 +69,19 @@ import {
 } from './ReactEventPriorities';
 import {readContext, checkIfContextChanged} from './ReactFiberNewContext';
 import {checkIfSnapshotChanged} from './ReactFiberStoreSnapshot';
+import {
+  addPendingUpdate,
+  applyUpdates,
+  basicStateReducer,
+  createStateUpdate,
+  didSkipUpdateOrChangeState,
+  entangleTransitionUpdate,
+  getLanesUpdatedDuringRender,
+  hasUpdates,
+  resetDidReadFromEntangledAsyncAction,
+  resetDidSkipUpdateOrChangeState,
+  suspendIfUpdateReadFromEntangledAsyncAction,
+} from './ReactFiberStateQueue';
 import {HostComponent} from './ReactWorkTags';
 import {
   NoFlags,
@@ -98,7 +105,6 @@ import {
 import {
   getWorkInProgressRoot,
   getWorkInProgressRootRenderLanes,
-  isHiddenUpdateInRender,
   scheduleUpdateOnFiber,
   requestUpdateLane,
   requestDeferredLane,
@@ -126,9 +132,8 @@ import {
   startHostActionTimer,
 } from './ReactProfilerTimer';
 import {
-  enqueueConcurrentHookUpdate,
+  enqueueConcurrentUpdate,
   enqueueConcurrentRenderForLane,
-  getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 import {getTreeId} from './ReactFiberTreeContext';
 import {
@@ -156,7 +161,6 @@ import type {ThenableState} from './ReactFiberThenable';
 import type {Transition} from 'react/src/ReactStartTransition';
 import {
   peekEntangledActionLane,
-  peekEntangledActionThenable,
   chainThenableValue,
 } from './ReactFiberAsyncAction';
 import {requestTransitionLane} from './ReactFiberRootScheduler';
@@ -167,18 +171,8 @@ import {callComponentInDEV} from './ReactFiberCallUserSpace';
 
 import {scheduleGesture} from './ReactFiberGestureScheduler';
 
-export type Update<S, A> = {
-  lane: Lane,
-  revertLane: Lane,
-  action: A,
-  hasEagerState: boolean,
-  eagerState: S | null,
-  next: Update<S, A>,
-  gesture: null | ScheduledGesture, // enableGestureTransition
-};
-
-export type UpdateQueue<S, A> = {
-  pending: Update<S, A> | null,
+export type HookQueue<S, A> = {
+  pending: Array<StateUpdate<S, A>> | null,
   lanes: Lanes,
   dispatch: (A => mixed) | null,
   lastRenderedReducer: ((S, A) => S) | null,
@@ -202,7 +196,7 @@ if (__DEV__) {
 export type Hook = {
   memoizedState: any,
   baseState: any,
-  baseQueue: Update<any, any> | null,
+  baseQueue: Array<StateUpdate<any, any>> | null,
   queue: any,
   next: Hook | null,
 };
@@ -248,8 +242,6 @@ export type FunctionComponentUpdateQueue = {
   memoCache: MemoCache | null,
 };
 
-type BasicStateAction<S> = (S => S) | S;
-
 type Dispatch<A> = A => void;
 
 // These are set right before calling the component.
@@ -270,9 +262,6 @@ let workInProgressHook: Hook | null = null;
 // finished evaluating this component. This is an optimization so we know
 // whether we need to clear render phase updates after a throw.
 let didScheduleRenderPhaseUpdate: boolean = false;
-// Whether the component being rendered skipped an update, or applied one that
-// changed the state. Used by bailoutHooks.
-let didSkipUpdateOrChangeState: boolean = false;
 // Where an update was scheduled only during the current render pass. This
 // gets reset after each attempt.
 // TODO: Maybe there's some way to consolidate this with
@@ -555,7 +544,7 @@ export function renderWithHooks<Props, SecondArg>(
 ): any {
   renderLanes = nextRenderLanes;
   currentlyRenderingFiber = workInProgress;
-  didSkipUpdateOrChangeState = false;
+  resetDidSkipUpdateOrChangeState();
   isRerender = false;
 
   if (__DEV__) {
@@ -929,13 +918,6 @@ export function checkDidRenderIdHook(): boolean {
   return didRenderIdHook;
 }
 
-// The lanes of the updates that were dispatched to this root during this
-// render. They are waiting to be added to their queues.
-function getLanesUpdatedDuringRender(): Lanes {
-  const root = getWorkInProgressRoot();
-  return root !== null ? getConcurrentlyUpdatedLanesForRoot(root) : NoLanes;
-}
-
 export function bailoutHooks(
   current: Fiber,
   workInProgress: Fiber,
@@ -964,7 +946,7 @@ export function bailoutHooks(
   // change the state: it was at the front of the queue, so whenever it is
   // applied, it is applied to the same state, and does nothing. Those updates
   // were removed from the current hooks when they were applied (see
-  // updateReducerImpl), so the queues are empty.
+  // applyUpdates), so the queues are empty.
   //
   // It is not fine for anything else. An update that was skipped still has
   // to render in its lane. So does an update that changed the state, even if
@@ -1274,11 +1256,6 @@ function useMemoCache(size: number): Array<any> {
   return data;
 }
 
-function basicStateReducer<S>(state: S, action: BasicStateAction<S>): S {
-  // $FlowFixMe[incompatible-use]: Flow doesn't like mixed types
-  return typeof action === 'function' ? action(state) : action;
-}
-
 // In Strict Mode, this calls it twice.
 function callInitializer<S>(init: () => S): S {
   const initialState = init();
@@ -1297,7 +1274,7 @@ function initializeStateHook<S, A>(
   hook: Hook,
   initialState: S,
   reducer: null | ((S, A) => S),
-): UpdateQueue<S, A> {
+): HookQueue<S, A> {
   hook.memoizedState = hook.baseState = initialState;
   return (hook.queue = {
     pending: null,
@@ -1354,7 +1331,7 @@ function processUpdatesOfHook<S, A>(
   // goes on top of what the last one did. It doesn't persist past this render, so it's
   // not added to the current hook.
   const current = isReusedHook ? null : currentHook;
-  const queue = hook.queue;
+  const queue: HookQueue<S, A> | null = hook.queue;
 
   if (queue === null) {
     throw new Error(
@@ -1365,320 +1342,40 @@ function processUpdatesOfHook<S, A>(
 
   queue.lastRenderedReducer = reducer;
 
-  // The last rebase update that is NOT part of the base state.
-  let baseQueue = hook.baseQueue;
-
-  // The last pending update that hasn't been processed yet.
-  const pendingQueue = queue.pending;
-  if (pendingQueue !== null) {
-    // We have new updates that haven't been processed yet.
-    // We'll add them to the base queue.
-    if (baseQueue !== null) {
-      // Merge the pending queue and the base queue.
-      const baseFirst = baseQueue.next;
-      const pendingFirst = pendingQueue.next;
-      baseQueue.next = pendingFirst;
-      pendingQueue.next = baseFirst;
-    }
-    if (__DEV__) {
-      if (current !== null && current.baseQueue !== baseQueue) {
-        // Internal invariant that should never happen, but feasibly could in
-        // the future if we implement resuming, or some form of that.
-        console.error(
-          'Internal error: Expected work-in-progress queue to be a clone. ' +
-            'This is a bug in React.',
-        );
-      }
-    }
-    baseQueue = pendingQueue;
-    if (current !== null) {
-      current.baseQueue = baseQueue;
-    }
-    queue.pending = null;
-  }
-
-  const baseState = hook.baseState;
-  if (baseQueue === null) {
-    // If there are no pending updates, then the memoized state should be the
-    // same as the base state. Currently these only diverge in the case of
-    // useOptimistic, because useOptimistic accepts a new baseState on
-    // every render.
-    hook.memoizedState = baseState;
-    // We don't need to call markWorkInProgressReceivedUpdate because
-    // baseState is derived from other reactive values.
-  } else {
-    // We have a queue to process.
-    const first = baseQueue.next;
-    let newState = baseState;
-
-    let newBaseState = null;
-    let newBaseQueueFirst = null;
-    let newBaseQueueLast: Update<S, A> | null = null;
-    let update = first;
-    let didReadFromEntangledAsyncAction = false;
-    // How many updates are in the queue, and how many of them we applied
-    // without changing the state. See below.
-    let updateCount = 0;
-    let noOpUpdateCount = 0;
-    do {
-      updateCount++;
-      // An extra OffscreenLane bit is added to updates that were made to
-      // a hidden tree, so that we can distinguish them from updates that were
-      // already there when the tree was hidden.
-      const updateLane = removeLanes(update.lane, OffscreenLane);
-      const isHiddenUpdate = updateLane !== update.lane;
-
-      // Check if this update was made while the tree was hidden. If so, then
-      // it's not a "base" update and we should disregard the extra base lanes
-      // that were added to renderLanes when we entered the Offscreen tree. We
-      // should not disregard the lanes that are entangled with the lanes we
-      // started working on at the root: those are being rendered, too.
-      let shouldSkipUpdate = isHiddenUpdate
-        ? !isHiddenUpdateInRender(updateLane)
-        : !isSubsetOfLanes(renderLanes, updateLane);
-
-      if (enableGestureTransition && updateLane === GestureLane) {
-        // This is a gesture optimistic update. It should only be considered as part of the
-        // rendered state while rendering the gesture lane and if the rendering the associated
-        // ScheduledGesture.
-        const scheduledGesture = update.gesture;
-        if (scheduledGesture !== null) {
-          if (scheduledGesture.count === 0 && !scheduledGesture.committing) {
-            // This gesture has already been cancelled. We can clean up this update.
-            update = update.next;
-            continue;
-          } else if (!isGestureRender(renderLanes)) {
-            shouldSkipUpdate = true;
-          } else {
-            const root: FiberRoot | null = getWorkInProgressRoot();
-            if (root === null) {
-              throw new Error(
-                'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
-              );
-            }
-            // We assume that the currently rendering gesture is the one first in the queue.
-            shouldSkipUpdate = root.pendingGestures !== scheduledGesture;
-          }
+  // If there are no pending updates, then the memoized state should be the
+  // same as the base state. Currently these only diverge in the case of
+  // useOptimistic, because useOptimistic accepts a new baseState on
+  // every render. We don't need to call markWorkInProgressReceivedUpdate then,
+  // because baseState is derived from other reactive values.
+  const hadUpdates = hasUpdates(hook);
+  const prevState: S = hook.memoizedState;
+  resetDidReadFromEntangledAsyncAction();
+  const newState = applyUpdates<S, A>(
+    currentlyRenderingFiber,
+    hook,
+    current,
+    __DEV__ && shouldDoubleInvokeUserFnsInHooksDEV
+      ? (state, action) => {
+          reducer(state, action);
+          return reducer(state, action);
         }
-      }
+      : reducer,
+    renderLanes,
+  );
 
-      if (
-        shouldSkipUpdate &&
-        updateLane === SyncLane &&
-        update.revertLane !== NoLane &&
-        isSubsetOfLanes(renderLanes, update.revertLane)
-      ) {
-        // This is an optimistic update that was never shown: the render that
-        // applied it was thrown away. We're rendering its transition now, so
-        // revert it below, like one that was shown.
-        shouldSkipUpdate = false;
-      }
-
-      if (shouldSkipUpdate) {
-        // Priority is insufficient. Skip this update. If this is the first
-        // skipped update, the previous update/state is the new base
-        // update/state.
-        const clone: Update<S, A> = {
-          lane: updateLane,
-          revertLane: update.revertLane,
-          gesture: update.gesture,
-          action: update.action,
-          hasEagerState: update.hasEagerState,
-          eagerState: update.eagerState,
-          next: null as any,
-        };
-        if (newBaseQueueLast === null) {
-          newBaseQueueFirst = newBaseQueueLast = clone;
-          newBaseState = newState;
-        } else {
-          newBaseQueueLast = newBaseQueueLast.next = clone;
-        }
-        // Update the remaining priority in the queue.
-        // TODO: Don't need to accumulate this. Instead, we can remove
-        // renderLanes from the original lanes.
-        currentlyRenderingFiber.lanes = mergeLanes(
-          currentlyRenderingFiber.lanes,
-          updateLane,
-        );
-        markSkippedUpdateLanes(updateLane);
-      } else {
-        // This update does have sufficient priority.
-
-        // Check if this is an optimistic update.
-        const revertLane = update.revertLane;
-        if (revertLane === NoLane) {
-          // This is not an optimistic update, and we're going to apply it now.
-          // But, if there were earlier updates that were skipped, we need to
-          // leave this update in the queue so it can be rebased later.
-          if (newBaseQueueLast !== null) {
-            const clone: Update<S, A> = {
-              // This update is going to be committed so we never want uncommit
-              // it. Using NoLane works because 0 is a subset of all bitmasks, so
-              // this will never be skipped by the check above.
-              lane: NoLane,
-              revertLane: NoLane,
-              gesture: null,
-              action: update.action,
-              hasEagerState: update.hasEagerState,
-              eagerState: update.eagerState,
-              next: null as any,
-            };
-            newBaseQueueLast = newBaseQueueLast.next = clone;
-          }
-
-          // Check if this update is part of a pending async action. If so,
-          // we'll need to suspend until the action has finished, so that it's
-          // batched together with future updates in the same action.
-          if (updateLane === peekEntangledActionLane()) {
-            didReadFromEntangledAsyncAction = true;
-          }
-        } else {
-          // This is an optimistic update. If the "revert" priority is
-          // sufficient, don't apply the update. Otherwise, apply the update,
-          // but leave it in the queue so it can be either reverted or
-          // rebased in a subsequent render.
-          if (isSubsetOfLanes(renderLanes, revertLane)) {
-            // The transition that this optimistic update is associated with
-            // has finished. Pretend the update doesn't exist by skipping
-            // over it.
-            update = update.next;
-
-            // Check if this update is part of a pending async action. If so,
-            // we can't revert it yet. Suspend until the action has finished.
-            // We do this even if reverting would not change the state now:
-            // the update has to stay in the queue, because the passthrough
-            // may change before the action has finished.
-            if (revertLane === peekEntangledActionLane()) {
-              const entangledActionThenable = peekEntangledActionThenable();
-              if (entangledActionThenable !== null) {
-                throw entangledActionThenable;
-              }
-            }
-            continue;
-          } else {
-            const clone: Update<S, A> = {
-              // Once we commit an optimistic update, we shouldn't uncommit it
-              // until the transition it is associated with has finished
-              // (represented by revertLane). Using NoLane here works because 0
-              // is a subset of all bitmasks, so this will never be skipped by
-              // the check above.
-              lane: NoLane,
-              // Reuse the same revertLane so we know when the transition
-              // has finished.
-              revertLane: update.revertLane,
-              gesture: null, // If it commits, it's no longer a gesture update.
-              action: update.action,
-              hasEagerState: update.hasEagerState,
-              eagerState: update.eagerState,
-              next: null as any,
-            };
-            if (newBaseQueueLast === null) {
-              newBaseQueueFirst = newBaseQueueLast = clone;
-              newBaseState = newState;
-            } else {
-              newBaseQueueLast = newBaseQueueLast.next = clone;
-            }
-            // Update the remaining priority in the queue.
-            // TODO: Don't need to accumulate this. Instead, we can remove
-            // renderLanes from the original lanes.
-            currentlyRenderingFiber.lanes = mergeLanes(
-              currentlyRenderingFiber.lanes,
-              revertLane,
-            );
-            markSkippedUpdateLanes(revertLane);
-          }
-        }
-
-        // Process this update.
-        const action = update.action;
-        if (__DEV__ && shouldDoubleInvokeUserFnsInHooksDEV) {
-          reducer(newState, action);
-        }
-        const prevState = newState;
-        if (update.hasEagerState) {
-          // If this update is a state update (not a reducer) and was processed eagerly,
-          // we can use the eagerly computed state
-          newState = update.eagerState as any as S;
-        } else {
-          newState = reducer(newState, action);
-        }
-        // Track whether this update changed the state. An action for a
-        // reducer that can change between renders always counts as a change:
-        // a later render may apply it with a different reducer. So does an
-        // optimistic update: it stays in the queue until it is reverted, and
-        // a later render may apply it to a different state.
-        if (
-          revertLane === NoLane &&
-          (reducer as any) === basicStateReducer &&
-          is(prevState, newState)
-        ) {
-          noOpUpdateCount++;
-        }
-      }
-      update = update.next;
-      // $FlowFixMe[invalid-compare]
-    } while (update !== null && update !== first);
-
-    if (newBaseQueueLast === null) {
-      newBaseState = newState;
-    } else {
-      newBaseQueueLast.next = newBaseQueueFirst as any;
-    }
-
-    if (noOpUpdateCount === updateCount) {
-      // We applied every update, and none of them changed the state. They are
-      // done, even if this render is thrown away: whenever a later render
-      // applied them, it would apply them to the same state, and they would
-      // do nothing again. Remove them from the current hook now, so that
-      // bailoutHooks can remove their lanes from the current fiber. A lane
-      // leaves a fiber only together with its updates.
-      if (current !== null) {
-        current.baseQueue = null;
-      }
-    } else {
-      didSkipUpdateOrChangeState = true;
-    }
-
-    // Mark that the fiber performed work, but only if the new state is
-    // different from the current state.
-    if (!is(newState, hook.memoizedState)) {
-      markWorkInProgressReceivedUpdate();
-
-      // Check if this update is part of a pending async action. If so, we'll
-      // need to suspend until the action has finished, so that it's batched
-      // together with future updates in the same action.
-      // TODO: Once we support hooks inside useMemo (or an equivalent
-      // memoization boundary like Forget), hoist this logic so that it only
-      // suspends if the memo boundary produces a new value.
-      if (didReadFromEntangledAsyncAction) {
-        const entangledActionThenable = peekEntangledActionThenable();
-        if (entangledActionThenable !== null) {
-          // TODO: Instead of the throwing the thenable directly, throw a
-          // special object like `use` does so we can detect if it's captured
-          // by userspace.
-          throw entangledActionThenable;
-        }
-      }
-    }
-
-    hook.memoizedState = newState;
-    hook.baseState = newBaseState;
-    hook.baseQueue = newBaseQueueLast;
-
+  // Mark that the fiber performed work, but only if the new state is
+  // different from the current state.
+  if (hadUpdates) {
     queue.lastRenderedState = newState;
     queue.lastRenderId = currentRenderId;
+    if (!is(newState, prevState)) {
+      markWorkInProgressReceivedUpdate();
+      suspendIfUpdateReadFromEntangledAsyncAction();
+    }
   }
+  hook.memoizedState = newState;
 
-  if (baseQueue === null && !isReusedHook) {
-    // `queue.lanes` is used for entangling transitions. We can set it back to
-    // zero once the queue is empty. Keep the lanes of updates that were
-    // dispatched during this render. Those may be for this queue, and they
-    // are not in it yet: they are added later.
-    queue.lanes = intersectLanes(queue.lanes, getLanesUpdatedDuringRender());
-  }
-
-  const dispatch: Dispatch<A> = queue.dispatch as any;
-  return [hook.memoizedState, dispatch];
+  return [newState, queue.dispatch as any];
 }
 
 function useSyncExternalStore<T>(
@@ -2865,7 +2562,7 @@ function releaseAsyncTransition() {
 
 function startTransition<S>(
   fiber: Fiber,
-  queue: UpdateQueue<S | Thenable<S>, BasicStateAction<S | Thenable<S>>>,
+  queue: HookQueue<S | Thenable<S>, BasicStateAction<S | Thenable<S>>>,
   pendingState: S,
   finishedState: S,
   callback: () => mixed,
@@ -3027,7 +2724,7 @@ export function startHostTransition<F>(
 
   const stateHook = ensureFormComponentIsStateful(formFiber);
 
-  const queue: UpdateQueue<
+  const queue: HookQueue<
     Thenable<TransitionStatus> | TransitionStatus,
     BasicStateAction<Thenable<TransitionStatus> | TransitionStatus>,
   > = stateHook.queue;
@@ -3246,7 +2943,7 @@ function useId(): string {
 
 function dispatchReducerAction<S, A>(
   fiber: Fiber,
-  queue: UpdateQueue<S, A>,
+  queue: HookQueue<S, A>,
   action: A,
 ): void {
   if (__DEV__) {
@@ -3263,20 +2960,12 @@ function dispatchReducerAction<S, A>(
 
   const lane = requestUpdateLane(fiber);
 
-  const update: Update<S, A> = {
-    lane,
-    revertLane: NoLane,
-    gesture: null,
-    action,
-    hasEagerState: false,
-    eagerState: null,
-    next: null as any,
-  };
+  const update = createStateUpdate<S, A>(lane, action);
 
   if (isRenderPhaseUpdate(fiber)) {
     enqueueRenderPhaseUpdate(queue, update);
   } else {
-    const root = enqueueConcurrentHookUpdate(fiber, queue, update, lane);
+    const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
     if (root !== null) {
       startUpdateTimerByLane(lane, 'dispatch()', fiber);
       scheduleUpdateOnFiber(root, fiber, lane);
@@ -3289,7 +2978,7 @@ function dispatchReducerAction<S, A>(
 
 function dispatchSetState<S, A>(
   fiber: Fiber,
-  queue: UpdateQueue<S, A>,
+  queue: HookQueue<S, A>,
   action: A,
 ): void {
   if (__DEV__) {
@@ -3322,7 +3011,7 @@ function dispatchSetState<S, A>(
 // can be different from what's on the screen. This is the hook that has that.
 function findCommittedHook(
   current: Fiber,
-  queue: UpdateQueue<any, any>,
+  queue: HookQueue<any, any>,
 ): Hook | null {
   let hook: Hook | null = current.memoizedState;
   while (hook !== null && hook.queue !== queue) {
@@ -3333,19 +3022,11 @@ function findCommittedHook(
 
 function dispatchSetStateInternal<S, A>(
   boundFiber: Fiber,
-  queue: UpdateQueue<S, A>,
+  queue: HookQueue<S, A>,
   action: A,
   lane: Lane,
 ): boolean {
-  const update: Update<S, A> = {
-    lane,
-    revertLane: NoLane,
-    gesture: null,
-    action,
-    hasEagerState: false,
-    eagerState: null,
-    next: null as any,
-  };
+  const update = createStateUpdate<S, A>(lane, action);
 
   // Only this one knows whether other updates are waiting.
   const fiber = getPermanentFiber(boundFiber);
@@ -3415,7 +3096,7 @@ function dispatchSetStateInternal<S, A>(
       }
     }
 
-    const root = enqueueConcurrentHookUpdate(fiber, queue, update, lane);
+    const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
     if (root !== null) {
       scheduleUpdateOnFiber(root, fiber, lane);
       entangleTransitionUpdate(root, queue, lane);
@@ -3428,7 +3109,7 @@ function dispatchSetStateInternal<S, A>(
 function dispatchOptimisticSetState<S, A>(
   fiber: Fiber,
   throwIfDuringRender: boolean,
-  queue: UpdateQueue<S, A>,
+  queue: HookQueue<S, A>,
   action: A,
 ): void {
   const transition = requestCurrentTransition();
@@ -3476,17 +3157,10 @@ function dispatchOptimisticSetState<S, A>(
     enableGestureTransition && transition !== null && transition.gesture
       ? GestureLane
       : SyncLane;
-  const update: Update<S, A> = {
-    lane: lane,
-    // After committing, the optimistic update is "reverted" using the same
-    // lane as the transition it's associated with.
-    revertLane: requestTransitionLane(transition),
-    gesture: null,
-    action,
-    hasEagerState: false,
-    eagerState: null,
-    next: null as any,
-  };
+  const update = createStateUpdate<S, A>(lane, action);
+  // After committing, the optimistic update is "reverted" using the same
+  // lane as the transition it's associated with.
+  update.revertLane = requestTransitionLane(transition);
 
   if (isRenderPhaseUpdate(fiber)) {
     // When calling startTransition during render, this warns instead of
@@ -3504,7 +3178,7 @@ function dispatchOptimisticSetState<S, A>(
       }
     }
   } else {
-    const root = enqueueConcurrentHookUpdate(fiber, queue, update, lane);
+    const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
     if (root !== null) {
       // NOTE: The optimistic update implementation assumes that the transition
       // will never be attempted before the optimistic update. This currently
@@ -3553,51 +3227,16 @@ function isRenderPhaseUpdate(fiber: Fiber): boolean {
 }
 
 function enqueueRenderPhaseUpdate<S, A>(
-  queue: UpdateQueue<S, A>,
-  update: Update<S, A>,
+  queue: HookQueue<S, A>,
+  update: StateUpdate<S, A>,
 ): void {
-  // This is a render phase update. Stash it in a lazily-created map of
-  // queue -> linked list of updates. After this render pass, we'll restart
+  // This is a render phase update. After this render pass, we'll restart
   // and apply the stashed updates on top of the work-in-progress hook.
   didScheduleRenderPhaseUpdateDuringThisPass =
     didScheduleRenderPhaseUpdate = true;
   // It's never skipped.
   update.lane = NoLane;
-  const pending = queue.pending;
-  if (pending === null) {
-    // This is the first update. Create a circular list.
-    update.next = update;
-  } else {
-    update.next = pending.next;
-    pending.next = update;
-  }
-  queue.pending = update;
-}
-
-// TODO: Move to ReactFiberConcurrentUpdates?
-function entangleTransitionUpdate<S, A>(
-  root: FiberRoot,
-  queue: UpdateQueue<S, A>,
-  lane: Lane,
-): void {
-  if (isTransitionLane(lane)) {
-    let queueLanes = queue.lanes;
-
-    // If any entangled lanes are no longer pending on the root, then they
-    // must have finished. We can remove them from the shared queue, which
-    // represents a superset of the actually pending lanes. In some cases we
-    // may entangle more than we need to, but that's OK. In fact it's worse if
-    // we *don't* entangle when we should.
-    queueLanes = intersectLanes(queueLanes, root.pendingLanes);
-
-    // Entangle the new transition lane with the other transition lanes.
-    const newQueueLanes = mergeLanes(queueLanes, lane);
-    queue.lanes = newQueueLanes;
-    // Even if queue.lanes already include lane, we don't know for certain if
-    // the lane finished since the last time we entangled it. So we need to
-    // entangle it again, just to be sure.
-    markRootEntangled(root, newQueueLanes);
-  }
+  addPendingUpdate(queue, update);
 }
 
 function markUpdateInDevTools<A>(fiber: Fiber, lane: Lane, action: A): void {

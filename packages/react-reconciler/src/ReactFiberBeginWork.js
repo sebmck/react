@@ -39,7 +39,7 @@ import type {
   OffscreenInstance,
   OffscreenVisibility,
 } from './ReactFiberOffscreenComponent';
-import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {RootState} from './ReactFiberRoot';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
@@ -139,8 +139,8 @@ import {
   processUpdateQueue,
   cloneUpdateQueue,
   enqueueCapturedUpdate,
-  suspendIfUpdateReadFromEntangledAsyncAction,
 } from './ReactFiberClassUpdateQueue';
+import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {
   NoLane,
   NoLanes,
@@ -1778,14 +1778,14 @@ function updateClassComponent(
             'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
           );
         }
-        const update = createClassErrorUpdate(lane);
+        const update = createClassErrorUpdate();
         initializeClassErrorUpdate(
           update,
           root,
           workInProgress,
           createCapturedValueAtFiber(error, workInProgress),
         );
-        enqueueCapturedUpdate(workInProgress, update);
+        enqueueCapturedUpdate(workInProgress, update, lane);
         break;
       }
     }
@@ -2062,7 +2062,7 @@ function updateHostRoot(
       element: nextChildren,
       isDehydrated: false,
     };
-    const updateQueue: UpdateQueue<RootState> =
+    const updateQueue: ClassUpdateQueue<RootState> =
       workInProgress.updateQueue as any;
     // `baseState` can always be the last state because the root doesn't
     // have reducer functions so it doesn't need rebasing.

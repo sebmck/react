@@ -5256,11 +5256,7 @@ function captureCommitPhaseErrorOnRoot(
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     recordEffectError(errorInfo);
   }
-  const update = createRootErrorUpdate(
-    rootFiber.stateNode,
-    errorInfo,
-    SyncLane as Lane,
-  );
+  const update = createRootErrorUpdate(rootFiber.stateNode, errorInfo);
   const root = enqueueUpdate(rootFiber, update, SyncLane as Lane);
   if (root !== null) {
     markRootUpdated(root, SyncLane);
@@ -5300,7 +5296,7 @@ export function captureCommitPhaseError(
         if (enableProfilerTimer && enableComponentPerformanceTrack) {
           recordEffectError(errorInfo);
         }
-        const update = createClassErrorUpdate(SyncLane as Lane);
+        const update = createClassErrorUpdate();
         const root = enqueueUpdate(fiber, update, SyncLane as Lane);
         if (root !== null) {
           initializeClassErrorUpdate(update, root, fiber, errorInfo);

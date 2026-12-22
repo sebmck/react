@@ -9,7 +9,7 @@
 
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
-import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdateQueue} from './ReactFiberClassUpdateQueue';
 
 import {
   LayoutStatic,
@@ -43,8 +43,8 @@ import {
   ForceUpdate,
   initializeUpdateQueue,
   cloneUpdateQueue,
-  suspendIfUpdateReadFromEntangledAsyncAction,
 } from './ReactFiberClassUpdateQueue';
+import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {NoLanes} from './ReactFiberLane';
 import {
   cacheContext,
@@ -159,7 +159,8 @@ function applyDerivedStateFromProps(
   // base state.
   if (workInProgress.lanes === NoLanes) {
     // Queue is always non-null for classes
-    const updateQueue: UpdateQueue<any> = workInProgress.updateQueue as any;
+    const updateQueue: ClassUpdateQueue<any> =
+      workInProgress.updateQueue as any;
     updateQueue.baseState = memoizedState;
   }
 }
@@ -170,7 +171,7 @@ const classComponentUpdater = {
     const fiber = getInstance(inst);
     const lane = requestUpdateLane(fiber);
 
-    const update = createUpdate(lane);
+    const update = createUpdate();
     update.payload = payload;
     if (callback !== undefined && callback !== null) {
       if (__DEV__) {
@@ -194,7 +195,7 @@ const classComponentUpdater = {
     const fiber = getInstance(inst);
     const lane = requestUpdateLane(fiber);
 
-    const update = createUpdate(lane);
+    const update = createUpdate();
     update.tag = ReplaceState;
     update.payload = payload;
 
@@ -221,7 +222,7 @@ const classComponentUpdater = {
     const fiber = getInstance(inst);
     const lane = requestUpdateLane(fiber);
 
-    const update = createUpdate(lane);
+    const update = createUpdate();
     update.tag = ForceUpdate;
 
     if (callback !== undefined && callback !== null) {

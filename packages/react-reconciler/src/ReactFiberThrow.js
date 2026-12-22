@@ -10,7 +10,7 @@
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {CapturedValue} from './ReactCapturedValue';
-import type {Update} from './ReactFiberClassUpdateQueue';
+import type {ClassUpdate} from './ReactFiberClassUpdateQueue';
 import type {Wakeable} from 'shared/ReactTypes';
 import type {
   OffscreenQueue,
@@ -78,9 +78,8 @@ import {callComponentDidCatchInDEV} from './ReactFiberCallUserSpace';
 function createRootErrorUpdate(
   root: FiberRoot,
   errorInfo: CapturedValue<mixed>,
-  lane: Lane,
-): Update<mixed> {
-  const update = createUpdate(lane);
+): ClassUpdate {
+  const update = createUpdate();
   // Unmount the root by rendering null.
   update.tag = CaptureUpdate;
   // Caution: React DevTools currently depends on this property
@@ -96,14 +95,14 @@ function createRootErrorUpdate(
   return update;
 }
 
-function createClassErrorUpdate(lane: Lane): Update<mixed> {
-  const update = createUpdate(lane);
+function createClassErrorUpdate(): ClassUpdate {
+  const update = createUpdate();
   update.tag = CaptureUpdate;
   return update;
 }
 
 function initializeClassErrorUpdate(
-  update: Update<mixed>,
+  update: ClassUpdate,
   root: FiberRoot,
   fiber: Fiber,
   errorInfo: CapturedValue<mixed>,
@@ -452,9 +451,8 @@ function throwException(
       const update = createRootErrorUpdate(
         workInProgress.stateNode,
         rootErrorInfo, // This should never actually get logged due to the recovery.
-        lane,
       );
-      enqueueCapturedUpdate(workInProgress, update);
+      enqueueCapturedUpdate(workInProgress, update, lane);
       renderDidError();
       return false;
     }
@@ -491,9 +489,8 @@ function throwException(
         const update = createRootErrorUpdate(
           workInProgress.stateNode,
           errorInfo,
-          lane,
         );
-        enqueueCapturedUpdate(workInProgress, update);
+        enqueueCapturedUpdate(workInProgress, update, lane);
         return false;
       }
       case ClassComponent:
@@ -511,9 +508,9 @@ function throwException(
           const lane = pickArbitraryLane(rootRenderLanes);
           workInProgress.lanes = mergeLanes(workInProgress.lanes, lane);
           // Schedule the error boundary to re-render using updated state
-          const update = createClassErrorUpdate(lane);
+          const update = createClassErrorUpdate();
           initializeClassErrorUpdate(update, root, workInProgress, errorInfo);
-          enqueueCapturedUpdate(workInProgress, update);
+          enqueueCapturedUpdate(workInProgress, update, lane);
           return false;
         }
         break;

@@ -37,7 +37,7 @@ import type {
 } from './ReactFiberConfig';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
-import type {ConcurrentUpdate} from './ReactFiberConcurrentUpdates';
+import type {StateUpdate} from './ReactFiberStateQueue';
 import type {ComponentStackNode} from 'react-server/src/ReactFizzComponentStack';
 import type {ThenableState} from './ReactFiberThenable';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
@@ -249,7 +249,7 @@ type BaseFiberRootProperties = {
   callbackNode: any,
   callbackPriority: Lane,
   expirationTimes: LaneMap<number>,
-  hiddenUpdates: LaneMap<Array<ConcurrentUpdate> | null>,
+  hiddenUpdates: LaneMap<Array<StateUpdate<any, any>> | null>,
 
   pendingLanes: Lanes,
   suspendedLanes: Lanes,

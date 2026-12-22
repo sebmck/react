@@ -339,7 +339,7 @@ export function createHydrationContainer(
   const current = root.current;
   let lane = requestUpdateLane(current);
   lane = getBumpedLaneForHydrationByLane(lane);
-  const update = createUpdate(lane);
+  const update = createUpdate();
   update.callback =
     callback !== undefined && callback !== null ? callback : null;
   enqueueUpdate(current, update, lane);
@@ -426,7 +426,7 @@ function updateContainerImpl(
     }
   }
 
-  const update = createUpdate(lane);
+  const update = createUpdate();
   // Caution: React DevTools currently depends on this property
   // being called "element".
   update.payload = {element};

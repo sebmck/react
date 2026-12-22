@@ -9,7 +9,7 @@
 
 import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
 import type {Transition} from 'react/src/ReactStartTransition';
-import type {ConcurrentUpdate} from './ReactFiberConcurrentUpdates';
+import type {StateUpdate} from './ReactFiberStateQueue';
 
 // TODO: Ideally these types would be opaque but that doesn't work well with
 // our reconciler fork infra, since these leak into non-reconciler packages.
@@ -1310,7 +1310,7 @@ export function upgradePendingLanesToSync(
 
 export function markHiddenUpdate(
   root: FiberRoot,
-  update: ConcurrentUpdate,
+  update: StateUpdate<any, any>,
   lane: Lane,
 ) {
   const index = laneToIndex(lane);
