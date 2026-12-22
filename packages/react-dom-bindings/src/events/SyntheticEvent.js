@@ -69,15 +69,9 @@ function createSyntheticEvent(Interface: EventInterfaceType) {
       }
     }
 
-    const defaultPrevented =
-      nativeEvent.defaultPrevented != null
-        ? nativeEvent.defaultPrevented
-        : nativeEvent.returnValue === false;
-    if (defaultPrevented) {
-      this.isDefaultPrevented = functionThatReturnsTrue;
-    } else {
-      this.isDefaultPrevented = functionThatReturnsFalse;
-    }
+    this.isDefaultPrevented = nativeEvent.defaultPrevented
+      ? functionThatReturnsTrue
+      : functionThatReturnsFalse;
     this.isPropagationStopped = functionThatReturnsFalse;
     return this;
   }
@@ -92,12 +86,7 @@ function createSyntheticEvent(Interface: EventInterfaceType) {
         return;
       }
 
-      if (event.preventDefault) {
-        event.preventDefault();
-        // $FlowFixMe[illegal-typeof] - flow is not aware of `unknown` in IE
-      } else if (typeof event.returnValue !== 'unknown') {
-        event.returnValue = false;
-      }
+      event.preventDefault();
       this.isDefaultPrevented = functionThatReturnsTrue;
     },
 
@@ -108,18 +97,7 @@ function createSyntheticEvent(Interface: EventInterfaceType) {
         return;
       }
 
-      if (event.stopPropagation) {
-        event.stopPropagation();
-        // $FlowFixMe[illegal-typeof] - flow is not aware of `unknown` in IE
-      } else if (typeof event.cancelBubble !== 'unknown') {
-        // The ChangeEventPlugin registers a "propertychange" event for
-        // IE. This event does not support bubbling or cancelling, and
-        // any references to cancelBubble throw "Member not found".  A
-        // typeof check of "unknown" circumvents this issue (and is also
-        // IE specific).
-        event.cancelBubble = true;
-      }
-
+      event.stopPropagation();
       this.isPropagationStopped = functionThatReturnsTrue;
     },
 
@@ -204,14 +182,7 @@ const MouseEventInterface: EventInterfaceType = {
   getModifierState: getEventModifierState,
   button: 0,
   buttons: 0,
-  relatedTarget: function (event) {
-    if (event.relatedTarget === undefined)
-      return event.fromElement === event.srcElement
-        ? event.toElement
-        : event.fromElement;
-
-    return event.relatedTarget;
-  },
+  relatedTarget: 0,
   movementX: function (event) {
     if ('movementX' in event) {
       return event.movementX;
@@ -276,11 +247,7 @@ export const SyntheticAnimationEvent: $FlowFixMe = createSyntheticEvent(
  */
 const ClipboardEventInterface: EventInterfaceType = {
   ...EventInterface,
-  clipboardData: function (event) {
-    return 'clipboardData' in event
-      ? event.clipboardData
-      : window.clipboardData;
-  },
+  clipboardData: 0,
 };
 export const SyntheticClipboardEvent: $FlowFixMe = createSyntheticEvent(
   ClipboardEventInterface,
@@ -572,28 +539,8 @@ export const SyntheticTransitionEvent: $FlowFixMe = createSyntheticEvent(
  */
 const WheelEventInterface: EventInterfaceType = {
   ...MouseEventInterface,
-  deltaX(event: {[propName: string]: mixed}) {
-    return 'deltaX' in event
-      ? event.deltaX
-      : // Fallback to `wheelDeltaX` for Webkit and normalize (right is positive).
-        'wheelDeltaX' in event
-        ? // $FlowFixMe[unsafe-arithmetic] assuming this is a number
-          -event.wheelDeltaX
-        : 0;
-  },
-  deltaY(event: {[propName: string]: mixed}) {
-    return 'deltaY' in event
-      ? event.deltaY
-      : // Fallback to `wheelDeltaY` for Webkit and normalize (down is positive).
-        'wheelDeltaY' in event
-        ? // $FlowFixMe[unsafe-arithmetic] assuming this is a number
-          -event.wheelDeltaY
-        : // Fallback to `wheelDelta` for IE<9 and normalize (down is positive).
-          'wheelDelta' in event
-          ? // $FlowFixMe[unsafe-arithmetic] assuming this is a number
-            -event.wheelDelta
-          : 0;
-  },
+  deltaX: 0,
+  deltaY: 0,
   deltaZ: 0,
 
   // Browsers without "deltaMode" is reporting in raw wheel delta where one

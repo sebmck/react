@@ -4,6 +4,9 @@
 // See the README for how to run it.
 
 const {
+  UNCLEAR,
+  addCopy,
+  describeSpeedup,
   findBuilds,
   bundleWithBuild,
   withNewPage,
@@ -45,7 +48,7 @@ async function measureKind(builds, scripts, kind) {
     }
   }
   saveRuns(kind, builds, durations);
-  return {medians: durations.map(getMedian), isSameOutput: outputs.size === 1};
+  return {durations, isSameOutput: outputs.size === 1};
 }
 
 async function main() {
@@ -58,7 +61,7 @@ async function main() {
     process.exit(2);
   }
 
-  const builds = findBuilds(folders);
+  let builds = findBuilds(folders);
   const scripts = [];
   for (const build of builds) {
     scripts.push((await bundleWithBuild(build, 'src/rows-app.js')).text);
@@ -88,14 +91,18 @@ async function main() {
     return;
   }
 
-  const names = builds.map(build => build.name.padStart(10)).join('');
+  builds = addCopy(builds);
+  scripts.push(scripts[0]);
+  const names = builds.map(build => build.name.padStart(12)).join('');
   console.log(`${'ms per update'.padEnd(40)}${names}`);
   for (const kind of onlyKinds || allKinds) {
-    const {medians, isSameOutput} = await measureKind(builds, scripts, kind);
-    const times = medians.map(ms => ms.toFixed(2).padStart(10)).join('');
-    const speedups = medians
+    const {durations, isSameOutput} = await measureKind(builds, scripts, kind);
+    const times = durations
+      .map(runs => getMedian(runs).toFixed(2).padStart(12))
+      .join('');
+    const speedups = durations
       .slice(1)
-      .map(ms => `${(medians[0] / ms).toFixed(2)}x`.padStart(8))
+      .map((_, i) => describeSpeedup(durations, i + 1))
       .join('');
     console.log(kind.padEnd(40) + times + speedups);
     if (!isSameOutput) {
@@ -103,6 +110,7 @@ async function main() {
       process.exitCode = 1;
     }
   }
+  console.log(UNCLEAR);
 }
 
 main();

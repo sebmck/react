@@ -18,19 +18,11 @@
  * @return {number} Normalized `charCode` property.
  */
 function getEventCharCode(nativeEvent: KeyboardEvent): number {
-  let charCode;
-  const keyCode = nativeEvent.keyCode;
+  let charCode = nativeEvent.charCode;
 
-  if ('charCode' in nativeEvent) {
-    charCode = nativeEvent.charCode;
-
-    // FF does not set `charCode` for the Enter-key, check against `keyCode`.
-    if (charCode === 0 && keyCode === 13) {
-      charCode = 13;
-    }
-  } else {
-    // IE8 does not implement `charCode`, but `keyCode` has the correct value.
-    charCode = keyCode;
+  // FF does not set `charCode` for the Enter-key, check against `keyCode`.
+  if (charCode === 0 && nativeEvent.keyCode === 13) {
+    charCode = 13;
   }
 
   // IE and Edge (on Windows) and Chrome / Safari (on Windows and Linux)

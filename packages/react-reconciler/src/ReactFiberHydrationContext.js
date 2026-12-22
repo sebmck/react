@@ -816,12 +816,14 @@ function popHydrationParent(fiber: Fiber): boolean {
       tag !== HostSingleton &&
       !(
         tag === HostComponent &&
-        (!shouldDeleteUnhydratedTailInstances(fiber.type) ||
-          shouldSetTextContent(fiber.type, fiber.memoizedProps))
+        shouldSetTextContent(fiber.type, fiber.memoizedProps)
       )
     ) {
       const nextInstance = nextHydratableInstance;
-      if (nextInstance) {
+      if (
+        nextInstance &&
+        shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)
+      ) {
         warnIfUnhydratedTailNodes(fiber);
         throwOnHydrationMismatch(fiber);
       }
@@ -834,11 +836,13 @@ function popHydrationParent(fiber: Fiber): boolean {
     if (
       tag !== HostRoot &&
       (tag !== HostComponent ||
-        (shouldDeleteUnhydratedTailInstances(fiber.type) &&
-          !shouldSetTextContent(fiber.type, fiber.memoizedProps)))
+        !shouldSetTextContent(fiber.type, fiber.memoizedProps))
     ) {
       const nextInstance = nextHydratableInstance;
-      if (nextInstance) {
+      if (
+        nextInstance &&
+        shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)
+      ) {
         warnIfUnhydratedTailNodes(fiber);
         throwOnHydrationMismatch(fiber);
       }

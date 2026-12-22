@@ -23,6 +23,7 @@
     "hydration": "node hydration.js",
     "development": "node development.js",
     "compare-apps": "node compare-apps.js",
+    "compare-props": "node compare-props.js",
     "check-fixtures": "node check-fixtures.js",
     "check-devtools": "node check-devtools.js",
     "compare-hydration": "node compare-hydration.js",

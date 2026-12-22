@@ -54,7 +54,7 @@ describe('SyntheticWheelEvent', () => {
     expect(events[0].button).toBe(1);
   });
 
-  it('should normalize properties from the WheelEvent interface', async () => {
+  it('should copy properties from the WheelEvent interface', async () => {
     const events = [];
     const onWheel = event => {
       event.persist();
@@ -65,28 +65,16 @@ describe('SyntheticWheelEvent', () => {
       root.render(<div onWheel={onWheel} />);
     });
 
-    let event = new WheelEvent('wheel', {
+    const event = new WheelEvent('wheel', {
       bubbles: true,
       deltaX: 10,
       deltaY: -50,
     });
     container.firstChild.dispatchEvent(event);
 
-    event = new MouseEvent('wheel', {
-      bubbles: true,
-    });
-    // jsdom doesn't support these legacy Webkit properties so we add them manually.
-    Object.assign(event, {
-      wheelDeltaX: -10,
-      wheelDeltaY: 50,
-    });
-    container.firstChild.dispatchEvent(event);
-
-    expect(events.length).toBe(2);
+    expect(events.length).toBe(1);
     expect(events[0].deltaX).toBe(10);
     expect(events[0].deltaY).toBe(-50);
-    expect(events[1].deltaX).toBe(10);
-    expect(events[1].deltaY).toBe(-50);
   });
 
   it('should be able to `preventDefault` and `stopPropagation`', async () => {

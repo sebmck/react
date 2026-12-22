@@ -21,25 +21,6 @@ import Internals from 'shared/ReactDOMSharedInternals';
 import {ensureCorrectIsomorphicReactVersion} from '../shared/ensureCorrectIsomorphicReactVersion';
 ensureCorrectIsomorphicReactVersion();
 
-if (__DEV__) {
-  if (
-    typeof Map !== 'function' ||
-    // $FlowFixMe[prop-missing] Flow incorrectly thinks Map has no prototype
-    Map.prototype == null ||
-    typeof Map.prototype.forEach !== 'function' ||
-    typeof Set !== 'function' ||
-    // $FlowFixMe[prop-missing] Flow incorrectly thinks Set has no prototype
-    Set.prototype == null ||
-    typeof Set.prototype.clear !== 'function' ||
-    typeof Set.prototype.forEach !== 'function'
-  ) {
-    console.error(
-      'React depends on Map and Set built-in types. Make sure that you load a ' +
-        'polyfill in older browsers. https://react.dev/link/react-polyfills',
-    );
-  }
-}
-
 function findDOMNode(
   componentOrElement: component(...props: any),
 ): null | Element | Text {

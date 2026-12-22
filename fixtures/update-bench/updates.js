@@ -6,6 +6,9 @@
 // how to run it.
 
 const {
+  UNCLEAR,
+  addCopy,
+  describeSpeedup,
   findBuilds,
   bundleWithBuild,
   withNewPage,
@@ -26,7 +29,7 @@ function mount(page, name) {
 async function main() {
   const args = process.argv.slice(2);
   const separator = args.indexOf('--only');
-  const builds = findBuilds(separator === -1 ? args : args.slice(0, separator));
+  let builds = findBuilds(separator === -1 ? args : args.slice(0, separator));
   if (builds.length === 0) {
     console.error('Usage: yarn updates <build> [more builds] [--only <cases>]');
     process.exit(2);
@@ -58,6 +61,8 @@ async function main() {
     }
     return;
   }
+  builds = addCopy(builds);
+  scripts.push(scripts[0]);
   console.log(
     'ms'.padEnd(50) + builds.map(({name}) => name.padStart(12)).join('')
   );
@@ -84,12 +89,13 @@ async function main() {
     console.log(
       name.padEnd(50) +
         medians.map(ms => ms.toFixed(ms < 0.1 ? 4 : 3).padStart(12)).join('') +
-        medians
+        runs
           .slice(1)
-          .map(ms => `${(medians[0] / ms).toFixed(2)}x`.padStart(8))
+          .map((_, i) => describeSpeedup(runs, i + 1))
           .join('')
     );
   }
+  console.log(UNCLEAR);
 }
 
 main();
