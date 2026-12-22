@@ -1382,6 +1382,32 @@ describe('ReactDOM HostSingleton', () => {
     await act(() => root.unmount());
   });
 
+  it('keeps attributes that React did not render if it mounts again', async () => {
+    const {act} = require('internal-test-utils');
+    const root = ReactDOMClient.createRoot(document);
+    const renderPage = language =>
+      act(() =>
+        root.render(
+          <html key={language} lang={language}>
+            <head />
+            <body>{language}</body>
+          </html>,
+        ),
+      );
+    const html = document.documentElement;
+    html.setAttribute('data-stale', 'yes');
+    await renderPage('en');
+    // This was there before React, so it's still replaced.
+    expect(html.hasAttribute('data-stale')).toBe(false);
+
+    html.setAttribute('data-theme', 'dark');
+    await renderPage('de');
+    expect(html.getAttribute('lang')).toBe('de');
+    expect(html.getAttribute('data-theme')).toBe('dark');
+    await act(() => root.unmount());
+    expect(html.hasAttribute('lang')).toBe(false);
+  });
+
   it('handles events if the container is inside of the body that it renders', async () => {
     const ReactDOM = require('react-dom');
     const {act} = require('internal-test-utils');

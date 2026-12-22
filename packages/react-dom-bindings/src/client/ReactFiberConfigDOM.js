@@ -4748,6 +4748,8 @@ export function resolveSingletonInstance(
   }
 }
 
+const releasedSingletons: WeakSet<Instance> = new WeakSet();
+
 export function acquireSingletonInstance(
   type: string,
   props: Props,
@@ -4789,9 +4791,13 @@ export function acquireSingletonInstance(
     }
   }
 
-  const attributes = instance.attributes;
-  while (attributes.length) {
-    instance.removeAttributeNode(attributes[0]);
+  // If React rendered it before, its attributes were removed when that unmounted. What's
+  // left comes from others, such as a script that sets the theme.
+  if (!releasedSingletons.has(instance)) {
+    const attributes = instance.attributes;
+    while (attributes.length) {
+      instance.removeAttributeNode(attributes[0]);
+    }
   }
 
   setInitialProperties(instance, type, props);
@@ -4820,6 +4826,7 @@ export function releaseSingletonInstance(
 
   // Only remove state that was represented by this Fiber's props. Attributes
   // added imperatively while React owned the singleton must be preserved.
+  releasedSingletons.add(instance);
   detachDeletedInstance(instance);
 }
 
