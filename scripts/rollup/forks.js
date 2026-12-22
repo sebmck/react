@@ -124,8 +124,6 @@ const forks = Object.freeze({
               `Unexpected entry (${entry}) and bundleType (${bundleType})`
             );
         }
-      case 'eslint-plugin-react-hooks/src/index.ts':
-        return null;
       case 'react-test-renderer':
         return './packages/shared/forks/ReactFeatureFlags.test-renderer.js';
     }

@@ -251,28 +251,6 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: yarn test --release-channel=${{ matrix.release_channel }} --env=${{ matrix.env }} --ci --testPathPatterns='Fizz|Flight'
 
-  # Hardcoded to improve parallelism
-  test-linter:
-    name: Test eslint-plugin-react-hooks
-    needs: [runtime_node_modules_cache]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-      - name: Restore cached node_modules
-        uses: actions/cache/restore@v4
-        id: node_modules
-        with:
-          path: |
-            **/node_modules
-          key: runtime-node_modules-v10-${{ runner.arch }}-${{ runner.os }}-${{ hashFiles('.nvmrc', 'yarn.lock') }}
-      - name: Install runtime dependencies
-        run: yarn install --frozen-lockfile
-        if: steps.node_modules.outputs.cache-hit != 'true'
-      - run: yarn workspace eslint-plugin-react-hooks test
-
   # ----- BUILD -----
   build_and_lint:
     name: yarn build and lint

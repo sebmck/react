@@ -20,8 +20,6 @@ const bundleTypes = {
   RN_OSS_PROD: 'RN_OSS_PROD',
   RN_OSS_PROFILING: 'RN_OSS_PROFILING',
   BROWSER_SCRIPT: 'BROWSER_SCRIPT',
-  CJS_DTS: 'CJS_DTS',
-  ESM_DTS: 'ESM_DTS',
 };
 
 const {
@@ -37,8 +35,6 @@ const {
   RN_OSS_PROD,
   RN_OSS_PROFILING,
   BROWSER_SCRIPT,
-  CJS_DTS,
-  ESM_DTS,
 } = bundleTypes;
 
 const moduleTypes = {
@@ -1053,34 +1049,6 @@ const bundles = [
     externals: ['react', 'scheduler', 'scheduler/unstable_mock'],
   },
 
-  /******* ESLint Plugin for Hooks *******/
-  {
-    // TODO: we're building this from typescript source now, but there's really
-    // no reason to have both dev and prod for this package.  It's
-    // currently required in order for the package to be copied over correctly.
-    // So, it would be worth improving that flow.
-    name: 'eslint-plugin-react-hooks',
-    bundleTypes: [NODE_DEV, NODE_PROD, CJS_DTS],
-    moduleType: ISOMORPHIC,
-    entry: 'eslint-plugin-react-hooks/src/index.ts',
-    global: 'ESLintPluginReactHooks',
-    minifyWithProdErrorCodes: false,
-    wrapWithModuleBoundaries: false,
-    preferBuiltins: true,
-    externals: [
-      '@babel/core',
-      'flow-parser',
-      'zod',
-      'zod/v4',
-      'zod-validation-error',
-      'zod-validation-error/v4',
-      'crypto',
-      'util',
-    ],
-    tsconfig: './packages/eslint-plugin-react-hooks/tsconfig.json',
-    prebuild: `mkdir -p ./compiler/packages/babel-plugin-react-compiler/dist && echo "module.exports = require('../src/index.ts');" > ./compiler/packages/babel-plugin-react-compiler/dist/index.js`,
-  },
-
   /******* React Fresh *******/
   {
     bundleTypes: [NODE_DEV, NODE_PROD],
@@ -1152,9 +1120,6 @@ function getFilename(bundle, bundleType) {
       return `${globalName}-profiling.js`;
     case BROWSER_SCRIPT:
       return `${name}.js`;
-    case CJS_DTS:
-    case ESM_DTS:
-      return `${name}.d.ts`;
   }
 }
 

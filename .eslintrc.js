@@ -335,8 +335,7 @@ module.exports = {
         'packages/react-debug-tools/**/*.js',
         'packages/react-devtools-extensions/**/*.js',
         'packages/react-devtools-facade/**/*.js',
-          'packages/react-native-renderer/**/*.js',
-        'packages/eslint-plugin-react-hooks/**/*.js',
+        'packages/react-native-renderer/**/*.js',
         'packages/jest-react/**/*.js',
         'packages/internal-test-utils/**/*.js',
         'packages/**/__tests__/*.js',
@@ -514,26 +513,6 @@ module.exports = {
       plugins: ['eslint-plugin-react-hooks-published'],
       rules: {
         'react-hooks-published/rules-of-hooks': ERROR,
-      },
-    },
-    {
-      files: ['packages/eslint-plugin-react-hooks/src/**/*'],
-      extends: ['plugin:@typescript-eslint/recommended'],
-      parser: '@typescript-eslint/parser',
-      plugins: ['@typescript-eslint', 'eslint-plugin'],
-      rules: {
-        '@typescript-eslint/no-explicit-any': OFF,
-        '@typescript-eslint/no-non-null-assertion': OFF,
-        '@typescript-eslint/array-type': [ERROR, {default: 'generic'}],
-
-        'es/no-optional-chaining': OFF,
-
-        'eslint-plugin/prefer-object-rule': ERROR,
-        'eslint-plugin/require-meta-fixable': [
-          ERROR,
-          {catchNoFixerButFixableProperty: true},
-        ],
-        'eslint-plugin/require-meta-has-suggestions': ERROR,
       },
     },
   ],

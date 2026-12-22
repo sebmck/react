@@ -12,7 +12,7 @@ function parseArgs(argv) {
       'Usage: yarn generate-changelog [--codex|--claude] [--debug] [--format <text|csv|json>] [<pkg@version> ...]'
     )
     .example(
-      '$0 --codex eslint-plugin-react-hooks@7.0.1',
+      '$0 --codex react-refresh@0.19.0',
       'Generate changelog for a single package using Codex.'
     )
     .example(

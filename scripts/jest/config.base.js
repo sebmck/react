@@ -17,7 +17,6 @@ module.exports = {
   modulePathIgnorePatterns: [
     '<rootDir>/scripts/rollup/shims/',
     '<rootDir>/scripts/bench/',
-    '<rootDir>/packages/eslint-plugin-react-hooks/',
   ],
   transform: {
     '^.+\\.ts$': [
