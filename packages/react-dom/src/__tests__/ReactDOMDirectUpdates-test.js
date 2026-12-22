@@ -2582,6 +2582,43 @@ describe('ReactDOMDirectUpdates', () => {
       expect(log).toEqual(['layout b', 'cleanup b', 'effect b']);
     });
 
+    it('only reads the children of a component that it adds once', async () => {
+      function* generate() {
+        yield <i key="a">text</i>;
+      }
+      const Added = () => (
+        <section>
+          <p>{generate()}</p>
+          <React.Suspense>after</React.Suspense>
+        </section>
+      );
+      const Toggle = () => {
+        const [isShown, setShown] = React.useState(false);
+        setters.a = setShown;
+        return <div>{isShown ? <Added /> : null}</div>;
+      };
+      const Page = React.memo(() => (
+        <main>
+          <Toggle />
+        </main>
+      ));
+      await render(<Page />);
+      await act(() => setters.a(true));
+      const {assertConsoleErrorDev} = require('internal-test-utils');
+      assertConsoleErrorDev([
+        'Using Iterators as children is unsupported and will likely yield ' +
+          'unexpected results because enumerating a generator mutates it. ' +
+          'You may convert it to an array with `Array.from()` or the ' +
+          '`[...spread]` operator before rendering. You can also use an ' +
+          'Iterable that can iterate multiple times over the same items.\n' +
+          '    in p (at **)\n' +
+          '    in Added (at **)\n' +
+          '    in Toggle (at **)\n' +
+          '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)',
+      ]);
+      expect(container.textContent).toBe('textafter');
+    });
+
     it('renders a deferred value', async () => {
       const Deferred = ({name, value}) => (
         <b id={name} title={React.useDeferredValue(value)} />
