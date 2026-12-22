@@ -409,4 +409,52 @@ describe('forwardRef', () => {
     expect(root).toMatchRenderedOutput(<div>B1</div>);
     expect(allProps[2]).toEqual({text: 'B'});
   });
+
+  it('passes the same props object if only a context changes', async () => {
+    const Context = React.createContext(null);
+    const allProps = [];
+    let effects = 0;
+    const Component = React.forwardRef((props, ref) => {
+      const value = React.useContext(Context);
+      React.useEffect(() => {
+        effects++;
+      }, [props]);
+      allProps.push(props);
+      return <div ref={ref}>{props.text + value}</div>;
+    });
+    const element = <Component ref={React.createRef()} text="A" />;
+    const root = ReactNoop.createRoot();
+    for (let value = 0; value < 3; value++) {
+      await act(() => root.render(<Context value={value}>{element}</Context>));
+    }
+    expect(root).toMatchRenderedOutput(<div>A2</div>);
+    expect(allProps).toEqual([{text: 'A'}, {text: 'A'}, {text: 'A'}]);
+    expect(new Set(allProps).size).toBe(1);
+    expect(effects).toBe(1);
+  });
+
+  it('passes the same props object if a render with other props did not finish', async () => {
+    const allProps = [];
+    let setCount;
+    const Component = React.forwardRef((props, ref) => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      allProps.push(props);
+      return props.text === 'B' ? React.use(new Promise(() => {})) : count;
+    });
+    const ref = React.createRef();
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<Component ref={ref} text="A" />));
+    await act(() =>
+      React.startTransition(() =>
+        root.render(<Component ref={ref} text="B" />),
+      ),
+    );
+    expect(allProps[1]).toEqual({text: 'B'});
+    await act(() => ReactNoop.flushSync(() => setCount(1)));
+    expect(root).toMatchRenderedOutput('1');
+    const ofA = allProps.filter(props => props.text === 'A');
+    expect(ofA.length).toBe(2);
+    expect(ofA[1]).toBe(ofA[0]);
+  });
 });
