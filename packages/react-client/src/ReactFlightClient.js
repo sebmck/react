@@ -733,7 +733,7 @@ function wakeChunk<T>(
     if (typeof listener === 'function') {
       listener(value);
     } else {
-      fulfillReference(response, listener, value, chunk);
+      fulfillReference(response, listener, value, chunk, null, false);
     }
   }
 
@@ -806,7 +806,14 @@ function wakeChunkIfInitialized<T>(
           if (cyclicHandler !== null) {
             // This reference points back to this chunk. We can resolve the cycle by
             // using the value from that handler.
-            fulfillReference(response, reference, cyclicHandler.value, chunk);
+            fulfillReference(
+              response,
+              reference,
+              cyclicHandler.value,
+              chunk,
+              cyclicHandler,
+              false,
+            );
             resolveListeners.splice(i, 1);
             i--;
             if (rejectListeners !== null) {
@@ -1099,6 +1106,9 @@ type PendingInitializationHandler = {
   reason: null | FlightStreamController,
   deps: number,
   errored: false,
+  // Fulfills references again that point to something in the value that is a
+  // reference itself, and wasn't there yet.
+  unresolved?: Array<() => void>,
 };
 type ErroredInitializationHandler = {
   parent: null | InitializationHandler,
@@ -1344,7 +1354,14 @@ function completeChunkInitialization<T>(
     }
     if (cyclic !== null) {
       for (let i = 0; i < cyclic.length; i++) {
-        fulfillReference(response, cyclic[i], value, cyclicChunk);
+        fulfillReference(
+          response,
+          cyclic[i],
+          value,
+          cyclicChunk,
+          handler,
+          false,
+        );
       }
     }
   }
@@ -2103,6 +2120,14 @@ function initializeChunkIfUnblocked(
   response: Response,
   handler: InitializationHandler,
 ): void {
+  const unresolved = handler.unresolved;
+  if (unresolved !== undefined) {
+    // What was just resolved can be what they refer to.
+    handler.unresolved = undefined;
+    for (let i = 0; i < unresolved.length; i++) {
+      unresolved[i]();
+    }
+  }
   if (handler.deps !== 0 || handler.errored) {
     return;
   }
@@ -2144,11 +2169,18 @@ function isElementFields(parentObject: Object): boolean {
 function fulfillReference(
   response: Response,
   reference: InitializationReference,
-  value: any,
+  model: any,
   fulfilledChunk: SomeChunk<any>,
+  // What still waits for parts of the model, if there is any.
+  modelHandler: null | InitializationHandler,
+  // Whether this was fulfilled before, with null for a part that was missing.
+  isAgain: boolean,
 ): void {
   const {handler, parentObject, key, map, path} = reference;
 
+  // The model itself can be what was missing.
+  let value = isAgain && modelHandler !== null ? modelHandler.value : model;
+  let valueHandler = modelHandler;
   try {
     for (let i = 1; i < path.length; i++) {
       while (
@@ -2164,6 +2196,7 @@ function fulfillReference(
           // This is a reference to the thing we're currently blocking. We can peak
           // inside of it to get the value.
           value = handler.value;
+          valueHandler = handler;
           continue;
         } else {
           switch (referencedChunk.status) {
@@ -2177,6 +2210,7 @@ function fulfillReference(
           switch (referencedChunk.status) {
             case INITIALIZED: {
               value = referencedChunk.value;
+              valueHandler = null;
               continue;
             }
             case BLOCKED: {
@@ -2191,6 +2225,7 @@ function fulfillReference(
                 // This reference points back to this chunk. We can resolve the cycle by
                 // using the value from that handler.
                 value = cyclicHandler.value;
+                valueHandler = cyclicHandler;
                 continue;
               }
               // Fallthrough
@@ -2229,6 +2264,9 @@ function fulfillReference(
           }
         }
       }
+      if (value === null && valueHandler !== null) {
+        break;
+      }
       const name = path[i];
       if (
         typeof value === 'object' &&
@@ -2239,6 +2277,26 @@ function fulfillReference(
       } else {
         throw new Error('Invalid reference.');
       }
+    }
+
+    if (value === null && valueHandler !== null) {
+      // Only objects are referenced, so this is the placeholder of another
+      // reference. That one can be waiting for this one, for example if it's for a
+      // Map with an object in it that refers to the Map. So this can't wait, and is
+      // updated once the other one is there.
+      const unresolved =
+        valueHandler.unresolved || (valueHandler.unresolved = []);
+      unresolved.push(
+        fulfillReference.bind(
+          null,
+          response,
+          reference,
+          model,
+          fulfilledChunk,
+          modelHandler,
+          true,
+        ),
+      );
     }
 
     while (
@@ -2300,7 +2358,7 @@ function fulfillReference(
       const element: any = handler.value;
       switch (key) {
         case '3':
-          if (__DEV__ && !reference.isDebug) {
+          if (__DEV__ && !isAgain && !reference.isDebug) {
             transferReferencedDebugInfo(handler.chunk, fulfilledChunk);
           }
           element.props = mappedValue;
@@ -2318,19 +2376,24 @@ function fulfillReference(
           }
           break;
         default:
-          if (__DEV__ && !reference.isDebug) {
+          if (__DEV__ && !isAgain && !reference.isDebug) {
             transferReferencedDebugInfo(handler.chunk, fulfilledChunk);
           }
           break;
       }
-    } else if (__DEV__ && !reference.isDebug) {
+    } else if (__DEV__ && !isAgain && !reference.isDebug) {
       transferReferencedDebugInfo(handler.chunk, fulfilledChunk);
     }
   } catch (error) {
-    rejectReference(response, reference.handler, error);
+    if (!isAgain) {
+      rejectReference(response, reference.handler, error);
+    }
     return;
   }
 
+  if (isAgain) {
+    return;
+  }
   handler.deps--;
   initializeChunkIfUnblocked(response, handler);
 }
@@ -2588,54 +2651,7 @@ function loadServerReference<A: Iterable<any>, T>(
     initializeChunkIfUnblocked(response, handler);
   }
 
-  function reject(error: mixed): void {
-    if (handler.errored) {
-      // We've already errored. We could instead build up an AggregateError
-      // but if there are multiple errors we just take the first one like
-      // Promise.all.
-      return;
-    }
-    const blockedValue = handler.value;
-    const erroredHandler: ErroredInitializationHandler = handler as any;
-    erroredHandler.errored = true;
-    erroredHandler.value = null;
-    erroredHandler.reason = error;
-    const chunk = handler.chunk;
-    if (chunk === null || chunk.status !== BLOCKED) {
-      return;
-    }
-
-    if (__DEV__) {
-      if (
-        typeof blockedValue === 'object' &&
-        blockedValue !== null &&
-        blockedValue.$$typeof === REACT_ELEMENT_TYPE
-      ) {
-        const element = blockedValue;
-        // Conceptually the error happened inside this Element but right before
-        // it was rendered. We don't have a client side component to render but
-        // we can add some DebugInfo to explain that this was conceptually a
-        // Server side error that errored inside this element. That way any stack
-        // traces will point to the nearest JSX that errored - e.g. during
-        // serialization.
-        const erroredComponent: ReactComponentInfo = {
-          name: getComponentNameFromType(element.type) || '',
-          owner: element._owner,
-        };
-        // $FlowFixMe[cannot-write]
-        erroredComponent.debugStack = element._debugStack;
-        if (supportsCreateTask) {
-          // $FlowFixMe[cannot-write]
-          erroredComponent.debugTask = element._debugTask;
-        }
-        chunk._debugInfo.push(erroredComponent);
-      }
-    }
-
-    triggerErrorOnChunk(response, chunk, error);
-  }
-
-  promise.then(fulfill, reject);
+  promise.then(fulfill, rejectReference.bind(null, response, handler));
 
   // Return a place holder value for now.
   return null as any;

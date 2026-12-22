@@ -975,6 +975,27 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'map', other: 'later'},
       }));
 
+    it('collections used twice in an object while their module loads', () =>
+      runGraph({
+        nodes: {
+          ready: {module: 'export-0'},
+          set: {set: ['ready']},
+          map: {map: [['ready', 'set']]},
+          object: {object: {first: 'map', second: 'map', third: 'set'}},
+        },
+        roots: {entry: 'object', other: 'map'},
+      }));
+
+    it('Map with an object that refers back to it', () =>
+      runGraph({
+        nodes: {
+          key: {value: 'key'},
+          map: {map: [['key', 'item']]},
+          item: {object: {map: 'map'}},
+        },
+        roots: {entry: 'map', other: 'item'},
+      }));
+
     // @gate FIXME
     it('Set containing itself', () =>
       runGraph({
@@ -1303,7 +1324,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'error', other: 'error'},
       }));
 
-    // @gate FIXME || !__DEV__
     it('Error whose cause is still loading', () =>
       runGraph({
         nodes: {
