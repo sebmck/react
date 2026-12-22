@@ -49,4 +49,6 @@ module.exports = {
   },
 
   testRunner: 'jest-circus/runner',
+  // Without this line, Jest's own runtime is used, and only the speed changes.
+  runtime: require.resolve('./CachingRuntime.js'),
 };
