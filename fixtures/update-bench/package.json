@@ -1,0 +1,15 @@
+{
+  "name": "update-bench",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "esbuild": "^0.25.1",
+    "playwright": "^1.65.1"
+  },
+  "scripts": {
+    "rows": "node rows.js",
+    "lists": "node lists.js",
+    "size": "node size.js",
+    "compare-apps": "node compare-apps.js"
+  }
+}

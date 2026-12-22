@@ -1,0 +1,1634 @@
+'use strict';
+
+/**
+ * Checks that two builds of React behave the same.
+ *
+ * It makes up random apps, and runs each of them with both builds. Both get the
+ * same updates and clicks, and their renders are interrupted at the same
+ * points. After every step it compares:
+ *
+ * - the DOM, and the state of inputs
+ * - the order in which effects, cleanups, refs, class lifecycles, setState
+ *   callbacks and event handlers ran
+ * - the errors that were reported
+ *
+ * How to run it
+ *
+ *   yarn compare-apps <build a> <build b> [first seed] [last seed] [features]
+ *
+ *   See the README for how to make the builds.
+ *
+ *   A seed is one app with its updates, and it's always the same one. The
+ *   default is seeds 1 to 70. By default, the apps have function components,
+ *   memo, classes, PureComponent, lists that change their order, fragments,
+ *   context, inputs and refs. `features` adds more, either `all`, or some of
+ *   these with commas in between:
+ *
+ *     portal, suspense, store, activity, error, deferred
+ *     toggle          Components that are added and removed.
+ *     suspenselist    SuspenseList.
+ *     viewtransition  ViewTransition, with a stand-in for what the browser does.
+ *     kinds           What's rarer: StrictMode, Context.Consumer, keys that
+ *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
+ *
+ *   More features also change what the app of each seed is.
+ *
+ *   SHOW=10           Print the first 10 differences, instead of 3.
+ *   VERBOSE=1         Print every step of every app.
+ *   INTERRUPT_TWICE=1 Interrupt about half of the transitions a second time.
+ *   DEV=1             Use the development build, with StrictMode around the app.
+ *                     Make the builds with --type=NODE_DEV for this.
+ *
+ *   It exits with 1 if anything was different.
+ *
+ * How to read a difference
+ *
+ *   It shows the first step of an app that was different, because what's after
+ *   it is often a result of it. Components have paths: r/2/5 is node 5, in node
+ *   2, in the root. r/2/5#3 is what's in row 3 of the list r/2/5. The numbers
+ *   after a path are the state or props that the component had.
+ *
+ * A difference isn't always a bug
+ *
+ *   If one version has less left to render after an interruption, it can commit
+ *   earlier than the other one. With INTERRUPT_TWICE, a transition can then be
+ *   done before the second urgent update in one version, and after it in the
+ *   other. With Suspense, Activity and useDeferredValue, more than one commit
+ *   depends on when a render is done. Both orders are correct, but the effects
+ *   aren't in the same order, and what's waiting can be different too. So look
+ *   at each difference before you call it a bug.
+ *
+ *   How often components render is only counted, not compared, because a version
+ *   can be meant to render less.
+ *
+ * What it can't check
+ *
+ *   - Bugs that both versions have. It only knows that they do the same, not that
+ *     it's right.
+ *   - Anything jsdom doesn't have, like layout and painting.
+ *   - Server rendering and hydration.
+ *   - How long anything takes. Scheduler is replaced with its mock, so that a
+ *     render can be stopped after an exact number of components.
+ */
+
+const path = require('path');
+const esbuild = require('esbuild');
+// These come from the root of the repository.
+const {diff} = require('jest-diff');
+const {JSDOM} = require('jsdom');
+const {findBuilds} = require('./builds');
+
+const EXTRA_FEATURES = [
+  'portal',
+  'suspense',
+  'store',
+  'activity',
+  'error',
+  'deferred',
+  'toggle',
+  'suspenselist',
+  'viewtransition',
+  'kinds',
+];
+const STEPS_PER_APP = 18;
+const MAX_DIFF_LINES = 40;
+
+const IS_DEV = process.env.DEV === '1';
+
+// -----------------------------------------------------------------------------
+// Making up an app
+// -----------------------------------------------------------------------------
+
+// The same seed always gives the same numbers, so both versions get the same
+// app and the same updates. `random(n)` is a whole number from 0 to n - 1.
+function createRandom(seed) {
+  let state = seed * 7919 + 1;
+  return n => {
+    state = (state * 48271) % 2147483647;
+    return state % n;
+  };
+}
+
+function getComponentKinds(features) {
+  // Kinds that are in here more often are picked more often.
+  const kinds = ['host', 'host', 'host', 'function', 'function', 'memo'];
+  kinds.push('class', 'pure', 'list', 'fragment', 'provider', 'consumer');
+  kinds.push('input', 'ref');
+  for (const feature of EXTRA_FEATURES) {
+    if (features.includes(feature)) {
+      kinds.push(feature);
+      if (feature === 'kinds') {
+        kinds.pop();
+        kinds.push(
+          'strict',
+          'contextconsumer',
+          'newkey',
+          'html',
+          'snapshot',
+          'image',
+          'keyed',
+          'bigadd',
+          'memocontext'
+        );
+      }
+      if (feature === 'toggle') {
+        kinds.push(feature, feature);
+      }
+      if (feature === 'suspense' || feature === 'viewtransition') {
+        kinds.push(feature, feature);
+      }
+    }
+  }
+  return kinds;
+}
+
+function getRandomChildCount(random, kind, depth) {
+  if (depth > 4) {
+    return 0;
+  }
+  if (depth === 0) {
+    return 4 + random(3);
+  }
+  if (kind === 'list') {
+    // A list only has rows, see `row` below.
+    return 0;
+  }
+  return depth < 3 ? 1 + random(3) : random(3);
+}
+
+// An app is a tree of these descriptions. `createComponents` renders them.
+function createRandomTree(random, kinds) {
+  let lastId = 0;
+  function createNode(depth) {
+    const kind = depth === 0 ? 'function' : kinds[random(kinds.length)];
+    const node = {
+      id: ++lastId,
+      kind,
+      // Which dependencies the effects have, and whether a host element has a
+      // ref or a click handler.
+      variant: random(3),
+      // Whether the value of the parent reaches the children.
+      passesValue: random(2) === 0,
+      children: [],
+      row: null,
+    };
+    const childCount = getRandomChildCount(random, kind, depth);
+    for (let i = 0; i < childCount; i++) {
+      node.children.push(createNode(depth + 1));
+    }
+    if (kind === 'list') {
+      node.row = createNode(depth + 2);
+    }
+    return node;
+  }
+  return createNode(0);
+}
+
+// -----------------------------------------------------------------------------
+// The components
+// -----------------------------------------------------------------------------
+
+// What the components of one running app share with the code that updates it.
+function createAppState() {
+  return {
+    // Everything that happened since the last step, in order.
+    log: [],
+    // How to update each mounted component. The key is its path: r/2/5 is node
+    // 5 in node 2 in the root, and r/2/5#3 is row 3 of the list r/2/5.
+    setters: new Map(),
+    renderCount: 0,
+    // What components suspend on.
+    requests: new Map(),
+    // By boundary, up to which state its data is there.
+    resolvedStates: new Map(),
+    store: {value: 0, listeners: new Set()},
+  };
+}
+
+function createRequest() {
+  const request = {isDone: false, promise: null, resolve: null};
+  request.promise = new Promise(resolve => {
+    request.resolve = () => {
+      request.isDone = true;
+      resolve();
+    };
+  });
+  return request;
+}
+
+// Returns the component that renders a node of the tree. Each app gets its own
+// components, because each version has its own React.
+//
+// All of them get the same props: `node` is the description, `id` the path, and
+// `value` a number from the parent. Most have a number as state, which updates
+// increase, and which changes what they render.
+function createComponents({React, ReactDOM, Scheduler}, app, document) {
+  const {createElement} = React;
+  const ThemeContext = React.createContext(0);
+  const stableRefs = new Map();
+
+  function log(message) {
+    app.log.push(message);
+  }
+
+  // Every component calls this when it renders. The mock Scheduler counts these,
+  // and can stop a render after any number of them.
+  function trackRender(id) {
+    app.renderCount++;
+    Scheduler.log(id);
+  }
+
+  function renderChildren(node, id, value) {
+    return node.children.map(child =>
+      createElement(Node, {
+        key: child.id,
+        node: child,
+        id: id + '/' + child.id,
+        value,
+      })
+    );
+  }
+
+  // Makes it possible to update a component from outside, while it's mounted.
+  function useSetter(id, setState) {
+    React.useInsertionEffect(() => {
+      app.setters.set(id, setState);
+      return () => {
+        if (app.setters.get(id) === setState) {
+          app.setters.delete(id);
+        }
+      };
+    }, [id, setState]);
+  }
+
+  function useCounter(id) {
+    const [state, setState] = React.useState(0);
+    useSetter(id, setState);
+    return state;
+  }
+
+  // One effect of each type. Depending on the node, one of them never runs again
+  // or always does.
+  function useLoggedEffects(node, id, state) {
+    React.useInsertionEffect(
+      () => {
+        log(`insertion effect ${id} ${state}`);
+        return () => log(`insertion cleanup ${id} ${state}`);
+      },
+      node.variant === 0 ? [] : [state]
+    );
+    React.useLayoutEffect(
+      () => {
+        log(`layout effect ${id} ${state}`);
+        return () => log(`layout cleanup ${id} ${state}`);
+      },
+      node.variant === 1 ? undefined : [state]
+    );
+    React.useEffect(
+      () => {
+        log(`effect ${id} ${state}`);
+        return () => log(`effect cleanup ${id} ${state}`);
+      },
+      node.variant === 2 ? [] : [state]
+    );
+  }
+
+  // A ref callback that stays the same between renders. Some have a cleanup, and
+  // the others are called with null.
+  function getStableRef(id) {
+    if (!stableRefs.has(id)) {
+      const hasCleanup = Number(id[id.length - 1]) % 2 === 1;
+      stableRefs.set(id, element => {
+        if (element === null) {
+          log(`ref ${id} null`);
+          return undefined;
+        }
+        log(`ref ${id} ${element.nodeName}`);
+        return hasCleanup ? () => log(`ref cleanup ${id}`) : undefined;
+      });
+    }
+    return stableRefs.get(id);
+  }
+
+  function HostElement({node, id, value}) {
+    return createElement(
+      'div',
+      {
+        className: 'c' + value,
+        ref: node.variant === 0 ? getStableRef(id) : undefined,
+        onClick:
+          node.variant === 1 ? () => log(`click ${id} ${value}`) : undefined,
+      },
+      node.id,
+      renderChildren(node, id, value)
+    );
+  }
+
+  function FunctionComponent({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    useLoggedEffects(node, id, state);
+
+    const committedState = React.useRef(state);
+    React.useLayoutEffect(() => {
+      if (committedState.current !== state) {
+        log(`changed ${id} ${committedState.current}->${state}`);
+      }
+      committedState.current = state;
+    });
+
+    // The ids themselves can be different, because a render that's started again
+    // uses up more of them.
+    const hasId = React.useId().length > 0;
+    return createElement(
+      'div',
+      {
+        title: state,
+        'data-value': node.passesValue ? value : undefined,
+        'data-has-id': hasId,
+        onClick: () => log(`click ${id} ${state}`),
+      },
+      state,
+      renderChildren(node, id, node.passesValue ? value + state : state)
+    );
+  }
+
+  const MemoComponent = React.memo(FunctionComponent);
+
+  // Classes can't use the hook.
+  function ClassSetter({id, setState}) {
+    useSetter(id, setState);
+    return null;
+  }
+
+  class ClassComponent extends React.Component {
+    state = {count: 0, valueFromProps: null};
+    element = null;
+
+    static getDerivedStateFromProps(props) {
+      return {valueFromProps: props.value};
+    }
+
+    updateCount = update => {
+      this.setState(
+        state => ({count: update(state.count)}),
+        () => log(`setState callback ${this.props.id} ${this.state.count}`)
+      );
+    };
+
+    componentDidMount() {
+      log(`didMount ${this.props.id}`);
+    }
+
+    getSnapshotBeforeUpdate(prevProps, prevState) {
+      const childCount = this.element ? this.element.childNodes.length : '-';
+      return `${prevState.count}>${this.state.count} ${childCount}`;
+    }
+
+    componentDidUpdate(prevProps, prevState, snapshot) {
+      const props = `${prevProps.value}>${this.props.value}`;
+      const state = `${prevState.count}>${this.state.count}`;
+      log(`didUpdate ${this.props.id} ${props} ${state} ${snapshot}`);
+    }
+
+    componentWillUnmount() {
+      log(`willUnmount ${this.props.id} ${this.state.count}`);
+    }
+
+    render() {
+      const {node, id} = this.props;
+      const {count, valueFromProps} = this.state;
+      trackRender(id);
+      return createElement(
+        'section',
+        {
+          // A new function every time, so React detaches and attaches it again.
+          ref: element => {
+            this.element = element;
+          },
+          title: count,
+        },
+        createElement(ClassSetter, {id, setState: this.updateCount}),
+        count,
+        '/',
+        valueFromProps,
+        renderChildren(node, id, count)
+      );
+    }
+  }
+
+  class PureClassComponent extends ClassComponent {
+    shouldComponentUpdate(nextProps, nextState) {
+      return (
+        nextProps.value !== this.props.value ||
+        nextState.count !== this.state.count
+      );
+    }
+  }
+
+  // Adds, removes and moves rows, depending on the state.
+  function List({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const rows = [0, 1, 2, 3, 4, 5].filter(
+      row => (state >> row) % 2 === 0 || row === state % 6
+    );
+    if (state % 2 === 1) {
+      rows.reverse();
+    }
+    if (state % 3 === 1) {
+      rows.push(rows.shift());
+    }
+    return createElement(
+      'ul',
+      null,
+      rows.map(row => {
+        const rowId = id + '#' + row;
+        return createElement(
+          'li',
+          {key: row, ref: getStableRef(rowId)},
+          row,
+          createElement(Node, {node: node.row, id: rowId, value: state % 2})
+        );
+      })
+    );
+  }
+
+  function Provider({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      ThemeContext,
+      {value: state},
+      renderChildren(node, id, 0)
+    );
+  }
+
+  // It's memo, so that only the context can make it render again.
+  const Consumer = React.memo(function Consumer({node, id}) {
+    trackRender(id);
+    const theme = React.useContext(ThemeContext);
+    React.useLayoutEffect(() => {
+      log(`theme ${id} ${theme}`);
+    }, [theme]);
+    return createElement(
+      'i',
+      {title: theme},
+      theme,
+      renderChildren(node, id, 0)
+    );
+  });
+
+  function Inputs({id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'label',
+      null,
+      createElement('input', {
+        value: 'v' + state,
+        disabled: state % 4 === 3,
+        onChange() {},
+      }),
+      createElement('input', {
+        type: 'checkbox',
+        checked: state % 2 === 1,
+        onChange() {},
+      })
+    );
+  }
+
+  // The ref changes with every second state, and the element with every fifth.
+  function ElementWithRef({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const ref = React.useCallback(
+      element => {
+        log(`own ref ${id} ${state} ${element ? element.nodeName : null}`);
+      },
+      [state % 2]
+    );
+    return createElement(
+      state % 5 === 4 ? 'em' : 'b',
+      {ref},
+      state,
+      renderChildren(node, id, state)
+    );
+  }
+
+  function Portal({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    if (state % 3 === 2) {
+      return null;
+    }
+    return ReactDOM.createPortal(
+      createElement('aside', {title: state}, renderChildren(node, id, state)),
+      document.getElementById('portal'),
+      'portal' + id
+    );
+  }
+
+  function SuspendingText({id, state}) {
+    trackRender(id + '!');
+    const key = id + ':' + state;
+    if (!app.requests.has(key)) {
+      const request = createRequest();
+      app.requests.set(key, request);
+      if (state <= (app.resolvedStates.get(id) || 0)) {
+        request.resolve();
+      }
+    }
+    React.use(app.requests.get(key).promise);
+    return createElement('u', null, key);
+  }
+
+  function SuspenseBoundary({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      React.Suspense,
+      {fallback: createElement('s', null, 'waiting for ', id)},
+      createElement('q', null, state),
+      state % 2 === 1 ? createElement(SuspendingText, {id, state}) : null,
+      renderChildren(node, id, state)
+    );
+  }
+
+  function StoreReader({node, id}) {
+    trackRender(id);
+    const value = React.useSyncExternalStore(
+      // A new function every time, so React subscribes again.
+      listener => {
+        app.store.listeners.add(listener);
+        log(`subscribe ${id}`);
+        return () => {
+          app.store.listeners.delete(listener);
+          log(`unsubscribe ${id}`);
+        };
+      },
+      () => app.store.value
+    );
+    React.useLayoutEffect(() => {
+      log(`store ${id} ${value}`);
+    }, [value]);
+    return createElement('tt', null, value, renderChildren(node, id, value));
+  }
+
+  function ActivityBoundary({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      React.Activity,
+      {mode: state % 2 === 1 ? 'hidden' : 'visible'},
+      createElement('p', null, state),
+      renderChildren(node, id, state)
+    );
+  }
+
+  // Shows the error until it's clicked.
+  class ErrorBoundary extends React.Component {
+    state = {message: null};
+
+    static getDerivedStateFromError(error) {
+      return {message: error.message};
+    }
+
+    componentDidCatch(error) {
+      log(`caught ${this.props.id} ${error.message}`);
+    }
+
+    render() {
+      const {message} = this.state;
+      if (message === null) {
+        return this.props.children;
+      }
+      return createElement(
+        'strong',
+        {onClick: () => this.setState({message: null})},
+        message
+      );
+    }
+  }
+
+  function ThrowingComponent({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    if (state % 4 === 3) {
+      throw new Error('error in ' + id);
+    }
+    return createElement('dfn', null, state, renderChildren(node, id, state));
+  }
+
+  function DeferredValue({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const deferred = React.useDeferredValue(state);
+    React.useLayoutEffect(() => {
+      log(`deferred ${id} ${deferred}`);
+    }, [deferred]);
+    return createElement(
+      'var',
+      null,
+      state,
+      '~',
+      deferred,
+      renderChildren(node, id, deferred)
+    );
+  }
+
+  // Its children have no keys, and come and go with its state, or with the value of the
+  // parent. So they can be added and removed without a fiber around them.
+  function Toggle({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const shown = node.variant === 0 ? value : state;
+    const children = node.children.map((child, i) =>
+      (shown + i) % 2 === 0
+        ? createElement(Node, {
+            node: child,
+            id: id + '/' + child.id,
+            value: node.passesValue ? value : state,
+          })
+        : i % 3 === 2
+          ? createElement('em', {title: shown}, shown)
+          : null
+    );
+    return node.variant === 2
+      ? createElement(
+          React.Fragment,
+          null,
+          ...children,
+          shown % 3 === 1 ? 'text' : null
+        )
+      : createElement(
+          'nav',
+          {title: shown},
+          ...children,
+          createElement('b', null, shown)
+        );
+  }
+
+  // Two of the classes are different, so it shows which kind of animation was picked.
+  function Animated({node, id, value}) {
+    trackRender(id);
+    const say = event => instance => {
+      log(
+        `${event} ${id} ${instance.name.startsWith('named') ? instance.name : ''}`
+      );
+    };
+    return createElement(
+      React.ViewTransition,
+      {
+        name:
+          node.variant === 0 ? 'named' + (node.id % 5) + '-' + id : undefined,
+        default: node.variant === 1 ? 'none' : 'auto',
+        enter: 'enter' + node.id,
+        exit: 'exit' + node.id,
+        update: node.passesValue ? 'update' + value : undefined,
+        onEnter: say('onEnter'),
+        onExit: say('onExit'),
+        onUpdate: say('onUpdate'),
+        onShare: say('onShare'),
+      },
+      renderChildren(node, id, value)
+    );
+  }
+
+  function Strict({node, id, value}) {
+    trackRender(id);
+    return createElement(
+      React.StrictMode,
+      null,
+      renderChildren(node, id, value)
+    );
+  }
+
+  function RendersConsumer({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(ThemeContext.Consumer, null, theme => {
+      return node.variant === 0
+        ? createElement('tt', {title: theme}, theme, state)
+        : createElement(
+            'tt',
+            {title: theme},
+            renderChildren(node, id, node.passesValue ? value : theme)
+          );
+    });
+  }
+
+  // An element or a component gets another key, next to others that keep theirs.
+  function NewKey({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'dl',
+      null,
+      createElement('dt', null, state),
+      createElement(
+        node.variant === 0 ? 'dd' : 'dd',
+        {
+          key: 'k' + (state % 4),
+          ref: node.variant === 1 ? getStableRef(id) : undefined,
+        },
+        renderChildren(node, id, value)
+      ),
+      node.variant === 2 ? createElement('dd', {key: 'other'}, value) : null
+    );
+  }
+
+  function InnerHTML({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement('pre', {
+      title: node.passesValue ? state : 0,
+      ...(node.variant === 2 && state % 3 === 1
+        ? {children: 'text' + state}
+        : {
+            dangerouslySetInnerHTML: {
+              __html:
+                '<b>' + (node.variant === 1 ? state >> 1 : state) + '</b>',
+            },
+          }),
+    });
+  }
+
+  class Snapshot extends React.Component {
+    getSnapshotBeforeUpdate() {
+      const element = document.getElementById(this.props.id);
+      const snapshot = element ? element.textContent.length : -1;
+      log(`snapshot ${this.props.id} ${snapshot}`);
+      return snapshot;
+    }
+    componentDidUpdate(_, __, snapshot) {
+      log(`snapshotted ${this.props.id} ${snapshot}`);
+    }
+    render() {
+      const {node, id, value} = this.props;
+      trackRender(id);
+      return createElement(
+        'figure',
+        {id, title: value},
+        renderChildren(node, id, value)
+      );
+    }
+  }
+
+  // Something that has more to do once it's on the page is added next to other elements.
+  function Images({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'menu',
+      null,
+      Array.from({length: state % 4}, (_, i) =>
+        createElement(
+          'li',
+          {key: i},
+          i,
+          i % 2
+            ? createElement('img', {alt: 'x' + i})
+            : node.variant === 0
+              ? createElement('button', {autoFocus: true}, 'focus')
+              : null
+        )
+      ),
+      renderChildren(node, id, value)
+    );
+  }
+
+  // Rows with keys that are added, removed and replaced anywhere, but rarely move.
+  function KeyedRows({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const rows = [];
+    for (let i = 0; i < 6; i++) {
+      if (((state * 7 + i * 5) >> 1) % 3 !== 0) {
+        rows.push(i + (node.variant === 1 ? state % 2 : 0));
+      }
+    }
+    if (node.variant === 2 && state % 4 === 3) {
+      rows.reverse();
+    }
+    const items = rows.map(row =>
+      createElement(
+        row % 3 === 0 && node.passesValue ? KeyedRow : 'li',
+        {
+          key: row,
+          id: row % 3 === 0 && node.passesValue ? id + '~' + row : undefined,
+          title: row,
+        },
+        row % 3 === 0 && node.passesValue ? state : [row, ' ', state]
+      )
+    );
+    return createElement(
+      'ol',
+      null,
+      node.passesValue ? [items] : items,
+      node.variant === 0 ? renderChildren(node, id, value) : null
+    );
+  }
+
+  function KeyedRow({id, title, children}) {
+    trackRender(id);
+    const first = React.useRef(children);
+    React.useLayoutEffect(() => {
+      log(`row ${id} ${children} since ${first.current}`);
+      return () => log(`row cleanup ${id} ${children}`);
+    }, [id, children]);
+    return createElement('li', {title}, title, children);
+  }
+
+  const MemoWithoutContext = React.memo(function MemoWithoutContext({
+    node,
+    id,
+  }) {
+    trackRender(id);
+    return createElement('address', null, renderChildren(node, id, 0));
+  });
+
+  function BigAdd({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'dir',
+      null,
+      state % 2 === 1
+        ? Array.from({length: 30}, (_, i) =>
+            createElement(
+              'q',
+              {key: i},
+              createElement('i', null, i),
+              i === 20 && node.variant === 0
+                ? createElement(MemoWithoutContext, {node, id: id + '*'})
+                : 'x'
+            )
+          )
+        : null
+    );
+  }
+
+  function RevealTogether({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      React.unstable_SuspenseList || React.SuspenseList,
+      {
+        revealOrder: ['forwards', 'backwards', 'together'][node.variant],
+        tail:
+          node.variant < 2
+            ? node.passesValue
+              ? 'collapsed'
+              : 'hidden'
+            : undefined,
+      },
+      node.children.map(child =>
+        createElement(SuspenseBoundary, {
+          key: child.id,
+          node: child,
+          id: id + '/' + child.id,
+        })
+      ),
+      ...[]
+    );
+  }
+
+  // Components that don't use `value` don't get it, so that memo can skip them.
+  // Some get only two different values, for the same reason.
+  function Node({node, id, value}) {
+    switch (node.kind) {
+      case 'host':
+        // Not a component of its own, so that `Node` returns the element.
+        return HostElement({node, id, value});
+      case 'function':
+        return createElement(FunctionComponent, {node, id, value});
+      case 'memo':
+        return createElement(MemoComponent, {node, id, value: value % 2});
+      case 'class':
+        return createElement(ClassComponent, {node, id, value});
+      case 'pure':
+        return createElement(PureClassComponent, {node, id, value: value % 2});
+      case 'list':
+        return createElement(List, {node, id});
+      case 'fragment':
+        return createElement(
+          React.Fragment,
+          null,
+          'f',
+          renderChildren(node, id, value)
+        );
+      case 'provider':
+        return createElement(Provider, {node, id});
+      case 'consumer':
+        return createElement(Consumer, {node, id});
+      case 'input':
+        return createElement(Inputs, {id});
+      case 'ref':
+        return createElement(ElementWithRef, {node, id});
+      case 'portal':
+        return createElement(Portal, {node, id});
+      case 'suspense':
+        return createElement(SuspenseBoundary, {node, id});
+      case 'store':
+        return createElement(StoreReader, {node, id});
+      case 'activity':
+        return createElement(ActivityBoundary, {node, id});
+      case 'error':
+        return createElement(
+          ErrorBoundary,
+          {id},
+          createElement(ThrowingComponent, {node, id})
+        );
+      case 'deferred':
+        return createElement(DeferredValue, {node, id});
+      case 'toggle':
+        return createElement(Toggle, {node, id, value});
+      case 'strict':
+        return createElement(Strict, {node, id, value});
+      case 'contextconsumer':
+        return createElement(RendersConsumer, {node, id, value});
+      case 'newkey':
+        return createElement(NewKey, {node, id, value});
+      case 'html':
+        return createElement(InnerHTML, {node, id});
+      case 'snapshot':
+        return createElement(Snapshot, {node, id, value});
+      case 'image':
+        return createElement(Images, {node, id, value});
+      case 'keyed':
+        return createElement(KeyedRows, {node, id, value});
+      case 'bigadd':
+        return createElement(BigAdd, {node, id, value});
+      case 'memocontext':
+        return createElement(MemoWithoutContext, {node, id});
+      case 'viewtransition':
+        return createElement(Animated, {node, id, value});
+      case 'suspenselist':
+        return createElement(RevealTogether, {node, id});
+      default:
+        throw new Error('Unknown kind: ' + node.kind);
+    }
+  }
+
+  return Node;
+}
+
+// -----------------------------------------------------------------------------
+// Running an app with one version
+// -----------------------------------------------------------------------------
+
+// Puts one build into a single script. Running that gives a fresh copy of React,
+// so each app starts without anything from the one before.
+async function loadVersion(name, folder) {
+  const result = await esbuild.build({
+    stdin: {
+      contents: `module.exports = {
+        React: require('react'),
+        ReactDOM: require('react-dom'),
+        ReactDOMClient: require('react-dom/client'),
+        Scheduler: require('scheduler'),
+      };`,
+      resolveDir: folder,
+    },
+    // React DOM requires these too, and has to get the same ones.
+    alias: {
+      react: path.join(folder, 'react'),
+      'react-dom': path.join(folder, 'react-dom'),
+      scheduler: path.join(folder, 'scheduler/unstable_mock.js'),
+    },
+    define: {'process.env.NODE_ENV': IS_DEV ? '"development"' : '"production"'},
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'version',
+  });
+  const code = result.outputFiles[0].text + '\nreturn version;';
+  return {name, folder, createReact: new Function(code)};
+}
+
+// React expects a browser, so this puts the globals it uses in place. Returns a
+// function that puts the previous ones back.
+function installGlobals(window, reportError) {
+  window.reportError = reportError;
+  const globals = {
+    window,
+    self: window,
+    document: window.document,
+    navigator: window.navigator,
+    reportError,
+  };
+  const previous = new Map();
+  for (const name in globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, {
+      value: globals[name],
+      configurable: true,
+      writable: true,
+    });
+  }
+  return () => {
+    previous.forEach((descriptor, name) => {
+      if (descriptor === undefined) {
+        delete globalThis[name];
+      } else {
+        Object.defineProperty(globalThis, name, descriptor);
+      }
+    });
+  };
+}
+
+// React schedules its work in a microtask, so a render only starts after this.
+async function waitForMicrotasks(count = 3) {
+  for (let i = 0; i < count; i++) {
+    await null;
+  }
+}
+
+// Does all the work that's left, including what's started by promises and what
+// waits for a while, like retries of Suspense boundaries.
+async function finishAllWork({Scheduler}) {
+  for (let i = 0; i < 8; i++) {
+    Scheduler.unstable_flushAllWithoutAsserting();
+    Scheduler.unstable_clearLog();
+    await waitForMicrotasks(6);
+    await new Promise(resolve => setImmediate(resolve));
+    Scheduler.unstable_advanceTime(600);
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+}
+
+// What's compared after each step. This also empties the logs for the next one.
+function saveStep(session, description) {
+  const {app, window, reportedErrors} = session;
+  const inputs = [...window.document.querySelectorAll('input')];
+  session.steps.push({
+    description,
+    // A view transition leaves an empty style where it only measured something.
+    html: window.document.body.innerHTML.replaceAll(' style=""', ''),
+    inputs: inputs.map(
+      input => `${input.value} ${input.checked} ${input.disabled}`
+    ),
+    log: app.log.splice(0),
+    errors: reportedErrors.splice(0),
+  });
+}
+
+// Steps call this right after their last update, without waiting for anything
+// before it. Otherwise React could already start on what's left.
+async function finishStep(session, description) {
+  await finishAllWork(session);
+  saveStep(session, description);
+}
+
+// Does one random thing to the app. It's picked from what's on the page, so both
+// versions get the same update as long as they were the same before.
+function doRandomStep(session) {
+  const {random, app} = session;
+  // An update can unmount other components, so remember what there was.
+  const setters = new Map(app.setters);
+  const ids = [...setters.keys()].sort();
+  const pickIds = count =>
+    Array.from({length: count}, () => ids[random(ids.length)]);
+  const update = idsToUpdate => {
+    idsToUpdate.forEach(id => setters.get(id)(count => count + 1));
+  };
+
+  const kind = random(10);
+  if (kind < 2) {
+    return updateSynchronously(session, pickIds, update);
+  }
+  if (kind < 8) {
+    return interruptTransition(session, pickIds, update);
+  }
+  if (kind === 8) {
+    return clickRandomElement(session);
+  }
+  return updateStore(session);
+}
+
+function updateSynchronously(session, pickIds, update) {
+  const {random, ReactDOM} = session;
+  const ids = pickIds(1 + random(3));
+  ReactDOM.flushSync(() => update(ids));
+  return finishStep(session, `update ${ids.join(', ')}`);
+}
+
+// Starts a transition, stops it after a few components, and then does an urgent
+// update before the transition can continue.
+async function interruptTransition(session, pickIds, update) {
+  const {random, app, React, ReactDOM, Scheduler, options} = session;
+  const transitionIds = pickIds(2 + random(5));
+  const urgentIds = pickIds(1 + random(2));
+  // Always pick this number, so that the option doesn't change the other ones.
+  const interruptAgain = random(2) === 1 && options.interruptTwice;
+
+  React.startTransition(() => {
+    update(transitionIds);
+    session.updateTail();
+  });
+  await waitForMicrotasks();
+  const renderCountBefore = app.renderCount;
+  const componentCount = 1 + random(14);
+  Scheduler.unstable_flushNumberOfYields(componentCount);
+  if (
+    Scheduler.unstable_hasPendingWork() &&
+    app.renderCount > renderCountBefore
+  ) {
+    session.interruptedCount++;
+  }
+  ReactDOM.flushSync(() => update(urgentIds));
+  let description =
+    `start a transition that updates ${transitionIds.join(', ')}, ` +
+    `stop after ${componentCount} components, ` +
+    `urgently update ${urgentIds.join(', ')}`;
+
+  if (interruptAgain) {
+    const nextComponentCount = 1 + random(14);
+    await waitForMicrotasks();
+    Scheduler.unstable_flushNumberOfYields(nextComponentCount);
+    const nextUrgentIds = pickIds(1);
+    ReactDOM.flushSync(() => update(nextUrgentIds));
+    description +=
+      `, stop after ${nextComponentCount} more, ` +
+      `urgently update ${nextUrgentIds[0]}`;
+  }
+  return finishStep(session, description);
+}
+
+function clickRandomElement(session) {
+  const {random, window} = session;
+  const elements = window.document.querySelectorAll('#root *');
+  if (elements.length === 0) {
+    return finishStep(session, 'nothing to click');
+  }
+  const index = random(elements.length);
+  elements[index].dispatchEvent(
+    new window.MouseEvent('click', {bubbles: true, cancelable: true})
+  );
+  return finishStep(session, `click element ${index}`);
+}
+
+function updateStore(session) {
+  const {app, ReactDOM} = session;
+  app.store.value++;
+  const listeners = [...app.store.listeners];
+  ReactDOM.flushSync(() => listeners.forEach(listener => listener()));
+  return finishStep(session, 'update the store');
+}
+
+function getWaitingRequests(app) {
+  return [...app.requests.keys()]
+    .sort()
+    .map(key => app.requests.get(key))
+    .filter(request => !request.isDone);
+}
+
+async function resolveAllRequests(session) {
+  // Components can suspend again on something else, but not forever.
+  for (let i = 0; i < 10; i++) {
+    const waiting = getWaitingRequests(session.app);
+    if (waiting.length === 0) {
+      return;
+    }
+    waiting.forEach(request => request.resolve());
+    await finishAllWork(session);
+  }
+}
+
+async function runSteps(session, tree) {
+  const {random, app, window, React, ReactDOMClient} = session;
+  const Node = createComponents(session, app, window.document);
+  const root = ReactDOMClient.createRoot(
+    window.document.getElementById('root'),
+    {
+      onUncaughtError: error => app.log.push('uncaught ' + error.message),
+      onCaughtError() {},
+      onRecoverableError: error => app.log.push('recoverable ' + error.message),
+    }
+  );
+  // A version that renders components earlier can be done after the last one, and commit
+  // before the urgent update. So there are always more components left than it stops
+  // after. They come last, and render in every transition.
+  const Tail = ({value}) => {
+    session.Scheduler.log('tail');
+    return React.createElement('wbr', {title: value});
+  };
+  const Tails = () => {
+    const [state, setState] = React.useState(0);
+    session.updateTail = () => setState(count => count + 1);
+    return Array.from({length: 40}, (_, i) =>
+      React.createElement(Tail, {key: i, value: state})
+    );
+  };
+  root.render(
+    React.createElement(
+      IS_DEV ? React.StrictMode : React.Fragment,
+      null,
+      React.createElement(Node, {node: tree, id: 'r', value: 0}),
+      React.createElement(Tails)
+    )
+  );
+  await finishStep(session, 'mount');
+
+  for (let i = 0; i < STEPS_PER_APP; i++) {
+    if (app.setters.size === 0) {
+      // An error unmounted everything.
+      break;
+    }
+    await doRandomStep(session);
+
+    if (random(3) === 0) {
+      // Which requests there are depends on what rendered so far, and that can be
+      // different. So this picks one of the fallbacks on the page.
+      const fallbacks = [...window.document.querySelectorAll('s')];
+      const index = random(1000);
+      if (fallbacks.length > 0) {
+        const {textContent} = fallbacks[index % fallbacks.length];
+        const id = textContent.replace('waiting for ', '');
+        const resolvedState = (app.resolvedStates.get(id) || 0) + 4;
+        app.resolvedStates.set(id, resolvedState);
+        app.requests.forEach((request, key) => {
+          const split = key.lastIndexOf(':');
+          if (
+            !request.isDone &&
+            key.slice(0, split) === id &&
+            Number(key.slice(split + 1)) <= resolvedState
+          ) {
+            request.resolve();
+          }
+        });
+        await finishStep(session, `resolve what ${id} waits for`);
+      }
+    }
+  }
+
+  await resolveAllRequests(session);
+  saveStep(session, 'resolve all promises');
+  root.unmount();
+  await finishStep(session, 'unmount');
+}
+
+// Stands in for the browser. It logs which elements have a name and a class before and
+// after the update. What changes its text also changes its size, and moves what's after it.
+function installViewTransitions(window, log) {
+  const {document, Element} = window;
+  const getNames = () =>
+    [...document.querySelectorAll('*')].flatMap((element, i) => {
+      const {viewTransitionName, viewTransitionClass} = element.style;
+      return viewTransitionName
+        ? [
+            `${i} ${element.tagName} ${
+              viewTransitionName.startsWith('named') ||
+              viewTransitionName === 'root' ||
+              viewTransitionName === 'none'
+                ? viewTransitionName
+                : 'auto'
+            } ${viewTransitionClass || ''}`,
+          ]
+        : [];
+    });
+  Element.prototype.animate = () => ({
+    cancel() {},
+    finished: Promise.resolve(),
+  });
+  Element.prototype.getAnimations = () => [];
+  // Where the text of each element starts and ends, until something changes.
+  let positions = null;
+  const observer = new window.MutationObserver(() => {});
+  observer.observe(document, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  const getPositions = () => {
+    if (observer.takeRecords().length > 0 || positions === null) {
+      positions = new Map();
+      let end = 0;
+      const visit = node => {
+        const start = end;
+        if (node.nodeType === 3) {
+          end += node.data.length;
+        }
+        for (
+          let child = node.firstChild;
+          child !== null;
+          child = child.nextSibling
+        ) {
+          visit(child);
+        }
+        positions.set(node, [start, end]);
+      };
+      visit(document.documentElement);
+    }
+    return positions;
+  };
+  Element.prototype.getBoundingClientRect = function () {
+    const [top, end] = getPositions().get(this) || [0, 0];
+    const bottom = end + 1;
+    return {
+      x: 0,
+      y: top,
+      left: 0,
+      top,
+      width: 100,
+      height: bottom - top,
+      right: 100,
+      bottom,
+    };
+  };
+  Object.defineProperty(document, 'fonts', {
+    value: {status: 'loaded', ready: Promise.resolve()},
+  });
+  window.innerHeight = 1e6;
+  window.CSS = {escape: string => string};
+  globalThis.CSS = window.CSS;
+  globalThis.getComputedStyle = window.getComputedStyle = element => ({
+    display:
+      element.style.display ||
+      (/^(DIV|P|UL|LI|NAV|SECTION|ASIDE)$/.test(element.tagName)
+        ? 'block'
+        : 'inline'),
+    position: 'static',
+    clipPath: 'none',
+    overflow: 'visible',
+    filter: 'none',
+    mixBlendMode: 'normal',
+    contain: 'none',
+    mask: 'none',
+    borderRadius: '0px',
+  });
+  document.startViewTransition = ({update}) => {
+    log('transition before: ' + getNames().join(', '));
+    const finished = Promise.resolve().then(async () => {
+      await update();
+      log('transition after: ' + getNames().join(', '));
+    });
+    return {ready: finished, finished, skipTransition() {}};
+  };
+}
+
+// Makes up the app of this seed, and runs it with one version.
+async function runApp(version, seed, options) {
+  const {window} = new JSDOM(
+    '<!doctype html><body><div id="root"></div><div id="portal"></div></body>',
+    {pretendToBeVisual: true}
+  );
+  const reportedErrors = [];
+  const restoreGlobals = installGlobals(window, error => {
+    reportedErrors.push(String((error && error.message) || error));
+  });
+  const random = createRandom(seed);
+  const tree = createRandomTree(random, getComponentKinds(options.features));
+  const session = {
+    ...version.createReact(),
+    window,
+    // The steps continue with the random numbers that come after the app's.
+    random,
+    options,
+    app: createAppState(),
+    reportedErrors,
+    interruptedCount: 0,
+    steps: [],
+  };
+  if (options.features.includes('viewtransition')) {
+    installViewTransitions(window, line => session.app.log.push(line));
+  }
+  try {
+    await runSteps(session, tree);
+  } catch (error) {
+    // Compare this too, because it can be what's different.
+    reportedErrors.push(String(error && error.stack));
+    saveStep(session, 'an error stopped the app');
+  } finally {
+    restoreGlobals();
+    window.close();
+  }
+  return {
+    steps: session.steps,
+    renderCount: session.app.renderCount,
+    interruptedCount: session.interruptedCount,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Comparing two runs
+// -----------------------------------------------------------------------------
+
+function areListsEqual(a, b) {
+  return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
+function compareStep(a, b) {
+  if (!a || !b || a.description !== b.description) {
+    // The updates are picked from what's mounted, so something was different
+    // before, and the rest can't be compared.
+    return {
+      kind: 'different steps',
+      a: [a ? a.description : 'no more steps'],
+      b: [b ? b.description : 'no more steps'],
+    };
+  }
+  if (a.html !== b.html) {
+    return {kind: 'different DOM', a: splitHTML(a.html), b: splitHTML(b.html)};
+  }
+  if (!areListsEqual(a.inputs, b.inputs)) {
+    return {kind: 'different inputs', a: a.inputs, b: b.inputs};
+  }
+  if (!areListsEqual(a.errors, b.errors)) {
+    return {kind: 'different errors', a: a.errors, b: b.errors};
+  }
+  if (!areListsEqual(a.log, b.log)) {
+    const isSameWhenSorted = areListsEqual(
+      [...a.log].sort(),
+      [...b.log].sort()
+    );
+    return {
+      kind: isSameWhenSorted ? 'different order' : 'different log',
+      a: a.log,
+      b: b.log,
+    };
+  }
+  return null;
+}
+
+// Only finds the first one, because what's after it is often a result of it.
+function findDifference(runA, runB) {
+  const stepCount = Math.max(runA.steps.length, runB.steps.length);
+  for (let i = 0; i < stepCount; i++) {
+    const difference = compareStep(runA.steps[i], runB.steps[i]);
+    if (difference !== null) {
+      const step = runA.steps[i] || runB.steps[i];
+      return {...difference, stepIndex: i, description: step.description};
+    }
+  }
+  return null;
+}
+
+// -----------------------------------------------------------------------------
+// Printing the result
+// -----------------------------------------------------------------------------
+
+// Prints what's only in a with a minus, and what's only in b with a plus.
+function printLineDifference(a, b) {
+  const lines = diff(a.join('\n'), b.join('\n'), {
+    aAnnotation: 'a',
+    bAnnotation: 'b',
+    contextLines: 2,
+    expand: false,
+  }).split('\n');
+  const shown = lines.slice(0, MAX_DIFF_LINES);
+  if (shown.length < lines.length) {
+    shown.push(`(${lines.length - shown.length} more lines)`);
+  }
+  console.log(shown.map(line => ('    ' + line).trimEnd()).join('\n'));
+}
+
+function splitHTML(html) {
+  return html.replace(/></g, '>\n<').split('\n');
+}
+
+function printDifference({seed, kind, stepIndex, description, a, b}) {
+  console.log(`\nSeed ${seed}, step ${stepIndex}: ${kind}`);
+  console.log(`  The step: ${description}\n`);
+  printLineDifference(a, b);
+}
+
+function printEveryStep(seed, runA, runB) {
+  console.log(`\nSeed ${seed}`);
+  runA.steps.forEach((step, i) => {
+    const difference = compareStep(step, runB.steps[i]);
+    const result = difference === null ? 'same' : difference.kind;
+    console.log(`  ${i}. ${step.description}: ${result}`);
+  });
+}
+
+// Printed first, because it takes a while until there's a result.
+function printWhatIsCompared(versions, options) {
+  const {firstSeed, lastSeed, features} = options;
+  for (const {name, folder} of versions) {
+    console.log(`${name}: ${folder}`);
+  }
+  console.log(`seeds: ${firstSeed} to ${lastSeed}`);
+  console.log(`extra features: ${features.join(', ') || 'none'}\n`);
+}
+
+function printSummary(totals, differences) {
+  const counts = new Map();
+  for (const {kind} of differences) {
+    counts.set(kind, (counts.get(kind) || 0) + 1);
+  }
+  const kinds = [...counts].map(([kind, count]) => `${count} ${kind}`);
+  console.log(`apps that were the same: ${totals.apps - differences.length}`);
+  console.log(
+    `apps that were different: ${differences.length}` +
+      (kinds.length > 0 ? ` (${kinds.join(', ')})` : '')
+  );
+  console.log(`steps: ${totals.steps}`);
+  console.log(`interrupted renders: ${totals.interrupted}`);
+  console.log(`effects, refs, lifecycles and events: ${totals.logged}`);
+  console.log(`components rendered by a: ${totals.rendersA}`);
+  console.log(`components rendered by b: ${totals.rendersB}`);
+}
+
+// -----------------------------------------------------------------------------
+// The command
+// -----------------------------------------------------------------------------
+
+function exitWithUsage(message) {
+  console.error(message);
+  console.error(
+    '\nUsage: yarn compare-apps <build a> <build b> ' +
+      '[first seed] [last seed] [features]\n' +
+      'See the top of the file for what these are.'
+  );
+  process.exit(2);
+}
+
+function parseFeatures(text) {
+  if (text === 'none') {
+    return [];
+  }
+  if (text === 'all') {
+    return EXTRA_FEATURES;
+  }
+  const features = text.split(',');
+  for (const feature of features) {
+    if (!EXTRA_FEATURES.includes(feature)) {
+      exitWithUsage(`There's no feature called "${feature}".`);
+    }
+  }
+  return features;
+}
+
+function parseArguments() {
+  const [folderA, folderB, first = '1', last = '70', features = 'none'] =
+    process.argv.slice(2);
+  if (folderA === undefined || folderB === undefined) {
+    exitWithUsage('It needs the folders of two builds.');
+  }
+  const folders = findBuilds([folderA, folderB]).map(build => build.root);
+  const firstSeed = Number(first);
+  const lastSeed = Number(last);
+  if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {
+    exitWithUsage('The seeds have to be numbers, from 1, the lowest first.');
+  }
+  return {
+    folders,
+    firstSeed,
+    lastSeed,
+    features: parseFeatures(features),
+    interruptTwice: process.env.INTERRUPT_TWICE === '1',
+    verbose: process.env.VERBOSE === '1',
+    maxShown: Number(process.env.SHOW || 3),
+  };
+}
+
+async function main() {
+  const options = parseArguments();
+  const versionA = await loadVersion('a', options.folders[0]);
+  const versionB = await loadVersion('b', options.folders[1]);
+  printWhatIsCompared([versionA, versionB], options);
+
+  const differences = [];
+  const totals = {
+    apps: 0,
+    steps: 0,
+    interrupted: 0,
+    logged: 0,
+    rendersA: 0,
+    rendersB: 0,
+  };
+
+  for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
+    const runA = await runApp(versionA, seed, options);
+    const runB = await runApp(versionB, seed, options);
+    totals.apps++;
+    totals.steps += runA.steps.length;
+    totals.interrupted += runA.interruptedCount;
+    totals.rendersA += runA.renderCount;
+    totals.rendersB += runB.renderCount;
+    for (const step of runA.steps) {
+      totals.logged += step.log.length;
+    }
+    if (options.verbose) {
+      printEveryStep(seed, runA, runB);
+    }
+    const difference = findDifference(runA, runB);
+    if (difference !== null) {
+      differences.push({seed, ...difference});
+    }
+  }
+
+  printSummary(totals, differences);
+  differences.slice(0, options.maxShown).forEach(printDifference);
+  if (differences.length > options.maxShown) {
+    console.log(
+      `\n${differences.length - options.maxShown} more are different. ` +
+        'Use SHOW=<number> to see them.'
+    );
+  }
+  process.exitCode = differences.length > 0 ? 1 : 0;
+}
+
+main();

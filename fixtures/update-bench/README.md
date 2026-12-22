@@ -1,0 +1,41 @@
+# Update Benchmark
+
+Compares two or more builds of React: how long updates take, how large React is, and whether random apps behave the same.
+
+## Prerequisites
+
+Install the dependencies of the repository, then those of the fixture:
+
+```sh
+yarn install
+cd fixtures/update-bench
+yarn install
+yarn playwright install chromium
+```
+
+Make a build of each version, from the root of the repository. The build script empties `build`, so move each one somewhere else before the next:
+
+```sh
+yarn build react/index,react-dom/index,react-dom/client,scheduler \
+  --type=NODE_PROD --release-channel=experimental
+mv build/oss-experimental /tmp/before
+```
+
+## Scripts
+
+Each takes the folders of the builds. The first is what the others are compared to.
+
+| Script | Purpose |
+| --- | --- |
+| `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. |
+| `yarn lists /tmp/before /tmp/after` | Adding and removing thousands of elements, how many are created, and updates of deep trees. |
+| `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app, minified and gzipped. |
+| `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
+
+## Reading the results
+
+- Times are in ms, so lower is better. `1.20x` is how many times faster a build is than the first one.
+- Times only mean something on a machine that isn't doing anything else. Compare a build with a copy of itself to see how large a difference can be by chance.
+- `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
+- `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
+- With the feature `viewtransition`, a build where `setProp` in `ReactDOMComponent.js` counts a changed `ref` as a mutation has more elements in its transitions than one where it doesn't.

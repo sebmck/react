@@ -1,0 +1,69 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const esbuild = require('esbuild');
+const {chromium} = require('playwright');
+
+const PACKAGES = ['react', 'react-dom', 'scheduler'];
+
+// Each argument is a folder that has react, react-dom and scheduler in it.
+function findBuilds(folders) {
+  return folders.map(folder => {
+    const root = path.resolve(folder);
+    for (const name of PACKAGES) {
+      if (!fs.existsSync(path.join(root, name, 'package.json'))) {
+        console.error(`There's no build of ${name} in ${root}.`);
+        process.exit(2);
+      }
+    }
+    return {name: path.basename(root), root};
+  });
+}
+
+// Bundles a file of this fixture with the React of one build.
+async function bundleWithBuild(build, file, options) {
+  const result = await esbuild.build({
+    entryPoints: [path.join(__dirname, file)],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    jsx: 'automatic',
+    loader: {'.js': 'jsx'},
+    define: {'process.env.NODE_ENV': '"production"'},
+    ...options,
+    plugins: [
+      {
+        name: 'react-from-build',
+        setup(bundler) {
+          bundler.onResolve(
+            {filter: /^(react|react-dom|scheduler)(\/|$)/},
+            args => ({path: require.resolve(path.join(build.root, args.path))})
+          );
+        },
+      },
+    ],
+  });
+  return result.outputFiles[0];
+}
+
+// Runs a callback with a page in a new browser, so that nothing is left over
+// from what was measured before.
+async function withNewPage(script, callback) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<body></body>');
+    await page.addScriptTag({content: script});
+    return await callback(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+function getMedian(numbers) {
+  const sorted = [...numbers].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1];
+}
+
+module.exports = {findBuilds, bundleWithBuild, withNewPage, getMedian};
