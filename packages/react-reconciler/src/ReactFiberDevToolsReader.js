@@ -138,6 +138,7 @@ export function createDevToolsReader(
     if (node === undefined) {
       const newNode: any = {
         data: undefined,
+        // $FlowFixMe[invalid-computed-prop]
         [FIBER]: permanent,
       };
       node = newNode;
