@@ -3246,7 +3246,12 @@ export function updateDehydratedSuspenseComponent(
         didPrimaryChildrenDefer,
         renderLanes,
       );
-      workInProgress.memoizedState = SUSPENDED_MARKER;
+      // What it already waited for can retry before the fallback is painted. That's only
+      // for this fallback, so if it begins again, it's like every other one.
+      workInProgress.memoizedState = {
+        ...SUSPENDED_MARKER,
+        retryLane: suspenseState.retryLane,
+      };
       return bailoutOffscreenComponent(null, primaryChildFragment);
     }
   }

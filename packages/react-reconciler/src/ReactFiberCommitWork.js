@@ -2041,6 +2041,9 @@ function attachSuspenseRetryListeners(
   // For each wakeable, attach a listener so that when it resolves, React
   // attempts to re-render the boundary in the primary (pre-timeout) state.
   const retryCache = getRetryCache(finishedWork);
+  const wasDehydrated =
+    finishedWork.memoizedState !== null &&
+    finishedWork.memoizedState.dehydrated != null;
   wakeables.forEach(wakeable => {
     // Memoize using the boundary fiber to prevent redundant listeners.
     if (!retryCache.has(wakeable)) {
@@ -2062,7 +2065,7 @@ function attachSuspenseRetryListeners(
       const retry = resolveRetryWakeable.bind(
         null,
         getPermanentFiber(finishedWork),
-        finishedWork.memoizedState,
+        wasDehydrated,
         wakeable,
       );
       attachContextPreservingListener(wakeable, retry);

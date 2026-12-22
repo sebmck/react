@@ -76,6 +76,52 @@ describe('ReactDOMResumingHydration', () => {
     Scheduler.unstable_clearLog();
   });
 
+  it('retries a boundary like every other one if its fallback rendered again', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Child({count}) {
+      React.use(data);
+      return <p>{count}</p>;
+    }
+    function App() {
+      const [count, setCount] = React.useState(0);
+      Scheduler.log('App ' + count);
+      return (
+        <>
+          <button onClick={() => setCount(count + 1)}>{count}</button>
+          <React.Suspense fallback={<i>loading</i>}>
+            <Child count={count} />
+          </React.Suspense>
+        </>
+      );
+    }
+    container.innerHTML = '<button>0</button><!--$--><p>0</p><!--/$-->';
+    React.startTransition(() => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    await waitForPaint(['App 0']);
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 10; i++) {
+        await null;
+      }
+      Scheduler.unstable_clearLog();
+    };
+    for (let i = 0; i < 2; i++) {
+      container
+        .querySelector('button')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+      await flushMicrotasks();
+    }
+    expect(container.textContent).toBe('2loading');
+    resolve();
+    await flushMicrotasks();
+    // Nobody waits for this one, so it doesn't block anything else.
+    expect(container.textContent).toBe('2loading');
+    await act(() => {});
+    Scheduler.unstable_clearLog();
+    expect(container.textContent).toBe('22');
+  });
+
   it('keeps what a transition finished before a boundary had to hydrate', async () => {
     let setTheme;
     const Row = React.memo(function Row({name, theme}) {

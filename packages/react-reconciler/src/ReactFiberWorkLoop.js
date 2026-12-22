@@ -5586,10 +5586,8 @@ export function retryDehydratedSuspenseBoundary(boundaryFiber: Fiber) {
 
 export function resolveRetryWakeable(
   boundaryFiber: Fiber,
-  // The state that the boundary committed when it began to wait for this. If it wasn't
-  // hydrated then, it retries as soon as it would have hydrated, also if it has shown its
-  // fallback since.
-  suspenseState: any,
+  // Whether the boundary wasn't hydrated when it began to wait for this.
+  wasDehydrated: boolean,
   wakeable: Wakeable,
 ) {
   let retryLane: Lane = NoLane; // Default
@@ -5598,7 +5596,9 @@ export function resolveRetryWakeable(
     case ActivityComponent:
     case SuspenseComponent:
       retryCache = boundaryFiber.stateNode;
-      if (suspenseState !== null) {
+      const suspenseState: null | SuspenseState | ActivityState =
+        boundaryFiber.memoizedState;
+      if (suspenseState !== null && wasDehydrated) {
         retryLane = suspenseState.retryLane;
       }
       break;
