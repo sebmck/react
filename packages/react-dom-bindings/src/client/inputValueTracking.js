@@ -10,6 +10,8 @@
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 import {waitForQueuedChangeEvent} from '../events/ReactDOMEventReplaying';
+import {enqueueStateRestore} from '../events/ReactDOMControlledComponent';
+import {batchedUpdates} from '../events/ReactDOMUpdateBatching';
 
 type ValueTracker = {
   getValue(): string,
@@ -120,6 +122,26 @@ export function isSameField(target: any, node: any): boolean {
   );
 }
 
+// The field in which an input method composes text, for example Japanese, before it's
+// final. Writing to the field would end that, and the input method would then add what
+// it had so far once more.
+let composingField: any = null;
+
+export function startComposition(node: any): void {
+  composingField = node;
+  // On the field itself, so that nothing can keep these events from getting here.
+  node.addEventListener('compositionend', endComposition, {once: true});
+  node.addEventListener('blur', endComposition, {once: true});
+}
+
+function endComposition(): void {
+  if (composingField !== null) {
+    const node = composingField;
+    composingField = null;
+    batchedUpdates(enqueueStateRestore, node);
+  }
+}
+
 /**
  * Whether a person changed this field, and the event about it is still on its
  * way to React. Another listener can hear it first and update some state. That
@@ -130,7 +152,7 @@ export function isSameField(target: any, node: any): boolean {
  * is from before hydration.
  */
 export function isChanging(node: any, hasNewValue: boolean): boolean {
-  if (waitForQueuedChangeEvent(node)) {
+  if (node === composingField || waitForQueuedChangeEvent(node)) {
     return true;
   }
   const event: any = window.event;
@@ -141,6 +163,7 @@ export function isChanging(node: any, hasNewValue: boolean): boolean {
     case 'click':
     case 'input':
     case 'change':
+    case 'compositionend': // In Firefox, the last input event comes after this one.
       const target = event.target;
       const tracker = node._valueTracker;
       return (

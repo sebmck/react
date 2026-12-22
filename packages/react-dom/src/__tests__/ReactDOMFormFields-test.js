@@ -801,4 +801,101 @@ describe('ReactDOMFormFields', () => {
     expect(await click('controlled')).toBe(false);
     expect(log).toEqual(['uncontrolled']);
   });
+
+  // Regression tests for #20065. Each browser ends a composition in another order.
+  it.each(['like Chromium', 'like Firefox', 'without the end reaching React'])(
+    'does not write to a field while text is composed, %s',
+    async kind => {
+      let setLater;
+      function App() {
+        const [value, setValue] = React.useState('');
+        setLater = setValue;
+        return (
+          <div id="parent">
+            <input
+              id="text"
+              value={value}
+              onChange={e => {
+                log.push(e.target.value);
+                setValue(e.target.value.toUpperCase());
+              }}
+            />
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      const {get, set} = Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      );
+      const writes = [];
+      const {set: trackedSet} = Object.getOwnPropertyDescriptor(node, 'value');
+      Object.defineProperty(node, 'value', {
+        configurable: true,
+        get,
+        set(value) {
+          writes.push(value);
+          trackedSet.call(this, value);
+        },
+      });
+      const dispatch = event => act(() => void node.dispatchEvent(event));
+      const input = (value, isComposing) => {
+        set.call(node, value);
+        return dispatch(new InputEvent('input', {bubbles: true, isComposing}));
+      };
+      const composition = type =>
+        dispatch(new CompositionEvent('composition' + type, {bubbles: true}));
+      if (kind === 'without the end reaching React') {
+        find('parent').addEventListener('compositionend', e =>
+          e.stopPropagation(),
+        );
+      }
+
+      await composition('start');
+      await input('n', true);
+      await input('ni', true);
+      // Not in an event of the field.
+      await act(() => setLater('OTHER'));
+      expect(node.value).toBe('ni');
+      if (kind === 'like Firefox') {
+        set.call(node, 'nihon');
+        // There's nothing between these two.
+        await act(() => {
+          node.dispatchEvent(
+            new CompositionEvent('compositionend', {bubbles: true}),
+          );
+          expect(node.value).toBe('nihon');
+          node.dispatchEvent(new InputEvent('input', {bubbles: true}));
+        });
+      } else {
+        await input('nihon', true);
+        expect(writes).toEqual([]);
+        await composition('end');
+      }
+      expect(log).toEqual(['n', 'ni', 'nihon']);
+      expect(writes).toEqual(['NIHON']);
+      expect(node.value).toBe('NIHON');
+
+      // After that, everything is written right away again.
+      await input('NIHONa', false);
+      expect(node.value).toBe('NIHONA');
+    },
+  );
+
+  it('writes to a field again if a composition ends without an event', async () => {
+    const render = value =>
+      act(() =>
+        root.render(<textarea id="text" value={value} readOnly={true} />),
+      );
+    await render('a');
+    const node = find('text');
+    node.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true}),
+    );
+    await render('b');
+    expect(node.value).toBe('a');
+    node.dispatchEvent(new Event('blur'));
+    expect(node.value).toBe('b');
+  });
 });
