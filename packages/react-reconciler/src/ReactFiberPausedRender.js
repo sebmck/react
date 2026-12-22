@@ -160,6 +160,9 @@ export type PausedRender = {
   // What was mounting in boundaries that show their fallback instead, since the
   // last pause.
   behindFallback: Map<Fiber, Fiber>,
+  // Fibers of this render whose node has another one now, although what's around the
+  // node may not. Then nothing leads to them from there, see connectToPermanent.
+  replacedWork: Array<Fiber>,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether something threw an error, or something changed that isn't tracked.
@@ -274,6 +277,7 @@ export function getAttempt(): PausedRender {
       changedContexts: new Set(),
       didReadStore: false,
       behindFallback: new Map(),
+      replacedWork: [],
       memoCaches: new WeakMap(),
       mustStartOver: false,
     };
@@ -403,7 +407,8 @@ export function trackChangesOfCommit(
         if (addedOrRemoved !== null) {
           return;
         }
-        getNodeChanges(root, leaf).self = change;
+        // What's around it may not be in the list.
+        markChanged(root, leaf, change);
         if (
           leaf.tag === ContextProvider &&
           !is(leaf.memoizedProps.value, nextProps.value)
@@ -693,6 +698,8 @@ export function startRender(
     currentRenderId = resumed.id;
     keptFibers.add(resumed.root);
     connectToPermanent(resumed.root);
+    resumed.replacedWork.forEach(connectToPermanent);
+    resumed.replacedWork.length = 0;
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
       markDifferentUpdates(root, resumed.entangledLanes ^ entangledLanes);
@@ -917,6 +924,18 @@ export function isPausedRenderId(id: number): boolean {
     }
   }
   return false;
+}
+
+// Called before a node gets another fiber, although what's around it may not.
+export function rememberReplacedWork(work: Fiber): void {
+  const pausedRenders = currentRoot !== null ? currentRoot.pausedRenders : null;
+  if (pausedRenders !== null) {
+    for (let i = 0; i < pausedRenders.length; i++) {
+      if (pausedRenders[i].id === work.renderId) {
+        pausedRenders[i].replacedWork.push(work);
+      }
+    }
+  }
 }
 
 export function hasChildToReuse(current: Fiber): boolean {
@@ -1295,14 +1314,12 @@ function findOutdatedChildren(
   root: FiberRoot,
   workInProgress: Fiber,
   since: number,
-  renderLanes: Lanes,
 ): OutdatedChildren | null {
-  return takeOutdatedUpdates(workInProgress, fiber => {
+  return takeOutdatedUpdates(workInProgress, child => {
     const changes =
-      root.changedNodes !== null ? root.changedNodes.get(fiber) : undefined;
+      root.changedNodes !== null ? root.changedNodes.get(child) : undefined;
     return (
-      (changes !== undefined && changes.self > since) ||
-      includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
+      changes !== undefined && (changes.self > since || changes.below > since)
     );
   });
 }
@@ -1496,12 +1513,7 @@ export function getResumedWorkStatus(
     renderedAt.set(workInProgress, lastChange);
     return RenderFromCurrent;
   }
-  outdatedChildren = findOutdatedChildren(
-    root,
-    workInProgress,
-    since,
-    renderLanes,
-  );
+  outdatedChildren = findOutdatedChildren(root, workInProgress, since);
   if (isShared) {
     child = null;
   }

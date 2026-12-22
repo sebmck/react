@@ -915,44 +915,42 @@ function bubbleProperties(completedWork: Fiber) {
         canHavePartialChildren(completedWork))
     ) {
       // Start from what's known about all the children, and add the ones that
-      // were worked on.
-      let lanes = current.childLanes;
+      // were worked on. Everything that had an update in this render has a fiber or is
+      // in the list. If neither is true, it was for something that never mounted.
+      let lanes = removeLanes(current.childLanes, renderLanesOfCompletedWork);
       let flags = current.subtreeFlags & StaticMask;
-      if (
-        isPartial
-          ? // Usually there's nothing else.
-            removeLanes(lanes, renderLanesOfCompletedWork) !== NoLanes
-          : // An update to something that never mounted. None of the children has it.
-            includesSomeLane(lanes, renderLanesOfCompletedWork)
-      ) {
-        // Find out what's left from the children that weren't worked on.
-        lanes = NoLanes;
-        let child = current.child;
-        while (child !== null) {
-          const childWork = child.alternate;
-          if (
-            childWork === null ||
-            childWork.return !== completedWork ||
-            childWork.renderId !== completedWork.renderId
-          ) {
-            lanes = mergeLanes(
-              lanes,
-              mergeLanes(child.lanes, child.childLanes),
-            );
-          }
-          child = child.sibling;
-        }
-      } else if (isPartial) {
-        lanes = NoLanes;
-      }
+      let lanesOfWork = NoLanes;
+      let previousLanes = NoLanes;
       if (isPartial) {
         let work = completedWork.child;
         while (work !== null) {
-          lanes = mergeLanes(lanes, mergeLanes(work.lanes, work.childLanes));
+          lanesOfWork |= work.lanes | work.childLanes;
+          if (work.alternate !== null) {
+            previousLanes |= work.alternate.lanes | work.alternate.childLanes;
+          }
           flags |= work.subtreeFlags | work.flags;
           work = work.sibling;
         }
       }
+      if (includesSomeLane(lanes, removeLanes(previousLanes, lanesOfWork))) {
+        // For example, a boundary that tried to show its content doesn't need its other
+        // retries anymore. Find out if something else has the same lanes.
+        lanes = NoLanes;
+        let child = current.child;
+        while (child !== null) {
+          const work = child.alternate;
+          if (
+            work === null ||
+            work.return !== completedWork ||
+            work.renderId !== completedWork.renderId
+          ) {
+            lanes |= child.lanes | child.childLanes;
+          }
+          child = child.sibling;
+        }
+        lanes = removeLanes(lanes, renderLanesOfCompletedWork);
+      }
+      lanes = mergeLanes(lanes, lanesOfWork);
       if (
         enableProfilerTimer &&
         (completedWork.mode & ProfileMode) !== NoMode

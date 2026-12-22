@@ -76,8 +76,8 @@ import {
   Added,
   Reindexed,
   DirectUpdateLength,
-  getAddedStaticFlags,
   getChildOfUpdate,
+  getAddedStaticFlags,
   getDirectUpdates,
   getEndOfUpdatesBefore,
   hasDirectUpdates,
@@ -392,7 +392,7 @@ export function commitDirectUpdates(
   // Something that's removed can't be found by its parent once that's committed.
   const end = getEndOfUpdatesBefore(finishedWork, updates, start, beforeIndex);
   for (let i = start; i < end; i += DirectUpdateLength) {
-    if (updates[i + 3] !== null) {
+    if (typeof updates[i + 3] === 'number') {
       if (updates[i + 3] === Added) {
         commitAdded(updates[i], updates[i + 1], permanentParent);
       } else if (updates[i + 3] === Reindexed) {
@@ -741,10 +741,7 @@ export function commitDirectSnapshots(
   for (; i < updates.length; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
-      if (
-        getChildOfUpdate(finishedWork.alternate, updates, i).index >=
-        beforeIndex
-      ) {
+      if (getChildOfUpdate(updates, i).index >= beforeIndex) {
         break;
       }
       work.memoizedProps = updates[i + 1];

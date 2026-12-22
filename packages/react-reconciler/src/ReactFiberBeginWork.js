@@ -129,6 +129,7 @@ import {
   mountChildFibers,
   reconcileChildFibers,
   cloneChildFibers,
+  updateChildrenDirectly,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
   compareMemo,
@@ -219,6 +220,7 @@ import {
 } from './ReactFiberHiddenContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {
+  hasChangedProvider,
   pushProvider,
   lazilyPropagateParentContextChanges,
   propagateParentContextChangesToDeferredTree,
@@ -320,6 +322,9 @@ export const SelectiveHydrationException: mixed = new Error(
 );
 
 let didReceiveUpdate: boolean = false;
+
+// What a component returns if it has the same props and state as before.
+export const DidBailOut: mixed = {};
 
 let didWarnAboutBadClass;
 let didWarnAboutContextTypeOnFunctionComponent;
@@ -497,6 +502,10 @@ export function renderForwardRef(
   if (enableSchedulingProfiler) {
     markComponentRenderStopped();
   }
+  if (current !== null && !didReceiveUpdate) {
+    bailoutHooks(current, workInProgress, renderLanes);
+    return DidBailOut;
+  }
   return nextChildren;
 }
 
@@ -517,8 +526,7 @@ function updateForwardRef(
   );
   const hasId = checkDidRenderIdHook();
 
-  if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+  if (nextChildren === DidBailOut) {
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1630,6 +1638,10 @@ export function renderFunctionComponent(
   if (enableSchedulingProfiler) {
     markComponentRenderStopped();
   }
+  if (current !== null && !didReceiveUpdate) {
+    bailoutHooks(current, workInProgress, renderLanes);
+    return DidBailOut;
+  }
   return nextChildren;
 }
 
@@ -1702,8 +1714,7 @@ function updateFunctionComponent(
   );
   const hasId = checkDidRenderIdHook();
 
-  if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress, renderLanes);
+  if (nextChildren === DidBailOut) {
     return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
 
@@ -1831,7 +1842,7 @@ function updateClassComponent(
   // Refs should update even if shouldComponentUpdate returns false
   markRef(current, workInProgress);
 
-  if (nextChildren === ClassDidBailOut) {
+  if (nextChildren === DidBailOut) {
     // Context providers should defer to sCU for rendering
     if (hasContext) {
       invalidateContextProvider(workInProgress, Component, false);
@@ -1880,9 +1891,7 @@ function warnIfPropsWereReassigned(workInProgress: Fiber, nextProps: any) {
   }
 }
 
-export const ClassDidBailOut: mixed = {};
-
-// Returns ClassDidBailOut if it doesn't have to render.
+// Returns DidBailOut if it doesn't have to render.
 export function renderClassComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1908,7 +1917,7 @@ export function renderClassComponent(
   }
   const didCaptureError = (workInProgress.flags & DidCapture) !== NoFlags;
   if (!shouldUpdate && !didCaptureError) {
-    return ClassDidBailOut;
+    return DidBailOut;
   }
   const instance = workInProgress.stateNode;
   let nextChildren;
@@ -3867,6 +3876,19 @@ export function checkIfWorkInProgressReceivedUpdate(): boolean {
   return didReceiveUpdate;
 }
 
+// The same as what beginWork does before a component renders.
+export function prepareToRenderEarly(
+  current: Fiber | null,
+  workInProgress: Fiber,
+): void {
+  workInProgress.lanes = NoLanes;
+  didReceiveUpdate =
+    current !== null &&
+    (current.memoizedProps !== workInProgress.pendingProps ||
+      // Fast Refresh changed it.
+      (__DEV__ && current.type !== workInProgress.type));
+}
+
 function bailoutOnAlreadyFinishedWork(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -3875,6 +3897,8 @@ function bailoutOnAlreadyFinishedWork(
   if (current !== null) {
     // Reuse previous dependencies
     workInProgress.dependencies = current.dependencies;
+    // It can have rendered early, and found out that nothing changed.
+    takeEarlyRender(workInProgress);
   }
 
   if (enableProfilerTimer) {
@@ -3883,6 +3907,15 @@ function bailoutOnAlreadyFinishedWork(
   }
 
   markSkippedUpdateLanes(workInProgress.lanes);
+
+  if (
+    current !== null &&
+    (hasChangedProvider() ||
+      includesSomeLane(renderLanes, workInProgress.childLanes)) &&
+    updateChildrenDirectly(current, workInProgress, renderLanes)
+  ) {
+    return workInProgress.child;
+  }
 
   // Check if the children have any pending work.
   if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {

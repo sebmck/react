@@ -87,6 +87,7 @@ import {
   startDirectUpdates,
   abandonDirectUpdates,
   finishDirectUpdates,
+  getUpdatedChildren,
   hasDuplicateKeys,
   unwrapTopLevelFragment,
   updateDirectly,
@@ -2194,6 +2195,18 @@ function disconnectUnusedWork(child: Fiber, workInProgress: Fiber): void {
   }
 }
 
+// Creates what the list adds. Returns false if that failed, and the children have to be
+// compared again. What's around those that failed gets fibers then.
+function finishChildren(current: Fiber, workInProgress: Fiber): boolean {
+  if (finishDirectUpdates(workInProgress)) {
+    return true;
+  }
+  workInProgress.child = current.child;
+  workInProgress.mode &= ~PartialChildrenMode;
+  discardDirectUpdates(workInProgress);
+  return false;
+}
+
 // Works on the children that have work, and leaves out the others. Returns false if
 // there are none.
 function cloneChildrenWithWork(
@@ -2204,8 +2217,23 @@ function cloneChildrenWithWork(
   outdatedChildren: OutdatedChildren | null,
 ): boolean {
   const isShared = workInProgress.child === current.child;
+  // If this was paused, these are done, but they keep their lanes until it commits.
+  const updatedChildren = getUpdatedChildren(workInProgress);
+  // The list has the order of the tree, so nothing can be added to it later.
+  const canUpdateDirectly =
+    isShared &&
+    outdatedChildren === null &&
+    updatedChildren === null &&
+    canHaveDirectUpdates(workInProgress);
+  const mayHaveContextChange = hasChangedProvider();
+  if (canUpdateDirectly) {
+    startDirectUpdates(current, renderLanes, mayHaveContextChange);
+  }
+  let didUpdateDirectly = false;
   const rows =
-    isShared && outdatedChildren === null ? getChildrenWithWork(current) : null;
+    isShared && outdatedChildren === null && !mayHaveContextChange
+      ? getChildrenWithWork(current)
+      : null;
   let index = 0;
   // If this was paused, it may already have some of them, in the same order.
   let nextKept = isShared ? null : workInProgress.child;
@@ -2222,9 +2250,29 @@ function cloneChildrenWithWork(
       work = reuseOrCreateWork(child, outdated.props);
       work.ref = outdated.ref;
       work.return = workInProgress;
-    } else if (includesSomeLane(child.lanes | child.childLanes, renderLanes)) {
-      work = reuseOrCreateWork(child, child.pendingProps);
-      work.return = workInProgress;
+    } else if (
+      (mayHaveContextChange ||
+        includesSomeLane(child.lanes | child.childLanes, renderLanes)) &&
+      (updatedChildren === null || !updatedChildren.has(child))
+    ) {
+      if (
+        canUpdateDirectly &&
+        // It, or something in it, may have been finished before a pause.
+        !hasChildToReuse(child) &&
+        updateDirectly(
+          child,
+          child.memoizedProps,
+          child.ref,
+          previous === null,
+          false,
+        )
+      ) {
+        didUpdateDirectly = true;
+        disconnectUnusedWork(child, workInProgress);
+      } else {
+        work = reuseOrCreateWork(child, child.pendingProps);
+        work.return = workInProgress;
+      }
     } else {
       disconnectUnusedWork(child, workInProgress);
     }
@@ -2238,12 +2286,14 @@ function cloneChildrenWithWork(
     }
     child = rows === null ? child.sibling : rows[++index] || null;
   }
-  if (previous === null) {
-    return false;
+  if (previous !== null) {
+    previous.sibling = null;
+    workInProgress.mode |= PartialChildrenMode;
   }
-  previous.sibling = null;
-  workInProgress.mode |= PartialChildrenMode;
-  return true;
+  if (canUpdateDirectly && !finishChildren(current, workInProgress)) {
+    return cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+  }
+  return previous !== null || didUpdateDirectly;
 }
 
 // If a paused tree only has the children that had work, adds those that got some
@@ -2266,6 +2316,25 @@ export function addChildrenWithWork(
       outdatedChildren,
     );
   }
+}
+
+// If a context changed, the children may read it, and this finds out. Returns false if
+// that needs all of them.
+export function updateChildrenDirectly(
+  current: Fiber,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  if (
+    workInProgress.child !== current.child ||
+    !canHaveDirectUpdates(workInProgress) ||
+    !canRenderPartialChildren(current, renderLanes) ||
+    needsToRemountChild(workInProgress)
+  ) {
+    return false;
+  }
+  cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+  return true;
 }
 
 export function cloneChildFibers(
@@ -2592,13 +2661,13 @@ export function reconcileChildrenInPlace(
       disconnectUnusedWork(child, workInProgress);
     } else if (
       mayHaveDirectUpdates &&
-      (child.mode & NeedsFiberMode) === NoMode &&
+      // That's only about new props.
+      (nextProps === child.memoizedProps ||
+        (child.mode & NeedsFiberMode) === NoMode) &&
       // The fiber has a copy of this.
       (!__DEV__ || nextChild._debugInfo == null) &&
       // It, or something in it, may have been finished before a pause.
       !hasChildToReuse(child) &&
-      // A component somewhere below may have work, even if its element is the same.
-      !includesSomeLane(child.lanes | child.childLanes, lanes) &&
       updateDirectly(
         child,
         nextProps,
@@ -2643,12 +2712,8 @@ export function reconcileChildrenInPlace(
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (!finishDirectUpdates(workInProgress)) {
-    // What's around those that failed gets fibers now. They can't fail in here again.
-    workInProgress.child = firstChild;
-    workInProgress.mode &= ~PartialChildrenMode;
-    discardDirectUpdates(workInProgress);
-    return reconcileChildrenInPlace(current, workInProgress, children, lanes);
-  }
-  return true;
+  return (
+    finishChildren(current, workInProgress) ||
+    reconcileChildrenInPlace(current, workInProgress, children, lanes)
+  );
 }

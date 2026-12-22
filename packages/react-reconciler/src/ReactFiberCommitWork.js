@@ -3215,7 +3215,7 @@ function commitDirectLayoutEffects(
     const change = updates[i + 3];
     if (change === Added) {
       commitLayoutEffectOnFiber(root, null, leaf, lanes);
-    } else if (change === null) {
+    } else if (typeof change !== 'number') {
       const work: Fiber | null = updates[i + 2];
       if (work !== null && hasEffectsInPhase(work, Update)) {
         commitEffects(leaf, work, commitLayoutEffectsOfUpdate);
@@ -3946,6 +3946,10 @@ function recursivelyTraversePassiveMountEffects(
       enableComponentPerformanceTrack &&
       (parentFiber.mode & ProfileMode) !== NoMode &&
       hasDirectUpdates(parentFiber));
+  if (enableProfilerTimer && enableComponentPerformanceTrack) {
+    // Also if nothing in here has a fiber.
+    logEarlyRenders(parentFiber, committedLanes);
+  }
   let committed = 0;
   if (
     parentFiber.subtreeFlags & subtreeMask ||
@@ -3956,9 +3960,6 @@ function recursivelyTraversePassiveMountEffects(
       (parentFiber.alternate === null ||
         parentFiber.alternate.child !== parentFiber.child))
   ) {
-    if (enableProfilerTimer && enableComponentPerformanceTrack) {
-      logEarlyRenders(parentFiber, committedLanes);
-    }
     let child = parentFiber.child;
     while (child !== null) {
       if (hasDirectEffects) {
