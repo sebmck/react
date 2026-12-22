@@ -38,13 +38,16 @@ Compared to React today:
 
 [Status](#status) has the rest.
 
-### What's next
+### What we're working on
 
-- **Size.** Remove what one fiber per node makes unnecessary, simplify the rest of React's source, and let apps ship only what they use.
-- **Speed.** Plain elements won't have fibers at all, which also saves memory. Small updates have to be at least as fast as today, and the development build should be faster.
-- **Old problems.** Hydration that doesn't run every component, stores that work with transitions, components that can move to another parent, forms, and [React's open issues](#reacts-open-issues).
+1. **No fibers for plain elements.** They have nothing to remember, so most of a page would need no fibers at all. That's less memory, and faster to mount.
+2. **Small updates.** They have to be at least as fast as today, also deep in a page.
+3. **Size.** Simplify the rest of React's source, and only ship what an app uses, with ES modules.
+4. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
+5. **React's own bugs.** 23 of its [open issues](ISSUES.md) are fixed here so far.
+6. **Faster tools.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
-All of these are in [Experiments](#experiments), with the answers we have.
+[Experiments](#experiments) has the questions we've looked into, with the answers we have.
 
 <!-- contents -->
 
@@ -91,6 +94,18 @@ They're the stable channel of React 19.3.0. Always use both from the same [relea
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
+`SuspenseList` is exported too, without `unstable_` in front. It decides in which order the `Suspense` boundaries in it appear.
+
+### TypeScript
+
+Keep `@types/react` and `@types/react-dom`, version 19.3 or later. They have everything except `SuspenseList`. To add it, import our types once, in any file of your app:
+
+```ts
+import type {} from 'react/types';
+```
+
+This works from the release after `one-update-path-e9f3e9fd74`.
+
 Please don't use this in production. If something in your app breaks, that's what we need to know, so [open an issue](https://github.com/sebmck/react/issues).
 
 ## This has to stay React
@@ -100,9 +115,9 @@ Please don't use this in production. If something in your app breaks, that's wha
 - **React's semantics don't change.** The same updates give the same page, with the same effects, refs, lifecycles, events and errors, in the same order. Something may only differ if it's clearly better, and then it's listed under [Decisions](#decisions).
 - **React's tests decide.** Don't change what a test expects to make it pass. The only exception is a component that renders fewer times than before, because its work was kept.
 - **It works in the browsers that people use today.** Nothing may rely on something that isn't in all of them, such as `AsyncContext`.
-- **It doesn't need a compiler.** Everything has to work with plain JSX. The React Compiler keeps working, but nothing here may depend on it.
+- **It doesn't need a compiler.** Everything has to work, and be fast, with plain JSX. A compiler can make it faster, but nothing here may depend on one.
 - **Whoever knows how to work on React knows how to work on this.** The code, the commands and the release channels stay the same. Tools can change if they're faster, see [Tooling](#tooling).
-- **No new APIs, options or flags** outside of [Experiments](#experiments).
+- **No new APIs, options or flags** outside of [Experiments](#experiments). The exception is `SuspenseList`, which React has, but only exports in its experimental channel.
 
 ## Goal
 
@@ -114,12 +129,15 @@ These are the ways to get there. The first started this branch, and the others b
 - **Remove what two trees needed.** Hooks, update queues and effects still have parts that are only there because React used to keep two fibers for each node.
 - **Keep less in memory.** Most fibers are for plain elements like `<b>`, which have nothing to remember. They may not need one at all.
 - **Simplify the rest of what ships.** That's events, properties, forms, hydration, scheduling and everything else in `react-dom/client`, also if it's older than this branch.
+- **Let a compiler help, but never need it.** Everything has to be fast with plain JSX. What a compiler knows can make it faster still.
 - **Solve what wasn't possible before.** Several problems that people have with React may have an answer now, see [Experiments](#experiments).
 
 ## Milestones
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#status) has the current ones.
 
+- **Dec 22, 06:27:** `SuspenseList` is [exported in every channel](https://github.com/sebmck/react/commit/1484b9230f), with types.
+- **Dec 22, 06:27:** Deep chains of components [aren't compared twice](https://github.com/sebmck/react/commit/fa21c4ba3a) anymore, so updating 100 chains of 300 takes 3.2 ms instead of 4.7. React today takes 2.9.
 - **Dec 22, 06:13:** Updating 10,000 rows leaves [12.8 MB instead of 15.8](https://github.com/sebmck/react/commit/8c7973cb77) in memory, because elements don't keep their previous content. React today needs 21.0.
 - **Dec 22, 06:13:** 11 more of React's open issues are fixed, such as [a page that stays on its fallback](https://github.com/sebmck/react/commit/bb16ee1342) and [state that gets lost](https://github.com/sebmck/react/commit/047cabf1fd) with lazy components.
 - **Dec 22, 05:33:** Actions [don't wait for each other](https://github.com/sebmck/react/commit/6dacda8c08) anymore, so one that's slow no longer holds back saves and navigations, for 0.7 KB more.
@@ -370,6 +388,8 @@ VERBOSE=1 yarn compare-apps /tmp/before /tmp/after 42 42 all
 
 The numbers are the first and last seed, and a seed is always the same app. To look into a difference, run only its seed with the same features, because those change the app too. Don't assume that a difference is only timing. Two on this branch looked like it, and were bugs.
 
+Run `DEV=1 yarn compare-apps /tmp/before /tmp/after 1 20 single,memorows` with development builds after a change to lists. It finds times that are measured wrong. That stopped a real app, and production builds don't have it.
+
 **Hydration has its own.** It renders random apps to HTML, and hydrates that with both builds while more of it arrives, people click, and things update:
 
 ```sh
@@ -418,6 +438,10 @@ The numbers in this file are from this machine. Times from another one can't be 
 | Node | 26.15.1 |
 | Browser | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window |
 
+Every time in [Status](#status) can be repeated: `yarn updates` has the updates, reversing, mounting and removing, `yarn interruptions` opening and switching pages, `yarn lists` filling a list, and `yarn hydration` hydrating.
+
+`yarn lists` also checks that nothing grows faster than the tree. Run it after each change to how children are compared, added or removed. It exits with 1 if four times as many elements take more than eight times as long.
+
 ## Profiling
 
 ```sh
@@ -459,7 +483,7 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 Waiting for tests and builds is most of the work here, so faster tools are worth it. A new one has to work with the code and tests as they are, so that going back only means changing scripts and config.
 
 - **Jest** runs React DOM's tests in 47 seconds instead of 96. Most tests reset all modules first, and Jest then found, opened and read all of React again. [Now it remembers the files](https://github.com/sebmck/react/commit/d68e7a7e92), but never the modules, so each test still starts fresh. To go back, remove the `runtime` line in [scripts/jest/config.base.js](scripts/jest/config.base.js). All checkouts on a machine also share the files that Babel transformed, so the first tests in a new one take 11 seconds instead of 26. That's the `id` line.
-- **Prettier** only looks at files that changed, so `yarn prettier-check` takes 2 seconds instead of 15.
+- **Prettier and ESLint** only look at files that changed. `yarn prettier-check` takes 2 seconds instead of 15, and `yarn lint` 2 instead of 13.
 - **Builds for benchmarks** take about a quarter less time, because several bundles are built at once.
 - **Vitest** is being tried. It has to run the same test files with the same results, and be faster than Jest is now.
 - **Rolldown** will replace Rollup, also to build ES modules.
