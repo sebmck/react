@@ -732,6 +732,53 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('updates a context that is used as a child', async () => {
+    const Context = React.createContext('none');
+    const Other = React.createContext('none');
+    const list = ['in a list: ', Context];
+    const App = ({value}) => (
+      <Context value={value}>
+        <section>
+          <p>{Context}</p>
+          <i title="same">{list}</i>
+          <React.StrictMode>{Context}</React.StrictMode>
+          <Other value="other">{Context}</Other>
+          <React.Suspense>{Context}</React.Suspense>
+          <Context value={value + ' inside'}>{Context}</Context>
+        </section>
+      </Context>
+    );
+    const values = ['a', 'b', 'c'];
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      await render(<App value={value} />);
+      expect(container.innerHTML).toBe(
+        `<section><p>${value}</p><i title="same">in a list: ${value}</i>` +
+          `${value}${value}${value}${value} inside</section>`,
+      );
+    }
+  });
+
+  it('updates every element that has the same context as a child', async () => {
+    const Context = React.createContext('none');
+    // These are never created again, so only the context says that they changed.
+    const first = <p>{Context}</p>;
+    const second = <i>{Context}</i>;
+    const App = ({value}) => (
+      <Context value={value}>
+        <div>
+          {first}
+          {second}
+          <>{Context}</>
+        </div>
+      </Context>
+    );
+    await render(<App value="a" />);
+    expect(container.innerHTML).toBe('<div><p>a</p><i>a</i>a</div>');
+    await render(<App value="b" />);
+    expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
