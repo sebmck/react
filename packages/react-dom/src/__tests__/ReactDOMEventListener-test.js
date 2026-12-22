@@ -1439,4 +1439,34 @@ describe('ReactDOMEventListener', () => {
       container.remove();
     }
   });
+  // https://github.com/react/react/issues/37695
+  it('should dispatch events if the document is a root that was created after another one', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    try {
+      const doc = iframe.contentDocument;
+      const widget = ReactDOMClient.createRoot(doc.createElement('div'));
+      await act(() => {
+        widget.render(<span />);
+      });
+
+      const onClick = jest.fn();
+      const root = ReactDOMClient.createRoot(doc);
+      await act(() => {
+        root.render(
+          <html>
+            <head />
+            <body>
+              <button onClick={onClick}>click me</button>
+            </body>
+          </html>,
+        );
+      });
+      doc.querySelector('button').click();
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeChild(iframe);
+    }
+  });
+
 });

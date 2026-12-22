@@ -424,7 +424,10 @@ export function listenToNativeEventForNonManagedEventTarget(
   }
 }
 
-const listeningMarker = '_reactListening' + Math.random().toString(36).slice(2);
+const randomKey = Math.random().toString(36).slice(2);
+const listeningMarker = '_reactListening' + randomKey;
+// A document can also be a root, and then it needs both kinds of listeners.
+const selectionListeningMarker = '_reactListeningToSelection' + randomKey;
 
 export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
   if (!(rootContainerElement as any)[listeningMarker]) {
@@ -447,8 +450,8 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
     if (ownerDocument !== null) {
       // The selectionchange event also needs deduplication
       // but it is attached to the document.
-      if (!(ownerDocument as any)[listeningMarker]) {
-        (ownerDocument as any)[listeningMarker] = true;
+      if (!(ownerDocument as any)[selectionListeningMarker]) {
+        (ownerDocument as any)[selectionListeningMarker] = true;
         listenToNativeEvent('selectionchange', false, ownerDocument);
       }
     }
@@ -567,7 +570,10 @@ export function dispatchEventForPluginEventSystem(
   let ancestorInst = targetInst;
   if (
     (eventSystemFlags & IS_EVENT_HANDLE_NON_MANAGED_NODE) === 0 &&
-    (eventSystemFlags & IS_NON_DELEGATED) === 0
+    (eventSystemFlags & IS_NON_DELEGATED) === 0 &&
+    // All of the roots in a document share this listener. SelectEventPlugin knows
+    // which element has the focus.
+    domEventName !== 'selectionchange'
   ) {
     const targetContainerNode = targetContainer as any as Node;
 
