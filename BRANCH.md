@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 11:34 AM CST. 125 of React's open issues are fixed. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Render before the next paint while scrolling; Continue an interrupted page; Need less memory on ordinary pages too; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 11:44 AM CST. 125 of React's open issues are fixed. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -95,8 +95,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/react-bfb5e6022f.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/react-dom-bfb5e6022f.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-076d790010/react-076d790010.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-076d790010/react-dom-076d790010.tgz"
   }
 }
 ```
@@ -127,7 +127,7 @@ The release has our own `@types/react`. It's the published one, plus what's stab
 ```json
 {
   "devDependencies": {
-    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-bfb5e6022f/types-react-bfb5e6022f.tgz",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-076d790010/types-react-076d790010.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -191,6 +191,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 11:45:** The [third release](https://github.com/sebmck/react/releases/tag/one-update-path-076d790010) only fixes two bugs of the last one. A component could keep [an old context value](https://github.com/sebmck/react/commit/df76c53bf6) for good, and if someone filled in several fields before React had started, [only the first one was kept](https://github.com/sebmck/react/commit/a1b7554d6d).
 - **Dec 22, 11:20:** We measure sizes with the stable build now, because that's what an app installs: 73.9 KB instead of React's 68.8, so 7% more. The lines below have the experimental build, which is about 6 KB larger for both and made us look closer than we are.
 - **Dec 22, 10:52:** [About 394,000 lines less](https://github.com/sebmck/react/commit/7e68a4b6cc). The old React Compiler and `eslint-plugin-react-hooks` are gone, because the compiler has [its own repository](https://github.com/react/compiler) and [oxlint](#linting) has the rules. The rest of what only Meta could use is gone too, such as legacy context and tracing. The packages on npm behave the same.
 - **Dec 22, 10:52:** A very deep page [no longer loses most of its HTML](https://github.com/sebmck/react/commit/50bf62c94c) on the server without an error. React today can do that: of 3,000 elements inside of each other, 2,673 were missing.
@@ -306,15 +307,17 @@ How well it behaves:
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
 | Continue an interrupted page if a context changes, as in many routers | 🔨 We know where it happens |
 | Fix a context that can keep its old value | 🧪 The fix is tested, and goes into the next release |
-| Need less memory on ordinary pages too, not only in long lists | 🔨 Looking for where 0.4 MB of extra code comes from |
+| Need less memory on ordinary pages too, not only in long lists | 🧪 The first fix brings an ordinary page to what React needs today. Code for rare cases was compiled along with what always runs |
 | Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
 | Render before the next paint while scrolling, so that long lists don't go blank | 🧪 Works in three browsers, and is being reviewed |
+| Send complete HTML if a server waited for the whole page | 🧪 Works, and is being reviewed. Prerendered pages stay as they are |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
 | More realistic benchmarks | 🔨 Being built |
 
 ### Known gaps
 
+- **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
 - **An interrupted transition starts over if it changes a context,** as with a router that keeps its page in one. In a realistic app, a page with 1,000 rows rendered 7,000 to 9,000 of them before it opened, about as many as in React today. It should be 1,000.
 - **A component can keep an old context value.** That happens if a transition changes a context, is paused, and an urgent update adds a component that reads it. It's rare, but it's a real bug, also in the current release. We're fixing it now.
 - **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
@@ -509,7 +512,7 @@ These have nothing to do with async rendering:
 | Can React keep working if a translator or an extension changed the page? Today, that's one of the most common crashes. | Not public yet | Running |
 | Can hooks take less memory and time? Their shape comes from when React copied them on every render. | Not public yet | Running |
 | How much of React's event system can the browser do today? | Not public yet | **Little, without apps noticing.** Sharing the listeners between roots saves 19% of the work for a new root, and 90 bytes. Everything larger changes behavior. For example, the browser's own `beforeinput` would break fields that only let some letters through, and listening only to the events that are used lost events in portals before React 17 |
-| If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | Running |
+| If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | **Yes, without an option,** because React can see that someone waited for all of it. An article of 40 KB starts to show after 1.4 KB instead of 12.4, doesn't jump, and is complete without JavaScript. The other side: what comes after a very large part shows later. We'll do it for `onAllReady` and `allReady`, where an app asks for the final HTML, but not for `prerender` |
 
 ## 🎲 Fuzzing
 
