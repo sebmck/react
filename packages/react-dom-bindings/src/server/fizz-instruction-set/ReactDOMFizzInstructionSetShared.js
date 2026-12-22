@@ -699,17 +699,19 @@ export function completeBoundaryWithStyles(
 export function completeSegment(containerID, placeholderID) {
   const segmentContainer = document.getElementById(containerID);
   const placeholderNode = document.getElementById(placeholderID);
-  // We always expect both nodes to exist here because, while we might
-  // have navigated away from the main tree, we still expect the detached
-  // tree to exist.
   segmentContainer.parentNode.removeChild(segmentContainer);
-  while (segmentContainer.firstChild) {
-    placeholderNode.parentNode.insertBefore(
-      segmentContainer.firstChild,
-      placeholderNode,
-    );
+  // The placeholder can be gone if it was in a fallback. The content of a
+  // boundary is sent before what's left of its fallback, and may have replaced
+  // it already.
+  if (placeholderNode) {
+    while (segmentContainer.firstChild) {
+      placeholderNode.parentNode.insertBefore(
+        segmentContainer.firstChild,
+        placeholderNode,
+      );
+    }
+    placeholderNode.parentNode.removeChild(placeholderNode);
   }
-  placeholderNode.parentNode.removeChild(placeholderNode);
 }
 
 // This is the exact URL string we expect that Fizz renders if we provide a function action.
