@@ -205,6 +205,33 @@ describe('ReactDOMFizzSuspenseList', () => {
   });
 
   // @gate enableSuspenseList
+  it('shows rows that are in an iterable', async () => {
+    // "backwards" expects its rows in reverse, as in an array.
+    const rows = new Set([<b key="A">A</b>, <b key="B">B</b>]);
+    await serverAct(async () => {
+      const {pipe} = ReactDOMFizzServer.renderToPipeableStream(
+        <div>
+          <SuspenseList revealOrder="forwards" tail="visible">
+            {rows}
+          </SuspenseList>
+          <SuspenseList revealOrder="backwards" tail="visible">
+            {rows}
+          </SuspenseList>
+        </div>,
+      );
+      pipe(writable);
+    });
+    expect(getVisibleChildren(container)).toEqual(
+      <div>
+        <b>A</b>
+        <b>B</b>
+        <b>B</b>
+        <b>A</b>
+      </div>,
+    );
+  });
+
+  // @gate enableSuspenseList
   it('independently with revealOrder="independent"', async () => {
     const A = createAsyncText('A');
     const B = createAsyncText('B');
@@ -1079,11 +1106,13 @@ describe('ReactDOMFizzSuspenseList', () => {
         await new Promise(resolve => setImmediate(resolve));
       }
       expect(result).not.toBe(null);
+      // An app can store this before it reads the prelude.
+      const stored = JSON.parse(JSON.stringify(result.postponed));
       await serverAct(async () => {
         result.prelude.pipe(writable);
         await waitForEnd();
       });
-      return JSON.parse(JSON.stringify(result.postponed));
+      return stored;
     }
 
     // @gate enableSuspenseList
@@ -1222,6 +1251,174 @@ describe('ReactDOMFizzSuspenseList', () => {
       expect(getShown()).toEqual(['A', 'B', 'C']);
     });
 
+    // @gate enableSuspenseList
+    it('ends if the fallback of a row that is done still waits', async () => {
+      function Waits() {
+        return React.use(never);
+      }
+      const app = (
+        <div>
+          <Suspense fallback={<i title="Loading" />}>
+            <SuspenseList revealOrder="forwards" tail="visible">
+              {[
+                row('A'),
+                <Suspense key="B" fallback={<Waits />}>
+                  <Row name="B" />
+                </Suspense>,
+              ]}
+            </SuspenseList>
+          </Suspense>
+        </div>
+      );
+      await serverAct(async () => {
+        const {pipe} = ReactDOMFizzServer.renderToPipeableStream(app, {
+          onAllReady() {
+            allReady++;
+          },
+        });
+        pipe(writable);
+        await waitForEnd();
+      });
+      expect(allReady).toBe(1);
+      expect(getShown()).toEqual(['A', 'B']);
+    });
+
+    // @gate enableSuspenseList
+    it.each([
+      ['forwards', 'at the root'],
+      ['forwards', 'in an element'],
+      ['backwards', 'at the root'],
+      ['backwards', 'in an element'],
+      ['together', 'at the root'],
+      ['together', 'in an element'],
+    ])(
+      'shows the next rows if one fails right away (%s, %s)',
+      async (revealOrder, place) => {
+        function Fails() {
+          throw new Error('failed');
+        }
+        const list = (
+          <SuspenseList
+            revealOrder={revealOrder}
+            tail={revealOrder === 'together' ? undefined : 'visible'}>
+            {[
+              <Suspense key="A" fallback={<i title="Loading A" />}>
+                <Fails />
+              </Suspense>,
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+            ]}
+          </SuspenseList>
+        );
+        await serverAct(async () => {
+          ReactDOMFizzServer.renderToPipeableStream(
+            place === 'at the root' ? list : <div>{list}</div>,
+            {
+              onError(error) {
+                errors.push(error.message);
+              },
+            },
+          ).pipe(writable);
+          await waitForEnd();
+        });
+        expect(errors).toEqual(['failed']);
+        expect(getShown()).toEqual(sort(revealOrder, ['Loading A', 'B']));
+      },
+    );
+
+    // @gate enableSuspenseList
+    it('is sent if a part of a "together" list at the root fails', async () => {
+      let reject;
+      const promise = new Promise((_, rej) => (reject = rej));
+      function Fails() {
+        return React.use(promise);
+      }
+      // Without a parent, each part could contain the <html>, so nothing is sent
+      // before all of them are done.
+      const app = (
+        <SuspenseList revealOrder="together">
+          {[
+            <Suspense key="A" fallback={<i title="Loading A" />}>
+              <p title="A" />
+            </Suspense>,
+            <Suspense key="B" fallback={<i title="Loading B" />}>
+              <Fails />
+            </Suspense>,
+          ]}
+        </SuspenseList>
+      );
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(app, {
+          onError(error) {
+            errors.push(error.message);
+          },
+        }).pipe(writable);
+      });
+      await serverAct(async () => {
+        reject(new Error('failed'));
+        await waitForEnd();
+      });
+      expect(errors).toEqual(['failed']);
+      expect(getShown()).toEqual(['A', 'Loading B']);
+    });
+
+    // @gate enableSuspenseList
+    it('waits for all of a "together" list if another list in it is done', async () => {
+      const app = (
+        <div>
+          <SuspenseList revealOrder="together">
+            {[
+              row('A', 1),
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+              <SuspenseList key="inner" revealOrder="together">
+                {[
+                  <Suspense key="C" fallback={<i title="Loading C" />}>
+                    <p title="C" />
+                  </Suspense>,
+                ]}
+              </SuspenseList>,
+            ]}
+          </SuspenseList>
+        </div>
+      );
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(app).pipe(writable);
+      });
+      expect(getShown().slice(0, 2)).toEqual(['Loading A', 'Loading B']);
+    });
+
+    // @gate enableSuspenseList
+    it('is ready only once all of a "together" list is', async () => {
+      let resolve;
+      const promise = new Promise(res => (resolve = res));
+      function Waits() {
+        return <p title={React.use(promise)} />;
+      }
+      const app = (
+        <div>
+          <p>{filler}</p>
+          <SuspenseList revealOrder="together">
+            {[
+              <Suspense key="A" fallback={<i title="Loading A" />}>
+                <Waits />
+              </Suspense>,
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+            ]}
+          </SuspenseList>
+        </div>
+      );
+      const rendered = renderAll(app);
+      await new Promise(res => setImmediate(res));
+      resolve('A');
+      await rendered;
+      expect(getShown()).toEqual(['A', 'B']);
+    });
+
     const orders = [
       'forwards',
       'backwards',
@@ -1239,6 +1436,9 @@ describe('ReactDOMFizzSuspenseList', () => {
       // @gate enableSuspenseList
       it(`is ready before it is sent (${revealOrder})`, async () => {
         await renderAll(<div>{list([row('A'), row('B'), row('C')])}</div>);
+        // Whoever waits for everything gets it in order.
+        expect(buffer).not.toContain('<script');
+        expect(buffer).not.toContain('Loading');
         expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
         expect(container.querySelector('template')).toBe(null);
       });
@@ -1311,6 +1511,50 @@ describe('ReactDOMFizzSuspenseList', () => {
         expect(errors).toEqual([]);
         expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C', 'D']));
         expect(container.querySelector('template')).toBe(null);
+      });
+
+      // @gate enableSuspenseList
+      it(`can be at the root with a large row in an element (${revealOrder})`, async () => {
+        // The second row could contain the <html>, so nothing is sent without it.
+        const app = list([<div key="A">{row('A')}</div>, row('B'), row('C')]);
+        await serverAct(async () => {
+          const {pipe} = ReactDOMFizzServer.renderToPipeableStream(app, {
+            onShellReady() {
+              pipe(writable);
+            },
+            onAllReady() {
+              allReady++;
+            },
+          });
+          await waitForEnd();
+        });
+        expect(allReady).toBe(1);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+
+        container.innerHTML = '';
+        expect(await prerender(app, null)).toBe(null);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
+      });
+
+      // @gate enableSuspenseList
+      it(`can prerender nothing in a boundary at the root (${revealOrder})`, async () => {
+        const app = (
+          <Suspense fallback={<i title="Loading" />}>
+            <div>
+              {list([row('A'), row('B'), <Row key="C" name="C" readyAt={1} />])}
+            </div>
+          </Suspense>
+        );
+        // The boundary could contain the <html>, so nothing can be written yet.
+        const postponed = await prerender(app, null, true);
+        expect(postponed).not.toBe(null);
+        expect(getShown()).toEqual([]);
+
+        stage = 1;
+        errors = [];
+        expect(await prerender(app, postponed)).toBe(null);
+        expect(errors).toEqual([]);
+        expect(getShown()).toEqual(sort(revealOrder, ['A', 'B', 'C']));
       });
 
       // @gate enableSuspenseList

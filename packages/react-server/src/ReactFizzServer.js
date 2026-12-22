@@ -245,6 +245,7 @@ type SuspenseListRow = {
   inheritedHoistables: null | HoistableState, // Any dependencies that previous row depend on, that new boundaries of this row needs.
   together: boolean, // All the boundaries within this row must be revealed together.
   next: null | SuspenseListRow, // The next row blocked by this one.
+  isLastInRow: boolean, // Whether next is the row that this whole list is in.
 };
 
 const CLIENT_RENDERED = 4; // if it errors or infinitely suspends
@@ -398,6 +399,9 @@ export opaque type Request = {
   aborted: boolean,
   nextSegmentId: number,
   segmentCount: number, // how many ids can still be needed at most.
+  totalByteSize: number, // of the root and all boundaries, with their fallbacks.
+  hasWrittenShell: boolean, // also true if a prerender has written it.
+  isWholePage: boolean, // whether nothing was sent before everything was ready, so that it can be HTML in order.
   allPendingTasks: number, // when it reaches zero, we can close the connection.
   blockedByRows: number, // how many of allPendingTasks are boundaries that only wait for an earlier row of a SuspenseList.
   isAllReady: boolean, // whether onAllReady was called.
@@ -407,6 +411,7 @@ export opaque type Request = {
   byteSize: number, // counts the number of bytes accumulated in the shell
   abortableTasks: AbortSet,
   replaceableFallbacks: Array<SuspenseBoundary>, // Their content is done, so they don't have to wait for their fallback.
+  rowBoundaries: null | Array<SuspenseBoundary>, // All boundaries in rows of a SuspenseList, until something is written.
   pingedTasks: Array<Task>, // High priority tasks that should be worked on first.
   currentTask: null | Task, // The task currently executing in this request.
   // Queues to flush in order of priority
@@ -529,6 +534,8 @@ function isEligibleForOutlining(
   // outlining.
   return (
     boundary.canOutline &&
+    // Whoever waited for the whole page wants to have it as HTML, without scripts.
+    !request.isWholePage &&
     (boundary.byteSize > 500 ||
       hasSuspenseyContent(boundary.contentState, /* flushingInShell */ false) ||
       boundary.defer) &&
@@ -592,8 +599,12 @@ function RequestInstance(
   this.completedRootSegment = null;
   this.completedPreambleSegments = null;
   this.byteSize = 0;
+  this.totalByteSize = 0;
+  this.hasWrittenShell = false;
+  this.isWholePage = false;
   this.abortableTasks = abortSet;
   this.replaceableFallbacks = [] as Array<SuspenseBoundary>;
+  this.rowBoundaries = null;
   this.pingedTasks = pingedTasks;
   this.currentTask = null;
   this.clientRenderedBoundaries = [] as Array<SuspenseBoundary>;
@@ -1024,6 +1035,11 @@ function createSuspenseBoundary(
   if (row !== null) {
     // This boundary will block this row from completing.
     row.pendingTasks++;
+    if (request.rowBoundaries !== null) {
+      request.rowBoundaries.push(boundary);
+    } else if (!request.hasWrittenShell) {
+      request.rowBoundaries = [boundary];
+    }
     const blockedBoundaries = row.boundaries;
     if (blockedBoundaries !== null) {
       // Previous rows will block this boundary itself from completing.
@@ -1864,6 +1880,8 @@ function renderSuspenseBoundary(
       );
 
       untrackBoundary(request, newBoundary);
+      // The next rows don't wait for this one anymore.
+      stopBlockingRow(request, newBoundary);
 
       // We don't need to decrement any task numbers because we didn't spawn any new task.
       // We don't need to schedule any task because we know the parent has written yet.
@@ -2099,14 +2117,14 @@ function finishSuspenseListRow(request: Request, row: SuspenseListRow): void {
     return;
   }
   // This row finished. Now we have to unblock all the next rows that were blocked on this.
-  unblockSuspenseListRow(request, row.next, row.hoistables);
+  unblockSuspenseListRow(request, row.next, row.hoistables, row.isLastInRow);
 }
 
 function unblockTogetherRow(request: Request, row: SuspenseListRow): void {
   // Nothing before this row blocks it. But unblockSuspenseListRow expects that, and
   // it's what keeps the row from finishing while its boundaries do.
   row.pendingTasks++;
-  unblockSuspenseListRow(request, row, row.hoistables);
+  unblockSuspenseListRow(request, row, row.hoistables, false);
 }
 
 // A boundary can finish in several ways, and more than one of them can happen. For
@@ -2118,6 +2136,9 @@ function stopBlockingRow(request: Request, boundary: SuspenseBoundary): void {
     boundary.blocksRow = false;
     if (--row.pendingTasks === 0) {
       finishSuspenseListRow(request, row);
+    } else if (row.together) {
+      // If this one failed, it can have been the last one that wasn't done.
+      tryToResolveTogetherRow(request, row);
     }
   }
 }
@@ -2126,6 +2147,7 @@ function unblockSuspenseListRow(
   request: Request,
   unblockedRow: null | SuspenseListRow,
   inheritedHoistables: null | HoistableState,
+  isParent: boolean,
 ): void {
   // The boundaries that are still in this loop aren't ready yet. Without this, the
   // first one could call onAllReady, which can write everything before the others.
@@ -2144,7 +2166,13 @@ function unblockSuspenseListRow(
     // Unblocking the boundaries will decrement the count of this row but we keep it above
     // zero so they never finish this row recursively.
     const unblockedBoundaries = unblockedRow.boundaries;
-    if (unblockedBoundaries !== null) {
+    // A list that is finished doesn't unblock the other boundaries in the row that
+    // it's in. Those wait for the row before that one, or for each other if it's a
+    // "together" row. In that case this list can be the last thing they wait for.
+    if (
+      unblockedBoundaries !== null &&
+      (!isParent || (unblockedRow.together && unblockedRow.pendingTasks === 1))
+    ) {
       unblockedRow.boundaries = null;
       for (let i = 0; i < unblockedBoundaries.length; i++) {
         const unblockedBoundary = unblockedBoundaries[i];
@@ -2159,9 +2187,13 @@ function unblockSuspenseListRow(
     unblockedRow.pendingTasks--;
     if (unblockedRow.pendingTasks > 0) {
       // Still blocked.
+      if (isParent && unblockedRow.together) {
+        tryToResolveTogetherRow(request, unblockedRow);
+      }
       break;
     }
     inheritedHoistables = unblockedRow.hoistables;
+    isParent = unblockedRow.isLastInRow;
     unblockedRow = unblockedRow.next;
   }
   request.allPendingTasks--;
@@ -2220,22 +2252,26 @@ function tryToResolveTogetherRow(
   // and we won't outline any of them then we can unblock this row early so that we can inline
   // all the boundaries at once.
   const boundaries = togetherRow.boundaries;
-  if (boundaries === null || togetherRow.pendingTasks !== boundaries.length) {
+  if (boundaries === null || togetherRow.pendingTasks > boundaries.length) {
     return;
   }
-  let allCompleteAndInlinable = true;
+  let blockingBoundaries = 0;
   for (let i = 0; i < boundaries.length; i++) {
     const rowBoundary = boundaries[i];
+    if (rowBoundary.status === CLIENT_RENDERED) {
+      // The row doesn't wait for this one anymore.
+      continue;
+    }
     if (
       rowBoundary.pendingTasks !== 1 ||
       rowBoundary.parentFlushed ||
       isEligibleForOutlining(request, rowBoundary)
     ) {
-      allCompleteAndInlinable = false;
-      break;
+      return;
     }
+    blockingBoundaries++;
   }
-  if (allCompleteAndInlinable) {
+  if (togetherRow.pendingTasks === blockingBoundaries) {
     unblockTogetherRow(request, togetherRow);
   }
 }
@@ -2250,6 +2286,7 @@ function createSuspenseListRow(
     inheritedHoistables: null,
     together: false,
     next: null,
+    isLastInRow: false,
   };
   if (previousRow !== null && previousRow.pendingTasks > 0) {
     // If the previous row is not done yet, we add ourselves to be blocked on it.
@@ -2433,6 +2470,7 @@ function renderSuspenseListRows(
     // the parent row from completing. We can continue the chain.
     prevRow.pendingTasks++;
     previousSuspenseListRow.next = prevRow;
+    previousSuspenseListRow.isLastInRow = true;
   }
 
   // Because this context is always set right before rendering every child, we
@@ -2492,7 +2530,7 @@ function renderSuspenseList(
             // eslint-disable-next-line no-throw-literal
             throw null;
           }
-          renderSuspenseListRows(request, task, keyPath, children, revealOrder);
+          renderSuspenseListRows(request, task, keyPath, rows, revealOrder);
         }
         return;
       }
@@ -2586,6 +2624,7 @@ function renderSuspenseList(
       // the parent row from completing. We can continue the chain.
       prevRow.pendingTasks++;
       newRow.next = prevRow;
+      newRow.isLastInRow = true;
     }
     return;
   }
@@ -5111,7 +5150,7 @@ function abortRemainingSuspenseBoundary(
   const resumedBoundary = createSuspenseBoundary(
     request,
     null,
-    new Set(),
+    createAbortSet(),
     null,
     false,
   );
@@ -5545,6 +5584,26 @@ function completeAllIfReady(request: Request): void {
   }
 }
 
+function sendWholePage(request: Request): void {
+  request.isWholePage = true;
+  // Nothing is large anymore, so no row has to wait until an earlier one is written.
+  const rowBoundaries = request.rowBoundaries;
+  if (rowBoundaries !== null) {
+    request.rowBoundaries = null;
+    for (let i = 0; i < rowBoundaries.length; i++) {
+      if (rowBoundaries[i].status === COMPLETED) {
+        stopBlockingRow(request, rowBoundaries[i]);
+      }
+    }
+    for (let i = 0; i < rowBoundaries.length; i++) {
+      const row = rowBoundaries[i].row;
+      if (row !== null && row.together) {
+        tryToResolveTogetherRow(request, row);
+      }
+    }
+  }
+}
+
 // I extracted this function out because we want to ensure we consistently emit preloads before
 // transitioning to the next request stage and this transition can happen in multiple places in this
 // implementation.
@@ -5567,6 +5626,25 @@ function completeAll(request: Request) {
   preparePreamble(request);
 
   request.isAllReady = true;
+
+  const completedRootSegment = request.completedRootSegment;
+  const trackedPostpones = request.trackedPostpones;
+  if (
+    request.blockedByRows > 0 &&
+    completedRootSegment !== null &&
+    request.completedPreambleSegments === null &&
+    (trackedPostpones === null ||
+      (completedRootSegment.status !== POSTPONED &&
+        trackedPostpones.rootNodes.length === 0 &&
+        trackedPostpones.rootSlots === null))
+  ) {
+    // A row that could contain the <html> waits until an earlier one is written, but
+    // without the <html> nothing is. Everything is ready, so all of it can be written
+    // in order, and then no row has to wait.
+    sendWholePage(request);
+    preparePreamble(request);
+  }
+
   const onAllReady = request.onAllReady;
   onAllReady();
   if (request.status === CLOSED) {
@@ -5646,6 +5724,7 @@ function finishedSegment(
     for (let i = 0; i < chunks.length; i++) {
       segmentByteSize += byteLengthOfChunk(chunks[i]);
     }
+    request.totalByteSize += segmentByteSize;
     // Accumulate on the parent boundary to power heuristics.
     if (boundary === null) {
       request.byteSize += segmentByteSize;
@@ -5792,20 +5871,22 @@ function finishedTask(
         }
       }
       const boundaryRow = boundary.row;
-      if (boundaryRow !== null && boundaryRow.together) {
+      if (boundaryRow !== null) {
         if (
           boundary.status === POSTPONED &&
           request.trackedPostpones !== null
         ) {
-          // This one won't be shown now, so none of the row can be.
+          // This one won't be shown now, so nothing that waits for it can be. This
+          // can't wait until an earlier row is written, because an app can store the
+          // postponed state before that.
           request.allPendingTasks++;
           trackPostponedSuspenseListRow(
             request,
             request.trackedPostpones,
-            boundaryRow,
+            boundaryRow.together ? boundaryRow : boundaryRow.next,
           );
           request.allPendingTasks--;
-        } else {
+        } else if (boundaryRow.together) {
           queueWrittenTogetherBoundary(request, boundary);
           tryToResolveTogetherRow(request, boundaryRow);
         }
@@ -6591,14 +6672,15 @@ function flushPartialBoundary(
     );
   }
   completedSegments.splice(0, i);
-  if (completedSegments.length > 0) {
+  const row = boundary.row;
+  const isTogether = row !== null && row.together;
+  if (!hasCapacity && (!isTogether || completedSegments.length > 0)) {
     // Only write as much as the buffer wants. Something higher priority
     // might want to write later.
     return false;
   }
 
-  const row = boundary.row;
-  if (row !== null && row.together && boundary.pendingTasks === 1) {
+  if (isTogether && boundary.pendingTasks === 1) {
     // "together" rows are blocked on their own boundaries.
     // We have now flushed all the boundary's segments as partials.
     // We can now unblock it from blocking the row that will eventually
@@ -6711,6 +6793,14 @@ function flushCompletedQueues(
           logRecoverableError(request, error, errorInfo, null);
         }
       }
+      if (
+        request.isWholePage &&
+        request.totalByteSize > request.progressiveChunkSize
+      ) {
+        // The boundaries are part of the shell now. If the browser waited for all of
+        // them, it would show nothing at all until the end.
+        skipBlockingShell = true;
+      }
       flushPreamble(
         request,
         destination,
@@ -6736,6 +6826,8 @@ function flushCompletedQueues(
         isComplete,
       );
     }
+    request.hasWrittenShell = true;
+    request.rowBoundaries = null;
 
     writeHoistables(destination, request.resumableState, request.renderState);
     // We emit client rendering instructions for already emitted boundaries first.
@@ -6786,9 +6878,15 @@ function flushCompletedQueues(
         const boundary = partialBoundaries[i];
         if (!flushPartialBoundary(request, destination, boundary)) {
           request.destination = null;
-          if (boundary.completedSegments.length === 0) {
+          const row = boundary.row;
+          if (
+            row === null ||
+            !row.together ||
+            boundary.completedSegments.length === 0
+          ) {
             i++;
           }
+          // Otherwise it stays in the queue, because its row waits for all of it.
           partialBoundaries.splice(0, i);
           return;
         }
@@ -6811,7 +6909,12 @@ function flushCompletedQueues(
         }
       }
       largeBoundaries.splice(0, i);
-    } while (request.partialBoundaries.length > 0);
+      // A row that was unblocked by this doesn't need its fallback anymore either.
+      replaceUnfinishedFallbacks(request);
+    } while (
+      request.partialBoundaries.length > 0 ||
+      request.completedBoundaries.length > 0
+    );
   } finally {
     flushingPartialBoundaries = false;
     const postponedState = request.postponedState;
@@ -6826,11 +6929,12 @@ function flushCompletedQueues(
       postponedState.nextSegmentId = request.nextSegmentId;
     }
     // Boundaries that wait until an earlier row is written wait forever if that's in
-    // something that is never written, like a boundary that failed or a root that was
-    // postponed. So they don't count once there's nothing left to write.
-    const rootSegment = request.completedRootSegment;
+    // something that is never written, like a boundary that failed. So they don't count
+    // once there's nothing left to write. A prerender only gets here when it's done. If
+    // its root is still there, that was postponed, or its <html> could be in a boundary
+    // that was.
     const pendingTasks =
-      rootSegment === null || rootSegment.status === POSTPONED
+      request.completedRootSegment === null || request.trackedPostpones !== null
         ? request.allPendingTasks - request.blockedByRows
         : request.allPendingTasks;
     if (
@@ -7005,6 +7109,19 @@ export function startFlowing(request: Request, destination: Destination): void {
     const errorInfo: ThrownInfo = {};
     logRecoverableError(request, error, errorInfo, null);
     fatalError(request, error, errorInfo, null);
+  }
+}
+
+// Call this before the first startFlowing, if the caller could have started before
+// and didn't. If everything is ready by then, the page is sent as HTML in order,
+// instead of moving large boundaries to the end.
+export function sendWholePageIfReady(request: Request): void {
+  if (
+    request.isAllReady &&
+    request.completedRootSegment !== null &&
+    request.trackedPostpones === null
+  ) {
+    sendWholePage(request);
   }
 }
 

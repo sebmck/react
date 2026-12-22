@@ -76,6 +76,7 @@ import warnValidStyle from '../shared/warnValidStyle';
 import {getCrossOriginString} from '../shared/crossOriginStrings';
 
 import escapeTextForBrowser from './escapeTextForBrowser';
+import joinTitleChildren from '../shared/joinTitleChildren';
 import hyphenateStyleName from '../shared/hyphenateStyleName';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import sanitizeURL from '../shared/sanitizeURL';
@@ -3505,7 +3506,7 @@ function pushTitle(
   const isFallback = formatContext.tagScope & FALLBACK_SCOPE;
   if (__DEV__) {
     if (hasOwnProperty.call(props, 'children')) {
-      const children = props.children;
+      const children = joinTitleChildren(props.children);
 
       const child = Array.isArray(children)
         ? children.length < 2
@@ -3517,9 +3518,7 @@ function pushTitle(
         console.error(
           'React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length %s instead.' +
             ' Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value' +
-            ' which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes.' +
-            ' For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop' +
-            ' is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.',
+            ' which is why Arrays are only supported if they contain nothing but text.',
           children.length,
         );
       } else if (typeof child === 'function' || typeof child === 'symbol') {
@@ -3565,14 +3564,22 @@ function pushTitle(
       // boundaries in fallback are awaited or client render, in either case there is never hydration
       return null;
     } else {
-      pushTitleImpl(renderState.hoistableChunks, props);
+      pushTitleImpl(renderState.hoistableChunks, props, false);
     }
   } else {
-    return pushTitleImpl(target, props);
+    return pushTitleImpl(
+      target,
+      props,
+      formatContext.insertionMode === SVG_MODE,
+    );
   }
 }
 
-function pushTitleImpl(target: Array<string>, props: Object): null {
+function pushTitleImpl(
+  target: Array<string>,
+  props: Object,
+  isSVG: boolean,
+): null {
   target.push(startChunkForTag('title'));
 
   let children = null;
@@ -3585,7 +3592,7 @@ function pushTitleImpl(target: Array<string>, props: Object): null {
       }
       switch (propKey) {
         case 'children':
-          children = propValue;
+          children = joinTitleChildren(propValue);
           break;
         case 'dangerouslySetInnerHTML':
           innerHTML = propValue;
@@ -3604,7 +3611,20 @@ function pushTitleImpl(target: Array<string>, props: Object): null {
       ? children[0]
       : null
     : children;
-  if (
+  if (isSVG && typeof child === 'string' && Array.isArray(props.children)) {
+    // In SVG it's an ordinary element in the browser, with a node for each text.
+    let isFirst = true;
+    for (let i = 0; i < props.children.length; i++) {
+      const text = joinTitleChildren([props.children[i]]);
+      if (text !== '') {
+        if (!isFirst) {
+          target.push(textSeparator);
+        }
+        isFirst = false;
+        target.push(escapeTextForBrowser(text));
+      }
+    }
+  } else if (
     typeof child !== 'function' &&
     typeof child !== 'symbol' &&
     child !== null &&

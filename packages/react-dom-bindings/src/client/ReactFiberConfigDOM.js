@@ -106,6 +106,7 @@ import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
+import joinTitleChildren from '../shared/joinTitleChildren';
 import setTextContent, {setScriptText} from './setTextContent';
 import getNodeName from './getNodeName';
 import isCustomElement from '../shared/isCustomElement';
@@ -412,6 +413,23 @@ export function resetAfterCommit(containerInfo: Container): void {
   selectionInformation = null;
 }
 
+// The reconciler doesn't create anything for the children of a hoistable.
+function getHoistableProps(type: string, props: any): any {
+  return type === 'title' && Array.isArray(props.children)
+    ? {...props, children: joinTitleChildren(props.children)}
+    : props;
+}
+
+// If there's no text anymore, the previous one has to go. Without a child, the
+// reconciler doesn't do that for a hoistable either.
+function getTitlePropsForUpdate(props: any): any {
+  const text = joinTitleChildren(props.children);
+  return props.dangerouslySetInnerHTML == null &&
+    (text == null || typeof text === 'boolean' || Array.isArray(text))
+    ? {...props, children: ''}
+    : getHoistableProps('title', props);
+}
+
 export function createHoistableInstance(
   type: string,
   props: Props,
@@ -425,7 +443,7 @@ export function createHoistableInstance(
   const domElement: Instance = ownerDocument.createElement(type);
   precacheFiberNode(internalInstanceHandle, domElement);
   updateFiberProps(domElement, props);
-  setInitialProperties(domElement, type, props);
+  setInitialProperties(domElement, type, getHoistableProps(type, props));
   markNodeAsHoistable(domElement);
   return domElement;
 }
@@ -756,6 +774,7 @@ export function canSkipUpdate(type: string): boolean {
     case 'select':
     case 'option':
     case 'form':
+    case 'title': // Its children are its text.
       return false;
     default:
       return true;
@@ -964,6 +983,10 @@ export function commitUpdate(
       // Scripts that we create never run, but this one would if its type changed.
       newProps = {...newProps, type: currentType};
     }
+  }
+  if (type === 'title' && isMarkedHoistable(domElement)) {
+    oldProps = getTitlePropsForUpdate(oldProps);
+    newProps = getTitlePropsForUpdate(newProps);
   }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
@@ -5803,7 +5826,7 @@ export function hydrateHoistable(
       } else {
         moveIntoHead(ownerDocument, instance);
       }
-      setInitialProperties(instance, type, props);
+      setInitialProperties(instance, type, getHoistableProps(type, props));
       precacheFiberNode(internalInstanceHandle, instance);
       markNodeAsHoistable(instance);
       return instance;

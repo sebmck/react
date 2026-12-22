@@ -85,6 +85,8 @@ function startReadingFromStream(
   }
 
   stream.on('error', error => {
+    // It's closed after this too. That isn't the reason why something is missing.
+    hasEnded = true;
     reportGlobalError(response, error);
   });
 
