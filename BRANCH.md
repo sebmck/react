@@ -76,6 +76,7 @@ These are the ways to get there. The first started this branch, and the others b
 ## Not in scope
 
 - **Converting React to TypeScript.** It stays in Flow.
+- **An ES module build.** React keeps its CommonJS files.
 
 ## Priorities
 
