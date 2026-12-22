@@ -72,6 +72,7 @@ const bundles = [
     bundleTypes: [
       NODE_DEV,
       NODE_PROD,
+      ESM_PROD,
       FB_WWW_DEV,
       FB_WWW_PROD,
       FB_WWW_PROFILING,
@@ -106,6 +107,7 @@ const bundles = [
       NODE_DEV,
       NODE_PROD,
       NODE_PROFILING,
+      ESM_PROD,
       // TODO: use on WWW.
       RN_FB_DEV,
       RN_FB_PROD,
@@ -121,7 +123,7 @@ const bundles = [
 
   /******* Compiler Runtime *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD, NODE_PROFILING],
+    bundleTypes: [NODE_DEV, NODE_PROD, NODE_PROFILING, ESM_PROD],
     moduleType: ISOMORPHIC,
     entry: 'react/compiler-runtime',
     global: 'CompilerRuntime',
@@ -179,7 +181,7 @@ const bundles = [
 
   /******* React DOM *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD, ESM_PROD],
     moduleType: RENDERER,
     entry: 'react-dom',
     global: 'ReactDOM',
@@ -190,7 +192,7 @@ const bundles = [
 
   /******* React DOM Client *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD, ESM_PROD],
     moduleType: RENDERER,
     entry: 'react-dom/client',
     global: 'ReactDOM',

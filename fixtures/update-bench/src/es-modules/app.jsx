@@ -3,6 +3,8 @@ import * as ReactNamespace from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import * as commonjs from 'commonjs-library';
+import * as old from 'old-library';
+import * as patching from 'patching-library';
 import * as transpiled from 'transpiled-library';
 import {React as ReactOfLibrary, useMemoInLibrary} from 'es-module-library';
 
@@ -43,12 +45,26 @@ const isSame = {
 };
 
 window.getResult = () => {
+  const problems = Object.keys(isSame)
+    .filter(name => !isSame[name])
+    .map(name => `Another copy of React: ${name}`);
+  if (
+    old.existing !== useState ||
+    old.missing.some(name => name !== undefined)
+  ) {
+    problems.push('Names that React removed have to be undefined.');
+  }
+  // From its default import, a library sees what another one replaced.
+  React.createElement('a');
+  if (patching.types.at(-1) !== 'a') {
+    problems.push("A replaced createElement isn't used.");
+  }
   // This only works if react-dom and react-dom/client know each other.
   flushSync(() => root.render(<Reader />));
   const updated = document.getElementById('root').innerHTML;
   return {
     updated,
-    different: Object.keys(isSame).filter(name => !isSame[name]),
+    problems,
     loaded: globalThis.loadedReactFiles,
   };
 };
