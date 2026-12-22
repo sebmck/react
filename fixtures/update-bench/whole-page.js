@@ -142,38 +142,40 @@ async function readWithoutScripts(browser, html) {
 async function main() {
   const builds = findBuilds(process.argv.slice(2));
   const browser = await playwright[process.env.BROWSER || 'chromium'].launch();
-  for (const build of builds) {
-    const server = await loadServer(build);
-    const client = (await bundleWithBuild(build, 'src/whole-page-client.js'))
-      .text;
-    const names = server.names.filter(
-      name => !process.env.ONLY || process.env.ONLY === name
-    );
-    await Promise.all(
-      names.map(async name => {
-        const html = await server.render(name, 'onAllReady');
-        const result = await send(browser, html, client, name);
-        const text = await readWithoutScripts(browser, html);
-        const ids = Object.keys(result.starts);
-        const shown =
-          ids.length > 8 ? [ids[1], ids[20], ids[ids.length - 1]] : ids;
-        console.log(
-          [
-            `${build.name} | ${name}`,
-            `size ${kb(html.length)} kB, ${kb(gzip(html))} compressed`,
-            `first paint ${kb(result.paint)}`,
-            ...shown.map(
-              id => `${id} ${kb(result.starts[id])} to ${kb(result.ends[id])}`
-            ),
-            `steps with a fallback ${result.loading}`,
-            `shift ${result.shift.toFixed(3)}`,
-            `without scripts ${text.length} characters, ${(text.match(/Loading/g) || []).length} fallbacks`,
-            `hydration errors ${result.hydration.errors.length}, kept ${result.hydration.kept}`,
-          ].join(' | ')
-        );
-      })
-    );
-  }
+  await Promise.all(
+    builds.map(async build => {
+      const server = await loadServer(build);
+      const client = (await bundleWithBuild(build, 'src/whole-page-client.js'))
+        .text;
+      const names = server.names.filter(
+        name => !process.env.ONLY || process.env.ONLY === name
+      );
+      await Promise.all(
+        names.map(async name => {
+          const html = await server.render(name, 'onAllReady');
+          const result = await send(browser, html, client, name);
+          const text = await readWithoutScripts(browser, html);
+          const ids = Object.keys(result.starts);
+          const shown =
+            ids.length > 8 ? [ids[1], ids[20], ids[ids.length - 1]] : ids;
+          console.log(
+            [
+              `${build.name} | ${name}`,
+              `size ${kb(html.length)} kB, ${kb(gzip(html))} compressed`,
+              `first paint ${kb(result.paint)}`,
+              ...shown.map(
+                id => `${id} ${kb(result.starts[id])} to ${kb(result.ends[id])}`
+              ),
+              `steps with a fallback ${result.loading}`,
+              `shift ${result.shift.toFixed(3)}`,
+              `without scripts ${text.length} characters, ${(text.match(/Loading/g) || []).length} fallbacks`,
+              `hydration errors ${result.hydration.errors.length}, kept ${result.hydration.kept}`,
+            ].join(' | ')
+          );
+        })
+      );
+    })
+  );
   await browser.close();
 }
 
