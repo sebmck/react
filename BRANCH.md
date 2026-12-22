@@ -277,7 +277,7 @@ How well it behaves:
 | Bundle size | 🧪 The largest part that's left is about 2 KB in the reconciler, and it's being tested |
 | Remove the code for very old browsers, 1.2 KB | 🔨 Written, its tests are next |
 | Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and tests are being tested, the features come next |
-| Remove React Compiler and `eslint-plugin-react-hooks` | 🔨 Being built |
+| Remove the old React Compiler and `eslint-plugin-react-hooks` | 🔨 Being built |
 | Lists: rows that switch to another type of element | 🔨 Being built |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
@@ -364,7 +364,7 @@ Don't change these without asking. If one changes, update it here.
 | --- | --- |
 | Browsers from before about 2016 aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. React dropped Internet Explorer with version 18, but still has the code |
 | Everything that's only for Meta goes | This branch isn't built for their site and apps. The builds on npm don't change, and what everyone uses for React Native stays |
-| React Compiler and `eslint-plugin-react-hooks` aren't part of this repository | The compiler [has its own](https://github.com/react/compiler). The plugin needs its source, and oxlint has the same rules built in |
+| The old React Compiler and `eslint-plugin-react-hooks` aren't part of this repository | The new compiler [has its own](https://github.com/react/compiler). The plugin needs its source, and oxlint has the same rules built in |
 | `findDOMNode` stays in React DOM's internals | It isn't a public API, but libraries may still use it |
 | There are no flags for one tree or for resuming | Two versions of everything made each change harder to get right. The pull request still has the flags |
 | Fixes made here don't go into the pull request | It stays as it is, and this branch moves on without it |
