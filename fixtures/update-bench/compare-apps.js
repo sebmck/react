@@ -33,6 +33,12 @@
  *     lateeffect      Suspense and Activity without passive effects at first.
  *     memorows        Lists of memoized rows, where only some change.
  *     single          Elements that have one child, or the same one next to others.
+ *     children        Everything that can be a child in JSX, as the only one, without
+ *                     a key next to others, and as what a component returns. It
+ *                     changes from one to another: elements, components, texts,
+ *                     numbers, nothing, fragments, arrays in arrays, iterables,
+ *                     promises, lazy components, contexts and portals. Also elements
+ *                     that treat their children in another way, such as a select.
  *
  *   More features also change what the app of each seed is.
  *
@@ -120,6 +126,7 @@ const EXTRA_FEATURES = [
   'lateeffect',
   'single',
   'memorows',
+  'children',
 ];
 const STEPS_PER_APP = 18;
 const MAX_DIFF_LINES = 40;
@@ -166,7 +173,8 @@ function getComponentKinds(features) {
         feature === 'toggle' ||
         feature === 'lateeffect' ||
         feature === 'single' ||
-        feature === 'memorows'
+        feature === 'memorows' ||
+        feature === 'children'
       ) {
         kinds.push(feature, feature);
       }
@@ -730,6 +738,199 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
+  // Has state, so it shows whether it's still the same one.
+  function Leaf({id, value}) {
+    trackRender(id);
+    const [first] = React.useState(value);
+    React.useLayoutEffect(() => {
+      log(`leaf ${id} ${value}`);
+      return () => log(`leaf cleanup ${id} ${value}`);
+    }, [id, value]);
+    return createElement('small', null, first, '-', value);
+  }
+
+  const elementWithoutChanges = createElement('b', {title: 'same'}, 'same');
+
+  // What people write between two tags. Most of it is also what a component can return.
+  const LazyLeaf = React.lazy(() => Promise.resolve({default: Leaf}));
+  const promisedText = Promise.resolve('from a promise');
+
+  const childShapes = [
+    () => createElement('b', null),
+    () => 'text',
+    () => null,
+    (id, n) => createElement('i', {title: n}, n),
+    () => '',
+    (id, n) => createElement(Leaf, {id: id + '/leaf', value: n}),
+    () => 0,
+    (id, n) => n,
+    // {isOpen && <b />}
+    () => false,
+    () => elementWithoutChanges,
+    (id, n) => 'text ' + n,
+    () => undefined,
+    // <></>, with one child, and with several.
+    () => createElement(React.Fragment, null),
+    (id, n) => createElement(React.Fragment, null, n),
+    (id, n) =>
+      createElement(
+        React.Fragment,
+        null,
+        createElement(Leaf, {id: id + '/leaf', value: n}),
+        n % 2 === 0 ? 'even' : createElement('b', null)
+      ),
+    (id, n) => createElement(React.Fragment, {key: 'k' + (n % 2)}, 'keyed'),
+    // {items.map(item => <i key={item} />)}
+    () => [],
+    (id, n) => [createElement('i', {key: n % 3}, n)],
+    (id, n) =>
+      Array.from({length: n % 4}, (_, i) =>
+        createElement(Leaf, {key: i, id: `${id}/leaf${i}`, value: n})
+      ),
+    // Texts that are next to each other, as in `Hello {name}!`.
+    (id, n) => ['Hello ', n, '!'],
+    (id, n) => [
+      [createElement('b', {key: 'b'}, n), null],
+      n % 2 === 0 ? [] : ['nested'],
+    ],
+    (id, n) => createElement(n % 2 === 0 ? 'b' : 'i', null, 'other type'),
+    (id, n) => createElement('b', {key: 'k' + (n % 3)}, 'other key'),
+    (id, n) => BigInt(n),
+    (id, n) => new Set([createElement('b', {key: n % 2}, n), 'in a set']),
+    // These suspend the first time.
+    (id, n) =>
+      createElement(
+        React.Suspense,
+        {fallback: 'loading'},
+        createElement(LazyLeaf, {id: id + '/lazy', value: n})
+      ),
+    () => createElement(React.Suspense, {fallback: 'loading'}, promisedText),
+    // The same as reading the context.
+    () => ThemeContext,
+    function* (id, n) {
+      yield createElement('b', {key: 'b'}, n);
+      yield 'from a generator';
+    },
+    () =>
+      ReactDOM.createPortal(
+        createElement('i', null, 'portal'),
+        document.getElementById('portal')
+      ),
+  ];
+
+  // Each state has another one, and they're in another order in each node.
+  function getShape(node, id, state, place) {
+    const count = childShapes.length;
+    const index =
+      (node.id * 7 +
+        place * 11 +
+        state * (1 + ((node.id + place) % (count - 1)))) %
+      count;
+    return childShapes[index](`${id}/${place}`, state);
+  }
+
+  // Elements that treat their children in another way than most.
+  function renderSpecialElement(node, state) {
+    const isOpen = state % 2 === 0;
+    switch (node.id % 7) {
+      case 0:
+        return createElement(
+          'select',
+          {value: 'o' + (state % 3), onChange() {}},
+          createElement('option', {value: 'o0'}, 'number ', state),
+          isOpen ? createElement('option', {value: 'o1'}, state) : null,
+          createElement(
+            'optgroup',
+            {label: 'group'},
+            createElement('option', {value: 'o2'}, isOpen ? 'open' : null)
+          )
+        );
+      case 1:
+        return createElement(
+          'table',
+          null,
+          isOpen ? createElement('caption', null, state) : null,
+          createElement(
+            'tbody',
+            null,
+            createElement(
+              'tr',
+              null,
+              createElement('td', null, isOpen && state)
+            )
+          )
+        );
+      case 2:
+        return createElement(
+          'svg',
+          {viewBox: `0 0 ${state} 1`},
+          isOpen
+            ? createElement('g', null, createElement('path', {d: 'M0'}))
+            : null,
+          createElement(
+            'foreignObject',
+            null,
+            isOpen ? createElement('b', null, state) : 'text'
+          )
+        );
+      case 3:
+        // Only its first children matter.
+        return createElement(
+          'textarea',
+          {readOnly: true},
+          isOpen ? 'text ' + state : state
+        );
+      case 4:
+        return createElement(
+          'noscript',
+          null,
+          isOpen ? createElement('b', null, state) : 'text'
+        );
+      case 5:
+        return createElement(
+          'div',
+          isOpen ? {dangerouslySetInnerHTML: {__html: '<b>html</b>'}} : null,
+          ...(isOpen ? [] : [createElement('i', null, state)])
+        );
+      default:
+        return createElement('template', null, isOpen ? 'text' : null);
+    }
+  }
+
+  function ReturnsShape({node, id, state}) {
+    trackRender(id);
+    return getShape(node, id, state, 5);
+  }
+
+  function AllKindsOfChildren({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const shape = place => getShape(node, id, state, place);
+    return createElement(
+      'section',
+      null,
+      // The most common one: {isOpen ? <b /> : 'text'}
+      createElement(
+        'p',
+        null,
+        childShapes[state % 2 === 0 ? node.id % 4 : (node.id >> 2) % 9](
+          id,
+          state
+        )
+      ),
+      createElement('p', null, shape(0)),
+      node.variant === 0
+        ? createElement('h4', {title: state}, shape(1))
+        : createElement('h4', null, shape(1), shape(2), 'text', shape(3)),
+      node.variant === 1
+        ? createElement(React.Fragment, null, shape(4))
+        : shape(4),
+      createElement(ReturnsShape, {node, id: id + '/returns', state}),
+      renderSpecialElement(node, state),
+      renderChildren(node, id, value)
+    );
+  }
+
   // These only have a passive effect while their state is odd, and nothing else that
   // the passive phase has to visit.
   function PassiveEffect({id, state}) {
@@ -1081,6 +1282,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(MemoRows, {node, id});
       case 'single':
         return createElement(OneOrMoreChildren, {node, id, value});
+      case 'children':
+        return createElement(AllKindsOfChildren, {node, id, value});
       case 'lateeffect':
         return createElement(BoundaryWithLateEffects, {node, id});
       case 'strict':
