@@ -7,8 +7,6 @@
  */
 
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {Props} from '../client/ReactFiberConfigDOM';
-
 import {getFiberCurrentPropsFromNode} from '../client/ReactDOMComponentTree';
 
 function isInteractive(tag: string): boolean {
@@ -20,28 +18,8 @@ function isInteractive(tag: string): boolean {
   );
 }
 
-function shouldPreventMouseEvent(
-  name: string,
-  type: string,
-  props: Props,
-): boolean {
-  switch (name) {
-    case 'onClick':
-    case 'onClickCapture':
-    case 'onDoubleClick':
-    case 'onDoubleClickCapture':
-    case 'onMouseDown':
-    case 'onMouseDownCapture':
-    case 'onMouseMove':
-    case 'onMouseMoveCapture':
-    case 'onMouseUp':
-    case 'onMouseUpCapture':
-    case 'onMouseEnter':
-      return !!(props.disabled && isInteractive(type));
-    default:
-      return false;
-  }
-}
+const mouseEventPropPattern =
+  /^on((Click|DoubleClick|Mouse(Down|Move|Up))(Capture)?|MouseEnter)$/;
 
 /**
  * @param {object} inst The instance, which is the source of events.
@@ -64,7 +42,11 @@ export default function getListener(
   }
   // $FlowFixMe[invalid-computed-prop]
   const listener = props[registrationName];
-  if (shouldPreventMouseEvent(registrationName, inst.type, props)) {
+  if (
+    props.disabled &&
+    isInteractive(inst.type) &&
+    mouseEventPropPattern.test(registrationName)
+  ) {
     return null;
   }
 

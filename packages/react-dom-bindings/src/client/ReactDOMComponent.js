@@ -22,6 +22,7 @@ import {checkControlledValueProps} from '../shared/ReactControlledValuePropTypes
 
 import {
   getValueForAttribute,
+  isAttributeValue,
   getValueForAttributeOnCustomComponent,
   setValueForPropertyOnCustomComponent,
   setValueForKnownAttribute,
@@ -35,17 +36,11 @@ import {
   restoreControlledInputState,
 } from './ReactDOMInput';
 import {validateOptionProps} from './ReactDOMOption';
-import {
-  validateSelectProps,
-  initSelect,
-  restoreControlledSelectState,
-  updateSelect,
-} from './ReactDOMSelect';
+import {validateSelectProps, initSelect, updateSelect} from './ReactDOMSelect';
 import {
   validateTextareaProps,
   initTextarea,
   updateTextarea,
-  restoreControlledTextareaState,
 } from './ReactDOMTextarea';
 import {setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
@@ -75,8 +70,8 @@ import {
   enableViewTransitionParentEnterExit,
 } from 'shared/ReactFeatureFlags';
 import {
-  mediaEventTypes,
   listenToNonDelegatedEvent,
+  listenToNonDelegatedEventsOfTag,
 } from '../events/DOMPluginEventSystem';
 
 let didWarnControlledToUncontrolled = false;
@@ -393,6 +388,12 @@ export function clearClickListener(node: HTMLElement) {
 const xlinkNamespace = 'http://www.w3.org/1999/xlink';
 const xmlNamespace = 'http://www.w3.org/XML/1998/namespace';
 
+// Props that accept `true` and `false` as values, but not functions or symbols.
+function isTruthyValue(value: any): any {
+  return value && typeof value !== 'function' && typeof value !== 'symbol';
+}
+
+// Sets a prop that has the same meaning on built-in and on custom elements.
 function setProp(
   domElement: Element,
   tag: string,
@@ -400,63 +401,214 @@ function setProp(
   value: mixed,
   props: any,
   prevValue: mixed,
+  isCustom: boolean,
 ): void {
   switch (key) {
     case 'children': {
-      if (typeof value === 'string') {
-        if (__DEV__) {
-          validateTextNesting(value, tag, false);
-        }
-        // Avoid setting initial textContent when the text is empty. In IE11 setting
-        // textContent on a <textarea> will cause the placeholder to not
-        // show within the <textarea> until it has been focused and blurred again.
-        // https://github.com/react/react/issues/6731#issuecomment-254874553
-        const canSetTextContent =
-          tag !== 'body' && (tag !== 'textarea' || value !== '');
-        if (canSetTextContent) {
-          setTextContent(domElement, value);
-        }
-      } else if (typeof value === 'number' || typeof value === 'bigint') {
-        if (__DEV__) {
-          // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-          validateTextNesting('' + value, tag, false);
-        }
-        const canSetTextContent = tag !== 'body';
-        if (canSetTextContent) {
-          // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-          setTextContent(domElement, '' + value);
-        }
-      } else {
+      if (value != null) {
+        validateNoContent(tag);
+      }
+      if (tag === 'textarea') {
+        // Only the initial children are used, by initTextarea.
         return;
       }
-      break;
+      if (
+        typeof value === 'string' ||
+        typeof value === 'number' ||
+        typeof value === 'bigint'
+      ) {
+        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
+        const text = '' + value;
+        if (__DEV__) {
+          if (!isCustom) {
+            validateTextNesting(text, tag, false);
+          }
+        }
+        if (tag !== 'body') {
+          setTextContent(domElement, text);
+        }
+        break;
+      }
+      return;
     }
-    // These are very common props and therefore are in the beginning of the switch.
-    // TODO: aria-label is a very common prop but allows booleans so is not like the others
-    // but should ideally go in this list too.
-    case 'className':
-      setValueForKnownAttribute(domElement, 'class', value);
-      break;
-    case 'tabIndex':
-      // This has to be case sensitive in SVG.
-      setValueForKnownAttribute(domElement, 'tabindex', value);
-      break;
-    case 'dir':
-    case 'role':
-    case 'viewBox':
-    case 'width':
-    case 'height': {
-      setValueForKnownAttribute(domElement, key, value);
+    case 'dangerouslySetInnerHTML': {
+      if (value != null) {
+        validateNoContent(tag);
+        if (tag === 'textarea') {
+          // TODO: Do we really need a special error message for this. It's also pretty blunt.
+          throw new Error(
+            '`dangerouslySetInnerHTML` does not make sense on <textarea>.',
+          );
+        }
+        if (typeof value !== 'object' || !('__html' in value)) {
+          throw new Error(
+            '`props.dangerouslySetInnerHTML` must be in the form `{__html: ...}`. ' +
+              'Please visit https://react.dev/link/dangerously-set-inner-html ' +
+              'for more information.',
+          );
+        }
+        const nextHtml: any = value.__html;
+        if (nextHtml != null) {
+          if (props.children != null) {
+            throw new Error(
+              'Can only set one of `children` or `props.dangerouslySetInnerHTML`.',
+            );
+          }
+          const lastHtml: any =
+            prevValue != null ? (prevValue as any).__html : undefined;
+          if (lastHtml !== nextHtml) {
+            domElement.innerHTML = nextHtml;
+          }
+        }
+      }
       break;
     }
     case 'style': {
       setValueForStyles(domElement, value, prevValue);
       return;
     }
+    case 'onClick':
+    case 'onScroll':
+    case 'onScrollEnd': {
+      if (value != null) {
+        if (__DEV__ && typeof value !== 'function') {
+          warnForInvalidEventListener(key, value);
+        }
+        // It listens already if there was a handler before. Most handlers are new
+        // in every render.
+        if (prevValue == null) {
+          listenForEventProp(domElement, key);
+        }
+      }
+      return;
+    }
+    case 'suppressContentEditableWarning':
+    case 'suppressHydrationWarning':
+    case 'innerHTML':
+    case 'innerText':
+    case 'textContent':
+    case 'ref': {
+      // Noop
+      return;
+    }
+    default: {
+      if (isCustom) {
+        if (!registrationNameDependencies.hasOwnProperty(key)) {
+          setValueForPropertyOnCustomComponent(domElement, key, value);
+          // We track mutations inside this call.
+        } else if (__DEV__ && value != null && typeof value !== 'function') {
+          warnForInvalidEventListener(key, value);
+        }
+        return;
+      }
+      if (
+        key.length > 2 &&
+        (key[0] === 'o' || key[0] === 'O') &&
+        (key[1] === 'n' || key[1] === 'N')
+      ) {
+        if (
+          __DEV__ &&
+          registrationNameDependencies.hasOwnProperty(key) &&
+          value != null &&
+          typeof value !== 'function'
+        ) {
+          warnForInvalidEventListener(key, value);
+        }
+        // Updating events doesn't affect the visuals.
+        return;
+      }
+      setBuiltInProp(domElement, tag, key, value, props, prevValue);
+      // We track mutations inside this call.
+      return;
+    }
+  }
+  // To avoid marking things as host mutations we do early returns above.
+  trackHostMutation();
+}
+
+// Sets a prop that only exists on built-in elements.
+function setBuiltInProp(
+  domElement: Element,
+  tag: string,
+  key: string,
+  value: any,
+  props: any,
+  prevValue: mixed,
+): void {
+  let attributeName = key;
+  switch (key) {
+    // These are very common props and therefore are in the beginning of the switch.
+    // TODO: aria-label is a very common prop but allows booleans so is not like the others
+    // but should ideally go in this list too.
+    case 'className':
+      setValueForKnownAttribute(domElement, 'class', value);
+      trackHostMutation();
+      return;
+    case 'tabIndex':
+      // This has to be case sensitive in SVG.
+      setValueForKnownAttribute(domElement, 'tabindex', value);
+      trackHostMutation();
+      return;
+    // The functions for each kind of form control set these together, after all
+    // other props.
+    case 'value':
+    case 'defaultValue':
+    case 'checked':
+    case 'defaultChecked':
+      if (
+        tag === 'input' ||
+        ((tag === 'select' || tag === 'textarea') &&
+          (key === 'value' || key === 'defaultValue'))
+      ) {
+        // If one was removed, the control keeps what it has.
+        if (props.hasOwnProperty(key)) {
+          trackHostMutation();
+        }
+        return;
+      }
+      if (key === 'defaultValue' || key === 'defaultChecked') {
+        // Reserved
+        return;
+      }
+      if (key === 'value' && typeof value === 'boolean') {
+        value = '' + (value as any);
+      }
+      break;
+    case 'name':
+    case 'type':
+      if (tag === 'input') {
+        trackHostMutation();
+        return;
+      }
+      break;
+    case 'selected':
+      if (tag !== 'option') {
+        break;
+      }
+      // TODO: Remove support for selected on option.
+      (domElement as any).selected = isTruthyValue(value);
+      if (props.hasOwnProperty(key)) {
+        trackHostMutation();
+      }
+      return;
+    // Note: `option.selected` is not updated if `select.multiple` is
+    // disabled with `removeAttribute`. We have special logic for handling this.
+    case 'multiple':
+    case 'muted':
+      (domElement as any)[key] = isTruthyValue(value);
+      trackHostMutation();
+      return;
+    case 'autoFocus': {
+      // We polyfill it separately on the client during commit.
+      // We could have excluded it in the property list instead of
+      // adding a special case here, but then it wouldn't be emitted
+      // on server rendering (but we *do* want to emit it in SSR).
+      trackHostMutation();
+      return;
+    }
     // These attributes accept URLs. These must not allow javascript: URLS.
     case 'data':
       if (tag !== 'object') {
-        setValueForKnownAttribute(domElement, 'data', value);
         break;
       }
     // fallthrough
@@ -466,7 +618,8 @@ function setProp(
         if (tag === 'img' || tag === 'video' || tag === 'audio') {
           try {
             setSrcObject(domElement, tag, value);
-            break;
+            trackHostMutation();
+            return;
           } catch (x) {
             // If URL.createObjectURL() errors, it was probably some other object type
             // that should be toString:ed instead, so we just fall-through to the normal
@@ -520,24 +673,10 @@ function setProp(
             );
           }
         }
-        domElement.removeAttribute(key);
-        break;
+        value = null;
       }
-      if (
-        value == null ||
-        typeof value === 'function' ||
-        typeof value === 'symbol' ||
-        typeof value === 'boolean'
-      ) {
-        domElement.removeAttribute(key);
-        break;
-      }
-      if (__DEV__) {
-        checkAttributeStringCoercion(value, key);
-      }
-      const sanitizedValue = sanitizeURL(value) as any;
-      domElement.setAttribute(key, sanitizedValue);
-      break;
+      setURLAttribute(domElement, key, value);
+      return;
     }
     case 'action':
     case 'formAction': {
@@ -551,16 +690,14 @@ function setProp(
         // if someone calls stopPropagation before React gets the event.
         // If CSP is used to block javascript: URLs that's fine too. It just won't show this
         // error message but the URL will be logged.
-        domElement.setAttribute(
-          key,
+        value =
           // eslint-disable-next-line no-script-url
           "javascript:throw new Error('" +
-            'A React form was unexpectedly submitted. If you called form.submit() manually, ' +
-            "consider using form.requestSubmit() instead. If you\\'re trying to use " +
-            'event.stopPropagation() in a submit event handler, consider also calling ' +
-            'event.preventDefault().' +
-            "')",
-        );
+          'A React form was unexpectedly submitted. If you called form.submit() manually, ' +
+          "consider using form.requestSubmit() instead. If you\\'re trying to use " +
+          'event.stopPropagation() in a submit event handler, consider also calling ' +
+          'event.preventDefault().' +
+          "')";
         break;
       } else if (typeof prevValue === 'function') {
         // When we're switching off a Server Action that was originally hydrated.
@@ -573,9 +710,9 @@ function setProp(
             // Setting the name here isn't completely safe for inputs if this is switching
             // to become a radio button. In that case we let the tag based override take
             // control.
-            setProp(domElement, tag, 'name', props.name, props, null);
+            setBuiltInProp(domElement, tag, 'name', props.name, props, null);
           }
-          setProp(
+          setBuiltInProp(
             domElement,
             tag,
             'formEncType',
@@ -583,136 +720,41 @@ function setProp(
             props,
             null,
           );
-          setProp(domElement, tag, 'formMethod', props.formMethod, props, null);
-          setProp(domElement, tag, 'formTarget', props.formTarget, props, null);
-        } else {
-          setProp(domElement, tag, 'encType', props.encType, props, null);
-          setProp(domElement, tag, 'method', props.method, props, null);
-          setProp(domElement, tag, 'target', props.target, props, null);
-        }
-      }
-      if (
-        value == null ||
-        typeof value === 'symbol' ||
-        typeof value === 'boolean'
-      ) {
-        domElement.removeAttribute(key);
-        break;
-      }
-      if (__DEV__) {
-        checkAttributeStringCoercion(value, key);
-      }
-      const sanitizedValue = sanitizeURL(value) as any;
-      domElement.setAttribute(key, sanitizedValue);
-      break;
-    }
-    case 'onClick': {
-      // TODO: This cast may not be sound for SVG, MathML or custom elements.
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
-      }
-      return;
-    }
-    case 'onScroll': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        listenToNonDelegatedEvent('scroll', domElement);
-      }
-      return;
-    }
-    case 'onScrollEnd': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        listenToNonDelegatedEvent('scrollend', domElement);
-        if (enableScrollEndPolyfill) {
-          // For use by the polyfill.
-          listenToNonDelegatedEvent('scroll', domElement);
-        }
-      }
-      return;
-    }
-    case 'dangerouslySetInnerHTML': {
-      if (value != null) {
-        if (typeof value !== 'object' || !('__html' in value)) {
-          throw new Error(
-            '`props.dangerouslySetInnerHTML` must be in the form `{__html: ...}`. ' +
-              'Please visit https://react.dev/link/dangerously-set-inner-html ' +
-              'for more information.',
+          setBuiltInProp(
+            domElement,
+            tag,
+            'formMethod',
+            props.formMethod,
+            props,
+            null,
           );
-        }
-        const nextHtml: any = value.__html;
-        if (nextHtml != null) {
-          if (props.children != null) {
-            throw new Error(
-              'Can only set one of `children` or `props.dangerouslySetInnerHTML`.',
-            );
-          }
-          const lastHtml: any =
-            prevValue != null ? (prevValue as any).__html : undefined;
-          if (lastHtml !== nextHtml) {
-            domElement.innerHTML = nextHtml;
-          }
+          setBuiltInProp(
+            domElement,
+            tag,
+            'formTarget',
+            props.formTarget,
+            props,
+            null,
+          );
+        } else {
+          setBuiltInProp(
+            domElement,
+            tag,
+            'encType',
+            props.encType,
+            props,
+            null,
+          );
+          setBuiltInProp(domElement, tag, 'method', props.method, props, null);
+          setBuiltInProp(domElement, tag, 'target', props.target, props, null);
         }
       }
-      break;
-    }
-    // Note: `option.selected` is not updated if `select.multiple` is
-    // disabled with `removeAttribute`. We have special logic for handling this.
-    case 'multiple': {
-      (domElement as any).multiple =
-        value && typeof value !== 'function' && typeof value !== 'symbol';
-      break;
-    }
-    case 'muted': {
-      (domElement as any).muted =
-        value && typeof value !== 'function' && typeof value !== 'symbol';
-      break;
-    }
-    case 'suppressContentEditableWarning':
-    case 'suppressHydrationWarning':
-    case 'defaultValue': // Reserved
-    case 'defaultChecked':
-    case 'innerHTML':
-    case 'ref': {
-      // TODO: `ref` is pretty common, should we move it up?
-      // Noop
+      setURLAttribute(domElement, key, value);
       return;
-    }
-    case 'autoFocus': {
-      // We polyfill it separately on the client during commit.
-      // We could have excluded it in the property list instead of
-      // adding a special case here, but then it wouldn't be emitted
-      // on server rendering (but we *do* want to emit it in SSR).
-      break;
-    }
-    case 'xlinkHref': {
-      if (
-        value == null ||
-        typeof value === 'function' ||
-        typeof value === 'boolean' ||
-        typeof value === 'symbol'
-      ) {
-        domElement.removeAttribute('xlink:href');
-        break;
-      }
-      if (__DEV__) {
-        checkAttributeStringCoercion(value, key);
-      }
-      const sanitizedValue = sanitizeURL(value) as any;
-      domElement.setAttributeNS(xlinkNamespace, 'xlink:href', sanitizedValue);
-      break;
     }
     case 'contentEditable':
     case 'spellCheck':
     case 'draggable':
-    case 'value':
     case 'autoReverse':
     case 'externalResourcesRequired':
     case 'focusable':
@@ -723,17 +765,8 @@ function setProp(
       // these aren't boolean attributes (they are coerced to strings).
       // The SVG attributes are case-sensitive. Since the HTML attributes are
       // insensitive they also work even though we canonically use lower case.
-      if (
-        value != null &&
-        typeof value !== 'function' &&
-        typeof value !== 'symbol'
-      ) {
-        if (__DEV__) {
-          checkAttributeStringCoercion(value, key);
-        }
-        domElement.setAttribute(key, value as any);
-      } else {
-        domElement.removeAttribute(key);
+      if (typeof value === 'boolean') {
+        value = '' + (value as any);
       }
       break;
     }
@@ -776,11 +809,7 @@ function setProp(
     case 'scoped':
     case 'seamless':
     case 'itemScope': {
-      if (value && typeof value !== 'function' && typeof value !== 'symbol') {
-        domElement.setAttribute(key, '');
-      } else {
-        domElement.removeAttribute(key);
-      }
+      value = isTruthyValue(value) ? '' : null;
       break;
     }
     // Overloaded Boolean
@@ -791,138 +820,60 @@ function setProp(
       // When false, it should be omitted.
       // For any other value, should be present with that value.
       if (value === true) {
-        domElement.setAttribute(key, '');
-      } else if (
-        value !== false &&
-        value != null &&
-        typeof value !== 'function' &&
-        typeof value !== 'symbol'
-      ) {
-        if (__DEV__) {
-          checkAttributeStringCoercion(value, key);
-        }
-        domElement.setAttribute(key, value as any);
-      } else {
-        domElement.removeAttribute(key);
+        value = '';
       }
       break;
     }
     case 'cols':
     case 'rows':
     case 'size':
-    case 'span': {
-      // These are HTML attributes that must be positive numbers.
-      if (
-        value != null &&
-        typeof value !== 'function' &&
-        typeof value !== 'symbol' &&
-        !isNaN(value) &&
-        (value as any) >= 1
-      ) {
-        if (__DEV__) {
-          checkAttributeStringCoercion(value, key);
-        }
-        domElement.setAttribute(key, value as any);
-      } else {
-        domElement.removeAttribute(key);
-      }
-      break;
-    }
+    case 'span':
     case 'rowSpan':
     case 'start': {
-      // These are HTML attributes that must be numbers.
+      // These are HTML attributes that must be numbers, and positive ones except
+      // for the last two.
       if (
-        value != null &&
-        typeof value !== 'function' &&
         typeof value !== 'symbol' &&
-        !isNaN(value)
+        (isNaN(value) || (key !== 'rowSpan' && key !== 'start' && value < 1))
       ) {
-        if (__DEV__) {
-          checkAttributeStringCoercion(value, key);
-        }
-        domElement.setAttribute(key, value as any);
-      } else {
-        domElement.removeAttribute(key);
+        value = null;
+      } else if (typeof value === 'boolean') {
+        value = '' + (value as any);
       }
       break;
     }
     case 'popover':
       listenToNonDelegatedEvent('beforetoggle', domElement);
       listenToNonDelegatedEvent('toggle', domElement);
-      setValueForAttribute(domElement, 'popover', value);
       break;
+    case 'xlinkHref':
+      setURLAttribute(domElement, key, value);
+      return;
     case 'xlinkActuate':
-      setValueForNamespacedAttribute(
-        domElement,
-        xlinkNamespace,
-        'xlink:actuate',
-        value,
-      );
-      break;
     case 'xlinkArcrole':
-      setValueForNamespacedAttribute(
-        domElement,
-        xlinkNamespace,
-        'xlink:arcrole',
-        value,
-      );
-      break;
     case 'xlinkRole':
-      setValueForNamespacedAttribute(
-        domElement,
-        xlinkNamespace,
-        'xlink:role',
-        value,
-      );
-      break;
     case 'xlinkShow':
-      setValueForNamespacedAttribute(
-        domElement,
-        xlinkNamespace,
-        'xlink:show',
-        value,
-      );
-      break;
     case 'xlinkTitle':
-      setValueForNamespacedAttribute(
-        domElement,
-        xlinkNamespace,
-        'xlink:title',
-        value,
-      );
-      break;
     case 'xlinkType':
       setValueForNamespacedAttribute(
         domElement,
         xlinkNamespace,
-        'xlink:type',
+        'xlink:' + key.slice(5).toLowerCase(),
         value,
       );
-      break;
+      trackHostMutation();
+      return;
     case 'xmlBase':
-      setValueForNamespacedAttribute(
-        domElement,
-        xmlNamespace,
-        'xml:base',
-        value,
-      );
-      break;
     case 'xmlLang':
-      setValueForNamespacedAttribute(
-        domElement,
-        xmlNamespace,
-        'xml:lang',
-        value,
-      );
-      break;
     case 'xmlSpace':
       setValueForNamespacedAttribute(
         domElement,
         xmlNamespace,
-        'xml:space',
+        'xml:' + key.slice(3).toLowerCase(),
         value,
       );
-      break;
+      trackHostMutation();
+      return;
     // Properties that should not be allowed on custom elements.
     case 'is': {
       if (__DEV__) {
@@ -936,12 +887,8 @@ function setProp(
       // passed it to createElement. We don't also need the attribute.
       // However, our tests currently query for it so it's plausible someone
       // else does too so it's break.
-      setValueForAttribute(domElement, 'is', value);
       break;
     }
-    case 'innerText':
-    case 'textContent':
-      return;
     case 'popoverTarget':
       if (__DEV__) {
         if (
@@ -956,140 +903,155 @@ function setProp(
           );
         }
       }
-    // Fall through
-    default: {
-      if (
-        key.length > 2 &&
-        (key[0] === 'o' || key[0] === 'O') &&
-        (key[1] === 'n' || key[1] === 'N')
-      ) {
-        if (
-          __DEV__ &&
-          registrationNameDependencies.hasOwnProperty(key) &&
-          value != null &&
-          typeof value !== 'function'
-        ) {
-          warnForInvalidEventListener(key, value);
-        }
-        // Updating events doesn't affect the visuals.
-        return;
-      } else {
-        const attributeName = getAttributeAlias(key);
-        setValueForAttribute(domElement, attributeName, value);
-      }
-    }
+      break;
+    default:
+      attributeName = getAttributeAlias(key);
   }
-  // To avoid marking things as host mutations we do early returns above.
+  setValueForAttribute(domElement, attributeName, value);
   trackHostMutation();
 }
 
-function setPropOnCustomElement(
+// These must not allow javascript: URLS.
+function setURLAttribute(domElement: Element, key: string, value: mixed): void {
+  const name = key === 'xlinkHref' ? 'xlink:href' : key;
+  if (!isAttributeValue(value)) {
+    domElement.removeAttribute(name);
+  } else {
+    if (__DEV__) {
+      checkAttributeStringCoercion(value, key);
+    }
+    const sanitizedValue = sanitizeURL(value) as any;
+    if (key === 'xlinkHref') {
+      domElement.setAttributeNS(xlinkNamespace, name, sanitizedValue);
+    } else {
+      domElement.setAttribute(name, sanitizedValue);
+    }
+  }
+  trackHostMutation();
+}
+
+function listenForEventProp(domElement: Element, key: string): void {
+  if (key === 'onClick') {
+    // TODO: This cast may not be sound for SVG, MathML or custom elements.
+    trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+    return;
+  }
+  if (key === 'onScrollEnd') {
+    listenToNonDelegatedEvent('scrollend', domElement);
+    if (!enableScrollEndPolyfill) {
+      return;
+    }
+    // For use by the polyfill.
+  }
+  listenToNonDelegatedEvent('scroll', domElement);
+}
+
+function validateNoContent(tag: string): void {
+  switch (tag) {
+    case 'area':
+    case 'base':
+    case 'br':
+    case 'col':
+    case 'embed':
+    case 'hr':
+    case 'img':
+    case 'input':
+    case 'keygen':
+    case 'link':
+    case 'menuitem':
+    case 'meta':
+    case 'param':
+    case 'source':
+    case 'track':
+    case 'wbr':
+      // TODO: Can we make this a DEV warning to avoid this deny list?
+      throw new Error(
+        `${tag} is a void element tag and must neither have \`children\` nor ` +
+          'use `dangerouslySetInnerHTML`.',
+      );
+  }
+}
+
+// Sets everything that's different from the last props. An element that's new
+// has none.
+function setChangedProps(
   domElement: Element,
   tag: string,
-  key: string,
-  value: mixed,
-  props: any,
-  prevValue: mixed,
+  lastProps: null | Object,
+  nextProps: Object,
 ): void {
-  switch (key) {
-    case 'style': {
-      setValueForStyles(domElement, value, prevValue);
-      return;
-    }
-    case 'dangerouslySetInnerHTML': {
-      if (value != null) {
-        if (typeof value !== 'object' || !('__html' in value)) {
-          throw new Error(
-            '`props.dangerouslySetInnerHTML` must be in the form `{__html: ...}`. ' +
-              'Please visit https://react.dev/link/dangerously-set-inner-html ' +
-              'for more information.',
-          );
-        }
-        const nextHtml: any = value.__html;
-        if (nextHtml != null) {
-          if (props.children != null) {
-            throw new Error(
-              'Can only set one of `children` or `props.dangerouslySetInnerHTML`.',
-            );
-          }
-          const lastHtml: any =
-            prevValue != null ? (prevValue as any).__html : undefined;
-          if (lastHtml !== nextHtml) {
-            domElement.innerHTML = nextHtml;
-          }
-        }
-      }
-      break;
-    }
-    case 'children': {
-      if (typeof value === 'string') {
-        setTextContent(domElement, value);
-      } else if (typeof value === 'number' || typeof value === 'bigint') {
-        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-        setTextContent(domElement, '' + value);
-      } else {
-        return;
-      }
-      break;
-    }
-    case 'onScroll': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        listenToNonDelegatedEvent('scroll', domElement);
-      }
-      return;
-    }
-    case 'onScrollEnd': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        listenToNonDelegatedEvent('scrollend', domElement);
-        if (enableScrollEndPolyfill) {
-          // For use by the polyfill.
-          listenToNonDelegatedEvent('scroll', domElement);
-        }
-      }
-      return;
-    }
-    case 'onClick': {
-      // TODO: This cast may not be sound for SVG, MathML or custom elements.
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
-      }
-      return;
-    }
-    case 'suppressContentEditableWarning':
-    case 'suppressHydrationWarning':
-    case 'innerHTML':
-    case 'ref': {
-      // Noop
-      return;
-    }
-    case 'innerText': // Properties
-    case 'textContent':
-      return;
-    // Fall through
-    default: {
-      if (registrationNameDependencies.hasOwnProperty(key)) {
-        if (__DEV__ && value != null && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        return;
-      } else {
-        setValueForPropertyOnCustomComponent(domElement, key, value);
-        // We track mutations inside this call.
-        return;
+  const isCustom = isCustomElement(tag, nextProps);
+  if (lastProps !== null) {
+    for (const propKey in lastProps) {
+      const lastProp = lastProps[propKey];
+      if (
+        (isCustom ? lastProp !== undefined : lastProp != null) &&
+        lastProps.hasOwnProperty(propKey) &&
+        !nextProps.hasOwnProperty(propKey)
+      ) {
+        setProp(
+          domElement,
+          tag,
+          propKey,
+          // Only custom elements can tell these apart.
+          isCustom ? undefined : null,
+          nextProps,
+          lastProp,
+          isCustom,
+        );
       }
     }
   }
-  // To avoid marking things as host mutations we do early returns above.
-  trackHostMutation();
+  const isNewImage = lastProps === null && tag === 'img';
+  for (const propKey in nextProps) {
+    if (isNewImage && (propKey === 'src' || propKey === 'srcSet')) {
+      // setInitialProperties sets these last.
+      continue;
+    }
+    const nextProp = nextProps[propKey];
+    const lastProp = lastProps === null ? undefined : lastProps[propKey];
+    if (
+      nextProp !== lastProp &&
+      (isCustom || nextProp != null || lastProp != null) &&
+      nextProps.hasOwnProperty(propKey)
+    ) {
+      setProp(
+        domElement,
+        tag,
+        propKey,
+        nextProp,
+        nextProps,
+        lastProp,
+        isCustom,
+      );
+    }
+  }
+}
+
+function validateControlInDevelopment(
+  domElement: Element,
+  tag: string,
+  props: Object,
+): void {
+  if (__DEV__) {
+    switch (tag) {
+      case 'input':
+        checkControlledValueProps(tag, props);
+        validateInputProps(domElement, props);
+        break;
+      case 'option':
+        validateOptionProps(domElement, props);
+        break;
+      case 'select':
+        checkControlledValueProps(tag, props);
+        validateSelectProps(domElement, props);
+        break;
+      case 'textarea':
+        checkControlledValueProps(tag, props);
+        validateTextareaProps(domElement, props);
+        break;
+    }
+  }
 }
 
 export function setInitialProperties(
@@ -1099,383 +1061,36 @@ export function setInitialProperties(
 ): void {
   if (__DEV__) {
     validatePropertiesInDevelopment(tag, props);
+    validateControlInDevelopment(domElement, tag, props);
   }
 
   // TODO: Make sure that we check isMounted before firing any of these events.
+  listenToNonDelegatedEventsOfTag(tag, domElement);
+  setChangedProps(domElement, tag, null, props);
 
   switch (tag) {
-    case 'div':
-    case 'span':
-    case 'svg':
-    case 'path':
-    case 'a':
-    case 'g':
-    case 'p':
-    case 'li': {
-      // Fast track the most common tag types
+    case 'input':
+      initInput(domElement, props, false);
       break;
-    }
-    // img tags previously were implemented as void elements with non delegated events however Safari (and possibly Firefox)
-    // begin fetching the image as soon as the `src` or `srcSet` property is set and if we set these before other properties
-    // that can modify the request (such as crossorigin) or the resource fetch (such as sizes) then the browser will load
-    // the wrong thing or load more than one thing. This implementation ensures src and srcSet are set on the instance last
-    case 'img': {
-      listenToNonDelegatedEvent('error', domElement);
-      listenToNonDelegatedEvent('load', domElement);
-      // Mostly a port of Void Element logic with special casing to ensure srcset and src are set last
-      let hasSrc = false;
-      let hasSrcSet = false;
-      for (const propKey in props) {
-        if (!props.hasOwnProperty(propKey)) {
-          continue;
-        }
-        const propValue = props[propKey];
-        if (propValue == null) {
-          continue;
-        }
-        switch (propKey) {
-          case 'src':
-            hasSrc = true;
-            break;
-          case 'srcSet':
-            hasSrcSet = true;
-            break;
-          case 'children':
-          case 'dangerouslySetInnerHTML': {
-            // TODO: Can we make this a DEV warning to avoid this deny list?
-            throw new Error(
-              `${tag} is a void element tag and must neither have \`children\` nor ` +
-                'use `dangerouslySetInnerHTML`.',
-            );
-          }
-          // defaultChecked and defaultValue are ignored by setProp
-          default: {
-            setProp(domElement, tag, propKey, propValue, props, null);
-          }
-        }
-      }
-      if (hasSrcSet) {
-        setProp(domElement, tag, 'srcSet', props.srcSet, props, null);
-      }
-      if (hasSrc) {
-        setProp(domElement, tag, 'src', props.src, props, null);
-      }
-      return;
-    }
-    case 'input': {
-      if (__DEV__) {
-        checkControlledValueProps('input', props);
-      }
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the invalid event.
-      listenToNonDelegatedEvent('invalid', domElement);
-
-      let name = null;
-      let type = null;
-      let value = null;
-      let defaultValue = null;
-      let checked = null;
-      let defaultChecked = null;
-      for (const propKey in props) {
-        if (!props.hasOwnProperty(propKey)) {
-          continue;
-        }
-        const propValue = props[propKey];
-        if (propValue == null) {
-          continue;
-        }
-        switch (propKey) {
-          case 'name': {
-            name = propValue;
-            break;
-          }
-          case 'type': {
-            type = propValue;
-            break;
-          }
-          case 'checked': {
-            checked = propValue;
-            break;
-          }
-          case 'defaultChecked': {
-            defaultChecked = propValue;
-            break;
-          }
-          case 'value': {
-            value = propValue;
-            break;
-          }
-          case 'defaultValue': {
-            defaultValue = propValue;
-            break;
-          }
-          case 'children':
-          case 'dangerouslySetInnerHTML': {
-            if (propValue != null) {
-              throw new Error(
-                `${tag} is a void element tag and must neither have \`children\` nor ` +
-                  'use `dangerouslySetInnerHTML`.',
-              );
-            }
-            break;
-          }
-          default: {
-            setProp(domElement, tag, propKey, propValue, props, null);
-          }
-        }
-      }
-      // TODO: Make sure we check if this is still unmounted or do any clean
-      // up necessary since we never stop tracking anymore.
-      validateInputProps(domElement, props);
-      initInput(
-        domElement,
-        value,
-        defaultValue,
-        checked,
-        defaultChecked,
-        type,
-        name,
-        false,
-      );
-      return;
-    }
-    case 'select': {
-      if (__DEV__) {
-        checkControlledValueProps('select', props);
-      }
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the invalid event.
-      listenToNonDelegatedEvent('invalid', domElement);
-      let value = null;
-      let defaultValue = null;
-      let multiple = null;
-      for (const propKey in props) {
-        if (!props.hasOwnProperty(propKey)) {
-          continue;
-        }
-        const propValue = props[propKey];
-        if (propValue == null) {
-          continue;
-        }
-        switch (propKey) {
-          case 'value': {
-            value = propValue;
-            // This is handled by initSelect below.
-            break;
-          }
-          case 'defaultValue': {
-            defaultValue = propValue;
-            // This is handled by initSelect below.
-            break;
-          }
-          case 'multiple': {
-            multiple = propValue;
-            // TODO: We don't actually have to fall through here because we set it
-            // in initSelect anyway. We can remove the special case in setProp.
-          }
-          // Fallthrough
-          default: {
-            setProp(domElement, tag, propKey, propValue, props, null);
-          }
-        }
-      }
-      validateSelectProps(domElement, props);
-      initSelect(domElement, value, defaultValue, multiple);
-      return;
-    }
-    case 'textarea': {
-      if (__DEV__) {
-        checkControlledValueProps('textarea', props);
-      }
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the invalid event.
-      listenToNonDelegatedEvent('invalid', domElement);
-      let value = null;
-      let defaultValue = null;
-      let children = null;
-      for (const propKey in props) {
-        if (!props.hasOwnProperty(propKey)) {
-          continue;
-        }
-        const propValue = props[propKey];
-        if (propValue == null) {
-          continue;
-        }
-        switch (propKey) {
-          case 'value': {
-            value = propValue;
-            // This is handled by initTextarea below.
-            break;
-          }
-          case 'defaultValue': {
-            defaultValue = propValue;
-            break;
-          }
-          case 'children': {
-            children = propValue;
-            // Handled by initTextarea above.
-            break;
-          }
-          case 'dangerouslySetInnerHTML': {
-            if (propValue != null) {
-              // TODO: Do we really need a special error message for this. It's also pretty blunt.
-              throw new Error(
-                '`dangerouslySetInnerHTML` does not make sense on <textarea>.',
-              );
-            }
-            break;
-          }
-          default: {
-            setProp(domElement, tag, propKey, propValue, props, null);
-          }
-        }
-      }
-      // TODO: Make sure we check if this is still unmounted or do any clean
-      // up necessary since we never stop tracking anymore.
-      validateTextareaProps(domElement, props);
-      initTextarea(domElement, value, defaultValue, children);
-      return;
-    }
-    case 'option': {
-      validateOptionProps(domElement, props);
-      for (const propKey in props) {
-        if (!props.hasOwnProperty(propKey)) {
-          continue;
-        }
-        const propValue = props[propKey];
-        if (propValue == null) {
-          continue;
-        }
-        switch (propKey) {
-          case 'selected': {
-            // TODO: Remove support for selected on option.
-            (domElement as any).selected =
-              propValue &&
-              typeof propValue !== 'function' &&
-              typeof propValue !== 'symbol';
-            break;
-          }
-          default: {
-            setProp(domElement, tag, propKey, propValue, props, null);
-          }
-        }
-      }
-      return;
-    }
-    case 'dialog': {
-      listenToNonDelegatedEvent('beforetoggle', domElement);
-      listenToNonDelegatedEvent('toggle', domElement);
-      listenToNonDelegatedEvent('cancel', domElement);
-      listenToNonDelegatedEvent('close', domElement);
+    case 'select':
+      initSelect(domElement, props);
       break;
-    }
-    case 'iframe':
-    case 'object': {
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the load event.
-      listenToNonDelegatedEvent('load', domElement);
+    case 'textarea':
+      initTextarea(domElement, props);
       break;
-    }
-    case 'video':
-    case 'audio': {
-      // We listen to these events in case to ensure emulated bubble
-      // listeners still fire for all the media events.
-      for (let i = 0; i < mediaEventTypes.length; i++) {
-        listenToNonDelegatedEvent(mediaEventTypes[i], domElement);
+    case 'img':
+      // Safari (and possibly Firefox) begin fetching the image as soon as the
+      // `src` or `srcSet` property is set. If we set these before other
+      // properties that can modify the request (such as crossorigin) or the
+      // resource fetch (such as sizes) then the browser will load the wrong
+      // thing or load more than one thing. So setChangedProps leaves these for last.
+      if (props.srcSet != null) {
+        setBuiltInProp(domElement, tag, 'srcSet', props.srcSet, props, null);
+      }
+      if (props.src != null) {
+        setBuiltInProp(domElement, tag, 'src', props.src, props, null);
       }
       break;
-    }
-    case 'image': {
-      // We listen to these events in case to ensure emulated bubble
-      // listeners still fire for error and load events.
-      listenToNonDelegatedEvent('error', domElement);
-      listenToNonDelegatedEvent('load', domElement);
-      break;
-    }
-    case 'details': {
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the toggle event.
-      listenToNonDelegatedEvent('toggle', domElement);
-      break;
-    }
-    case 'embed':
-    case 'source':
-    case 'link': {
-      // These are void elements that also need delegated events.
-      listenToNonDelegatedEvent('error', domElement);
-      listenToNonDelegatedEvent('load', domElement);
-      // We fallthrough to the return of the void elements
-    }
-    case 'area':
-    case 'base':
-    case 'br':
-    case 'col':
-    case 'hr':
-    case 'keygen':
-    case 'meta':
-    case 'param':
-    case 'track':
-    case 'wbr':
-    case 'menuitem': {
-      // Void elements
-      for (const propKey in props) {
-        if (!props.hasOwnProperty(propKey)) {
-          continue;
-        }
-        const propValue = props[propKey];
-        if (propValue == null) {
-          continue;
-        }
-        switch (propKey) {
-          case 'children':
-          case 'dangerouslySetInnerHTML': {
-            // TODO: Can we make this a DEV warning to avoid this deny list?
-            throw new Error(
-              `${tag} is a void element tag and must neither have \`children\` nor ` +
-                'use `dangerouslySetInnerHTML`.',
-            );
-          }
-          // defaultChecked and defaultValue are ignored by setProp
-          default: {
-            setProp(domElement, tag, propKey, propValue, props, null);
-          }
-        }
-      }
-      return;
-    }
-    default: {
-      if (isCustomElement(tag, props)) {
-        for (const propKey in props) {
-          if (!props.hasOwnProperty(propKey)) {
-            continue;
-          }
-          const propValue = props[propKey];
-          if (propValue === undefined) {
-            continue;
-          }
-          setPropOnCustomElement(
-            domElement,
-            tag,
-            propKey,
-            propValue,
-            props,
-            undefined,
-          );
-        }
-        return;
-      }
-    }
-  }
-
-  for (const propKey in props) {
-    if (!props.hasOwnProperty(propKey)) {
-      continue;
-    }
-    const propValue = props[propKey];
-    if (propValue == null) {
-      continue;
-    }
-    setProp(domElement, tag, propKey, propValue, props, null);
   }
 }
 
@@ -1488,15 +1103,9 @@ export function clearSingletonProperties(
   tag: SingletonType,
   props: Object,
 ): void {
-  // This is equivalent to updating to empty props for tags without
-  // tag-specific update logic. Host singletons are limited to html, head, and
-  // body, so they always use this generic path.
-  for (const propKey in props) {
-    const propValue = props[propKey];
-    if (props.hasOwnProperty(propKey) && propValue != null) {
-      setProp(domElement, tag, propKey, null, emptyProps, propValue);
-    }
-  }
+  // Host singletons are limited to html, head, and body, so none of them needs
+  // what updateProperties does after this.
+  setChangedProps(domElement, tag, props, emptyProps);
 }
 
 export function updateProperties(
@@ -1509,124 +1118,10 @@ export function updateProperties(
     validatePropertiesInDevelopment(tag, nextProps);
   }
 
-  switch (tag) {
-    case 'div':
-    case 'span':
-    case 'svg':
-    case 'path':
-    case 'a':
-    case 'g':
-    case 'p':
-    case 'li': {
-      // Fast track the most common tag types
-      break;
-    }
-    case 'input': {
-      let name = null;
-      let type = null;
-      let value = null;
-      let defaultValue = null;
-      let lastDefaultValue = null;
-      let checked = null;
-      let defaultChecked = null;
-      for (const propKey in lastProps) {
-        const lastProp = lastProps[propKey];
-        if (lastProps.hasOwnProperty(propKey) && lastProp != null) {
-          switch (propKey) {
-            case 'checked': {
-              break;
-            }
-            case 'value': {
-              // This is handled by updateWrapper below.
-              break;
-            }
-            case 'defaultValue': {
-              lastDefaultValue = lastProp;
-            }
-            // defaultChecked and defaultValue are ignored by setProp
-            // Fallthrough
-            default: {
-              if (!nextProps.hasOwnProperty(propKey))
-                setProp(domElement, tag, propKey, null, nextProps, lastProp);
-            }
-          }
-        }
-      }
-      for (const propKey in nextProps) {
-        const nextProp = nextProps[propKey];
-        const lastProp = lastProps[propKey];
-        if (
-          nextProps.hasOwnProperty(propKey) &&
-          (nextProp != null || lastProp != null)
-        ) {
-          switch (propKey) {
-            case 'type': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              type = nextProp;
-              break;
-            }
-            case 'name': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              name = nextProp;
-              break;
-            }
-            case 'checked': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              checked = nextProp;
-              break;
-            }
-            case 'defaultChecked': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              defaultChecked = nextProp;
-              break;
-            }
-            case 'value': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              value = nextProp;
-              break;
-            }
-            case 'defaultValue': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              defaultValue = nextProp;
-              break;
-            }
-            case 'children':
-            case 'dangerouslySetInnerHTML': {
-              if (nextProp != null) {
-                throw new Error(
-                  `${tag} is a void element tag and must neither have \`children\` nor ` +
-                    'use `dangerouslySetInnerHTML`.',
-                );
-              }
-              break;
-            }
-            default: {
-              if (nextProp !== lastProp)
-                setProp(
-                  domElement,
-                  tag,
-                  propKey,
-                  nextProp,
-                  nextProps,
-                  lastProp,
-                );
-            }
-          }
-        }
-      }
+  setChangedProps(domElement, tag, lastProps, nextProps);
 
+  switch (tag) {
+    case 'input':
       if (__DEV__) {
         const wasControlled =
           lastProps.type === 'checkbox' || lastProps.type === 'radio'
@@ -1670,339 +1165,16 @@ export function updateProperties(
       // Update the wrapper around inputs *after* updating props. This has to
       // happen after updating the rest of props. Otherwise HTML5 input validations
       // raise warnings and prevent the new value from being assigned.
-      updateInput(
-        domElement,
-        value,
-        defaultValue,
-        lastDefaultValue,
-        checked,
-        defaultChecked,
-        type,
-        name,
-      );
-      return;
-    }
-    case 'select': {
-      let value = null;
-      let defaultValue = null;
-      let multiple = null;
-      let wasMultiple = null;
-      for (const propKey in lastProps) {
-        const lastProp = lastProps[propKey];
-        if (lastProps.hasOwnProperty(propKey) && lastProp != null) {
-          switch (propKey) {
-            case 'value': {
-              // This is handled by updateWrapper below.
-              break;
-            }
-            // defaultValue are ignored by setProp
-            case 'multiple': {
-              wasMultiple = lastProp;
-              // TODO: Move special case in here from setProp.
-            }
-            // Fallthrough
-            default: {
-              if (!nextProps.hasOwnProperty(propKey)) {
-                setProp(domElement, tag, propKey, null, nextProps, lastProp);
-              }
-            }
-          }
-        }
-      }
-      for (const propKey in nextProps) {
-        const nextProp = nextProps[propKey];
-        const lastProp = lastProps[propKey];
-        if (
-          nextProps.hasOwnProperty(propKey) &&
-          (nextProp != null || lastProp != null)
-        ) {
-          switch (propKey) {
-            case 'value': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              value = nextProp;
-              // This is handled by updateSelect below.
-              break;
-            }
-            case 'defaultValue': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              defaultValue = nextProp;
-              break;
-            }
-            case 'multiple': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              multiple = nextProp;
-              // TODO: Just move the special case in here from setProp.
-            }
-            // Fallthrough
-            default: {
-              if (nextProp !== lastProp)
-                setProp(
-                  domElement,
-                  tag,
-                  propKey,
-                  nextProp,
-                  nextProps,
-                  lastProp,
-                );
-            }
-          }
-        }
-      }
+      updateInput(domElement, nextProps, lastProps.defaultValue);
+      break;
+    case 'select':
       // <select> value update needs to occur after <option> children
       // reconciliation
-      updateSelect(domElement, value, defaultValue, multiple, wasMultiple);
-      return;
-    }
-    case 'textarea': {
-      let value = null;
-      let defaultValue = null;
-      for (const propKey in lastProps) {
-        const lastProp = lastProps[propKey];
-        if (
-          lastProps.hasOwnProperty(propKey) &&
-          lastProp != null &&
-          !nextProps.hasOwnProperty(propKey)
-        ) {
-          switch (propKey) {
-            case 'value': {
-              // This is handled by updateTextarea below.
-              break;
-            }
-            case 'children': {
-              // TODO: This doesn't actually do anything if it updates.
-              break;
-            }
-            // defaultValue is ignored by setProp
-            default: {
-              setProp(domElement, tag, propKey, null, nextProps, lastProp);
-            }
-          }
-        }
-      }
-      for (const propKey in nextProps) {
-        const nextProp = nextProps[propKey];
-        const lastProp = lastProps[propKey];
-        if (
-          nextProps.hasOwnProperty(propKey) &&
-          (nextProp != null || lastProp != null)
-        ) {
-          switch (propKey) {
-            case 'value': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              value = nextProp;
-              // This is handled by updateTextarea below.
-              break;
-            }
-            case 'defaultValue': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              defaultValue = nextProp;
-              break;
-            }
-            case 'children': {
-              // TODO: This doesn't actually do anything if it updates.
-              break;
-            }
-            case 'dangerouslySetInnerHTML': {
-              if (nextProp != null) {
-                // TODO: Do we really need a special error message for this. It's also pretty blunt.
-                throw new Error(
-                  '`dangerouslySetInnerHTML` does not make sense on <textarea>.',
-                );
-              }
-              break;
-            }
-            default: {
-              if (nextProp !== lastProp)
-                setProp(
-                  domElement,
-                  tag,
-                  propKey,
-                  nextProp,
-                  nextProps,
-                  lastProp,
-                );
-            }
-          }
-        }
-      }
-      updateTextarea(domElement, value, defaultValue);
-      return;
-    }
-    case 'option': {
-      for (const propKey in lastProps) {
-        const lastProp = lastProps[propKey];
-        if (
-          lastProps.hasOwnProperty(propKey) &&
-          lastProp != null &&
-          !nextProps.hasOwnProperty(propKey)
-        ) {
-          switch (propKey) {
-            case 'selected': {
-              // TODO: Remove support for selected on option.
-              (domElement as any).selected = false;
-              break;
-            }
-            default: {
-              setProp(domElement, tag, propKey, null, nextProps, lastProp);
-            }
-          }
-        }
-      }
-      for (const propKey in nextProps) {
-        const nextProp = nextProps[propKey];
-        const lastProp = lastProps[propKey];
-        if (
-          nextProps.hasOwnProperty(propKey) &&
-          nextProp !== lastProp &&
-          (nextProp != null || lastProp != null)
-        ) {
-          switch (propKey) {
-            case 'selected': {
-              if (nextProp !== lastProp) {
-                trackHostMutation();
-              }
-              // TODO: Remove support for selected on option.
-              (domElement as any).selected =
-                nextProp &&
-                typeof nextProp !== 'function' &&
-                typeof nextProp !== 'symbol';
-              break;
-            }
-            default: {
-              setProp(domElement, tag, propKey, nextProp, nextProps, lastProp);
-            }
-          }
-        }
-      }
-      return;
-    }
-    case 'img':
-    case 'link':
-    case 'area':
-    case 'base':
-    case 'br':
-    case 'col':
-    case 'embed':
-    case 'hr':
-    case 'keygen':
-    case 'meta':
-    case 'param':
-    case 'source':
-    case 'track':
-    case 'wbr':
-    case 'menuitem': {
-      // Void elements
-      for (const propKey in lastProps) {
-        const lastProp = lastProps[propKey];
-        if (
-          lastProps.hasOwnProperty(propKey) &&
-          lastProp != null &&
-          !nextProps.hasOwnProperty(propKey)
-        ) {
-          setProp(domElement, tag, propKey, null, nextProps, lastProp);
-        }
-      }
-      for (const propKey in nextProps) {
-        const nextProp = nextProps[propKey];
-        const lastProp = lastProps[propKey];
-        if (
-          nextProps.hasOwnProperty(propKey) &&
-          nextProp !== lastProp &&
-          (nextProp != null || lastProp != null)
-        ) {
-          switch (propKey) {
-            case 'children':
-            case 'dangerouslySetInnerHTML': {
-              if (nextProp != null) {
-                // TODO: Can we make this a DEV warning to avoid this deny list?
-                throw new Error(
-                  `${tag} is a void element tag and must neither have \`children\` nor ` +
-                    'use `dangerouslySetInnerHTML`.',
-                );
-              }
-              break;
-            }
-            // defaultChecked and defaultValue are ignored by setProp
-            default: {
-              setProp(domElement, tag, propKey, nextProp, nextProps, lastProp);
-            }
-          }
-        }
-      }
-      return;
-    }
-    default: {
-      if (isCustomElement(tag, nextProps)) {
-        for (const propKey in lastProps) {
-          const lastProp = lastProps[propKey];
-          if (
-            lastProps.hasOwnProperty(propKey) &&
-            lastProp !== undefined &&
-            !nextProps.hasOwnProperty(propKey)
-          ) {
-            setPropOnCustomElement(
-              domElement,
-              tag,
-              propKey,
-              undefined,
-              nextProps,
-              lastProp,
-            );
-          }
-        }
-        for (const propKey in nextProps) {
-          const nextProp = nextProps[propKey];
-          const lastProp = lastProps[propKey];
-          if (
-            nextProps.hasOwnProperty(propKey) &&
-            nextProp !== lastProp &&
-            (nextProp !== undefined || lastProp !== undefined)
-          ) {
-            setPropOnCustomElement(
-              domElement,
-              tag,
-              propKey,
-              nextProp,
-              nextProps,
-              lastProp,
-            );
-          }
-        }
-        return;
-      }
-    }
-  }
-
-  for (const propKey in lastProps) {
-    const lastProp = lastProps[propKey];
-    if (
-      lastProps.hasOwnProperty(propKey) &&
-      lastProp != null &&
-      !nextProps.hasOwnProperty(propKey)
-    ) {
-      setProp(domElement, tag, propKey, null, nextProps, lastProp);
-    }
-  }
-  for (const propKey in nextProps) {
-    const nextProp = nextProps[propKey];
-    const lastProp = lastProps[propKey];
-    if (
-      nextProps.hasOwnProperty(propKey) &&
-      nextProp !== lastProp &&
-      (nextProp != null || lastProp != null)
-    ) {
-      setProp(domElement, tag, propKey, nextProp, nextProps, lastProp);
-    }
+      updateSelect(domElement, nextProps, lastProps.multiple);
+      break;
+    case 'textarea':
+      updateTextarea(domElement, nextProps);
+      break;
   }
 }
 
@@ -3141,108 +2313,22 @@ export function hydrateProperties(
 ): boolean {
   if (__DEV__) {
     validatePropertiesInDevelopment(tag, props);
+    validateControlInDevelopment(domElement, tag, props);
   }
 
   // TODO: Make sure that we check isMounted before firing any of these events.
-  switch (tag) {
-    case 'dialog':
-      listenToNonDelegatedEvent('beforetoggle', domElement);
-      listenToNonDelegatedEvent('toggle', domElement);
-      listenToNonDelegatedEvent('cancel', domElement);
-      listenToNonDelegatedEvent('close', domElement);
-      break;
-    case 'iframe':
-    case 'object':
-    case 'embed':
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the load event.
-      listenToNonDelegatedEvent('load', domElement);
-      break;
-    case 'video':
-    case 'audio':
-      // We listen to these events in case to ensure emulated bubble
-      // listeners still fire for all the media events.
-      for (let i = 0; i < mediaEventTypes.length; i++) {
-        listenToNonDelegatedEvent(mediaEventTypes[i], domElement);
-      }
-      break;
-    case 'source':
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the error event.
-      listenToNonDelegatedEvent('error', domElement);
-      break;
-    case 'img':
-    case 'image':
-    case 'link':
-      // We listen to these events in case to ensure emulated bubble
-      // listeners still fire for error and load events.
-      listenToNonDelegatedEvent('error', domElement);
-      listenToNonDelegatedEvent('load', domElement);
-      break;
-    case 'details':
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the toggle event.
-      listenToNonDelegatedEvent('toggle', domElement);
-      break;
-    case 'input':
-      if (__DEV__) {
-        checkControlledValueProps('input', props);
-      }
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the invalid event.
-      listenToNonDelegatedEvent('invalid', domElement);
-      // TODO: Make sure we check if this is still unmounted or do any clean
-      // up necessary since we never stop tracking anymore.
-      validateInputProps(domElement, props);
-      // For input and textarea we current always set the value property at
-      // post mount to force it to diverge from attributes. However, for
-      // option and select we don't quite do the same thing and select
-      // is not resilient to the DOM state changing so we don't do that here.
-      // TODO: Consider not doing this for input and textarea.
-      if (!enableHydrationChangeEvent) {
-        initInput(
-          domElement,
-          props.value,
-          props.defaultValue,
-          props.checked,
-          props.defaultChecked,
-          props.type,
-          props.name,
-          true,
-        );
-      }
-      break;
-    case 'option':
-      validateOptionProps(domElement, props);
-      break;
-    case 'select':
-      if (__DEV__) {
-        checkControlledValueProps('select', props);
-      }
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the invalid event.
-      listenToNonDelegatedEvent('invalid', domElement);
-      validateSelectProps(domElement, props);
-      break;
-    case 'textarea':
-      if (__DEV__) {
-        checkControlledValueProps('textarea', props);
-      }
-      // We listen to this event in case to ensure emulated bubble
-      // listeners still fire for the invalid event.
-      listenToNonDelegatedEvent('invalid', domElement);
-      // TODO: Make sure we check if this is still unmounted or do any clean
-      // up necessary since we never stop tracking anymore.
-      validateTextareaProps(domElement, props);
-      if (!enableHydrationChangeEvent) {
-        initTextarea(
-          domElement,
-          props.value,
-          props.defaultValue,
-          props.children,
-        );
-      }
-      break;
+  listenToNonDelegatedEventsOfTag(tag, domElement);
+  // For input and textarea we current always set the value property at
+  // post mount to force it to diverge from attributes. However, for
+  // option and select we don't quite do the same thing and select
+  // is not resilient to the DOM state changing so we don't do that here.
+  // TODO: Consider not doing this for input and textarea.
+  if (!enableHydrationChangeEvent) {
+    if (tag === 'input') {
+      initInput(domElement, props, true);
+    } else if (tag === 'textarea') {
+      initTextarea(domElement, props);
+    }
   }
 
   const children = props.children;
@@ -3278,20 +2364,13 @@ export function hydrateProperties(
   }
 
   if (props.onScroll != null) {
-    listenToNonDelegatedEvent('scroll', domElement);
+    listenForEventProp(domElement, 'onScroll');
   }
-
   if (props.onScrollEnd != null) {
-    listenToNonDelegatedEvent('scrollend', domElement);
-    if (enableScrollEndPolyfill) {
-      // For use by the polyfill.
-      listenToNonDelegatedEvent('scroll', domElement);
-    }
+    listenForEventProp(domElement, 'onScrollEnd');
   }
-
   if (props.onClick != null) {
-    // TODO: This cast may not be sound for SVG, MathML or custom elements.
-    trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+    listenForEventProp(domElement, 'onClick');
   }
 
   return true;
@@ -3408,10 +2487,11 @@ export function restoreControlledState(
       restoreControlledInputState(domElement, props);
       return;
     case 'textarea':
-      restoreControlledTextareaState(domElement, props);
+      updateTextarea(domElement, props);
       return;
     case 'select':
-      restoreControlledSelectState(domElement, props);
+      // It can't have changed between one and multiple options.
+      updateSelect(domElement, props, props.multiple);
       return;
   }
 }

@@ -65,39 +65,34 @@ export function createDangerousStringForStyles(styles) {
   }
 }
 
-function setValueForStyle(style, styleName, value) {
+function setValueForStyle(style, styleName, value, isRemoved) {
   const isCustomProperty = styleName.indexOf('--') === 0;
   if (__DEV__) {
-    if (!isCustomProperty) {
+    if (!isCustomProperty && !isRemoved) {
       warnValidStyle(styleName, value);
     }
   }
 
-  if (value == null || typeof value === 'boolean' || value === '') {
-    if (isCustomProperty) {
-      style.setProperty(styleName, '');
-    } else if (styleName === 'float') {
-      style.cssFloat = '';
-    } else {
-      style[styleName] = '';
-    }
-  } else if (isCustomProperty) {
-    style.setProperty(styleName, value);
-  } else if (
-    typeof value === 'number' &&
-    value !== 0 &&
-    !isUnitlessNumber(styleName)
-  ) {
-    style[styleName] = value + 'px'; // Presumes implicit 'px' suffix for unitless numbers
-  } else {
-    if (styleName === 'float') {
-      style.cssFloat = value;
-    } else {
+  if (isValueEmpty(value)) {
+    value = '';
+  } else if (!isCustomProperty) {
+    if (
+      typeof value === 'number' &&
+      value !== 0 &&
+      !isUnitlessNumber(styleName)
+    ) {
+      value += 'px'; // Presumes implicit 'px' suffix for unitless numbers
+    } else if (styleName !== 'float') {
       if (__DEV__) {
         checkCSSPropertyStringCoercion(value, styleName);
       }
-      style[styleName] = ('' + value).trim();
+      value = ('' + value).trim();
     }
+  }
+  if (isCustomProperty) {
+    style.setProperty(styleName, value);
+  } else {
+    style[styleName === 'float' ? 'cssFloat' : styleName] = value;
   }
 }
 
@@ -136,15 +131,7 @@ export function setValueForStyles(node, styles, prevStyles) {
         prevStyles.hasOwnProperty(styleName) &&
         (styles == null || !styles.hasOwnProperty(styleName))
       ) {
-        // Clear style
-        const isCustomProperty = styleName.indexOf('--') === 0;
-        if (isCustomProperty) {
-          style.setProperty(styleName, '');
-        } else if (styleName === 'float') {
-          style.cssFloat = '';
-        } else {
-          style[styleName] = '';
-        }
+        setValueForStyle(style, styleName, null, true);
         trackHostMutation();
       }
     }

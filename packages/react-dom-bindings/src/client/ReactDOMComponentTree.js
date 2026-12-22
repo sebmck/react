@@ -36,11 +36,10 @@ import {
 
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
-import {enableScopeAPI} from 'shared/ReactFeatureFlags';
-
 import {
   enableCreateEventHandleAPI,
   enableInternalInstanceMap,
+  enableScopeAPI,
 } from 'shared/ReactFeatureFlags';
 
 const randomKey = Math.random().toString(36).slice(2);
@@ -72,14 +71,13 @@ const internalPropsMap:
   | Map<InstanceUnion, Props> = new PossiblyWeakMap();
 
 export function detachDeletedInstance(node: Instance): void {
-  // Don't delete the event listener set. The native event listeners it tracks
-  // remain attached to the node, so this bookkeeping needs to last for the
-  // lifetime of the node to prevent duplicate listeners if it is reused.
   if (enableInternalInstanceMap) {
     internalInstanceMap.delete(node);
     internalPropsMap.delete(node);
-    delete (node as any)[internalEventHandlerListenersKey];
-    delete (node as any)[internalEventHandlesSetKey];
+    if (enableCreateEventHandleAPI) {
+      delete (node as any)[internalEventHandlerListenersKey];
+      delete (node as any)[internalEventHandlesSetKey];
+    }
     delete (node as any)[internalRootNodeResourcesKey];
     if (__DEV__) {
       delete (node as any)[internalInstanceKey];

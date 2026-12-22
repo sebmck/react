@@ -12,7 +12,6 @@ import type {DOMEventName} from '../DOMEventNames';
 import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import type {ReactSyntheticEvent} from '../ReactSyntheticEventType';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
 import {SyntheticEvent} from '../SyntheticEvent';
@@ -28,7 +27,7 @@ import {enqueueStateRestore} from '../ReactDOMControlledComponent';
 import {batchedUpdates} from '../ReactDOMUpdateBatching';
 import {
   processDispatchQueue,
-  accumulateTwoPhaseListeners,
+  queueTwoPhaseEvent,
 } from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
@@ -53,17 +52,15 @@ function createAndAccumulateChangeEvent(
 ) {
   // Flag this event loop as needing state restore.
   enqueueStateRestore(target as any as Node);
-  const listeners = accumulateTwoPhaseListeners(inst, 'onChange');
-  if (listeners.length > 0) {
-    const event: ReactSyntheticEvent = new SyntheticEvent(
-      'onChange',
-      'change',
-      null,
-      nativeEvent,
-      target,
-    );
-    dispatchQueue.push({event, listeners});
-  }
+  queueTwoPhaseEvent(
+    dispatchQueue,
+    inst,
+    SyntheticEvent,
+    'onChange',
+    'change',
+    nativeEvent,
+    target,
+  );
 }
 /**
  * For IE shims
@@ -102,11 +99,7 @@ function manualDispatchChangeEvent(nativeEvent: AnyNativeEvent) {
   // components don't work properly in conjunction with event bubbling because
   // the component is rerendered and the value reverted before all the event
   // handlers can run. See https://github.com/react/react/issues/708.
-  batchedUpdates(runEventInBatch, dispatchQueue);
-}
-
-function runEventInBatch(dispatchQueue: DispatchQueue) {
-  processDispatchQueue(dispatchQueue, 0);
+  batchedUpdates(processDispatchQueue, dispatchQueue);
 }
 
 function getInstIfValueChanged(targetInst: Object) {

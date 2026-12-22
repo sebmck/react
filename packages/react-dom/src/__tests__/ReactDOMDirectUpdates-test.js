@@ -1784,4 +1784,50 @@ describe('ReactDOMDirectUpdates', () => {
     await render(<App>{1}</App>);
     expect(container.querySelector('textarea')).toBe(textarea);
   });
+
+  it('cleans up what nested parents remove from the outside in', async () => {
+    let log = [];
+    const Removed = ({name}) => {
+      React.useLayoutEffect(() => () => log.push(name), [name]);
+      return <i>{name}</i>;
+    };
+    const App = ({value}) => {
+      const removed = name => (value === 0 ? <Removed name={name} /> : null);
+      return (
+        <div>
+          {removed('first in div')}
+          <section>
+            {removed('first in section')}
+            <p>
+              {removed('only in p')}
+              <b>{value}</b>
+            </p>
+            {removed('last in section')}
+          </section>
+          <section>{removed('only in the second section')}</section>
+          <section>
+            <b>{value}</b>
+            {removed('last in the third section')}
+          </section>
+          {removed('last in div')}
+        </div>
+      );
+    };
+    await act(() => root.render(<App value={0} />));
+    log = [];
+    await act(() => root.render(<App value={1} />));
+    expect(log).toEqual([
+      'first in div',
+      'last in div',
+      'first in section',
+      'last in section',
+      'only in p',
+      'only in the second section',
+      'last in the third section',
+    ]);
+    expect(container.innerHTML).toBe(
+      '<div><section><p><b>1</b></p></section><section></section>' +
+        '<section><b>1</b></section></div>',
+    );
+  });
 });

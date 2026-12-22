@@ -7,90 +7,41 @@
  * @flow
  */
 
-const aliases = new Map([
-  ['acceptCharset', 'accept-charset'],
+import hyphenateStyleName from './hyphenateStyleName';
+
+const aliases: Map<string, string> = new Map([
   ['htmlFor', 'for'],
-  ['httpEquiv', 'http-equiv'],
-  // HTML and SVG attributes, but the SVG attribute is case sensitive.],
+  // HTML and SVG attributes, but the SVG attribute is case sensitive.
   ['crossOrigin', 'crossorigin'],
-  // This is a list of all SVG attributes that need special casing.
-  // Regular attributes that just accept strings.],
-  ['accentHeight', 'accent-height'],
-  ['alignmentBaseline', 'alignment-baseline'],
-  ['arabicForm', 'arabic-form'],
-  ['baselineShift', 'baseline-shift'],
-  ['capHeight', 'cap-height'],
-  ['clipPath', 'clip-path'],
-  ['clipRule', 'clip-rule'],
-  ['colorInterpolation', 'color-interpolation'],
-  ['colorInterpolationFilters', 'color-interpolation-filters'],
-  ['colorProfile', 'color-profile'],
-  ['colorRendering', 'color-rendering'],
-  ['dominantBaseline', 'dominant-baseline'],
-  ['enableBackground', 'enable-background'],
-  ['fillOpacity', 'fill-opacity'],
-  ['fillRule', 'fill-rule'],
-  ['floodColor', 'flood-color'],
-  ['floodOpacity', 'flood-opacity'],
-  ['fontFamily', 'font-family'],
-  ['fontSize', 'font-size'],
-  ['fontSizeAdjust', 'font-size-adjust'],
-  ['fontStretch', 'font-stretch'],
-  ['fontStyle', 'font-style'],
-  ['fontVariant', 'font-variant'],
-  ['fontWeight', 'font-weight'],
-  ['glyphName', 'glyph-name'],
-  ['glyphOrientationHorizontal', 'glyph-orientation-horizontal'],
-  ['glyphOrientationVertical', 'glyph-orientation-vertical'],
-  ['horizAdvX', 'horiz-adv-x'],
-  ['horizOriginX', 'horiz-origin-x'],
-  ['imageRendering', 'image-rendering'],
-  ['letterSpacing', 'letter-spacing'],
-  ['lightingColor', 'lighting-color'],
-  ['markerEnd', 'marker-end'],
-  ['markerMid', 'marker-mid'],
-  ['markerStart', 'marker-start'],
-  ['maskType', 'mask-type'],
-  ['overlinePosition', 'overline-position'],
-  ['overlineThickness', 'overline-thickness'],
-  ['paintOrder', 'paint-order'],
-  ['panose-1', 'panose-1'],
-  ['pointerEvents', 'pointer-events'],
-  ['renderingIntent', 'rendering-intent'],
-  ['shapeRendering', 'shape-rendering'],
-  ['stopColor', 'stop-color'],
-  ['stopOpacity', 'stop-opacity'],
-  ['strikethroughPosition', 'strikethrough-position'],
-  ['strikethroughThickness', 'strikethrough-thickness'],
-  ['strokeDasharray', 'stroke-dasharray'],
-  ['strokeDashoffset', 'stroke-dashoffset'],
-  ['strokeLinecap', 'stroke-linecap'],
-  ['strokeLinejoin', 'stroke-linejoin'],
-  ['strokeMiterlimit', 'stroke-miterlimit'],
-  ['strokeOpacity', 'stroke-opacity'],
-  ['strokeWidth', 'stroke-width'],
-  ['textAnchor', 'text-anchor'],
-  ['textDecoration', 'text-decoration'],
-  ['textRendering', 'text-rendering'],
-  ['transformOrigin', 'transform-origin'],
-  ['underlinePosition', 'underline-position'],
-  ['underlineThickness', 'underline-thickness'],
-  ['unicodeBidi', 'unicode-bidi'],
-  ['unicodeRange', 'unicode-range'],
-  ['unitsPerEm', 'units-per-em'],
-  ['vAlphabetic', 'v-alphabetic'],
-  ['vHanging', 'v-hanging'],
-  ['vIdeographic', 'v-ideographic'],
-  ['vMathematical', 'v-mathematical'],
-  ['vectorEffect', 'vector-effect'],
-  ['vertAdvY', 'vert-adv-y'],
-  ['vertOriginX', 'vert-origin-x'],
-  ['vertOriginY', 'vert-origin-y'],
-  ['wordSpacing', 'word-spacing'],
-  ['writingMode', 'writing-mode'],
   ['xmlnsXlink', 'xmlns:xlink'],
-  ['xHeight', 'x-height'],
 ]);
+
+// Attributes that are the hyphenated form of their prop. Except for the first
+// two, this is a list of all SVG attributes that need special casing.
+// Regular attributes that just accept strings.
+(
+  'acceptCharset httpEquiv accentHeight alignmentBaseline arabicForm ' +
+  'baselineShift capHeight clipPath clipRule colorInterpolation ' +
+  'colorInterpolationFilters colorProfile colorRendering dominantBaseline ' +
+  'enableBackground fillOpacity fillRule floodColor floodOpacity ' +
+  'fontFamily fontSize fontSizeAdjust fontStretch fontStyle fontVariant ' +
+  'fontWeight glyphName glyphOrientationHorizontal ' +
+  'glyphOrientationVertical horizAdvX horizOriginX imageRendering ' +
+  'letterSpacing lightingColor markerEnd markerMid markerStart maskType ' +
+  'overlinePosition overlineThickness paintOrder pointerEvents ' +
+  'renderingIntent shapeRendering stopColor stopOpacity ' +
+  'strikethroughPosition strikethroughThickness strokeDasharray ' +
+  'strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit ' +
+  'strokeOpacity strokeWidth textAnchor textDecoration textRendering ' +
+  'transformOrigin underlinePosition underlineThickness unicodeBidi ' +
+  'unicodeRange unitsPerEm vAlphabetic vHanging vIdeographic ' +
+  'vMathematical vectorEffect vertAdvY vertOriginX vertOriginY ' +
+  'wordSpacing writingMode xHeight'
+)
+  .split(' ')
+  .forEach(name => {
+    aliases.set(name, hyphenateStyleName(name));
+  });
 
 export default function (name: string): string {
   return aliases.get(name) || name;
