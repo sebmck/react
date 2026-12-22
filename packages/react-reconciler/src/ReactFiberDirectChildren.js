@@ -555,7 +555,6 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  previousSibling = null;
   forgetMounts();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
@@ -574,37 +573,17 @@ function addToTreeDuration(
   }
 }
 
-// A child that's before the last one that was added or removed. They're in order, so a
-// long list isn't searched from the start each time.
-let previousSibling: Fiber | null = null;
-
-function getChildBefore(parent: Fiber, index: number): Fiber | null {
-  let before =
-    previousSibling !== null &&
-    previousSibling.return === parent &&
-    previousSibling.index < index
-      ? previousSibling
-      : null;
-  let child = before !== null ? before.sibling : parent.child;
-  while (child !== null && child.index < index) {
-    before = child;
-    child = child.sibling;
-  }
-  return before;
-}
-
 export function commitRemoved(
   removed: Fiber,
   parent: Fiber,
   parentWithFiber: Fiber | null,
+  before: Fiber | null,
 ): void {
-  const before = getChildBefore(parent, removed.index);
   if (before === null) {
     parent.child = removed.sibling;
   } else {
     before.sibling = removed.sibling;
   }
-  previousSibling = before;
   if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
     addToTreeDuration(
       parent,
@@ -629,6 +608,7 @@ export function commitAdded(
   added: Fiber,
   parent: Fiber,
   parentWithFiber: Fiber | null,
+  before: Fiber | null,
 ): void {
   finishMount(added);
   const flags = getFlagsOfTree(added);
@@ -646,7 +626,6 @@ export function commitAdded(
   if (enableProfilerTimer && (parent.mode & ProfileMode) !== NoMode) {
     addToTreeDuration(parent, parentWithFiber, added.treeBaseDuration as any);
   }
-  const before = getChildBefore(parent, added.index);
   if (before === null) {
     added.sibling = parent.child;
     parent.child = added;
@@ -654,7 +633,6 @@ export function commitAdded(
     added.sibling = before.sibling;
     before.sibling = added;
   }
-  previousSibling = added;
   const hostParent: Fiber = getHostParentInList(parent, parentWithFiber) as any;
   insertDirectly(added, parent, hostParent);
 }

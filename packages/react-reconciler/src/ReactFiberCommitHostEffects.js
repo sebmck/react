@@ -413,11 +413,21 @@ export function commitDirectUpdates(
     }
     if (updates[i + 3] !== null) {
       if (updates[i + 3] === Added) {
-        commitAdded(updates[i], updates[i + 1], permanentParent);
+        commitAdded(
+          updates[i],
+          updates[i + 1],
+          permanentParent,
+          updates[i + 4],
+        );
       } else if (updates[i + 3] === Reindexed) {
         updates[i].index = updates[i + 4];
       } else {
-        commitRemoved(updates[i], updates[i + 1], permanentParent);
+        commitRemoved(
+          updates[i],
+          updates[i + 1],
+          permanentParent,
+          updates[i + 4],
+        );
       }
       i += DirectUpdateLength;
       continue;

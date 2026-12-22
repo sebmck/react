@@ -106,8 +106,9 @@ import {
 // component, null, and its next ref, or undefined if that's the same.
 //
 // Something that's added, removed or only at another index has an entry too: its fiber,
-// its parent, null, and which of them it is. They're in the order in which React visits the tree: a parent
-// comes after its children, but what it removes comes before all of them.
+// its parent, null, the kind of change, and the preceding sibling or new index.
+// They're in the order in which React visits the tree: a parent comes after its
+// children, but what it removes comes before all of them.
 type DirectUpdates = Array<any>;
 export const DirectUpdateLength = 5;
 export const Added = 1;
@@ -485,12 +486,17 @@ export function canAddElement(): boolean {
 }
 
 // Something that's added runs its effects between those of its siblings.
-function pushAdded(updates: DirectUpdates, added: Fiber, parent: Fiber): void {
+function pushAdded(
+  updates: DirectUpdates,
+  added: Fiber,
+  parent: Fiber,
+  before: Fiber | null,
+): void {
   updates[endOfUpdates++] = added;
   updates[endOfUpdates++] = parent;
   updates[endOfUpdates++] = null;
   updates[endOfUpdates++] = Added;
-  updates[endOfUpdates++] = undefined;
+  updates[endOfUpdates++] = before;
   didAddDirectly = true;
   flagsOfUpdates |= HostUpdate;
   const flags = getFlagsOfTree(added);
@@ -502,7 +508,7 @@ function pushAdded(updates: DirectUpdates, added: Fiber, parent: Fiber): void {
 }
 
 // What a parent removes goes before everything else in it, followed by the ones that have
-// another index now. So what it adds after that can go by the index.
+// another index now. Additions use the new order.
 function insertChangedChildren(
   updates: DirectUpdates,
   start: number,
@@ -517,12 +523,20 @@ function insertChangedChildren(
   }
   endOfUpdates += length;
   let position = start;
+  // Removals happen before additions. Only siblings that stay can precede them.
+  let child = parent.child;
+  let before = null;
   for (let i = 0; i < removed.length; i++) {
+    while (child !== null && child !== removed[i]) {
+      before = child;
+      child = child.sibling;
+    }
+    child = removed[i].sibling;
     updates[position++] = removed[i];
     updates[position++] = parent;
     updates[position++] = null;
     updates[position++] = Removed;
-    updates[position++] = undefined;
+    updates[position++] = before;
   }
   for (let i = 0; i < reindexed.length; i += 2) {
     updates[position++] = reindexed[i];
@@ -988,6 +1002,9 @@ function updateChildren(
   const count = isList ? nextChildren.length : 1;
   let status: DirectUpdateStatus = Unchanged;
   let child = parent.child;
+  // Keep the last sibling in the new order. Looking for it during commit
+  // would search the list again after each change inside a sibling.
+  let before = null;
   const start = endOfUpdates;
   let removed = NONE;
   let reindexed = NONE;
@@ -1063,7 +1080,8 @@ function updateChildren(
       if (added === null) {
         return NeedsFiber;
       }
-      pushAdded(updates, added, parent);
+      pushAdded(updates, added, parent, before);
+      before = added;
       status = UpdatedDirectly;
       continue;
     }
@@ -1081,6 +1099,7 @@ function updateChildren(
     if (childStatus === UpdatedDirectly) {
       status = UpdatedDirectly;
     }
+    before = existing;
     child = existing.sibling;
   }
   // All of the next ones are there already, so what's left was removed.
