@@ -695,44 +695,25 @@ function prepareToHydrateHostSuspenseInstance(fiber: Fiber): void {
   hydrateSuspenseInstance(suspenseInstance, fiber);
 }
 
-function skipPastDehydratedActivityInstance(
-  fiber: Fiber,
-): null | HydratableInstance {
-  const activityState: null | ActivityState = fiber.memoizedState;
-  const activityInstance: null | ActivityInstance =
-    activityState !== null ? activityState.dehydrated : null;
+function skipPastDehydratedBoundary(fiber: Fiber): null | HydratableInstance {
+  const state: null | SuspenseState | ActivityState = fiber.memoizedState;
+  const instance: null | SuspenseInstance | ActivityInstance =
+    state !== null ? state.dehydrated : null;
 
-  if (!activityInstance) {
+  if (!instance) {
     throw new Error(
       'Expected to have a hydrated suspense instance. ' +
         'This error is likely caused by a bug in React. Please file an issue.',
     );
   }
 
-  return getNextHydratableInstanceAfterActivityInstance(activityInstance);
-}
-
-function skipPastDehydratedSuspenseInstance(
-  fiber: Fiber,
-): null | HydratableInstance {
-  if (!supportsHydration) {
-    throw new Error(
-      'Expected skipPastDehydratedSuspenseInstance() to never be called. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
-  }
-  const suspenseState: null | SuspenseState = fiber.memoizedState;
-  const suspenseInstance: null | SuspenseInstance =
-    suspenseState !== null ? suspenseState.dehydrated : null;
-
-  if (!suspenseInstance) {
-    throw new Error(
-      'Expected to have a hydrated suspense instance. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
-  }
-
-  return getNextHydratableInstanceAfterSuspenseInstance(suspenseInstance);
+  return fiber.tag === SuspenseComponent
+    ? getNextHydratableInstanceAfterSuspenseInstance(
+        instance as any as SuspenseInstance,
+      )
+    : getNextHydratableInstanceAfterActivityInstance(
+        instance as any as ActivityInstance,
+      );
 }
 
 function popToNextHostParent(fiber: Fiber): void {
@@ -811,10 +792,8 @@ function popHydrationState(fiber: Fiber): boolean {
     }
   }
   popToNextHostParent(fiber);
-  if (tag === SuspenseComponent) {
-    nextHydratableInstance = skipPastDehydratedSuspenseInstance(fiber);
-  } else if (tag === ActivityComponent) {
-    nextHydratableInstance = skipPastDehydratedActivityInstance(fiber);
+  if (tag === SuspenseComponent || tag === ActivityComponent) {
+    nextHydratableInstance = skipPastDehydratedBoundary(fiber);
   } else if (supportsSingletons && tag === HostSingleton) {
     nextHydratableInstance = getNextHydratableSiblingAfterSingleton(
       fiber.type,
