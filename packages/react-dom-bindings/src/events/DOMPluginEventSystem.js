@@ -15,7 +15,6 @@ import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import {allNativeEvents} from './EventRegistry';
 import {
   SHOULD_NOT_PROCESS_POLYFILL_EVENT_PLUGINS,
-  IS_CAPTURE_PHASE,
   IS_NON_DELEGATED,
 } from './EventSystemFlags';
 import {
@@ -34,7 +33,11 @@ import {batchedUpdates} from './ReactDOMUpdateBatching';
 import getListener from './getListener';
 
 import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
-import {createEventListenerWrapperWithPriority} from './ReactDOMEventListener';
+import {
+  onBubbledEvent,
+  onCapturedEvent,
+  onNonDelegatedEvent,
+} from './ReactDOMEventListener';
 import * as BeforeInputEventPlugin from './plugins/BeforeInputEventPlugin';
 import * as ChangeEventPlugin from './plugins/ChangeEventPlugin';
 import * as EnterLeaveEventPlugin from './plugins/EnterLeaveEventPlugin';
@@ -320,8 +323,6 @@ function dispatchEventsForPlugins(
   processDispatchQueue(dispatchQueue);
 }
 
-const nonDelegatedListeners: Map<DOMEventName, Function> = new Map();
-
 export function listenToNonDelegatedEvent(
   domEventName: DOMEventName,
   targetElement: Element,
@@ -335,19 +336,8 @@ export function listenToNonDelegatedEvent(
       );
     }
   }
-  // Every element has the same listener for an event, so the browser ignores it if
-  // the element has it already.
-  let listener = nonDelegatedListeners.get(domEventName);
-  if (listener === undefined) {
-    listener = createEventListenerWrapperWithPriority(
-      // Only delegated events need to know where they were caught.
-      null,
-      domEventName,
-      IS_NON_DELEGATED,
-    );
-    nonDelegatedListeners.set(domEventName, listener);
-  }
-  targetElement.addEventListener(domEventName, listener, false);
+  // The browser ignores it if the element listens to the event already.
+  targetElement.addEventListener(domEventName, onNonDelegatedEvent, false);
 }
 
 export function listenToNativeEvent(
@@ -365,15 +355,20 @@ export function listenToNativeEvent(
     }
   }
 
-  let eventSystemFlags = 0;
-  if (isCapturePhaseListener) {
-    eventSystemFlags |= IS_CAPTURE_PHASE;
-  }
-  addTrappedEventListener(
-    target,
+  target.addEventListener(
     domEventName,
-    eventSystemFlags,
-    isCapturePhaseListener,
+    isCapturePhaseListener ? onCapturedEvent : onBubbledEvent,
+    // Browsers introduced an intervention, making these events
+    // passive by default on document. React doesn't bind them
+    // to document anymore, but changing this now would undo
+    // the performance wins from the change. So we emulate
+    // the existing behavior manually on the roots now.
+    // https://github.com/react/react/issues/19651
+    domEventName === 'touchstart' ||
+      domEventName === 'touchmove' ||
+      domEventName === 'wheel'
+      ? {capture: isCapturePhaseListener, passive: true}
+      : isCapturePhaseListener,
   );
 }
 
@@ -409,41 +404,6 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
       }
     }
   }
-}
-
-function addTrappedEventListener(
-  targetContainer: EventTarget,
-  domEventName: DOMEventName,
-  eventSystemFlags: EventSystemFlags,
-  isCapturePhaseListener: boolean,
-) {
-  const listener = createEventListenerWrapperWithPriority(
-    targetContainer,
-    domEventName,
-    eventSystemFlags,
-  );
-  let isPassiveListener: void | boolean = undefined;
-  // Browsers introduced an intervention, making these events
-  // passive by default on document. React doesn't bind them
-  // to document anymore, but changing this now would undo
-  // the performance wins from the change. So we emulate
-  // the existing behavior manually on the roots now.
-  // https://github.com/react/react/issues/19651
-  if (
-    domEventName === 'touchstart' ||
-    domEventName === 'touchmove' ||
-    domEventName === 'wheel'
-  ) {
-    isPassiveListener = true;
-  }
-
-  targetContainer.addEventListener(
-    domEventName,
-    listener,
-    isPassiveListener === undefined
-      ? isCapturePhaseListener
-      : {capture: isCapturePhaseListener, passive: isPassiveListener},
-  );
 }
 
 // Finds the element that a container is in, if React rendered that too.
@@ -561,15 +521,14 @@ export function dispatchEventForPluginEventSystem(
           // we need to traverse up through the DOM till we find the correct
           // node that is from the other tree.
           let parentNode = getHostParentOfContainer(container);
-          if (parentNode === null) {
-            const host = container.getRootNode().host;
-            if (host) {
-              // It's in a shadow root.
-              parentNode = getHostParentOfContainer(host);
+          let outerNode = container;
+          while (parentNode === null) {
+            // It can be in a shadow root, and that one in another.
+            outerNode = outerNode.getRootNode().host;
+            if (!outerNode) {
+              return;
             }
-          }
-          if (parentNode === null) {
-            return;
+            parentNode = getHostParentOfContainer(outerNode);
           }
           node = ancestorInst = parentNode;
           continue mainLoop;

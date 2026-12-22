@@ -14,6 +14,7 @@ let React;
 let ReactNoop;
 let Scheduler;
 let act;
+let assertConsoleErrorDev;
 let waitFor;
 let startTransition;
 let useState;
@@ -26,7 +27,7 @@ describe('ReactResumingReview', () => {
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
     ({startTransition, useState} = React);
-    ({act, waitFor} = require('internal-test-utils'));
+    ({act, assertConsoleErrorDev, waitFor} = require('internal-test-utils'));
   });
 
   const set = {};
@@ -251,5 +252,42 @@ describe('ReactResumingReview', () => {
     ReactNoop.flushSync(() => set.input(1));
     await settle();
     expect(rows).toBe(4);
+  });
+
+  it('shows the children of an iterator after two boundaries loaded', async () => {
+    let resolve;
+    const promise = new Promise(_resolve => (resolve = _resolve));
+    const Data = () => React.use(promise);
+    function* getChildren() {
+      yield 'start ';
+      yield (
+        <React.Suspense key="inner" fallback="loading">
+          <Data />
+        </React.Suspense>
+      );
+    }
+    const Content = () => <div>{getChildren()}</div>;
+    const root = await mount(
+      <React.Suspense fallback="loading">
+        <Content />
+        <Data />
+      </React.Suspense>,
+    );
+    assertConsoleErrorDev([
+      'Using Iterators as children is unsupported and will likely yield ' +
+        'unexpected results because enumerating a generator mutates it. ' +
+        'You may convert it to an array with `Array.from()` or the ' +
+        '`[...spread]` operator before rendering. You can also use an ' +
+        'Iterable that can iterate multiple times over the same items.\n' +
+        '    in div (at **)\n    in Content (at **)',
+    ]);
+    expect(root).toMatchRenderedOutput('loading');
+    await act(() => resolve('data '));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <div>{'start data '}</div>
+        {'data '}
+      </>,
+    );
   });
 });

@@ -3342,7 +3342,12 @@ describe('ReactFlightDOMNode', () => {
       expect(errors.length).toBe(4);
       expect(errors[0].message).toBe(message);
       expect(new Set(errors).size).toBe(1);
-      expect(signal.reason).toBe(errors[0]);
+      if (reason === undefined) {
+        // This is what a fetch that was given the signal rejects with.
+        expect(signal.reason.name).toBe('AbortError');
+      } else {
+        expect(signal.reason).toBe(errors[0]);
+      }
     },
   );
 
