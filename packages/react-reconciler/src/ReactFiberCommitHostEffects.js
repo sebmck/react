@@ -740,30 +740,35 @@ function commitPassiveEffectsOfMount(fiber: Fiber): void {
   commitEffects(fiber, null, commitPassiveMountEffects);
 }
 
-// Calls getSnapshotBeforeUpdate for everything in the list that's in between two
-// children.
+// Calls getSnapshotBeforeUpdate for everything in the list from `start` on that comes
+// before a child, and returns where to continue.
 export function commitDirectSnapshots(
   finishedWork: Fiber,
-  afterIndex: number,
+  start: number,
   beforeIndex: number,
-): void {
+): number {
   if (
     (finishedWork.subtreeFlags & Snapshot) === NoFlags ||
     !hasDirectUpdates(finishedWork)
   ) {
-    return;
+    return start;
   }
   const updates = getDirectUpdates(finishedWork);
-  for (let i = 0; i < updates.length; i += DirectUpdateLength) {
+  let i = start;
+  for (; i < updates.length; i += DirectUpdateLength) {
     const work: Fiber | null = updates[i + 2];
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
-      const {index} = getChildOfUpdate(finishedWork.alternate, updates, i);
-      if (index > afterIndex && index < beforeIndex) {
-        work.memoizedProps = updates[i + 1];
-        commitClassSnapshot(work, updates[i]);
+      if (
+        getChildOfUpdate(finishedWork.alternate, updates, i).index >=
+        beforeIndex
+      ) {
+        break;
       }
+      work.memoizedProps = updates[i + 1];
+      commitClassSnapshot(work, updates[i]);
     }
   }
+  return i;
 }
 
 // Attaches the refs and runs the layout effects of everything in the list that comes

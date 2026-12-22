@@ -374,6 +374,103 @@ describe('ReactDOMResuming', () => {
     Scheduler.unstable_clearLog();
   });
 
+  describe('with many parents around what a paused render has to keep track of', () => {
+    const COUNT = 50;
+    const set = {};
+
+    // Interrupts a transition, and returns how often `method` was called for that. Times
+    // would depend on the machine.
+    async function countCalls(prototype, method, depth, renderItem, expected) {
+      function Slow({name, page}) {
+        Scheduler.log('Slow ' + name);
+        return null;
+      }
+      function App() {
+        const [page, setPage] = useState(0);
+        const [text, setText] = useState('');
+        set.page = setPage;
+        set.text = setText;
+        let items = Array.from({length: COUNT}, (_, i) =>
+          renderItem(i, page, text),
+        );
+        for (let i = 0; i < depth; i++) {
+          items = <div>{items}</div>;
+        }
+        return (
+          <>
+            {items}
+            <Slow name="1" page={page} />
+            <Slow name="2" page={page} />
+          </>
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      Scheduler.unstable_clearLog();
+      let calls;
+      await act(async () => {
+        startTransition(() => set.page(1));
+        await waitFor(['Slow 1']);
+        const spy = jest.spyOn(prototype, method);
+        try {
+          ReactDOM.flushSync(() => set.text('typed'));
+          calls = spy.mock.calls.length;
+        } finally {
+          spy.mockRestore();
+        }
+      });
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe(expected.repeat(COUNT));
+      await act(() => root.unmount());
+      return calls;
+    }
+
+    it('only goes to each of them once for all classes that render', async () => {
+      class Item extends React.Component {
+        render() {
+          return this.props.text + this.props.page;
+        }
+      }
+      const renderItem = (i, page, text) => (
+        <Item key={i} page={page} text={text} />
+      );
+      const count = depth =>
+        countCalls(WeakMap.prototype, 'get', depth, renderItem, 'typed1');
+      const calls = await count(20);
+      expect(calls).toBeGreaterThan(0);
+      expect((await count(80)) - calls).toBeLessThan(60 * 10);
+    });
+
+    it('only goes to each of them once for all boundaries that suspended', async () => {
+      let resolve;
+      let promise;
+      function Data() {
+        return React.use(promise);
+      }
+      const renderItem = (i, page, text) => (
+        <Suspense key={i} fallback={text + page}>
+          {page === 1 ? <Data /> : null}
+        </Suspense>
+      );
+      const count = async depth => {
+        promise = new Promise(r => (resolve = r));
+        const result = await countCalls(
+          WeakSet.prototype,
+          'add',
+          depth,
+          renderItem,
+          // The transition still waits.
+          '',
+        );
+        await act(() => resolve(''));
+        return result;
+      };
+      const calls = await count(20);
+      expect(calls).toBeGreaterThan(0);
+      expect((await count(80)) - calls).toBeLessThan(60 * 10);
+    });
+  });
+
   // Reads the children of a fragment in every effect, and compares them with the page.
   function createFragmentReader() {
     let instance = null;

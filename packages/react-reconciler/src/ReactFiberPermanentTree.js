@@ -51,7 +51,7 @@ import {
   ViewTransitionComponent,
 } from './ReactWorkTags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
-import {UnchangedMode, HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
+import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 import {
   hasContextChanged as hasLegacyContextChanged,
   isContextProvider as isLegacyContextProvider,
@@ -230,16 +230,7 @@ function settleChildren(
     let kept: Fiber = child;
     if (childPermanent !== null) {
       kept = childPermanent;
-      if ((child.mode & UnchangedMode) !== NoMode) {
-        // Only its place in the list can be different.
-        childPermanent.index = child.index;
-        childPermanent.alternate = null;
-        if (enableOptimisticKey) {
-          childPermanent.key = child.key;
-        }
-      } else {
-        settle(child, childPermanent, depth);
-      }
+      settle(child, childPermanent, depth);
     }
     kept.return = permanent;
     if (previous === null) {

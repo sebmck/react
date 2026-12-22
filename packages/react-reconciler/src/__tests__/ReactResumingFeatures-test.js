@@ -198,7 +198,83 @@ describe('ReactResumingFeatures', () => {
     expect(root).toMatchRenderedOutput('[x]ALazyB');
   });
 
-  it('keeps a memo component that its own comparison accepts', async () => {
+  // The comparison ignores the input, like one that ignores an inline event handler. It's
+  // only told about props that are on the page, so what was interrupted can't count.
+  describe('if the comparison of a memo component ignores a prop', () => {
+    let compared;
+    let Row;
+
+    beforeEach(() => {
+      compared = [];
+      Row = React.memo(
+        ({text, input}) => <Text text={text + input} />,
+        (prev, next) => {
+          compared.push(prev.text + prev.input);
+          return prev.text === next.text;
+        },
+      );
+    });
+
+    async function interrupt(renderRows) {
+      function App() {
+        const [state, setState] = useState({input: 'x', page: 0});
+        set.state = setState;
+        return renderRows(state);
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      Scheduler.unstable_clearLog();
+      startTransition(() => set.state(s => ({...s, page: 1})));
+      await waitFor(['A1x', 'B1x']);
+      ReactNoop.flushSync(() => set.state(s => ({...s, input: 'y'})));
+      Scheduler.unstable_clearLog();
+      await waitForAll(['A1y', 'B1y', 'C1y']);
+      // None of these were ever on the page.
+      expect(compared.filter(props => props.endsWith('1x'))).toEqual([]);
+      return root;
+    }
+
+    it('updates with the latest value', async () => {
+      const root = await interrupt(({input, page}) =>
+        ['A', 'B', 'C'].map(name => (
+          <Row key={name} text={name + page} input={input} />
+        )),
+      );
+      expect(root).toMatchRenderedOutput('A1yB1yC1y');
+    });
+
+    it('updates with the latest value inside of other elements', async () => {
+      const root = await interrupt(({input, page}) => (
+        <div>
+          {['A', 'B', 'C'].map(name => (
+            <p key={name}>
+              <Row text={name + page} input={input} />
+            </p>
+          ))}
+        </div>
+      ));
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <p>A1y</p>
+          <p>B1y</p>
+          <p>C1y</p>
+        </div>,
+      );
+    });
+
+    it('mounts with the latest value', async () => {
+      const root = await interrupt(({input, page}) =>
+        page === 0
+          ? null
+          : ['A', 'B', 'C'].map(name => (
+              <Row key={name} text={name + page} input={input} />
+            )),
+      );
+      expect(root).toMatchRenderedOutput('A1yB1yC1y');
+    });
+  });
+
+  it('keeps a memo component with its own comparison if its props are the same', async () => {
     const Row = React.memo(
       ({text}) => <Text text={text} />,
       (prev, next) => prev.text === next.text,
@@ -207,8 +283,7 @@ describe('ReactResumingFeatures', () => {
       const [state, setState] = useState({input: '', page: 0});
       set.state = setState;
       return ['A', 'B', 'C'].map(name => (
-        // The object is a different one every time.
-        <Row key={name} text={name + state.page} extra={{}} />
+        <Row key={name} text={name + state.page} />
       ));
     }
     const root = ReactNoop.createRoot();

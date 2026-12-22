@@ -135,7 +135,12 @@ import {
   getPermanentFiber,
   isSameNode,
 } from './ReactFiberPermanentFiber';
-import {markDidReadStore, getKeptMemoCache} from './ReactFiberPausedRender';
+import {
+  markDidReadStore,
+  getKeptMemoCache,
+  currentRenderId,
+  lastUncommittedRenderId,
+} from './ReactFiberPausedRender';
 import {now} from './Scheduler';
 import {
   getThenablesFromState,
@@ -177,6 +182,8 @@ export type UpdateQueue<S, A> = {
   dispatch: (A => mixed) | null,
   lastRenderedReducer: ((S, A) => S) | null,
   lastRenderedState: S | null,
+  // The render that this state is from.
+  lastRenderId: number,
 };
 
 let didWarnAboutMismatchedHooksForComponent;
@@ -1340,6 +1347,7 @@ function mountReducer<S, I, A>(
     dispatch: null,
     lastRenderedReducer: reducer,
     lastRenderedState: initialState as any,
+    lastRenderId: currentRenderId,
   };
   hook.queue = queue;
   const dispatch: Dispatch<A> = (queue.dispatch = dispatchReducerAction.bind(
@@ -1671,6 +1679,7 @@ function updateReducerImpl<S, A>(
     hook.baseQueue = newBaseQueueLast;
 
     queue.lastRenderedState = newState;
+    queue.lastRenderId = currentRenderId;
   }
 
   if (baseQueue === null) {
@@ -1758,6 +1767,7 @@ function rerenderReducer<S, I, A>(
     }
 
     queue.lastRenderedState = newState;
+    queue.lastRenderId = currentRenderId;
 
     // dispatchSetState computes the next state eagerly from
     // `lastRenderedState` if neither fiber has lanes: then the queue is
@@ -2072,6 +2082,7 @@ function mountStateImpl<S>(initialState: (() => S) | S): Hook {
     dispatch: null,
     lastRenderedReducer: basicStateReducer,
     lastRenderedState: initialState as any,
+    lastRenderId: currentRenderId,
   };
   hook.queue = queue;
   return hook;
@@ -2116,6 +2127,7 @@ function mountOptimistic<S, A>(
     // Optimistic state does not use the eager update optimization.
     lastRenderedReducer: null,
     lastRenderedState: null,
+    lastRenderId: 0,
   };
   hook.queue = queue;
   // This is different than the normal setState function.
@@ -2543,6 +2555,7 @@ function mountActionState<S, P>(
     dispatch: null as any,
     lastRenderedReducer: actionStateReducer,
     lastRenderedState: initialState,
+    lastRenderId: 0,
   };
   stateHook.queue = stateQueue;
   const setState: Dispatch<S | Awaited<S>> = dispatchSetState.bind(
@@ -3508,6 +3521,7 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
     dispatch: null as any,
     lastRenderedReducer: basicStateReducer,
     lastRenderedState: NoPendingHostTransition,
+    lastRenderId: 0,
   };
 
   const stateHook: Hook = {
@@ -3531,6 +3545,7 @@ function ensureFormComponentIsStateful(formFiber: Fiber) {
     dispatch: null as any,
     lastRenderedReducer: basicStateReducer,
     lastRenderedState: initialResetState,
+    lastRenderId: 0,
   };
   const resetStateHook: Hook = {
     memoizedState: initialResetState,
@@ -3818,11 +3833,16 @@ function dispatchSetStateInternal<S, A>(
       // append this update ahead of it. See bailoutHooks, which keeps those
       // lanes when a component bails out.
       const lastRenderedReducer = queue.lastRenderedReducer;
-      const committedHook = findCommittedHook(current, queue);
+      // Usually the last render has committed. A component can have many hooks, so this
+      // only looks for the right one if it may not have.
+      const didCommit = queue.lastRenderId > lastUncommittedRenderId;
+      const committedHook = didCommit
+        ? null
+        : findCommittedHook(current, queue);
       if (
         lastRenderedReducer !== null &&
-        // It's still mounting.
-        committedHook !== null
+        // Otherwise, it's still mounting.
+        (didCommit || committedHook !== null)
       ) {
         let prevDispatcher = null;
         if (__DEV__) {
@@ -3830,7 +3850,10 @@ function dispatchSetStateInternal<S, A>(
           ReactSharedInternals.H = InvalidNestedHooksDispatcherOnUpdateInDEV;
         }
         try {
-          const currentState: S = committedHook.memoizedState;
+          const currentState: S =
+            committedHook !== null
+              ? committedHook.memoizedState
+              : (queue.lastRenderedState as any);
           const eagerState = lastRenderedReducer(currentState, action);
           // Stash the eagerly computed state, and the reducer used to compute
           // it, on the update object. If the reducer hasn't changed by the

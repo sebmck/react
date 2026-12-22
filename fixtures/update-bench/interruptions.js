@@ -9,6 +9,7 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  saveRuns,
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
@@ -102,6 +103,12 @@ async function main() {
     }
     console.log(isTyping ? 'Open a page while typing' : 'Open a page');
     builds.forEach((build, i) => printResults(build, rounds[i]));
+    saveRuns(
+      isTyping ? 'typing' : 'no typing',
+      builds,
+      // null if it took too long
+      rounds.map(results => results.map(result => result?.duration ?? null))
+    );
   }
   if (outputs.size > 1) {
     console.log('The builds rendered different output.');

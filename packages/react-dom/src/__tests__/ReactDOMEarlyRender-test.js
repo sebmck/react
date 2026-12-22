@@ -56,6 +56,65 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => root.render(<App />));
   }
 
+  it('keeps the state of an element that is added many times, in order', async () => {
+    let mounted = 0;
+    const Icon = () => React.useState(() => mounted++)[0] + ' ';
+    const icon = <Icon />;
+    const addRows = async count => {
+      mounted = 0;
+      await mount(
+        isOpen => (
+          <div>
+            <ul>
+              {isOpen
+                ? Array.from({length: count}, (_, i) => (
+                    <li key={i}>
+                      {/* The last one needs a fiber, so all of them begin again. */}
+                      {i === count - 1 ? <React.Suspense /> : icon}
+                    </li>
+                  ))
+                : null}
+            </ul>
+          </div>
+        ),
+        false,
+      );
+      // How many fibers these have to look at or move.
+      let entries = 0;
+      const methods = ['includes', 'indexOf', 'shift'];
+      const originals = methods.map(name => Array.prototype[name]);
+      methods.forEach((name, i) => {
+        // eslint-disable-next-line no-extend-native
+        Array.prototype[name] = function (...args) {
+          const first = this[0];
+          if (
+            typeof first === 'object' &&
+            first !== null &&
+            first.memoizedProps
+          ) {
+            entries += this.length;
+          }
+          return originals[i].apply(this, args);
+        };
+      });
+      try {
+        await act(() => ReactDOM.flushSync(() => setApp(true)));
+      } finally {
+        methods.forEach((name, i) => {
+          // eslint-disable-next-line no-extend-native
+          Array.prototype[name] = originals[i];
+        });
+      }
+      const expected = Array.from({length: count - 1}, (_, i) => i + ' ');
+      expect(container.textContent).toBe(expected.join(''));
+      expect(mounted).toBe(count - 1);
+      await act(() => root.render(null));
+      return entries;
+    };
+    const entries = await addRows(50);
+    expect(await addRows(100)).toBeLessThan(entries * 2.5 + 1);
+  });
+
   it('updates elements inside of nested components', async () => {
     const Inner = ({value}) => (
       <b title={value}>

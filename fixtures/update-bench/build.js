@@ -10,23 +10,32 @@
 //
 //   DEV=1   Make a development build.
 
-const {execFileSync} = require('child_process');
+const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const REPOSITORY = path.resolve(__dirname, '../..');
-const ENTRY_POINTS = 'react/index,react-dom/index,react-dom/client,scheduler';
+const ENTRY_POINTS =
+  'react/index,react/jsx,react/compiler-runtime,' +
+  'react-dom/index,react-dom/client,scheduler';
 
-function copy(from, to) {
-  fs.cpSync(from, to, {
-    recursive: true,
-    // node_modules links to the packages next to it. If these links pointed to
-    // this checkout, the build would have the wrong source.
-    verbatimSymlinks: true,
-    // Takes no space where the file system supports it.
-    mode: fs.constants.COPYFILE_FICLONE,
-  });
+// Copying node_modules takes minutes. This only makes a link for each package. The
+// ones of this repository are links already, to the folders next to node_modules, so
+// they lead to the source in the copy.
+function linkPackages(from, to) {
+  fs.mkdirSync(to, {recursive: true});
+  for (const entry of fs.readdirSync(from, {withFileTypes: true})) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (entry.isSymbolicLink()) {
+      fs.symlinkSync(fs.readlinkSync(source), target);
+    } else if (entry.name.startsWith('@')) {
+      linkPackages(source, target);
+    } else {
+      fs.symlinkSync(source, target);
+    }
+  }
 }
 
 // Lists the files of a commit, or those that are in the checkout now.
@@ -49,9 +58,16 @@ function copySource(folder, commit) {
   for (const file of new Set(files.split('\0'))) {
     // A file that was deleted can still be in the index.
     if (file !== '' && fs.existsSync(path.join(REPOSITORY, file))) {
-      copy(path.join(REPOSITORY, file), path.join(folder, file));
+      const target = path.join(folder, file);
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.cpSync(path.join(REPOSITORY, file), target, {verbatimSymlinks: true});
     }
   }
+}
+
+// On a Mac without Java, there's a `java` command that only says so.
+function hasJava() {
+  return spawnSync('java', ['-version']).status === 0;
 }
 
 function main() {
@@ -69,7 +85,7 @@ function main() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-build-'));
   try {
     copySource(folder, commit);
-    copy(
+    linkPackages(
       path.join(REPOSITORY, 'node_modules'),
       path.join(folder, 'node_modules')
     );
@@ -84,10 +100,23 @@ function main() {
       {
         cwd: folder,
         stdio: 'inherit',
-        env: {...process.env, RELEASE_CHANNEL: 'experimental'},
+        env: {
+          ...process.env,
+          RELEASE_CHANNEL: 'experimental',
+          NODE_OPTIONS: [
+            process.env.NODE_OPTIONS,
+            hasJava()
+              ? null
+              : `--require ${JSON.stringify(path.join(__dirname, 'closure-without-java.js'))}`,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        },
       }
     );
-    copy(path.join(folder, 'build/oss-experimental'), resultFolder);
+    fs.cpSync(path.join(folder, 'build/oss-experimental'), resultFolder, {
+      recursive: true,
+    });
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});
   }

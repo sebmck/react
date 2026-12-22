@@ -37,6 +37,7 @@ import type {
   OffscreenState,
   OffscreenQueue,
   OffscreenInstance,
+  OffscreenVisibility,
 } from './ReactFiberOffscreenComponent';
 import type {UpdateQueue} from './ReactFiberClassUpdateQueue';
 import type {RootState} from './ReactFiberRoot';
@@ -131,7 +132,6 @@ import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 import {
   mountChildFibers,
   reconcileChildFibers,
-  setCanStepOverUnchanged,
   cloneChildFibers,
   reconcileChildrenInPlace,
   validateSuspenseListChildren,
@@ -228,7 +228,6 @@ import {
 } from './ReactFiberHiddenContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {
-  hasChangedProvider,
   pushProvider,
   lazilyPropagateParentContextChanges,
   propagateParentContextChangesToDeferredTree,
@@ -302,7 +301,10 @@ import {
   createCapturedValueFromError,
   createCapturedValueAtFiber,
 } from './ReactCapturedValue';
-import {OffscreenVisible} from './ReactFiberOffscreenComponent';
+import {
+  OffscreenVisible,
+  OffscreenPassiveEffectsConnected,
+} from './ReactFiberOffscreenComponent';
 import {
   createClassErrorUpdate,
   initializeClassErrorUpdate,
@@ -386,8 +388,6 @@ export function reconcileChildren(
     ) {
       return;
     }
-    // Otherwise, something in the children may read it.
-    setCanStepOverUnchanged(!hasChangedProvider());
   }
   if (current === null) {
     // If this is a fresh new component that hasn't been rendered yet, we
@@ -413,7 +413,6 @@ export function reconcileChildren(
       nextChildren,
       renderLanes,
     );
-    setCanStepOverUnchanged(false);
   }
 }
 
@@ -740,6 +739,17 @@ function removeLanesExceptHiddenUpdates(
   return remainingLanes;
 }
 
+function createOffscreenInstance(
+  visibility: OffscreenVisibility,
+): OffscreenInstance {
+  return {
+    _visibility: visibility,
+    _pendingMarkers: null,
+    _retryCache: null,
+    _transitions: null,
+  };
+}
+
 function updateOffscreenComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -754,13 +764,20 @@ function updateOffscreenComponent(
   if (current === null && workInProgress.stateNode === null) {
     // We previously reset the work-in-progress.
     // We need to create a new Offscreen instance.
-    const primaryChildInstance: OffscreenInstance = {
-      _visibility: OffscreenVisible,
-      _pendingMarkers: null,
-      _retryCache: null,
-      _transitions: null,
-    };
-    workInProgress.stateNode = primaryChildInstance;
+    //
+    // Its effects are connected unless it mounts hidden, or in a hidden tree. This
+    // can't wait for the first passive effects of the tree, because nothing visits
+    // it until it has some, and by then it's too late to tell an update from a tree
+    // that appears.
+    const isConnected =
+      nextProps.mode !== 'hidden' &&
+      nextProps.mode !== 'unstable-defer-without-hiding' &&
+      !isCurrentTreeHidden();
+    workInProgress.stateNode = createOffscreenInstance(
+      isConnected
+        ? OffscreenVisible | OffscreenPassiveEffectsConnected
+        : OffscreenVisible,
+    );
   }
 
   if (
@@ -943,13 +960,9 @@ function bailoutOffscreenComponent(
     (current === null || current.tag !== OffscreenComponent) &&
     workInProgress.stateNode === null
   ) {
-    const primaryChildInstance: OffscreenInstance = {
-      _visibility: OffscreenVisible,
-      _pendingMarkers: null,
-      _retryCache: null,
-      _transitions: null,
-    };
-    workInProgress.stateNode = primaryChildInstance;
+    // This only bails out of content that mounts hidden, so that its effects aren't
+    // connected.
+    workInProgress.stateNode = createOffscreenInstance(OffscreenVisible);
   }
 
   return workInProgress.sibling;

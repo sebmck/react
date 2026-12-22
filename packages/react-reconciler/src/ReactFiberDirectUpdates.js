@@ -322,8 +322,9 @@ function mayChildrenReadChangedContext(fiber: Fiber, depth: number): boolean {
   return false;
 }
 
-// Whether there's a way to update this kind of node without a fiber.
-function canUpdateDirectly(fiber: Fiber): boolean {
+// An update can go through these without a fiber and without rendering them. What
+// renders is only in between.
+export function canPassThrough(fiber: Fiber): boolean {
   switch (fiber.tag) {
     case HostComponent:
     case HostPortal:
@@ -333,10 +334,16 @@ function canUpdateDirectly(fiber: Fiber): boolean {
     case ContextProvider:
     case SuspenseComponent:
     case ActivityComponent:
+    case OffscreenComponent:
       return true;
     default:
-      return isEarlyRenderedType(fiber);
+      return false;
   }
+}
+
+// Whether there's a way to update this kind of node without a fiber.
+function canUpdateDirectly(fiber: Fiber): boolean {
+  return canPassThrough(fiber) || isEarlyRenderedType(fiber);
 }
 
 // This is recursive, but a tree can be deeper than the stack. The same for what's added.
@@ -714,10 +721,7 @@ function updateMemo(
   didCompareProps = false;
   // If it finished before a pause, that's what these have to be the same as.
   const finishedProps = getEarlyRenderedProps(component);
-  if (
-    finishedProps !== null &&
-    (compare || shallowEqual)(finishedProps, nextProps)
-  ) {
+  if (finishedProps !== null && shallowEqual(finishedProps, nextProps)) {
     nextProps = finishedProps;
   }
   const status = updateElement(component, nextProps, nextRef, updates);
@@ -910,8 +914,15 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
   );
 }
 
+// Creating an element in these failed, for example because its type isn't a valid name.
+// They get a fiber, so that it fails again there, and the right boundary handles the error.
+export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
+
 function canChangeChildrenDirectly(parent: Fiber): boolean {
-  return getHostParentInList(parent, ownerOfList) !== null;
+  return (
+    getHostParentInList(parent, ownerOfList) !== null &&
+    !needsFiberToAdd.has(parent)
+  );
 }
 
 // The normal way to add a child warns if it has no key, or the same as another one.
@@ -945,10 +956,16 @@ function getKey(nextChild: any): any {
 }
 
 // Whether a node and the next child at an index are in the same place, by their keys if
-// they have one. They can still be of another type.
-function isSamePlace(child: Fiber, nextChild: any, index: number): boolean {
+// they have one. They can still be of another type. If there's only one next child, and
+// not in a list, it's the first one without a key, wherever that was.
+function isSamePlace(
+  child: Fiber,
+  nextChild: any,
+  index: number,
+  isList: boolean,
+): boolean {
   return child.key === null
-    ? child.index === index &&
+    ? (child.index === index || !isList) &&
         !rendersNothing(nextChild) &&
         nextChild !== '' &&
         getKey(nextChild) === null
@@ -1016,7 +1033,7 @@ function updateChildren(
       continue;
     }
     let existing = child;
-    if (child !== null && !isSamePlace(child, nextChild, i)) {
+    if (child !== null && !isSamePlace(child, nextChild, i, isList)) {
       if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
         // It's the same as the next one, whatever key that has.
         return NeedsFiber;
@@ -1029,13 +1046,16 @@ function updateChildren(
           return NeedsFiber;
         }
         existing = child.sibling;
-        while (existing !== null && !isSamePlace(existing, nextChild, i)) {
+        while (
+          existing !== null &&
+          !isSamePlace(existing, nextChild, i, isList)
+        ) {
           existing = existing.sibling;
         }
         // The ones before it are gone, unless they come later. Then they moved.
         while (existing !== null && child !== null && child !== existing) {
           for (let j = i + 1; j < count; j++) {
-            if (isSamePlace(child, nextChildren[j], j)) {
+            if (isSamePlace(child, nextChildren[j], j, isList)) {
               return NeedsFiber;
             }
           }

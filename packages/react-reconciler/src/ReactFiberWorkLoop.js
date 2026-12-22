@@ -139,7 +139,6 @@ import {
   popHydrationStateOnInterruptedWork,
 } from './ReactFiberHydrationContext';
 import {
-  UnchangedMode,
   NoMode,
   ProfileMode,
   StrictLegacyMode,
@@ -453,7 +452,6 @@ import {
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
-  isKeptFiber,
 } from './ReactFiberPausedRender';
 import {discardDirectUpdates} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
@@ -3339,9 +3337,6 @@ function performUnitOfWork(unitOfWork: Fiber): void {
     }
   }
 
-  // If it was, it's visited now.
-  unitOfWork.mode &= ~UnchangedMode;
-
   // The current, flushed, state of this fiber is the alternate. Ideally
   // nothing should rely on this, but relying on it here means that we don't
   // need an additional field on the work in progress.
@@ -3391,27 +3386,8 @@ function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
     // If this doesn't spawn new work, complete the current work.
     completeUnitOfWork(unitOfWork);
   } else {
-    const first = stepOverUnchanged(next);
-    if (first !== null) {
-      workInProgress = first;
-    } else {
-      completeUnitOfWork(unitOfWork);
-    }
+    workInProgress = next;
   }
-}
-
-// Returns the first one that has to be visited. If it was kept from before a pause,
-// it may have changed since.
-function stepOverUnchanged(fiber: Fiber | null): Fiber | null {
-  let node = fiber;
-  while (
-    node !== null &&
-    (node.mode & UnchangedMode) !== NoMode &&
-    !isKeptFiber(node)
-  ) {
-    node = node.sibling;
-  }
-  return node;
 }
 
 function replaySuspendedUnitOfWork(unitOfWork: Fiber): void {
@@ -3763,7 +3739,7 @@ function completeUnitOfWork(unitOfWork: Fiber): void {
       return;
     }
 
-    const siblingFiber = stepOverUnchanged(completedWork.sibling);
+    const siblingFiber = completedWork.sibling;
     if (siblingFiber !== null) {
       // If there is more work to do in this returnFiber, do that next.
       workInProgress = siblingFiber;

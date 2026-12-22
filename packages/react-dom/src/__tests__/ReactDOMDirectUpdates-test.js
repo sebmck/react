@@ -43,6 +43,33 @@ describe('ReactDOMDirectUpdates', () => {
 
   const render = element => act(() => root.render(element));
 
+  // How often an update looks at where the rows are. Times would depend on the machine.
+  async function countReadsOfRows(App, count) {
+    const list = document.createElement('div');
+    const listRoot = ReactDOMClient.createRoot(list);
+    await act(() => listRoot.render(<App count={count} value={0} />));
+    let reads = 0;
+    list.querySelectorAll('.row').forEach(node => {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      const fiber = node[key];
+      let index = fiber.index;
+      Object.defineProperty(fiber, 'index', {
+        get() {
+          reads++;
+          return index;
+        },
+        set(value) {
+          index = value;
+        },
+      });
+    });
+    await act(() => listRoot.render(<App count={count} value={1} />));
+    expect(reads).toBeGreaterThan(0);
+    return {reads, text: list.textContent};
+  }
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
@@ -574,6 +601,111 @@ describe('ReactDOMDirectUpdates', () => {
       'snapshot c0',
       'snapshot d0',
     ]);
+  });
+
+  it('only looks at each update once to call getSnapshotBeforeUpdate', async () => {
+    class Snapshot extends React.Component {
+      getSnapshotBeforeUpdate() {
+        return null;
+      }
+      componentDidUpdate() {}
+      render() {
+        return this.props.value;
+      }
+    }
+    const App = ({count, value}) => {
+      const items = Array.from({length: count}, (_, i) => i);
+      return (
+        <div>
+          {[
+            ...items.map(i => (
+              <p key={i} className="row">
+                <Snapshot value={value} />
+              </p>
+            )),
+            ...items.map(i => (
+              <React.Profiler key={-i - 1} id="fiber" onRender={() => {}}>
+                <Snapshot value={value} />
+              </React.Profiler>
+            )),
+          ]}
+        </div>
+      );
+    };
+
+    const {reads} = await countReadsOfRows(App, 20);
+    const twice = await countReadsOfRows(App, 40);
+    expect(twice.text).toBe('1'.repeat(80));
+    expect(twice.reads).toBeLessThan(reads * 2.5);
+  });
+
+  it('only goes through a list once if what is in it adds something too', async () => {
+    const App = ({count, value}) => {
+      const rows = Array.from({length: count}, (_, i) =>
+        i % 2 === 0 ? (
+          <li className="row">{value === 1 ? <b>a</b> : null}</li>
+        ) : value === 1 ? (
+          <li>b</li>
+        ) : null,
+      );
+      // Without keys, or adding several goes another way.
+      return <div>{React.createElement('ul', null, ...rows)}</div>;
+    };
+    const {reads} = await countReadsOfRows(App, 40);
+    const twice = await countReadsOfRows(App, 80);
+    expect(twice.text).toBe('ab'.repeat(40));
+    expect(twice.reads).toBeLessThan(reads * 2.5);
+  });
+
+  it('fails once in each parent if several elements cannot be created', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null
+          ? this.props.name + ' failed'
+          : this.props.children;
+      }
+    }
+    const Invalid = 'not a name';
+    const App = ({count, value}) => (
+      <Boundary name="outer">
+        <section>
+          <Boundary name="inner">
+            <div>
+              {Array.from({length: count}, (_, i) => (
+                <p key={i}>
+                  <i>
+                    <u>{value === 1 ? <Invalid /> : null}</u>
+                  </i>
+                </p>
+              ))}
+            </div>
+          </Boundary>
+          <b>{value}</b>
+        </section>
+      </Boundary>
+    );
+    const counts = [1, 2, 3, 10];
+    for (let i = 0; i < counts.length; i++) {
+      const count = counts[i];
+      await render(<App key={count} count={count} value={0} />);
+      const createElement = jest.spyOn(document, 'createElement');
+      let calls;
+      try {
+        await render(<App key={count} count={count} value={1} />);
+        calls = createElement.mock.calls.filter(([type]) => type === Invalid);
+      } finally {
+        createElement.mockRestore();
+      }
+      expect(container.innerHTML).toBe(
+        '<section>inner failed<b>1</b></section>',
+      );
+      // Once in each parent, and then where it's handled, and again without pausing.
+      expect(calls.length).toBeLessThanOrEqual(count + 2);
+    }
   });
 
   it('attaches the refs of added elements twice in StrictMode', async () => {
@@ -1318,5 +1450,55 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>2</p></div>');
     await act(() => root.render(<App count={null} />));
     expect(container.innerHTML).toBe('<div><p></p></div>');
+  });
+
+  it('keeps an element that becomes the only child, wherever it was', async () => {
+    const input = <input />;
+    const cases = [
+      // The next one is the same as the first one without a key.
+      [[null, input], input, true],
+      [[false, null, input], input, true],
+      [[null, input, null], input, true],
+      [[null, input, <b />], input, true],
+      [[<b key="b" />, input], input, true],
+      [<>{[null]}</>, input, false],
+      [[<b />, input], input, false],
+      [[null, <b />, input], input, false],
+      // In a list, the place matters.
+      [[null, input], [input], false],
+      [input, [null, input], false],
+      [input, [input, null], true],
+    ];
+    for (const [first, second, isKept] of cases) {
+      for (const Parent of [
+        'div',
+        ({children}) => <p>{children}</p>,
+        ({children}) => <p>{React.createElement('i', null, children)}</p>,
+      ]) {
+        const toChildren = value => (Array.isArray(value) ? value : [value]);
+        // Children in JSX are arguments, so that they don't need keys.
+        const render = value =>
+          React.createElement(
+            Parent,
+            null,
+            ...(value === first || Array.isArray(value)
+              ? toChildren(value)
+              : [value]),
+          );
+        const App = ({isSecond}) =>
+          isSecond && Array.isArray(second) && second.length === 1 ? (
+            <Parent children={second} />
+          ) : (
+            render(isSecond ? second : first)
+          );
+        await act(() => root.render(<App isSecond={false} />));
+        const before = container.querySelector('input');
+        await act(() => root.render(<App isSecond={true} />));
+        const after = container.querySelector('input');
+        expect(after).not.toBe(null);
+        expect(before === after).toBe(isKept);
+        await act(() => root.render(null));
+      }
+    }
   });
 });
