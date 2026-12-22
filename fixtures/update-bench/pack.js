@@ -46,7 +46,7 @@ function main() {
 
   buildInCopy(
     hash,
-    ['react/,react-dom/', '--type=NODE,BUN', '--release-channel=stable'],
+    ['react/,react-dom/', '--type=NODE,BUN,ESM', '--release-channel=stable'],
     {RELEASE_CHANNEL: 'stable'},
     build => {
       for (const name of PACKAGES) {
