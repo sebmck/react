@@ -29,6 +29,11 @@ const {selectShard, writeShardTimings} = require('./sharding');
 const {asyncRimRaf} = require('./utils');
 const codeFrame = require('@babel/code-frame').default;
 const Wrappers = require('./wrappers');
+const {
+  isESModuleOfApp,
+  addExports,
+  writeESModuleEntries,
+} = require('./es-modules');
 const commonjs = require('@rollup/plugin-commonjs');
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
@@ -374,7 +379,7 @@ function getPlugins(
     const isProfiling = isProfilingBundleType(bundleType);
 
     const needsMinifiedByClosure =
-      bundleType !== ESM_PROD &&
+      (bundleType !== ESM_PROD || usesRolldown(bundle, bundleType)) &&
       bundleType !== ESM_DEV &&
       // TODO(@poteto) figure out ICE in closure compiler for eslint-plugin-react-hooks (ts)
       bundle.tsconfig == null;
@@ -519,6 +524,12 @@ function getPlugins(
           trailingComma: 'none',
           bracketSpacing: true,
         }),
+      usesRolldown(bundle, bundleType) && {
+        name: 'exports-of-es-modules',
+        renderChunk(source) {
+          return addExports(source, bundle.entry);
+        },
+      },
       {
         name: 'license-and-signature-header',
         renderChunk(source) {
@@ -645,6 +656,12 @@ function resolveEntryFork(resolvedEntry, isFBBundle, isDev) {
   return resolvedEntry;
 }
 
+// Bundles move from Rollup to Rolldown one kind at a time. Both take the same
+// plugins.
+function usesRolldown(bundle, bundleType) {
+  return bundleType === ESM_PROD && isESModuleOfApp(bundle);
+}
+
 async function createBundle(bundle, bundleType) {
   const filename = getFilename(bundle, bundleType);
   const logKey =
@@ -752,8 +769,13 @@ async function createBundle(bundle, bundleType) {
   } else {
     console.log(`${chalk.bgYellow.black(' BUILDING ')} ${logKey}`);
     try {
-      const result = await rollup.rollup(rollupConfig);
-      await result.write(rollupOutputOptions);
+      if (usesRolldown(bundle, bundleType)) {
+        await buildWithRolldown(rollupConfig, mainOutputPath, format);
+        writeESModuleEntries(mainOutputPath, bundle.entry);
+      } else {
+        const result = await rollup.rollup(rollupConfig);
+        await result.write(rollupOutputOptions);
+      }
     } catch (error) {
       console.log(`${chalk.bgRed.black(' OH NOES! ')} ${logKey}\n`);
       handleRollupError(error);
@@ -761,6 +783,27 @@ async function createBundle(bundle, bundleType) {
     }
     console.log(`${chalk.bgGreen.black(' COMPLETE ')} ${logKey}\n`);
   }
+}
+
+async function buildWithRolldown(rollupConfig, outputPath, format) {
+  const {rolldown} = await import('rolldown');
+  const result = await rolldown({
+    input: rollupConfig.input,
+    treeshake: rollupConfig.treeshake,
+    external: rollupConfig.external,
+    onwarn: rollupConfig.onwarn,
+    plugins: rollupConfig.plugins,
+    // Rolldown can resolve and replace without plugins. But the bundles that
+    // still use Rollup need the plugins, and both should do the same.
+    checks: {preferBuiltinFeature: false, bundlerTimings: false},
+  });
+  await result.write({
+    file: outputPath,
+    format,
+    // React's own comments are only useful in its source.
+    comments: {legal: true, annotation: true, jsdoc: false},
+  });
+  await result.close();
 }
 
 function handleRollupWarning(warning) {

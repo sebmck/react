@@ -207,9 +207,7 @@ async function findProblems(browser, url, prepare) {
     if (result.updated !== EXPECTED_UPDATE) {
       problems.push(`flushSync didn't work: ${result.updated}`);
     }
-    for (const name of result.different) {
-      problems.push(`Another copy of React: ${name}`);
-    }
+    problems.push(...result.problems);
     if (result.loaded.length !== 2) {
       problems.push(
         'It should load one file of react and of react-dom/client.'
