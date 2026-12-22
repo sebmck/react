@@ -437,11 +437,15 @@ function replayChangeEvent(target: EventTarget): void {
   if (element.nodeName === 'INPUT') {
     if (element.type === 'checkbox' || element.type === 'radio') {
       // Checkboxes always fire a click event regardless of how the change was made.
+      // The browser also changes the checkbox then, and fires the other events. So
+      // first go back to how it was, or that would undo what the user did.
+      element.checked = !element.checked;
       const EventCtr =
-        typeof PointerEvent === 'function' ? PointerEvent : Event;
-      target.dispatchEvent(new EventCtr('click', {bubbles: true}));
-      // For checkboxes the input event uses the Event constructor instead of InputEvent.
-      target.dispatchEvent(new Event('input', {bubbles: true}));
+        typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+      target.dispatchEvent(
+        new EventCtr('click', {bubbles: true, cancelable: true}),
+      );
+      return;
     } else {
       if (typeof InputEvent === 'function') {
         target.dispatchEvent(new InputEvent('input', {bubbles: true}));
@@ -470,10 +474,12 @@ function replayUnblockedEvents() {
   queuedPointers.forEach(attemptReplayContinuousQueuedEventInMap);
   queuedPointerCaptures.forEach(attemptReplayContinuousQueuedEventInMap);
   if (enableHydrationChangeEvent) {
-    for (let i = 0; i < queuedChangeEventTargets.length; i++) {
-      replayChangeEvent(queuedChangeEventTargets[i]);
+    // An event can hydrate more, and then this runs again before the first is done.
+    let target = queuedChangeEventTargets.shift();
+    while (target !== undefined) {
+      replayChangeEvent(target);
+      target = queuedChangeEventTargets.shift();
     }
-    queuedChangeEventTargets.length = 0;
   }
 }
 

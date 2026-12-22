@@ -112,7 +112,7 @@ export const enableFizzBlockingRender = __EXPERIMENTAL__; // rel="expect"
 
 export const enableSrcObject: boolean = true;
 
-export const enableHydrationChangeEvent = __EXPERIMENTAL__;
+export const enableHydrationChangeEvent: boolean = true;
 
 export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
 

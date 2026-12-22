@@ -13,6 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
+import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 let didWarnValueDefaultValue;
 
@@ -204,7 +205,7 @@ export function hydrateSelect(
       }
     }
   }
-  if (changed) {
+  if (changed && wasChangedBeforeHydration(node)) {
     // If the current selection is different than our initial that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);

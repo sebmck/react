@@ -8,6 +8,7 @@
  */
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
+import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
 type ValueTracker = {
   getValue(): string,
@@ -154,8 +155,14 @@ export function trackHydrated(
     // eslint-disable-next-line react-internal/safe-string-coercion
     '' + // $FlowFixMe[prop-missing]
     (node[valueField] as any);
-  node._valueTracker = trackValueOnNode(node, valueField, expectedValue);
-  return currentValue !== expectedValue;
+  const changed =
+    currentValue !== expectedValue && wasChangedBeforeHydration(node);
+  node._valueTracker = trackValueOnNode(
+    node,
+    valueField,
+    changed ? expectedValue : currentValue,
+  );
+  return changed;
 }
 
 export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
