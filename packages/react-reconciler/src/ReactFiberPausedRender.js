@@ -17,6 +17,7 @@ import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 import {
   disableLegacyContext,
   enableProfilerTimer,
+  enableSpeculativeChildren,
   enableViewTransition,
 } from 'shared/ReactFeatureFlags';
 
@@ -159,6 +160,9 @@ export type PausedRender = {
   memoCaches: Map<Fiber, Array<Array<any>>>,
   // Whether something threw an error, or something changed that isn't tracked.
   mustStartOver: boolean,
+  // Components that suspended, but whose children rendered anyway. Once is enough to
+  // start their requests, no matter how often the component suspends again.
+  speculated: Set<Fiber>,
 };
 
 type SuspenseBoundaryCheckpoint = {
@@ -255,6 +259,7 @@ export function getAttempt(): PausedRender {
       behindFallback: new Map(),
       memoCaches: new Map(),
       mustStartOver: false,
+      speculated: enableSpeculativeChildren ? new Set() : (null as any),
     };
   }
   return attempt;
@@ -546,6 +551,10 @@ export function pauseRender(
   const {incomplete, notStarted, deletions, boundaries, boundariesToRestart} =
     paused;
   if (next !== null) {
+    if (enableSpeculativeChildren) {
+      // It may not have gotten to all of their children.
+      paused.speculated.clear();
+    }
     if (!keptFibers.has(next)) {
       notStarted.add(next);
     }

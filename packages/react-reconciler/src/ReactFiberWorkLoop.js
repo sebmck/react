@@ -54,6 +54,7 @@ import {
   enableTransitionTracing,
   disableLegacyContext,
   alwaysThrottleRetries,
+  enableSpeculativeChildren,
   enableSuspenseThrottleConfig,
   enableInfiniteRenderLoopDetection,
   enableInfiniteRenderLoopDetectionForceThrow,
@@ -239,6 +240,7 @@ import {
 import {requestCurrentTransition} from './ReactFiberTransition';
 import {
   SelectiveHydrationException,
+  bailoutOnAlreadyFinishedWork,
   beginWork,
   replayFunctionComponent,
   pushResumedWork,
@@ -512,6 +514,10 @@ let workInProgressRootDidSkipSuspendedSiblings: boolean = false;
 // This tells us whether or not we should render the siblings after
 // something suspends.
 let workInProgressRootIsPrerendering: boolean = false;
+
+// The outermost suspended component whose children render anyway, as if it had
+// returned the same as last time. Nothing below it commits. It only starts requests.
+let workInProgressSpeculativeParent: Fiber | null = null;
 
 // Whether a ping listener was attached during this render. This is slightly
 // different that whether something suspended, because we don't add multiple
@@ -2458,6 +2464,9 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   workInProgressSuspendedReason = NotSuspended;
   workInProgressThrownValue = null;
   workInProgressRootDidSkipSuspendedSiblings = false;
+  if (enableSpeculativeChildren) {
+    workInProgressSpeculativeParent = null;
+  }
   if (enableSuspenseThrottleConfig) {
     workInProgressRootPrewarmTime = 0;
     workInProgressRootHasSuspenseListRetry = false;
@@ -3535,6 +3544,19 @@ function throwAndUnwindWorkLoop(
   resetSuspendedWorkLoopOnUnwind(unitOfWork);
   markThrew(unitOfWork, suspendedReason !== SuspendedOnError);
 
+  if (enableSpeculativeChildren && workInProgressSpeculativeParent !== null) {
+    // Its parent may not render it again, or render it with other props. So don't
+    // show a fallback or report an error, and don't render again for its data.
+    unitOfWork.flags |= Incomplete;
+    if (
+      suspendedReason === SuspendedOnError ||
+      !beginSpeculativeChildren(unitOfWork)
+    ) {
+      unwindUnitOfWork(unitOfWork, false);
+    }
+    return;
+  }
+
   const returnFiber = unitOfWork.return;
   try {
     // Find and mark the nearest Suspense or error boundary that can handle
@@ -3613,6 +3635,11 @@ function throwAndUnwindWorkLoop(
     } else {
       // This is a prerender. Don't skip the siblings.
       skipSiblings = false;
+      if (enableSpeculativeChildren && beginSpeculativeChildren(unitOfWork)) {
+        // It unwinds after its children.
+        workInProgressSpeculativeParent = unitOfWork;
+        return;
+      }
     }
 
     unwindUnitOfWork(unitOfWork, skipSiblings);
@@ -3627,6 +3654,35 @@ function throwAndUnwindWorkLoop(
     // go instead of buffering mutations until the end. Though it's unclear if
     // this particular path is how that would be implemented.
     completeUnitOfWork(unitOfWork);
+  }
+}
+
+// When a component suspends during an update, its children are still those of the last
+// time. Go through them as if it had bailed out: only what has an update or reads a
+// changed context renders. Returns whether there's anything to do.
+function beginSpeculativeChildren(unitOfWork: Fiber): boolean {
+  const current = unitOfWork.alternate;
+  if (current === null || getAttempt().speculated.has(current)) {
+    return false;
+  }
+  switch (unitOfWork.tag) {
+    case FunctionComponent:
+    case ForwardRef:
+    case SimpleMemoComponent: {
+      getAttempt().speculated.add(current);
+      const child = bailoutOnAlreadyFinishedWork(
+        current,
+        unitOfWork,
+        entangledRenderLanes,
+      );
+      if (child === null) {
+        return false;
+      }
+      workInProgress = child;
+      return true;
+    }
+    default:
+      return false;
   }
 }
 
@@ -3830,6 +3886,12 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
     // of the node being unwound, we should be able to reset node itself as we
     // unwind the stack. Saves an additional null check.
     markUnwound(incompleteWork, skipSiblings);
+    if (
+      enableSpeculativeChildren &&
+      incompleteWork === workInProgressSpeculativeParent
+    ) {
+      workInProgressSpeculativeParent = null;
+    }
     const returnFiber = incompleteWork.return;
     if (returnFiber !== null) {
       // Mark the parent fiber as incomplete and clear its subtree flags.

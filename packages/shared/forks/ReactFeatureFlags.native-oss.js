@@ -15,6 +15,7 @@ import typeof * as ExportsType from './ReactFeatureFlags.native-oss';
 // -----------------------------------------------------------------------------
 // All flags
 // -----------------------------------------------------------------------------
+export const enableSpeculativeChildren: boolean = false;
 export const alwaysThrottleRetries: boolean = false;
 export const disableClientCache: boolean = true;
 export const disableCommentsAsDOMContainers: boolean = true;

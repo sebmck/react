@@ -4568,4 +4568,4 @@ function beginWork(
   );
 }
 
-export {beginWork};
+export {beginWork, bailoutOnAlreadyFinishedWork};

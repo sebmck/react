@@ -121,6 +121,10 @@ export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
 // unstable_throttle={ms}>`.
 export const enableSuspenseThrottleConfig = __EXPERIMENTAL__;
 
+// When a component suspends during an update, render the children it had before, so
+// that their requests don't wait for its data.
+export const enableSpeculativeChildren: boolean = false;
+
 export const enableOptimisticKey = __EXPERIMENTAL__;
 
 /**
