@@ -68,6 +68,67 @@ describe('ReactResumingFallback', () => {
     expect(seen).toEqual([1]);
   });
 
+  it('shows what mounted in an element that was created again before it suspended', async () => {
+    let resolve;
+    const promise = new Promise(_resolve => (resolve = _resolve));
+    let isWaiting = false;
+    function Data() {
+      return isWaiting ? React.use(promise) : 'no data';
+    }
+    function Slow({name}) {
+      Scheduler.log(name);
+      return null;
+    }
+    const kept = <b>kept</b>;
+    let setText;
+    let setIsOpen;
+    function App() {
+      const [text, _setText] = React.useState('');
+      const [isOpen, _setIsOpen] = React.useState(false);
+      setText = _setText;
+      setIsOpen = _setIsOpen;
+      return (
+        <>
+          <i>{text}</i>
+          {isOpen ? (
+            <section>
+              <React.Suspense fallback="loading">
+                {kept}
+                <Data />
+              </React.Suspense>
+            </section>
+          ) : null}
+          {isOpen ? [1, 2, 3].map(i => <Slow key={i} name={i} />) : null}
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    React.startTransition(() => setIsOpen(true));
+    // The section is finished now, with everything in it.
+    await waitFor([1, 2]);
+    isWaiting = true;
+    // This creates it again, but not what's in the boundary.
+    ReactNoop.flushSync(() => setText('typed'));
+    await act(() => {});
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <>
+        <i>typed</i>
+        <section>loading</section>
+      </>,
+    );
+    await act(() => resolve('data'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <i>typed</i>
+        <section>
+          <b>kept</b>data
+        </section>
+      </>,
+    );
+  });
+
   it('keeps what mounted next to something that suspended', async () => {
     let resolve;
     const data = new Promise(_resolve => (resolve = _resolve));
