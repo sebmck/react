@@ -3528,6 +3528,20 @@ function throwAndUnwindWorkLoop(
     // throws an error. A weird edge case. There's a regression test for this.
     // To prevent an infinite loop, bubble the error up to the next parent.
     if (returnFiber !== null) {
+      unwindInterruptedWork(
+        unitOfWork.alternate,
+        unitOfWork,
+        workInProgressRootRenderLanes,
+      );
+      if (returnFiber.tag === HostRoot) {
+        // The root can't handle any error, so this one is fatal. That doesn't
+        // unwind the root, because usually it completed before.
+        unwindInterruptedWork(
+          returnFiber.alternate,
+          returnFiber,
+          workInProgressRootRenderLanes,
+        );
+      }
       workInProgress = returnFiber;
       throw error;
     } else {
@@ -3624,7 +3638,6 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
   // has no siblings nor a parent, we set it to null. Usually this is
   // handled by `completeUnitOfWork` or `unwindWork`, but since we're
   // intentionally not calling those, we need set it here.
-  // TODO: Consider calling `unwindWork` to pop the contexts.
   workInProgress = null;
 }
 
