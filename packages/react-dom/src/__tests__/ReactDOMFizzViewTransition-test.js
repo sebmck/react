@@ -747,4 +747,61 @@ describe('ReactDOMFizzViewTransition', () => {
     expect(applied.get('fbC')).toBe('skeleton-exit');
     expect(applied.get('fbD')).toBe('skeleton-exit-deep');
   });
+
+  // Regression test for https://github.com/react/react/issues/37652
+  // @gate enableViewTransition
+  it('restores the name and class that an element had before a streaming reveal', async () => {
+    const applied = [];
+    document.startViewTransition = function ({update}) {
+      const {style} = container.querySelector('#fallback');
+      applied.push(style.viewTransitionClass);
+      update();
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        skipTransition() {},
+        types: [],
+      };
+    };
+    if (!global.window.CSS) {
+      global.window.CSS = {escape: s => s};
+    }
+    Object.defineProperty(document, 'fonts', {
+      value: {status: 'loaded', ready: Promise.resolve()},
+      configurable: true,
+    });
+    global.window.Element.prototype.getBoundingClientRect = function () {
+      return {left: 0, top: 0, width: 100, height: 20, right: 100, bottom: 20};
+    };
+
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    function Content() {
+      return React.use(promise);
+    }
+    await serverAct(async () => {
+      const {pipe} = ReactDOMFizzServer.renderToPipeableStream(
+        <div>
+          <Suspense
+            fallback={
+              <ViewTransition exit="page-exit">
+                <div id="fallback">Loading</div>
+              </ViewTransition>
+            }>
+            <Content />
+          </Suspense>
+        </div>,
+      );
+      pipe(writable);
+    });
+    // JSDOM doesn't know these properties, so they can't be in the HTML.
+    const {style} = container.querySelector('#fallback');
+    style.viewTransitionName = 'authored-name';
+    style.viewTransitionClass = 'authored-class';
+    await serverAct(() => resolve(<p>Content</p>));
+
+    expect(applied).toEqual(['page-exit']);
+    expect(style.viewTransitionName).toBe('authored-name');
+    expect(style.viewTransitionClass).toBe('authored-class');
+  });
 });
