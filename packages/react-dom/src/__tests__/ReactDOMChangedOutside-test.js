@@ -388,6 +388,27 @@ describe('ReactDOMChangedOutside', () => {
     expect(container.innerHTML).toBe('');
   });
 
+  it('updates an <output> after its form was reset', async () => {
+    let setCount;
+    function App() {
+      const [count, set] = React.useState(1);
+      setCount = set;
+      return (
+        <form>
+          <output>
+            {count} of {count + 1}
+          </output>
+        </form>
+      );
+    }
+    await render(<App />);
+    // The browser replaces everything in an <output> by a single text then.
+    container.firstChild.reset();
+    await act(() => setCount(5));
+    expect(container.querySelector('output').textContent).toBe('5 of 6');
+    expect(errors).toEqual([]);
+  });
+
   it('unmounts a translated root', async () => {
     await render('Hello');
     translators.Chrome(container);
