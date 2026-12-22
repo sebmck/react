@@ -28,7 +28,10 @@ import {
   canMoveInitialChildren,
   HostTransitionContext,
 } from './ReactFiberConfig';
-import {isContextProvider as isLegacyContextProvider} from './ReactFiberLegacyContext';
+import {
+  hasContextChanged as hasLegacyContextChanged,
+  isContextProvider as isLegacyContextProvider,
+} from './ReactFiberLegacyContext';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   PermanentFiberId,
@@ -171,6 +174,9 @@ let lastRenderId: number = 0;
 export let currentRenderId: number = 0;
 // Without the ones that they're entangled with.
 export let currentRootRenderLanes: Lanes = NoLanes;
+
+// Whether there's a ViewTransition anywhere in the root.
+export let hasViewTransitions: boolean = false;
 
 // Whether this can commit as a view transition. An element that renders the same can
 // still move because of what's around it, and that's animated. So then it counts as an
@@ -624,10 +630,11 @@ export function startRender(
 ): PausedRender | null {
   currentRenderId = ++lastRenderId;
   currentRootRenderLanes = lanes;
-  mayAnimateMoves =
+  hasViewTransitions =
     enableViewTransition &&
-    (root.current.mode & HasViewTransitionMode) !== NoMode &&
-    includesOnlyViewTransitionEligibleLanes(lanes);
+    (root.current.mode & HasViewTransitionMode) !== NoMode;
+  mayAnimateMoves =
+    hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
 
   currentRoot = root;
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);
@@ -1345,6 +1352,25 @@ export function getKeptMemoCache(
     : undefined;
 }
 
+// What a render worked on can be removed before it continues. Then it would never have
+// looked at the nodes around it.
+function hasNothingLeftToDo(
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  const current = workInProgress.alternate;
+  return (
+    current !== null &&
+    workInProgress.child !== current.child &&
+    !includesSomeLane(current.lanes | current.childLanes, renderLanes) &&
+    workInProgress.pendingProps === current.memoizedProps &&
+    workInProgress.memoizedState === current.memoizedState &&
+    workInProgress.ref === current.ref &&
+    !hasChangedProvider() &&
+    !hasLegacyContextChanged()
+  );
+}
+
 // Called for each unit of work. The lanes can be others than when it was paused.
 export function getResumedWorkStatus(
   workInProgress: Fiber,
@@ -1383,6 +1409,10 @@ export function getResumedWorkStatus(
       collectChildrenToReuse(workInProgress);
     }
     renderedAt.set(workInProgress, lastChange);
+    return RenderFromCurrent;
+  }
+  if (hasNothingLeftToDo(workInProgress, renderLanes)) {
+    // It bails out, and drops what it had.
     return RenderFromCurrent;
   }
   if (!isIncomplete && (changes === undefined || changes.below <= since)) {

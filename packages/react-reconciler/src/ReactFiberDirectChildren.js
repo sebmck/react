@@ -121,6 +121,10 @@ export const CanRemoveWithEffects = 2;
 // Whether something can be removed without a fiber around it, and whether something has
 // to be told about it.
 export function getRemovalKind(fiber: Fiber): RemovalKind {
+  if ((fiber.lanes | fiber.childLanes) !== NoLanes) {
+    // Its parents have to forget these updates.
+    return CannotRemove;
+  }
   let kind: RemovalKind =
     fiber.ref !== null || (fiber.flags & StaticMask) !== NoFlags
       ? CanRemoveWithEffects
