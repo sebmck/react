@@ -599,7 +599,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 | What's slower | State |
 | --- | --- |
-| The first 500 small updates | 🔨 One update goes through 185 of our functions, and 109 of React today's, and the browser prepares each one when it first runs. We're building a short path for a single component, and trying to join functions when we build React |
+| The first 500 small updates | 🔨 A short path for a single component makes most of them as fast as today or faster. [The first 10, and those from 100 to 500](#known-gaps), still take 12 to 29% longer. The browser prepares and optimizes each of our functions then, and we have more of them |
 | Rows with their own comparison, and a context that nothing reads | 🧪 Faster than today with the fixes, which aren't merged yet |
 | Clicks in long lists, keys, scrolling, nested components | 🧪 [Fixes are merged](https://github.com/sebmck/react/commit/8b7fe2f48c), and being timed |
 | Rows in a portal | 🧪 19% fewer instructions than today with the fix, which isn't merged yet |
@@ -631,13 +631,15 @@ Nothing should be slower than in React today, so this comes before everything el
 
 ### Known gaps
 
-- **Most small updates take longer than with React today,** up to twice as long, and [the graphs show all of them](#whats-slower). Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. The first 500 times are the worst, because the browser hasn't optimized our code yet. All of the first 500 together take 2 to 3 ms longer, so nobody notices a single one, and most of what someone waits for is the browser's own work. But they're what most apps do all the time, so fixing this comes before everything else. The first fix [is merged](https://github.com/sebmck/react/commit/8b7fe2f48c), but isn't in the graphs yet, and the second one is being built. For a title that changes with `flushSync`:
+- **Most small updates take longer than with React today,** up to twice as long, and [the graphs show all of them](#whats-slower). Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. The first 500 times are the worst, because the browser hasn't optimized our code yet. All of the first 500 together take 2 to 3 ms longer, so nobody notices a single one, and most of what someone waits for is the browser's own work. But they're what most apps do all the time, so fixing this comes before everything else. The first fix [is merged](https://github.com/sebmck/react/commit/8b7fe2f48c), but isn't in the graphs yet. The second one, a short path for a single component, is timed, and waits for the [smaller core](#in-progress). This is how long updates take with both, compared to React today:
 
-  | | React today | With the first fix | With both |
-  | --- | --- | --- | --- |
-  | The first 10 times | 90 µs | 🔴 140 µs | 🔴 120 µs |
-  | From 100 to 500 | 4.0 µs | 🔴 6.3 µs | 🔴 4.5 µs |
-  | After 40,000 | 0.86 µs | 🟢 0.76 µs | 🟢 0.57 µs |
+  | | A title, with `flushSync` | `setState` |
+  | --- | --- | --- |
+  | The first 10 times | 🔴 110 µs instead of 90 | 🔴 160 µs instead of 130 |
+  | From 10 to 100 | ⚪ 6.7 µs, the same | ⚪ 11.1 µs, the same |
+  | From 100 to 500 | 🔴 4.5 µs instead of 4.0 | 🔴 8.5 µs instead of 7.3 |
+  | From 500 to 5,000 | 🟢 1.22 µs instead of 1.40 | 🟢 3.29 µs instead of 3.51 |
+  | After 40,000 | 🟢 0.53 µs instead of 0.78 | 🟢 2.46 µs instead of 2.64 |
 
 - **A `SuspenseList` inside of another one can keep showing a fallback or old content for good,** if the outer one reveals its rows together and one of them takes over 500 ms to render. Our releases have that, and so does React today in its experimental build. Its stable build has no `SuspenseList`. In our experimental build, it can also happen without a second list. The fix is being written.
 - **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, while Chromium takes about as long as with React today, and is what we measured everything with until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. All of it comes from the objects that we create for each update, and from collecting them again. The compiled code runs as many instructions as with React today. Some of that [is fixed](https://github.com/sebmck/react/commit/c2317702b3): Firefox only keeps 16 fields inside of an object, and a fiber has 23. Each component also [creates less garbage](https://github.com/sebmck/react/commit/4f1dd8a37d) since this was timed.
