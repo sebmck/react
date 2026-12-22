@@ -5966,7 +5966,8 @@ export function mountHoistable(
 }
 
 export function unmountHoistable(instance: Instance): void {
-  (instance.parentNode as any).removeChild(instance);
+  // Something else could've removed it from the head, such as a browser extension.
+  instance.remove();
 }
 
 export function isHostHoistableType(
