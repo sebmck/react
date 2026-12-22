@@ -1,0 +1,174 @@
+# About this branch
+
+**All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The one exception is a commit by another contributor in the pull request that it builds on.
+
+This is a personal experiment, and there are no plans to contribute it to React. It continues from [react/react#38863](https://github.com/react/react/pull/38863), which added two things: interrupted and suspended renders continue instead of starting over, and every node has one permanent fiber instead of two. There, both are behind flags. Here, they're the only way React works, and most updates don't create fibers at all.
+
+## Goal
+
+An update is a list of changes, and there's one way to compare, render and commit, not a fast one and a slow one.
+
+## Priorities
+
+Check every change for these:
+
+1. **React's semantics stay the same, and its test suite passes.** Everything behaves as in React today, or clearly better, and development and production take the same path. If an existing test has to change, the commit says why. Renders that are left out on purpose are a reason, a different order of effects isn't.
+2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
+3. **Simplification.** Fewer concepts, special cases and lines. Prefer deleting code over adding a faster path next to it. If two pieces of code do nearly the same, they should become one.
+
+Nothing gets slower either. A measured slowdown is the next thing to fix.
+
+## How it works
+
+1. **One permanent fiber per node.** It's what's on the page. React keeps two today, and takes turns between them.
+2. **Temporary fibers.** A render only creates them where it needs to remember something. After the commit and its effects, their content moves into the permanent ones.
+3. **A list of changes.** If only props, text or simple children changed, there are no fibers for that. The changes go in a list on the nearest fiber that the render does have, in the order in which React visits the tree. The commit goes through the list.
+4. **Components that render early.** While React compares the children of a parent, it also renders the components in there. If one only returned changed elements, its state goes in the list too. If it needs more, for example because it suspended, it continues with a fiber, and isn't called again.
+5. **Paused renders.** An interrupted render is kept. When it continues, only what changed in the meantime begins again.
+
+These are all in `packages/react-reconciler/src`. Start with the first two:
+
+| File                          | What's in it                                        |
+| ----------------------------- | --------------------------------------------------- |
+| `ReactFiberPermanentTree.js`  | Moving finished work into the permanent fibers      |
+| `ReactFiberDirectUpdates.js`  | The list, and comparing children for it             |
+| `ReactFiberDirectChildren.js` | Adding and removing nodes through the list          |
+| `ReactFiberEarlyRender.js`    | Rendering components while their parent is compared |
+| `ReactFiberPausedRender.js`   | Keeping and continuing a render                     |
+
+## Status
+
+As of December 22, 2026:
+
+- **Speed:** all 36 kinds of rows in the benchmark were faster than in React today, most recently measured in separate runs while this was being written. They haven't all been measured again on the latest code. Filling an empty list with 16,000 rows takes 4 ms instead of 207 ms.
+- **Tests:** the last full run, in all release channels, had one outdated test that has been fixed since. The other failures are listed under [Tests](#tests).
+
+Known gaps:
+
+- `react-dom/client` in an app is 90.5 KB gzipped instead of 77.0 KB, so 17% larger.
+- With every feature turned on, 1 of 8 random apps ended up with a different DOM than in React today. It only happens with view transitions, and the cause isn't known yet.
+- Hydrating a `SuspenseList` still renders its rows twice.
+- Random apps don't cover hydration yet, and memory hasn't been measured on this branch.
+- The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit. All of that should become simpler.
+- React Native was only tested with its test suites, not in an app.
+
+## Fuzzing
+
+This found most of the bugs. There are two kinds.
+
+**Comparing with another build.** Both builds run the same random apps, are interrupted at the same points, and need to have the same DOM, effects and errors after every step. [fixtures/update-bench](fixtures/update-bench/README.md) says how to make the builds. Then, in that folder:
+
+```sh
+yarn compare-apps /tmp/before /tmp/after 1 200
+yarn compare-apps /tmp/before /tmp/after 1 200 portal,suspense,store,activity
+VERBOSE=1 yarn compare-apps /tmp/before /tmp/after 42 42 all
+```
+
+The numbers are the first and last seed, and a seed is always the same app. To look into a difference, run only its seed with the same features, because those change the app too. Don't assume that a difference is only timing. Two on this branch looked like it, and were bugs.
+
+**Random tests in the repository.** These check rules that always have to be true, so they don't need another build:
+
+```sh
+RESUMING_FUZZ_SEEDS=2000 yarn test ReactResumingFuzz
+SUSPENSE_LIST_SEEDS=2000 yarn test ReactResumingSuspenseListFuzz
+KEYED_LIST_SEEDS=2000 yarn test ReactDOMKeyedListFuzz
+```
+
+`ReactResumingFuzz` reduces a failure to a small case and prints it. Run that one with `RESUMING_FUZZ_CASE='{...}'`, and add `RESUMING_FUZZ_DEBUG=1` to see each step.
+
+After a change, run new seeds, not only those that passed before. To trust a random test, break something on purpose and check that it fails.
+
+## Benchmarking
+
+Also in `fixtures/update-bench`:
+
+```sh
+yarn rows /tmp/before /tmp/after
+ROUNDS=9 yarn rows /tmp/before /tmp/after --only plain portal
+yarn lists /tmp/before /tmp/after
+yarn size /tmp/before /tmp/after
+```
+
+- Compare with a build of React without these changes, and with the previous commit.
+- Close everything else. With other work on the machine, plain rows were 1.12x faster in one run and the same in the next.
+- Compare a build with a copy of itself first. A smaller difference than that means nothing.
+- Check that a new benchmark measures what it says. "Every row reads a store" and "every row has a component that reads a store" gave opposite results.
+
+## Profiling
+
+```sh
+PROFILE=1 yarn rows /tmp/before /tmp/after --only plain
+```
+
+This prints the slowest functions per update, and saves a profile of each build in `fixtures/update-bench/profiles`. Open those in the Performance panel of Chrome DevTools. Function names are readable, because these builds aren't minified.
+
+Compare the totals of whole phases first, then functions. Work often only moves: here, `commitDirectUpdates` does what `commitMutationEffectsOnFiber` and others do in React today.
+
+## Tests
+
+```sh
+yarn test
+yarn test --prod
+yarn test -r=stable
+yarn test -r=www-modern --variant=true
+yarn test -r=xplat --variant=true
+```
+
+Also run `yarn test --persistent` after a change to the commit, because React Native uses that mode.
+
+These failed locally with Node 26, and aren't caused by this branch as far as we know. `.nvmrc` has Node 24, so use that if you can:
+
+- `ReactClassEquivalence`
+- `ReactDOMFizzServer`: very deep trees
+- `ReactDOMFizzShellHydration`: large component stack
+- `ReactDOMFrameScheduling`: `findDOMNode`
+- `ReactDOMServerPartialHydration`: the gated `LegacyHidden` test
+- `ReactFlightDOMNode`: `Buffer` pool
+- `ReactFlightAsyncDebugInfo`: file reads
+
+## Bugs fixed on this branch
+
+Almost all have a regression test. The ones marked with \* were found by comparing random apps.
+
+Wrong or lost updates:
+
+- An update of another transition was missed when a paused render continued, and the first transition was lost. \*
+- Updates inside of components that rendered early, or of a boundary that suspended again, were committed later than the rest of their transition. \*
+- A memoized component that got `ref={null}` kept its previous output.
+- If an update added a function or symbol as a child, the page showed its source, or the whole root unmounted.
+- A component could wait for the wrong promise, or get its value, after something before it couldn't be added directly.
+
+Crashes and endless work:
+
+- A paused render updated something that was removed in the meantime, and threw. \*
+- A portal, Profiler or view transition that began again after a pause threw an error. \*
+- An update to something that never mounted made React render forever.
+- Updating a tree with 1,800 nested components overflowed the stack.
+
+Effects and refs:
+
+- A ref wasn't detached or attached if its element needed a fiber after a pause. \*
+- A cleanup didn't run if its component got an update while it was removed.
+- StrictMode attached the refs of added elements only once. \*
+
+View transitions:
+
+- Some boundaries were animated without a reason, and others jumped instead of being animated. \*
+- A boundary was animated if only a ref changed. React does that today, so this is different on purpose.
+
+Speed:
+
+- Filling a nested list and removing many children were quadratic.
+- Added elements were created twice if something next to them needed a fiber.
+- A transition that added many elements didn't pause.
+- `SuspenseList` rendered its rows twice in every update where one suspended.
+- A `Profiler` counted attempts that weren't used.
+
+## Lessons and dead ends
+
+- **Components without fibers, only in production.** Faster, but development took another path, so it tested something else than what people use. Rendering early replaced it, and works the same in both.
+- **Added and removed nodes in their own list.** It didn't say where between their siblings their effects belong, so anything with effects around them went back to fibers. As entries in the one list, the order is right by itself.
+- **Special cases.** If a change needs many of them, the idea behind it is probably wrong. Most of the slow kinds of rows had the same reason, and one change fixed them.
+- **Never symlink `node_modules` into another worktree.** The links inside of it lead back to the first one, so tests run the wrong source and pass. Copy it instead.
+- **The build script empties `build`.** Move a build somewhere else before you make the next.
+- **Not tried:** reusing temporary fibers from a pool. That needs a proof that nothing keeps one.
