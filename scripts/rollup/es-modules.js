@@ -82,6 +82,13 @@ function addExports(code, entry) {
     ...new Set([...getNamesInSource(entry), ...(removedExports[entry] ?? [])]),
   ].filter(name => !ownNames.has(name) && name !== 'default');
 
+  // It reads Scheduler.log, which only a mock of scheduler has. webpack stops with
+  // an error if a name is missing in a namespace, but not in a default import.
+  code = code.replace(
+    /^import \* as (\w+) from (['"]scheduler['"]);$/m,
+    'import $1 from $2;'
+  );
+
   if (entry === 'react-dom/client') {
     // Nothing replaces functions of this one. So the default export can be the
     // module itself, and then bundlers also remove what isn't used from
@@ -105,6 +112,7 @@ function addExports(code, entry) {
 // only include one of the two.
 function getEntryWithoutMode(productionFile, entry) {
   const production = path.basename(productionFile);
+  const file = production.replace('.production.', '.');
   const code = fs.readFileSync(productionFile, 'utf8');
   const names = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
     .flatMap(([block]) => getExports(block))
@@ -119,9 +127,11 @@ function getEntryWithoutMode(productionFile, entry) {
           `? production.${name} : development.${name};\n`
       )
       .join('') +
-    `const all = process.env.NODE_ENV === 'production' ` +
-    `? production.default : development;\n` +
-    `export { all as default };\n`
+    (entry === 'react-dom/client'
+      ? `export * as default from './${file}';\n`
+      : `const all = process.env.NODE_ENV === 'production' ` +
+        `? production.default : development;\n` +
+        `export { all as default };\n`)
   );
 }
 
