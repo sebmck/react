@@ -418,10 +418,8 @@ export function continueWithEarlyRenders(kept: KeptEarlyRenders): void {
       (permanent.alternate === null ||
         permanent.alternate.renderId !== currentRenderId)
     ) {
-      if (permanent.alternate !== null) {
-        // Another paused render may still need that one.
-        rememberReplacedWork(permanent.alternate);
-      }
+      // Another paused render may still need that one.
+      rememberReplacedWork(permanent.alternate);
       permanent.alternate = work;
       work.childLanes = permanent.childLanes;
     }
@@ -524,9 +522,7 @@ export function connectEarlyWork(permanent: Fiber, work: Fiber): void {
   if (previousWork === work) {
     return;
   }
-  if (previousWork !== null) {
-    rememberReplacedWork(previousWork);
-  }
+  rememberReplacedWork(previousWork);
   permanent.alternate = work;
 }
 

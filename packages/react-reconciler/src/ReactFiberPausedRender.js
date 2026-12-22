@@ -167,7 +167,7 @@ export type PausedRender = {
   behindFallback: Map<Fiber, Fiber>,
   // Fibers of this render whose node has another one now, although what's around the
   // node may not. Then nothing leads to them from there, see connectToPermanent.
-  replacedWork: Array<Fiber>,
+  replacedWork: Set<Fiber>,
   // Components that rendered, but don't have a fiber in the tree yet.
   earlyRenders: KeptEarlyRenders | null,
   // What the React Compiler had memoized in components that have to begin again.
@@ -284,9 +284,9 @@ export function getAttempt(): PausedRender {
       changedContexts: new Set(),
       didReadStore: false,
       behindFallback: new Map(),
-      replacedWork: [],
       earlyRenders: null,
       memoCaches: new WeakMap(),
+      replacedWork: new Set(),
       mustStartOver: false,
     };
   }
@@ -720,8 +720,12 @@ export function startRender(
     currentRenderId = resumed.id;
     keptFibers.add(resumed.root);
     connectToPermanent(resumed.root);
-    resumed.replacedWork.forEach(connectToPermanent);
-    resumed.replacedWork.length = 0;
+    resumed.replacedWork.forEach(work => {
+      const permanent: Fiber = work.alternate as any;
+      rememberReplacedWork(permanent.alternate);
+      connectToPermanent(work);
+    });
+    resumed.replacedWork.clear();
     if (resumed.earlyRenders !== null) {
       continueWithEarlyRenders(resumed.earlyRenders);
       resumed.earlyRenders = null;
@@ -959,27 +963,27 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   );
 }
 
-export function isPausedRenderId(id: number): boolean {
+function getPausedRender(id: number): PausedRender | null {
   const pausedRenders = currentRoot !== null ? currentRoot.pausedRenders : null;
   if (pausedRenders !== null) {
     for (let i = 0; i < pausedRenders.length; i++) {
       if (pausedRenders[i].id === id) {
-        return true;
+        return pausedRenders[i];
       }
     }
   }
-  return false;
+  return null;
 }
 
-// Called before a node gets another fiber, although what's around it may not.
-export function rememberReplacedWork(work: Fiber): void {
-  const pausedRenders = currentRoot !== null ? currentRoot.pausedRenders : null;
-  if (pausedRenders !== null) {
-    for (let i = 0; i < pausedRenders.length; i++) {
-      if (pausedRenders[i].id === work.renderId) {
-        pausedRenders[i].replacedWork.push(work);
-      }
-    }
+export function isPausedRenderId(id: number): boolean {
+  return getPausedRender(id) !== null;
+}
+
+// Called when a component gets other work, but its parent may not get any.
+export function rememberReplacedWork(work: Fiber | null): void {
+  const paused = work !== null ? getPausedRender(work.renderId) : null;
+  if (work !== null && paused !== null) {
+    paused.replacedWork.add(work);
   }
 }
 
@@ -1282,7 +1286,8 @@ function replaceCreatedChild(created: Fiber, mounted: Fiber): void {
 
 // Other renders may have worked on some of these nodes since. Updates have to
 // reach the fibers in this tree again. Renders start at the root, so if they
-// didn't get to a node, they didn't get to anything in it either.
+// didn't get to a node, they didn't get to anything in it either. Components that
+// render without a fiber for their parent are an exception, see replacedWork.
 function connectToPermanent(tree: Fiber): void {
   const nodes = [tree];
   while (nodes.length > 0) {
