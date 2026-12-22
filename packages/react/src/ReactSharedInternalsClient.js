@@ -32,9 +32,10 @@ export type SharedStateClient = {
   S: null | onStartTransitionFinish,
   G: null | onStartGestureTransitionFinish,
   E: boolean, // Whether a renderer is calling event handlers
-  // The async action that is running again after an `await`. Only compiled code
-  // can tell. See ReactCompilerRuntime.
-  R: null | Transition,
+  // The async action that is running again after an `await`, or a value that isn't
+  // an action if we know that there is none. Only compiled code can tell. See
+  // ReactCompilerRuntime.
+  R: null | interface {},
   // The renderer that owns the current async work, if any.
   asyncContext: null | FizzAsyncContext,
   // Outside-render client cache, chained across client renderers on the page.

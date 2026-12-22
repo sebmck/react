@@ -693,11 +693,15 @@ export function runEventHandlers<A, B, R>(
   // This is shared by all renderers, because an event handler can update more
   // than one of them.
   const prevIsInsideEventHandler = ReactSharedInternals.E;
+  // An action can dispatch an event after an `await`. The event isn't part of it.
+  const prevResumedAction = ReactSharedInternals.R;
   ReactSharedInternals.E = true;
+  ReactSharedInternals.R = null;
   try {
     return fn(a, b);
   } finally {
     ReactSharedInternals.E = prevIsInsideEventHandler;
+    ReactSharedInternals.R = prevResumedAction;
   }
 }
 
@@ -726,7 +730,8 @@ function getCurrentActionLane(): Lane {
   }
   const resumedAction = ReactSharedInternals.R;
   return resumedAction !== null
-    ? // It may have finished already, if nothing waited for this code.
+    ? // It may have finished already, if nothing waited for this code, or there
+      // may be none.
       getRunningActionLaneOfQueue(resumedAction)
     : NoLane;
 }

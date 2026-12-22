@@ -583,6 +583,241 @@ describe('ReactDOMCompiledActions', () => {
     expect(text('rename')).toBe('new');
   });
 
+  // The event handler isn't an Action, but it starts one after an await.
+  function SaveAfterCheckButton({id}) {
+    const [saves, setSaves] = useState(0);
+    return (
+      <button
+        id={id}
+        onClick={async () => {
+          const action = captureAction();
+          try {
+            resumeAction(action, await pauseAction(action, work(id + ' 1')));
+            startTransition(async () => {
+              const saveAction = captureAction();
+              try {
+                resumeAction(
+                  saveAction,
+                  await pauseAction(saveAction, work(id + ' 2')),
+                );
+                setSaves(count => count + 1);
+                resumeAction(
+                  saveAction,
+                  await pauseAction(saveAction, work(id + ' 3')),
+                );
+              } finally {
+                pauseAction(saveAction);
+              }
+            });
+          } finally {
+            pauseAction(action);
+          }
+        }}>
+        {saves}
+      </button>
+    );
+  }
+
+  it('starts an independent Action after an await in an event handler', async () => {
+    await render(
+      <>
+        <SlowButton />
+        <SaveAfterCheckButton id="save" />
+      </>,
+    );
+    await click('slow');
+    await click('save');
+    await finish('save 1');
+    await finish('save 2');
+    expect(text('save')).toBe('0');
+    await finish('save 3');
+    expect(text('save')).toBe('1');
+    expect(text('slow')).toBe('pending');
+  });
+
+  it('starts an independent Transition after an await in an event handler', async () => {
+    let setName;
+    async function load() {
+      const action = captureAction();
+      try {
+        resumeAction(action, await pauseAction(action, work('load')));
+        startTransition(() => setName('loaded'));
+        throw new Error('Oops');
+      } finally {
+        pauseAction(action);
+      }
+    }
+    function App() {
+      const [name, _setName] = useState('old');
+      setName = _setName;
+      return (
+        <button
+          id="load"
+          onClick={async () => {
+            const action = captureAction();
+            try {
+              resumeAction(action, await pauseAction(action, work('1')));
+              try {
+                // This is captured outside of the event, but we still know.
+                resumeAction(action, await pauseAction(action, load()));
+              } catch (error) {
+                resumeAction(action);
+                startTransition(() => setName(n => n + ' ' + error.message));
+              } finally {
+                resumeAction(action);
+                startTransition(() => setName(n => n + '!'));
+              }
+            } finally {
+              pauseAction(action);
+            }
+          }}>
+          {name}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <SlowButton />
+        <App />
+      </>,
+    );
+    await click('slow');
+    await click('load');
+    await finish('1');
+    await finish('load');
+    expect(text('load')).toBe('loaded Oops!');
+    expect(text('slow')).toBe('pending');
+  });
+
+  it('does not affect code that runs after an event handler without an Action', async () => {
+    let setName;
+    function App() {
+      const [name, _setName] = useState('old');
+      setName = _setName;
+      return (
+        <button
+          id="check"
+          onClick={async () => {
+            const action = captureAction();
+            try {
+              resumeAction(action, await pauseAction(action, work('1')));
+              // This function isn't compiled, so we don't know what it's part of.
+              Promise.resolve().then(() =>
+                startTransition(() => setName('new')),
+              );
+              resumeAction(action, await pauseAction(action, work('2')));
+            } finally {
+              pauseAction(action);
+            }
+          }}>
+          {name}
+        </button>
+      );
+    }
+    await render(
+      <>
+        <SlowButton />
+        <App />
+      </>,
+    );
+    await click('slow');
+    await click('check');
+    await finish('1');
+    expect(text('check')).toBe('old');
+    await finish('2');
+    await act(() => startTransition(() => setName('newer')));
+    expect(text('check')).toBe('old');
+    await finish('slow');
+    expect(text('check')).toBe('newer');
+  });
+
+  it('does not know the Action of a function that is called outside of an event', async () => {
+    let load;
+    function App() {
+      const [name, setName] = useState('old');
+      load = async () => {
+        const action = captureAction();
+        try {
+          resumeAction(action, await pauseAction(action, work('load')));
+          startTransition(() => setName('new'));
+        } finally {
+          pauseAction(action);
+        }
+      };
+      return <b id="name">{name}</b>;
+    }
+    await render(
+      <>
+        <SlowButton />
+        <App />
+      </>,
+    );
+    await click('slow');
+    // This could be code in the slow Action that isn't compiled.
+    await act(() => {
+      load();
+    });
+    await finish('load');
+    expect(text('name')).toBe('old');
+    await finish('slow');
+    expect(text('name')).toBe('new');
+  });
+
+  it('starts an independent Action when an Action dispatches an event', async () => {
+    function App() {
+      const [count, setCount] = useState(0);
+      const [tab, setTab] = useState('Home');
+      return (
+        <>
+          <button
+            id="outer"
+            onClick={() =>
+              startTransition(async () => {
+                const action = captureAction();
+                try {
+                  resumeAction(action, await pauseAction(action, work('1')));
+                  document.getElementById('about').click();
+                  document.getElementById('save').click();
+                  // This is still a part of the Action.
+                  startTransition(() => setCount(1));
+                  resumeAction(action, await pauseAction(action, work('2')));
+                } finally {
+                  pauseAction(action);
+                }
+              })
+            }
+          />
+          <button
+            id="about"
+            onClick={() => startTransition(() => setTab('About'))}
+          />
+          <SaveAfterCheckButton id="save" />
+          <b id="count">{count}</b>
+          <b id="tab">{tab}</b>
+        </>
+      );
+    }
+    await render(
+      <>
+        <SlowButton />
+        <App />
+      </>,
+    );
+    await click('slow');
+    await click('outer');
+    await finish('1');
+    expect(text('tab')).toBe('About');
+    expect(text('count')).toBe('0');
+    await finish('save 1');
+    await finish('save 2');
+    await finish('save 3');
+    expect(text('save')).toBe('1');
+    expect(text('count')).toBe('0');
+    await finish('2');
+    expect(text('count')).toBe('1');
+    expect(text('slow')).toBe('pending');
+  });
+
   it('works with useActionState', async () => {
     function App({id}) {
       const [step, setStep] = useState(0);

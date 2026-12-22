@@ -29,7 +29,8 @@ export {useMemoCache as c} from './ReactHooks';
 
 // Compiled code only passes this on.
 type AsyncFunctionContext = {
-  +action: Transition,
+  // null if we know that the function isn't part of any action.
+  +action: Transition | null,
   state: 0 | 1 | 2,
 };
 
@@ -39,18 +40,29 @@ const Started = 0;
 const Paused = 1;
 const Resumed = 2;
 
+// What continues instead of an action when there is none. No lane knows it, so what
+// starts then is independent, like after an action that has finished.
+const NoAction = {};
+
 export function captureAction(): AsyncFunctionContext | null {
   // There are no actions on the server: Server Components don't have the client's
   // internals, and only the renderers for the client set this.
   if (!ReactSharedInternals || !ReactSharedInternals.S) {
     return null;
   }
-  const action = ReactSharedInternals.T;
-  if (
-    action === null ||
+  let action = ReactSharedInternals.T;
+  if (enableGestureTransition && action !== null && action.gesture !== null) {
     // A gesture can't be async. What it starts isn't part of it.
-    (enableGestureTransition && action.gesture !== null)
+    action = null;
+  }
+  if (
+    action === null &&
+    // An action would be set in an event handler, and in compiled code that
+    // continues.
+    !ReactSharedInternals.E &&
+    ReactSharedInternals.R === null
   ) {
+    // The caller may be after an `await` in an action that isn't compiled.
     return null;
   }
   return {action, state: Started};
@@ -76,7 +88,9 @@ export function resumeAction<T>(
   value: T,
 ): T {
   if (context !== null && context.state === Paused) {
-    ReactSharedInternals.T = ReactSharedInternals.R = context.action;
+    const action = context.action;
+    ReactSharedInternals.T = action;
+    ReactSharedInternals.R = action !== null ? action : NoAction;
     context.state = Resumed;
   }
   return value;
