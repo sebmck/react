@@ -14,7 +14,7 @@
  * Be mindful of backwards compatibility when making changes.
  */
 
-import type {ForEachDirectUpdate} from './fiber/shared/DevToolsFiberCommittedTree';
+import type {NodeRenderer} from './fiber/connectRenderer';
 import type {ReactContext, ReactComponentInfo} from 'shared/ReactTypes';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import type {
@@ -159,6 +159,11 @@ export type ReactRenderer = {
     oldPath: Array<string | number>,
     newPath: Array<string | number>,
   ) => void,
+  // Whether the tree has elements that are inside of others and have no component in them.
+  setHasContent?: (hasContent: boolean) => void,
+  readAgain?: () => void,
+  // Whether overrideProps and the others work for classes too.
+  overridesClassProps?: boolean,
   // 16.9+
   scheduleUpdate?: ?(fiber: Object) => void,
   // 19.2+
@@ -166,11 +171,6 @@ export type ReactRenderer = {
   setSuspenseHandler?: ?(shouldSuspend: (fiber: Object) => boolean) => void,
   // Only injected by React v16.8+ in order to support hooks inspection.
   currentDispatcherRef?: LegacyDispatcherRef | CurrentDispatcherRef,
-  // Its name if each node has one permanent fiber.
-  dispatcherRef?: CurrentDispatcherRef,
-  // Only injected if each node has one permanent fiber.
-  forEachDirectUpdate?: ForEachDirectUpdate,
-  getFirstStandIn?: (fiber: Fiber) => Fiber | null,
   // Only injected by React v16.9+ in DEV mode.
   // Enables DevTools to append owners-only component stack to error messages.
   getCurrentFiber?: (() => Fiber | null) | null,
@@ -508,6 +508,8 @@ export type DevToolsHook = {
   emit: (event: string, data: any) => void,
   getFiberRoots: (rendererID: RendererID) => Set<Object>,
   inject: (renderer: ReactRenderer) => number | null,
+  // React calls this instead of inject() if it can describe its tree without fibers.
+  connect?: (renderer: NodeRenderer) => Object | null,
   on: (event: string, handler: Handler) => void,
   off: (event: string, handler: Handler) => void,
   reactDevtoolsAgent?: ?Object,

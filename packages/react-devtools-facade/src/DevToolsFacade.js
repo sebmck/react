@@ -7,18 +7,26 @@
  * @flow
  */
 
-import type {ForEachDirectUpdate} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberCommittedTree';
 import type {
   DevToolsHook,
   WorkTagMap,
   CurrentDispatcherRef,
 } from 'react-devtools-shared/src/backend/types';
-import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {
   getDisplayNameForFiberType,
   ReactPriorityLevelsType,
 } from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberInternalReactConstants';
 
+import type {
+  NodeRenderer,
+  TreeOfFibers,
+} from 'react-devtools-shared/src/backend/fiber/connectRenderer';
+
+import {
+  connectToHook,
+  readTreeOfFibers,
+} from 'react-devtools-shared/src/backend/fiber/connectRenderer';
 import {getInternalReactConstants} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberInternalReactConstants';
 
 // Re-export the tools assembler so the full building-block API is available
@@ -33,8 +41,6 @@ export type RendererInternals = {
   ReactTypeOfWork: WorkTagMap,
   ReactPriorityLevels: ReactPriorityLevelsType,
   currentDispatcherRef: CurrentDispatcherRef,
-  forEachDirectUpdate?: ForEachDirectUpdate,
-  getFirstStandIn?: (fiber: Fiber) => Fiber | null,
 };
 
 // Profiling session state, shared between the hook (which records commits) and
@@ -84,11 +90,22 @@ function initializeRendererInternals(
     getDisplayNameForFiber,
     ReactTypeOfWork,
     ReactPriorityLevels,
-    currentDispatcherRef:
-      renderer.dispatcherRef || renderer.currentDispatcherRef,
-    forEachDirectUpdate: renderer.forEachDirectUpdate,
-    getFirstStandIn: renderer.getFirstStandIn,
+    currentDispatcherRef: renderer.currentDispatcherRef,
   });
+}
+
+// Some builds of React inject fibers that have to be read in another way.
+function getRenderer(
+  trees: Map<number, TreeOfFibers>,
+  id: number,
+  internals: any,
+): any {
+  const tree = readTreeOfFibers(internals);
+  if (tree === null) {
+    return internals;
+  }
+  trees.set(id, tree);
+  return tree.renderer;
 }
 
 // Record a commit: keep fiberRoots in sync (add new roots, drop unmounted ones)
@@ -156,10 +173,12 @@ function attachToExistingHook(
     });
   }
 
+  const trees: Map<number, TreeOfFibers> = new Map();
   const originalInject = hook.inject;
-  hook.inject = function inject(renderer: any, ...rest: Array<mixed>): number {
-    const id = originalInject.call(hook, renderer, ...rest);
+  hook.inject = function inject(internals: any, ...rest: Array<mixed>): number {
+    const id = originalInject.call(hook, internals, ...rest);
     if (typeof id === 'number') {
+      const renderer = getRenderer(trees, id, internals);
       initializeRendererInternals(rendererInternals, id, renderer);
     }
     return id;
@@ -181,11 +200,12 @@ function attachToExistingHook(
         ...rest,
       );
     }
+    const tree = trees.get(rendererID);
     recordCommitFiberRoot(
       fiberRoots,
       profilingState,
       rendererID,
-      root,
+      tree !== undefined ? tree.commit(root) : root,
       schedulerPriority,
     );
   };
@@ -200,7 +220,10 @@ function attachToExistingHook(
       originalOnPostCommitFiberRoot.call(hook, rendererID, root, ...rest);
     }
     if (profilingState.isActive && profilingState.onPostCommit != null) {
-      profilingState.onPostCommit(root);
+      const tree = trees.get(rendererID);
+      profilingState.onPostCommit(
+        tree !== undefined ? tree.finishCommit(root) : root,
+      );
     }
   };
 }
@@ -244,6 +267,7 @@ export function installFacade(target?: any = globalThis): Facade {
   }
 
   let registeredRenderersCount = 0;
+  const trees: Map<number, TreeOfFibers> = new Map();
 
   // $FlowFixMe[incompatible-type] the facade provides a minimal subset of DevToolsHook
   const hook: DevToolsHook = {
@@ -261,8 +285,13 @@ export function installFacade(target?: any = globalThis): Facade {
       }
       return roots;
     },
-    inject(renderer: any): number {
+    // React calls this instead of inject() if it can describe its tree without fibers.
+    connect(nodeRenderer: NodeRenderer) {
+      return connectToHook(hook, nodeRenderer);
+    },
+    inject(internals: any): number {
       const id = registeredRenderersCount++;
+      const renderer = getRenderer(trees, id, internals);
       hook.renderers.set(id, renderer);
       initializeRendererInternals(rendererInternals, id, renderer);
       return id;
@@ -280,18 +309,22 @@ export function installFacade(target?: any = globalThis): Facade {
       root: any,
       schedulerPriority?: number,
     ) {
+      const tree = trees.get(rendererID);
       recordCommitFiberRoot(
         fiberRoots,
         profilingState,
         rendererID,
-        root,
+        tree !== undefined ? tree.commit(root) : root,
         schedulerPriority,
       );
     },
     onCommitFiberUnmount() {},
     onPostCommitFiberRoot(rendererID: number, root: any) {
       if (profilingState.isActive && profilingState.onPostCommit != null) {
-        profilingState.onPostCommit(root);
+        const tree = trees.get(rendererID);
+        profilingState.onPostCommit(
+          tree !== undefined ? tree.finishCommit(root) : root,
+        );
       }
     },
   };

@@ -372,4 +372,66 @@ describe('updates without fibers', () => {
     utils.act(() => render(null));
     expect(store.roots).toHaveLength(0);
   });
+
+  // @reactVersion >= 18.0
+  it('shows what is in elements after their filter was turned off', () => {
+    mount(value => (
+      <section>
+        <p title={value}>
+          <b>
+            <u>{value}</u>
+          </b>
+        </p>
+      </section>
+    ));
+    utils.act(() => set(1));
+    const getComponentOf = node => {
+      const match = global.agent.getIDForHostInstance(node);
+      return store.getElementByID(match.id).displayName;
+    };
+    const element = getContainer().querySelector('u');
+    expect(printStore(store)).not.toContain('<u>');
+    expect(getComponentOf(element)).toBe('App');
+
+    const filters = store.componentFilters;
+    utils.act(() => {
+      store.componentFilters = [];
+    });
+    expect(printStore(store)).toContain('<u>');
+    expect(getComponentOf(element)).toBe('u');
+    utils.act(() => set(2));
+    expect(printStore(store)).toContain('<u>');
+
+    utils.act(() => {
+      store.componentFilters = filters;
+    });
+    expect(printStore(store)).not.toContain('<u>');
+    utils.act(() => set(3));
+    expect(getComponentOf(element)).toBe('App');
+  });
+
+  // @reactVersion >= 18.0
+  it('shows a component that was added to an element without fibers', () => {
+    const Leaf = ({value}) => <i>{value}</i>;
+    mount(value => (
+      <section>
+        <p>
+          <b title={value}>
+            <u />
+            <a>{value > 1 ? <Leaf value={value} /> : null}</a>
+          </b>
+          text
+        </p>
+      </section>
+    ));
+    const before = printStore(store);
+    [1, 2, 3, 0, 1, 2].forEach(value => {
+      utils.act(() => set(value));
+      if (value > 1) {
+        expect(printStore(store)).toContain('<Leaf>');
+      } else {
+        expect(printStore(store)).toBe(before);
+      }
+    });
+  });
 });

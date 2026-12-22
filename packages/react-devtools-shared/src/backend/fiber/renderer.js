@@ -140,10 +140,6 @@ import {
   getAwaitInSuspendedByFromIO,
   getVirtualEndTime,
 } from './shared/DevToolsFiberSuspense';
-import {
-  createCommittedTree,
-  getPermanentFiber,
-} from './shared/DevToolsFiberCommittedTree';
 
 import {
   getStackByFiberInDevAndProd,
@@ -457,6 +453,8 @@ export function attach(
     typeof setSuspenseHandler === 'function' &&
     typeof scheduleUpdate === 'function';
   const supportsPerformanceTracks = gte(version, '19.2.0');
+  // Otherwise, a class only gets other props if they're written to its fiber.
+  const overridesClassProps = renderer.overridesClassProps === true;
 
   if (typeof scheduleRefresh === 'function') {
     // When Fast Refresh updates a component, the frontend may need to purge cached information.
@@ -485,43 +483,6 @@ export function attach(
   // lets the Fiber get reparented/remounted and still observe the previous errors/warnings.
   // Unless we explicitly clear the logs from a Fiber.
   const fiberToComponentLogsMap: WeakMap<Fiber, ComponentLogs> = new WeakMap();
-
-  const {
-    markCommitted,
-    wasWorkedOn,
-    getLatestFiber,
-    getPreviousFiber,
-    getPreviousVersion,
-    didChildrenChange,
-    getActualDuration,
-    getFirstChild,
-    getPreviousFirstChild,
-    getSibling,
-  } = createCommittedTree(
-    renderer.forEachDirectUpdate,
-    renderer.getFirstStandIn,
-  );
-  // While a commit is reconciled, these have its fibers. After that, they get the
-  // permanent ones, because the others won't be used again.
-  const instancesOfCommit: Array<FiberInstance | FilteredFiberInstance> = [];
-
-  function setFiberOfCommit(
-    instance: FiberInstance | FilteredFiberInstance,
-    fiber: Fiber,
-  ): void {
-    instance.data = fiber;
-    if (getPermanentFiber(fiber) !== fiber) {
-      instancesOfCommit.push(instance);
-    }
-  }
-
-  function keepPermanentFibers(): void {
-    for (let i = 0; i < instancesOfCommit.length; i++) {
-      const instance = instancesOfCommit[i];
-      instance.data = getPermanentFiber(instance.data);
-    }
-    instancesOfCommit.length = 0;
-  }
   // Tracks whether we've performed a commit since the last log. This is used to know
   // whether we received any new logs between the commit and post commit phases. I.e.
   // if any passive effects called console.warn / console.error.
@@ -685,12 +646,11 @@ export function attach(
       // Expected this to be part of the renderer. Ignore.
       return;
     }
-    const renderingFiber = getCurrentFiber();
-    if (renderingFiber === null) {
+    const fiber = getCurrentFiber();
+    if (fiber === null) {
       // Outside of our render scope.
       return;
     }
-    const fiber = getPermanentFiber(renderingFiber);
     if (type === 'error') {
       // if this is an error simulated by us to trigger error boundary, ignore
       if (
@@ -907,6 +867,13 @@ export function attach(
           break;
       }
     });
+
+    if (typeof renderer.setHasContent === 'function') {
+      // If elements are hidden, a click on one finds the closest one that we know.
+      renderer.setHasContent(
+        !hideElementsWithTypes.has(ElementTypeHostComponent),
+      );
+    }
   }
 
   if (Array.isArray(componentFiltersOrComponentFiltersPromise)) {
@@ -976,6 +943,9 @@ export function attach(
       pushOperation(0);
     }
     applyComponentFilters(componentFilters, nextFocusedActivity);
+    if (typeof renderer.readAgain === 'function') {
+      renderer.readAgain();
+    }
 
     // Reset pseudo counters so that new path selections will be persisted.
     rootDisplayNameCounter.clear();
@@ -1018,9 +988,7 @@ export function attach(
     // Recursively re-mount all roots with new filter criteria applied.
     hook.getFiberRoots(rendererID).forEach(root => {
       const current = root.current;
-      markCommitted(current);
       const newRoot = createFiberInstance(current);
-      setFiberOfCommit(newRoot, current);
       rootToFiberInstanceMap.set(root, newRoot);
       idToDevToolsInstanceMap.set(newRoot.id, newRoot);
 
@@ -1034,7 +1002,6 @@ export function attach(
       setRootPseudoKey(currentRoot.id, root.current);
       mountFiberRecursively(root.current, false);
       currentRoot = null as any;
-      keepPermanentFibers();
     });
 
     // We need to write back the new ID for the focused Fiber.
@@ -1313,11 +1280,7 @@ export function attach(
 
     // Recursively clean up any filtered Fibers below this one as well since
     // we won't recordUnmount on those.
-    for (
-      let child = getFirstChild(fiber);
-      child !== null;
-      child = getSibling(child)
-    ) {
+    for (let child = fiber.child; child !== null; child = child.sibling) {
       if (shouldFilterFiber(child)) {
         untrackFiber(nearestInstance, child);
       }
@@ -1765,7 +1728,6 @@ export function attach(
       fiberInstance = entry;
     } else {
       fiberInstance = createFiberInstance(fiber);
-      setFiberOfCommit(fiberInstance, fiber);
     }
     idToDevToolsInstanceMap.set(fiberInstance.id, fiberInstance);
 
@@ -3246,7 +3208,7 @@ export function attach(
         // and now continue with the regular fiber.
         mountFiberRecursively(fiber, traceNearestHostComponentUpdate);
       }
-      fiber = getSibling(fiber);
+      fiber = fiber.sibling;
     }
     if (previousVirtualInstance !== null) {
       // Mount any previous children that should go into the previous parent.
@@ -3391,7 +3353,6 @@ export function attach(
       }
 
       newInstance = createFilteredFiberInstance(fiber);
-      setFiberOfCommit(newInstance, fiber);
       if (fiber.tag === SuspenseComponent) {
         newSuspenseNode = createSuspenseNode(newInstance);
         // Measure this Suspense node. In general we shouldn't do this until we have
@@ -3512,9 +3473,8 @@ export function attach(
         const stashedDisconnected = isInDisconnectedSubtree;
         isInDisconnectedSubtree = true;
         try {
-          const firstChild = getFirstChild(fiber);
-          if (firstChild !== null) {
-            mountChildrenRecursively(firstChild, false);
+          if (fiber.child !== null) {
+            mountChildrenRecursively(fiber.child, false);
           }
         } finally {
           isInDisconnectedSubtree = stashedDisconnected;
@@ -3522,10 +3482,9 @@ export function attach(
       } else if (isHiddenOffscreen(fiber)) {
         if (isActivityHiddenOffscreen(fiber)) {
           // Activity's hidden children should still be visible in DevTools.
-          const firstChild = getFirstChild(fiber);
-          if (firstChild !== null) {
+          if (fiber.child !== null) {
             mountChildrenRecursively(
-              firstChild,
+              fiber.child,
               traceNearestHostComponentUpdate,
             );
           }
@@ -3599,9 +3558,11 @@ export function attach(
           // until hydration.
         }
       } else {
-        const firstChild = getFirstChild(fiber);
-        if (firstChild !== null) {
-          mountChildrenRecursively(firstChild, traceNearestHostComponentUpdate);
+        if (fiber.child !== null) {
+          mountChildrenRecursively(
+            fiber.child,
+            traceNearestHostComponentUpdate,
+          );
         }
       }
     } finally {
@@ -3739,8 +3700,7 @@ export function attach(
   ) {
     const id = fiberInstance.id;
     const fiber = fiberInstance.data;
-    const {treeBaseDuration} = fiber;
-    const actualDuration = getActualDuration(fiber);
+    const {actualDuration, treeBaseDuration} = fiber;
 
     fiberInstance.treeBaseDuration = treeBaseDuration || 0;
 
@@ -3773,14 +3733,14 @@ export function attach(
           // So we need to do this on the backend.
           // Note that this calculated self duration is not the same thing as the base duration.
           // The two are calculated differently (tree duration does not accumulate).
-          let selfDuration = actualDuration;
-          let child = getFirstChild(fiber);
-          while (child !== null) {
-            if (wasWorkedOn(child)) {
-              // Otherwise, that's from an earlier commit.
-              selfDuration -= getActualDuration(child) || 0;
+          let selfDuration = (fiber as any).selfDuration;
+          if (selfDuration === undefined) {
+            selfDuration = actualDuration;
+            let child = fiber.child;
+            while (child !== null) {
+              selfDuration -= child.actualDuration || 0;
+              child = child.sibling;
             }
-            child = getSibling(child);
           }
 
           // If profiling is active, store durations for elements that were rendered during the commit.
@@ -4202,7 +4162,7 @@ export function attach(
           // We don't actually need to rely on the alternate here. We could also
           // reconcile against stateNode, key or whatever. Doesn't have to be same
           // Fiber pair.
-          prevChild = getPreviousFiber(nextChild);
+          prevChild = nextChild.alternate;
         }
         let previousSiblingOfExistingInstance = null;
         let existingInstance = null;
@@ -4236,7 +4196,7 @@ export function attach(
           updateFlags |= updateFiberRecursively(
             fiberInstance,
             nextChild,
-            getPreviousVersion(prevChild as any, nextChild),
+            prevChild as any,
             traceNearestHostComponentUpdate,
           );
         } else if (prevChild !== null && shouldFilterFiber(nextChild)) {
@@ -4252,7 +4212,7 @@ export function attach(
           updateFlags |= updateFiberRecursively(
             null,
             nextChild,
-            getPreviousVersion(prevChild, nextChild),
+            prevChild,
             traceNearestHostComponentUpdate,
           );
         } else {
@@ -4270,7 +4230,7 @@ export function attach(
         }
       }
       // Try the next child.
-      nextChild = getSibling(nextChild);
+      nextChild = nextChild.sibling;
       // Advance the pointer in the previous list so that we can
       // keep comparing if they line up.
       if (
@@ -4440,7 +4400,7 @@ export function attach(
     if (fiberInstance !== null) {
       previousSuspendedBy = fiberInstance.suspendedBy;
       // Update the Fiber so we that we always keep the current Fiber on the data.
-      setFiberOfCommit(fiberInstance, nextFiber);
+      fiberInstance.data = nextFiber;
       if (prevFiber !== nextFiber) {
         if (
           mostRecentlyInspectedElement !== null &&
@@ -4634,8 +4594,8 @@ export function attach(
         isInDisconnectedSubtree = true;
         try {
           updateFlags |= updateChildrenRecursively(
-            getFirstChild(nextFiber),
-            getPreviousFirstChild(prevFiber, nextFiber),
+            nextFiber.child,
+            prevFiber.child,
             false,
           );
         } finally {
@@ -4648,10 +4608,10 @@ export function attach(
         const stashedDisconnected = isInDisconnectedSubtree;
         isInDisconnectedSubtree = true;
         try {
-          if (getFirstChild(nextFiber) !== null) {
+          if (nextFiber.child !== null) {
             updateFlags |= updateChildrenRecursively(
-              getFirstChild(nextFiber),
-              getPreviousFirstChild(prevFiber, nextFiber),
+              nextFiber.child,
+              prevFiber.child,
               false,
             );
           }
@@ -4672,8 +4632,8 @@ export function attach(
           // Activity's hidden children stay visible in the DevTools tree.
           // Whether staying hidden or transitioning to hidden, update normally.
           updateFlags |= updateChildrenRecursively(
-            getFirstChild(nextFiber),
-            getPreviousFirstChild(prevFiber, nextFiber),
+            nextFiber.child,
+            prevFiber.child,
             traceNearestHostComponentUpdate,
           );
         } else if (prevWasHidden) {
@@ -4689,14 +4649,14 @@ export function attach(
         ) {
           // Activity children were never unmounted, so just update normally.
           updateFlags |= updateChildrenRecursively(
-            getFirstChild(nextFiber),
-            getPreviousFirstChild(prevFiber, nextFiber),
+            nextFiber.child,
+            prevFiber.child,
             traceNearestHostComponentUpdate,
           );
         } else {
           // Since we don't mount hidden children and unmount children when hiding,
           // we need to enter the mount path when revealing.
-          const nextChildSet = getFirstChild(nextFiber);
+          const nextChildSet = nextFiber.child;
           if (nextChildSet !== null) {
             mountChildrenRecursively(
               nextChildSet,
@@ -4713,8 +4673,8 @@ export function attach(
       ) {
         // Modern Suspense path
         const suspenseNode = fiberInstance.suspenseNode;
-        const prevContentFiber = getPreviousFirstChild(prevFiber, nextFiber);
-        const nextContentFiber = getFirstChild(nextFiber);
+        const prevContentFiber = prevFiber.child;
+        const nextContentFiber = nextFiber.child;
         const previousHydrated = isFiberHydrated(prevFiber);
         const nextHydrated = isFiberHydrated(nextFiber);
         if (previousHydrated && nextHydrated) {
@@ -4791,10 +4751,10 @@ export function attach(
       } else {
         // Common case: Primary -> Primary.
         // This is the same code path as for non-Suspense fibers.
-        if (didChildrenChange(prevFiber, nextFiber)) {
+        if (nextFiber.child !== prevFiber.child) {
           updateFlags |= updateChildrenRecursively(
-            getFirstChild(nextFiber),
-            getPreviousFirstChild(prevFiber, nextFiber),
+            nextFiber.child,
+            prevFiber.child,
             traceNearestHostComponentUpdate,
           );
         } else {
@@ -4820,8 +4780,8 @@ export function attach(
             }
           } else {
             const childrenUpdateFlags = updateChildrenRecursively(
-              getFirstChild(nextFiber),
-              getPreviousFirstChild(prevFiber, nextFiber),
+              nextFiber.child,
+              prevFiber.child,
               false,
             );
             // If this fiber is filtered there might be changes to this set elsewhere so we have
@@ -4843,8 +4803,8 @@ export function attach(
           nextFiber.tag === ActivityComponent &&
           fiberInstance.kind === FIBER_INSTANCE
         ) {
-          const prevOffscreen = getPreviousFirstChild(prevFiber, nextFiber);
-          const nextOffscreen = getFirstChild(nextFiber);
+          const prevOffscreen = prevFiber.child;
+          const nextOffscreen = nextFiber.child;
           if (prevOffscreen !== null && nextOffscreen !== null) {
             const prevHidden = isHiddenOffscreen(prevOffscreen);
             const nextHidden = isHiddenOffscreen(nextOffscreen);
@@ -5038,9 +4998,7 @@ export function attach(
       // If we have not been profiling, then we can just walk the tree and build up its current state as-is.
       hook.getFiberRoots(rendererID).forEach(root => {
         const current = root.current;
-        markCommitted(current);
         const newRoot = createFiberInstance(current);
-        setFiberOfCommit(newRoot, current);
         rootToFiberInstanceMap.set(root, newRoot);
         idToDevToolsInstanceMap.set(newRoot.id, newRoot);
         currentRoot = newRoot;
@@ -5067,7 +5025,6 @@ export function attach(
         flushPendingEvents(currentRoot);
 
         currentRoot = null as any;
-        keepPermanentFibers();
       });
 
       needsToFlushComponentLogs = false;
@@ -5113,13 +5070,11 @@ export function attach(
     priorityLevel: void | number,
   ) {
     const nextFiber = root.current;
-    markCommitted(nextFiber);
 
     let prevFiber: null | Fiber = null;
     let rootInstance = rootToFiberInstanceMap.get(root);
     if (!rootInstance) {
       rootInstance = createFiberInstance(nextFiber);
-      setFiberOfCommit(rootInstance, nextFiber);
       rootToFiberInstanceMap.set(root, rootInstance);
       idToDevToolsInstanceMap.set(rootInstance.id, rootInstance);
     } else {
@@ -5212,7 +5167,6 @@ export function attach(
     }
 
     currentRoot = null as any;
-    keepPermanentFibers();
   }
 
   function getResourceInstance(fiber: Fiber): HostInstance | null {
@@ -5256,9 +5210,8 @@ export function attach(
     hostInstances: Array<HostInstance>,
   ): void {
     // Next we'll drill down this component to find all HostComponent/Text.
-    const pending: Array<Fiber> = [getLatestFiber(fiber)];
-    while (pending.length > 0) {
-      const node: Fiber = pending.pop() as any;
+    let node: Fiber = fiber;
+    while (true) {
       if (
         node.tag === HostComponent ||
         node.tag === HostText ||
@@ -5269,18 +5222,22 @@ export function attach(
         if (hostInstance) {
           hostInstances.push(hostInstance);
         }
+      } else if (node.child) {
+        node.child.return = node;
+        node = node.child;
         continue;
       }
-      const children: Array<Fiber> = [];
-      let child = getFirstChild(node);
-      while (child !== null) {
-        children.push(child);
-        child = getSibling(child);
+      if (node === fiber) {
+        return;
       }
-      // The first one goes on top.
-      for (let i = children.length - 1; i >= 0; i--) {
-        pending.push(children[i]);
+      while (!node.sibling) {
+        if (!node.return || node.return === fiber) {
+          return;
+        }
+        node = node.return;
       }
+      node.sibling.return = node.return;
+      node = node.sibling;
     }
   }
 
@@ -5585,10 +5542,7 @@ export function attach(
         // isn't propagated down as the new owner. In that case we might match the alternate
         // instead. This is a bit hacky but the fastest check since type casting owner to a Fiber
         // needs a duck type check anyway.
-        parentInstance.data === (owner as any).alternate ||
-        (parentInstance.kind !== VIRTUAL_INSTANCE &&
-          getPermanentFiber(parentInstance.data as any) ===
-            getPermanentFiber(owner as any))
+        parentInstance.data === (owner as any).alternate
       ) {
         if (parentInstance.kind === FILTERED_FIBER_INSTANCE) {
           return null;
@@ -6141,7 +6095,7 @@ export function attach(
   function inspectFiberInstanceRaw(
     fiberInstance: FiberInstance,
   ): InspectedElement | null {
-    const fiber = getLatestFiber(fiberInstance.data);
+    const fiber = fiberInstance.data;
     if (fiber == null) {
       return null;
     }
@@ -7120,7 +7074,7 @@ export function attach(
           }
           break;
         case 'props':
-          if (instance === null) {
+          if (instance === null || overridesClassProps) {
             if (typeof overridePropsDeletePath === 'function') {
               overridePropsDeletePath(fiber, path);
             }
@@ -7197,7 +7151,7 @@ export function attach(
           }
           break;
         case 'props':
-          switch (fiber.tag) {
+          switch (overridesClassProps ? FunctionComponent : fiber.tag) {
             case ClassComponent:
               fiber.pendingProps = copyWithRename(
                 instance.props,
@@ -7276,7 +7230,7 @@ export function attach(
           }
           break;
         case 'props':
-          switch (fiber.tag) {
+          switch (overridesClassProps ? FunctionComponent : fiber.tag) {
             case ClassComponent:
               fiber.pendingProps = copyWithSet(instance.props, path, value);
               instance.forceUpdate();
@@ -7491,8 +7445,7 @@ export function attach(
         }
         inst = inst.firstChild;
       }
-      const returnFiber = inst.data.return;
-      return returnFiber !== null ? getPermanentFiber(returnFiber) : null;
+      return inst.data.return;
     } else {
       return devtoolsInstance.data;
     }
@@ -7571,7 +7524,7 @@ export function attach(
       if (fiber.return === null) {
         return;
       }
-      fiber = getPermanentFiber(fiber.return);
+      fiber = fiber.return;
     }
     forceErrorForFibers.set(fiber, forceError);
     if (fiber.alternate !== null) {
@@ -7626,7 +7579,7 @@ export function attach(
       if (fiber.return === null) {
         return;
       }
-      fiber = getPermanentFiber(fiber.return);
+      fiber = fiber.return;
     }
 
     if (fiber.alternate !== null) {
@@ -7668,6 +7621,9 @@ export function attach(
         'Expected overrideSuspenseMilestone() to not get called for earlier React versions.',
       );
     }
+
+    // It has to know about this before the updates that depend on it.
+    setSuspenseHandler(shouldSuspendFiberAccordingToSet);
 
     const unsuspendedSet: Set<Fiber> = new Set(forceFallbackForFibers);
 
@@ -7718,13 +7674,10 @@ export function attach(
       }
     });
 
-    if (forceFallbackForFibers.size > 0) {
-      // First override is added. Switch React to slower path.
-      // TODO: Semantics for suspending a timeline are different. We want a suspended
-      // timeline to act like a first reveal which is relevant for SuspenseList.
-      // Resuspending would not affect rows in SuspenseList
-      setSuspenseHandler(shouldSuspendFiberAccordingToSet);
-    } else {
+    // TODO: Semantics for suspending a timeline are different. We want a suspended
+    // timeline to act like a first reveal which is relevant for SuspenseList.
+    // Resuspending would not affect rows in SuspenseList
+    if (forceFallbackForFibers.size === 0) {
       setSuspenseHandler(shouldSuspendFiberAlwaysFalse);
     }
   }
@@ -7765,11 +7718,7 @@ export function attach(
     // (This will also be true for new roots if we haven't matched anything yet.)
     if (
       trackedPathMatchFiber === returnFiber ||
-      (trackedPathMatchFiber === returnAlternate && returnAlternate !== null) ||
-      (trackedPathMatchFiber !== null &&
-        returnFiber !== null &&
-        getPermanentFiber(trackedPathMatchFiber) ===
-          getPermanentFiber(returnFiber))
+      (trackedPathMatchFiber === returnAlternate && returnAlternate !== null)
     ) {
       // Is this the next Fiber we should select? Let's compare the frames.
       const actualFrame = getPathFrame(fiber);
@@ -7911,7 +7860,7 @@ export function attach(
   function getDisplayNameForRoot(fiber: Fiber): string {
     let preferredDisplayName = null;
     let fallbackDisplayName = null;
-    let child = getFirstChild(fiber);
+    let child = fiber.child;
     // Go at most three levels deep into direct children
     // while searching for a child that has a displayName.
     for (let i = 0; i < 3; i++) {
@@ -7933,7 +7882,7 @@ export function attach(
       if (preferredDisplayName !== null) {
         break;
       }
-      child = getFirstChild(child);
+      child = child.child;
     }
     return preferredDisplayName || fallbackDisplayName || 'Anonymous';
   }
@@ -8010,7 +7959,7 @@ export function attach(
       // $FlowFixMe[incompatible-call] found when upgrading Flow
       keyPath.push(getPathFrame(fiber));
       // $FlowFixMe[incompatible-use] found when upgrading Flow
-      fiber = fiber.return !== null ? getPermanentFiber(fiber.return) : null;
+      fiber = fiber.return;
     }
     keyPath.reverse();
     return keyPath;
