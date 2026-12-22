@@ -435,13 +435,10 @@ function leaveUnchanged(fiber: Fiber): void {
 }
 
 // The same for something with other props that has the same children. A context can be one
-// of them. Then the parent itself is what reads it.
+// of them. Then the parent itself is what reads it. If it was hidden when that changed, it
+// only has a lane for it.
 function updateInsideChanged(parent: Fiber): DirectUpdateStatus {
-  return didContextChange &&
-    parent.dependencies !== null &&
-    checkIfContextChanged(parent.dependencies)
-    ? NeedsFiber
-    : updateInside(parent, false);
+  return hasOwnWork(parent) ? NeedsFiber : updateInside(parent, false);
 }
 
 // An update can go through these without a fiber and without rendering them. What

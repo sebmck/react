@@ -779,6 +779,30 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
   });
 
+  it('updates a context that is used as a child in hidden content', async () => {
+    const Theme = React.createContext(null);
+    function Text() {
+      return (
+        <p>
+          <b>{Theme}</b>
+        </p>
+      );
+    }
+    const App = ({theme}) => (
+      <Theme value={theme}>
+        <React.Activity mode="hidden">
+          <Text />
+        </React.Activity>
+      </Theme>
+    );
+    await act(() => root.render(<App theme="light" />));
+    expect(container.textContent).toBe('light');
+    // The hidden content renders after the provider has committed. So it can only tell by
+    // its lanes that the context changed.
+    await act(() => root.render(<App theme="dark" />));
+    expect(container.textContent).toBe('dark');
+  });
+
   it('remembers what a component reads if it also has a context as a child', async () => {
     const Context = React.createContext('none');
     const Child = React.createContext('none');
