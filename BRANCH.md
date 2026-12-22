@@ -29,6 +29,7 @@ All of these are in [Experiments](#experiments), with the answers we have.
 
 - [This has to stay React](#this-has-to-stay-react)
 - [Goal](#goal)
+- [Not in scope](#not-in-scope)
 - [Priorities](#priorities)
 - [How it works](#how-it-works)
 - [Status](#status)
@@ -71,6 +72,10 @@ These are the ways to get there. The first started this branch, and the others b
 - **Keep less in memory.** Most fibers are for plain elements like `<b>`, which have nothing to remember. They may not need one at all.
 - **Simplify the rest of what ships.** That's events, properties, forms, hydration, scheduling and everything else in `react-dom/client`, also if it's older than this branch.
 - **Solve what wasn't possible before.** Several problems that people have with React may have an answer now, see [Experiments](#experiments).
+
+## Not in scope
+
+- **Converting React to TypeScript.** It stays in Flow.
 
 ## Priorities
 
