@@ -1224,4 +1224,26 @@ describe('ReactChildren', () => {
       ]);
     });
   });
+
+  it('closes an iterator if its callback throws', () => {
+    const log = [];
+    function* generate() {
+      try {
+        yield 'a';
+        yield 'b';
+      } finally {
+        log.push('closed');
+      }
+    }
+    const children = {[Symbol.iterator]: generate};
+    expect(() =>
+      React.Children.forEach(children, () => {
+        throw new Error('Oops');
+      }),
+    ).toThrow('Oops');
+    expect(log).toEqual(['closed']);
+
+    React.Children.forEach(children, () => {});
+    expect(log).toEqual(['closed', 'closed']);
+  });
 });
