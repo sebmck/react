@@ -504,6 +504,7 @@ Everything that an app could notice when it changes from React today to this bra
 | Updates from scrolling and resizing render before the browser paints, so that a list doesn't show an empty frame | They can render later | If that takes long, use `startTransition` or `useDeferredValue` |
 | If an urgent update fails while a transition waits, the content stays, unless the transition fixes the error | Fallbacks replace what was on the page | Nothing |
 | If something suspends, what finished next to it doesn't render again. That's the point of keeping unfinished work | It renders again | Tests that count renders may need other numbers |
+| In a transition, React calls `getSnapshot` of a store once more for each component that read the same value, so that two components never show different ones | Only for components that read another value | Nothing. It has to be fast and without side effects anyway |
 | The comparison of a `memo` component can run before the components next to it render | It runs after them | Don't rely on side effects in it |
 | A `ref` that changed doesn't count as a change to the page in a view transition. An inline `ref` is new in every render | It's animated | Nothing |
 | A `Profiler` only calls `onPostCommit` if something in it rendered, and the `startTime` of a render that continued is when it first began | It also calls it with a duration of 0 | Nothing |
