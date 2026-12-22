@@ -465,7 +465,8 @@ describe('ReactDOMCompiledActions', () => {
               const action = captureAction();
               try {
                 resumeAction(action, await pauseAction(action, work('1')));
-                setName('new');
+                // This is a part of the same Action, so it doesn't hide the error.
+                start(() => setName('new'));
                 throw new Error('Oops');
               } finally {
                 pauseAction(action);
