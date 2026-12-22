@@ -67,6 +67,10 @@ export function writeChunk(
   destination: Destination,
   content: PrecomputedChunk | Chunk | BinaryChunk | string,
 ): void {
+  if (content === '') {
+    // Nothing to write. This isn't a buffer that somebody detached.
+    return;
+  }
   const chunk = typeof content === 'string' ? stringToChunk(content) : content;
   if (chunk.byteLength === 0) {
     if (supportsArrayBufferDetached) {
