@@ -728,16 +728,15 @@ function reviveModel(
             reference !== undefined && key.indexOf(':') === -1
               ? reference + ':' + key
               : undefined;
-          const oldValue = value[key];
           const newValue = reviveModel(
             response,
             value,
             key,
-            oldValue,
+            value[key],
             childRef,
             null, // The array context resets when we're entering a non-array
           );
-          if (newValue !== undefined || oldValue === '$undefined') {
+          if (newValue !== undefined) {
             // $FlowFixMe[cannot-write]
             value[key] = newValue;
           } else {

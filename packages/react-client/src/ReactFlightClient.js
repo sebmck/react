@@ -6546,9 +6546,8 @@ function reviveModel(
       if (k === __PROTO__) {
         delete (value as any)[k];
       } else {
-        const unwalked = (value as any)[k];
-        const walked = reviveModel(response, unwalked, value, k);
-        if (walked !== undefined || unwalked === '$undefined') {
+        const walked = reviveModel(response, (value as any)[k], value, k);
+        if (walked !== undefined) {
           (value as any)[k] = walked;
         } else {
           delete (value as any)[k];

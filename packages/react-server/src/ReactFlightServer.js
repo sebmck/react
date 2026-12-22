@@ -3940,9 +3940,8 @@ function copyObjectForTee(
       if (teeChild === NEEDS_DECODE) {
         teeChild = teeDispatcher.d(tee, copy, key, resolvedChild as any);
       }
-      // Like on the client, a key is only kept if its value is there or if it was
-      // undefined from the beginning.
-      if (teeChild !== undefined || resolvedChild === '$undefined') {
+      // The client deletes keys whose value is undefined.
+      if (teeChild !== undefined) {
         copy[key] = teeChild;
       }
     }
