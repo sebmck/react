@@ -157,10 +157,6 @@ describe('ReactDOMEventListener', () => {
       });
     });
 
-    // This test will fail in legacy mode (only used in WWW)
-    // because we emulate the React 16 behavior where
-    // the click handler is attached to the document.
-    // @gate !enableLegacyFBSupport
     it('onClick', async () => {
       await testNativeBubblingEvent({
         type: 'div',

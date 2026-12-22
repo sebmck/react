@@ -36,7 +36,6 @@ export {
 export const enableSuspenseCallback: boolean = false;
 export const enableScopeAPI: boolean = false;
 export const enableCreateEventHandleAPI: boolean = false;
-export const enableLegacyFBSupport: boolean = false;
 export const enableYieldingBeforePassive: boolean = false;
 export const enableViewTransition: boolean = true;
 export const enableTransitionTracing: boolean = false;

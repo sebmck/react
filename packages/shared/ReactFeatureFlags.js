@@ -54,9 +54,6 @@ export const enableScopeAPI: boolean = false;
 // Experimental Create Event Handle API.
 export const enableCreateEventHandleAPI: boolean = false;
 
-// Support legacy Primer support on internal FB www
-export const enableLegacyFBSupport: boolean = false;
-
 // -----------------------------------------------------------------------------
 // Ongoing experiments
 //

@@ -27,7 +27,6 @@ export const enableScopeAPI: boolean = false;
 export const enableCreateEventHandleAPI: boolean = false;
 export const enableSuspenseCallback: boolean = false;
 export const enableCPUSuspense: boolean = false;
-export const enableLegacyFBSupport: boolean = false;
 export const enableMoveBefore: boolean = false;
 
 export const enableLegacyHidden: boolean = false;

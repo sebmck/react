@@ -16,15 +16,11 @@ import type {ReactScopeInstance} from 'shared/ReactTypes';
 
 import {allNativeEvents} from './EventRegistry';
 import {
-  SHOULD_NOT_DEFER_CLICK_FOR_FB_SUPPORT_MODE,
-  IS_LEGACY_FB_SUPPORT_MODE,
   SHOULD_NOT_PROCESS_POLYFILL_EVENT_PLUGINS,
   IS_CAPTURE_PHASE,
   IS_EVENT_HANDLE_NON_MANAGED_NODE,
   IS_NON_DELEGATED,
 } from './EventSystemFlags';
-import {isReplayingEvent} from './CurrentReplayingEvent';
-
 import {
   HostRoot,
   HostPortal,
@@ -47,13 +43,11 @@ import getListener from './getListener';
 import {passiveBrowserEventsSupported} from './checkPassiveEvents';
 
 import {
-  enableLegacyFBSupport,
   enableCreateEventHandleAPI,
   enableScopeAPI,
   enableScrollEndPolyfill,
 } from 'shared/ReactFeatureFlags';
 import {createEventListenerWrapperWithPriority} from './ReactDOMEventListener';
-import {addEventListener, removeEventListener} from './EventListener';
 import * as BeforeInputEventPlugin from './plugins/BeforeInputEventPlugin';
 import * as ChangeEventPlugin from './plugins/ChangeEventPlugin';
 import * as EnterLeaveEventPlugin from './plugins/EnterLeaveEventPlugin';
@@ -366,7 +360,7 @@ export function listenToNonDelegatedEvent(
     );
     nonDelegatedListeners.set(domEventName, listener);
   }
-  addEventListener(targetElement, domEventName, listener, false);
+  targetElement.addEventListener(domEventName, listener, false);
 }
 
 export function listenToNativeEvent(
@@ -459,9 +453,8 @@ function addTrappedEventListener(
   domEventName: DOMEventName,
   eventSystemFlags: EventSystemFlags,
   isCapturePhaseListener: boolean,
-  isDeferredListenerForLegacyFBSupport?: boolean,
 ) {
-  let listener = createEventListenerWrapperWithPriority(
+  const listener = createEventListenerWrapperWithPriority(
     targetContainer,
     domEventName,
     eventSystemFlags,
@@ -485,62 +478,12 @@ function addTrappedEventListener(
     }
   }
 
-  targetContainer =
-    enableLegacyFBSupport && isDeferredListenerForLegacyFBSupport
-      ? // A Document container's ownerDocument is null, so it must be used
-        // as the deferral target itself.
-        (targetContainer as any).nodeType === DOCUMENT_NODE
-        ? targetContainer
-        : (targetContainer as any).ownerDocument
-      : targetContainer;
-
-  // When legacyFBSupport is enabled, it's for when we
-  // want to add a one time event listener to a container.
-  // This should only be used with enableLegacyFBSupport
-  // due to requirement to provide compatibility with
-  // internal FB www event tooling. This works by removing
-  // the event listener as soon as it is invoked. We could
-  // also attempt to use the {once: true} param on
-  // addEventListener, but that requires support and some
-  // browsers do not support this today, and given this is
-  // to support legacy code patterns, it's likely they'll
-  // need support for such browsers.
-  if (enableLegacyFBSupport && isDeferredListenerForLegacyFBSupport) {
-    const originalListener = listener;
-    // $FlowFixMe[missing-this-annot]
-    listener = function (...p) {
-      removeEventListener(
-        targetContainer,
-        domEventName,
-        unsubscribeListener,
-        isCapturePhaseListener,
-      );
-      return originalListener.apply(this, p);
-    };
-  }
-  const unsubscribeListener = addEventListener(
-    targetContainer,
+  targetContainer.addEventListener(
     domEventName,
     listener,
-    isCapturePhaseListener,
-    isPassiveListener,
-  );
-}
-
-function deferClickToDocumentForLegacyFBSupport(
-  domEventName: DOMEventName,
-  targetContainer: EventTarget,
-): void {
-  // We defer all click events with legacy FB support mode on.
-  // This means we add a one time event listener to trigger
-  // after the FB delegated listeners fire.
-  const isDeferredListenerForLegacyFBSupport = true;
-  addTrappedEventListener(
-    targetContainer,
-    domEventName,
-    IS_LEGACY_FB_SUPPORT_MODE,
-    false,
-    isDeferredListenerForLegacyFBSupport,
+    isPassiveListener === undefined
+      ? isCapturePhaseListener
+      : {capture: isCapturePhaseListener, passive: isPassiveListener},
   );
 }
 
@@ -558,23 +501,6 @@ export function dispatchEventForPluginEventSystem(
   ) {
     const targetContainerNode = targetContainer as any as Node;
 
-    // If we are using the legacy FB support flag, we
-    // defer the event to the null with a one
-    // time event listener so we can defer the event.
-    if (
-      enableLegacyFBSupport &&
-      // If our event flags match the required flags for entering
-      // FB legacy mode and we are processing the "click" event,
-      // then we can defer the event to the "document", to allow
-      // for legacy FB support, where the expected behavior was to
-      // match React < 16 behavior of delegated clicks to the doc.
-      domEventName === 'click' &&
-      (eventSystemFlags & SHOULD_NOT_DEFER_CLICK_FOR_FB_SUPPORT_MODE) === 0 &&
-      !isReplayingEvent(nativeEvent)
-    ) {
-      deferClickToDocumentForLegacyFBSupport(domEventName, targetContainer);
-      return;
-    }
     if (targetInst !== null) {
       // The below logic attempts to work out if we need to change
       // the target fiber to a different ancestor. We had similar logic
