@@ -402,13 +402,13 @@ export function commitDirectUpdates(
   const permanentParent = finishedWork.alternate;
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, parent, props} = update;
+    const {fiber, props} = update;
     switch (update.change) {
       case Added:
-        commitAdded(fiber, parent as any, permanentParent);
+        commitAdded(fiber, props, permanentParent);
         break;
       case Removed:
-        commitRemoved(fiber, parent as any, permanentParent);
+        commitRemoved(fiber, props, permanentParent);
         break;
       case Reindexed:
         for (let i = 0; i < props.length; i += 2) {

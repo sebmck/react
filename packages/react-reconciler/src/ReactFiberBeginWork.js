@@ -1438,14 +1438,15 @@ function renderOrTakeEarly(
   ) => any,
 ): any {
   const early = takeEarlyRender(workInProgress);
-  if (early === null || early.thenables !== null) {
+  const failure = early !== null ? early.failure : null;
+  if (early === null || (failure !== null && failure.thenables !== null)) {
     return render(
       current,
       workInProgress,
       Component,
       nextProps,
       renderLanes,
-      early !== null ? early.thenables : null,
+      failure !== null ? failure.thenables : null,
     );
   }
   finishEarlyRender(workInProgress, early);
@@ -1453,8 +1454,8 @@ function renderOrTakeEarly(
 }
 
 function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
-  if (early.didThrow) {
-    throw early.error;
+  if (early.failure !== null) {
+    throw early.failure.error;
   }
   workInProgress.lanes = early.lanes;
   const current = workInProgress.alternate;
