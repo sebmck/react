@@ -961,33 +961,23 @@ function releaseLane(index: number): void {
 // this applies to every root, and to updates in hidden trees. The caller holds
 // the lanes.
 export function combineLanes(lanesToCombine: Lanes): void {
-  let lanes = getLanesInSameGroups(lanesToCombine);
+  const lanes = getLanesInSameGroups(lanesToCombine);
   if (getInstanceOfLane(lanes).group.lanes === lanes) {
     // They are in one group already.
     return;
   }
   const group: LaneGroup = {
     lanes,
-    transitionTypes: null,
+    transitionTypes: getTransitionTypesOfLanes(lanes),
     runningActions: 0,
   };
   combinedLanes |= lanes;
-  while (lanes !== NoLanes) {
-    const lane = getHighestPriorityLane(lanes);
-    lanes &= ~lane;
-    const instance = getInstanceOfLane(lane);
-    const prevGroup = instance.group;
-    if (prevGroup.transitionTypes !== null) {
-      group.transitionTypes = mergeTransitionTypes(
-        group.transitionTypes,
-        prevGroup.transitionTypes,
-      );
-    }
+  getInstancesOfLanes(lanes).forEach(instance => {
     // Only count them once if several lanes were in this group.
-    group.runningActions += prevGroup.runningActions;
-    prevGroup.runningActions = 0;
+    group.runningActions += instance.group.runningActions;
+    instance.group.runningActions = 0;
     instance.group = group;
-  }
+  });
   if (group.runningActions > 0) {
     holdLanesForActions(group.lanes);
   }
@@ -996,6 +986,21 @@ export function combineLanes(lanesToCombine: Lanes): void {
 function getInstanceOfLane(lanes: Lanes): LaneInstance {
   // The caller knows that the lane is in use.
   return laneInstances[pickArbitraryLaneIndex(lanes)] as any;
+}
+
+// Those that are in use, in the order in which lanes are assigned. This is only for
+// what's rare. An update of each component shouldn't create an array.
+function getInstancesOfLanes(lanes: Lanes): Array<LaneInstance> {
+  const instances = [];
+  while (lanes !== NoLanes) {
+    const lane = getHighestPriorityLane(lanes);
+    lanes &= ~lane;
+    const instance = laneInstances[laneToIndex(lane)];
+    if (instance !== null) {
+      instances.push(instance);
+    }
+  }
+  return instances;
 }
 
 function holdLanesForActions(lanes: Lanes): void {
@@ -1021,25 +1026,21 @@ export function finishActionInLane(instance: LaneInstance): Lanes {
     return NoLanes;
   }
   const finishedLanes = group.lanes;
-  const thenables: Array<Thenable<void>> = [];
-  let lanes = finishedLanes;
-  while (lanes !== NoLanes) {
-    const finishedInstance = getInstanceOfLane(lanes);
-    lanes &= ~finishedInstance.lane;
-    const thenable = finishedInstance.actionThenable;
-    if (thenable !== null) {
-      thenables.push(thenable);
+  const thenables: Array<any> = [];
+  getInstancesOfLanes(finishedLanes).forEach(finishedInstance => {
+    if (finishedInstance.actionThenable !== null) {
+      thenables.push(finishedInstance.actionThenable);
       finishedInstance.actionThenable = null;
     }
-  }
+  });
   lanesOfRunningActions &= ~finishedLanes;
   releaseLanes(finishedLanes);
   // Mark all of them before notifying anyone.
   thenables.forEach(thenable => {
-    (thenable as any).status = 'fulfilled';
+    thenable.status = 'fulfilled';
   });
   thenables.forEach(thenable => {
-    (thenable as any).listeners.forEach(listener => listener());
+    thenable.listeners.forEach(listener => listener());
   });
   return finishedLanes;
 }
@@ -1078,14 +1079,7 @@ export function peekRunningActionThenable(lane: Lane): Thenable<void> | null {
 export function getLaneInstancesOfRunningActions(
   lanes: Lanes,
 ): Array<LaneInstance> {
-  const instances = [];
-  let runningLanes = lanes & lanesOfRunningActions;
-  while (runningLanes !== NoLanes) {
-    const instance = getInstanceOfLane(runningLanes);
-    runningLanes &= ~instance.lane;
-    instances.push(instance);
-  }
-  return instances;
+  return getInstancesOfLanes(lanes & lanesOfRunningActions);
 }
 
 // Returns the given lanes and all lanes that are in a group with them.
@@ -1167,19 +1161,14 @@ export function getTransitionTypesOfLanes(
   lanes: Lanes,
 ): null | TransitionTypes {
   let transitionTypes: null | TransitionTypes = null;
-  let transitionLanes = lanes & TransitionLanes;
-  while (transitionLanes !== NoLanes) {
-    // Lanes are assigned in this order, so the types are, too.
-    const lane = getHighestPriorityLane(transitionLanes);
-    transitionLanes &= ~lane;
-    const instance = laneInstances[laneToIndex(lane)];
-    if (instance !== null && instance.group.transitionTypes !== null) {
+  getInstancesOfLanes(lanes & TransitionLanes).forEach(({group}) => {
+    if (group.transitionTypes !== null) {
       transitionTypes = mergeTransitionTypes(
         transitionTypes,
-        instance.group.transitionTypes,
+        group.transitionTypes,
       );
     }
-  }
+  });
   return transitionTypes;
 }
 
@@ -1207,10 +1196,6 @@ function holdRootLanes(root: FiberRoot, lanes: Lanes): void {
     holdLane(index);
     root.transitionOrders[index] = ++lastTransitionOrder;
   }
-}
-
-function releaseRootLane(index: number): void {
-  releaseLane(index);
 }
 
 export function holdLanes(lanes: Lanes): void {
@@ -1351,7 +1336,7 @@ export function markRootPinged(root: FiberRoot, pingedLanes: Lanes) {
 export function markRootGestureFinished(root: FiberRoot) {
   if ((root.pendingLanes & GestureLane) !== NoLanes) {
     root.pendingLanes &= ~GestureLane;
-    releaseRootLane(pickArbitraryLaneIndex(GestureLane));
+    releaseLane(pickArbitraryLaneIndex(GestureLane));
   }
 }
 
@@ -1411,7 +1396,7 @@ export function markRootFinished(
     const lane = 1 << index;
 
     if ((noLongerPendingLanes & lane) !== NoLanes) {
-      releaseRootLane(index);
+      releaseLane(index);
       entanglements[index] = NoLanes;
       expirationTimes[index] = NoTimestamp;
     }

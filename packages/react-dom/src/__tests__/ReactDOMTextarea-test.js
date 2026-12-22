@@ -457,6 +457,47 @@ describe('ReactDOMTextarea', () => {
     expect(node.value).toEqual('giraffe');
   });
 
+  it('keeps children from the server when it renders again', async () => {
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(
+      <textarea title="a">text</textarea>,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+    const node = container.firstChild;
+    let root;
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(
+        container,
+        <textarea title="a">text</textarea>,
+      );
+    });
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+    await act(() => {
+      root.render(<textarea title="b">text</textarea>);
+    });
+    expect(container.firstChild).toBe(node);
+    expect(node.title).toBe('b');
+    expect(node.value).toBe('text');
+
+    // Until someone types, new children show too, like a new default value.
+    await act(() => {
+      root.render(<textarea title="b">{['new']}</textarea>);
+    });
+    expect(node.value).toBe('new');
+    node.value = 'typed';
+    await act(() => {
+      root.render(<textarea title="c">text</textarea>);
+    });
+    expect(node.value).toBe('typed');
+    expect(node.defaultValue).toBe('text');
+  });
+
   it('should keep value when switching to uncontrolled element if not changed', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);
