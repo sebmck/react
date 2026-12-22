@@ -709,6 +709,9 @@ async function buildWithRolldown(rollupConfig, outputPath, format) {
     // Rolldown can resolve and replace without plugins. But the bundles that
     // still use Rollup need the plugins, and both should do the same.
     checks: {preferBuiltinFeature: false, bundlerTimings: false},
+    // Closure does this. Rolldown would write `0, false` where a flag was used, and then
+    // Closure can't tell anymore that a function only returns `false`.
+    optimization: {inlineConst: false},
   });
   await result.write({
     file: outputPath,
