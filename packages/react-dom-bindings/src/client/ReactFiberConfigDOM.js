@@ -152,7 +152,7 @@ import {
   checkText,
   checkTextInPage,
   isTranslation,
-  lookForTranslator,
+  startCheckingTexts,
   markChangedOutside,
 } from './ReactDOMChangedOutside';
 import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
@@ -413,7 +413,7 @@ export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   selectionInformation = getSelectionInformation(containerInfo);
   ReactBrowserEventEmitterSetEnabled(false);
-  lookForTranslator(getOwnerDocumentFromRootContainer(containerInfo));
+  startCheckingTexts();
   return null;
 }
 
