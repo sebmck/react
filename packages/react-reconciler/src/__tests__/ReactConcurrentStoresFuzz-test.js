@@ -14,6 +14,8 @@ let React;
 let ReactNoop;
 let Scheduler;
 let act;
+let ContinuousEventPriority;
+let IdleEventPriority;
 
 // Random apps that read two stores, and random updates to them. Next to the components
 // that read the stores, one has the same state in useReducer, and gets the same updates
@@ -34,6 +36,10 @@ describe('ReactConcurrentStoresFuzz', () => {
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
     ({act} = require('internal-test-utils'));
+    ({
+      ContinuousEventPriority,
+      IdleEventPriority,
+    } = require('react-reconciler/constants'));
   });
 
   function createRandom(seed) {
@@ -294,12 +300,20 @@ describe('ReactConcurrentStoresFuzz', () => {
       }
     }
 
+    const actions = [];
+    async function finishActions() {
+      actions.forEach(resolve => resolve());
+      actions.length = 0;
+      await null;
+      await null;
+    }
+
     await run(() => root.render(app));
     check();
 
     await run(async () => {
       for (let i = 0; i < 25; i++) {
-        const kind = random(9);
+        const kind = random(12);
         steps.push(
           [
             'transition',
@@ -311,6 +325,9 @@ describe('ReactConcurrentStoresFuzz', () => {
             'some work',
             'resolve',
             'all work',
+            'idle',
+            'action',
+            'finish actions',
           ][kind],
         );
         switch (kind) {
@@ -325,7 +342,10 @@ describe('ReactConcurrentStoresFuzz', () => {
             updateSeveral();
             break;
           case 4:
-            ReactNoop.unstable_runWithPriority(8, updateSeveral);
+            ReactNoop.unstable_runWithPriority(
+              ContinuousEventPriority,
+              updateSeveral,
+            );
             break;
           case 5:
           case 6:
@@ -347,12 +367,31 @@ describe('ReactConcurrentStoresFuzz', () => {
           case 8:
             await null;
             Scheduler.unstable_flushAllWithoutAsserting();
+            break;
+          case 9:
+            ReactNoop.unstable_runWithPriority(
+              IdleEventPriority,
+              updateSeveral,
+            );
+            break;
+          case 10:
+            stats.actions++;
+            React.startTransition(async () => {
+              updateSeveral();
+              await new Promise(resolve => actions.push(resolve));
+              React.startTransition(updateSeveral);
+            });
+            break;
+          case 11:
+            await finishActions();
         }
         check();
       }
     });
     check();
     steps.push('resolve all');
+    await run(finishActions);
+    check();
     for (let i = 0; pending.size > 0; i++) {
       if (i > 100) {
         throw new Error(`Seed ${seed}: doesn't finish`);
@@ -391,7 +430,7 @@ describe('ReactConcurrentStoresFuzz', () => {
   for (let start = 0; start < COUNT; start += CHUNK) {
     // @gate enableConcurrentStores
     it(`shows the same as useReducer, from ${FIRST_SEED + start}`, async () => {
-      const stats = {checked: 0, behind: 0, suspended: 0};
+      const stats = {checked: 0, behind: 0, suspended: 0, actions: 0};
       for (let i = start; i < Math.min(start + CHUNK, COUNT); i++) {
         await runCase(FIRST_SEED + i, stats);
       }
@@ -399,6 +438,7 @@ describe('ReactConcurrentStoresFuzz', () => {
         // Otherwise this doesn't test anything.
         expect(stats.checked).toBeGreaterThan(1000);
         expect(stats.behind).toBeGreaterThan(50);
+        expect(stats.actions).toBeGreaterThan(20);
         expect(stats.suspended).toBeGreaterThan(20);
       }
     }, 60000);
