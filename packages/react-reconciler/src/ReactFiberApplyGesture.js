@@ -153,6 +153,20 @@ function applyViewTransitionToClones(
   }
 }
 
+// These get the name of the boundary once all of them are known.
+function addCloneToViewTransition(
+  parentViewTransition: null | ViewTransitionState,
+  clone: Instance,
+): void {
+  if (parentViewTransition !== null) {
+    if (parentViewTransition.clones === null) {
+      parentViewTransition.clones = [clone];
+    } else {
+      parentViewTransition.clones.push(clone);
+    }
+  }
+}
+
 function pairWithAppearingClones(
   fiber: Fiber,
   name: string,
@@ -288,19 +302,6 @@ function applyExitViewTransition(placement: Fiber): void {
         commitParentViewTransitions(placement, false, true);
       }
     }
-  }
-}
-
-function applyNestedViewTransition(child: Fiber): void {
-  const state: ViewTransitionState = child.stateNode;
-  const props: ViewTransitionProps = child.memoizedProps;
-  const name = getViewTransitionName(props, state);
-  const className: ?string = getViewTransitionClassName(
-    props.default,
-    props.update,
-  );
-  if (className !== 'none') {
-    applyViewTransitionToClones(name, className, state.clones, child);
   }
 }
 
@@ -441,13 +442,7 @@ function recursivelyInsertNewFiber(
       } else {
         recursivelyInsertNew(finishedWork, instance, null, visitPhase);
       }
-      if (parentViewTransition !== null) {
-        if (parentViewTransition.clones === null) {
-          parentViewTransition.clones = [instance];
-        } else {
-          parentViewTransition.clones.push(instance);
-        }
-      }
+      addCloneToViewTransition(parentViewTransition, instance);
       break;
     }
     case HostText: {
@@ -579,13 +574,7 @@ function recursivelyInsertClonesFromExistingTree(
           // phase. Otherwise it leads to duplicate names.
         }
         appendChild(hostParentClone, clone);
-        if (parentViewTransition !== null) {
-          if (parentViewTransition.clones === null) {
-            parentViewTransition.clones = [clone];
-          } else {
-            parentViewTransition.clones.push(clone);
-          }
-        }
+        addCloneToViewTransition(parentViewTransition, clone);
         if (visitPhase === CLONE_EXIT || visitPhase === CLONE_UNHIDE) {
           unhideInstance(clone, child.memoizedProps);
           trackHostMutation();
@@ -672,7 +661,7 @@ function recursivelyInsertClonesFromExistingTree(
         ) {
           applyAppearingPairViewTransition(child);
         } else if (visitPhase === CLONE_UPDATE) {
-          applyNestedViewTransition(child);
+          applyUpdateViewTransition(child, child);
         }
         popMutationContext(prevMutationContext);
         break;
@@ -857,13 +846,7 @@ function insertDestinationClonesOfFiber(
         appendChild(hostParentClone, clone);
         recursivelyInsertClones(finishedWork, clone, null, visitPhase);
       }
-      if (parentViewTransition !== null) {
-        if (parentViewTransition.clones === null) {
-          parentViewTransition.clones = [clone];
-        } else {
-          parentViewTransition.clones.push(clone);
-        }
-      }
+      addCloneToViewTransition(parentViewTransition, clone);
       break;
     }
     case HostText: {

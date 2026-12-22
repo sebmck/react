@@ -128,8 +128,8 @@ function FiberRootNode(
     this.gestureClone = null;
   }
 
-  this.incompleteTransitions = new Map();
   if (enableTransitionTracing) {
+    this.incompleteTransitions = new Map();
     this.transitionCallbacks = null;
     this.transitionLanes = createLaneMap(null);
   }
