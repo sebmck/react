@@ -7,6 +7,9 @@
 
 Commands start in the order they came. One that takes too long is stopped, because
 all the others wait for it: a timing run after 4 minutes, the others after 20.
+
+  URGENT=1     Go before everyone who waits. Never while something is measured.
+  MINUTES=30   Another limit, for example to measure many things in one go.
 """
 import fcntl
 import os
@@ -44,12 +47,17 @@ def wait_for_slot(slots):
 if len(sys.argv) < 3 or sys.argv[1] not in TIME_LIMITS:
     sys.exit(__doc__)
 kind, command = sys.argv[1], sys.argv[2:]
+is_urgent = os.environ.pop('URGENT', '') == '1'
+minutes = float(os.environ.pop('MINUTES', TIME_LIMITS[kind] / 60))
 os.makedirs(FOLDER, exist_ok=True)
 start = time.time()
 
 # Whoever has the gate is next. A timing run keeps it, so that nothing starts.
 gate = open_lock('gate')
-if kind == 'low':
+if is_urgent:
+    # The gate only decides who's next. The slots still keep timings alone.
+    pass
+elif kind == 'low':
     # This only works if nobody else has the gate, or waits for it.
     while not try_lock(gate):
         time.sleep(1)
@@ -84,10 +92,9 @@ def stop(*_):
 for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(name, stop)
 try:
-    code = process.wait(TIME_LIMITS[kind])
+    code = process.wait(minutes * 60)
 except subprocess.TimeoutExpired:
-    minutes = TIME_LIMITS[kind] // 60
-    print(f'run.py: stopped after {minutes} minutes, split it', file=sys.stderr)
+    print(f'run.py: stopped after {minutes:.0f} minutes, split it', file=sys.stderr)
     stop()
     process.wait()
     code = 124
