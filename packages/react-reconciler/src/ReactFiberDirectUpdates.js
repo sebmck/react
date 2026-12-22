@@ -1202,6 +1202,7 @@ function matchChildren(
           reindexed.push(previous, i);
         }
       } else if (
+        !canAddTo(parent) ||
         !canAdd(nextChild) ||
         // It can be the same as this one once it's loaded.
         (previous !== undefined &&
@@ -1230,6 +1231,16 @@ function matchChildren(
     pushChange(reindexed[0], reindexed, IndexChange);
   }
   return matches;
+}
+
+// If not, that's known before any of the other children are compared.
+function canAddTo(parent: Fiber): boolean {
+  return (
+    canRenderNow &&
+    !canPauseRender() &&
+    // Its effects run twice.
+    !(__DEV__ && (parent.mode & StrictEffectsMode) !== NoMode)
+  );
 }
 
 function canAdd(nextChild: any): boolean {
@@ -1302,12 +1313,8 @@ function getContextToAdd(parent: Fiber): HostContext | null {
 // Creates a new child, and adds it to the page when this commits. Returns false if that
 // failed, or has to wait. Then it's created again with a fiber around it.
 function addChild(parent: Fiber, nextChild: any, index: number): boolean {
-  if (
-    !canRenderNow ||
-    canPauseRender() ||
-    // Its effects run twice.
-    (__DEV__ && (parent.mode & StrictEffectsMode) !== NoMode)
-  ) {
+  if (!canRenderNow) {
+    // One of the children before it needs a fiber.
     return false;
   }
   let didMount = false;
