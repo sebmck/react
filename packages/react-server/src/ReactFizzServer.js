@@ -2073,6 +2073,9 @@ function unblockSuspenseListRow(
   unblockedRow: null | SuspenseListRow,
   inheritedHoistables: null | HoistableState,
 ): void {
+  // The boundaries that are still in this loop aren't ready yet. Without this, the
+  // first one could call onAllReady, which can write everything before the others.
+  request.allPendingTasks++;
   // We do this in a loop to avoid stack overflow for very long lists that get unblocked.
   while (unblockedRow !== null) {
     if (inheritedHoistables !== null) {
@@ -2107,6 +2110,7 @@ function unblockSuspenseListRow(
     inheritedHoistables = unblockedRow.hoistables;
     unblockedRow = unblockedRow.next;
   }
+  request.allPendingTasks--;
 }
 
 function trackPostponedSuspenseListRow(
@@ -2120,6 +2124,8 @@ function trackPostponedSuspenseListRow(
     const postponedBoundaries = postponedRow.boundaries;
     if (postponedBoundaries !== null) {
       postponedRow.boundaries = null;
+      // Same as in unblockSuspenseListRow.
+      request.allPendingTasks++;
       for (let i = 0; i < postponedBoundaries.length; i++) {
         const postponedBoundary = postponedBoundaries[i];
         if (postponedBoundary.status !== CLIENT_RENDERED) {
@@ -2128,6 +2134,7 @@ function trackPostponedSuspenseListRow(
         request.blockedByRows--;
         finishedTask(request, postponedBoundary, null, null);
       }
+      request.allPendingTasks--;
     }
   }
 }
@@ -6679,39 +6686,43 @@ function flushCompletedQueues(
 
     // TODO: Here we'll emit data used by hydration.
 
-    // Next we emit any segments of any boundaries that are partially complete
-    // but not deeply complete.
-    flushingPartialBoundaries = true;
-    const partialBoundaries = request.partialBoundaries;
-    for (i = 0; i < partialBoundaries.length; i++) {
-      const boundary = partialBoundaries[i];
-      if (!flushPartialBoundary(request, destination, boundary)) {
-        request.destination = null;
-        if (boundary.completedSegments.length === 0) {
-          i++;
+    // Writing a boundary can unblock rows of a SuspenseList, and those can be in either
+    // queue. So this continues until both are empty.
+    do {
+      // Next we emit any segments of any boundaries that are partially complete
+      // but not deeply complete.
+      flushingPartialBoundaries = true;
+      const partialBoundaries = request.partialBoundaries;
+      for (i = 0; i < partialBoundaries.length; i++) {
+        const boundary = partialBoundaries[i];
+        if (!flushPartialBoundary(request, destination, boundary)) {
+          request.destination = null;
+          if (boundary.completedSegments.length === 0) {
+            i++;
+          }
+          partialBoundaries.splice(0, i);
+          return;
         }
-        partialBoundaries.splice(0, i);
-        return;
       }
-    }
-    partialBoundaries.splice(0, i);
-    flushingPartialBoundaries = false;
+      partialBoundaries.splice(0, i);
+      flushingPartialBoundaries = false;
 
-    // Next we check the completed boundaries again. This may have had
-    // boundaries added to it in case they were too larged to be inlined.
-    // SuspenseListRows might have been unblocked as well.
-    // New ones might be added in this loop.
-    const largeBoundaries = request.completedBoundaries;
-    for (i = 0; i < largeBoundaries.length; i++) {
-      const boundary = largeBoundaries[i];
-      if (!flushCompletedBoundary(request, destination, boundary)) {
-        request.destination = null;
-        i++;
-        largeBoundaries.splice(0, i);
-        return;
+      // Next we check the completed boundaries again. This may have had
+      // boundaries added to it in case they were too larged to be inlined.
+      // SuspenseListRows might have been unblocked as well.
+      // New ones might be added in this loop.
+      const largeBoundaries = request.completedBoundaries;
+      for (i = 0; i < largeBoundaries.length; i++) {
+        const boundary = largeBoundaries[i];
+        if (!flushCompletedBoundary(request, destination, boundary)) {
+          request.destination = null;
+          i++;
+          largeBoundaries.splice(0, i);
+          return;
+        }
       }
-    }
-    largeBoundaries.splice(0, i);
+      largeBoundaries.splice(0, i);
+    } while (request.partialBoundaries.length > 0);
   } finally {
     flushingPartialBoundaries = false;
     const postponedState = request.postponedState;
