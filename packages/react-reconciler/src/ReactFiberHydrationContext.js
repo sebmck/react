@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {Wakeable} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {
   Instance,
@@ -440,7 +441,10 @@ function suspendIfHTMLIsLoading(fiber: Fiber, fromText: boolean): void {
           : stateNode;
   }
   if (instance !== null) {
-    const wakeable = waitForHTML(instance, endOfLoadingHTML as any);
+    const wakeable: null | Wakeable = waitForHTML(
+      instance,
+      endOfLoadingHTML as any,
+    );
     if (wakeable !== null) {
       throw wakeable;
     }
