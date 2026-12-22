@@ -460,7 +460,7 @@ Waiting for tests and builds is most of the work here, so faster tools are worth
 - **Builds for benchmarks** take about a quarter less time, because several bundles are built at once.
 - **Vitest** is being tried. It has to run the same test files with the same results, and be faster than Jest is now.
 - **Rolldown** will replace Rollup, also to build ES modules.
-- **The oxc minifier** is parked together with [modern JavaScript](#ideas). We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701), and with it, `react-dom/client` is minified in 0.05 seconds instead of 3.4 with Closure Compiler, and gets as small. But that's modern JavaScript. React ships ES5, which oxc can't write yet, and with Babel after it the client gets 1.1% larger.
+- **The oxc minifier** is parked together with [modern JavaScript](#ideas). We're working on [a pull request for oxc](https://github.com/oxc-project/oxc/pull/31701), and with it, `react-dom/client` is minified in 0.05 seconds instead of 3.4 with Closure Compiler, and gets as small. But that's modern JavaScript. React ships ES5, which oxc can't write. With Babel after it, the server files get 3% smaller, but the client gets about 1% larger.
 - **Flow, ESLint and Prettier stay.** React is written in Flow, and oxlint and oxfmt can't read it. Flow skips hidden folders, so it checks almost nothing in a worktree inside of `.claude`. Use the result from CI.
 
 ### Installing
