@@ -13,13 +13,14 @@ yarn install
 yarn playwright install chromium
 ```
 
-Make a build of each version, from the root of the repository. The build script empties `build`, so move each one somewhere else before the next:
+Then make a build of each version you want to compare. This needs Java, like every build of React:
 
 ```sh
-yarn build react/index,react-dom/index,react-dom/client,scheduler \
-  --type=NODE_PROD --release-channel=experimental
-mv build/oss-experimental /tmp/before
+yarn build-react /tmp/before main
+yarn build-react /tmp/after
 ```
+
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build.
 
 ## Scripts
 
