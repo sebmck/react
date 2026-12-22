@@ -1382,6 +1382,22 @@ function completeChunkInitialization<T>(
   initializeBlockedChunk(response, cyclicChunk, value, null);
 }
 
+function errorInitializingChunk(
+  response: Response,
+  chunk: SomeChunk<any>,
+  error: mixed,
+): void {
+  if (chunk.status === BLOCKED) {
+    // Also rejects the references that models inside of this one queued on it.
+    // They can be reached without going through this chunk.
+    triggerErrorOnChunk(response, chunk, error);
+  } else {
+    const erroredChunk: ErroredChunk<any> = chunk as any;
+    erroredChunk.status = ERRORED;
+    erroredChunk.reason = error;
+  }
+}
+
 function initializeModelChunk<T>(chunk: ResolvedModelChunk<T>): void {
   const prevHandler = initializingHandler;
   const prevChunk = initializingChunk;
@@ -1415,9 +1431,7 @@ function initializeModelChunk<T>(chunk: ResolvedModelChunk<T>): void {
       chunk.reason = resolvedReason;
       throw error;
     }
-    const erroredChunk: ErroredChunk<T> = chunk as any;
-    erroredChunk.status = ERRORED;
-    erroredChunk.reason = error;
+    errorInitializingChunk(response, chunk as any, error);
   } finally {
     isReadingChunk = canReadAgain;
     initializingHandler = prevHandler;
@@ -1515,15 +1529,7 @@ export function endRow(
     }
     completeChunkInitialization(response, chunk, value);
   } catch (error) {
-    if ((chunk as SomeChunk<any>).status === BLOCKED) {
-      // Also rejects the references that rows built inside this one queued
-      // on it. They can be reached without going through this row.
-      triggerErrorOnChunk(response, chunk, error);
-    } else {
-      const erroredChunk: ErroredChunk<any> = chunk as any;
-      erroredChunk.status = ERRORED;
-      erroredChunk.reason = error;
-    }
+    errorInitializingChunk(response, chunk, error);
   } finally {
     initializingHandler = row.prevHandler;
     if ((enableProfilerTimer && enableComponentPerformanceTrack) || __DEV__) {
