@@ -51,6 +51,7 @@ import {
   attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
+import {isSameField} from '../client/inputValueTracking';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 
 // TODO: Upgrade this definition once we're on a newer version of Flow that
@@ -309,6 +310,11 @@ export function queueChangeEvent(target: EventTarget): void {
       hasScheduledReplayAttempt = true;
     }
   }
+}
+
+// Whether React still has to tell the app that this field changed before hydration.
+export function hasQueuedChangeEvent(node: any): boolean {
+  return queuedChangeEventTargets.some(target => isSameField(target, node));
 }
 
 function scheduleCallbackIfUnblocked(
