@@ -288,6 +288,35 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 <!-- /graphs -->
 
+### In each browser
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
+  <img alt="This branch compared to React today in Google Chrome, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
+</picture>
+
+In Firefox, updating all rows and 10,000 components probably takes longer than with React today, although the runs overlap. [Known gaps](#known-gaps) has more about that. Safari itself isn't measured, only its engine.
+
+<details>
+<summary>Each browser alone, with how far its runs are apart</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/chrome-dark.png">
+  <img alt="Google Chrome: this branch compared to React today" src="branch-graphs/chrome-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/webkit-dark.png">
+  <img alt="WebKit, Safari’s engine: this branch compared to React today" src="branch-graphs/webkit-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/firefox-dark.png">
+  <img alt="Firefox: this branch compared to React today" src="branch-graphs/firefox-light.png">
+</picture>
+
+</details>
+
 "Similar" and "Unclear" mean that the runs overlap too much to be sure. [Known gaps](#known-gaps) has smaller updates that are slower.
 
 <!-- numbers -->
