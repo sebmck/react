@@ -204,6 +204,7 @@ class CachingRuntime extends Runtime {
       const before = new Set(registry.keys());
       const exports = this.runLink(link, from, name);
       kept = {
+        exports,
         properties: Object.getOwnPropertyDescriptors(exports),
         modules: [...registry].filter(
           ([filename]) =>
@@ -217,8 +218,10 @@ class CachingRuntime extends Runtime {
         registry.set(filename, module);
       }
     });
-    // ReactJSDOM.js replaces what's in here, so it needs to be new.
-    return Object.defineProperties({}, kept.properties);
+    // ReactJSDOM.js replaces what's in here, so it needs to be new. Chalk is a function.
+    return typeof kept.exports === 'function'
+      ? kept.exports
+      : Object.defineProperties({}, kept.properties);
   }
 
   // Does the same as requireModule in CjsLoader and exec in ModuleExecutor.
