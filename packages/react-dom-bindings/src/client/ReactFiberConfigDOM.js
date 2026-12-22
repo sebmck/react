@@ -843,7 +843,6 @@ export const scheduleTimeout: any =
 export const cancelTimeout: any =
   typeof clearTimeout === 'function' ? clearTimeout : (undefined as any);
 export const noTimeout: -1 = -1;
-const localPromise = typeof Promise === 'function' ? Promise : undefined;
 const localRequestAnimationFrame =
   typeof requestAnimationFrame === 'function'
     ? requestAnimationFrame
@@ -880,10 +879,8 @@ export const supportsMicrotasks: boolean = true;
 export const scheduleMicrotask: any =
   typeof queueMicrotask === 'function'
     ? queueMicrotask
-    : typeof localPromise !== 'undefined'
-      ? callback =>
-          localPromise.resolve(null).then(callback).catch(handleErrorInNextTick)
-      : scheduleTimeout; // TODO: Determine the best fallback here.
+    : callback =>
+        Promise.resolve(null).then(callback).catch(handleErrorInNextTick);
 
 function handleErrorInNextTick(error: any) {
   setTimeout(() => {
@@ -1374,13 +1371,7 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  const style = getInlineStyle(instance);
-  // $FlowFixMe[method-unbinding]
-  if (typeof style.setProperty === 'function') {
-    style.setProperty('display', 'none', 'important');
-  } else {
-    style.display = 'none';
-  }
+  getInlineStyle(instance).setProperty('display', 'none', 'important');
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {

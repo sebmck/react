@@ -43,6 +43,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn size /tmp/before /tmp/after` | The size of `react-dom/client` in an app that only uses `createRoot`, and in one that only uses `hydrateRoot`, minified and gzipped. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |
 | `yarn compare-hydration /tmp/before /tmp/after` | Renders random apps to HTML, hydrates it with two builds while more of it arrives and things change, and compares the same. Make the first build with `SERVER=1`. The top of [compare-hydration.js](compare-hydration.js) has its options. |
+| `yarn compare-props /tmp/before /tmp/after` | Updates random elements with random props, sends them events, and compares the page, the state of form controls, the listeners and errors. `DEV=1` also compares the warnings of development builds. The top of [compare-props.js](compare-props.js) has its options. |
 | `yarn check-fixtures /tmp/before /tmp/after` | Opens React's own fixtures in a browser, uses them like a person would, and compares the page, the logs and screenshots. `yarn check-fixtures /tmp/before /tmp/after ssr throttle` runs only those. Without arguments, it says which builds it needs. |
 | `yarn check-devtools /tmp/after` | Runs the DevTools tests with a build, and lists which failed. `yarn check-devtools /tmp/after store-test` runs only those files. Without arguments, it says which build it needs. |
 | `yarn test-all` | Runs React's own tests in five setups, and lists what failed in each. `yarn test-all stable experimental` runs only those, and `yarn test-all stable -- ReactHooks` only some tests. Known failures are in [BRANCH.md](../../BRANCH.md#-tests). |
@@ -58,7 +59,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 ## Reading the results
 
 - Times are in ms, so lower is better. `1.20x` is how many times faster a build is than the first one.
-- Times only mean something on a machine that isn't doing anything else. Compare a build with a copy of itself to see how large a difference can be by chance.
+- Times only mean something on a machine that isn't doing anything else. `rows` and `updates` measure the first build a second time, as `<name> again`. If another build differs by less than that one did in any round, there's a `?` behind the number, because it could be chance. For small differences, use `yarn instructions`.
 - `rows` measures rendering and committing. The rows are hidden, so layout and painting aren't in it.
 - `compare-apps` exits with 1 if anything was different. That isn't always a bug, for example if one build has less left to render after an interruption.
 - Some differences from React today are on purpose. `yarn build-decisions /tmp/decisions <commit of React today>` makes builds of it with each of them, from the patches in [decisions](decisions), and one with all of them. With `DECISIONS=/tmp/decisions` in front of `compare-apps`, it only reports what none of these explains:

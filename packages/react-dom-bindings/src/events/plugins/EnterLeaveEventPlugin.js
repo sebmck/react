@@ -70,8 +70,7 @@ function extractEvents(
     // the event in the out event of the other target. If this is replayed,
     // then it's because we couldn't dispatch against this target previously
     // so we have to do it now instead.
-    const related =
-      (nativeEvent as any).relatedTarget || (nativeEvent as any).fromElement;
+    const related = (nativeEvent as any).relatedTarget;
     if (related) {
       // If the related node is managed by React, we can assume that we have
       // already dispatched the corresponding events during its mouseout.
@@ -100,19 +99,14 @@ function extractEvents(
     // `nativeEventTarget` is probably a window object.
     win = nativeEventTarget;
   } else {
-    // TODO: Figure out why `ownerDocument` is sometimes undefined in IE8.
     const doc = (nativeEventTarget as any).ownerDocument;
-    if (doc) {
-      win = doc.defaultView || doc.parentWindow;
-    } else {
-      win = window;
-    }
+    win = doc ? doc.defaultView : window;
   }
 
   let from;
   let to;
   if (isOutEvent) {
-    const related = nativeEvent.relatedTarget || (nativeEvent as any).toElement;
+    const related = nativeEvent.relatedTarget;
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;
     if (to !== null) {

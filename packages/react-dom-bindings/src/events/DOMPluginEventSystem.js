@@ -44,7 +44,6 @@ import {
 import {COMMENT_NODE, DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
 import getListener from './getListener';
-import {passiveBrowserEventsSupported} from './checkPassiveEvents';
 
 import {
   enableLegacyFBSupport,
@@ -470,23 +469,19 @@ function addTrappedEventListener(
     domEventName,
     eventSystemFlags,
   );
-  // If passive option is not supported, then the event will be
-  // active and not passive.
   let isPassiveListener: void | boolean = undefined;
-  if (passiveBrowserEventsSupported) {
-    // Browsers introduced an intervention, making these events
-    // passive by default on document. React doesn't bind them
-    // to document anymore, but changing this now would undo
-    // the performance wins from the change. So we emulate
-    // the existing behavior manually on the roots now.
-    // https://github.com/react/react/issues/19651
-    if (
-      domEventName === 'touchstart' ||
-      domEventName === 'touchmove' ||
-      domEventName === 'wheel'
-    ) {
-      isPassiveListener = true;
-    }
+  // Browsers introduced an intervention, making these events
+  // passive by default on document. React doesn't bind them
+  // to document anymore, but changing this now would undo
+  // the performance wins from the change. So we emulate
+  // the existing behavior manually on the roots now.
+  // https://github.com/react/react/issues/19651
+  if (
+    domEventName === 'touchstart' ||
+    domEventName === 'touchmove' ||
+    domEventName === 'wheel'
+  ) {
+    isPassiveListener = true;
   }
 
   targetContainer =

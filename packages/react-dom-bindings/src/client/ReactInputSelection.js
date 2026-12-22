@@ -157,7 +157,7 @@ export function getSelection(input) {
       end: input.selectionEnd,
     };
   } else {
-    // Content editable or old IE textarea.
+    // Content editable.
     selection = getOffsets(input);
   }
 
