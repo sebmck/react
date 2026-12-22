@@ -10,7 +10,6 @@
 'use strict';
 
 let React;
-let ReactDOM;
 let ReactDOMClient;
 let ReactDOMServer;
 let Scheduler;
@@ -24,7 +23,6 @@ describe('ReactDOMLazyHydration', () => {
   beforeEach(() => {
     jest.resetModules();
     React = require('react');
-    ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     ReactDOMServer = require('react-dom/server');
     Scheduler = require('scheduler');
@@ -215,6 +213,31 @@ describe('ReactDOMLazyHydration', () => {
     });
     expect(input.value).toBe('x');
     assertLog(['value ', 'value x']);
+  });
+
+  // The same as today, for a boundary whose code hasn't loaded yet.
+  // @gate enableLazyHydration
+  it('loses a click if the code still has to load, and hydrates after', async () => {
+    let load;
+    const Lazy = React.lazy(
+      () => new Promise(resolve => (load = () => resolve({default: Counter}))),
+    );
+    const getApp = Component => (
+      <Activity unstable_lazyHydration={true}>
+        <Component name="lazy" />
+      </Activity>
+    );
+    container.innerHTML = ReactDOMServer.renderToString(getApp(Counter));
+    Scheduler.unstable_clearLog();
+    await act(() => ReactDOMClient.hydrateRoot(container, getApp(Lazy)));
+    // Nobody needs it yet.
+    expect(load).toBe(undefined);
+    await act(() => button('lazy').click());
+    assertLog([]);
+    await act(() => load());
+    assertLog(['render lazy 0', 'effect lazy']);
+    await act(() => button('lazy').click());
+    assertLog(['render lazy 1']);
   });
 
   it('hydrates right away without the option', async () => {
