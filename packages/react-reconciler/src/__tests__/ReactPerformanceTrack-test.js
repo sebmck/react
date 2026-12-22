@@ -645,6 +645,7 @@ describe('ReactPerformanceTracks', () => {
     );
     // A browser throws if a time is negative, and React can't continue after that.
     expect(rows.map(([, {start, end}]) => [start, end])).toEqual([[31, 41]]);
+  });
 
   // Regression test for https://github.com/react/react/issues/35126
   // @gate __DEV__ && enableComponentPerformanceTrack
