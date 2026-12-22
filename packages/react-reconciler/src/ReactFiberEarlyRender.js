@@ -51,6 +51,7 @@ import {
   isRenderOutdated,
   lastChange,
 } from './ReactFiberPausedRender';
+import {checkIfContextChanged} from './ReactFiberNewContext';
 import {
   SuspenseActionException,
   SuspenseException,
@@ -336,8 +337,9 @@ function needsMountWarning(type: any): boolean {
 
 // If something that was added needs a fiber after all, its components don't have to
 // render again. These are the ones that did, by their props. Each element has its own,
-// but it can be used more than once. Then they're taken in the same order.
-const mountedEarly: Map<any, {fibers: Array<Fiber>, next: number}> = new Map();
+// but it can be used more than once. Then each place takes the first one that read the
+// same contexts as it would.
+const mountedEarly: Map<any, Array<Fiber>> = new Map();
 let mountedEarlyId = 0;
 
 export function keepMounts(fiber: Fiber): void {
@@ -351,9 +353,9 @@ export function keepMounts(fiber: Fiber): void {
     const props = fiber.pendingProps;
     const mounts = mountedEarly.get(props);
     if (mounts === undefined) {
-      mountedEarly.set(props, {fibers: [fiber], next: 0});
+      mountedEarly.set(props, [fiber]);
     } else {
-      mounts.fibers.push(fiber);
+      mounts.push(fiber);
     }
   }
   let child = fiber.child;
@@ -383,10 +385,18 @@ export function takeMount(
     return null;
   }
   const mounts = mountedEarly.get(element.props);
-  if (mounts === undefined || mounts.next === mounts.fibers.length) {
+  if (mounts === undefined) {
     return null;
   }
-  const fiber = mounts.fibers[mounts.next++];
+  const index = mounts.findIndex(
+    ({dependencies}) =>
+      dependencies === null || !checkIfContextChanged(dependencies),
+  );
+  if (index === -1) {
+    return null;
+  }
+  const fiber = mounts[index];
+  mounts.splice(index, 1);
   const render = getEarlyRender(fiber);
   if (render === null) {
     return null;

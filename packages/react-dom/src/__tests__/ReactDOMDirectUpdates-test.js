@@ -705,6 +705,46 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><b>nonenone</b></div>');
   });
 
+  it('uses the right context if the same element is in more than one provider', async () => {
+    const Context = React.createContext(0);
+    function Reader() {
+      const value = React.useContext(Context);
+      const [first] = React.useState(value);
+      return (
+        <i>
+          {value} since {first}
+        </i>
+      );
+    }
+    const reader = <Reader />;
+    let show;
+    function App() {
+      const [isShown, setIsShown] = React.useState(false);
+      show = () => setIsShown(true);
+      return (
+        <div>
+          <main>
+            {isShown ? (
+              <Context.Provider value={1}>{reader}</Context.Provider>
+            ) : null}
+            {isShown ? (
+              // The boundary needs a fiber, so both are added in another way.
+              <Context.Provider value={2}>
+                {reader}
+                <React.Suspense />
+              </Context.Provider>
+            ) : null}
+          </main>
+        </div>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => show());
+    expect(container.querySelector('main').innerHTML).toBe(
+      '<i>1 since 1</i><i>2 since 2</i>',
+    );
+  });
+
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
     const log = [];
     class Snapshot extends React.Component {
