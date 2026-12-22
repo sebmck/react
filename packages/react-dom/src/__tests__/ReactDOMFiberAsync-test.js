@@ -940,4 +940,55 @@ describe('ReactDOMFiberAsync', () => {
     expect(container.textContent).toBe('1B');
     await act(() => root.unmount());
   });
+
+  it('does not throw if another task runs in the middle of React', async () => {
+    // Firefox runs other tasks while alert() or the debugger is open.
+    let isOpen = false;
+    function alert() {
+      if (!isOpen) {
+        isOpen = true;
+        otherSetCount(1);
+        Scheduler.unstable_flushAllWithoutAsserting();
+      }
+    }
+    let otherSetCount;
+    function Other() {
+      const [count, setCount] = React.useState(0);
+      otherSetCount = setCount;
+      return count;
+    }
+    function App({getProps}) {
+      const {onRender, onLayoutEffect, onEffect} = getProps();
+      if (onRender) {
+        onRender();
+      }
+      React.useLayoutEffect(() => onLayoutEffect && onLayoutEffect());
+      React.useEffect(() => onEffect && onEffect());
+      return 'App';
+    }
+    const allNames = ['onRender', 'onLayoutEffect', 'onEffect'];
+    for (let i = 0; i < allNames.length; i++) {
+      const name = allNames[i];
+      isOpen = false;
+      const otherContainer = document.createElement('div');
+      const otherRoot = ReactDOMClient.createRoot(otherContainer);
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => otherRoot.render(<Other />));
+      React.startTransition(() => {
+        otherRoot.render([<Other key="a" />, ' later']);
+      });
+      await waitForMicrotasks();
+      ReactDOM.flushSync(() => {
+        root.render(<App getProps={() => ({[name]: alert})} />);
+      });
+      expect(isOpen).toBe(true);
+      expect(container.textContent).toBe('App');
+      await waitForMicrotasks();
+      await waitForAll([]);
+      expect(otherContainer.textContent).toContain('later');
+      root.unmount();
+      otherRoot.unmount();
+      await waitForMicrotasks();
+    }
+  });
 });

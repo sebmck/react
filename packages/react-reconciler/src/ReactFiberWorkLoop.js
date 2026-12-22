@@ -415,6 +415,7 @@ import {
 import {
   ensureRootIsScheduled,
   flushSyncWorkOnAllRoots,
+  scheduleSkippedTasks,
   requestTransitionLane,
   peekTransitionLane,
 } from './ReactFiberRootScheduler';
@@ -5261,6 +5262,7 @@ function flushPassiveEffectsImpl() {
 
   settlePermanentTree();
 
+  scheduleSkippedTasks();
   flushSyncWorkOnAllRoots();
 
   if (enableTransitionTracing) {

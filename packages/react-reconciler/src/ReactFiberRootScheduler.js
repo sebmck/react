@@ -114,6 +114,9 @@ let mightHavePendingSyncWork: boolean = false;
 
 let isFlushingWork: boolean = false;
 
+// Whether a task did nothing because it ran in the middle of a render or commit.
+let didSkipTask: boolean = false;
+
 // The lane shared by the transitions that start in the current event. We may need
 // to know it before anything is updated.
 let currentEventTransitionLane: Lane = NoLane;
@@ -230,7 +233,30 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
   isFlushingWork = false;
 }
 
+// In Firefox, other tasks run while alert() or the debugger blocks the current one.
+// If that one is a render or commit, they can't do anything until it's finished.
+function shouldSkipTask(): boolean {
+  if ((getExecutionContext() & (RenderContext | CommitContext)) !== NoContext) {
+    didSkipTask = true;
+    return true;
+  }
+  return false;
+}
+
+// Rendering schedules everything again when it's finished. Effects call this.
+export function scheduleSkippedTasks(): void {
+  if (didSkipTask) {
+    didSkipTask = false;
+    ensureScheduleIsScheduled();
+  }
+}
+
 function processRootScheduleInImmediateTask() {
+  if (shouldSkipTask()) {
+    didScheduleMicrotask = false;
+    return;
+  }
+
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     // Track the currently executing event if there is one so we can ignore this
     // event when logging events.
@@ -503,6 +529,12 @@ function performWorkOnRootViaSchedulerTask(
 ): RenderTaskFn | null {
   // This is the entry point for concurrent tasks scheduled via Scheduler (and
   // postTask, in the future).
+
+  if (shouldSkipTask()) {
+    root.callbackNode = null;
+    root.callbackPriority = NoLane;
+    return null;
+  }
 
   if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
     resetNestedUpdateFlag();
