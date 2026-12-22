@@ -199,6 +199,41 @@ describe('ReactDOMPlainElements', () => {
     ]);
   });
 
+  it('finds what is around both elements if one is much deeper', async () => {
+    const log = [];
+    let deep = <i id="deep" />;
+    for (let i = 0; i < 90; i++) {
+      deep = <div>{deep}</div>;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <main>
+          <section
+            onMouseEnter={() => log.push('enter')}
+            onMouseLeave={() => log.push('leave')}>
+            {deep}
+            <b id="near" />
+          </section>
+        </main>,
+      ),
+    );
+    expect(countFibers(container)).toBe(2);
+    const move = (type, from, to) =>
+      from.dispatchEvent(
+        new MouseEvent(type, {bubbles: true, relatedTarget: to}),
+      );
+    const deepNode = container.querySelector('#deep');
+    const near = container.querySelector('#near');
+    move('mouseover', deepNode, null);
+    expect(log).toEqual(['enter']);
+    move('mouseout', deepNode, near);
+    move('mouseover', near, deepNode);
+    move('mouseout', near, deepNode);
+    move('mouseover', deepNode, near);
+    expect(log).toEqual(['enter']);
+  });
+
   it('does not go through all elements again for each event', async () => {
     let reads = 0;
     const counts = [];

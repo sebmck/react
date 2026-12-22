@@ -681,8 +681,9 @@ function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
 
 // An event only needs the fibers of its target and of what's around that, until it's over.
 // If they stayed, the memory would grow with each element that the mouse was over. So only
-// the last few do, because the same event asks for them many times.
-const MAX_RECENT_STAND_INS = 32;
+// the last few do, because the same event asks for them many times. It compares them, so
+// this has to be enough for all elements that can be around a target.
+const MAX_RECENT_STAND_INS = MAX_PLAIN_NODES;
 let recentStandIns: WeakMap<any, Fiber> = new WeakMap();
 let olderStandIns: WeakMap<any, Fiber> = new WeakMap();
 let recentCount = 0;
