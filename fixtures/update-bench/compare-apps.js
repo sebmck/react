@@ -32,6 +32,7 @@
  *                     change, innerHTML, getSnapshotBeforeUpdate, and others.
  *     lateeffect      Suspense and Activity without passive effects at first.
  *     memorows        Lists of memoized rows, where only some change.
+ *     longrows        More than 32 rows of all kinds, where a few come and go.
  *     single          Elements that have one child, or the same one next to others.
  *     children        Everything that can be a child in JSX, as the only one, without
  *                     a key next to others, and as what a component returns. It
@@ -39,6 +40,13 @@
  *                     numbers, nothing, fragments, arrays in arrays, iterables,
  *                     promises, lazy components, contexts and portals. Also elements
  *                     that treat their children in another way, such as a select.
+ *     editable        Text that people edit, with contentEditable.
+ *     forms           Forms with actions that wait or fail, useActionState,
+ *                     useFormStatus and useOptimistic.
+ *     throws          Everything that can throw: children that can't be rendered, code
+ *                     and data that doesn't load, effects, refs, and cleanups.
+ *     inputs          Each hook with a value from each place that it can come from: own
+ *                     state, props, contexts, stores, promises and others.
  *     deep            Components inside of up to 150 levels that stay the same: elements,
  *                     memo, classes, providers, boundaries, and others. Also updates in
  *                     the middle of a render, from effects, and with other priorities.
@@ -116,7 +124,14 @@ const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {findBuilds} = require('./builds');
-const {createClock} = require('./src/compare-runs');
+const {createInputComponents} = require('./src/random-inputs');
+const {createClock, loadDecisions} = require('./src/compare-runs');
+const {
+  createSharedComponents,
+  createWaitingActions,
+  usesForms,
+  pickFormStep,
+} = require('./src/random-components');
 
 const EXTRA_FEATURES = [
   'portal',
@@ -132,7 +147,12 @@ const EXTRA_FEATURES = [
   'lateeffect',
   'single',
   'memorows',
+  'longrows',
   'children',
+  'editable',
+  'forms',
+  'throws',
+  'inputs',
   'deep',
 ];
 const STEPS_PER_APP = 18;
@@ -181,7 +201,12 @@ function getComponentKinds(features) {
         feature === 'lateeffect' ||
         feature === 'single' ||
         feature === 'memorows' ||
+        feature === 'longrows' ||
         feature === 'children' ||
+        feature === 'editable' ||
+        feature === 'forms' ||
+        feature === 'throws' ||
+        feature === 'inputs' ||
         feature === 'deep'
       ) {
         kinds.push(feature, feature);
@@ -224,6 +249,9 @@ function createRandomTree(random, kinds) {
       children: [],
       row: null,
     };
+    if (kind === 'inputs') {
+      node.pick = random(1e9);
+    }
     const childCount = getRandomChildCount(random, kind, depth);
     for (let i = 0; i < childCount; i++) {
       node.children.push(createNode(depth + 1));
@@ -254,6 +282,7 @@ function createAppState() {
     // By boundary, up to which state its data is there.
     resolvedStates: new Map(),
     store: {value: 0, listeners: new Set()},
+    actions: createWaitingActions(),
   };
 }
 
@@ -308,6 +337,9 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
   // Makes it possible to update a component from outside, while it's mounted.
   function useSetter(id, setState) {
     React.useInsertionEffect(() => {
+      if (id === null) {
+        return undefined;
+      }
       app.setters.set(id, setState);
       return () => {
         if (app.setters.get(id) === setState) {
@@ -746,199 +778,6 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     );
   }
 
-  // Has state, so it shows whether it's still the same one.
-  function Leaf({id, value}) {
-    trackRender(id);
-    const [first] = React.useState(value);
-    React.useLayoutEffect(() => {
-      log(`leaf ${id} ${value}`);
-      return () => log(`leaf cleanup ${id} ${value}`);
-    }, [id, value]);
-    return createElement('small', null, first, '-', value);
-  }
-
-  const elementWithoutChanges = createElement('b', {title: 'same'}, 'same');
-
-  // What people write between two tags. Most of it is also what a component can return.
-  const LazyLeaf = React.lazy(() => Promise.resolve({default: Leaf}));
-  const promisedText = Promise.resolve('from a promise');
-
-  const childShapes = [
-    () => createElement('b', null),
-    () => 'text',
-    () => null,
-    (id, n) => createElement('i', {title: n}, n),
-    () => '',
-    (id, n) => createElement(Leaf, {id: id + '/leaf', value: n}),
-    () => 0,
-    (id, n) => n,
-    // {isOpen && <b />}
-    () => false,
-    () => elementWithoutChanges,
-    (id, n) => 'text ' + n,
-    () => undefined,
-    // <></>, with one child, and with several.
-    () => createElement(React.Fragment, null),
-    (id, n) => createElement(React.Fragment, null, n),
-    (id, n) =>
-      createElement(
-        React.Fragment,
-        null,
-        createElement(Leaf, {id: id + '/leaf', value: n}),
-        n % 2 === 0 ? 'even' : createElement('b', null)
-      ),
-    (id, n) => createElement(React.Fragment, {key: 'k' + (n % 2)}, 'keyed'),
-    // {items.map(item => <i key={item} />)}
-    () => [],
-    (id, n) => [createElement('i', {key: n % 3}, n)],
-    (id, n) =>
-      Array.from({length: n % 4}, (_, i) =>
-        createElement(Leaf, {key: i, id: `${id}/leaf${i}`, value: n})
-      ),
-    // Texts that are next to each other, as in `Hello {name}!`.
-    (id, n) => ['Hello ', n, '!'],
-    (id, n) => [
-      [createElement('b', {key: 'b'}, n), null],
-      n % 2 === 0 ? [] : ['nested'],
-    ],
-    (id, n) => createElement(n % 2 === 0 ? 'b' : 'i', null, 'other type'),
-    (id, n) => createElement('b', {key: 'k' + (n % 3)}, 'other key'),
-    (id, n) => BigInt(n),
-    (id, n) => new Set([createElement('b', {key: n % 2}, n), 'in a set']),
-    // These suspend the first time.
-    (id, n) =>
-      createElement(
-        React.Suspense,
-        {fallback: 'loading'},
-        createElement(LazyLeaf, {id: id + '/lazy', value: n})
-      ),
-    () => createElement(React.Suspense, {fallback: 'loading'}, promisedText),
-    // The same as reading the context.
-    () => ThemeContext,
-    function* (id, n) {
-      yield createElement('b', {key: 'b'}, n);
-      yield 'from a generator';
-    },
-    () =>
-      ReactDOM.createPortal(
-        createElement('i', null, 'portal'),
-        document.getElementById('portal')
-      ),
-  ];
-
-  // Each state has another one, and they're in another order in each node.
-  function getShape(node, id, state, place) {
-    const count = childShapes.length;
-    const index =
-      (node.id * 7 +
-        place * 11 +
-        state * (1 + ((node.id + place) % (count - 1)))) %
-      count;
-    return childShapes[index](`${id}/${place}`, state);
-  }
-
-  // Elements that treat their children in another way than most.
-  function renderSpecialElement(node, state) {
-    const isOpen = state % 2 === 0;
-    switch (node.id % 7) {
-      case 0:
-        return createElement(
-          'select',
-          {value: 'o' + (state % 3), onChange() {}},
-          createElement('option', {value: 'o0'}, 'number ', state),
-          isOpen ? createElement('option', {value: 'o1'}, state) : null,
-          createElement(
-            'optgroup',
-            {label: 'group'},
-            createElement('option', {value: 'o2'}, isOpen ? 'open' : null)
-          )
-        );
-      case 1:
-        return createElement(
-          'table',
-          null,
-          isOpen ? createElement('caption', null, state) : null,
-          createElement(
-            'tbody',
-            null,
-            createElement(
-              'tr',
-              null,
-              createElement('td', null, isOpen && state)
-            )
-          )
-        );
-      case 2:
-        return createElement(
-          'svg',
-          {viewBox: `0 0 ${state} 1`},
-          isOpen
-            ? createElement('g', null, createElement('path', {d: 'M0'}))
-            : null,
-          createElement(
-            'foreignObject',
-            null,
-            isOpen ? createElement('b', null, state) : 'text'
-          )
-        );
-      case 3:
-        // Only its first children matter.
-        return createElement(
-          'textarea',
-          {readOnly: true},
-          isOpen ? 'text ' + state : state
-        );
-      case 4:
-        return createElement(
-          'noscript',
-          null,
-          isOpen ? createElement('b', null, state) : 'text'
-        );
-      case 5:
-        return createElement(
-          'div',
-          isOpen ? {dangerouslySetInnerHTML: {__html: '<b>html</b>'}} : null,
-          ...(isOpen ? [] : [createElement('i', null, state)])
-        );
-      default:
-        return createElement('template', null, isOpen ? 'text' : null);
-    }
-  }
-
-  function ReturnsShape({node, id, state}) {
-    trackRender(id);
-    return getShape(node, id, state, 5);
-  }
-
-  function AllKindsOfChildren({node, id, value}) {
-    trackRender(id);
-    const state = useCounter(id);
-    const shape = place => getShape(node, id, state, place);
-    return createElement(
-      'section',
-      null,
-      // The most common one: {isOpen ? <b /> : 'text'}
-      createElement(
-        'p',
-        null,
-        childShapes[state % 2 === 0 ? node.id % 4 : (node.id >> 2) % 9](
-          id,
-          state
-        )
-      ),
-      createElement('p', null, shape(0)),
-      node.variant === 0
-        ? createElement('h4', {title: state}, shape(1))
-        : createElement('h4', null, shape(1), shape(2), 'text', shape(3)),
-      node.variant === 1
-        ? createElement(React.Fragment, null, shape(4))
-        : shape(4),
-      createElement(ReturnsShape, {node, id: id + '/returns', state}),
-      renderSpecialElement(node, state),
-      renderChildren(node, id, value)
-    );
-  }
-
   // These only have a passive effect while their state is odd, and nothing else that
   // the passive phase has to visit.
   function PassiveEffect({id, state}) {
@@ -1182,6 +1021,219 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     return createElement('li', {title}, title, children);
   }
 
+  // More rows than what's searched one by one. A few of them come and go in each update,
+  // next to others that change on their own.
+  const contextReader = createElement(ReadsContext);
+
+  function ReadsContext() {
+    const theme = React.useContext(ThemeContext);
+    const [first] = React.useState(theme);
+    React.useLayoutEffect(() => {
+      log(`reads ${theme} since ${first}`);
+      return () => log(`read ${theme}`);
+    }, [theme, first]);
+    return createElement('var', null, theme, ' ', first);
+  }
+
+  function LongRow({id, value, isEmpty}) {
+    trackRender(id);
+    // If every row could be updated on its own, the lists themselves would hardly be.
+    const [state, setState] = React.useState(0);
+    useSetter(id.endsWith('~20') || id.endsWith('~33') ? id : null, setState);
+    const first = React.useRef(value);
+    React.useLayoutEffect(() => {
+      log(`long row ${id} ${value} ${state} since ${first.current}`);
+      return () => log(`long row cleanup ${id} ${value} ${state}`);
+    }, [id, value, state]);
+    React.useEffect(() => {
+      log(`long row effect ${id}`);
+      return () => log(`long row effect cleanup ${id}`);
+    }, [id]);
+    return isEmpty === state % 2
+      ? null
+      : createElement('li', {title: state}, id, value, first.current);
+  }
+
+  const MemoLongRow = React.memo(LongRow);
+
+  class LongClassRow extends React.Component {
+    componentDidMount() {
+      log(`long class mount ${this.props.id}`);
+    }
+    componentDidUpdate(prevProps) {
+      log(`long class ${this.props.id} ${prevProps.value} ${this.props.value}`);
+    }
+    componentWillUnmount() {
+      log(`long class unmount ${this.props.id}`);
+    }
+    render() {
+      trackRender(this.props.id);
+      return createElement('li', null, this.props.value, contextReader);
+    }
+  }
+
+  function createLongRow(node, id, i, state) {
+    const key = 'r' + i;
+    const rowId = id + '~' + i;
+    let kind = (i * 5 + node.id) % 16;
+    if (node.id % 4 !== 0 && kind >= 8 && kind <= 12) {
+      // If one of these comes or goes, the whole list is updated in another way. So most
+      // lists only have one of them, which stays.
+      kind = i === 20 && node.id % 4 === 1 ? 8 + (node.id % 3) : 13;
+    }
+    // The same if something in a row changes that can't be updated without a fiber.
+    const isSimple = node.id % 4 > 1;
+    switch (kind) {
+      case 0:
+        return createElement('li', {key, ref: getStableRef(rowId)}, i);
+      case 1:
+        return createElement(LongRow, {key, id: rowId, value: state});
+      case 2:
+        return createElement(MemoLongRow, {key, id: rowId, value: state >> 2});
+      case 3:
+        return createElement(LongRow, {
+          key,
+          id: rowId,
+          value: state >> 1,
+          isEmpty: 0,
+        });
+      case 4:
+        return createElement(
+          React.Fragment,
+          {key},
+          createElement('li', null, i),
+          state % 3 === 0 ? createElement('li', null, state) : null,
+          createElement(LongRow, {id: rowId, value: 0, isEmpty: 1})
+        );
+      case 5:
+        return createElement(
+          ThemeContext.Provider,
+          {key, value: isSimple ? i : state + i},
+          contextReader,
+          createElement('li', null, contextReader)
+        );
+      case 6:
+        return createElement(isSimple && i % 3 > 0 ? LongRow : LongClassRow, {
+          key,
+          id: rowId,
+          value: state,
+          ref:
+            node.variant === 0 && !isSimple ? getStableRef(rowId) : undefined,
+        });
+      case 7:
+        return createElement('li', {key}, createElement('input', {title: i}));
+      case 8:
+        return createElement(
+          node.passesValue ? React.Suspense : React.Fragment,
+          {key},
+          createElement(MemoLongRow, {id: rowId, value: state >> 1})
+        );
+      case 9:
+        return createElement(
+          React.Activity || React.Fragment,
+          {key, mode: (state + i) % 5 === 0 ? 'hidden' : 'visible'},
+          createElement(LongRow, {id: rowId, value: state >> 1})
+        );
+      case 10:
+        return createElement(
+          'li',
+          {key},
+          ReactDOM.createPortal(
+            createElement(LongRow, {id: rowId, value: state}),
+            getPortalOf(id)
+          ),
+          i
+        );
+      case 11:
+        return node.variant === 2
+          ? ReactDOM.createPortal(
+              createElement(LongRow, {id: rowId, value: state}),
+              getPortalOf(id),
+              key
+            )
+          : createElement('li', {key}, [
+              createElement('i', {key: 'a'}, state),
+              state % 2 === 0 ? createElement('i', {key: 'b'}, i) : null,
+            ]);
+      case 12:
+        return createElement(
+          state % 7 === 3 ? 'div' : 'li',
+          {key, id: rowId},
+          i
+        );
+      default:
+        return createElement('li', {key, className: 'c' + (state >> 2)}, i);
+    }
+  }
+
+  const portalsOfLists = new Map();
+  function getPortalOf(id) {
+    let element = portalsOfLists.get(id);
+    if (element === undefined) {
+      element = document.createElement('aside');
+      document.body.appendChild(element);
+      portalsOfLists.set(id, element);
+    }
+    return element;
+  }
+
+  function LongList({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const items = [];
+    const count = 36 + node.id;
+    for (let i = 0; i < count; i++) {
+      const isShown =
+        i === 20 ||
+        (node.passesValue && state % 5 === 4
+          ? i % 2 === 0
+          : (i * 13 + state * 17) % 23 > 2 || (i + state) % 4 === 0);
+      if (isShown) {
+        items.push(createLongRow(node, id, i, state));
+      } else if (i % 5 === 0) {
+        items.push(null);
+      }
+      if (node.variant === 1 && i % 9 === 0) {
+        // They have no key, so they stay in their place.
+        items.push(state % 3 === 0 ? 'text' : state % 3 === 1 ? null : i);
+      }
+    }
+    if (state % 9 === 7) {
+      items.push(items.shift());
+    }
+    const list = node.variant === 2 ? [items] : items;
+    return createElement(
+      'section',
+      // A list that has changed once is updated in another way for a while.
+      {key: state >> 1, title: node.passesValue ? value : 0},
+      createElement(
+        'ul',
+        null,
+        list,
+        node.passesValue ? renderChildren(node, id, value) : null
+      ),
+      createElement(
+        'ol',
+        null,
+        ...items.slice(0, 40).map((_, i) =>
+          (i + state) % 6 === 0
+            ? null
+            : createElement(
+                'u',
+                {
+                  key:
+                    (i * 7 + state) % 3 === 0
+                      ? undefined
+                      : 'u' + (i - (state % 3)),
+                },
+                i
+              )
+        )
+      ),
+      state % 2 === 0 ? createElement('b', null, state) : null
+    );
+  }
+
   const MemoWithoutContext = React.memo(function MemoWithoutContext({
     node,
     id,
@@ -1235,6 +1287,21 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       ...[]
     );
   }
+
+  const tools = {
+    log,
+    trackRender,
+    renderChildren,
+    ThemeContext,
+    useCounter,
+    useFormStatus: ReactDOM.useFormStatus,
+    getPathProps: () => null,
+    createPortal: children =>
+      ReactDOM.createPortal(children, document.getElementById('portal')),
+    waitForAction: () => app.actions.wait(),
+  };
+  const shared = createSharedComponents(React, tools);
+  const inputs = createInputComponents(React, tools);
 
   // None of these levels has anything to do for an update of what's inside.
   const MemoLevel = React.memo(({children}) =>
@@ -1298,7 +1365,7 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       null,
       createElement('em', {title: theme}, value, ' ', state),
       state % 3 === 1
-        ? createElement(Leaf, {id: id + '/leaf', value: 0})
+        ? createElement(shared.Leaf, {id: id + '/leaf', value: 0})
         : null,
       renderChildren(node, id, node.passesValue ? state : 0)
     );
@@ -1360,10 +1427,20 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(Toggle, {node, id, value});
       case 'memorows':
         return createElement(MemoRows, {node, id});
+      case 'longrows':
+        return createElement(LongList, {node, id, value});
       case 'single':
         return createElement(OneOrMoreChildren, {node, id, value});
       case 'children':
-        return createElement(AllKindsOfChildren, {node, id, value});
+        return createElement(shared.AllKindsOfChildren, {node, id, value});
+      case 'inputs':
+        return createElement(inputs.Input, {node, id, value});
+      case 'editable':
+        return createElement(shared.EditableText, {node, id});
+      case 'forms':
+        return createElement(shared.FormWithAction, {node, id, value});
+      case 'throws':
+        return createElement(shared.ErrorsOfChildren, {node, id, value});
       case 'lateeffect':
         return createElement(BoundaryWithLateEffects, {node, id});
       case 'strict':
@@ -1433,19 +1510,6 @@ async function loadVersion(name, folder) {
   return {name, folder, code, createReact: new Function(code)};
 }
 
-async function loadDecisions(folder) {
-  if (folder === undefined) {
-    return [];
-  }
-  // The one with all of them comes last, because it says the least.
-  const names = fs
-    .readdirSync(folder)
-    .sort((a, b) => a.length - b.length || a.localeCompare(b));
-  return Promise.all(
-    names.map(name => loadVersion(name, path.resolve(folder, name)))
-  );
-}
-
 // React expects a browser, so this puts the globals it uses in place. Returns a
 // function that puts the previous ones back.
 function installGlobals(window, clock, reportError) {
@@ -1460,6 +1524,8 @@ function installGlobals(window, clock, reportError) {
       self: window,
       document: window.document,
       navigator: window.navigator,
+      FormData: window.FormData,
+      HTMLFormElement: window.HTMLFormElement,
     }),
   };
   const previous = new Map();
@@ -1537,7 +1603,7 @@ async function finishStep(session, description) {
 // Does one random thing to the app. It's picked from what's on the page, so both
 // versions get the same update as long as they were the same before.
 function doRandomStep(session) {
-  const {random, app} = session;
+  const {random, app, window} = session;
   // An update can unmount other components, so remember what there was.
   const setters = new Map(app.setters);
   const ids = [...setters.keys()].sort();
@@ -1547,6 +1613,12 @@ function doRandomStep(session) {
     idsToUpdate.forEach(id => setters.get(id)(count => count + 1));
   };
 
+  if (usesForms(session.options.features) && random(3) === 0) {
+    const step = pickFormStep(session, window.document);
+    if (step !== null) {
+      return doFormStep(session, step, pickIds, update);
+    }
+  }
   const kind = random(10);
   if (session.options.features.includes('deep') && random(2) === 0) {
     return mixUpdates(session, pickIds, update);
@@ -1561,6 +1633,35 @@ function doRandomStep(session) {
     return clickRandomElement(session);
   }
   return updateStore(session);
+}
+
+// Sometimes there's an urgent update while the action starts or while it waits.
+async function doFormStep(session, step, pickIds, update) {
+  const {random, app, ReactDOM, Scheduler} = session;
+  const when = random(4);
+  const componentCount = 1 + random(8);
+  const ids = pickIds(1 + random(2));
+  let {description} = step;
+  step.run();
+  if (when === 1) {
+    await waitForMicrotasks();
+    Scheduler.unstable_clearLog();
+    Scheduler.unstable_flushNumberOfYields(componentCount);
+    description += `, stop after ${componentCount} components`;
+  }
+  if (when > 1) {
+    await finishAllWork(session);
+  }
+  if (when < 3) {
+    ReactDOM.flushSync(() => update(ids));
+    description += `, urgently update ${ids.join(', ')}`;
+  }
+  await finishAllWork(session);
+  // The next action of a form only starts when the one before it is done.
+  while (app.actions.finish()) {
+    await finishAllWork(session);
+  }
+  saveStep(session, description);
 }
 
 function updateSynchronously(session, pickIds, update) {
@@ -2111,7 +2212,9 @@ function parseArguments() {
   if (folderA === undefined || folderB === undefined) {
     exitWithUsage('It needs the folders of two builds.');
   }
-  const folders = findBuilds([folderA, folderB]).map(build => build.root);
+  const folders = findBuilds([folderA, folderB], {allowFastBuilds: true}).map(
+    build => build.root
+  );
   const firstSeed = Number(first);
   const lastSeed = Number(last);
   if (!(firstSeed >= 1 && lastSeed >= firstSeed)) {
@@ -2146,7 +2249,7 @@ async function main() {
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
   versionB.devToolsFile = process.env.DEVTOOLS;
-  const decisions = await loadDecisions(options.decisionsFolder);
+  const decisions = await loadDecisions(options.decisionsFolder, loadVersion);
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];

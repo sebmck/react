@@ -516,7 +516,7 @@ async function main() {
     process.exit(2);
   }
 
-  const builds = findBuilds([folderA, folderB]);
+  const builds = findBuilds([folderA, folderB], {allowFastBuilds: true});
   const bundleFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'fixtures-'));
   const resultFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'screenshots-'));
   const browser = await chromium.launch();

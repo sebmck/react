@@ -9,6 +9,8 @@
 
 'use strict';
 
+import {patchMessageChannel} from '../../../../scripts/jest/patchMessageChannel';
+
 let React;
 let ReactDOMClient;
 let ReactDOM;
@@ -3979,6 +3981,7 @@ describe('FragmentRefs', () => {
     async kind => {
       const {TextEncoder} = require('util');
       global.TextEncoder ??= TextEncoder;
+      patchMessageChannel();
       const ReactDOMServer = require('react-dom/server.browser');
       const Boundary = kind === 'Suspense' ? React.Suspense : Activity;
       const logs = [];

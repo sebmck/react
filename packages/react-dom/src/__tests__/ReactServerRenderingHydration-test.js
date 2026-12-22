@@ -667,7 +667,7 @@ describe('ReactDOMServerHydration', () => {
     }
   });
 
-  it('should not re-assign properties on hydration', async () => {
+  it('should only assign properties on hydration that are not in the HTML', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
 
@@ -704,7 +704,7 @@ describe('ReactDOMServerHydration', () => {
     expect(customElement.getAttribute('str')).toBe('string');
     expect(customElement.getAttribute('obj')).toBe(null);
     expect(customElement.str).toBe(undefined);
-    expect(customElement.obj).toBe(undefined);
+    expect(customElement.obj).toBe(jsx.props.obj);
   });
 
   it('refers users to apis that support Suspense when something suspends', async () => {
@@ -893,5 +893,39 @@ describe('ReactDOMServerHydration', () => {
     } finally {
       document.body.removeChild(container);
     }
+  });
+
+  it('hydrates a <noscript> with text that the server has to escape', async () => {
+    const App = ({text}) => (
+      <div>
+        <noscript>{"It's <off> & on"}</noscript>
+        <i>{text}</i>
+      </div>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(<App text="a" />);
+    // Browsers that run scripts don't parse it.
+    const noscript = container.querySelector('noscript');
+    noscript.textContent = 'It&#x27;s &lt;off&gt; &amp; on';
+    const errors = [];
+    await act(() =>
+      ReactDOMClient.hydrateRoot(container, <App text="a" />, {
+        onRecoverableError: error => errors.push(error.message),
+      }),
+    );
+    expect(errors).toEqual([]);
+    expect(container.querySelector('noscript')).toBe(noscript);
+
+    // It isn't in the description of another difference either.
+    const other = document.createElement('div');
+    other.innerHTML = ReactDOMServer.renderToString(<App text="a" />);
+    other.querySelector('noscript').textContent = 'It&#x27;s';
+    await act(() =>
+      ReactDOMClient.hydrateRoot(other, <App text="b" />, {
+        onRecoverableError: error => errors.push(error.message),
+      }),
+    );
+    expect(errors.length).toBe(1);
+    expect(errors[0]).not.toContain('off');
   });
 });

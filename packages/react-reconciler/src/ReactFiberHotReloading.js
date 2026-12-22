@@ -7,8 +7,6 @@
  * @flow
  */
 
-/* eslint-disable react-internal/prod-error-codes */
-
 import type {ReactElement} from 'shared/ReactElementType';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {ReactNodeList} from 'shared/ReactTypes';

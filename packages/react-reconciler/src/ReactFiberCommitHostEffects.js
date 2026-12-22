@@ -38,6 +38,7 @@ import {
   PerformedWork,
   ContentReset,
   NoFlags,
+  Hydrating,
   Placement,
   Snapshot,
   Update,
@@ -155,7 +156,26 @@ export function commitHostMount(finishedWork: Fiber) {
   }
 }
 
-export function commitHostHydratedInstance(finishedWork: Fiber) {
+// Finishes everything that was hydrated, children first. Refs and effects can expect that
+// an element is complete, so this happens before all of them. It includes trees that are
+// hidden or just appear, because this is the only commit that knows what was hydrated.
+export function commitHostHydratedInstances(finishedWork: Fiber) {
+  if ((finishedWork.subtreeFlags & Hydrating) !== NoFlags) {
+    let child = finishedWork.child;
+    while (child !== null) {
+      commitHostHydratedInstances(child);
+      child = child.sibling;
+    }
+  }
+  if (
+    finishedWork.tag === HostComponent &&
+    (finishedWork.flags & Hydrating) !== NoFlags
+  ) {
+    commitHostHydratedInstance(finishedWork);
+  }
+}
+
+function commitHostHydratedInstance(finishedWork: Fiber) {
   const type = finishedWork.type;
   const props = finishedWork.memoizedProps;
   const instance: Instance = finishedWork.stateNode;
@@ -391,7 +411,9 @@ export function commitDirectUpdates(
         commitRemoved(fiber, parent as any, permanentParent);
         break;
       case Reindexed:
-        fiber.index = props;
+        for (let i = 0; i < props.length; i += 2) {
+          props[i].index = props[i + 1];
+        }
         break;
       default:
         // Its next props are in the fiber then. DevTools compares them with these.
@@ -629,11 +651,11 @@ function getHostSibling(fiber: Fiber): ?Instance {
     }
   }
   if (empty !== null && empty.length > 1) {
-    if (emptySiblingTargets === null) {
-      emptySiblingTargets = new Map();
-    }
+    const targets: Map<Fiber, Instance | null> =
+      emptySiblingTargets === null ? new Map() : emptySiblingTargets;
+    emptySiblingTargets = targets;
     for (let i = 0; i < empty.length; i++) {
-      emptySiblingTargets.set(empty[i], before);
+      targets.set(empty[i], before);
     }
   }
   return before;

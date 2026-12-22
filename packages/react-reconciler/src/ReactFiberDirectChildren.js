@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {ReactContext} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
@@ -63,6 +64,7 @@ import {
   takeMount,
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
+import {popProvider, pushProvider} from './ReactFiberNewContext';
 import {
   NoPlainNodes,
   hasPlainChildren,
@@ -217,6 +219,25 @@ function mountNode(
       return true;
     case Fragment:
       return mountChildren(fiber, props, hostContext, container, renderLanes);
+    case ContextProvider: {
+      if (__DEV__ && !('value' in props)) {
+        // The normal way to mount it warns about this.
+        return false;
+      }
+      const context: ReactContext<any> = fiber.type;
+      pushProvider(fiber, context, props.value);
+      try {
+        return mountChildren(
+          fiber,
+          props.children,
+          hostContext,
+          container,
+          renderLanes,
+        );
+      } finally {
+        popProvider(context, fiber);
+      }
+    }
     case ClassComponent:
     case FunctionComponent:
     case ForwardRef:

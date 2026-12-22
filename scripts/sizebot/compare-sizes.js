@@ -7,108 +7,156 @@
 
 'use strict';
 
-/* eslint-disable no-for-of-loops/no-for-of-loops */
-
-// Measures every build artifact in `build` against the base revision's artifacts
-// in `base-build` and writes the raw numbers to `sizebot-results.json`.
-//
-// This runs in the `pull_request` half of CI, where the GitHub token is
-// read-only, so it never talks to the API and never renders anything
-// user-facing. `render-comment.js` turns this JSON into the pull request comment
-// from a trusted checkout. See `.github/workflows/runtime_sizebot_comment.yml`
-// for why the two halves are separate.
+// Compares the size of everything in `build` with what's in `base-build`, and
+// prints it as Markdown. CI adds that to the summary of a pull request's run.
 
 const {promisify} = require('util');
 const glob = promisify(require('glob'));
 const gzipSize = require('gzip-size');
-const {readFileSync, statSync, writeFileSync} = require('fs');
+const {existsSync, readFileSync, statSync} = require('fs');
 
-// Bump on any incompatible change to the JSON below: added required fields,
-// renamed or removed fields, or a changed meaning for an existing one. Purely
-// additive optional fields do not need a bump. The reader lives on the default
-// branch while the writer lives on the pull request branch, so the two can
-// legitimately disagree and `render-comment.js` needs to be able to tell.
-const RESULTS_VERSION = 1;
-
-const RESULTS_PATH = 'sizebot-results.json';
 const BASE_DIR = 'base-build';
 const HEAD_DIR = 'build';
 
-function measure(dir, artifactPath) {
-  const file = dir + '/' + artifactPath;
-  return {
-    size: statSync(file).size,
-    sizeGzip: gzipSize.fileSync(file),
-  };
+const CRITICAL_THRESHOLD = 0.02;
+const SIGNIFICANCE_THRESHOLD = 0.002;
+// We always report the sizes of these, even if they didn't change.
+const CRITICAL_ARTIFACT_PATHS = new Set([
+  'oss-stable/react-dom/cjs/react-dom.production.js',
+  'oss-stable/react-dom/cjs/react-dom-client.production.js',
+  'oss-experimental/react-dom/cjs/react-dom.production.js',
+  'oss-experimental/react-dom/cjs/react-dom-client.production.js',
+]);
+
+// GitHub ignores a summary that's larger than 1 MB.
+const MAX_ROWS = 3000;
+
+const kilobyteFormatter = new Intl.NumberFormat('en', {
+  style: 'unit',
+  unit: 'kilobyte',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const percentFormatter = new Intl.NumberFormat('en', {
+  style: 'percent',
+  signDisplay: 'exceptZero',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const header = `| Name | +/- | Base | Current | +/- gzip | Base gzip | Current gzip |
+| ---- | --- | ---- | ------- | -------- | --------- | ------------ |`;
+
+function measure(file) {
+  return existsSync(file)
+    ? {size: statSync(file).size, sizeGzip: gzipSize.fileSync(file)}
+    : {size: null, sizeGzip: null};
 }
 
-function writeResults(results) {
-  writeFileSync(RESULTS_PATH, JSON.stringify(results, null, 2) + '\n');
+function getChange(baseSize, headSize) {
+  return baseSize === null
+    ? Infinity
+    : headSize === null
+      ? -1
+      : (headSize - baseSize) / baseSize;
 }
 
-(async function () {
-  let headSha;
-  let baseSha;
-  try {
-    headSha = String(readFileSync(HEAD_DIR + '/COMMIT_SHA')).trim();
-    baseSha = String(readFileSync(BASE_DIR + '/COMMIT_SHA')).trim();
-  } catch {
-    // Let the renderer explain this one. It is expected to happen whenever the
-    // build configuration changes upstream, which is not a CI failure.
-    writeResults({
-      version: RESULTS_VERSION,
-      status: 'base-artifacts-unavailable',
-    });
-    return;
+function formatChange(change) {
+  return change === Infinity
+    ? 'New file'
+    : change === -1
+      ? 'Deleted'
+      : Math.abs(change) < 0.0001
+        ? '='
+        : percentFormatter.format(change);
+}
+
+function formatSize(size) {
+  return size === null ? '' : kilobyteFormatter.format(size / 1000);
+}
+
+function renderRow({path, base, head, change}) {
+  return `| ${[
+    path,
+    `**${formatChange(change)}**`,
+    formatSize(base.size),
+    formatSize(head.size),
+    formatChange(getChange(base.sizeGzip, head.sizeGzip)),
+    formatSize(base.sizeGzip),
+    formatSize(head.sizeGzip),
+  ].join(' | ')} |`;
+}
+
+function renderTable(artifacts) {
+  const rows = artifacts.slice(0, MAX_ROWS).map(renderRow);
+  const rest = artifacts.length - rows.length;
+  return `${header}
+${rows.join('\n')}${rest > 0 ? `\n\nAnd ${rest} more.` : ''}`;
+}
+
+async function main() {
+  const [headSha, baseSha] = [HEAD_DIR, BASE_DIR].map(dir =>
+    readFileSync(dir + '/COMMIT_SHA', 'utf8').trim()
+  );
+  const paths = new Set([
+    ...(await glob('**/*.js', {cwd: HEAD_DIR})),
+    ...(await glob('**/*.js', {cwd: BASE_DIR})),
+  ]);
+  const artifacts = Array.from(paths, path => {
+    const base = measure(`${BASE_DIR}/${path}`);
+    const head = measure(`${HEAD_DIR}/${path}`);
+    return {path, base, head, change: getChange(base.size, head.size)};
+  }).sort((a, b) => b.change - a.change);
+
+  const isCritical = ({path}) => CRITICAL_ARTIFACT_PATHS.has(path);
+  const critical = [
+    ...artifacts.filter(isCritical),
+    ...artifacts.filter(
+      artifact =>
+        !isCritical(artifact) && Math.abs(artifact.change) > CRITICAL_THRESHOLD
+    ),
+  ];
+  const significant = artifacts.filter(
+    ({change}) => Math.abs(change) > SIGNIFICANCE_THRESHOLD
+  );
+
+  console.log(`Comparing: ${baseSha}...${headSha}
+
+## Critical size changes
+
+Includes critical production bundles, as well as any change greater than ${
+    CRITICAL_THRESHOLD * 100
+  }%:
+
+${renderTable(critical)}
+
+## Significant size changes
+
+Includes any change greater than ${SIGNIFICANCE_THRESHOLD * 100}%:
+
+${
+  significant.length > 0
+    ? `<details>
+<summary>Expand to show</summary>
+
+${renderTable(significant)}
+</details>`
+    : '(No significant changes)'
+}`);
+
+  const missing = Array.from(CRITICAL_ARTIFACT_PATHS).filter(
+    path => !existsSync(`${HEAD_DIR}/${path}`)
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      'These critical bundles are missing in the build. If that was intentional, ' +
+        `update CRITICAL_ARTIFACT_PATHS: ${missing.join(', ')}`
+    );
   }
+}
 
-  // A missing size is recorded as null rather than 0, so the renderer can tell
-  // "this artifact does not exist on that side" apart from "this artifact is
-  // empty". It derives the new-file and deleted-file cases from those nulls.
-  const artifactsByPath = new Map();
-
-  const headArtifactPaths = await glob('**/*.js', {cwd: HEAD_DIR});
-  for (const artifactPath of headArtifactPaths) {
-    let base;
-    try {
-      base = measure(BASE_DIR, artifactPath);
-    } catch {
-      // There's no matching base artifact. This is a new file.
-      base = null;
-    }
-    const head = measure(HEAD_DIR, artifactPath);
-    artifactsByPath.set(artifactPath, {
-      path: artifactPath,
-      baseSize: base === null ? null : base.size,
-      baseSizeGzip: base === null ? null : base.sizeGzip,
-      headSize: head.size,
-      headSizeGzip: head.sizeGzip,
-    });
-  }
-
-  // Check for base artifacts that were deleted in the head.
-  const baseArtifactPaths = await glob('**/*.js', {cwd: BASE_DIR});
-  for (const artifactPath of baseArtifactPaths) {
-    if (!artifactsByPath.has(artifactPath)) {
-      const base = measure(BASE_DIR, artifactPath);
-      artifactsByPath.set(artifactPath, {
-        path: artifactPath,
-        baseSize: base.size,
-        baseSizeGzip: base.sizeGzip,
-        headSize: null,
-        headSizeGzip: null,
-      });
-    }
-  }
-
-  // Every artifact is reported, with no threshold filtering. The thresholds and
-  // the critical bundle list belong to the renderer, so that a pull request
-  // cannot quietly widen them to hide a regression.
-  writeResults({
-    version: RESULTS_VERSION,
-    status: 'ok',
-    baseSha,
-    headSha,
-    artifacts: Array.from(artifactsByPath.values()),
-  });
-})();
+main().catch(error => {
+  console.error(error);
+  process.exit(1);
+});
