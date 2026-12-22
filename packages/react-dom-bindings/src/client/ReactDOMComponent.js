@@ -47,6 +47,7 @@ import {
 } from './ReactDOMTextarea';
 import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
+import {waitForDefinition} from './ReactDOMLateCustomElements';
 import setTextContent, {setScriptText} from './setTextContent';
 import {
   createDangerousStringForStyles,
@@ -1047,6 +1048,9 @@ function setChangedProps(
         isCustom,
       );
     }
+  }
+  if (isCustom && lastProps === null) {
+    waitForDefinition(domElement);
   }
 }
 
@@ -2494,6 +2498,7 @@ export function hydrateCustomElement(
     }
     setProp(domElement, tag, propKey, value, props, undefined, true);
   }
+  waitForDefinition(domElement);
 }
 
 export function diffHydratedProperties(
