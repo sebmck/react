@@ -162,6 +162,35 @@ describe('ReactDOMLazyHydration', () => {
   });
 
   // @gate enableLazyHydration
+  it('hydrates a list in one pass if all of it changes', async () => {
+    let setVersion;
+    const names = ['a', 'b', 'c', 'd'];
+    function List() {
+      const [version, set] = React.useState(0);
+      setVersion = set;
+      return names.map(name => (
+        <Activity key={name} unstable_lazyHydration={true}>
+          <Counter name={name} />
+          {version}
+        </Activity>
+      ));
+    }
+    const {errors} = await hydrate(<List />);
+    assertLog([]);
+    const nodes = names.map(button);
+    await act(() => setVersion(1));
+    assertLog([
+      // If they hydrated one after the other, the effects would be in between.
+      ...names.map(name => 'render ' + name + ' 0'),
+      ...names.map(name => 'effect ' + name),
+      ...names.map(name => 'render ' + name + ' 0'),
+    ]);
+    expect(names.map(button)).toEqual(nodes);
+    expect(container.textContent).toBe('a 01b 01c 01d 01');
+    expect(errors).toEqual([]);
+  });
+
+  // @gate enableLazyHydration
   it('can be removed without ever rendering', async () => {
     const {root} = await hydrate(
       <div>

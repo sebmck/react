@@ -1151,6 +1151,33 @@ function mountDehydratedActivityComponent(
   return null;
 }
 
+// An update hydrates one boundary, and then starts again. In a list, that would go
+// through all of it for each one. So this includes the others that also change.
+function hydrateLazySiblings(
+  root: FiberRoot,
+  workInProgress: Fiber,
+  lane: Lane,
+): void {
+  let sibling = workInProgress.sibling;
+  while (sibling !== null) {
+    const current = sibling.alternate;
+    if (
+      sibling.tag === ActivityComponent &&
+      current !== null &&
+      current.memoizedProps !== sibling.pendingProps &&
+      current.memoizedProps.unstable_lazyHydration === true
+    ) {
+      const state: null | ActivityState = current.memoizedState;
+      if (state !== null && state.retryLane !== lane) {
+        state.retryLane = lane;
+        enqueueConcurrentRenderForLane(current, lane);
+        scheduleUpdateOnFiber(root, current, lane);
+      }
+    }
+    sibling = sibling.sibling;
+  }
+}
+
 function updateDehydratedActivityComponent(
   current: Fiber,
   workInProgress: Fiber,
@@ -1222,6 +1249,9 @@ function updateDehydratedActivityComponent(
           activityState.retryLane = attemptHydrationAtLane;
           enqueueConcurrentRenderForLane(current, attemptHydrationAtLane);
           scheduleUpdateOnFiber(root, current, attemptHydrationAtLane);
+          if (enableLazyHydration) {
+            hydrateLazySiblings(root, workInProgress, attemptHydrationAtLane);
+          }
 
           // Throw a special object that signals to the work loop that it should
           // interrupt the current render.
