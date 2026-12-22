@@ -121,11 +121,10 @@ export function updateInput(
   lastProps: Object,
 ) {
   const node: HTMLInputElement = element as any;
-  // An update with another value does know what it wants.
-  const canWrite =
-    value !== lastProps.value ||
-    checked !== lastProps.checked ||
-    !isChanging(node);
+  const canWrite = !isChanging(
+    node,
+    value !== lastProps.value || checked !== lastProps.checked,
+  );
   if (!canWrite) {
     restoreAfterEvent(node);
   }

@@ -70,7 +70,7 @@ export function updateTextarea(
   const stringValue = value != null ? toString(getToStringValue(value)) : null;
   // To avoid side effects (such as losing text selection), only set value if changed
   if (stringValue !== null && stringValue !== node.value) {
-    if (value === lastProps.value && isChanging(node)) {
+    if (isChanging(node, value !== lastProps.value)) {
       restoreAfterEvent(node);
     } else {
       node.value = stringValue;

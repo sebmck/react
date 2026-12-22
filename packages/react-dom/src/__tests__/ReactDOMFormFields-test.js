@@ -554,6 +554,70 @@ describe('ReactDOMFormFields', () => {
     }).toEqual(changed);
   });
 
+  it.each(['input', 'checkbox', 'textarea', 'select'])(
+    'keeps a change of a %s from before hydration if another field sets its state',
+    async kind => {
+      function App() {
+        const [text, setText] = React.useState('');
+        const [value, setValue] = React.useState('');
+        const onChange = event => {
+          const {checked, value: newValue} = event.target;
+          log.push(kind === 'checkbox' ? checked : newValue);
+          setValue(kind === 'checkbox' ? String(checked) : newValue);
+        };
+        return (
+          <>
+            <input
+              id="first"
+              value={text}
+              onChange={event => {
+                setText(event.target.value);
+                setValue(kind === 'checkbox' ? '' : 'from first');
+              }}
+            />
+            {kind === 'input' ? (
+              <input id="second" value={value} onChange={onChange} />
+            ) : kind === 'checkbox' ? (
+              <input
+                id="second"
+                type="checkbox"
+                checked={value === 'true'}
+                title={text}
+                onChange={onChange}
+              />
+            ) : kind === 'textarea' ? (
+              <textarea id="second" value={value} onChange={onChange} />
+            ) : (
+              <select id="second" value={value} onChange={onChange}>
+                <option value="" />
+                <option>from first</option>
+                <option>two</option>
+              </select>
+            )}
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('first').value = 'one';
+      if (kind === 'checkbox') {
+        find('second').checked = true;
+      } else {
+        find('second').value = 'two';
+      }
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      jest.runAllTimers();
+      const expected = kind === 'checkbox' ? true : 'two';
+      expect(log).toEqual([expected]);
+      expect(find('first').value).toBe('one');
+      expect(find('second')[kind === 'checkbox' ? 'checked' : 'value']).toBe(
+        expected,
+      );
+    },
+  );
+
   it.each(['in another form', 'removed', 'disabled', 'not reaching React'])(
     'writes a field that waited for a change from before hydration that is %s',
     async kind => {
