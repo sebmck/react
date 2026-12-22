@@ -84,6 +84,7 @@ import {
 // called again.
 
 export type EarlyRender = {
+  // ClassDidBailOut if shouldComponentUpdate returned false.
   children: any,
   // Only one of these, if it didn't return.
   didThrow: boolean,
@@ -97,8 +98,6 @@ export type EarlyRender = {
   change: number,
   // A class only has one place for this, so it says which fiber it belongs to.
   work: Fiber,
-  // Whether shouldComponentUpdate returned false.
-  didBailOut: boolean,
   // Whether it's in mountedEarly.
   isKept: boolean,
 };
@@ -226,7 +225,6 @@ function renderWork(
     ownLanes: 0,
     change: lastChange,
     work,
-    didBailOut: false,
     isKept: false,
   };
   const isProfiling =
@@ -241,7 +239,7 @@ function renderWork(
           ? renderContextConsumer
           : renderFunctionComponent;
   try {
-    const children = __DEV__
+    render.children = __DEV__
       ? runWithFiberInDEV(
           work,
           renderComponent,
@@ -258,11 +256,6 @@ function renderWork(
           work.pendingProps,
           renderLanes,
         );
-    if (children === ClassDidBailOut) {
-      render.didBailOut = true;
-    } else {
-      render.children = children;
-    }
     render.lanes = work.lanes;
     if (current !== null) {
       render.ownLanes = current.lanes & ~previousLanes;
@@ -289,7 +282,7 @@ function renderWork(
     work.actualDuration = work.selfBaseDuration = duration;
     excludeFromProfilerTimer(duration);
   }
-  if (!render.didBailOut) {
+  if (render.children !== ClassDidBailOut) {
     // React DevTools reads this flag.
     work.flags |= PerformedWork;
   }
@@ -462,10 +455,6 @@ export function renderEarly(
 
 export function getEarlyRenderedChildren(work: Fiber): any {
   return (getEarlyRender(work) as any).children;
-}
-
-export function didBailOut(work: Fiber): boolean {
-  return (getEarlyRender(work) as any).didBailOut;
 }
 
 // Nothing uses this work anymore. The instance of a class stays, so it has to forget it.

@@ -39,7 +39,6 @@ import {
 } from './ReactFiberDirectChildren';
 import {
   canRenderEarly,
-  didBailOut,
   getEarlyRenderedChildren,
   getEarlyRenderedProps,
   isEarlyRenderedType,
@@ -48,6 +47,7 @@ import {
   releaseWork,
   renderEarly,
 } from './ReactFiberEarlyRender';
+import {ClassDidBailOut} from './ReactFiberBeginWork';
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {
   checkIfContextChanged,
@@ -666,10 +666,11 @@ function updateComponent(
     return NeedsFiber;
   }
   let status: DirectUpdateStatus = Unchanged;
-  if (didBailOut(work)) {
+  const children = getEarlyRenderedChildren(work);
+  if (children === ClassDidBailOut) {
     status = getStatusOfUnchangedChildren(fiber);
   } else {
-    status = updateChildren(fiber, getEarlyRenderedChildren(work), updates);
+    status = updateChildren(fiber, children, updates);
   }
   if (status > UpdatedDirectly) {
     return status;

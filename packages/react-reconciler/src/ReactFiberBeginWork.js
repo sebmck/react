@@ -125,7 +125,6 @@ import {
   REACT_CONTEXT_TYPE,
 } from 'shared/ReactSymbols';
 import {REACT_RECOVERABLE_DIGEST} from 'shared/ReactRecoverable';
-import {setCurrentFiber} from './ReactCurrentFiber';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 
 import {
@@ -264,7 +263,6 @@ import {
 import {
   constructClassInstance,
   mountClassInstance,
-  resumeMountClassInstance,
   updateClassInstance,
   resolveClassComponentProps,
 } from './ReactFiberClassComponent';
@@ -1742,7 +1740,6 @@ function updateClassComponent(
   current: Fiber | null,
   workInProgress: Fiber,
   Component: any,
-  nextProps: any,
   renderLanes: Lanes,
 ) {
   if (__DEV__) {
@@ -1793,7 +1790,7 @@ function updateClassComponent(
 
   // Push context providers early to prevent context stack mismatches.
   // During mounting we don't know the child context yet as the instance doesn't exist.
-  // We will invalidate the child context in finishClassComponent() right after rendering.
+  // We will invalidate the child context right after rendering.
   let hasContext;
   if (isLegacyContextProvider(Component)) {
     hasContext = true;
@@ -1801,58 +1798,50 @@ function updateClassComponent(
   } else {
     hasContext = false;
   }
-  const early = takeEarlyRender(workInProgress);
-  if (early !== null) {
-    finishEarlyRender(workInProgress, early);
-    return finishClassComponent(
-      current,
-      workInProgress,
-      Component,
-      !early.didBailOut,
-      hasContext,
-      renderLanes,
-      early,
-    );
-  }
-  prepareToReadContext(workInProgress, renderLanes);
-
-  const instance = workInProgress.stateNode;
-  let shouldUpdate;
-  if (instance === null) {
-    // In the initial pass we might need to construct the instance.
-    constructClassInstance(workInProgress, Component, nextProps);
-    mountClassInstance(workInProgress, Component, nextProps, renderLanes);
-    shouldUpdate = true;
-  } else if (current === null) {
-    // In a resume, we'll already have an instance we can reuse.
-    shouldUpdate = resumeMountClassInstance(
-      workInProgress,
-      Component,
-      nextProps,
-      renderLanes,
-    );
-  } else {
-    shouldUpdate = updateClassInstance(
-      current,
-      workInProgress,
-      Component,
-      nextProps,
-      renderLanes,
-    );
-  }
-  const nextUnitOfWork = finishClassComponent(
+  const nextChildren = renderOrTakeEarly(
     current,
     workInProgress,
     Component,
-    shouldUpdate,
-    hasContext,
+    workInProgress.pendingProps,
     renderLanes,
-    null,
+    renderClassComponent,
   );
-  if (__DEV__ && shouldUpdate) {
-    warnIfPropsWereReassigned(workInProgress, nextProps);
+
+  // Refs should update even if shouldComponentUpdate returns false
+  markRef(current, workInProgress);
+
+  if (nextChildren === ClassDidBailOut) {
+    // Context providers should defer to sCU for rendering
+    if (hasContext) {
+      invalidateContextProvider(workInProgress, Component, false);
+    }
+
+    return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
   }
-  return nextUnitOfWork;
+
+  // React DevTools reads this flag.
+  workInProgress.flags |= PerformedWork;
+  if (current !== null && (workInProgress.flags & DidCapture) !== NoFlags) {
+    // If we're recovering from an error, reconcile without reusing any of
+    // the existing children. Conceptually, the normal children and the children
+    // that are shown on error are two different sets, so we shouldn't reuse
+    // normal children even if their identities match.
+    forceUnmountCurrentAndReconcile(
+      current,
+      workInProgress,
+      nextChildren,
+      renderLanes,
+    );
+  } else {
+    reconcileChildren(current, workInProgress, nextChildren, renderLanes);
+  }
+
+  // The context might have changed so we need to recalculate it.
+  if (hasContext) {
+    invalidateContextProvider(workInProgress, Component, true);
+  }
+
+  return workInProgress.child;
 }
 
 function warnIfPropsWereReassigned(workInProgress: Fiber, nextProps: any) {
@@ -1872,7 +1861,7 @@ function warnIfPropsWereReassigned(workInProgress: Fiber, nextProps: any) {
 
 export const ClassDidBailOut: mixed = {};
 
-// Only for updates. Returns ClassDidBailOut if it doesn't have to render.
+// Returns ClassDidBailOut if it doesn't have to render.
 export function renderClassComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1882,24 +1871,47 @@ export function renderClassComponent(
 ): any {
   const nextProps = resolveClassComponentProps(Component, unresolvedProps);
   prepareToReadContext(workInProgress, renderLanes);
-  if (current === null) {
+  let shouldUpdate = true;
+  if (workInProgress.stateNode === null) {
+    // In the initial pass we might need to construct the instance.
     constructClassInstance(workInProgress, Component, nextProps);
     mountClassInstance(workInProgress, Component, nextProps, renderLanes);
-  } else if (
-    !updateClassInstance(
+  } else {
+    shouldUpdate = updateClassInstance(
       current,
       workInProgress,
       Component,
       nextProps,
       renderLanes,
-    )
-  ) {
+    );
+  }
+  const didCaptureError = (workInProgress.flags & DidCapture) !== NoFlags;
+  if (!shouldUpdate && !didCaptureError) {
     return ClassDidBailOut;
   }
   const instance = workInProgress.stateNode;
-  const nextChildren = callRender(workInProgress, instance);
+  let nextChildren;
+  if (
+    didCaptureError &&
+    typeof Component.getDerivedStateFromError !== 'function'
+  ) {
+    // If we captured an error, but getDerivedStateFromError is not defined,
+    // unmount all the children. componentDidCatch will schedule an update to
+    // re-render a fallback. This is temporary until we migrate everyone to
+    // the new API.
+    // TODO: Warn in a future release.
+    nextChildren = null;
+
+    if (enableProfilerTimer) {
+      stopProfilerTimerIfRunning(workInProgress);
+    }
+  } else {
+    nextChildren = callRender(workInProgress, instance);
+  }
+  // Memoize state using the values we just used to render.
+  // TODO: Restructure so we never read values from the instance.
   workInProgress.memoizedState = instance.state;
-  if (__DEV__) {
+  if (__DEV__ && shouldUpdate) {
     warnIfPropsWereReassigned(workInProgress, nextProps);
   }
   return nextChildren;
@@ -1927,84 +1939,6 @@ function callRender(workInProgress: Fiber, instance: any): any {
     markComponentRenderStopped();
   }
   return nextChildren;
-}
-
-function finishClassComponent(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  Component: any,
-  shouldUpdate: boolean,
-  hasContext: boolean,
-  renderLanes: Lanes,
-  early: EarlyRender | null,
-) {
-  // Refs should update even if shouldComponentUpdate returns false
-  markRef(current, workInProgress);
-
-  const didCaptureError = (workInProgress.flags & DidCapture) !== NoFlags;
-
-  if (!shouldUpdate && !didCaptureError) {
-    // Context providers should defer to sCU for rendering
-    if (hasContext) {
-      invalidateContextProvider(workInProgress, Component, false);
-    }
-
-    return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
-  }
-
-  const instance = workInProgress.stateNode;
-
-  // Rerender
-  if (__DEV__) {
-    setCurrentFiber(workInProgress);
-  }
-  let nextChildren;
-  if (
-    didCaptureError &&
-    typeof Component.getDerivedStateFromError !== 'function'
-  ) {
-    // If we captured an error, but getDerivedStateFromError is not defined,
-    // unmount all the children. componentDidCatch will schedule an update to
-    // re-render a fallback. This is temporary until we migrate everyone to
-    // the new API.
-    // TODO: Warn in a future release.
-    nextChildren = null;
-
-    if (enableProfilerTimer) {
-      stopProfilerTimerIfRunning(workInProgress);
-    }
-  } else {
-    nextChildren =
-      early !== null ? early.children : callRender(workInProgress, instance);
-  }
-
-  // React DevTools reads this flag.
-  workInProgress.flags |= PerformedWork;
-  if (current !== null && didCaptureError) {
-    // If we're recovering from an error, reconcile without reusing any of
-    // the existing children. Conceptually, the normal children and the children
-    // that are shown on error are two different sets, so we shouldn't reuse
-    // normal children even if their identities match.
-    forceUnmountCurrentAndReconcile(
-      current,
-      workInProgress,
-      nextChildren,
-      renderLanes,
-    );
-  } else {
-    reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  }
-
-  // Memoize state using the values we just used to render.
-  // TODO: Restructure so we never read values from the instance.
-  workInProgress.memoizedState = instance.state;
-
-  // The context might have changed so we need to recalculate it.
-  if (hasContext) {
-    invalidateContextProvider(workInProgress, Component, true);
-  }
-
-  return workInProgress.child;
 }
 
 function pushHostRootContext(workInProgress: Fiber) {
@@ -2308,15 +2242,8 @@ function mountLazyComponent(
 
   if (typeof Component === 'function') {
     if (isFunctionClassComponent(Component)) {
-      const resolvedProps = resolveClassComponentProps(Component, props);
       workInProgress.tag = ClassComponent;
-      return updateClassComponent(
-        null,
-        workInProgress,
-        Component,
-        resolvedProps,
-        renderLanes,
-      );
+      return updateClassComponent(null, workInProgress, Component, renderLanes);
     } else {
       workInProgress.tag = FunctionComponent;
       if (__DEV__) {
@@ -4451,17 +4378,10 @@ function beginWork(
       );
     }
     case ClassComponent: {
-      const Component = workInProgress.type;
-      const unresolvedProps = workInProgress.pendingProps;
-      const resolvedProps = resolveClassComponentProps(
-        Component,
-        unresolvedProps,
-      );
       return updateClassComponent(
         current,
         workInProgress,
-        Component,
-        resolvedProps,
+        workInProgress.type,
         renderLanes,
       );
     }
