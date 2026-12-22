@@ -651,6 +651,7 @@ Wrong or lost updates:
 - An element that became the only child was created again, so an input lost its text. Also found by the authors of T3 Code.
 - A `memo` component with its own comparison could keep a prop from before an urgent update.
 - If an update added a function or symbol as a child, the page showed its source, or the whole root unmounted.
+- If something else updated while a transition waited for an action, [the transition could wait forever](https://github.com/sebmck/react/commit/1f21e281d1). \*
 - If a store changed while a transition was paused, content that appeared again [showed the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment. \*
 - A component could wait for the wrong promise, or get its value, after something before it couldn't be added directly.
 
