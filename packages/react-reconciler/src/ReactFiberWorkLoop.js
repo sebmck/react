@@ -1067,9 +1067,16 @@ export function scheduleUpdateOnFiber(
     }
   }
 
-  // Check if the work loop is currently suspended and waiting for data to
-  // finish loading.
   if (
+    (executionContext & RenderContext) !== NoContext &&
+    root !== workInProgressRoot
+  ) {
+    // Another root is rendering right now, and its contexts are on the stack. So
+    // don't reset that. The commit can't go on either way.
+    cancelSuspendedCommit(root);
+  } else if (
+    // Check if the work loop is currently suspended and waiting for data to
+    // finish loading.
     // Suspended render phase
     (root === workInProgressRoot &&
       (workInProgressSuspendedReason === SuspendedOnData ||
@@ -2248,6 +2255,17 @@ function pauseUncommittedRenders(root: FiberRoot): void {
   }
 }
 
+function cancelSuspendedCommit(root: FiberRoot): void {
+  const cancelPendingCommit = root.cancelPendingCommit;
+  if (cancelPendingCommit !== null) {
+    root.cancelPendingCommit = null;
+    cancelPendingCommit();
+    // The renderer was holding back a finished tree, and it will not notify
+    // us anymore. Nothing else will ping these lanes, so ping them now.
+    markRootPinged(root, root.suspendedCommitLanes);
+  }
+}
+
 function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
@@ -2480,14 +2498,7 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
     // again once this render finishes or suspends.
     markRootPinged(root, root.suspendedCommitLanes);
   }
-  const cancelPendingCommit = root.cancelPendingCommit;
-  if (cancelPendingCommit !== null) {
-    root.cancelPendingCommit = null;
-    cancelPendingCommit();
-    // The renderer was holding back a finished tree, and it will not notify
-    // us anymore. Nothing else will ping these lanes, so ping them now.
-    markRootPinged(root, root.suspendedCommitLanes);
-  }
+  cancelSuspendedCommit(root);
 
   if (rootAboutToCommit === root) {
     rootAboutToCommit = null;
