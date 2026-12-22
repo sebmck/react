@@ -32,6 +32,8 @@
     "check-loading": "node check-loading.js",
     "check-devtools": "node check-devtools.js",
     "compare-hydration": "node compare-hydration.js",
+    "compare-server": "node compare-server.js",
+    "compare-flight": "node compare-flight.js",
     "test-without": "node test-without.js",
     "trace-app": "node trace-app.js",
     "test-all": "node test-all.js"
