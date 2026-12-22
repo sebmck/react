@@ -42,7 +42,6 @@ export const enableViewTransition: boolean = true;
 export const enableSuspenseyImages: boolean = false;
 export const enableTransitionTracing: boolean = false;
 export const enableLegacyHidden: boolean = false;
-export const enableSuspenseAvoidThisFallback: boolean = false;
 export const alwaysThrottleRetries: boolean = true;
 export const passChildrenWhenCloningPersistedNodes: boolean = false;
 export const enableInfiniteRenderLoopDetection: boolean = false;

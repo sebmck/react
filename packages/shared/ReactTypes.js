@@ -407,7 +407,6 @@ export type SuspenseProps = {
   // TODO: Add "unstable_" prefix?
   suspenseCallback?: (Set<Wakeable> | null) => mixed,
 
-  unstable_avoidThisFallback?: boolean,
   defer?: boolean,
   name?: string,
   unstable_throttle?: number,
