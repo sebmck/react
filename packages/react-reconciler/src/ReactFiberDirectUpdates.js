@@ -109,6 +109,7 @@ import {
   ForwardRef,
   Fragment,
   HostPortal,
+  HostRoot,
   Mode,
   FunctionComponent,
   HostComponent,
@@ -168,10 +169,13 @@ function isStoredOnInstance(fiber: Fiber): boolean {
 }
 
 export function getFirstUpdate(workInProgress: Fiber): ListedUpdate | null {
-  if (
-    (workInProgress.flags & DirectUpdate) === NoFlags ||
-    !canHaveDirectUpdates(workInProgress)
-  ) {
+  if ((workInProgress.flags & DirectUpdate) === NoFlags) {
+    return null;
+  }
+  if (workInProgress.tag === HostRoot) {
+    return workInProgress.elementType;
+  }
+  if (!canHaveDirectUpdates(workInProgress)) {
     return null;
   }
   return isStoredOnInstance(workInProgress)
@@ -183,7 +187,11 @@ function setFirstUpdate(
   workInProgress: Fiber,
   first: ListedUpdate | null,
 ): void {
-  if (isStoredOnInstance(workInProgress)) {
+  if (workInProgress.tag === HostRoot) {
+    // It has an instance and a queue of its own, but no type. This one is never copied to
+    // the permanent fiber.
+    workInProgress.elementType = first;
+  } else if (isStoredOnInstance(workInProgress)) {
     workInProgress.stateNode = first;
   } else {
     workInProgress.updateQueue = first as any;
@@ -196,6 +204,9 @@ export function hasDirectUpdates(workInProgress: Fiber): boolean {
 
 export function canHaveDirectUpdates(parent: Fiber): boolean {
   switch (parent.tag) {
+    case HostRoot:
+      // All of a small app would be one step then, and a render only pauses between them.
+      return !canPauseRender();
     case HostComponent:
     case FunctionComponent:
     case ForwardRef:
@@ -296,8 +307,8 @@ let childOfOwner: Fiber = null as any;
 let firstUpdate: ListedUpdate | null = null;
 let lastUpdate: ListedUpdate | null = null;
 // What the one with the list needs for these. The layout phase attaches refs and runs
-// effects if it has Callback, because none of the types that have a list use that for
-// something else. The static flags are only those that something has for the first time.
+// effects if it has Callback. Only a root uses that for something else as well, and both can
+// be done in one commit. The static flags are only those that something has for the first time.
 let flagsOfUpdates: Flags = NoFlags;
 let staticFlagsOfUpdates: Flags = NoFlags;
 
@@ -1452,6 +1463,7 @@ export function markStructureChanged(permanentParent: Fiber): void {
   let fiber: Fiber | null = permanentParent;
   while (
     fiber !== null &&
+    fiber.tag !== HostRoot &&
     canHaveDirectUpdates(fiber) &&
     (fiber.mode & (NeedsFiberMode | NeedsFiberOnceMode)) === NoMode
   ) {
@@ -1658,7 +1670,11 @@ export function discardDirectUpdates(workInProgress: Fiber): void {
 export function clearDirectUpdates(workInProgress: Fiber): void {
   if (hasDirectUpdates(workInProgress)) {
     setFirstUpdate(workInProgress, null);
-    workInProgress.flags &= ~(DirectUpdate | HostUpdate | Callback);
+    workInProgress.flags &= ~(DirectUpdate | HostUpdate);
+    if (workInProgress.tag !== HostRoot) {
+      // A root can also have one for the callback of its own update.
+      workInProgress.flags &= ~Callback;
+    }
   }
 }
 

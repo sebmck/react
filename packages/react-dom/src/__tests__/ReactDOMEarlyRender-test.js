@@ -2140,16 +2140,18 @@ describe('ReactDOMEarlyRender', () => {
         return 1;
       },
       onCommitFiberRoot(id, fiberRoot) {
-        const app = fiberRoot.current.child;
-        renderer.forEachDirectUpdate(app, (fiber, previousProps, previous) => {
-          updates.push([
-            typeof fiber.type === 'string' ? fiber.type : fiber.type.name,
-            previousProps.title,
-            fiber.memoizedProps.title,
-            previous === null ? null : previous.memoizedState.memoizedState,
-            previous === null ? null : fiber.memoizedState.memoizedState,
-          ]);
-        });
+        renderer.forEachDirectUpdate(
+          fiberRoot.current,
+          (fiber, previousProps, previous) => {
+            updates.push([
+              typeof fiber.type === 'string' ? fiber.type : fiber.type.name,
+              previousProps.title,
+              fiber.memoizedProps.title,
+              previous === null ? null : previous.memoizedState.memoizedState,
+              previous === null ? null : fiber.memoizedState.memoizedState,
+            ]);
+          },
+        );
       },
       onCommitFiberUnmount() {},
       onPostCommitFiberRoot() {},
@@ -2188,6 +2190,7 @@ describe('ReactDOMEarlyRender', () => {
         ['i', 'A', 'B', null, null],
         ['Memoized', 'a', 'b', ['A', ['a']], ['B', ['b']]],
         ['p', undefined, undefined, null, null],
+        ['App', undefined, undefined, 'a', 'b'],
       ]);
       expect(container.innerHTML).toBe(
         '<p><b title="b">a</b><i title="B"></i></p>',
