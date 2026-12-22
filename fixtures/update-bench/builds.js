@@ -184,6 +184,11 @@ function getLowerQuartile(numbers) {
 // example removing what the one before added. Often only one of them is slow, and a fast
 // one of all updates would never show that. So this is the average of both.
 function getTypicalDuration(durations) {
+  // WebKit's clock only has whole milliseconds. One update takes 0 or 1 of them, but
+  // the mean of many is right.
+  if (process.env.BROWSER === 'webkit') {
+    return durations.reduce((sum, ms) => sum + ms, 0) / durations.length;
+  }
   const even = durations.filter((_, i) => i % 2 === 0);
   const odd = durations.filter((_, i) => i % 2 === 1);
   return odd.length === 0
