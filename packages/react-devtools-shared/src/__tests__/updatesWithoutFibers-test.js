@@ -9,6 +9,7 @@
 
 import type Store from 'react-devtools-shared/src/devtools/store';
 
+import {ElementTypeMemo} from 'react-devtools-shared/src/frontend/types';
 import {getVersionedRenderImplementation} from './utils';
 
 // With one permanent tree, React updates most things without creating a fiber for them.
@@ -131,6 +132,38 @@ describe('updates without fibers', () => {
     expect(rendered.Class.state).toEqual(['derived']);
     expect(rendered.App.actual).toBe(111);
     expect(rendered.App.self).toBe(0);
+  });
+
+  // @reactVersion >= 18.0
+  it('records a memo component that rendered', () => {
+    const Memo = React.memo(
+      function Compared({value}) {
+        Scheduler.unstable_advanceTime(1);
+        return <i>{value}</i>;
+      },
+      (previous, next) => previous.value === next.value,
+    );
+    mount(value => (
+      <div>
+        <Memo value={value} />
+        <Memo value="same" />
+      </div>
+    ));
+    const ids = Array.from({length: store.numElements}, (_, i) =>
+      store.getElementAtIndex(i),
+    )
+      // The component inside of each is there too.
+      .filter(element => element.type === ElementTypeMemo)
+      .map(element => element.id);
+    for (let i = 1; i < 4; i++) {
+      utils.act(() => store.profilerStore.startProfiling());
+      utils.act(() => set(i));
+      utils.act(() => store.profilerStore.stopProfiling());
+      const {commitData} = store.profilerStore.getDataForRoot(store.roots[0]);
+      expect(commitData).toHaveLength(1);
+      expect(commitData[0].fiberActualDurations.get(ids[0])).toBe(1);
+      expect(commitData[0].fiberActualDurations.has(ids[1])).toBe(false);
+    }
   });
 
   // @reactVersion >= 18.0

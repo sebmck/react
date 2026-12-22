@@ -1332,9 +1332,14 @@ export function attach(
             state: null,
           };
         } else {
-          const prevHooks = inspectHooks(prevFiber);
-          const nextHooks = inspectHooks(nextFiber);
-          const indices = getChangedHooksIndices(prevHooks, nextHooks);
+          // The hooks belong to the component inside of this one.
+          const hasHooks = nextFiber.tag !== MemoComponent;
+          const indices = hasHooks
+            ? getChangedHooksIndices(
+                inspectHooks(prevFiber),
+                inspectHooks(nextFiber),
+              )
+            : null;
           const data: ChangeDescription = {
             context: getContextChanged(prevFiber, nextFiber),
             didHooksChange: indices !== null && indices.length > 0,
