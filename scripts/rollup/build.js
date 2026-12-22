@@ -3,7 +3,7 @@
 const rollup = require('rollup');
 const babel = require('@rollup/plugin-babel').babel;
 const closure = require('./plugins/closure-plugin');
-const {groupFunctions} = require('./plugins/compression-plugins');
+const {groupFunctions, simplify} = require('./plugins/compression-plugins');
 const flowRemoveTypes = require('flow-remove-types');
 const prettier = require('rollup-plugin-prettier');
 const replace = require('@rollup/plugin-replace');
@@ -454,6 +454,7 @@ function getPlugins(
           // takes care of it.
           renaming: false,
         }),
+      usesRolldown(bundle, bundleType) && simplify(),
       needsMinifiedByClosure &&
         // Add the whitespace back
         prettier({

@@ -94,4 +94,25 @@ function groupFunctions() {
   };
 }
 
-module.exports = {groupFunctions};
+// Closure leaves out some things that other minifiers do, and not every bundler
+// uses a good one.
+function simplify() {
+  return {
+    name: 'simplify',
+    async renderChunk(code, chunk) {
+      const {minify} = await import('rolldown/utils');
+      const result = await minify(chunk.fileName, code, {
+        module: true,
+        compress: {target: 'es2015'},
+        mangle: false,
+        codegen: {removeWhitespace: false},
+      });
+      if (result.errors.length > 0) {
+        throw new Error(result.errors.map(String).join('\n'));
+      }
+      return {code: result.code};
+    },
+  };
+}
+
+module.exports = {groupFunctions, simplify};
