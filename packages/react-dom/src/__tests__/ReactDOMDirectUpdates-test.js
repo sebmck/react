@@ -1610,4 +1610,96 @@ describe('ReactDOMDirectUpdates', () => {
       await act(() => root.render(null));
     }
   });
+
+  // Comparing gives up after 100 nodes, and continues from a fiber. Every level has two.
+  it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
+    const Context = React.createContext(0);
+    for (let seed = 1; seed <= 20; seed++) {
+      let random = seed * 7919;
+      const next = count => {
+        random = (random * 1103515245 + 12345) & 0x7fffffff;
+        return (random >> 8) % count;
+      };
+      const setters = [];
+      let rendered = [];
+      const Level = ({index, levels, value}) => {
+        const [count, setCount] = React.useState(0);
+        const context = React.useContext(Context);
+        setters[index] = setCount;
+        rendered.push(index);
+        return (
+          <div title={[value, count, context].join(':')}>
+            {index + 1 < levels ? (
+              <Child index={index + 1} levels={levels} value={value} />
+            ) : (
+              <b>{value}</b>
+            )}
+          </div>
+        );
+      };
+      const isMemo = seed % 2 === 0;
+      const Child = isMemo ? React.memo(Level) : Level;
+      const App = ({levels, value, context}) => (
+        <Context value={context}>
+          <Child index={0} levels={levels} value={value} />
+        </Context>
+      );
+      let state = {levels: 45 + next(11), value: 0, context: 0};
+      const counts = Array(state.levels).fill(0);
+      const chain = document.createElement('div');
+      const chainRoot = ReactDOMClient.createRoot(chain);
+      const show = () => chainRoot.render(<App {...state} />);
+      await act(show);
+      for (let step = 0; step < 30; step++) {
+        const level = next(state.levels);
+        const setCount = setters[level];
+        rendered = [];
+        switch (next(5)) {
+          case 0:
+            state = {...state, levels: 45 + next(11)};
+            await act(show);
+            while (counts.length < state.levels) {
+              counts.push(0);
+            }
+            counts.length = state.levels;
+            break;
+          case 1:
+            state = {...state, value: state.value + 1};
+            await act(show);
+            break;
+          case 2:
+            state = {...state, context: state.context + 1};
+            await act(show);
+            break;
+          case 3:
+            counts[level]++;
+            await act(() => setCount(count => count + 1));
+            // What's inside of it has the same props, but only memo compares those.
+            expect(new Set(rendered)).toEqual(
+              new Set(
+                isMemo ? [level] : counts.map((_, index) => index).slice(level),
+              ),
+            );
+            break;
+          case 4:
+            // An update from the top is interrupted by one deep in the tree.
+            state = {...state, value: state.value + 1};
+            counts[level]++;
+            await act(() => {
+              React.startTransition(show);
+              ReactDOM.flushSync(() => setCount(count => count + 1));
+            });
+            break;
+        }
+        const titles = Array.from(chain.querySelectorAll('div')).map(
+          node => node.title,
+        );
+        expect(titles).toEqual(
+          counts.map(count => [state.value, count, state.context].join(':')),
+        );
+        expect(chain.textContent).toBe(String(state.value));
+      }
+      await act(() => chainRoot.unmount());
+    }
+  });
 });

@@ -372,9 +372,9 @@ function updateElement(
     return NeedsFiber;
   }
   if (comparedDepth >= MAX_COMPARED_DEPTH) {
-    // It goes on from the fiber of this one.
-    fiber.mode &= ~NeedsFiberOnceMode;
-    return NeedsFiber;
+    // It goes on from the fiber of this one. What's around it will be as deep the next
+    // time, so then it gets fibers right away, instead of being compared first.
+    return AlwaysNeedsFiber;
   }
   comparedDepth++;
   const status = canUpdateRefDirectly(fiber, nextRef)
