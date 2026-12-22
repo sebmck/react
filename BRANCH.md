@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 3:10 PM CST. React issues fixed: 135, +18 unreported, bugs that we found. Bundle size: 1.09× larger (React today 68.8 KB, This branch 75.3 KB). With hydration: 1.17× larger (React today 68.8 KB, This branch 80.6 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Type into 1 of 1,000 fields, 1.2× slower; Update a store, 1.14× slower; Update 10,000 components, 1.11× slower. Working on: Be as fast as today the first time something happens, being tested; Element templates, being tested; Need less memory on ordinary pages too, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; Only listen to rare events, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 3:10 PM CST. React issues fixed: 135, +18 unreported, bugs that we found. Bundle size: 1.09× larger (React today 68.8 KB, This branch 75.3 KB). With hydration: 1.17× larger (React today 68.8 KB, This branch 80.6 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Type into 1 of 1,000 fields, 1.2× slower; Update a store, 1.14× slower; Update 10,000 components, 1.11× slower. Working on: Need less memory on ordinary pages too, being tested; Be as fast as today the first time something happens, being tested; Element templates, being tested; Only listen to CSS transitions and animations, being tested; More fixes for pages from a server and Server Components, being tested; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; Copy props faster in createElement, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -364,13 +364,15 @@ How well it behaves:
 
 | Work | State |
 | --- | --- |
-| Need less memory on ordinary pages too, not only in long lists | 🔨 Works, and an ordinary page takes 2.66 MB instead of 2.75 after 200 updates. React today takes 2.62. But it adds 0.55 KB to the bundle, so we're keeping only the parts that save the most |
+| Need less memory on ordinary pages too, not only in long lists | 🧪 The next step saves 0.06 MB of 2.67 on an ordinary page, and makes the bundle 0.1 to 0.3 KB smaller. We tell Chrome which functions are rare, so that it doesn't compile them into others |
 | Be as fast as today the first time something happens, not only after a warm-up | 🧪 Opening a page takes 3% more instructions than today instead of 11%, and going to another page 7% instead of 12%. It's being timed |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
 | Make the bundle smaller, above all in real apps | 🔨 The first 0.5 KB are found. Nearly all of the 7 KB that real apps are larger by is our own code for speed, so we're trying to write that again with half the size |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
 | Element templates: with a compiler, React only compares values | 🧪 Finished and reviewed, also with components and lists inside. Compared to the same compiler without templates, rows take 16 to 28% fewer instructions to mount, and 34 to 44% fewer to update, but only 11% if there's a component inside. Hydrating those takes 5.6% more. It costs every app 0.5 to 0.6 KB, also those without a compiler, so we may wait with it until one can be used |
-| Only listen to rare events if an app uses them, and copy props faster in `createElement` | 🔨 Being built |
+| Only listen to CSS transitions and animations if an app uses them | 🧪 A theme change in antd takes 16 to 28% fewer instructions. In one rare case, an app would see its own listener run before React's, so we have to decide if that's fine |
+| Copy props faster in `createElement` | 🔨 Being built |
+| More fixes for pages from a server and Server Components | 🧪 In the last 6,020 random pages, React today never finished 575, and all of ours finish |
 | More realistic benchmarks | 🔨 Being built |
 
 ### Known gaps
