@@ -123,7 +123,7 @@ const esbuild = require('esbuild');
 const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
-const {findBuilds} = require('./builds');
+const {STRICT, findBuilds} = require('./builds');
 const {createInputComponents} = require('./src/random-inputs');
 const {createClock, loadDecisions} = require('./src/compare-runs');
 const {
@@ -1504,6 +1504,7 @@ async function loadVersion(name, folder) {
     bundle: true,
     write: false,
     format: 'iife',
+    banner: STRICT,
     globalName: 'version',
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
