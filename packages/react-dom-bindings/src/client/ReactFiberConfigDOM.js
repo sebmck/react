@@ -761,7 +761,7 @@ export function createTextInstance(
     if (ancestor != null) {
       validateTextNesting(
         text,
-        ancestor.tag,
+        ancestor,
         hostContextDev.ancestorInfo.implicitRootScope,
       );
     }
@@ -4620,7 +4620,7 @@ export function validateHydratableTextInstance(
     if (ancestor != null) {
       return validateTextNesting(
         text,
-        ancestor.tag,
+        ancestor,
         hostContextDev.ancestorInfo.implicitRootScope,
       );
     }

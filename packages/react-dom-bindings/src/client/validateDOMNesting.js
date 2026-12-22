@@ -54,21 +54,20 @@ function describeAncestors(
   return '';
 }
 
-type Info = {tag: string};
 export type AncestorInfoDev = {
-  current: ?Info,
+  current: ?string,
 
-  formTag: ?Info,
-  aTagInScope: ?Info,
-  buttonTagInScope: ?Info,
-  nobrTagInScope: ?Info,
-  pTagInButtonScope: ?Info,
+  formTag: ?string,
+  aTagInScope: ?string,
+  buttonTagInScope: ?string,
+  nobrTagInScope: ?string,
+  pTagInButtonScope: ?string,
 
-  listItemTagAutoclosing: ?Info,
-  dlItemTagAutoclosing: ?Info,
+  listItemTagAutoclosing: ?string,
+  dlItemTagAutoclosing: ?string,
 
   // <head> or <body>
-  containerTagInScope: ?Info,
+  containerTagInScope: ?string,
   implicitRootScope: boolean,
 };
 
@@ -84,115 +83,116 @@ export type AncestorInfoDev = {
 // first, causing a confusing mess.
 
 // https://html.spec.whatwg.org/multipage/syntax.html#special
-const specialTags = [
-  'address',
-  'applet',
-  'area',
-  'article',
-  'aside',
-  'base',
-  'basefont',
-  'bgsound',
-  'blockquote',
-  'body',
-  'br',
-  'button',
-  'caption',
-  'center',
-  'col',
-  'colgroup',
-  'dd',
-  'details',
-  'dir',
-  'div',
-  'dl',
-  'dt',
-  'embed',
-  'fieldset',
-  'figcaption',
-  'figure',
-  'footer',
-  'form',
-  'frame',
-  'frameset',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'head',
-  'header',
-  'hgroup',
-  'hr',
-  'html',
-  'iframe',
-  'img',
-  'input',
-  'isindex',
-  'li',
-  'link',
-  'listing',
-  'main',
-  'marquee',
-  'menu',
-  'menuitem',
-  'meta',
-  'nav',
-  'noembed',
-  'noframes',
-  'noscript',
-  'object',
-  'ol',
-  'p',
-  'param',
-  'plaintext',
-  'pre',
-  'script',
-  'section',
-  'select',
-  'source',
-  'style',
-  'summary',
-  'table',
-  'tbody',
-  'td',
-  'template',
-  'textarea',
-  'tfoot',
-  'th',
-  'thead',
-  'title',
-  'tr',
-  'track',
-  'ul',
-  'wbr',
-  'xmp',
-];
+const specialTags: Set<string> = __DEV__
+  ? new Set([
+      'address',
+      'applet',
+      'area',
+      'article',
+      'aside',
+      'base',
+      'basefont',
+      'bgsound',
+      'blockquote',
+      'body',
+      'br',
+      'button',
+      'caption',
+      'center',
+      'col',
+      'colgroup',
+      'dd',
+      'details',
+      'dir',
+      'div',
+      'dl',
+      'dt',
+      'embed',
+      'fieldset',
+      'figcaption',
+      'figure',
+      'footer',
+      'form',
+      'frame',
+      'frameset',
+      'h1',
+      'h2',
+      'h3',
+      'h4',
+      'h5',
+      'h6',
+      'head',
+      'header',
+      'hgroup',
+      'hr',
+      'html',
+      'iframe',
+      'img',
+      'input',
+      'isindex',
+      'li',
+      'link',
+      'listing',
+      'main',
+      'marquee',
+      'menu',
+      'menuitem',
+      'meta',
+      'nav',
+      'noembed',
+      'noframes',
+      'noscript',
+      'object',
+      'ol',
+      'p',
+      'param',
+      'plaintext',
+      'pre',
+      'script',
+      'section',
+      'select',
+      'source',
+      'style',
+      'summary',
+      'table',
+      'tbody',
+      'td',
+      'template',
+      'textarea',
+      'tfoot',
+      'th',
+      'thead',
+      'title',
+      'tr',
+      'track',
+      'ul',
+      'wbr',
+      'xmp',
+    ])
+  : (null as any);
 
 // https://html.spec.whatwg.org/multipage/syntax.html#has-an-element-in-scope
-const inScopeTags = [
-  'applet',
-  'caption',
-  'html',
-  'table',
-  'td',
-  'th',
-  'marquee',
-  'object',
-  'select',
-  'template',
+const inScopeTags: Set<string> = __DEV__
+  ? new Set([
+      'applet',
+      'caption',
+      'html',
+      'table',
+      'td',
+      'th',
+      'marquee',
+      'object',
+      'select',
+      'template',
 
-  // https://html.spec.whatwg.org/multipage/syntax.html#html-integration-point
-  // TODO: Distinguish by namespace here -- for <title>, including it here
-  // errs on the side of fewer warnings
-  'foreignObject',
-  'desc',
-  'title',
-];
-
-// https://html.spec.whatwg.org/multipage/syntax.html#has-an-element-in-button-scope
-const buttonScopeTags = __DEV__ ? inScopeTags.concat(['button']) : [];
+      // https://html.spec.whatwg.org/multipage/syntax.html#html-integration-point
+      // TODO: Distinguish by namespace here -- for <title>, including it here
+      // errs on the side of fewer warnings
+      'foreignObject',
+      'desc',
+      'title',
+    ])
+  : (null as any);
 
 // https://html.spec.whatwg.org/multipage/syntax.html#generate-implied-end-tags
 const impliedEndTags = [
@@ -227,71 +227,48 @@ function updatedAncestorInfoDev(
   tag: string,
 ): AncestorInfoDev {
   if (__DEV__) {
-    const ancestorInfo = {...(oldInfo || emptyAncestorInfoDev)};
-    const info = {tag};
+    const parent = oldInfo || emptyAncestorInfoDev;
+    const isScope = inScopeTags.has(tag);
+    // See rules for 'li', 'dd', 'dt' start tags in
+    // https://html.spec.whatwg.org/multipage/syntax.html#parsing-main-inbody
+    const isSpecial =
+      tag !== 'address' && tag !== 'div' && tag !== 'p' && specialTags.has(tag);
+    return {
+      current: tag,
 
-    if (inScopeTags.indexOf(tag) !== -1) {
-      ancestorInfo.aTagInScope = null;
-      ancestorInfo.buttonTagInScope = null;
-      ancestorInfo.nobrTagInScope = null;
-    }
-    if (buttonScopeTags.indexOf(tag) !== -1) {
-      ancestorInfo.pTagInButtonScope = null;
-    }
+      formTag: tag === 'form' ? tag : parent.formTag,
+      aTagInScope: tag === 'a' ? tag : isScope ? null : parent.aTagInScope,
+      buttonTagInScope:
+        tag === 'button' ? tag : isScope ? null : parent.buttonTagInScope,
+      nobrTagInScope:
+        tag === 'nobr' ? tag : isScope ? null : parent.nobrTagInScope,
+      // https://html.spec.whatwg.org/multipage/syntax.html#has-an-element-in-button-scope
+      pTagInButtonScope:
+        tag === 'p'
+          ? tag
+          : isScope || tag === 'button'
+            ? null
+            : parent.pTagInButtonScope,
 
-    if (
-      specialTags.indexOf(tag) !== -1 &&
-      tag !== 'address' &&
-      tag !== 'div' &&
-      tag !== 'p'
-    ) {
-      // See rules for 'li', 'dd', 'dt' start tags in
-      // https://html.spec.whatwg.org/multipage/syntax.html#parsing-main-inbody
-      ancestorInfo.listItemTagAutoclosing = null;
-      ancestorInfo.dlItemTagAutoclosing = null;
-    }
+      listItemTagAutoclosing:
+        tag === 'li' ? tag : isSpecial ? null : parent.listItemTagAutoclosing,
+      dlItemTagAutoclosing:
+        tag === 'dd' || tag === 'dt'
+          ? tag
+          : isSpecial
+            ? null
+            : parent.dlItemTagAutoclosing,
 
-    ancestorInfo.current = info;
-
-    if (tag === 'form') {
-      ancestorInfo.formTag = info;
-    }
-    if (tag === 'a') {
-      ancestorInfo.aTagInScope = info;
-    }
-    if (tag === 'button') {
-      ancestorInfo.buttonTagInScope = info;
-    }
-    if (tag === 'nobr') {
-      ancestorInfo.nobrTagInScope = info;
-    }
-    if (tag === 'p') {
-      ancestorInfo.pTagInButtonScope = info;
-    }
-    if (tag === 'li') {
-      ancestorInfo.listItemTagAutoclosing = info;
-    }
-    if (tag === 'dd' || tag === 'dt') {
-      ancestorInfo.dlItemTagAutoclosing = info;
-    }
-    if (tag === '#document' || tag === 'html') {
-      ancestorInfo.containerTagInScope = null;
-    } else if (!ancestorInfo.containerTagInScope) {
-      ancestorInfo.containerTagInScope = info;
-    }
-
-    if (
-      oldInfo === null &&
-      (tag === '#document' || tag === 'html' || tag === 'body')
-    ) {
+      containerTagInScope:
+        tag === '#document' || tag === 'html'
+          ? null
+          : parent.containerTagInScope || tag,
       // While <head> is also a singleton we don't want to support semantics where
       // you can escape the head by rendering a body singleton so we treat it like a normal scope
-      ancestorInfo.implicitRootScope = true;
-    } else if (ancestorInfo.implicitRootScope === true) {
-      ancestorInfo.implicitRootScope = false;
-    }
-
-    return ancestorInfo;
+      implicitRootScope:
+        oldInfo === null &&
+        (tag === '#document' || tag === 'html' || tag === 'body'),
+    };
   } else {
     return null as any;
   }
@@ -454,7 +431,7 @@ function isTagValidWithParent(
 function findInvalidAncestorForTag(
   tag: string,
   ancestorInfo: AncestorInfoDev,
-): ?Info {
+): ?string {
   switch (tag) {
     case 'address':
     case 'article':
@@ -541,8 +518,7 @@ function validateDOMNesting(
 ): boolean {
   if (__DEV__) {
     ancestorInfo = ancestorInfo || emptyAncestorInfoDev;
-    const parentInfo = ancestorInfo.current;
-    const parentTag = parentInfo && parentInfo.tag;
+    const parentTag = ancestorInfo.current;
 
     const invalidParent = isTagValidWithParent(
       childTag,
@@ -550,16 +526,14 @@ function validateDOMNesting(
       ancestorInfo.implicitRootScope,
     )
       ? null
-      : parentInfo;
+      : parentTag;
     const invalidAncestor = invalidParent
       ? null
       : findInvalidAncestorForTag(childTag, ancestorInfo);
-    const invalidParentOrAncestor = invalidParent || invalidAncestor;
-    if (!invalidParentOrAncestor) {
+    const ancestorTag = invalidParent || invalidAncestor;
+    if (!ancestorTag) {
       return true;
     }
-
-    const ancestorTag = invalidParentOrAncestor.tag;
 
     const warnKey =
       // eslint-disable-next-line react-internal/safe-string-coercion
