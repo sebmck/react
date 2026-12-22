@@ -2623,16 +2623,22 @@ const detachedOutputs: Map<Element, null | string> = new Map();
 /**
  * A reset replaces everything in an <output> with its text, in Firefox and Safari. React
  * can't update or remove what was in there anymore, so it leaves the form until the
- * reset is done. If there's only a text, React finds the new one.
+ * reset is done. If its only child is a text, React finds the new one.
  */
 export function detachOutputs(form: HTMLFormElement): void {
   // A field can have the name "elements", and form.elements would be that field.
   const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
   Array.from(fields).forEach((field: any) => {
+    if (field.localName !== 'output') {
+      return;
+    }
+    const props: any = getFiberCurrentPropsFromNode(field);
     if (
-      field.localName === 'output' &&
-      (field.childNodes.length > 1 || field.firstElementChild !== null) &&
-      getFiberCurrentPropsFromNode(field) !== null
+      props !== null &&
+      (field.childNodes.length > 1 ||
+        field.firstElementChild !== null ||
+        // A component can also return a text, and has to keep that node.
+        (props.children && typeof props.children === 'object'))
     ) {
       detachedOutputs.set(field, field.getAttribute('form'));
       field.setAttribute('form', '');

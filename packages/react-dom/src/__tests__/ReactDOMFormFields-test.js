@@ -1268,4 +1268,45 @@ describe('ReactDOMFormFields', () => {
       }
     },
   );
+
+  it('keeps the text of a component in an <output> if the form is reset', async () => {
+    function Text({value}) {
+      return value;
+    }
+    const render = value =>
+      root.render(
+        <form id="form">
+          <output id="output">
+            <Text value={value} />
+          </output>
+        </form>,
+      );
+    await act(() => render('first'));
+    const text = find('output').firstChild;
+    find('form').reset();
+    jest.runAllTimers();
+    await act(() => render('second'));
+    expect(find('output').firstChild).toBe(text);
+    expect(find('output').textContent).toBe('second');
+  });
+
+  it('finds an <output> in the form while onReset is called', async () => {
+    await act(() =>
+      root.render(
+        <form
+          id="form"
+          onReset={event => log.push(event.target.elements.sum.textContent)}>
+          <output name="sum">
+            {1} + {2}
+          </output>
+        </form>,
+      ),
+    );
+    find('form').reset();
+    expect(log).toEqual(['1 + 2']);
+    jest.runAllTimers();
+    expect(find('form').elements.sum.outerHTML).toBe(
+      '<output name="sum">1 + 2</output>',
+    );
+  });
 });
