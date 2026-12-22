@@ -207,12 +207,17 @@ const ArrayPrototype = Array.prototype;
 type RESPONSE_SYMBOL_TYPE = 'RESPONSE_SYMBOL'; // Fake symbol type.
 const RESPONSE_SYMBOL: RESPONSE_SYMBOL_TYPE = Symbol() as any;
 
+// This is a SomeChunk<ReactDebugInfoEntry>, and has to be annotated as one where it's
+// read. If the types below referred to that, chunks would contain chunks of another
+// type, and Flow would need more than two minutes to compare them in this file.
+type DebugChunk = any;
+
 type PendingChunk<T> = {
   status: 'pending',
   value: null | Array<InitializationReference | (T => mixed)>,
   reason: null | Array<InitializationReference | (mixed => mixed)>,
   _children: Array<SomeChunk<any>> | ProfilingResult, // Profiling-only
-  _debugChunk: null | SomeChunk<ReactDebugInfoEntry>, // DEV-only
+  _debugChunk: null | DebugChunk, // DEV-only
   _debugInfo: ReactDebugInfo, // DEV-only
   then(resolve: (T) => mixed, reject?: (mixed) => mixed): void,
 };
@@ -221,7 +226,7 @@ type PendingWeakChunk<T> = {
   value: null | Array<InitializationReference | (T => mixed)>,
   reason: null | Array<InitializationReference | (mixed => mixed)>,
   _children: Array<SomeChunk<any>> | ProfilingResult, // Profiling-only
-  _debugChunk: null | SomeChunk<ReactDebugInfoEntry>, // DEV-only
+  _debugChunk: null | DebugChunk, // DEV-only
   _debugInfo: ReactDebugInfo, // DEV-only
   then(resolve: (T) => mixed, reject?: (mixed) => mixed): void,
 };
@@ -240,7 +245,7 @@ type ResolvedModelChunk<T> = {
   value: UninitializedModel,
   reason: {[RESPONSE_SYMBOL_TYPE]: Response},
   _children: Array<SomeChunk<any>> | ProfilingResult, // Profiling-only
-  _debugChunk: null | SomeChunk<ReactDebugInfoEntry>, // DEV-only
+  _debugChunk: null | DebugChunk, // DEV-only
   _debugInfo: ReactDebugInfo, // DEV-only
   then(resolve: (T) => mixed, reject?: (mixed) => mixed): void,
 };
@@ -1152,7 +1157,7 @@ function initializeDebugChunk(
   response: Response,
   chunk: ResolvedModelChunk<any> | PendingChunk<any> | PendingWeakChunk<any>,
 ): void {
-  const debugChunk = chunk._debugChunk;
+  const debugChunk: null | SomeChunk<ReactDebugInfoEntry> = chunk._debugChunk;
   if (debugChunk !== null) {
     const debugInfo = chunk._debugInfo;
     const prevIsInitializingDebugInfo = isInitializingDebugInfo;
@@ -1161,7 +1166,7 @@ function initializeDebugChunk(
       if (debugChunk.status === RESOLVED_MODEL) {
         // Find the index of this debug info by walking the linked list.
         let idx = debugInfo.length;
-        let c = debugChunk._debugChunk;
+        let c: null | SomeChunk<ReactDebugInfoEntry> = debugChunk._debugChunk;
         while (c !== null) {
           if (c.status !== INITIALIZED) {
             idx++;
@@ -5350,7 +5355,8 @@ function resolveDebugModel(
   ) {
     return;
   }
-  const previousChunk = parentChunk._debugChunk;
+  const previousChunk: null | SomeChunk<ReactDebugInfoEntry> =
+    parentChunk._debugChunk;
   const debugChunk: ResolvedModelChunk<ReactDebugInfoEntry> =
     createResolvedModelChunk(response, json);
   debugChunk._debugChunk = previousChunk; // Linked list of the debug chunks
