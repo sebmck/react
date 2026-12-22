@@ -597,6 +597,8 @@ function createReactNoop(
 
     trackSchedulerEvent(): void {},
 
+    scheduleBeforePaint: null,
+
     resolveEventType(): null | string {
       return null;
     },
