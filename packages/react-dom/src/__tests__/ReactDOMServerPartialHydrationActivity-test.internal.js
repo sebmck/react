@@ -3326,6 +3326,55 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     expect(span.textContent).toBe('dark');
   });
 
+  it('hydrates with the previous context if something next to it updates as well', async () => {
+    const Theme = React.createContext('light');
+    let update;
+    function Themed() {
+      const theme = React.useContext(Theme);
+      Scheduler.log(theme);
+      return theme === 'light' ? <p>light</p> : <b>{theme}</b>;
+    }
+    function Counter() {
+      const [count, setCount] = React.useState(0);
+      const setTheme = update;
+      update = () => {
+        setTheme('dark');
+        setCount(1);
+      };
+      return <span>{count}</span>;
+    }
+    const content = (
+      <header>
+        <Activity>
+          <Themed />
+        </Activity>
+        <Counter />
+      </header>
+    );
+    function App() {
+      const [theme, setTheme] = React.useState('light');
+      update = setTheme;
+      return <Theme.Provider value={theme}>{content}</Theme.Provider>;
+    }
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    assertLog(['light']);
+    const header = container.firstChild;
+
+    ReactDOMClient.hydrateRoot(container, <App />, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + error.message);
+      },
+    });
+    // Only what's around the boundary.
+    await waitForPaint([]);
+
+    await act(() => update());
+    assertLog(['light', 'dark']);
+    expect(container.firstChild).toBe(header);
+    expect(container.textContent).toBe('dark1');
+  });
+
   it('keeps showing content during a transition after an Activity was not in the HTML', async () => {
     function Content({text}) {
       const [promise, setPromise] = React.useState(null);

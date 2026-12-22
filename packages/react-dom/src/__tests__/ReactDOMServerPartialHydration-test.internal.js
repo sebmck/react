@@ -4777,4 +4777,104 @@ describe('ReactDOMServerPartialHydration', () => {
       document.body.removeChild(container);
     },
   );
+
+  it('hydrates with the previous context if something next to it updates as well', async () => {
+    const Theme = React.createContext('light');
+    let update;
+    function Themed() {
+      const theme = React.useContext(Theme);
+      Scheduler.log(theme);
+      return theme === 'light' ? <p>light</p> : <b>{theme}</b>;
+    }
+    function Counter() {
+      const [count, setCount] = React.useState(0);
+      const setTheme = update;
+      update = () => {
+        setTheme('dark');
+        setCount(1);
+      };
+      return <span>{count}</span>;
+    }
+    const content = (
+      <header>
+        <Suspense fallback="Loading">
+          <Themed />
+        </Suspense>
+        <Counter />
+      </header>
+    );
+    function App() {
+      const [theme, setTheme] = React.useState('light');
+      update = setTheme;
+      return <Theme.Provider value={theme}>{content}</Theme.Provider>;
+    }
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    assertLog(['light']);
+    const header = container.firstChild;
+
+    ReactDOMClient.hydrateRoot(container, <App />, {
+      onRecoverableError(error) {
+        Scheduler.log('Error: ' + error.message);
+      },
+    });
+    // Only what's around the boundary.
+    await waitForPaint([]);
+
+    await act(() => update());
+    assertLog(['light', 'dark']);
+    expect(container.firstChild).toBe(header);
+    expect(container.textContent).toBe('dark1');
+  });
+
+  it('renders the current context if it changed while the HTML was loading', async () => {
+    const Theme = React.createContext('light');
+    let setTheme;
+    function Themed() {
+      return <span>{React.useContext(Theme)}</span>;
+    }
+    function App({children}) {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return <Theme.Provider value={theme}>{children}</Theme.Provider>;
+    }
+    // The provider is either directly around it, or further up.
+    const layouts = [children => children, children => <div>{children}</div>];
+    for (let i = 0; i < layouts.length; i++) {
+      const layout = layouts[i];
+      const content = layout(
+        <Suspense fallback={<Themed />}>
+          <Themed />
+        </Suspense>,
+      );
+      const app = <App>{content}</App>;
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      const boundary = (
+        layout === layouts[0] ? container : container.firstChild
+      ).firstChild;
+      expect(boundary.data).toBe('$');
+      // The server is still working on it, and shows the fallback.
+      boundary.data = '$?';
+
+      ReactDOMClient.hydrateRoot(container, app, {
+        onRecoverableError(error) {
+          Scheduler.log('Error: ' + error.message);
+        },
+      });
+      await waitForAll([]);
+      expect(container.textContent).toBe('light');
+
+      await act(() => setTheme('dark'));
+      expect(container.textContent).toBe('dark');
+
+      // The content arrives.
+      boundary.data = '$';
+      if (boundary._reactRetry) {
+        boundary._reactRetry();
+      }
+      await waitForAll([]);
+      expect(container.textContent).toBe('dark');
+    }
+  });
 });
