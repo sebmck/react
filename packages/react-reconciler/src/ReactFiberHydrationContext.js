@@ -181,72 +181,50 @@ export function markDidThrowWhileHydratingDEV() {
   }
 }
 
-/** @noinline */
-function enterHydrationState(fiber: Fiber): boolean {
-  if (!supportsHydration) {
-    return false;
-  }
-
-  const parentInstance: Container = fiber.stateNode.containerInfo;
-  nextHydratableInstance =
-    getFirstHydratableChildWithinContainer(parentInstance);
-  endOfLoadingHTML = getEndOfLoadingHTML(parentInstance);
+function startHydrating(
+  fiber: Fiber,
+  container: Container | HydratableInstance,
+  firstInstance: null | HydratableInstance,
+): void {
+  nextHydratableInstance = firstInstance;
+  endOfLoadingHTML = getEndOfLoadingHTML(container);
   hydrationParentFiber = fiber;
   isHydrating = true;
   hydrationErrors = null;
   didSuspendOrErrorDEV = false;
   hydrationDiffRootDEV = null;
-  rootOrSingletonContext = true;
+  rootOrSingletonContext = fiber.tag === HostRoot;
+}
 
-  return true;
+function enterHydrationState(fiber: Fiber): void {
+  if (supportsHydration) {
+    const container: Container = fiber.stateNode.containerInfo;
+    startHydrating(
+      fiber,
+      container,
+      getFirstHydratableChildWithinContainer(container),
+    );
+  }
 }
 
 /** @noinline */
-function reenterHydrationStateFromDehydratedActivityInstance(
+function enterHydrationStateOfBoundary(
   fiber: Fiber,
-  activityInstance: ActivityInstance,
+  instance: any,
   treeContext: TreeContext | null,
-): boolean {
-  if (!supportsHydration) {
-    return false;
+): void {
+  if (supportsHydration) {
+    startHydrating(
+      fiber,
+      instance,
+      fiber.tag === ActivityComponent
+        ? getFirstHydratableChildWithinActivityInstance(instance)
+        : getFirstHydratableChildWithinSuspenseInstance(instance),
+    );
+    if (treeContext !== null) {
+      restoreSuspendedTreeContext(fiber, treeContext);
+    }
   }
-  nextHydratableInstance =
-    getFirstHydratableChildWithinActivityInstance(activityInstance);
-  endOfLoadingHTML = getEndOfLoadingHTML(activityInstance);
-  hydrationParentFiber = fiber;
-  isHydrating = true;
-  hydrationErrors = null;
-  didSuspendOrErrorDEV = false;
-  hydrationDiffRootDEV = null;
-  rootOrSingletonContext = false;
-  if (treeContext !== null) {
-    restoreSuspendedTreeContext(fiber, treeContext);
-  }
-  return true;
-}
-
-/** @noinline */
-function reenterHydrationStateFromDehydratedSuspenseInstance(
-  fiber: Fiber,
-  suspenseInstance: SuspenseInstance,
-  treeContext: TreeContext | null,
-): boolean {
-  if (!supportsHydration) {
-    return false;
-  }
-  nextHydratableInstance =
-    getFirstHydratableChildWithinSuspenseInstance(suspenseInstance);
-  endOfLoadingHTML = getEndOfLoadingHTML(suspenseInstance);
-  hydrationParentFiber = fiber;
-  isHydrating = true;
-  hydrationErrors = null;
-  didSuspendOrErrorDEV = false;
-  hydrationDiffRootDEV = null;
-  rootOrSingletonContext = false;
-  if (treeContext !== null) {
-    restoreSuspendedTreeContext(fiber, treeContext);
-  }
-  return true;
 }
 
 function warnNonHydratedInstance(
@@ -333,84 +311,6 @@ function tryHydrateText(fiber: Fiber, nextInstance: any) {
     return true;
   }
   return false;
-}
-
-/** @noinline */
-function tryHydrateActivity(
-  fiber: Fiber,
-  nextInstance: any,
-): null | ActivityInstance {
-  // fiber is a ActivityComponent Fiber
-  const activityInstance = canHydrateActivityInstance(
-    // $FlowFixMe[invalid-compare]
-    nextInstance,
-    rootOrSingletonContext,
-  );
-  // $FlowFixMe[invalid-compare]
-  if (activityInstance !== null) {
-    const activityState: ActivityState = {
-      dehydrated: activityInstance,
-      treeContext: getSuspendedTreeContext(),
-      retryLane: OffscreenLane,
-      hydrationErrors: null,
-      // Capture this render's storage so hydrating the boundary later continues
-      // with it. Discarded with the work-in-progress fiber if this render aborts.
-      laneStorage: getLaneStorageOfPosition(),
-    };
-    fiber.memoizedState = activityState;
-    // Store the dehydrated fragment as a child fiber.
-    // This simplifies the code for getHostSibling and deleting nodes,
-    // since it doesn't have to consider all Suspense boundaries and
-    // check if they're dehydrated ones or not.
-    const dehydratedFragment =
-      createFiberFromDehydratedFragment(activityInstance);
-    dehydratedFragment.return = fiber;
-    fiber.child = dehydratedFragment;
-    hydrationParentFiber = fiber;
-    // While an Activity Instance does have children, we won't step into
-    // it during the first pass. Instead, we'll reenter it later.
-    nextHydratableInstance = null;
-  }
-  return activityInstance;
-}
-
-/** @noinline */
-function tryHydrateSuspense(
-  fiber: Fiber,
-  nextInstance: any,
-): null | SuspenseInstance {
-  // fiber is a SuspenseComponent Fiber
-  // $FlowFixMe[invalid-compare]
-  const suspenseInstance = canHydrateSuspenseInstance(
-    nextInstance,
-    rootOrSingletonContext,
-  );
-  // $FlowFixMe[invalid-compare]
-  if (suspenseInstance !== null) {
-    const suspenseState: SuspenseState = {
-      dehydrated: suspenseInstance,
-      treeContext: getSuspendedTreeContext(),
-      retryLane: OffscreenLane,
-      hydrationErrors: null,
-      // Capture this render's storage so hydrating the boundary later continues
-      // with it. Discarded with the work-in-progress fiber if this render aborts.
-      laneStorage: getLaneStorageOfPosition(),
-    };
-    fiber.memoizedState = suspenseState;
-    // Store the dehydrated fragment as a child fiber.
-    // This simplifies the code for getHostSibling and deleting nodes,
-    // since it doesn't have to consider all Suspense boundaries and
-    // check if they're dehydrated ones or not.
-    const dehydratedFragment =
-      createFiberFromDehydratedFragment(suspenseInstance);
-    dehydratedFragment.return = fiber;
-    fiber.child = dehydratedFragment;
-    hydrationParentFiber = fiber;
-    // While a Suspense Instance does have children, we won't step into
-    // it during the first pass. Instead, we'll reenter it later.
-    nextHydratableInstance = null;
-  }
-  return suspenseInstance;
 }
 
 export const HydrationMismatchException: mixed = new Error(
@@ -632,30 +532,39 @@ function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {
   }
 }
 
+// Finds a Suspense or an Activity in the HTML. Its content hydrates in another render.
 /** @noinline */
-function claimNextHydratableActivityInstance(fiber: Fiber): ActivityInstance {
-  const nextInstance = nextHydratableInstance;
-  const activityInstance = nextInstance
-    ? tryHydrateActivity(fiber, nextInstance)
-    : null;
-  if (activityInstance === null) {
+function claimHydratableBoundary(fiber: Fiber): any {
+  const nextInstance: any = nextHydratableInstance;
+  const instance: null | ActivityInstance | SuspenseInstance = !nextInstance
+    ? null
+    : fiber.tag === ActivityComponent
+      ? canHydrateActivityInstance(nextInstance, rootOrSingletonContext)
+      : canHydrateSuspenseInstance(nextInstance, rootOrSingletonContext);
+  if (instance === null) {
     warnNonHydratedInstance(fiber, nextInstance);
     throw throwOnHydrationMismatch(fiber);
   }
-  return activityInstance;
-}
-
-/** @noinline */
-function claimNextHydratableSuspenseInstance(fiber: Fiber): SuspenseInstance {
-  const nextInstance = nextHydratableInstance;
-  const suspenseInstance = nextInstance
-    ? tryHydrateSuspense(fiber, nextInstance)
-    : null;
-  if (suspenseInstance === null) {
-    warnNonHydratedInstance(fiber, nextInstance);
-    throw throwOnHydrationMismatch(fiber);
-  }
-  return suspenseInstance;
+  const state: ActivityState | SuspenseState = {
+    dehydrated: instance as any,
+    treeContext: getSuspendedTreeContext(),
+    retryLane: OffscreenLane,
+    hydrationErrors: null,
+    // Capture this render's storage so hydrating the boundary later continues
+    // with it. Discarded with the work-in-progress fiber if this render aborts.
+    laneStorage: getLaneStorageOfPosition(),
+  };
+  fiber.memoizedState = state;
+  // Store the dehydrated fragment as a child fiber.
+  // This simplifies the code for getHostSibling and deleting nodes,
+  // since it doesn't have to consider all Suspense boundaries and
+  // check if they're dehydrated ones or not.
+  const dehydratedFragment = createFiberFromDehydratedFragment(instance as any);
+  dehydratedFragment.return = fiber;
+  fiber.child = dehydratedFragment;
+  hydrationParentFiber = fiber;
+  nextHydratableInstance = null;
+  return instance;
 }
 
 export function tryToClaimNextHydratableFormMarkerInstance(
@@ -777,71 +686,20 @@ function prepareToHydrateHostTextInstance(fiber: Fiber): void {
   }
 }
 
-/** @noinline */
-function prepareToHydrateHostActivityInstance(fiber: Fiber): void {
-  if (!supportsHydration) {
-    throw new Error(
-      'Expected prepareToHydrateHostActivityInstance() to never be called. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
+function prepareToHydrateBoundary(fiber: Fiber): void {
+  const instance: any = fiber.memoizedState.dehydrated;
+  if (fiber.tag === ActivityComponent) {
+    hydrateActivityInstance(instance, fiber);
+  } else {
+    hydrateSuspenseInstance(instance, fiber);
   }
-  const activityState: null | ActivityState = fiber.memoizedState;
-  const activityInstance: null | ActivityInstance =
-    activityState !== null ? activityState.dehydrated : null;
-
-  if (!activityInstance) {
-    throw new Error(
-      'Expected to have a hydrated activity instance. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
-  }
-
-  hydrateActivityInstance(activityInstance, fiber);
 }
 
-/** @noinline */
-function prepareToHydrateHostSuspenseInstance(fiber: Fiber): void {
-  if (!supportsHydration) {
-    throw new Error(
-      'Expected prepareToHydrateHostSuspenseInstance() to never be called. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
-  }
-
-  const suspenseState: null | SuspenseState = fiber.memoizedState;
-  const suspenseInstance: null | SuspenseInstance =
-    suspenseState !== null ? suspenseState.dehydrated : null;
-
-  if (!suspenseInstance) {
-    throw new Error(
-      'Expected to have a hydrated suspense instance. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
-  }
-
-  hydrateSuspenseInstance(suspenseInstance, fiber);
-}
-
-/** @noinline */
 function skipPastDehydratedBoundary(fiber: Fiber): null | HydratableInstance {
-  const state: null | SuspenseState | ActivityState = fiber.memoizedState;
-  const instance: null | SuspenseInstance | ActivityInstance =
-    state !== null ? state.dehydrated : null;
-
-  if (!instance) {
-    throw new Error(
-      'Expected to have a hydrated suspense instance. ' +
-        'This error is likely caused by a bug in React. Please file an issue.',
-    );
-  }
-
-  return fiber.tag === SuspenseComponent
-    ? getNextHydratableInstanceAfterSuspenseInstance(
-        instance as any as SuspenseInstance,
-      )
-    : getNextHydratableInstanceAfterActivityInstance(
-        instance as any as ActivityInstance,
-      );
+  const instance: any = fiber.memoizedState.dehydrated;
+  return fiber.tag === ActivityComponent
+    ? getNextHydratableInstanceAfterActivityInstance(instance)
+    : getNextHydratableInstanceAfterSuspenseInstance(instance);
 }
 
 function popToNextHostParent(fiber: Fiber): void {
@@ -1086,20 +944,17 @@ export {
   warnIfHydrating,
   enterHydrationState,
   getIsHydrating,
-  reenterHydrationStateFromDehydratedActivityInstance,
-  reenterHydrationStateFromDehydratedSuspenseInstance,
+  enterHydrationStateOfBoundary,
   resetHydrationState,
   popHydrationStateOnInterruptedWork,
   claimHydratableSingleton,
   tryToClaimNextHydratableInstance,
   tryToClaimNextHydratableTextInstance,
   hydratePlainChildren,
-  claimNextHydratableActivityInstance,
-  claimNextHydratableSuspenseInstance,
+  claimHydratableBoundary,
   prepareToHydrateHostInstance,
   prepareToHydrateHostTextInstance,
-  prepareToHydrateHostActivityInstance,
-  prepareToHydrateHostSuspenseInstance,
+  prepareToHydrateBoundary,
   popHydrationState,
   popHydrationParent,
   popHydrationParentOnInterruptedWork,

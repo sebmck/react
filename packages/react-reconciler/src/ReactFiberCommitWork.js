@@ -227,8 +227,7 @@ import {
   commitUninsertedPlacement,
   commitHostRootContainerChildren,
   commitHostPortalContainerChildren,
-  commitHostHydratedActivity,
-  commitHostHydratedSuspense,
+  commitHostHydratedBoundary,
   commitHostRemoveChild,
   getHostParent,
   commitHostSingletonAcquisition,
@@ -703,35 +702,15 @@ function commitLayoutEffectOnFiber(
       }
       break;
     }
-    case ActivityComponent: {
-      recursivelyTraverseLayoutEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-      );
-      if (flags & Update) {
-        if ((hydration as any) !== null) {
-          hydration.commitActivityHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
-      }
-      break;
-    }
+    case ActivityComponent:
     case SuspenseComponent: {
       recursivelyTraverseLayoutEffects(
         finishedRoot,
         finishedWork,
         committedLanes,
       );
-      if (flags & Update) {
-        if ((hydration as any) !== null) {
-          hydration.commitSuspenseHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
+      if (flags & Update && (hydration as any) !== null) {
+        hydration.commitHydrationCallbacks(finishedWork);
       }
       if (flags & Callback) {
         // This Boundary is in fallback and has a dehydrated Suspense instance.
@@ -1423,38 +1402,14 @@ function commitDeletionEffectsOnFiber(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-export function commitActivityHydrationCallbacks(
-  finishedRoot: FiberRoot,
-  finishedWork: Fiber,
-) {
-  const newState: ActivityState | null = finishedWork.memoizedState;
-  if (newState === null) {
-    const current = finishedWork.alternate;
-    if (current !== null) {
-      const prevState: ActivityState | null = current.memoizedState;
-      if (prevState !== null) {
-        const activityInstance = prevState.dehydrated;
-        commitHostHydratedActivity(activityInstance, finishedWork);
-      }
-    }
-  }
-}
-
-export function commitSuspenseHydrationCallbacks(
-  finishedRoot: FiberRoot,
-  finishedWork: Fiber,
-) {
-  const newState: SuspenseState | null = finishedWork.memoizedState;
-  if (newState === null) {
-    const current = finishedWork.alternate;
-    if (current !== null) {
-      const prevState: SuspenseState | null = current.memoizedState;
-      if (prevState !== null) {
-        const suspenseInstance = prevState.dehydrated;
-        if (suspenseInstance !== null) {
-          commitHostHydratedSuspense(suspenseInstance, finishedWork);
-        }
-      }
+// Something hydrated, or was replaced by what rendered on the client. So its events can go on.
+export function commitHydrationCallbacks(finishedWork: Fiber) {
+  const current = finishedWork.alternate;
+  if (finishedWork.memoizedState === null && current !== null) {
+    const prevState: ActivityState | SuspenseState | null =
+      current.memoizedState;
+    if (prevState !== null && prevState.dehydrated !== null) {
+      commitHostHydratedBoundary(prevState.dehydrated, finishedWork);
     }
   }
 }
@@ -3023,39 +2978,20 @@ function reappearLayoutEffects(
       }
       break;
     }
-    case ActivityComponent: {
-      recursivelyTraverseReappearLayoutEffects(
-        finishedRoot,
-        finishedWork,
-        layoutEffectTraversalFlags,
-      );
-
-      if (includeWorkInProgressEffects && flags & Update) {
-        // TODO: Delete this feature.
-        if ((hydration as any) !== null) {
-          hydration.commitActivityHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
-      }
-      break;
-    }
+    case ActivityComponent:
     case SuspenseComponent: {
       recursivelyTraverseReappearLayoutEffects(
         finishedRoot,
         finishedWork,
         layoutEffectTraversalFlags,
       );
-
-      if (includeWorkInProgressEffects && flags & Update) {
+      if (
+        includeWorkInProgressEffects &&
+        flags & Update &&
+        (hydration as any) !== null
+      ) {
         // TODO: Delete this feature.
-        if ((hydration as any) !== null) {
-          hydration.commitSuspenseHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
+        hydration.commitHydrationCallbacks(finishedWork);
       }
       break;
     }
@@ -3510,59 +3446,7 @@ function commitPassiveMountOnFiber(
       }
       break;
     }
-    case ActivityComponent: {
-      const wasInHydratedSubtree = inHydratedSubtree;
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        const prevState: ActivityState | null =
-          finishedWork.alternate !== null
-            ? finishedWork.alternate.memoizedState
-            : null;
-        const nextState: ActivityState | null = finishedWork.memoizedState;
-        if (prevState !== null && nextState === null) {
-          // This was dehydrated but is no longer dehydrated. We may have now either hydrated it
-          // or client rendered it.
-          const deletions = finishedWork.deletions;
-          if (
-            deletions !== null &&
-            deletions.length > 0 &&
-            deletions[0].tag === DehydratedFragment
-          ) {
-            // This was an abandoned hydration that deleted the dehydrated fragment. That means we
-            // are not hydrating this Suspense boundary.
-            inHydratedSubtree = false;
-            const hydrationErrors = prevState.hydrationErrors;
-            // If there were no hydration errors, that suggests that this was an intentional client
-            // rendered boundary.
-            if (hydrationErrors !== null) {
-              const startTime: number = finishedWork.actualStartTime as any;
-              logComponentErrored(
-                finishedWork,
-                startTime,
-                endTime,
-                hydrationErrors,
-              );
-            }
-          } else {
-            // If any children committed they were hydrated.
-            inHydratedSubtree = true;
-          }
-        } else {
-          inHydratedSubtree = false;
-        }
-      }
-
-      recursivelyTraversePassiveMountEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        endTime,
-      );
-
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        inHydratedSubtree = wasInHydratedSubtree;
-      }
-      break;
-    }
+    case ActivityComponent:
     case SuspenseComponent: {
       const wasInHydratedSubtree = inHydratedSubtree;
       if (enableProfilerTimer && enableComponentPerformanceTrack) {
