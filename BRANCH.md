@@ -101,6 +101,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 }
 ```
 
+**Please wait for the next release if your app uses `useDeferredValue`.** If its value comes from props, the page keeps the first value forever. We found that today, and the fix is on its way.
+
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
 **When we make a release:** React's tests have to pass in every channel. Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
@@ -320,6 +322,7 @@ How well it behaves:
 
 ### Known gaps
 
+- **`useDeferredValue` never shows the new value if it comes from props.** That's a serious bug, and all releases have it. It's being fixed right now.
 - **In Firefox, ordinary updates are slower than with React today.** Updating 4,000 rows takes 5.9 ms instead of 4.8, although it's faster in Chromium, where we measured everything until now. More cases and Safari's engine are being measured, and we're looking for the reason.
 - **A class that sets its state once while it renders can crash an update.** React today only warns. It's in the current release too, and the fix is being tested.
 - **A memo component in a hidden tree can still keep an old context value.** One of about 4,400 random apps showed it, also with the current release. We're fixing it.
