@@ -42,6 +42,8 @@
  *     deep            Components inside of up to 150 levels that stay the same: elements,
  *                     memo, classes, providers, boundaries, and others. Also updates in
  *                     the middle of a render, from effects, and with other priorities.
+ *                     Those depend a lot on when a render is done, so this isn't in `all`,
+ *                     and it says more about two builds that are almost the same.
  *
  *   More features also change what the app of each seed is.
  *
@@ -1315,7 +1317,11 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       case 'class':
         return createElement(ClassComponent, {node, id, value});
       case 'pure':
-        return createElement(PureClassComponent, {node, id, value: value % 2});
+        return createElement(PureClassComponent, {
+          node,
+          id,
+          value: value % 2,
+        });
       case 'list':
         return createElement(List, {node, id});
       case 'fragment':
@@ -1414,7 +1420,9 @@ async function loadVersion(name, folder) {
       'react-dom': path.join(folder, 'react-dom'),
       scheduler: path.join(folder, 'scheduler/unstable_mock.js'),
     },
-    define: {'process.env.NODE_ENV': IS_DEV ? '"development"' : '"production"'},
+    define: {
+      'process.env.NODE_ENV': IS_DEV ? '"development"' : '"production"',
+    },
     bundle: true,
     write: false,
     format: 'iife',
@@ -1934,7 +1942,11 @@ function compareStep(a, b) {
     };
   }
   if (a.html !== b.html) {
-    return {kind: 'different DOM', a: splitHTML(a.html), b: splitHTML(b.html)};
+    return {
+      kind: 'different DOM',
+      a: splitHTML(a.html),
+      b: splitHTML(b.html),
+    };
   }
   if (!areListsEqual(a.inputs, b.inputs)) {
     return {kind: 'different inputs', a: a.inputs, b: b.inputs};
@@ -2078,7 +2090,7 @@ function parseFeatures(text) {
     return [];
   }
   if (text === 'all') {
-    return EXTRA_FEATURES;
+    return EXTRA_FEATURES.filter(feature => feature !== 'deep');
   }
   const features = text.split(',');
   for (const feature of features) {
