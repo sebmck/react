@@ -1181,8 +1181,11 @@ function saveStep(session, description) {
   const inputs = [...window.document.querySelectorAll('input')];
   session.steps.push({
     description,
-    // A view transition leaves an empty style where it only measured something.
-    html: window.document.body.innerHTML.replaceAll(' style=""', ''),
+    html: window.document.body.innerHTML
+      // A view transition leaves an empty style where it only measured something.
+      .replaceAll(' style=""', '')
+      // It's always important. jsdom only writes that once the style changes again.
+      .replaceAll('display: none !important', 'display: none'),
     inputs: inputs.map(
       input => `${input.value} ${input.checked} ${input.disabled}`
     ),
