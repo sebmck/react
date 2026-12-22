@@ -21,8 +21,6 @@
       "Skill(test)",
       "Skill(verify)",
       "Bash(yarn test:*)",
-      "Bash(yarn test-www:*)",
-      "Bash(yarn test-classic:*)",
       "Bash(yarn test-stable:*)",
       "Bash(yarn linc:*)",
       "Bash(yarn lint:*)",
