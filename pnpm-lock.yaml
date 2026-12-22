@@ -879,8 +879,6 @@ importers:
 
   packages/react-dom-bindings: {}
 
-  packages/react-flight-server-fb: {}
-
   packages/react-is: {}
 
   packages/react-markup: {}
@@ -931,12 +929,6 @@ importers:
       webpack-sources:
         specifier: ^3.2.0
         version: 3.2.3
-
-  packages/react-server-dom-fb:
-    dependencies:
-      scheduler:
-        specifier: ^0.28.0
-        version: link:../scheduler
 
   packages/react-server-dom-parcel: {}
 
