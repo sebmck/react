@@ -48,7 +48,7 @@ import {
 } from './ReactDOMTextarea';
 import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
-import setTextContent from './setTextContent';
+import setTextContent, {setScriptText} from './setTextContent';
 import {
   createDangerousStringForStyles,
   setValueForStyles,
@@ -429,7 +429,9 @@ function setProp(
             validateTextNesting(text, tag, false);
           }
         }
-        if (tag !== 'body') {
+        if (tag === 'script') {
+          setScriptText(domElement, text);
+        } else if (tag !== 'body') {
           setTextContent(domElement, text);
         }
         break;

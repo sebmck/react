@@ -8602,6 +8602,74 @@ describe('ReactDOMFizzServer', () => {
     expect(caughtError.message).toBe('Maximum call stack size exceeded');
   });
 
+  // @gate __DEV__
+  it('runs each component in its own task, but not what is inside of it', async () => {
+    const running = [];
+    const seen = [];
+    const createTask = console.createTask;
+    console.createTask = name => ({
+      run(callback) {
+        running.push(name);
+        try {
+          return callback();
+        } finally {
+          running.pop();
+        }
+      },
+    });
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactDOMFizzServer = require('react-dom/server');
+      class Class extends React.Component {
+        constructor(props) {
+          super(props);
+          seen.push(running.join());
+        }
+        render() {
+          seen.push(running.join());
+          return this.props.children;
+        }
+      }
+      const Component = ({children}) => {
+        seen.push(running.join());
+        return children;
+      };
+      const Context = React.createContext('context');
+      const Lazy = React.lazy(async () => ({default: Component}));
+      await act(() => {
+        renderToPipeableStream(
+          <Component>
+            <div>
+              <Class>
+                <Context.Consumer>
+                  {() => {
+                    seen.push(running.join());
+                    return (
+                      <React.Suspense>
+                        <Lazy>hello</Lazy>
+                      </React.Suspense>
+                    );
+                  }}
+                </Context.Consumer>
+              </Class>
+            </div>
+          </Component>,
+        ).pipe(writable);
+      });
+      expect(getVisibleChildren(container)).toEqual(<div>hello</div>);
+    } finally {
+      console.createTask = createTask;
+    }
+    expect(seen).toEqual([
+      '<Component>',
+      '<Class>',
+      '<Class>',
+      '<Context.Consumer>',
+      '<...>',
+    ]);
+  });
+
   it('can recover from very deep trees during resume to avoid stack overflow', async () => {
     const promise = new Promise(() => {});
 

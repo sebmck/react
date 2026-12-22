@@ -2541,6 +2541,14 @@ function renderPreamble(
   }
 }
 
+// Lets the browser show where the element was created, in what this logs or
+// throws. This is only for calls that don't render what's inside of the element.
+// Nested, each of them would take more of the stack.
+function runInDebugTaskDEV<T>(task: Task, callback: () => T): T {
+  const debugTask = task.debugTask;
+  return debugTask ? debugTask.run(callback) : callback();
+}
+
 function renderHostElement(
   request: Request,
   task: Task,
@@ -2568,17 +2576,31 @@ function renderHostElement(
   } else {
     // Render
     // RenderTask always has a preambleState
-    const children = pushStartInstance(
-      segment.chunks,
-      type,
-      props,
-      request.resumableState,
-      request.renderState,
-      task.blockedPreamble,
-      task.hoistableState,
-      task.formatContext,
-      segment.lastPushedText,
-    );
+    const children = __DEV__
+      ? runInDebugTaskDEV(task, () =>
+          pushStartInstance(
+            segment.chunks,
+            type,
+            props,
+            request.resumableState,
+            request.renderState,
+            task.blockedPreamble,
+            task.hoistableState,
+            task.formatContext,
+            segment.lastPushedText,
+          ),
+        )
+      : pushStartInstance(
+          segment.chunks,
+          type,
+          props,
+          request.resumableState,
+          request.renderState,
+          task.blockedPreamble,
+          task.hoistableState,
+          task.formatContext,
+          segment.lastPushedText,
+        );
     segment.lastPushedText = false;
     const prevContext = task.formatContext;
     const prevKeyPath = task.keyPath;
@@ -2638,12 +2660,22 @@ function renderWithHooks<Props, SecondArg>(
     componentIdentity,
     prevThenableState,
   );
-  let result;
   if (__DEV__) {
-    result = callComponentInDEV(Component, props, secondArg);
-  } else {
-    result = Component(props, secondArg);
+    return runInDebugTaskDEV(
+      task,
+      callComponentWithHooksInDEV.bind(null, Component, props, secondArg),
+    );
   }
+  const result = Component(props, secondArg);
+  return finishHooks(Component, props, result, secondArg);
+}
+
+function callComponentWithHooksInDEV<Props, SecondArg>(
+  Component: (p: Props, arg: SecondArg) => any,
+  props: Props,
+  secondArg: SecondArg,
+): any {
+  const result = callComponentInDEV(Component, props, secondArg);
   return finishHooks(Component, props, result, secondArg);
 }
 
@@ -2657,7 +2689,10 @@ function finishClassComponent(
 ): ReactNodeList {
   let nextChildren;
   if (__DEV__) {
-    nextChildren = callRenderInDEV(instance) as any;
+    nextChildren = runInDebugTaskDEV(
+      task,
+      callRenderInDEV.bind(null, instance),
+    ) as any;
   } else {
     nextChildren = instance.render();
   }
@@ -2737,6 +2772,16 @@ export function resolveClassComponentProps(
   return newProps;
 }
 
+function createClassInstance(
+  Component: any,
+  props: any,
+  maskedContext: any,
+): any {
+  const instance = constructClassInstance(Component, props, maskedContext);
+  mountClassInstance(instance, Component, props, maskedContext);
+  return instance;
+}
+
 function renderClassComponent(
   request: Request,
   task: Task,
@@ -2748,12 +2793,12 @@ function renderClassComponent(
   const maskedContext = !disableLegacyContext
     ? getMaskedContext(Component, task.legacyContext)
     : undefined;
-  const instance = constructClassInstance(
-    Component,
-    resolvedProps,
-    maskedContext,
-  );
-  mountClassInstance(instance, Component, resolvedProps, maskedContext);
+  const instance = __DEV__
+    ? runInDebugTaskDEV(
+        task,
+        createClassInstance.bind(null, Component, resolvedProps, maskedContext),
+      )
+    : createClassInstance(Component, resolvedProps, maskedContext);
   finishClassComponent(
     request,
     task,
@@ -3039,7 +3084,9 @@ function renderContextConsumer(
   }
 
   const newValue = readContext(context);
-  const newChildren = render(newValue);
+  const newChildren = __DEV__
+    ? runInDebugTaskDEV(task, render.bind(null, newValue))
+    : render(newValue);
   if (request.aborted) {
     // eslint-disable-next-line no-throw-literal
     throw null;
@@ -3089,7 +3136,10 @@ function renderLazyComponent(
 ): void {
   let Component;
   if (__DEV__) {
-    Component = callLazyInitInDEV(lazyComponent);
+    Component = runInDebugTaskDEV(
+      task,
+      callLazyInitInDEV.bind(null, lazyComponent),
+    );
   } else {
     const payload = lazyComponent._payload;
     const init = lazyComponent._init;
@@ -3438,12 +3488,15 @@ function replayElement(
         task.replay.pendingTasks--;
       } catch (x) {
         if (
-          typeof x === 'object' &&
-          x !== null &&
-          (x === SuspenseException ||
-            typeof x.then === 'function' ||
-            // Rethrow so retryReplayTask can trampoline on stack overflow.
-            x.message === 'Maximum call stack size exceeded')
+          (typeof x === 'object' &&
+            x !== null &&
+            (x === SuspenseException ||
+              typeof x.then === 'function' ||
+              // Rethrow so retryReplayTask can trampoline on stack overflow. This
+              // can't call anything before it restores the task, since that could
+              // overflow again.
+              x.message === 'Maximum call stack size exceeded')) ||
+          (request.aborted && canPostponeAbortedReplay(request))
         ) {
           // Suspend
           if (task.node === currentNode) {
@@ -3668,8 +3721,6 @@ function retryNode(request: Request, task: Task): void {
         const refProp = props.ref;
         const ref = refProp !== undefined ? refProp : null;
 
-        const debugTask: null | ConsoleTask = __DEV__ ? task.debugTask : null;
-
         const name = getComponentNameFromType(type);
         const keyOrIndex =
           key == null || key === REACT_OPTIMISTIC_KEY
@@ -3679,55 +3730,23 @@ function retryNode(request: Request, task: Task): void {
             : key;
         const keyPath = [task.keyPath, name, keyOrIndex];
         if (task.replay !== null) {
-          if (debugTask) {
-            debugTask.run(
-              replayElement.bind(
-                null,
-                request,
-                task,
-                keyPath,
-                name,
-                keyOrIndex,
-                childIndex,
-                type,
-                props,
-                ref,
-                task.replay,
-              ),
-            );
-          } else {
-            replayElement(
-              request,
-              task,
-              keyPath,
-              name,
-              keyOrIndex,
-              childIndex,
-              type,
-              props,
-              ref,
-              task.replay,
-            );
-          }
+          replayElement(
+            request,
+            task,
+            keyPath,
+            name,
+            keyOrIndex,
+            childIndex,
+            type,
+            props,
+            ref,
+            task.replay,
+          );
           // No matches found for this node. We assume it's already emitted in the
           // prelude and skip it during the replay.
         } else {
           // We're doing a plain render.
-          if (debugTask) {
-            debugTask.run(
-              renderElement.bind(
-                null,
-                request,
-                task,
-                keyPath,
-                type,
-                props,
-                ref,
-              ),
-            );
-          } else {
-            renderElement(request, task, keyPath, type, props, ref);
-          }
+          renderElement(request, task, keyPath, type, props, ref);
         }
         return;
       }
@@ -3992,9 +4011,15 @@ function replayFragment(
       task.replay.pendingTasks--;
     } catch (x) {
       if (
-        typeof x === 'object' &&
-        x !== null &&
-        (x === SuspenseException || typeof x.then === 'function')
+        (typeof x === 'object' &&
+          x !== null &&
+          (x === SuspenseException ||
+            typeof x.then === 'function' ||
+            // Rethrow so retryReplayTask can trampoline on stack overflow. This
+            // can't call anything before it restores the task, since that could
+            // overflow again.
+            x.message === 'Maximum call stack size exceeded')) ||
+        (request.aborted && canPostponeAbortedReplay(request))
       ) {
         // Suspend
         throw x;
@@ -4383,6 +4408,81 @@ function trackPostpone(
   }
 }
 
+// If a prerender that resumes another one is aborted, what it didn't get to is
+// saved for later again, instead of leaving it to the client.
+function canPostponeAbortedReplay(request: Request): boolean {
+  return (
+    request.aborted &&
+    request.trackedPostpones !== null &&
+    !isRecoverableError(request.fatalError)
+  );
+}
+
+function trackPostponedReplay(
+  request: Request,
+  trackedPostpones: PostponedHoles,
+  task: ReplayTask,
+  errorInfo: ThrownInfo,
+): void {
+  const replay = task.replay;
+  const nodes = replay.nodes;
+  const slots = replay.slots;
+  replay.pendingTasks--;
+  if (
+    nodes.length === 0 &&
+    (slots === null ||
+      (typeof slots === 'object' && Object.keys(slots).length === 0))
+  ) {
+    // Nothing is left here. It might share its holes with another task that has
+    // already saved them.
+    return;
+  }
+  logRecoverableError(
+    request,
+    request.fatalError,
+    errorInfo,
+    __DEV__ ? task.debugTask : null,
+  );
+
+  const boundary = task.blockedBoundary;
+  if (boundary !== null && boundary.status === PENDING) {
+    trackPostponedBoundary(request, trackedPostpones, boundary);
+  }
+  const keyPath = task.keyPath;
+  if (keyPath === null) {
+    // The shell is complete, so it has boundaries, but no slots.
+    trackedPostpones.rootNodes.push(...nodes);
+  } else {
+    let node: void | ReplayNode = trackedPostpones.workingMap.get(keyPath);
+    if (node === undefined) {
+      node = [
+        keyPath[1],
+        keyPath[2],
+        [] as Array<ReplayNode>,
+        null,
+      ] as ReplayNode;
+      trackedPostpones.workingMap.set(keyPath, node);
+      addToReplayParent(node, keyPath[0], trackedPostpones);
+    }
+    node[2].push(...nodes);
+    if (typeof slots === 'number') {
+      node[3] = slots;
+    } else if (slots !== null) {
+      node[3] = {...(node[3] as any), ...slots};
+    }
+  }
+
+  // Empty the set, so that the siblings that share it don't save it again.
+  nodes.length = 0;
+  if (typeof slots === 'number') {
+    replay.slots = null;
+  } else {
+    for (const index in slots) {
+      delete slots[index as any];
+    }
+  }
+}
+
 // In case a boundary errors, we need to stop tracking it because we won't
 // resume it.
 function untrackBoundary(request: Request, boundary: SuspenseBoundary) {
@@ -4482,19 +4582,10 @@ function spawnNewSuspendedRenderTask(
   );
 }
 
-function postponeNewSuspendedRenderTask(
-  request: Request,
-  task: RenderTask,
-  thenableState: ThenableState | null,
-): void {
-  // Preserve the segment rendered so far and leave a hole at this node. The
+function postponeNewSuspendedTask(request: Request, postponedTask: Task): void {
+  // Preserve what was rendered so far and leave a hole at this node. The
   // request has already been aborted, so this new task must be finished now
   // rather than scheduled for another attempt.
-  const postponedTask = spawnNewSuspendedRenderTask(
-    request,
-    task,
-    thenableState,
-  );
   if (__DEV__) {
     abortTaskDEV(postponedTask, request);
   } else {
@@ -4551,6 +4642,39 @@ function renderNode(
           : thrownValue;
 
       if (request.aborted) {
+        if (canPostponeAbortedReplay(request)) {
+          const thenableState =
+            thrownValue === SuspenseException
+              ? getThenableStateAfterSuspending()
+              : null;
+          postponeNewSuspendedTask(
+            request,
+            spawnNewSuspendedReplayTask(
+              request,
+              // $FlowFixMe[incompatible-type]: Refined.
+              task,
+              thenableState,
+            ),
+          );
+
+          // Restore the context. We assume that this will be restored by the inner
+          // functions in case nothing throws so we don't use "finally" here.
+          task.formatContext = previousFormatContext;
+          if (!disableLegacyContext) {
+            task.legacyContext = previousLegacyContext;
+          }
+          task.context = previousContext;
+          task.keyPath = previousKeyPath;
+          task.treeContext = previousTreeContext;
+          task.componentStack = previousComponentStack;
+          task.replay = previousReplaySet;
+          if (__DEV__) {
+            task.debugTask = previousDebugTask;
+          }
+          // Restore all active ReactContexts to what they were before.
+          switchContext(previousContext);
+          return;
+        }
         // We are aborting so we can just bubble up to the task by falling through
         // $FlowFixMe[invalid-compare]
       } else if (typeof x === 'object' && x !== null) {
@@ -4663,11 +4787,14 @@ function renderNode(
             thrownValue === SuspenseException
               ? getThenableStateAfterSuspending()
               : null;
-          postponeNewSuspendedRenderTask(
+          postponeNewSuspendedTask(
             request,
-            // $FlowFixMe[incompatible-type]: Refined.
-            task,
-            thenableState,
+            spawnNewSuspendedRenderTask(
+              request,
+              // $FlowFixMe[incompatible-type]: Refined.
+              task,
+              thenableState,
+            ),
           );
 
           // Restore the context. We assume that this will be restored by the inner
@@ -5134,6 +5261,20 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
       }
       return;
     }
+    if (
+      !isRecoverableReason &&
+      request.trackedPostpones !== null &&
+      request.status !== CLOSING &&
+      request.status !== CLOSED
+    ) {
+      trackPostponedReplay(
+        request,
+        request.trackedPostpones,
+        task as any as ReplayTask,
+        errorInfo,
+      );
+      return finishedTask(request, null, task.row, null);
+    }
     if (request.status !== CLOSING && request.status !== CLOSED) {
       // If the shell aborts during a replay, that's not a fatal error. Instead
       // we should be able to recover by client rendering all the root boundaries in
@@ -5167,15 +5308,20 @@ function finishAbortedTask(task: Task, request: Request, error: mixed): void {
     // boundary the message is referring to
     const trackedPostpones = request.trackedPostpones;
     if (boundary.status !== CLIENT_RENDERED) {
-      if (
-        !isRecoverableReason &&
-        trackedPostpones !== null &&
-        segment !== null
-      ) {
+      if (!isRecoverableReason && trackedPostpones !== null) {
         // We are aborting a prerender and must halt this boundary.
         // We treat this like other postpones during prerendering
-        logRecoverableError(request, error, errorInfo, task.debugTask);
-        trackPostpone(request, trackedPostpones, task, segment);
+        if (segment !== null) {
+          logRecoverableError(request, error, errorInfo, task.debugTask);
+          trackPostpone(request, trackedPostpones, task, segment);
+        } else {
+          trackPostponedReplay(
+            request,
+            trackedPostpones,
+            task as any as ReplayTask,
+            errorInfo,
+          );
+        }
         // If this boundary was still pending then we haven't already cancelled its fallbacks.
         // We'll need to abort the fallbacks, which will also error that parent boundary.
         boundary.fallbackAbortableTasks.forEach(fallbackTask =>

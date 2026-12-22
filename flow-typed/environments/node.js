@@ -697,6 +697,7 @@ declare module 'crypto' {
   declare function getCiphers(): Array<string>;
   declare function getCurves(): Array<string>;
   declare function getDiffieHellman(group_name: string): crypto$DiffieHellman;
+  declare function getFips(): 0 | 1;
   declare function getHashes(): Array<string>;
   declare function pbkdf2(
     password: string | Buffer,
