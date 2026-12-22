@@ -3105,7 +3105,9 @@ export function mountDirectly(fiber: Fiber): boolean {
     while (true) {
       if (
         isEarlyRenderedType(unit) &&
-        !mountEarly(unit, entangledRenderLanes, rendered)
+        // Its effects run twice, and only what has a fiber around it is found for that.
+        ((__DEV__ && (unit.mode & StrictEffectsMode) !== NoMode) ||
+          !mountEarly(unit, entangledRenderLanes, rendered))
       ) {
         break;
       }
