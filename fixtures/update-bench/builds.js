@@ -23,7 +23,7 @@ function findBuilds(folders) {
 
 // Finds the file that a bundler gets for an import. It's not the same as in Node,
 // which doesn't use the ES modules.
-function resolveInBuild(build, request) {
+function resolveInBuild(build, request, conditions) {
   const [name, ...rest] = request.split('/');
   const folder = path.join(build.root, name);
   const manifest = JSON.parse(
@@ -33,9 +33,7 @@ function resolveInBuild(build, request) {
   while (typeof target === 'object') {
     target =
       target[
-        Object.keys(target).find(condition =>
-          ['module', 'production', 'default'].includes(condition)
-        )
+        Object.keys(target).find(condition => conditions.includes(condition))
       ];
   }
   return target === undefined
@@ -45,6 +43,15 @@ function resolveInBuild(build, request) {
 
 // Bundles a file of this fixture with the React of one build.
 async function bundleWithBuild(build, file, options) {
+  const define = {
+    'process.env.NODE_ENV': '"production"',
+    ...options?.define,
+  };
+  const conditions = [
+    'module',
+    JSON.parse(define['process.env.NODE_ENV']),
+    'default',
+  ];
   const result = await esbuild.build({
     entryPoints: [path.join(__dirname, file)],
     bundle: true,
@@ -52,15 +59,23 @@ async function bundleWithBuild(build, file, options) {
     format: 'iife',
     jsx: 'automatic',
     loader: {'.js': 'jsx'},
-    define: {'process.env.NODE_ENV': '"production"'},
     ...options,
+    define,
     plugins: [
       {
         name: 'react-from-build',
         setup(bundler) {
           bundler.onResolve(
             {filter: /^(react|react-dom|scheduler)(\/|$)/},
-            args => ({path: resolveInBuild(build, args.path)})
+            args => ({
+              path: resolveInBuild(
+                build,
+                args.path,
+                args.kind === 'require-call'
+                  ? ['require', ...conditions]
+                  : conditions
+              ),
+            })
           );
         },
       },
