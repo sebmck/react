@@ -7,37 +7,47 @@ const fs = require('fs');
 const path = require('path');
 const {spawn, execFileSync} = require('child_process');
 const {chromium} = require('playwright');
+const {createOwnerFinder} = require('./samples');
 
 // If something else on the machine stops every `perf`, this can be a copy of it.
 const PERF = process.env.PERF || 'perf';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// V8 optimizes and collects a part of the garbage on other threads. With ONE_THREAD=1, it's
-// all on the main thread and counts too, which says what it costs in total. That can hide
-// how fast an action is.
-const FLAGS =
-  process.env.ONE_THREAD === '1'
-    ? '--single-threaded --random-seed=1 --hash-seed=1'
-    : '';
-
-// How often each action runs. People do most things only a few times in a page, so the
-// first two are on their own. An even and an odd one together leave the app as it was.
-const TIMES = {first: 2, more: 18, warm: Number(process.env.WARM ?? 20)};
-if (TIMES.warm === 0) {
-  delete TIMES.more;
-  delete TIMES.warm;
-}
+// How often each action runs. The first two are on their own, because people do most
+// things only a few times in a page. An even and an odd one leave the app as it was.
+const TIMES = {first: 2, more: 18, later: Number(process.env.LATER || 20)};
 
 // More than five at once aren't all counted on an AMD processor in a virtual machine.
 const COUNTERS = [
-  'cycles:u,instructions:u,L1-dcache-load-misses:u,ls_refills_from_sys.ls_mabresp_lcl_l2:u,ls_refills_from_sys.ls_mabresp_lcl_dram:u',
-  'cycles:u,instructions:u,branch-misses:u,iTLB-load-misses:u,ic_fw32_miss:u',
+  {
+    instructions: 'instructions:u',
+    cycles: 'cycles:u',
+    cacheMisses: 'L1-dcache-load-misses:u',
+  },
+  {branchMisses: 'branch-misses:u', codeMisses: 'ic_fw32_miss:u'},
 ];
+
+// Runs several at the same time. Each one mostly waits for its browser.
+async function inParallel(jobs, run) {
+  const waiting = [...jobs];
+  let done = 0;
+  const work = async () => {
+    while (waiting.length > 0) {
+      await run(waiting.shift());
+      done++;
+      if (done % 50 === 0 || done === jobs.length) {
+        console.log(`${done} of ${jobs.length} runs`);
+      }
+    }
+  };
+  const count = Number(process.env.JOBS || 8);
+  await Promise.all(Array.from({length: count}, work));
+}
 
 async function withPage({script, css}, flags, callback) {
   const browser = await chromium.launch({
-    args: [`--js-flags=${FLAGS} ${flags}`],
+    args: flags === '' ? [] : [`--js-flags=${flags}`],
   });
   try {
     const page = await browser.newPage({viewport: {width: 1400, height: 900}});
@@ -77,43 +87,20 @@ async function withPage({script, css}, flags, callback) {
   }
 }
 
-// Everyone does this all the time, and it sends more events than anything else. One
-// time goes through the page in 25 steps.
-const MOVE_MOUSE = 'move the mouse';
-
-async function moveMouse(page, times) {
-  for (let i = 0; i < times; i++) {
-    for (let step = 0; step < 25; step++) {
-      await page.mouse.move(100 + step * 45, 60 + ((step * 30 + i * 7) % 700));
-      await wait(17);
-    }
-  }
-}
-
-// Calls `during` for each phase, with a function that does it.
-async function forEachPhase(page, actions, during) {
-  await during('open', async () => {
+// Calls `during` for each phase, with a function that does it. It's without a mouse or
+// keys, so that nothing but the app adds to what's counted.
+async function forEachPhase(page, action, during) {
+  await during('open', 1, async () => {
     // With `content`, Playwright's own work on it is a tenth of opening the app.
-    await page.addScriptTag({
-      url: 'http://app.test/app.js',
-      type: 'module',
-    });
+    await page.addScriptTag({url: 'http://app.test/app.js', type: 'module'});
     await page.evaluate(() => window.openApp());
   });
-  for (const action of actions) {
-    let from = 0;
-    for (const [phase, times] of Object.entries(TIMES)) {
-      const name = actions.length > 1 ? `${action}: ${phase}` : phase;
-      await during(name, () =>
-        action === MOVE_MOUSE
-          ? moveMouse(page, times)
-          : page.evaluate(
-              args => window.runAction(...args),
-              [action, from, times]
-            )
-      );
-      from += times;
-    }
+  let from = 0;
+  for (const [phase, times] of Object.entries(TIMES)) {
+    await during(phase, times, () =>
+      page.evaluate(args => window.runAction(...args), [action, from, times])
+    );
+    from += times;
   }
 }
 
@@ -168,11 +155,10 @@ async function recordSamples(app, action, folder) {
         '-e',
         `cycles/period=${every}/u`,
       ],
-      ...['-e', 'ls_refills_from_sys.ls_mabresp_lcl_l2/period=20011/u'],
       ...['-p', String(processId), '-o', `${folder}/perf.data`],
     ]);
     await wait(1000);
-    await forEachPhase(page, [action], async (phase, run) => {
+    await forEachPhase(page, action, async (phase, times, run) => {
       await page.evaluate(name => performance.mark(`phase:${name}`), phase);
       await run();
     });
@@ -190,84 +176,112 @@ async function recordSamples(app, action, folder) {
   });
 }
 
-// The exact number of each counter, only on the main thread.
-function countEvents(app, actions, counters) {
-  return withPage(app, '', async (page, processId) => {
-    const results = {};
-    await forEachPhase(page, actions, async (phase, run) => {
-      const perf = startPerf([
-        'stat',
-        '-x',
-        ',',
-        '-e',
-        counters,
-        '-t',
-        String(processId),
-      ]);
-      await wait(400);
-      await run();
-      const counts = {};
-      for (const line of (await perf.stop()).split('\n')) {
-        const [value, , name, , percent] = line.split(',');
-        if (/^\d+$/.test(value)) {
-          counts[name.replace(/:u$/, '')] =
-            Number(value) / (Number(percent) / 100);
+// What the processor counts on the main thread, for one time.
+async function measureCounts(app, action) {
+  const results = {};
+  for (const counters of COUNTERS) {
+    await withPage(app, '', (page, processId) =>
+      forEachPhase(page, action, async (phase, times, run) => {
+        if (phase === 'more') {
+          await run();
+          return;
         }
-      }
-      results[phase] = counts;
-    });
-    return results;
-  });
+        const names = Object.keys(counters);
+        const perf = startPerf([
+          ...['stat', '-x', ',', '-e', Object.values(counters).join(',')],
+          ...['-t', String(processId)],
+        ]);
+        await wait(400);
+        await run();
+        const lines = (await perf.stop())
+          .split('\n')
+          .filter(line => /^\d+,/.test(line));
+        if (lines.length !== names.length) {
+          throw new Error(`Not everything was counted: ${lines.join(' ')}`);
+        }
+        lines.forEach((line, i) => {
+          const unit = /Misses/.test(names[i]) ? 1e3 : 1e6;
+          (results[phase] ??= {})[names[i]] =
+            Number(line.split(',')[0]) / unit / times;
+        });
+      })
+    );
+  }
+  return results;
 }
 
-// How often each function is called.
-function countCalls(app, action) {
-  return withPage(app, '', async page => {
+// How often each function is called, as [name, offset, count].
+function countCalls(app, action, flags = '') {
+  return withPage(app, flags, async page => {
     const session = await page.context().newCDPSession(page);
     await session.send('Profiler.enable');
-    const results = {};
     await session.send('Profiler.startPreciseCoverage', {callCount: true});
-    await forEachPhase(page, [action], async (phase, run) => {
+    const results = {};
+    await forEachPhase(page, action, async (phase, times, run) => {
       await run();
       const {result} = await session.send('Profiler.takePreciseCoverage');
-      const calls = [];
-      for (const {url, functions} of result) {
-        if (url.endsWith('app.js')) {
-          for (const {functionName, ranges} of functions) {
-            if (ranges[0].count > 0) {
-              calls.push([
-                functionName,
-                ranges[0].startOffset,
-                ranges[0].count,
-              ]);
-            }
-          }
-        }
-      }
-      results[phase] = calls;
+      results[phase] = result
+        .filter(({url}) => url.endsWith('app.js'))
+        .flatMap(({functions}) => functions)
+        .filter(({ranges}) => ranges[0].count > 0)
+        .map(({functionName, ranges}) => [
+          functionName,
+          ranges[0].startOffset,
+          ranges[0].count / times,
+        ]);
     });
     return results;
   });
 }
 
-// What's allocated where.
-function recordAllocations(app, action) {
-  return withPage(app, '', async page => {
+// What React calls, what's allocated, and what stays after the garbage was collected.
+// Each in its own browser, because they change each other.
+async function measureObjects(app, action) {
+  const results = {};
+  const set = (phase, metric, value) => {
+    (results[phase] ??= {})[metric] = value;
+  };
+  const isReactAt = createOwnerFinder(app.script);
+  for (const [phase, calls] of Object.entries(await countCalls(app, action))) {
+    const ofReact = calls.filter(([, offset]) => isReactAt(offset));
+    set(
+      phase,
+      'reactCalls',
+      ofReact.reduce((sum, [, , count]) => sum + count, 0)
+    );
+  }
+  await withPage(app, '', async page => {
     const session = await page.context().newCDPSession(page);
-    const results = {};
-    await forEachPhase(page, [action], async (phase, run) => {
+    const getSize = ({selfSize, children}) =>
+      children.reduce((size, child) => size + getSize(child), selfSize);
+    await forEachPhase(page, action, async (phase, times, run) => {
       await session.send('HeapProfiler.startSampling', {
         samplingInterval: 4096,
         includeObjectsCollectedByMajorGC: true,
         includeObjectsCollectedByMinorGC: true,
       });
       await run();
-      results[phase] = (
-        await session.send('HeapProfiler.stopSampling')
-      ).profile.head;
+      const {profile} = await session.send('HeapProfiler.stopSampling');
+      set(phase, 'allocated', getSize(profile.head) / 1e3 / times);
     });
-    return results;
   });
+  await withPage(app, '', async page => {
+    const session = await page.context().newCDPSession(page);
+    await forEachPhase(page, action, async (phase, times, run) => {
+      await run();
+      if (phase === 'later') {
+        // Some objects can only be collected after others are gone.
+        for (let i = 0; i < 4; i++) {
+          await session.send('HeapProfiler.collectGarbage');
+          await wait(50);
+        }
+        const {usedSize} = await session.send('Runtime.getHeapUsage');
+        set(phase, 'memory', usedSize / 1e6);
+      }
+    });
+  });
+  delete results.more;
+  return results;
 }
 
 // V8's own log: inline caches, deoptimizations and what it compiles.
@@ -275,9 +289,10 @@ async function recordEngine(app, action, folder) {
   fs.rmSync(folder, {recursive: true, force: true});
   fs.mkdirSync(folder, {recursive: true});
   fs.writeFileSync(`${folder}/app.js`, app.script);
-  const flags = `--log-ic --log-deopt --log-maps --log-code --log-function-events --no-logfile-per-isolate --logfile=${folder}/v8.log`;
+  // On one thread, V8 does the same each time.
+  const flags = `--single-threaded --random-seed=1 --hash-seed=1 --log-ic --log-deopt --log-maps --log-code --log-function-events --no-logfile-per-isolate --logfile=${folder}/v8.log`;
   await withPage(app, flags, page =>
-    forEachPhase(page, [action], async (phase, run) => {
+    forEachPhase(page, action, async (phase, times, run) => {
       // The log has no other way to say when something started.
       await page.evaluate(name => {
         // eslint-disable-next-line no-eval
@@ -292,11 +307,11 @@ async function recordEngine(app, action, folder) {
 }
 
 module.exports = {
-  COUNTERS,
   TIMES,
-  recordSamples,
-  countEvents,
+  inParallel,
+  measureCounts,
   countCalls,
-  recordAllocations,
+  measureObjects,
+  recordSamples,
   recordEngine,
 };

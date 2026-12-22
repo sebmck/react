@@ -11,10 +11,11 @@ const readline = require('readline');
 // different each time. Like this, it does the same in each run.
 const JS_FLAGS = '--single-threaded --random-seed=1 --hash-seed=1';
 
-function startCounters() {
+// With 'all', each answer also has the time, cycles and energy. Only on a Mac.
+function startCounters(what) {
   const child = spawn(
     'python3',
-    [path.join(__dirname, 'process-counters.py')],
+    [path.join(__dirname, 'process-counters.py'), ...(what ? [what] : [])],
     {
       stdio: ['pipe', 'pipe', 'inherit'],
     }
@@ -28,7 +29,7 @@ function startCounters() {
       if (done) {
         throw new Error('The counters of a process could not be read.');
       }
-      return Number(value);
+      return JSON.parse(value);
     },
     stop: () => child.stdin.end(),
   };
