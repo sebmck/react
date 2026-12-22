@@ -2015,6 +2015,65 @@ describe('ReactDOMViewTransition', () => {
       await expectSiblingsToAnimate('a deferred value');
     });
 
+    it('animates siblings that did not change, because they may move, after a pause', async () => {
+      const names = [];
+      const startViewTransition = document.startViewTransition;
+      document.startViewTransition = function (options) {
+        names.push(
+          Array.from(
+            container.querySelectorAll('i'),
+            element => !!element.style.viewTransitionName,
+          ),
+        );
+        return startViewTransition(options);
+      };
+      const setters = {};
+      // It has new elements each time, but they're the same as before.
+      function Child({name}) {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        return <u title={name === 'other' ? value : 'same'} />;
+      }
+      function Data() {
+        const [promise, setPromise] = React.useState(null);
+        setters.data = setPromise;
+        return promise !== null ? React.use(promise) : null;
+      }
+      const Content = React.memo(() => (
+        <section>
+          <p>
+            <Child name="same" />
+          </p>
+          <p>
+            <Child name="other" />
+          </p>
+        </section>
+      ));
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <div>
+            <ViewTransition>
+              <i>sibling</i>
+            </ViewTransition>
+            <Content />
+            <Data />
+          </div>,
+        ),
+      );
+      let resolve;
+      await act(() =>
+        startTransition(() => {
+          setters.same(1);
+          setters.data(new Promise(fn => (resolve = fn)));
+        }),
+      );
+      await act(() => ReactDOM.flushSync(() => setters.other(1)));
+      expect(names).toEqual([]);
+      await act(() => resolve(null));
+      expect(names).toEqual([[true]]);
+    });
+
     // In jsdom, these are empty. Then every element looks like it clips its content, and
     // that's always animated.
     function mockStyles() {
@@ -2502,7 +2561,9 @@ describe('ReactDOMViewTransition', () => {
         }
 
         const onRecoverableError = jest.fn();
-        const root = ReactDOMClient.createRoot(container, {onRecoverableError});
+        const root = ReactDOMClient.createRoot(container, {
+          onRecoverableError,
+        });
         await act(() => {
           root.render(<App show={false} />);
         });

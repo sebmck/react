@@ -52,7 +52,15 @@ type WaitingUpdate = {
 // roots stay in the array.
 let waitingUpdates: Array<WaitingUpdate> = [];
 
+// A class that updates something while it renders adds that to the queue right away, so it
+// has no update in here. If the same render applied it, there's nothing left to do.
+function isStillWaiting({queue, update}: WaitingUpdate): boolean {
+  return update !== null || queue === null || queue.pending !== null;
+}
+
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
+  queuedFibers.clear();
+  queuedFibersIndex = 0;
   const updates = waitingUpdates;
   waitingUpdates = [];
   for (let i = 0; i < updates.length; i++) {
@@ -60,6 +68,9 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
     const {fiber, queue, update, lane} = waitingUpdate;
     if (waitingUpdate.root !== null && waitingUpdate.root !== root) {
       waitingUpdates.push(waitingUpdate);
+      continue;
+    }
+    if (!isStillWaiting(waitingUpdate)) {
       continue;
     }
     if (queue !== null && update !== null) {
@@ -71,13 +82,35 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   }
 }
 
+// The fibers of the updates up to an index, so that looking for one doesn't go through all
+// of them each time. Usually there are none.
+const queuedFibers: Set<Fiber> = new Set();
+let queuedFibersIndex = 0;
+
+// Whether an update of this node waits to be added to its queue.
+export function isUpdateQueued(fiber: Fiber): boolean {
+  if (waitingUpdates.length === 0) {
+    return false;
+  }
+  for (; queuedFibersIndex < waitingUpdates.length; queuedFibersIndex++) {
+    const waitingUpdate = waitingUpdates[queuedFibersIndex];
+    if (isStillWaiting(waitingUpdate)) {
+      queuedFibers.add(waitingUpdate.fiber);
+    }
+  }
+  return queuedFibers.has(fiber);
+}
+
 // The lanes of the updates of this root that are waiting to be added to their
 // queues.
 export function getConcurrentlyUpdatedLanesForRoot(root: FiberRoot): Lanes {
   let lanes = NoLanes;
   for (let i = 0; i < waitingUpdates.length; i++) {
     const waitingUpdate = waitingUpdates[i];
-    if (waitingUpdate.root === null || waitingUpdate.root === root) {
+    if (
+      (waitingUpdate.root === null || waitingUpdate.root === root) &&
+      isStillWaiting(waitingUpdate)
+    ) {
       lanes = mergeLanes(lanes, waitingUpdate.lane);
     }
   }
@@ -117,6 +150,7 @@ export function enqueueConcurrentRenderForLane(
 // compatibility and should always be accompanied by a warning.
 export function unsafe_markUpdateLaneFromFiberToRoot(
   sourceFiber: Fiber,
+  queue: StateQueue<any, any>,
   lane: Lane,
 ): FiberRoot | null {
   // NOTE: For Hyrum's Law reasons, if an infinite update loop is detected, it
@@ -126,6 +160,9 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
   // happens to rely on this.
   const root = getRootForUpdatedFiber(sourceFiber);
   markUpdateLaneFromFiberToRoot(sourceFiber, null, lane);
+  // This render may still clear those lanes when it commits.
+  const fiber = getPermanentFiber(sourceFiber);
+  waitingUpdates.push({fiber, queue, update: null, lane, root});
   return root;
 }
 
