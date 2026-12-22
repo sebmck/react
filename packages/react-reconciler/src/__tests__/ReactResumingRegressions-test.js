@@ -910,6 +910,85 @@ describe('ReactResumingRegressions', () => {
     },
   );
 
+  it('continues with a component that a later render only began', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    let setText;
+    let setIsWaiting;
+    let setCount;
+    let setUrgent;
+    function Item({count}) {
+      const [text, _setText] = useState('A');
+      setText = _setText;
+      Scheduler.log(text + count);
+      return <b>{text + count}</b>;
+    }
+    function After({count}) {
+      Scheduler.log('After' + count);
+      return count;
+    }
+    function List() {
+      const [count, _setCount] = useState(0);
+      setCount = _setCount;
+      return (
+        <div>
+          <p>
+            <Item count={count} />
+            <After count={count} />
+          </p>
+        </div>
+      );
+    }
+    function Waiting() {
+      const [isWaiting, _setIsWaiting] = useState(false);
+      setIsWaiting = _setIsWaiting;
+      return isWaiting ? React.use(data) : null;
+    }
+    function Urgent() {
+      const [urgent, _setUrgent] = useState('');
+      setUrgent = _setUrgent;
+      return urgent;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Urgent />
+          <List />
+          <Waiting />
+        </>,
+      ),
+    );
+    assertLog(['A0', 'After0']);
+
+    startTransition(() => {
+      setText('B');
+      setIsWaiting(true);
+    });
+    await waitForAll(['B0']);
+
+    // It stops before the elements around the item get their own fibers.
+    startTransition(() => setCount(1));
+    await waitFor(['A1']);
+
+    await act(async () => {
+      resolve(' data');
+      ReactNoop.flushSync(() => setUrgent('urgent '));
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <>
+        {'urgent '}
+        <div>
+          <p>
+            <b>B1</b>1
+          </p>
+        </div>
+        {' data'}
+      </>,
+    );
+  });
+
   it('updates a reader that was mounted while a finished context change was paused', async () => {
     const Context = React.createContext(0);
     let setValue;

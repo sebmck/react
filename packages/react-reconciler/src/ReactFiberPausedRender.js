@@ -160,6 +160,8 @@ export type PausedRender = {
   behindFallback: Map<Fiber, Fiber>,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
+  // Components that another render worked on since, without a fiber for their parent.
+  replacedWork: Array<Fiber>,
   // Whether something threw an error, or something changed that isn't tracked.
   mustStartOver: boolean,
 };
@@ -273,6 +275,7 @@ export function getAttempt(): PausedRender {
       didReadStore: false,
       behindFallback: new Map(),
       memoCaches: new WeakMap(),
+      replacedWork: [],
       mustStartOver: false,
     };
   }
@@ -694,6 +697,8 @@ export function startRender(
     currentRenderId = resumed.id;
     keptFibers.add(resumed.root);
     connectToPermanent(resumed.root);
+    resumed.replacedWork.forEach(connectToPermanent);
+    resumed.replacedWork.length = 0;
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
       markDifferentUpdates(root, resumed.entangledLanes ^ entangledLanes);
@@ -927,16 +932,28 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   );
 }
 
-export function isPausedRenderId(id: number): boolean {
+function getPausedRender(id: number): PausedRender | null {
   const pausedRenders = currentRoot !== null ? currentRoot.pausedRenders : null;
   if (pausedRenders !== null) {
     for (let i = 0; i < pausedRenders.length; i++) {
       if (pausedRenders[i].id === id) {
-        return true;
+        return pausedRenders[i];
       }
     }
   }
-  return false;
+  return null;
+}
+
+export function isPausedRenderId(id: number): boolean {
+  return getPausedRender(id) !== null;
+}
+
+// Called when a component gets other work, but its parent may not get any.
+export function rememberReplacedWork(work: Fiber | null): void {
+  const paused = work !== null ? getPausedRender(work.renderId) : null;
+  if (work !== null && paused !== null) {
+    paused.replacedWork.push(work);
+  }
 }
 
 export function hasChildToReuse(current: Fiber): boolean {
@@ -1232,7 +1249,8 @@ function replaceCreatedChild(created: Fiber, mounted: Fiber): void {
 
 // Other renders may have worked on some of these nodes since. Updates have to
 // reach the fibers in this tree again. Renders start at the root, so if they
-// didn't get to a node, they didn't get to anything in it either.
+// didn't get to a node, they didn't get to anything in it either. Components that
+// render without a fiber for their parent are an exception, see replacedWork.
 function connectToPermanent(tree: Fiber): void {
   const nodes = [tree];
   while (nodes.length > 0) {
