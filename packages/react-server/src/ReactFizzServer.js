@@ -430,7 +430,6 @@ export opaque type Request = {
   // onBrowserBailout is called when Fizz recovers by intentionally deferring
   // rendering to the browser.
   onBrowserBailout: (error: mixed, errorInfo: ThrownInfo) => void,
-  isAllReady: boolean, // whether onAllReady was called.
   // onAllReady is called when all pending task is done but it may not have flushed yet.
   // This is a good time to start writing if you want only HTML and no intermediate steps.
   onAllReady: () => void,
@@ -605,7 +604,6 @@ function RequestInstance(
   this.onError = onError === undefined ? defaultErrorHandler : onError;
   this.onBrowserBailout =
     onBrowserBailout === undefined ? noop : onBrowserBailout;
-  this.isAllReady = false;
   this.onAllReady = onAllReady === undefined ? noop : onAllReady;
   this.onShellReady = onShellReady === undefined ? noop : onShellReady;
   this.onShellError = onShellError === undefined ? noop : onShellError;
