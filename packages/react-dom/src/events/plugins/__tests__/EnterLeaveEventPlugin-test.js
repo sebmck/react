@@ -778,4 +778,43 @@ describe('EnterLeaveEventPlugin', () => {
     });
     expect(log).toEqual(['document']);
   });
+
+  // Libraries that test with simulated events do this, such as Ariakit.
+  it('does not leave a disabled element that the mouse never entered', async () => {
+    const log = [];
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <div>
+          <button onMouseLeave={() => log.push('leave button')} />
+          <ul
+            onMouseEnter={() => log.push('enter list')}
+            onMouseLeave={() => log.push('leave list')}>
+            <li style={{pointerEvents: 'none'}} />
+          </ul>
+          <p onMouseEnter={() => log.push('enter text')} />
+        </div>,
+      ),
+    );
+    const [button, list, text] = container.firstChild.childNodes;
+    const dispatch = (type, target, relatedTarget) =>
+      act(() => {
+        target.dispatchEvent(
+          new MouseEvent(type, {bubbles: true, relatedTarget}),
+        );
+      });
+    await dispatch('mouseover', button, document.body);
+    // The mouse moves to the disabled element, which gets no event.
+    await dispatch('mouseout', button, null);
+    expect(log).toEqual(['leave button']);
+    // From there it leaves the root.
+    await dispatch('mouseover', document.body, list.firstChild);
+    expect(log).toEqual(['leave button']);
+    // Or it moves inside of it.
+    await dispatch('mouseover', button, document.body);
+    await dispatch('mouseout', button, null);
+    log.length = 0;
+    await dispatch('mouseover', text, list.firstChild);
+    expect(log).toEqual([]);
+  });
 });

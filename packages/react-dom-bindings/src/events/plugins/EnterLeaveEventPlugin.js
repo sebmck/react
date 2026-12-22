@@ -96,6 +96,12 @@ function didHandleOutEvent({next}: LastMove, target: any): boolean {
   return !!target;
 }
 
+// Whether what the mouse was over, or was about to be over, isn't there anymore.
+function wasSomethingRemoved({next, path}: LastMove): boolean {
+  const target: any = path.length > 0 ? path[0] : next;
+  return target !== null && target.isConnected === false;
+}
+
 // If the element under the mouse was removed, browsers don't say that the mouse left it.
 // Then it comes from the removed element, from what it was over before, or from nowhere,
 // like from outside of the window. But it was still inside of the parents.
@@ -162,12 +168,17 @@ function extractEvents(
     const moveBefore = getMoveBefore(eventTypePrefix, nativeEvent);
     if (related) {
       overFrom = getClosestInstanceFromNode(related);
-      // If the related node isn't managed by React, we didn't get its mouseout.
+      // If the related node isn't managed by React, we didn't get its mouseout. If it
+      // is, there was one, unless something was removed. An element without a mouseout
+      // that is still there never had the mouse, such as one that's disabled.
       if (
-        didHandleOutEvent(moveBefore, nativeEventTarget) &&
         (overFrom !== null ||
           !related.isConnected ||
-          isContainerMarkedAsRoot(related))
+          isContainerMarkedAsRoot(related)) &&
+        (didHandleOutEvent(moveBefore, nativeEventTarget) ||
+          (getMountedElement(overFrom) !== null &&
+            related.isConnected &&
+            !wasSomethingRemoved(moveBefore)))
       ) {
         return;
       }
