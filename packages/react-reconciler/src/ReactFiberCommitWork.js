@@ -2062,6 +2062,7 @@ function attachSuspenseRetryListeners(
       const retry = resolveRetryWakeable.bind(
         null,
         getPermanentFiber(finishedWork),
+        finishedWork.memoizedState,
         wakeable,
       );
       attachContextPreservingListener(wakeable, retry);

@@ -37,6 +37,45 @@ describe('ReactDOMResumingHydration', () => {
     document.body.removeChild(container);
   });
 
+  it('shows new content before a paint if a click updates a boundary that is not hydrated', async () => {
+    const data = Promise.resolve();
+    function Child({count}) {
+      Scheduler.log('Child ' + count);
+      React.use(data);
+      return <p>{count}</p>;
+    }
+    function App() {
+      const [count, setCount] = React.useState(0);
+      Scheduler.log('App ' + count);
+      return (
+        <>
+          <button onClick={() => setCount(count + 1)}>{count}</button>
+          <React.Suspense fallback={<i>loading</i>}>
+            <Child count={count} />
+          </React.Suspense>
+        </>
+      );
+    }
+    container.innerHTML = '<button>0</button><!--$--><p>0</p><!--/$-->';
+    React.startTransition(() => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    await waitForPaint(['App 0']);
+    container
+      .querySelector('button')
+      .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    // Only microtasks. The Scheduler doesn't run before the browser can paint.
+    for (let i = 0; i < 10; i++) {
+      await null;
+    }
+    Scheduler.unstable_clearLog();
+    expect(container.textContent).toBe('11');
+    expect(container.querySelector('p').textContent).toBe('1');
+    expect(container.querySelector('i')).toBe(null);
+    await act(() => {});
+    Scheduler.unstable_clearLog();
+  });
+
   it('keeps what a transition finished before a boundary had to hydrate', async () => {
     let setTheme;
     const Row = React.memo(function Row({name, theme}) {
