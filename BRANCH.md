@@ -28,7 +28,7 @@ Compared to React today:
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
 - **It needs less memory.** 10,000 rows take 40% less after a few updates.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
-- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 292 of the last 293 were the same, and since then we found [two more that aren't](#known-gaps). The one in those 293 doesn't run an animation that React today runs only because a `ref` changed. That's [on purpose](#-decisions).
+- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. 292 of the last 293 were the same. The other one doesn't run an animation that React today runs only because a `ref` changed, and that's [on purpose](#-decisions). Since then we found [one more that differs](#known-gaps).
 
 ### ⚠️ What doesn't yet
 
@@ -343,7 +343,7 @@ How well it behaves:
 
 ### Known gaps
 
-- **Two random apps behave differently than with React today,** and we don't know why yet. In one, a component stays after an error that should remove it. In the other, an effect reads an older value of a store. Both need a transition that's interrupted.
+- **One random app behaves differently than with React today,** and we don't know why yet. After a transition was interrupted, an effect reads an older value of a store.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
