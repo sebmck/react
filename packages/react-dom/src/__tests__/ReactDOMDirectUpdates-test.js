@@ -1737,4 +1737,51 @@ describe('ReactDOMDirectUpdates', () => {
       await act(() => chainRoot.unmount());
     }
   });
+
+  it('does not add the children of an element that only has text', async () => {
+    const App = ({value}) => (
+      <section>
+        <noscript>
+          <b title={value} />
+        </noscript>
+        <i title={value} />
+      </section>
+    );
+    await render(<App value="a" />);
+    expect(container.innerHTML).toBe(
+      '<section><noscript></noscript><i title="a"></i></section>',
+    );
+    await render(<App value="b" />);
+    expect(container.innerHTML).toBe(
+      '<section><noscript></noscript><i title="b"></i></section>',
+    );
+  });
+
+  it('can replace an element in a textarea after it changed', async () => {
+    const {assertConsoleErrorDev} = require('internal-test-utils');
+    const App = ({children}) => (
+      <section>
+        <textarea>{children}</textarea>
+      </section>
+    );
+    await render(
+      <App>
+        <b title="a" />
+      </App>,
+    );
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)\n' +
+        '    in App (at **)',
+    ]);
+    const textarea = container.querySelector('textarea');
+    await render(
+      <App>
+        <b title="b" />
+      </App>,
+    );
+    expect(textarea.childNodes.length).toBe(0);
+    await render(<App>{1}</App>);
+    expect(container.querySelector('textarea')).toBe(textarea);
+  });
 });
