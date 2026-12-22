@@ -881,6 +881,33 @@ describe('ReactDOMForm', () => {
     expect(container.textContent).toBe('Oh no!');
   });
 
+  // https://github.com/react/react/issues/33361
+  it('useFormStatus has the method of the button that was used', async () => {
+    const methods = [];
+    function Status() {
+      const {pending, method} = useFormStatus();
+      if (pending) {
+        methods.push(method);
+      }
+      return null;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    const action = () => {};
+    await act(() =>
+      root.render(
+        <form action={action}>
+          <Status />
+          <button />
+          <button formMethod="POST" />
+        </form>,
+      ),
+    );
+    for (let i = 0; i < 2; i++) {
+      await submit(container.querySelectorAll('button')[i]);
+    }
+    expect(methods).toEqual(['get', 'post']);
+  });
+
   it('useFormStatus reads the status of a pending form action', async () => {
     const formRef = React.createRef();
 
