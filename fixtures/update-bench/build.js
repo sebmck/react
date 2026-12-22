@@ -148,7 +148,7 @@ function main() {
     commit,
     [
       ENTRY_POINTS,
-      `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
+      `--type=ESM,${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
       `--release-channel=${CHANNEL}`,
     ],
     {RELEASE_CHANNEL: CHANNEL},

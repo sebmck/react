@@ -18,17 +18,30 @@
     "jsx-runtime.react-server.js",
     "jsx-dev-runtime.js",
     "jsx-dev-runtime.react-server.js",
-    "react.react-server.js"
+    "react.react-server.js",
+    "esm/"
   ],
   "main": "index.js",
   "exports": {
     ".": {
       "react-server": "./react.react-server.js",
+      "module": {
+        "development": "./index.js",
+        "require": "./cjs/react.bundler.js",
+        "production": "./esm/react.production.js",
+        "default": "./esm/react.js"
+      },
       "default": "./index.js"
     },
     "./package.json": "./package.json",
     "./jsx-runtime": {
       "react-server": "./jsx-runtime.react-server.js",
+      "module": {
+        "development": "./jsx-runtime.js",
+        "require": "./cjs/react-jsx-runtime.bundler.js",
+        "production": "./esm/react-jsx-runtime.production.js",
+        "default": "./esm/react-jsx-runtime.js"
+      },
       "default": "./jsx-runtime.js"
     },
     "./jsx-dev-runtime": {
@@ -37,6 +50,12 @@
     },
     "./compiler-runtime": {
       "react-server": "./compiler-runtime.js",
+      "module": {
+        "development": "./compiler-runtime.js",
+        "require": "./cjs/react-compiler-runtime.bundler.js",
+        "production": "./esm/react-compiler-runtime.production.js",
+        "default": "./esm/react-compiler-runtime.js"
+      },
       "default": "./compiler-runtime.js"
     },
     "./src/*": "./src/*"

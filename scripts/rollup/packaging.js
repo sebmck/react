@@ -250,6 +250,39 @@ function filterOutEntrypoints(name) {
   }
 }
 
+// What of a package has to run even if nothing is imported from it. This isn't in
+// the package.json files of the source, because then React's own build would also
+// remove modules that it needs.
+const SIDE_EFFECTS = {
+  react: false,
+  'react-dom': ['./unstable_server-external-runtime.js'],
+};
+
+// Lets bundlers use the ES modules, if this build has them.
+function prepareESModules(name) {
+  if (!(name in SIDE_EFFECTS)) {
+    return;
+  }
+  const folder = `build/node_modules/${name}`;
+  const manifestPath = `${folder}/package.json`;
+  const manifest = JSON.parse(readFileSync(manifestPath));
+  let hasESModules = false;
+  Object.values(manifest.exports).forEach(target => {
+    if (target.module === undefined) {
+      return;
+    }
+    if (existsSync(`${folder}/${target.module.production}`)) {
+      hasESModules = true;
+    } else {
+      delete target.module;
+    }
+  });
+  if (hasESModules) {
+    manifest.sideEffects = SIDE_EFFECTS[name];
+  }
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, '  '));
+}
+
 async function prepareNpmPackage(name) {
   await Promise.all([
     asyncCopyTo('LICENSE', `build/node_modules/${name}/LICENSE`),
@@ -264,6 +297,7 @@ async function prepareNpmPackage(name) {
     asyncCopyTo(`packages/${name}/npm`, `build/node_modules/${name}`),
   ]);
   filterOutEntrypoints(name);
+  prepareESModules(name);
   const tgzName = (
     await asyncExecuteCommand(`npm pack build/node_modules/${name}`)
   ).trim();
