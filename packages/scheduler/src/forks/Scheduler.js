@@ -17,7 +17,6 @@ import {
   userBlockingPriorityTimeout,
   lowPriorityTimeout,
   normalPriorityTimeout,
-  enableRequestPaint,
   enableAlwaysYieldScheduler,
 } from '../SchedulerFeatureFlags';
 
@@ -457,7 +456,7 @@ let frameInterval: number = frameYieldMs;
 let startTime = -1;
 
 function shouldYieldToHost(): boolean {
-  if (!enableAlwaysYieldScheduler && enableRequestPaint && needsPaint) {
+  if (!enableAlwaysYieldScheduler && needsPaint) {
     // Yield now.
     return true;
   }
@@ -472,10 +471,7 @@ function shouldYieldToHost(): boolean {
 }
 
 function requestPaint() {
-  // $FlowFixMe[constant-condition]
-  if (enableRequestPaint) {
-    needsPaint = true;
-  }
+  needsPaint = true;
 }
 
 function forceFrameRate(fps: number) {
@@ -496,10 +492,7 @@ function forceFrameRate(fps: number) {
 }
 
 const performWorkUntilDeadline = () => {
-  // $FlowFixMe[constant-condition]
-  if (enableRequestPaint) {
-    needsPaint = false;
-  }
+  needsPaint = false;
   if (isMessageLoopRunning) {
     const currentTime = getCurrentTime();
     // Keep track of the start time so we can measure how long the main thread
