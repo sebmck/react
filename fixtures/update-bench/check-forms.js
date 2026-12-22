@@ -75,19 +75,63 @@ const FILLED = {
   multiple: 'b,c',
 };
 
-// Uses Chromium's protocol like an input method does.
+// Composes text like an input method, for example for Japanese. Only Chromium has a way
+// to do that from outside. For the others, this fires the same events in the order in
+// which that browser does. If someone else writes to the field, a browser ends the
+// composition and starts another one after the text, so this does too.
 async function compose(page, steps, result) {
-  const client = await page.context().newCDPSession(page);
-  for (const text of steps) {
-    await client.send('Input.imeSetComposition', {
-      text,
-      selectionStart: text.length,
-      selectionEnd: text.length,
-    });
+  const name = page.context().browser().browserType().name();
+  if (name === 'chromium') {
+    const client = await page.context().newCDPSession(page);
+    for (const text of steps) {
+      await client.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+      await settle(page);
+    }
+    await client.send('Input.insertText', {text: result});
     await settle(page);
+    return;
   }
-  await client.send('Input.insertText', {text: result});
-  await settle(page);
+  await page.evaluate(
+    async ([texts, isFirefox]) => {
+      const field = document.activeElement;
+      const {set} = Object.getOwnPropertyDescriptor(
+        field.constructor.prototype,
+        'value'
+      );
+      const fire = (Type, eventType, options) =>
+        field.dispatchEvent(new Type(eventType, {bubbles: true, ...options}));
+      let before = field.value;
+      let shown = before;
+      fire(CompositionEvent, 'compositionstart');
+      for (let i = 0; i < texts.length; i++) {
+        const isLast = i === texts.length - 1;
+        if (field.value !== shown) {
+          before = field.value;
+          fire(CompositionEvent, 'compositionend');
+          fire(CompositionEvent, 'compositionstart');
+        }
+        shown = before + texts[i];
+        set.call(field, shown);
+        fire(CompositionEvent, 'compositionupdate', {data: texts[i]});
+        if (isLast && isFirefox) {
+          fire(CompositionEvent, 'compositionend', {data: texts[i]});
+        }
+        fire(InputEvent, 'input', {
+          data: texts[i],
+          isComposing: !(isLast && isFirefox),
+        });
+        if (isLast && !isFirefox) {
+          fire(CompositionEvent, 'compositionend', {data: texts[i]});
+        }
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
+    },
+    [[...steps, result], name === 'firefox']
+  );
 }
 
 const type = async (page, selector, text) => {
@@ -391,7 +435,6 @@ const checks = [
       return [await readFields(page), await readStates(page)];
     },
     [{text: '日本'}, {text: '日本'}],
-    {browsers: ['chromium']},
   ],
   [
     'compositionShort',
@@ -406,7 +449,6 @@ const checks = [
       return [await readFields(page), await readStates(page)];
     },
     [{text: '漢字で'}, {text: '漢字で'}],
-    {browsers: ['chromium']},
   ],
   [
     'compositionReplace',
@@ -417,7 +459,6 @@ const checks = [
       return [await readFields(page), await readStates(page)];
     },
     [{text: '日本ニ'}, {text: '日本ニ'}],
-    {browsers: ['chromium']},
   ],
   [
     'upper',
@@ -428,7 +469,17 @@ const checks = [
       return [await readFields(page), await readStates(page)];
     },
     [{text: 'HELLO'}, {text: 'HELLO'}],
-    {browsers: ['chromium']},
+  ],
+  [
+    'compositionLater',
+    'composing text, and the state is set later',
+    async page => {
+      await page.click('#text');
+      await compose(page, ['h', 'he', 'hel', 'hell', 'hello'], 'hello');
+      await settle(page);
+      return [await readFields(page), await readStates(page)];
+    },
+    [{text: 'HELLO'}, {text: 'HELLO'}],
   ],
   [
     'compositionIgnored',
@@ -439,7 +490,6 @@ const checks = [
       return [await readFields(page), await readStates(page)];
     },
     [{text: ''}, {text: ''}],
-    {browsers: ['chromium']},
   ],
   [
     'undo',
@@ -543,6 +593,31 @@ const checks = [
     {checkbox: false},
   ],
   [
+    'movedEditor',
+    'the selection stays, also if it goes backwards',
+    page =>
+      page.evaluate(() => {
+        const editor = document.querySelector('#editor');
+        const selection = document.getSelection();
+        editor.focus();
+        selection.setBaseAndExtent(
+          editor.lastChild,
+          4,
+          editor.firstChild.firstChild,
+          1
+        );
+        window.move();
+        return [
+          document.activeElement === editor,
+          selection.anchorNode.nodeValue,
+          selection.anchorOffset,
+          selection.focusNode.nodeValue,
+          selection.focusOffset,
+        ];
+      }),
+    [true, ' tw', 3, 'one', 1],
+  ],
+  [
     'hydrated',
     '#10657 #21801',
     async page => {
@@ -630,7 +705,6 @@ async function main() {
       const title = `${app} ${issue}`;
       if (
         !only.some(part => title.includes(part)) ||
-        (options.browsers && !options.browsers.includes(name)) ||
         (options.hydrate && server === null)
       ) {
         continue;

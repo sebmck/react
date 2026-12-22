@@ -84,11 +84,23 @@ function startReadingFromStream(
     }
   });
 
+  let hasEnded = false;
+  function handleEnd() {
+    if (!hasEnded) {
+      hasEnded = true;
+      onEnd();
+    }
+  }
+
   stream.on('error', error => {
+    // It's closed after this too. That isn't the reason why something is missing.
+    hasEnded = true;
     reportGlobalError(response, error);
   });
 
-  stream.on('end', onEnd);
+  stream.on('end', handleEnd);
+  // If it's destroyed without an error, it never ends.
+  stream.on('close', handleEnd);
 }
 
 function createFromNodeStream<T>(

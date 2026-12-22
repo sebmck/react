@@ -18,16 +18,24 @@
 //   CONTEXT_FUZZ_SEEDS=5000    runs more apps,
 //   CONTEXT_FUZZ_START=1000    starts from another one,
 //   CONTEXT_FUZZ_BIG=1         makes long lists,
-//   CONTEXT_FUZZ_CASE='{...}'  runs the case that a failure printed.
+//   CONTEXT_FUZZ_CASE='{...}'  runs the case that a failure printed,
+//   CONTEXT_FUZZ_DEBUG=1       prints each action and what's on the page after it,
+//   CONTEXT_FUZZ_DOM=1         renders with React DOM. If a case only fails without
+//                              this, look at the test renderer first.
+//
+// A failure is reduced to a small case before it's printed.
 
 let React;
-let ReactNoop;
+// Either the test renderer or React DOM.
+let renderer;
 let Scheduler;
 let act;
 let internalErrors = [];
 
 const SEEDS = +process.env.CONTEXT_FUZZ_SEEDS || 100;
 const START = +process.env.CONTEXT_FUZZ_START || 1;
+const IS_DOM = process.env.CONTEXT_FUZZ_DOM === '1';
+const IS_DEBUG = process.env.CONTEXT_FUZZ_DEBUG === '1';
 const IS_BIG = process.env.CONTEXT_FUZZ_BIG === '1';
 const ROUNDS = 14;
 const ERROR = 'This only happens once.';
@@ -37,6 +45,8 @@ const KINDS = [
   ...['toggle', 'toggle', 'toggle', 'reader', 'reader', 'reader'],
   ...['suspense', 'activity', 'fragment', 'profiler', 'list', 'class'],
   ...['fragment', 'hidden', 'single', 'deferred', 'deferred', 'deferred'],
+  ...['error', 'error', 'suspenseList', 'moving', 'switching', 'nested'],
+  ...['strict', 'forwardRef'],
 ];
 
 function createRandom(seed) {
@@ -47,6 +57,57 @@ function createRandom(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
     return ((t ^ (t >>> 14)) >>> 0) % max;
   };
+}
+
+function createNoopRenderer() {
+  const {createRoot, flushSync} = require('react-noop-renderer');
+  return {
+    flushSync,
+    createRoot,
+    print: (root, isIgnored) =>
+      JSON.stringify(root.getChildrenAsJSX(), (name, value) => {
+        if (name === 'key' || /^[$_]/.test(name)) {
+          return undefined;
+        }
+        // Hidden text is empty.
+        const isHidden =
+          value === '' || (value && value.props && value.props.hidden === true);
+        return isHidden && isIgnored ? undefined : value;
+      }),
+  };
+}
+
+function createDOMRenderer() {
+  const {flushSync} = require('react-dom');
+  const {createRoot} = require('react-dom/client');
+  const containers = new Map();
+  return {
+    flushSync,
+    createRoot(options) {
+      const container = document.createElement('main');
+      const root = createRoot(container, options);
+      containers.set(root, container);
+      return root;
+    },
+    print(root, isIgnored) {
+      const copy = containers.get(root).cloneNode(true);
+      copy.querySelectorAll('[style]').forEach(element => {
+        if (element.style.display === 'none' && isIgnored) {
+          element.remove();
+        } else if (element.style.display !== 'none') {
+          // It was hidden before.
+          element.removeAttribute('style');
+        }
+      });
+      return copy.innerHTML;
+    },
+  };
+}
+
+// Whether it has a boundary that can keep showing an error that's gone. React only tries
+// again once, and sometimes not at all.
+function handlesErrors(node) {
+  return node.kind === 'error' || node.children.some(handlesErrors);
 }
 
 function createRandomTree(random) {
@@ -167,6 +228,8 @@ function createApp(tree) {
     React.useLayoutEffect(() => {
       if (!isExpected) {
         setters.set(id, setState);
+        // It can have mounted in another place while the old one still got updates.
+        setState(states.get(id) || 0);
         return () => setters.delete(id);
       }
     }, [id]);
@@ -316,6 +379,150 @@ function createApp(tree) {
     }
   }
 
+  class ErrorBoundary extends React.Component {
+    state = {hasError: false};
+    static getDerivedStateFromError() {
+      return {hasError: true};
+    }
+    render() {
+      return this.state.hasError
+        ? createElement('em', null, 'error ', createElement(HookReader))
+        : this.props.children;
+    }
+  }
+  function Throwing({id, state, canSuspend}) {
+    if (canSuspend) {
+      React.use(getData(id + ' throwing ' + state));
+    }
+    if (state % 2) {
+      throw new Error(ERROR);
+    }
+    return 'works ' + React.useContext(B);
+  }
+  // Each state has another boundary, so it's only the state that decides about the error.
+  function HandlesError({node}) {
+    const {id, variant} = node;
+    const state = useCounter(id);
+    const throwing = createElement(Throwing, {
+      key: 'throwing',
+      id,
+      state,
+      canSuspend: variant % 3 === 0,
+    });
+    return createElement(
+      ErrorBoundary,
+      {key: state},
+      renderChildren(node),
+      variant % 2
+        ? createElement('div', {key: 'throwing'}, throwing)
+        : throwing,
+    );
+  }
+  function Rows({node}) {
+    const {id, variant} = node;
+    useCounter(id);
+    const revealOrder = ['forwards', 'backwards', 'together'][variant % 3];
+    return createElement(
+      // It's only in the experimental channel.
+      React.unstable_SuspenseList || React.Fragment,
+      React.unstable_SuspenseList && {
+        revealOrder,
+        tail: revealOrder === 'together' ? undefined : 'visible',
+      },
+      renderChildren(node).map((child, i) =>
+        createElement(
+          React.Suspense,
+          {key: i, fallback: 'loading'},
+          child,
+          createElement(A.Consumer, null, value => value),
+          createElement(SuspendingReader, {id: id + 'row' + i}),
+        ),
+      ),
+    );
+  }
+  // Moves its children to another place, with other providers around them.
+  function Moving({node}) {
+    const state = useCounter(node.id);
+    const children = renderChildren(node);
+    if (state % 3 === 0) {
+      return children;
+    }
+    if (state % 3 === 1) {
+      return createElement(A, {value: 'moved ' + state}, children);
+    }
+    return createElement(
+      'div',
+      null,
+      createElement(
+        B,
+        {value: state},
+        createElement(A, {value: state}, children),
+      ),
+    );
+  }
+  // Two providers of the same context that change places.
+  function Switching({node}) {
+    const {id} = node;
+    const state = useCounter(id);
+    const value = useCounter(id + 'value');
+    const [firstChild, ...otherChildren] = renderChildren(node);
+    const first = createElement(
+      A,
+      {key: 1, value: 'first ' + value},
+      firstChild,
+    );
+    const second = createElement(
+      A,
+      {key: 2, value: 'second ' + value},
+      createElement(HookReader),
+      otherChildren,
+    );
+    return createElement(
+      'div',
+      null,
+      state % 2
+        ? [first, second]
+        : [second, createElement('hr', {key: 3}), first],
+    );
+  }
+  // The same context twice, around children that never change.
+  function Nested({node}) {
+    const state = useCounter(node.id);
+    const children = React.useMemo(() => renderChildren(node), [node]);
+    return createElement(
+      A,
+      {value: state % 2},
+      createElement(
+        'div',
+        {title: state},
+        createElement(
+          B,
+          {value: state >> 1},
+          createElement(
+            A,
+            {value: state},
+            createElement('span', {title: state}, children),
+          ),
+        ),
+      ),
+    );
+  }
+  const ForwardsRef = React.forwardRef(({node}, ref) => {
+    const state = useCounter(node.id);
+    const a = React.useContext(A);
+    const b = React.useContext(B);
+    return createElement(
+      A,
+      {value: b + '.' + state},
+      createElement(
+        'div',
+        {ref: state % 2 ? ref : null},
+        a,
+        renderChildren(node),
+      ),
+    );
+  });
+
   // These get their value from the parent, so they can render without a fiber.
   const deferringComponents = [
     ({value}) => React.useDeferredValue(value),
@@ -399,6 +606,20 @@ function createApp(tree) {
         return createElement(PassesValue, {node});
       case 'class':
         return createElement(ClassWithChildren, null, renderChildren(node));
+      case 'error':
+        return createElement(HandlesError, {node});
+      case 'suspenseList':
+        return createElement(Rows, {node});
+      case 'moving':
+        return createElement(Moving, {node});
+      case 'switching':
+        return createElement(Switching, {node});
+      case 'nested':
+        return createElement(Nested, {node});
+      case 'strict':
+        return createElement(React.StrictMode, null, renderChildren(node));
+      case 'forwardRef':
+        return createElement(ForwardsRef, {node, ref: () => {}});
       case 'hidden':
         return createElement(
           React.Activity,
@@ -422,7 +643,7 @@ function createApp(tree) {
   }
 
   const app = renderNode(tree);
-  const root = ReactNoop.createRoot({
+  const root = renderer.createRoot({
     onRecoverableError() {},
     onUncaughtError(error) {
       if (error.message === ERROR) {
@@ -454,21 +675,9 @@ function createApp(tree) {
     Scheduler.unstable_clearLog();
   }
 
-  function print(someRoot) {
-    return JSON.stringify(someRoot.getChildrenAsJSX(), (name, value) => {
-      if (name === 'key' || /^[$_]/.test(name)) {
-        return undefined;
-      }
-      // React only tries once to render what's hidden. If that threw an error, it's
-      // still missing, or as it was before. Hidden text is empty.
-      const isHidden =
-        value === '' || (value && value.props && value.props.hidden === true);
-      if (didThrow && isHidden) {
-        return undefined;
-      }
-      return value;
-    });
-  }
+  // React only tries once to render what's hidden. If that threw an error, it's still
+  // missing, or as it was before.
+  const print = someRoot => renderer.print(someRoot, didThrow);
 
   async function renderExpected() {
     const previousPromises = promises;
@@ -476,7 +685,7 @@ function createApp(tree) {
     promises = new Map();
     waiting = [];
     isExpected = true;
-    const expectedRoot = ReactNoop.createRoot();
+    const expectedRoot = renderer.createRoot();
     await finish(() =>
       expectedRoot.render(createElement(React.Fragment, null, app, null)),
     );
@@ -515,7 +724,7 @@ function createApp(tree) {
           update(value);
           return null;
         case 'sync':
-          ReactNoop.flushSync(() => update(value));
+          renderer.flushSync(() => update(value));
           Scheduler.unstable_clearLog();
           return null;
         case 'work':
@@ -531,7 +740,7 @@ function createApp(tree) {
           await null;
           return null;
         case 'throw':
-          throwsNext = true;
+          throwsNext = !handlesErrors(tree);
           return null;
         case 'compare': {
           throwsNext = false;
@@ -546,6 +755,7 @@ function createApp(tree) {
           throw new Error('Unknown action: ' + kind);
       }
     },
+    print: () => print(root),
     unmount: () => finish(() => root.render(null)),
   };
 }
@@ -556,7 +766,7 @@ describe('ReactResumingContextFuzz', () => {
   function reset() {
     jest.resetModules();
     React = require('react');
-    ReactNoop = require('react-noop-renderer');
+    renderer = IS_DOM ? createDOMRenderer() : createNoopRenderer();
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
   }
@@ -579,7 +789,7 @@ describe('ReactResumingContextFuzz', () => {
   });
 
   // Returns why it failed, or null. `actions` is null for random ones.
-  async function runCase(tree, actions, random) {
+  async function runCase(tree, actions, random, isDebug) {
     const done = [];
     let failure = null;
     let isDone = false;
@@ -590,6 +800,9 @@ describe('ReactResumingContextFuzz', () => {
       const run = async action => {
         done.push(action);
         const difference = await app.run(action);
+        if (isDebug) {
+          process.stdout.write(`${JSON.stringify(action)}\n  ${app.print()}\n`);
+        }
         if (app.isGone()) {
           throw STOP;
         }
@@ -676,6 +889,14 @@ describe('ReactResumingContextFuzz', () => {
             break;
           }
         }
+        for (let count = 1; kind === 'work' && count < value; count++) {
+          const actions = smallest.actions.slice();
+          actions[i] = [kind, count];
+          if (await stillFails({tree: smallest.tree, actions})) {
+            didShrink = true;
+            break;
+          }
+        }
       }
       // Removes a node, or only what's around its children.
       const replacements = [() => [], node => node.children];
@@ -699,13 +920,15 @@ describe('ReactResumingContextFuzz', () => {
   }
 
   async function check(name, tree, actions, random) {
-    const failure = await runCase(tree, actions, random);
+    const isDebug = IS_DEBUG && actions !== null;
+    const failure = await runCase(tree, actions, random, isDebug);
     if (failure === null) {
       return;
     }
     const smallest = await shrinkCase(tree, failure);
     const {reason, message, actual, expected} =
-      (await runCase(smallest.tree, smallest.actions, null)) || failure;
+      (await runCase(smallest.tree, smallest.actions, null, IS_DEBUG)) ||
+      failure;
     throw new Error(
       `${name}: ${reason} ${message || ''}\n` +
         (actual === undefined

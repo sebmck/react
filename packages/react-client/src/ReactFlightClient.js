@@ -2948,15 +2948,50 @@ function getOutlinedModel<T>(
   }
 }
 
-function createMap(
-  response: Response,
-  model: Array<[any, any]>,
-): Map<any, any> {
-  return new Map(model);
+function fillMap(map: Map<any, any>, model: Array<[any, any]>): void {
+  for (let i = 0; i < model.length; i++) {
+    map.set(model[i][0], model[i][1]);
+  }
 }
 
-function createSet(response: Response, model: Array<any>): Set<any> {
-  return new Set(model);
+function fillSet(set: Set<any>, model: Array<any>): void {
+  for (let i = 0; i < model.length; i++) {
+    set.add(model[i]);
+  }
+}
+
+// What's in a Map or Set can refer to the Map or Set itself. So it's there right away,
+// like an object or array is, and gets its content once all of that has arrived.
+function getOutlinedCollection<T: Map<any, any> | Set<any>>(
+  response: Response,
+  reference: string,
+  parentObject: Object,
+  key: string,
+  collection: T,
+  fill: (collection: T, model: any) => void,
+): T {
+  const chunk = getChunk(response, parseInt(reference, 16));
+  const value: null | T = getOutlinedModel(
+    response,
+    reference,
+    parentObject,
+    key,
+    (_, model) => {
+      if (chunk.status === BLOCKED) {
+        // This is a cycle, so there are still placeholders in the model.
+        const listener = () => fill(collection, model);
+        if (chunk.value === null) {
+          chunk.value = [listener];
+        } else {
+          chunk.value.push(listener);
+        }
+      } else {
+        fill(collection, model);
+      }
+      return collection;
+    },
+  );
+  return value === null ? collection : value;
 }
 
 function createBlob(response: Response, model: Array<any>): Blob {
@@ -3237,12 +3272,26 @@ function parseModelString(
       case 'Q': {
         // Map
         const ref = value.slice(2);
-        return getOutlinedModel(response, ref, parentObject, key, createMap);
+        return getOutlinedCollection(
+          response,
+          ref,
+          parentObject,
+          key,
+          new Map(),
+          fillMap,
+        );
       }
       case 'W': {
         // Set
         const ref = value.slice(2);
-        return getOutlinedModel(response, ref, parentObject, key, createSet);
+        return getOutlinedCollection(
+          response,
+          ref,
+          parentObject,
+          key,
+          new Set(),
+          fillSet,
+        );
       }
       case 'B': {
         // Blob

@@ -131,12 +131,26 @@ async function launchBrowser(name = process.env.BROWSER || 'chromium') {
   });
 }
 
-// Runs a callback with a page in a new browser, so that nothing is left over
-// from what was measured before.
-async function withNewPage(script, callback) {
-  const browser = await launchBrowser();
+let browser = null;
+
+// Runs a script that opens pages. They're all in one browser, because starting one
+// takes longer than many of the measurements.
+async function withBrowser(main) {
+  browser = await launchBrowser();
   try {
-    const page = await browser.newPage();
+    await main();
+  } finally {
+    await browser.close();
+  }
+}
+
+// Runs a callback with a new page. Each one is in a context of its own. Chromium, Firefox
+// and WebKit all start another process for that, so nothing is left over from what was
+// measured before, also no compiled code.
+async function withNewPage(script, callback) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
     await page.setContent('<body></body>');
     // Only what was created recently. If the browser has to collect everything it can, with
     // HeapProfiler.collectGarbage, it also throws away what it knows about the code. That
@@ -149,7 +163,7 @@ async function withNewPage(script, callback) {
     await page.addScriptTag({content: script});
     return await callback(page);
   } finally {
-    await browser.close();
+    await context.close();
   }
 }
 
@@ -170,6 +184,11 @@ function getLowerQuartile(numbers) {
 // example removing what the one before added. Often only one of them is slow, and a fast
 // one of all updates would never show that. So this is the average of both.
 function getTypicalDuration(durations) {
+  // WebKit's clock only has whole milliseconds. One update takes 0 or 1 of them, but
+  // the mean of many is right.
+  if (process.env.BROWSER === 'webkit') {
+    return durations.reduce((sum, ms) => sum + ms, 0) / durations.length;
+  }
   const even = durations.filter((_, i) => i % 2 === 0);
   const odd = durations.filter((_, i) => i % 2 === 1);
   return odd.length === 0
@@ -224,6 +243,7 @@ module.exports = {
   findBuilds,
   bundleWithBuild,
   launchBrowser,
+  withBrowser,
   withNewPage,
   getMedian,
   getTypicalDuration,

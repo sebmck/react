@@ -3906,7 +3906,7 @@ describe('ReactDOMComponent', () => {
       ).toEqual(['button']);
     });
 
-    it('sets the attribute in a popover, and on elements that React does not focus', async () => {
+    it('sets the attribute in a popover, and on a link', async () => {
       const container = document.createElement('div');
       expect(
         await getAutoFocused(
@@ -3923,6 +3923,75 @@ describe('ReactDOMComponent', () => {
       expect(
         await getAutoFocused(<input autoFocus={true} />, container),
       ).toEqual([]);
+    });
+
+    // https://github.com/react/react/issues/35656
+    it('focuses any element that can have the focus', async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = ReactDOMClient.createRoot(container);
+      const focused = async element => {
+        await act(() => root.render(null));
+        await act(() => root.render(element));
+        const {activeElement} = document;
+        return activeElement.id || activeElement.nodeName;
+      };
+      try {
+        expect(await focused(<a id="a" href="#x" autoFocus={true} />)).toBe(
+          'a',
+        );
+        expect(await focused(<p id="b" tabIndex={-1} autoFocus={true} />)).toBe(
+          'b',
+        );
+        expect(
+          await focused(
+            <svg>
+              <g id="c" tabIndex={0} autoFocus={true} />
+            </svg>,
+          ),
+        ).toBe('c');
+        expect(
+          await focused(<x-field id="d" tabIndex={0} autoFocus={true} />),
+        ).toBe('d');
+        // These can't have it.
+        expect(await focused(<p id="e" autoFocus={true} />)).toBe('BODY');
+        expect(
+          await focused(
+            <math>
+              <mi id="f" autoFocus={true} />
+            </math>,
+          ),
+        ).toBe('BODY');
+        expect(await focused(<a id="g" href="#x" autoFocus={false} />)).toBe(
+          'BODY',
+        );
+        // The last one wins, as it always did for fields.
+        expect(
+          await focused(
+            <div id="h" tabIndex={0} autoFocus={true}>
+              <input id="i" autoFocus={true} />
+              {ReactDOM.createPortal(
+                <a id="j" href="#x" autoFocus={true} />,
+                document.body,
+              )}
+            </div>,
+          ),
+        ).toBe('h');
+        expect(
+          await focused(
+            <div>
+              <input id="i" autoFocus={true} />
+              {ReactDOM.createPortal(
+                <a id="j" href="#x" autoFocus={true} />,
+                document.body,
+              )}
+            </div>,
+          ),
+        ).toBe('j');
+      } finally {
+        await act(() => root.unmount());
+        container.remove();
+      }
     });
 
     it('updates the attribute', async () => {
@@ -4030,5 +4099,84 @@ describe('ReactDOMComponent', () => {
     expect(types).not.toContain('text/javascript');
     expect(script.textContent).toBe('window.didRun = 2;');
     document.body.removeChild(container);
+  });
+
+  it('sets the source of an image that is added to a hidden picture', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const App = ({mode, name}) => (
+      <React.Activity mode={mode}>
+        <picture>
+          <source srcSet="a.webp" />
+          <img key={name} src={name} />
+        </picture>
+      </React.Activity>
+    );
+    await act(() => root.render(<App mode="hidden" name="a.png" />));
+    await act(() => root.render(<App mode="hidden" name="b.png" />));
+    await act(() => root.render(<App mode="visible" name="b.png" />));
+    expect(container.querySelector('img').getAttribute('src')).toBe('b.png');
+  });
+
+  it('only sets the source of an image once it is in its picture', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const log = [];
+    const restore = ['src', 'srcset'].map(name => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        HTMLImageElement.prototype,
+        name,
+      );
+      return () =>
+        Object.defineProperty(HTMLImageElement.prototype, name, descriptor);
+    });
+    const setAttribute = Element.prototype.setAttribute;
+    const track = (image, name, value) => {
+      const picture = image.parentNode;
+      log.push(
+        `${name}=${value} in ${picture ? picture.innerHTML.split('>')[0] + '>' : 'nothing'}`,
+      );
+      setAttribute.call(image, name, value);
+    };
+    ['src', 'srcset'].forEach(name =>
+      Object.defineProperty(HTMLImageElement.prototype, name, {
+        configurable: true,
+        get() {
+          return this.getAttribute(name) || '';
+        },
+        set(value) {
+          track(this, name, value);
+        },
+      }),
+    );
+    Element.prototype.setAttribute = function (name, value) {
+      if (this.nodeName === 'IMG' && /^src(set)?$/i.test(name)) {
+        track(this, name.toLowerCase(), value);
+      } else {
+        setAttribute.call(this, name, value);
+      }
+    };
+    const Image = props => <img {...props} />;
+    try {
+      await act(() =>
+        root.render(
+          <picture>
+            <source srcSet="a.webp" />
+            <Image src="a.png" srcSet="a2.png 2x" />
+          </picture>,
+        ),
+      );
+      expect(log.length).toBeGreaterThan(1);
+      log.forEach(line =>
+        expect(line).toContain('in <source srcset="a.webp">'),
+      );
+      expect(container.querySelector('img').getAttribute('src')).toBe('a.png');
+      expect(container.querySelector('img').getAttribute('srcset')).toBe(
+        'a2.png 2x',
+      );
+    } finally {
+      restore.forEach(callback => callback());
+      Element.prototype.setAttribute = setAttribute;
+    }
   });
 });

@@ -167,6 +167,7 @@ import {requestCurrentTransition} from './ReactFiberTransition';
 import {callComponentInDEV} from './ReactFiberCallUserSpace';
 
 import {scheduleGesture} from './ReactFiberGestureScheduler';
+import hasOwnProperty from 'shared/hasOwnProperty';
 
 export type HookQueue<S, A> = {
   pending: Array<StateUpdate<S, A>> | null,
@@ -2314,7 +2315,7 @@ function imperativeHandleEffect<T>(
   } else if (ref !== null && ref !== undefined) {
     const refObject = ref;
     if (__DEV__) {
-      if (!refObject.hasOwnProperty('current')) {
+      if (!hasOwnProperty.call(refObject, 'current')) {
         console.error(
           'Expected useImperativeHandle() first argument to either be a ' +
             'ref callback or React.createRef() object. Instead received: %s.',
