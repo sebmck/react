@@ -85,6 +85,7 @@ import {
   RefStatic,
   Snapshot,
   StaticMask,
+  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {
@@ -638,7 +639,8 @@ function pushUpdate(
     flagsOfUpdates |= flags & Passive;
     // This is for what's inside of the owner. It can mean something else for itself.
     staticFlagsOfUpdates |=
-      (flags & StaticMask & ~fiber.flags) | (flags & Snapshot);
+      (flags & StaticMask & ~fiber.flags) |
+      (flags & (Snapshot | StoreConsistency));
   }
   return UpdatedDirectly;
 }
