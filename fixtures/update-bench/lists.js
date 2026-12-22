@@ -8,6 +8,7 @@
 const {
   findBuilds,
   bundleWithBuild,
+  withBrowser,
   withNewPage,
   getMedian,
   saveRuns,
@@ -196,4 +197,4 @@ async function main() {
   }
 }
 
-main();
+withBrowser(main);
