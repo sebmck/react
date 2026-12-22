@@ -2022,7 +2022,8 @@ export function hasInstanceAffectedParent(
 // an issue when it's a new load and slow, yet long enough that you have a chance to load
 // it. Otherwise we wait for no reason. The assumption here is that you likely have
 // either cached the font or preloaded it earlier.
-// This timeout is also used for Suspensey Images when they're blocking a View Transition.
+// This timeout is also used for Suspensey Images and navigations when they're blocking a
+// View Transition.
 const SUSPENSEY_FONT_AND_IMAGE_TIMEOUT = 500;
 
 function customizeViewTransitionError(
@@ -2124,6 +2125,26 @@ function waitForImageToLoad(this: HTMLImageElement, resolve: () => void) {
 // https://issues.chromium.org/issues/591290408
 const MAX_NAMES_TO_OPTIMIZE = 50;
 
+function getPendingNavigation(ownerDocument: any): any {
+  const navigation = ownerDocument.defaultView.navigation;
+  const pendingNavigation = navigation && navigation.transition;
+  // Our own loading indicator is a navigation too. It only stops when all transitions
+  // are done, and those wait for the view transition that asks this.
+  return pendingNavigation !== ownerDocument.__reactIndicatorNavigation
+    ? pendingNavigation
+    : null;
+}
+
+function waitForNavigation(pendingNavigation: any): Promise<mixed> {
+  // The navigation can be waiting for a commit that waits for this view transition.
+  return Promise.race([
+    pendingNavigation.finished,
+    new Promise(resolve =>
+      setTimeout(resolve, SUSPENSEY_FONT_AND_IMAGE_TIMEOUT),
+    ),
+  ]);
+}
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2156,8 +2177,7 @@ export function startViewTransition(
         // mutations. That way we're not waiting on a navigation that we spawned
         // from this update. Only navigations that started before this commit.
         const ownerWindow = ownerDocument.defaultView;
-        const pendingNavigation =
-          ownerWindow.navigation && ownerWindow.navigation.transition;
+        const pendingNavigation = getPendingNavigation(ownerDocument);
         // $FlowFixMe[prop-missing]
         const previousFontLoadingStatus = ownerDocument.fonts.status;
         mutationCallback();
@@ -2223,13 +2243,19 @@ export function startViewTransition(
             ),
           ]).then(layoutCallback, layoutCallback);
           const allReady = pendingNavigation
-            ? Promise.allSettled([pendingNavigation.finished, blockingReady])
+            ? Promise.allSettled([
+                waitForNavigation(pendingNavigation),
+                blockingReady,
+              ])
             : blockingReady;
           return allReady.then(nameNewState, nameNewState);
         }
         layoutCallback();
         if (pendingNavigation) {
-          return pendingNavigation.finished.then(nameNewState, nameNewState);
+          return waitForNavigation(pendingNavigation).then(
+            nameNewState,
+            nameNewState,
+          );
         } else {
           nameNewState();
         }
@@ -6473,6 +6499,8 @@ export opaque type SuspendedState = {
   suspenseyImages: Array<HTMLImageElement>, // instances of suspensey images (whether loaded or not)
   waitingForImages: boolean, // false when we're no longer blocking on images
   waitingForViewTransition: boolean,
+  // Set if this has to wait for view transitions in there.
+  viewTransitionDocument: null | Document,
   unsuspend: null | (() => void),
 };
 
@@ -6485,6 +6513,7 @@ export function startSuspendingCommit(): SuspendedState {
     suspenseyImages: [],
     waitingForImages: true,
     waitingForViewTransition: false,
+    viewTransitionDocument: null,
     // We use a noop function when we begin suspending because if possible we want the
     // waitfor step to finish synchronously. If it doesn't we'll return a function to
     // provide the actual unsuspend function and that will get completed when the count
@@ -6610,6 +6639,7 @@ export function suspendOnActiveViewTransition(
     rootContainer.nodeType === DOCUMENT_NODE
       ? rootContainer
       : rootContainer.ownerDocument;
+  state.viewTransitionDocument = ownerDocument as any;
   // $FlowFixMe[prop-missing]
   const activeViewTransition = ownerDocument.__reactViewTransition;
   if (activeViewTransition == null) {
@@ -6633,11 +6663,32 @@ function stopWaiting(state: SuspendedState): void {
   if (state.stylesheets) {
     insertSuspendedStylesheets(state, state.stylesheets);
   }
-  if (state.unsuspend) {
-    const unsuspend = state.unsuspend;
-    state.unsuspend = null;
-    unsuspend();
+  unsuspendCommit(state);
+}
+
+function unsuspendCommit(state: SuspendedState): void {
+  const unsuspend = state.unsuspend;
+  if (unsuspend === null) {
+    return;
   }
+  const ownerDocument: any = state.viewTransitionDocument;
+  const activeViewTransition =
+    ownerDocument && ownerDocument.__reactViewTransition;
+  if (activeViewTransition != null) {
+    // Another root started one while this was waiting. Committing now would skip it.
+    const retry = () => {
+      // It's still there if something threw while it was cleaned up. Waiting for it
+      // again would never end.
+      if (ownerDocument.__reactViewTransition === activeViewTransition) {
+        ownerDocument.__reactViewTransition = null;
+      }
+      unsuspendCommit(state);
+    };
+    activeViewTransition.finished.then(retry, retry);
+    return;
+  }
+  state.unsuspend = null;
+  unsuspend();
 }
 
 export function waitForCommitToBeReady(
@@ -6662,6 +6713,8 @@ export function waitForCommitToBeReady(
       // TODO: Figure out what the browser engines do during initial page load and
       // consider aligning our behavior with that.
       const stylesheetTimer = setTimeout(() => {
+        // Don't wait any longer for a view transition either.
+        state.viewTransitionDocument = null;
         stopWaiting(state);
       }, SUSPENSEY_STYLESHEET_TIMEOUT + timeoutOffset);
 
@@ -6734,10 +6787,8 @@ function checkIfFullyUnsuspended(state: SuspendedState) {
       // new tree. When we filled up stylesheets we only inlcuded stylesheets with matching media attributes so we
       // wait for them to load before actually continuing. We expect this to increase the count above zero
       insertSuspendedStylesheets(state, state.stylesheets);
-    } else if (state.unsuspend) {
-      const unsuspend = state.unsuspend;
-      state.unsuspend = null;
-      unsuspend();
+    } else {
+      unsuspendCommit(state);
     }
   }
 }

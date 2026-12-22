@@ -2969,6 +2969,216 @@ describe('ReactDOMViewTransition', () => {
       });
     });
 
+    describe('if several roots have view transitions', () => {
+      let transitions;
+
+      beforeEach(() => {
+        transitions = [];
+        document.startViewTransition = function ({update}) {
+          const transition = {
+            skipped: false,
+            skipTransition() {
+              transition.skipped = true;
+            },
+          };
+          transition.ready = new Promise(resolve => {
+            // Like a browser, this calls it later.
+            transition.start = async () => {
+              await update();
+              transition.isAnimating = true;
+              resolve();
+            };
+          });
+          transition.finished = new Promise(resolve => {
+            transition.finish = resolve;
+          });
+          transitions.push(transition);
+          return transition;
+        };
+      });
+
+      afterEach(() => {
+        delete HTMLImageElement.prototype.decode;
+        delete HTMLImageElement.prototype.complete;
+        delete window.navigation;
+        delete document.__reactViewTransition;
+      });
+
+      function createRoots(count) {
+        const roots = [];
+        for (let i = 0; i < count; i++) {
+          roots.push(
+            ReactDOMClient.createRoot(
+              container.appendChild(document.createElement('div')),
+            ),
+          );
+        }
+        return roots;
+      }
+
+      // Unlike `act`, this doesn't run the timers. They end the wait.
+      async function flush() {
+        for (let i = 0; i < 10; i++) {
+          await null;
+        }
+        Scheduler.unstable_flushAllWithoutAsserting();
+        for (let i = 0; i < 10; i++) {
+          await null;
+        }
+      }
+
+      function render(root, children) {
+        startTransition(() => {
+          root.render(<ViewTransition>{children}</ViewTransition>);
+        });
+        return flush();
+      }
+
+      async function play(transition) {
+        transition.start();
+        await flush();
+        transition.finish();
+        await flush();
+      }
+
+      it('runs them one after the other', async () => {
+        const [a, b, c] = createRoots(3);
+        await render(a, <p>A</p>);
+        await render(b, <p>B</p>);
+        await render(c, <p>C</p>);
+        expect(transitions.length).toBe(1);
+
+        // Both of the others waited for this one.
+        await play(transitions[0]);
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(transitions.length).toBe(3);
+        await play(transitions[2]);
+
+        expect(transitions.map(t => t.skipped)).toEqual([false, false, false]);
+        expect(container.textContent).toBe('ABC');
+      });
+
+      it('goes on if a view transition could not be cleaned up', async () => {
+        const [a, b] = createRoots(2);
+        await render(a, <p>A</p>);
+        await render(b, <p>B</p>);
+        const [first] = transitions;
+        first.start();
+        await flush();
+        // For example, because an animation could not be cancelled.
+        Object.defineProperty(document, '__reactViewTransition', {
+          configurable: true,
+          get: () => first,
+          set() {
+            if (++resets > 1) {
+              delete document.__reactViewTransition;
+            }
+          },
+        });
+        let resets = 0;
+        let checks = 0;
+        const then = first.finished.then;
+        first.finished.then = function (...args) {
+          if (++checks > 10) {
+            throw new Error('It never stops waiting');
+          }
+          return then.apply(this, args);
+        };
+        first.finish();
+        await flush();
+        expect(checks).toBeLessThan(5);
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(container.textContent).toBe('AB');
+      });
+
+      // @gate enableDefaultTransitionIndicator
+      it('does not wait for the loading indicator of another root', async () => {
+        const navigation = new EventTarget();
+        navigation.transition = null;
+        navigation.currentEntry = {url: '/', getState: () => null};
+        navigation.navigate = (url, {info}) => {
+          let handler;
+          const event = new Event('navigate');
+          event.canIntercept = true;
+          event.info = info;
+          event.intercept = options => (handler = options.handler);
+          navigation.dispatchEvent(event);
+          navigation.transition = {};
+          navigation.transition.finished = handler();
+        };
+        window.navigation = navigation;
+
+        const [a, b] = createRoots(2);
+        const data = new Promise(() => {});
+        function Data() {
+          return React.use(data);
+        }
+        await render(a, <Data />);
+        jest.advanceTimersByTime(100);
+        expect(navigation.transition).not.toBe(null);
+
+        // This one's data only arrives later, so its indicator stays.
+        await render(b, <p>B</p>);
+        transitions[0].start();
+        await flush();
+        expect(container.textContent).toBe('B');
+        expect(transitions[0].isAnimating).toBe(true);
+      });
+
+      it('does not wait long for a navigation that could wait for it', async () => {
+        window.navigation = {
+          transition: {finished: new Promise(() => {})},
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const [a, b] = createRoots(2);
+        await render(a, <p>A</p>);
+        await render(b, <p>B</p>);
+        transitions[0].start();
+        await flush();
+        expect(transitions[0].isAnimating).toBe(undefined);
+        jest.advanceTimersByTime(500);
+        await flush();
+        expect(transitions[0].isAnimating).toBe(true);
+        transitions[0].finish();
+        await flush();
+        expect(transitions.length).toBe(2);
+      });
+
+      it('waits for one that started while a commit waited for an image', async () => {
+        let loadImage;
+        HTMLImageElement.prototype.decode = function () {
+          return new Promise(resolve => {
+            loadImage = resolve;
+          });
+        };
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+          configurable: true,
+          get: () => loadImage === null,
+        });
+
+        const [a, b] = createRoots(2);
+        await render(a, <img src="/slow" />);
+        await render(b, <p>B</p>);
+        expect(transitions.length).toBe(1);
+
+        const load = loadImage;
+        loadImage = null;
+        load();
+        await flush();
+        expect(transitions.length).toBe(1);
+
+        await play(transitions[0]);
+        expect(transitions.length).toBe(2);
+        await play(transitions[1]);
+        expect(transitions.map(t => t.skipped)).toEqual([false, false]);
+        expect(container.querySelector('img')).not.toBe(null);
+        expect(container.textContent).toBe('B');
+      });
+    });
+
     // The boundary has no effects, so the transition is the first commit in which
     // anything visits it after the mutation phase.
     it('removes the names it added inside of a boundary that had no effects', async () => {
