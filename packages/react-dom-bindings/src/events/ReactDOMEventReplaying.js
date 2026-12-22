@@ -33,6 +33,7 @@ import {
   return_targetInst,
   setEventReplaying,
 } from './ReactDOMEventListener';
+import {isDiscreteEventThatRequiresHydration} from './DOMEventProperties';
 import {dispatchEventForPluginEventSystem} from './DOMPluginEventSystem';
 import {type EventSystemFlags, IS_CAPTURE_PHASE} from './EventSystemFlags';
 import {setReplayingEvent, resetReplayingEvent} from './CurrentReplayingEvent';
@@ -98,43 +99,6 @@ type QueuedHydrationTarget = {
   priority: EventPriority,
 };
 const queuedExplicitHydrationTargets: Array<QueuedHydrationTarget> = [];
-
-const discreteReplayableEvents: Array<DOMEventName> = [
-  'mousedown',
-  'mouseup',
-  'touchcancel',
-  'touchend',
-  'touchstart',
-  'auxclick',
-  'dblclick',
-  'pointercancel',
-  'pointerdown',
-  'pointerup',
-  'dragend',
-  'dragstart',
-  'drop',
-  'compositionend',
-  'compositionstart',
-  'keydown',
-  'keypress',
-  'keyup',
-  'input',
-  'textInput', // Intentionally camelCase
-  'copy',
-  'cut',
-  'paste',
-  'click',
-  'change',
-  'contextmenu',
-  'reset',
-  // 'submit', // stopPropagation blocks the replay mechanism
-];
-
-export function isDiscreteEventThatRequiresHydration(
-  eventType: DOMEventName,
-): boolean {
-  return discreteReplayableEvents.indexOf(eventType) > -1;
-}
 
 function createQueuedReplayableEvent(
   blockedOn: null | Container | ActivityInstance | SuspenseInstance,
