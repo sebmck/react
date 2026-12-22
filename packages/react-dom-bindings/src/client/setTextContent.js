@@ -34,4 +34,15 @@ function setTextContent(node: Element, text: string): void {
   node.textContent = text;
 }
 
+// With Trusted Types, the textContent of a script needs a policy, even if the
+// script is only data. A text node doesn't.
+export function setScriptText(node: Element, text: string): void {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+  if (text) {
+    node.appendChild(node.ownerDocument.createTextNode(text));
+  }
+}
+
 export default setTextContent;

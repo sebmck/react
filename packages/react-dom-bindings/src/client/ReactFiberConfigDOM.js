@@ -42,6 +42,7 @@ export {
   getCurrentUpdatePriority,
   resolveUpdatePriority,
 } from './ReactDOMUpdatePriority';
+import {getWindowEvent} from './ReactDOMUpdatePriority';
 import {
   precacheFiberNode,
   updateFiberProps,
@@ -89,6 +90,8 @@ import type {SingletonType} from './ReactDOMComponent';
 import {
   setInitialProperties,
   updateProperties,
+  updateAutoFocusAttribute,
+  listenToCustomEvents,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -102,7 +105,10 @@ import {hydrateInput} from './ReactDOMInput';
 import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
-import setTextContent from './setTextContent';
+import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
+import setTextContent, {setScriptText} from './setTextContent';
+import getNodeName from './getNodeName';
+import isCustomElement from '../shared/isCustomElement';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -506,17 +512,13 @@ export function createInstance(
     domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
   } else if (!isHTML || type === 'math') {
     domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-  } else if (type === 'script') {
+  } else if (type === 'script' && !isScriptDataBlock(props)) {
     // Create the script via .innerHTML so its "parser-inserted" flag is
-    // set to true and it does not execute
+    // set to true and it does not execute. A data block never executes, and
+    // .innerHTML needs a Trusted Types policy.
     const div = ownerDocument.createElement('div');
     if (__DEV__) {
-      if (
-        !didWarnScriptTags &&
-        // Data block scripts are not executed by UAs anyway so
-        // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
-        !isScriptDataBlock(props)
-      ) {
+      if (!didWarnScriptTags) {
         console.error(
           'Encountered a script tag while rendering React component. ' +
             'Scripts inside React components are never executed when rendering ' +
@@ -629,15 +631,10 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'button':
-    case 'input':
-    case 'select':
-    case 'textarea':
-      return !!props.autoFocus;
     case 'img':
       return true;
     default:
-      return false;
+      return !!props.autoFocus;
   }
 }
 
@@ -658,7 +655,7 @@ export function finalizeHydratedChildren(
     case 'img':
       return true;
     default:
-      return false;
+      return isCustomElement(type, props);
   }
 }
 
@@ -707,7 +704,7 @@ export function cloneMutableTextInstance(
 
 let currentPopstateTransitionEvent: Event | null = null;
 export function shouldAttemptEagerTransition(): boolean {
-  const event = window.event;
+  const event = getWindowEvent();
   if (event && event.type === 'popstate') {
     // This is a popstate event. Attempt to render any transition during this
     // event synchronously. Unless we already attempted during this event.
@@ -732,16 +729,16 @@ export function shouldAttemptEagerTransition(): boolean {
 
 let schedulerEvent: void | Event = undefined;
 export function trackSchedulerEvent(): void {
-  schedulerEvent = window.event;
+  schedulerEvent = getWindowEvent();
 }
 
 export function resolveEventType(): null | string {
-  const event = window.event;
+  const event = getWindowEvent();
   return event && event !== schedulerEvent ? event.type : null;
 }
 
 export function resolveEventTimeStamp(): number {
-  const event = window.event;
+  const event = getWindowEvent();
   return event && event !== schedulerEvent ? event.timeStamp : -1.1;
 }
 
@@ -806,7 +803,6 @@ export const scheduleTimeout: any =
 export const cancelTimeout: any =
   typeof clearTimeout === 'function' ? clearTimeout : (undefined as any);
 export const noTimeout: -1 = -1;
-const localPromise = typeof Promise === 'function' ? Promise : undefined;
 const localRequestAnimationFrame =
   typeof requestAnimationFrame === 'function'
     ? requestAnimationFrame
@@ -825,10 +821,8 @@ export const supportsMicrotasks: boolean = true;
 export const scheduleMicrotask: any =
   typeof queueMicrotask === 'function'
     ? queueMicrotask
-    : typeof localPromise !== 'undefined'
-      ? callback =>
-          localPromise.resolve(null).then(callback).catch(handleErrorInNextTick)
-      : scheduleTimeout; // TODO: Determine the best fallback here.
+    : callback =>
+        Promise.resolve(null).then(callback).catch(handleErrorInNextTick);
 
 function handleErrorInNextTick(error: any) {
   setTimeout(() => {
@@ -854,6 +848,9 @@ export function commitMount(
   // does to implement the `autoFocus` attribute on the client). But
   // there are also other cases when this might happen (such as patching
   // up text content during hydration mismatch). So we'll check this again.
+  if (newProps.autoFocus) {
+    updateAutoFocusAttribute(domElement, true);
+  }
   switch (type) {
     case 'button':
     case 'input':
@@ -947,6 +944,10 @@ export function commitHydratedInstance(
     case 'img':
       // TODO: Should we replay onLoad events?
       break;
+    default:
+      if (isCustomElement(type, props)) {
+        listenToCustomEvents(domElement, props);
+      }
   }
 }
 
@@ -957,6 +958,13 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
+  if (type === 'script' && !isScriptDataBlock(newProps)) {
+    const currentType: any = domElement.getAttribute('type');
+    if (isScriptDataBlock({type: currentType})) {
+      // Scripts that we create never run, but this one would if its type changed.
+      newProps = {...newProps, type: currentType};
+    }
+  }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
 
@@ -966,7 +974,11 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  setTextContent(domElement, '');
+  if (domElement.nodeName === 'SCRIPT') {
+    setScriptText(domElement, '');
+  } else {
+    setTextContent(domElement, '');
+  }
 }
 
 export function commitTextUpdate(
@@ -1273,13 +1285,7 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  const style = instance.style;
-  // $FlowFixMe[method-unbinding]
-  if (typeof style.setProperty === 'function') {
-    style.setProperty('display', 'none', 'important');
-  } else {
-    style.display = 'none';
-  }
+  getInlineStyle(instance).setProperty('display', 'none', 'important');
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -1293,10 +1299,7 @@ export function unhideDehydratedBoundary(
 }
 
 export function unhideInstance(instance: Instance, props: Props): void {
-  (instance as any as HTMLElement).style.display = getStyleValue(
-    props[STYLE],
-    'display',
-  );
+  getInlineStyle(instance).display = getStyleValue(props[STYLE], 'display');
 }
 
 // What the style prop says that a style should be, for one that we changed in
@@ -1384,6 +1387,9 @@ function countClientRects(rects: Array<ClientRect>): number {
   return count;
 }
 
+// Inline elements that we show as a block or inline-block during a transition.
+const inlineViewTransitionInstances: WeakSet<Instance> = new WeakSet();
+
 export function applyViewTransitionName(
   instance: Instance,
   name: string,
@@ -1417,6 +1423,7 @@ export function applyViewTransitionName(
       // This will cause layout thrash but we live with it since inline view transitions
       // are unusual.
       const style = instance.style;
+      inlineViewTransitionInstances.add(instance);
       // If there's literally only one rect, then it's likely on a single line like an
       // inline-block. If it's multiple rects but all but one of them are empty it's
       // likely because it's a single block that caused a line break.
@@ -1442,17 +1449,16 @@ export function restoreViewTransitionName(
   const styleProp = props[STYLE];
   style.viewTransitionName = getStyleValue(styleProp, 'viewTransitionName');
   style.viewTransitionClass = getStyleValue(styleProp, 'viewTransitionClass');
-  if (style.display === 'inline-block') {
-    // We might have overridden the style. Reset it to what it should be.
-    style.display = getStyleValue(styleProp, 'display');
-    // $FlowFixMe[invalid-compare]
-    if (styleProp == null) {
-      style.margin = '';
-    } else if (styleProp.margin != null) {
-      style.margin = styleProp.margin;
-    } else {
-      style.marginTop = getStyleValue(styleProp, 'marginTop');
-      style.marginBottom = getStyleValue(styleProp, 'marginBottom');
+  if (inlineViewTransitionInstances.delete(instance)) {
+    // Reset what we've overridden to what it should be.
+    style.display = style.marginTop = style.marginBottom = '';
+    for (const styleName in styleProp) {
+      if (
+        styleProp.hasOwnProperty(styleName) &&
+        (styleName === 'display' || styleName.startsWith('margin'))
+      ) {
+        setValueForStyle(style, styleName, styleProp[styleName]);
+      }
     }
   }
 }
@@ -3728,7 +3734,11 @@ function isRetainedInHead(node: Node): boolean {
     // behavior so it could change in future versions of browsers. While leaving all scripts is broader
     // than strictly necessary this is the least amount of additional code to avoid this breaking
     // edge case.
-    nodeName === 'SCRIPT' ||
+    (nodeName === 'SCRIPT' &&
+      // Structured data never runs, and we render it again. Search engines would
+      // see it twice.
+      (node as any as HTMLScriptElement).type.toLowerCase() !==
+        'application/ld+json') ||
     // Style and stylesheet tags are retained because they may likely come from 3rd party scripts and extensions
     nodeName === 'STYLE' ||
     (nodeName === 'LINK' &&
@@ -3778,7 +3788,7 @@ export function canHydrateInstance(
   while (instance.nodeType === ELEMENT_NODE) {
     const element: Element = instance as any;
     const anyProps = props as any;
-    if (element.nodeName.toLowerCase() !== type.toLowerCase()) {
+    if (getNodeName(element) !== type.toLowerCase()) {
       if (!inRootOrSingleton) {
         // Usually we error for mismatched tags.
         if (
@@ -3875,11 +3885,15 @@ export function canHydrateInstance(
           // in theory lead to a hydration error later if a 3rd party injected an inline script before the React rendered nodes.
           // Falling back to client rendering if this happens should be seemless though so we will try this hueristic and revisit later
           // if we learn it is problematic
+          const typeAttr = element.getAttribute('type');
+          if (typeAttr === 'importmap' && anyProps.type !== 'importmap') {
+            // Fizz writes the importMap option into <head>. It isn't part of the tree.
+            break;
+          }
           const srcAttr = element.getAttribute('src');
           if (
             srcAttr !== (anyProps.src == null ? null : anyProps.src) ||
-            element.getAttribute('type') !==
-              (anyProps.type == null ? null : anyProps.type) ||
+            typeAttr !== (anyProps.type == null ? null : anyProps.type) ||
             element.getAttribute('crossorigin') !==
               (anyProps.crossOrigin == null ? null : anyProps.crossOrigin)
           ) {
@@ -4206,7 +4220,7 @@ export function describeHydratableInstanceForDevWarnings(
   if (instance.nodeType === ELEMENT_NODE) {
     // Reverse engineer a set of props that can print for dev warnings
     return {
-      type: instance.nodeName.toLowerCase(),
+      type: getNodeName(instance),
       props: getPropsFromElement(instance as any),
     };
   } else if (instance.nodeType === COMMENT_NODE) {
@@ -4397,9 +4411,26 @@ export function flushHydrationEvents(): void {
 }
 
 export function shouldDeleteUnhydratedTailInstances(
-  parentType: string,
+  parentType: mixed,
+  tailInstance: HydratableInstance,
 ): boolean {
-  return parentType !== 'form' && parentType !== 'button';
+  if (parentType === 'form' || parentType === 'button') {
+    return false;
+  }
+  // The server adds the fields of a Server Action after an <input> that submits
+  // it, so they can be at the end of any parent.
+  let instance: null | HydratableInstance = tailInstance;
+  while (instance !== null) {
+    if (
+      instance.nodeName !== 'INPUT' ||
+      (instance as any).type !== 'hidden' ||
+      !(instance as any).name.startsWith('$ACTION_')
+    ) {
+      return true;
+    }
+    instance = getNextHydratableSibling(instance);
+  }
+  return false;
 }
 
 // -------------------
@@ -5180,10 +5211,14 @@ function createStylesheetInstance(
   markNodeAsHoistable(instance);
   // This Promise is a loading state used by the Fizz runtime. We need this incase there is a race
   // between this resource being rendered on the client and being rendered with a late completed boundary.
-  (instance as any)._p = new Promise((resolve, reject) => {
-    instance.onload = resolve;
-    instance.onerror = reject;
-  });
+  const loadingState = ((instance as any)._p = new Promise(
+    (resolve, reject) => {
+      instance.onload = resolve;
+      instance.onerror = reject;
+    },
+  ));
+  // Often nothing waits for it, and then a failure isn't an unhandled rejection.
+  loadingState.catch(() => {});
   setInitialProperties(instance, 'link', stylesheetProps);
   return instance;
 }
@@ -5689,6 +5724,8 @@ export function hydrateHoistable(
           instance,
           ownerDocument.querySelector('head > title'),
         );
+      } else {
+        moveIntoHead(ownerDocument, instance);
       }
       setInitialProperties(instance, type, props);
       precacheFiberNode(internalInstanceHandle, instance);
@@ -5718,6 +5755,7 @@ export function hydrateHoistable(
           }
           instance = node;
           nodes.splice(i, 1);
+          moveIntoHead(ownerDocument, node);
           break getInstance;
         }
       }
@@ -5762,6 +5800,7 @@ export function hydrateHoistable(
           }
           instance = node;
           nodes.splice(i, 1);
+          moveIntoHead(ownerDocument, node);
           break getInstance;
         }
       }
@@ -5780,6 +5819,15 @@ export function hydrateHoistable(
   precacheFiberNode(internalInstanceHandle, instance);
   markNodeAsHoistable(instance);
   return instance;
+}
+
+// What streams in after the shell is in the body, because the head has already
+// been sent. Some tags only count in the head, such as a canonical link.
+function moveIntoHead(ownerDocument: Document, instance: Element): void {
+  const head: Element = ownerDocument.head as any;
+  if (!head.contains(instance)) {
+    head.appendChild(instance);
+  }
 }
 
 function getHydratableHoistableCache(
@@ -5847,7 +5895,8 @@ export function mountHoistable(
 }
 
 export function unmountHoistable(instance: Instance): void {
-  (instance.parentNode as any).removeChild(instance);
+  // Something else could've removed it from the head, such as a browser extension.
+  instance.remove();
 }
 
 export function isHostHoistableType(
@@ -6310,13 +6359,19 @@ export function waitForCommitToBeReady(
         }
       }, imgTimeout + timeoutOffset);
 
-      state.unsuspend = commit;
-
-      return () => {
+      const stopTimers = () => {
         state.unsuspend = null;
         clearTimeout(stylesheetTimer);
         clearTimeout(imgTimer);
       };
+
+      state.unsuspend = () => {
+        // Otherwise they keep the images in memory, and the page those are in.
+        stopTimers();
+        commit();
+      };
+
+      return stopTimers;
     };
   }
   return null;

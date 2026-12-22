@@ -397,6 +397,10 @@ function forceUnmountCurrentAndReconcile(
   );
 }
 
+// Like every other component, one that uses forwardRef gets the same props object
+// if only its state changes. So the copies without the ref are kept.
+const propsWithoutRefs: WeakMap<interface {}, {[string]: any}> = new WeakMap();
+
 export function renderForwardRef(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -425,14 +429,18 @@ export function renderForwardRef(
     // `ref` is just a prop now, but `forwardRef` expects it to not appear in
     // the props object. This used to happen in the JSX runtime, but now we do
     // it here.
-    propsWithoutRef = {} as {[string]: any};
-    for (const key in nextProps) {
-      // Since `ref` should only appear in props via the JSX transform, we can
-      // assume that this is a plain object. So we don't need a
-      // hasOwnProperty check.
-      if (key !== 'ref') {
-        propsWithoutRef[key] = nextProps[key];
+    propsWithoutRef = propsWithoutRefs.get(nextProps);
+    if (propsWithoutRef === undefined) {
+      propsWithoutRef = {} as {[string]: any};
+      for (const key in nextProps) {
+        // Since `ref` should only appear in props via the JSX transform, we can
+        // assume that this is a plain object. So we don't need a
+        // hasOwnProperty check.
+        if (key !== 'ref') {
+          propsWithoutRef[key] = nextProps[key];
+        }
       }
+      propsWithoutRefs.set(nextProps, propsWithoutRef);
     }
   } else {
     propsWithoutRef = nextProps;
@@ -1256,11 +1264,13 @@ export function mountHydratingActivityComponent(
 
     return bailoutOffscreenComponent(null, primaryChildFragment);
   } else {
-    // We must push the suspense handler context *before* attempting to
-    // hydrate, to avoid a mismatch in case it errors.
-    pushDehydratedActivitySuspenseHandler(workInProgress);
+    // This throws if the HTML doesn't have the boundary. Then a parent has to
+    // handle it, because there's nothing here that could stay dehydrated. So
+    // only push the suspense handler after that. Unwinding doesn't pop it if
+    // there is no dehydrated instance.
     const dehydrated: ActivityInstance =
       claimNextHydratableActivityInstance(workInProgress);
+    pushDehydratedActivitySuspenseHandler(workInProgress);
     return mountDehydratedActivityComponent(
       workInProgress,
       dehydrated,
@@ -3873,15 +3883,15 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       if (state !== null) {
         if (state.dehydrated !== null) {
           if (
-            // It can't hydrate before its content is here. It stays as it is,
-            // because rendering it on the client would show the fallback.
-            !isSuspenseInstancePending(state.dehydrated) &&
             didContextOfDehydratedBoundaryChange(
               current,
               workInProgress,
               renderLanes,
             )
           ) {
+            // If its content isn't here yet, this renders it on the client. It
+            // already shows a fallback, and the server's content would be
+            // outdated once it arrives.
             return updateSuspenseComponent(
               current,
               workInProgress,

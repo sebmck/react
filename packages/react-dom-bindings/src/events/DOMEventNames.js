@@ -7,15 +7,12 @@
  * @flow
  */
 
-import getVendorPrefixedEventName from './getVendorPrefixedEventName';
-
 export type DOMEventName =
   | 'abort'
-  // These are vendor-prefixed so you should use the exported constants instead:
-  // 'animationcancel' |
-  // 'animationiteration' |
-  // 'animationend' |
-  // 'animationstart' |
+  | 'animationcancel'
+  | 'animationend'
+  | 'animationiteration'
+  | 'animationstart'
   | 'beforeinput'
   | 'beforetoggle'
   | 'blur'
@@ -105,29 +102,20 @@ export type DOMEventName =
   | 'touchend'
   | 'touchmove'
   | 'touchstart'
-  // These are vendor-prefixed so you should use the exported constants instead:
-  // 'transitionrun' |
-  // 'transitionstart' |
-  // 'transitioncancel' |
-  // 'transitionend' |
+  | 'transitioncancel'
+  | 'transitionend'
+  | 'transitionrun'
+  | 'transitionstart'
   | 'volumechange'
   | 'waiting'
   | 'wheel';
 
-export const ANIMATION_CANCEL: DOMEventName =
-  getVendorPrefixedEventName('animationcancel');
-export const ANIMATION_END: DOMEventName =
-  getVendorPrefixedEventName('animationend');
-export const ANIMATION_ITERATION: DOMEventName =
-  getVendorPrefixedEventName('animationiteration');
-export const ANIMATION_START: DOMEventName =
-  getVendorPrefixedEventName('animationstart');
+export const ANIMATION_CANCEL: DOMEventName = 'animationcancel';
+export const ANIMATION_END: DOMEventName = 'animationend';
+export const ANIMATION_ITERATION: DOMEventName = 'animationiteration';
+export const ANIMATION_START: DOMEventName = 'animationstart';
 
-export const TRANSITION_RUN: DOMEventName =
-  getVendorPrefixedEventName('transitionrun');
-export const TRANSITION_START: DOMEventName =
-  getVendorPrefixedEventName('transitionstart');
-export const TRANSITION_CANCEL: DOMEventName =
-  getVendorPrefixedEventName('transitioncancel');
-export const TRANSITION_END: DOMEventName =
-  getVendorPrefixedEventName('transitionend');
+export const TRANSITION_RUN: DOMEventName = 'transitionrun';
+export const TRANSITION_START: DOMEventName = 'transitionstart';
+export const TRANSITION_CANCEL: DOMEventName = 'transitioncancel';
+export const TRANSITION_END: DOMEventName = 'transitionend';

@@ -1753,4 +1753,42 @@ describe('ReactLazy', () => {
       expect(getText()).toBe('Other');
     }
   });
+
+  it('does not suspend if React has already tracked the promise', async () => {
+    const promise = Promise.resolve({default: Text});
+    const rejected = Promise.reject(new Error('Oops'));
+    const load = async createPromise => {
+      const Lazy = lazy(createPromise);
+      try {
+        Lazy._init(Lazy._payload);
+      } catch (thrown) {
+        await thrown.then(
+          () => {},
+          () => {},
+        );
+      }
+    };
+    await load(() => promise);
+    await load(() => rejected);
+
+    // Another component receives the same promises.
+    const LazyText = lazy(() => promise);
+    const LazyError = lazy(() => rejected);
+    const root = ReactTestRenderer.create(null, {unstable_isConcurrent: true});
+    root.update(
+      <Suspense fallback={<Text text="Loading..." />}>
+        <LazyText text="Hi" />
+      </Suspense>,
+    );
+    await waitForAll(['Hi']);
+    expect(root).toMatchRenderedOutput('Hi');
+
+    root.update(
+      <Suspense fallback={<Text text="Loading..." />}>
+        <LazyError />
+      </Suspense>,
+    );
+    await waitForThrow('Oops');
+    assertLog([]);
+  });
 });

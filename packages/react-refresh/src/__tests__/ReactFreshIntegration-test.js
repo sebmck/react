@@ -563,6 +563,65 @@ describe('ReactFreshIntegration', () => {
       }
     });
 
+    it('remounts when Hooks were below a return', async () => {
+      if (__DEV__) {
+        await render(`
+          export default function App() {
+            return <h1>A</h1>;
+            React.useEffect(() => {}, []);
+          }
+        `);
+        // The same Hook, but now it runs.
+        const el = container.firstChild;
+        expect(el.textContent).toBe('A');
+        await patch(`
+          export default function App() {
+            React.useEffect(() => {}, []);
+            return <h1>B</h1>;
+          }
+        `);
+        expect(container.firstChild).not.toBe(el);
+        expect(container.firstChild.textContent).toBe('B');
+        await patch(`
+          export default function App() {
+            const [text, setText] = React.useState('B');
+            React.useEffect(() => setText('C'), []);
+            return <h1>{text}</h1>;
+          }
+        `);
+        const newEl = container.firstChild;
+        expect(newEl.textContent).toBe('C');
+        // The Hooks that ran are the same.
+        await patch(`
+          export default function App() {
+            const [text, setText] = React.useState('B');
+            React.useEffect(() => setText('C'), []);
+            if (text === 'C') {
+              return <h1>{text}2</h1>;
+            }
+            return <h1>{text}</h1>;
+          }
+        `);
+        expect(container.firstChild).toBe(newEl);
+        expect(newEl.textContent).toBe('C2');
+        await patch(`
+          export default function App() {
+            return <h1>D</h1>;
+            const [text, setText] = React.useState('B');
+            React.useEffect(() => setText('C'), []);
+          }
+        `);
+        expect(container.firstChild.textContent).toBe('D');
+        await patch(`
+          export default function App() {
+            React.useEffect(() => {}, []);
+            return <h1>E</h1>;
+          }
+        `);
+        expect(container.firstChild.textContent).toBe('E');
+      }
+    });
+
     it('resets state when renaming a state variable', async () => {
       if (__DEV__) {
         await render(`

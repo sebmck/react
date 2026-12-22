@@ -2085,4 +2085,38 @@ describe('ReactUpdates', () => {
         '\n    in TooManyRefUpdates (at **)',
     ]);
   });
+
+  it('does not count updates of separate tasks as nested', async () => {
+    const setters = [];
+    const errors = [];
+    function Row({index}) {
+      const [isLoaded, setIsLoaded] = React.useState(false);
+      const [status, setStatus] = React.useState('loading');
+      setters[index] = setIsLoaded;
+      React.useEffect(() => {
+        if (isLoaded) {
+          setStatus('loaded');
+        }
+      }, [isLoaded]);
+      return status + ' ';
+    }
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container, {
+      onUncaughtError(error) {
+        errors.push(error.message);
+      },
+    });
+    const rows = Array.from({length: 120}, (_, i) => <Row key={i} index={i} />);
+    await act(() => root.render(rows));
+
+    await act(() => {
+      setters.forEach(setIsLoaded => {
+        // Like a store that notifies in its own task. The update of the effect
+        // before it hasn't rendered yet.
+        ReactDOM.flushSync(() => setIsLoaded(true));
+      });
+    });
+    expect(errors).toEqual([]);
+    expect(container.textContent).toBe('loaded '.repeat(120));
+  });
 });

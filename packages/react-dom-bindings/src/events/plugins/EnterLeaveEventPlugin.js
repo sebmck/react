@@ -22,7 +22,7 @@ import {
   isContainerMarkedAsRoot,
 } from '../../client/ReactDOMComponentTree';
 import {
-  accumulateListeners,
+  accumulateEnterLeaveListeners,
   getParent,
   queueEvent,
 } from '../DOMPluginEventSystem';
@@ -70,8 +70,7 @@ function extractEvents(
     // the event in the out event of the other target. If this is replayed,
     // then it's because we couldn't dispatch against this target previously
     // so we have to do it now instead.
-    const related =
-      (nativeEvent as any).relatedTarget || (nativeEvent as any).fromElement;
+    const related = (nativeEvent as any).relatedTarget;
     if (related) {
       // If the related node is managed by React, we can assume that we have
       // already dispatched the corresponding events during its mouseout.
@@ -89,25 +88,25 @@ function extractEvents(
     return;
   }
 
+  // The first root that gets the event calls the listeners in all of them.
+  if (getClosestInstanceFromNode(nativeEventTarget as any) !== targetInst) {
+    return;
+  }
+
   let win;
   // TODO: why is this nullable in the types but we read from it?
   if ((nativeEventTarget as any).window === nativeEventTarget) {
     // `nativeEventTarget` is probably a window object.
     win = nativeEventTarget;
   } else {
-    // TODO: Figure out why `ownerDocument` is sometimes undefined in IE8.
     const doc = (nativeEventTarget as any).ownerDocument;
-    if (doc) {
-      win = doc.defaultView || doc.parentWindow;
-    } else {
-      win = window;
-    }
+    win = doc ? doc.defaultView : window;
   }
 
   let from;
   let to;
   if (isOutEvent) {
-    const related = nativeEvent.relatedTarget || (nativeEvent as any).toElement;
+    const related = nativeEvent.relatedTarget;
     from = targetInst;
     to = related ? getClosestInstanceFromNode(related as any) : null;
     if (to !== null) {
@@ -150,7 +149,7 @@ function extractEvents(
 
   const leave = queueEvent(
     dispatchQueue,
-    accumulateListeners(from, null, leaveEventType, common, false),
+    accumulateEnterLeaveListeners(from, common, leaveEventType),
     SyntheticEventCtor,
     leaveEventType,
     eventTypePrefix + 'leave',
@@ -163,25 +162,20 @@ function extractEvents(
     leave.relatedTarget = toNode;
   }
 
-  // We should only process this nativeEvent if we are processing
-  // the first ancestor. Next time, we will ignore the event.
-  const nativeTargetInst = getClosestInstanceFromNode(nativeEventTarget as any);
-  if (nativeTargetInst === targetInst) {
-    const enter = queueEvent(
-      dispatchQueue,
-      // These are called from the outermost to the innermost element.
-      accumulateListeners(to, enterEventType, null, common, false),
-      SyntheticEventCtor,
-      enterEventType,
-      eventTypePrefix + 'enter',
-      nativeEvent,
-      nativeEventTarget,
-      to,
-    );
-    if (enter !== null) {
-      enter.target = toNode;
-      enter.relatedTarget = fromNode;
-    }
+  const enter = queueEvent(
+    dispatchQueue,
+    // These are called from the outermost to the innermost element.
+    accumulateEnterLeaveListeners(to, common, enterEventType).reverse(),
+    SyntheticEventCtor,
+    enterEventType,
+    eventTypePrefix + 'enter',
+    nativeEvent,
+    nativeEventTarget,
+    to,
+  );
+  if (enter !== null) {
+    enter.target = toNode;
+    enter.relatedTarget = fromNode;
   }
 }
 

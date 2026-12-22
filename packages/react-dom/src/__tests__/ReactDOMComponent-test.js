@@ -3878,4 +3878,157 @@ describe('ReactDOMComponent', () => {
       expect(typeof portalContainer.onclick).toBe('function');
     });
   });
+
+  // https://github.com/react/react/issues/23301
+  describe('autoFocus in a dialog', () => {
+    async function getAutoFocused(element, container) {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => {
+        root.render(element);
+      });
+      return Array.from(container.querySelectorAll('[autofocus]'), node =>
+        node.nodeName.toLowerCase(),
+      );
+    }
+
+    it('sets the attribute, so that the browser finds it when the dialog opens', async () => {
+      const container = document.createElement('div');
+      expect(
+        await getAutoFocused(
+          <dialog>
+            <input />
+            <p>
+              <button autoFocus={true} />
+            </p>
+          </dialog>,
+          container,
+        ),
+      ).toEqual(['button']);
+    });
+
+    it('sets the attribute in a popover, and on elements that React does not focus', async () => {
+      const container = document.createElement('div');
+      expect(
+        await getAutoFocused(
+          <div popover="auto">
+            <a href="#top" autoFocus={true} />
+          </div>,
+          container,
+        ),
+      ).toEqual(['a']);
+    });
+
+    it('does not set the attribute outside of a dialog', async () => {
+      const container = document.createElement('div');
+      expect(
+        await getAutoFocused(<input autoFocus={true} />, container),
+      ).toEqual([]);
+    });
+
+    it('updates the attribute', async () => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const App = ({first}) => (
+        <dialog>
+          <input autoFocus={first} />
+          <input autoFocus={!first} />
+        </dialog>
+      );
+      await act(() => {
+        root.render(<App first={true} />);
+      });
+      const [a, b] = container.querySelectorAll('input');
+      expect([a.autofocus, b.autofocus]).toEqual([true, false]);
+      await act(() => {
+        root.render(<App first={false} />);
+      });
+      expect([a.autofocus, b.autofocus]).toEqual([false, true]);
+    });
+  });
+
+  describe('with Trusted Types, but no policy', () => {
+    const originals = [];
+    function requirePolicy(prototype, name) {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+      originals.push([prototype, name, descriptor]);
+      Object.defineProperty(prototype, name, {
+        configurable: true,
+        get() {
+          return this.textContent;
+        },
+        set() {
+          throw new TypeError(name + ' requires a policy.');
+        },
+      });
+    }
+    beforeEach(() => {
+      requirePolicy(Element.prototype, 'innerHTML');
+      const {get} = Object.getOwnPropertyDescriptor(
+        Node.prototype,
+        'textContent',
+      );
+      Object.defineProperty(HTMLScriptElement.prototype, 'textContent', {
+        configurable: true,
+        get,
+        set() {
+          throw new TypeError('textContent requires a policy.');
+        },
+      });
+    });
+    afterEach(() => {
+      originals.forEach(([prototype, name, descriptor]) =>
+        Object.defineProperty(prototype, name, descriptor),
+      );
+      originals.length = 0;
+      delete HTMLScriptElement.prototype.textContent;
+    });
+
+    it('can render and update a script that is only data', async () => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const render = async children => {
+        await act(() =>
+          root.render(<script type="application/json">{children}</script>),
+        );
+        return container.firstChild.firstChild
+          ? container.firstChild.firstChild.data
+          : '';
+      };
+      expect(await render('{"a":1}')).toBe('{"a":1}');
+      const script = container.firstChild;
+      expect(script.type).toBe('application/json');
+      expect(await render('{"a":2}')).toBe('{"a":2}');
+      expect(await render(null)).toBe('');
+      expect(await render('{"a":3}')).toBe('{"a":3}');
+      expect(await render('')).toBe('');
+      expect(container.firstChild).toBe(script);
+    });
+  });
+
+  it('does not run a script that was only data before', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(<script type="application/json">{'{}'}</script>),
+    );
+    const script = container.firstChild;
+    const types = [];
+    const setAttribute = script.setAttribute;
+    script.setAttribute = function (name, value) {
+      types.push(value);
+      setAttribute.call(this, name, value);
+    };
+    await act(() => root.render(<script>{'window.didRun = 1;'}</script>));
+    await act(() =>
+      root.render(
+        <script type="text/javascript">{'window.didRun = 2;'}</script>,
+      ),
+    );
+    expect(container.firstChild).toBe(script);
+    expect(script.getAttribute('type')).toBe('application/json');
+    expect(types).not.toContain('text/javascript');
+    expect(script.textContent).toBe('window.didRun = 2;');
+    document.body.removeChild(container);
+  });
 });

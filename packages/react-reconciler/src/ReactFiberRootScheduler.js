@@ -30,6 +30,7 @@ import {
   includesSyncLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
+  getLanesInSameGroups,
   getRunningActionLaneOfQueue,
   lanesOfRunningActions,
   pickArbitraryLane,
@@ -112,6 +113,9 @@ let didScheduleMicrotask_act: boolean = false;
 let mightHavePendingSyncWork: boolean = false;
 
 let isFlushingWork: boolean = false;
+
+// Whether a task did nothing because it ran in the middle of a render or commit.
+let didSkipTask: boolean = false;
 
 // The lane shared by the transitions that start in the current event. We may need
 // to know it before anything is updated.
@@ -200,7 +204,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         if (nextLanes !== NoLanes) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes);
+          performSyncWorkOnRoot(root, nextLanes, true);
         }
       } else {
         const workInProgressRoot = getWorkInProgressRoot();
@@ -220,7 +224,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         ) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes);
+          performSyncWorkOnRoot(root, nextLanes, false);
         }
       }
       root = root.next;
@@ -229,7 +233,30 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
   isFlushingWork = false;
 }
 
+// In Firefox, other tasks run while alert() or the debugger blocks the current one.
+// If that one is a render or commit, they can't do anything until it's finished.
+function shouldSkipTask(): boolean {
+  if ((getExecutionContext() & (RenderContext | CommitContext)) !== NoContext) {
+    didSkipTask = true;
+    return true;
+  }
+  return false;
+}
+
+// Rendering schedules everything again when it's finished. Effects call this.
+export function scheduleSkippedTasks(): void {
+  if (didSkipTask) {
+    didSkipTask = false;
+    ensureScheduleIsScheduled();
+  }
+}
+
 function processRootScheduleInImmediateTask() {
+  if (shouldSkipTask()) {
+    didScheduleMicrotask = false;
+    return;
+  }
+
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     // Track the currently executing event if there is one so we can ignore this
     // event when logging events.
@@ -503,6 +530,12 @@ function performWorkOnRootViaSchedulerTask(
   // This is the entry point for concurrent tasks scheduled via Scheduler (and
   // postTask, in the future).
 
+  if (shouldSkipTask()) {
+    root.callbackNode = null;
+    root.callbackPriority = NoLane;
+    return null;
+  }
+
   if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
     resetNestedUpdateFlag();
   }
@@ -572,7 +605,7 @@ function performWorkOnRootViaSchedulerTask(
   // TODO: We only check `didTimeout` defensively, to account for a Scheduler
   // bug we're still investigating. Once the bug in Scheduler is fixed,
   // we can remove this, since we track expiration ourselves.
-  performWorkOnRoot(root, lanes, didTimeout);
+  performWorkOnRoot(root, lanes, didTimeout, false);
 
   // The work loop yielded, but there may or may not be work left at the current
   // priority. Need to determine whether we need to schedule a continuation.
@@ -590,7 +623,11 @@ function performWorkOnRootViaSchedulerTask(
   return null;
 }
 
-function performSyncWorkOnRoot(root: FiberRoot, lanes: Lanes) {
+function performSyncWorkOnRoot(
+  root: FiberRoot,
+  lanes: Lanes,
+  areTransitionsEager: boolean,
+) {
   // This is the entry point for synchronous tasks that don't go
   // through Scheduler.
   const didFlushPassiveEffects = flushPendingEffects();
@@ -603,7 +640,7 @@ function performSyncWorkOnRoot(root: FiberRoot, lanes: Lanes) {
     syncNestedUpdateFlag();
   }
   const forceSync = true;
-  performWorkOnRoot(root, lanes, forceSync);
+  performWorkOnRoot(root, lanes, forceSync, areTransitionsEager);
 }
 
 const fakeActCallbackNode = {};
@@ -690,11 +727,15 @@ export function runEventHandlers<A, B, R>(
   // This is shared by all renderers, because an event handler can update more
   // than one of them.
   const prevIsInsideEventHandler = ReactSharedInternals.E;
+  // An action can dispatch an event after an `await`. The event isn't part of it.
+  const prevResumedAction = ReactSharedInternals.R;
   ReactSharedInternals.E = true;
+  ReactSharedInternals.R = null;
   try {
     return fn(a, b);
   } finally {
     ReactSharedInternals.E = prevIsInsideEventHandler;
+    ReactSharedInternals.R = prevResumedAction;
   }
 }
 
@@ -715,6 +756,25 @@ export function runQueuedAction<A, B>(
   }
 }
 
+// The lane of the action that the code that is running belongs to, or NoLane if
+// it isn't part of one, or if we don't know.
+function getCurrentActionLane(): Lane {
+  if (currentActionLane !== NoLane) {
+    return currentActionLane;
+  }
+  const resumedAction = ReactSharedInternals.R;
+  return resumedAction !== null
+    ? // It may have finished already, if nothing waited for this code, or there
+      // may be none.
+      getRunningActionLaneOfQueue(resumedAction)
+    : NoLane;
+}
+
+// Whether the code that is running could be part of any running action.
+function mayBeInUnknownAction(): boolean {
+  return !ReactSharedInternals.E && ReactSharedInternals.R === null;
+}
+
 // Until this is undone, transitions join the action that has updated this queue
 // and is still running, if there is one. This is for the functions returned by
 // useTransition: if one is called outside of an event while its own action is
@@ -723,8 +783,16 @@ export function enterActionOfQueue(queue: interface {}): boolean {
   if (currentActionLane !== NoLane || ReactSharedInternals.E) {
     return false;
   }
-  currentActionLane = getRunningActionLaneOfQueue(queue);
-  return currentActionLane !== NoLane;
+  const lane = getRunningActionLaneOfQueue(queue);
+  if (
+    ReactSharedInternals.R !== null &&
+    (getLanesInSameGroups(lane) & getCurrentActionLane()) === NoLanes
+  ) {
+    // We know that this is a different action.
+    return false;
+  }
+  currentActionLane = lane;
+  return lane !== NoLane;
 }
 
 export function exitActionOfQueue(): void {
@@ -734,10 +802,11 @@ export function exitActionOfQueue(): void {
 // The lane that a transition update would receive if something was already
 // updated in it, or NoLane if this would be the first update.
 export function peekUpdatedTransitionLane(): Lane {
-  if (currentActionLane !== NoLane) {
-    return currentActionLane;
+  const actionLane = getCurrentActionLane();
+  if (actionLane !== NoLane) {
+    return actionLane;
   }
-  if (!ReactSharedInternals.E && lanesOfRunningActions !== NoLanes) {
+  if (mayBeInUnknownAction() && lanesOfRunningActions !== NoLanes) {
     return pickArbitraryLane(lanesOfRunningActions);
   }
   return currentEventTransitionLane & currentEventUpdatedTransitionLanes;
@@ -781,12 +850,13 @@ export function requestTransitionLane(
   // TODO: Make this non-nullable. Requires a tweak to useOptimistic.
   transition: Transition | null,
 ): Lane {
-  let lane = currentActionLane;
-  if (lane === NoLane && !ReactSharedInternals.E) {
+  let lane = getCurrentActionLane();
+  if (lane === NoLane && mayBeInUnknownAction()) {
     // This is not an event handler. We may be after an `await` in an async
     // action, so the update has to be shown together with that action. There is
     // no way to tell whether that's the case, or which action it is, unless it
-    // uses the function returned by useTransition. See enterActionOfQueue.
+    // uses the function returned by useTransition or was compiled. See
+    // enterActionOfQueue and ReactCompilerRuntime.
     lane = joinRunningActions();
   }
   if (lane === NoLane) {

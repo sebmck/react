@@ -70,7 +70,6 @@ function extractEvents(
     targetInst,
     inCapturePhase ? reactName + 'Capture' : null,
     inCapturePhase ? null : reactName,
-    null,
     accumulateTargetOnly,
   );
   queueEvent(

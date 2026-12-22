@@ -54,4 +54,49 @@ describe('CachingRuntime', () => {
     expect(require('shared/isArray')).not.toBe(actual);
     expect(require('shared/isArray').default([])).toBe(true);
   });
+
+  it('finds the same mock from each file that requires it', () => {
+    jest.doMock('shared/isArray', () => ({default: () => 'mock'}));
+    const {default: isArray} = require('shared/isArray');
+    expect(isArray()).toBe('mock');
+    expect(jest.requireActual('shared/isArray').default([])).toBe(true);
+    jest.dontMock('shared/isArray');
+  });
+
+  it('runs a module again after it failed', () => {
+    let isBroken = true;
+    const {getIteratorFn} = require('shared/ReactSymbols');
+    jest.resetModules();
+    jest.doMock('shared/ReactSymbols', () => {
+      if (isBroken) {
+        throw new Error('broken');
+      }
+      return {getIteratorFn};
+    });
+    const load = () => require('shared/getComponentNameFromType').default;
+    expect(load).toThrow('broken');
+    isBroken = false;
+    expect(load()('div')).toBe('div');
+    jest.dontMock('shared/ReactSymbols');
+  });
+
+  it('keeps jsdom loaded, but not what a test changes in it', () => {
+    const first = require('jsdom');
+    const {JSDOM} = first;
+    const {Window} = jest.requireActual('jsdom/lib/jsdom/browser/Window');
+    first.JSDOM = null;
+    first.leftBy = 'first';
+    jest.resetModules();
+    const second = require('jsdom');
+    expect(second.leftBy).toBe(undefined);
+    expect(second.JSDOM).not.toBe(null);
+    // ReactJSDOM.js puts its own around it, once for each time it's required.
+    expect(second.JSDOM).not.toBe(JSDOM);
+    expect(jest.requireActual('jsdom/lib/jsdom/browser/Window').Window).toBe(
+      Window
+    );
+    expect(new second.JSDOM('<b>hi</b>').window.document.readyState).toBe(
+      'loading'
+    );
+  });
 });

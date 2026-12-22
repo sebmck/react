@@ -13,20 +13,15 @@ import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
-import {canUseDOM} from 'shared/ExecutionEnvironment';
 import {SyntheticEvent} from '../../events/SyntheticEvent';
 import isTextInputElement from '../isTextInputElement';
 import shallowEqual from 'shared/shallowEqual';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
-import getActiveElement from '../../client/getActiveElement';
 import {getNodeFromInstance} from '../../client/ReactDOMComponentTree';
 import {hasSelectionCapabilities} from '../../client/ReactInputSelection';
 import {DOCUMENT_NODE} from '../../client/HTMLNodeType';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
-
-const skipSelectionChangeEvent =
-  canUseDOM && 'documentMode' in document && document.documentMode <= 11;
 
 function registerEvents() {
   registerTwoPhaseEvent('onSelect', [
@@ -42,7 +37,7 @@ function registerEvents() {
   ]);
 }
 
-let activeElement = null;
+let activeElement: any = null;
 let activeElementInst = null;
 let lastSelection = null;
 let mouseDown = false;
@@ -62,7 +57,12 @@ function getSelection(node: any) {
   } else {
     const win =
       (node.ownerDocument && node.ownerDocument.defaultView) || window;
-    const selection = win.getSelection();
+    const root = node.getRootNode();
+    // In Chromium, the window doesn't know what's selected in a shadow root.
+    const selection =
+      typeof root.getSelection === 'function'
+        ? root.getSelection()
+        : win.getSelection();
     return {
       anchorNode: selection.anchorNode,
       anchorOffset: selection.anchorOffset,
@@ -98,13 +98,13 @@ function constructSelectEvent(
   // Ensure we have the right element, and that the user is not dragging a
   // selection (this matches native `select` event behavior). In HTML5, select
   // fires only on input and textarea thus if there's no focused element we
-  // won't dispatch.
-  const doc = getEventTargetDocument(nativeEventTarget);
-
+  // won't dispatch. Outside of a shadow root, the active element is the one that
+  // has the shadow root, so this has to look inside.
   if (
     mouseDown ||
     activeElement == null ||
-    activeElement !== getActiveElement(doc)
+    activeElement.ownerDocument !== getEventTargetDocument(nativeEventTarget) ||
+    activeElement.getRootNode().activeElement !== activeElement
   ) {
     return;
   }
@@ -182,20 +182,14 @@ function extractEvents(
       mouseDown = false;
       constructSelectEvent(dispatchQueue, nativeEvent, nativeEventTarget);
       break;
-    // Chrome and IE fire non-standard event when selection is changed (and
-    // sometimes when it hasn't). IE's event fires out of order with respect
-    // to key and input events on deletion, so we discard it.
+    // Chrome fires a non-standard event when selection is changed (and
+    // sometimes when it hasn't).
     //
     // Firefox doesn't support selectionchange, so check selection status
     // after each key entry. The selection changes after keydown and before
     // keyup, but we check on keydown as well in the case of holding down a
     // key, when multiple keydown events are fired but only one keyup is.
-    // This is also our approach for IE handling, for the reason above.
     case 'selectionchange':
-      if (skipSelectionChangeEvent) {
-        break;
-      }
-    // falls through
     case 'keydown':
     case 'keyup':
       constructSelectEvent(dispatchQueue, nativeEvent, nativeEventTarget);

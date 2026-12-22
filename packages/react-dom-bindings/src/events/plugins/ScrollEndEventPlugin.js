@@ -187,7 +187,6 @@ function extractEvents(
       targetInst,
       inCapturePhase ? 'onScrollEndCapture' : null,
       inCapturePhase ? null : 'onScrollEnd',
-      null,
       // In React onScrollEnd doesn't bubble.
       !inCapturePhase,
     ),

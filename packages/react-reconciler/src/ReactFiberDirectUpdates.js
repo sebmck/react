@@ -175,8 +175,12 @@ export function canHaveDirectUpdates(parent: Fiber): boolean {
   }
 }
 
-// Whether all props are the same, except for the children and the ref.
+// Whether all props are the same, except for the children and the ref. Whether there are
+// any children counts, because the ones that can't have some throw when they're updated.
 export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
+  if ((prevProps.children == null) !== (nextProps.children == null)) {
+    return false;
+  }
   let count = 0;
   for (const name in nextProps) {
     if (
@@ -271,6 +275,16 @@ function getStatusOfUnchanged(fiber: Fiber): DirectUpdateStatus {
   return didContextChange && mayReadChangedContext(fiber, 0)
     ? NeedsFiber
     : Unchanged;
+}
+
+// The same for something with other props that has the same children. A context can be one
+// of them. Then the parent itself is what reads it.
+function getStatusOfSameChildren(parent: Fiber): DirectUpdateStatus {
+  return didContextChange &&
+    parent.dependencies !== null &&
+    checkIfContextChanged(parent.dependencies)
+    ? NeedsFiber
+    : getStatusOfUnchangedChildren(parent);
 }
 
 // The same if only its children are unchanged.
@@ -506,22 +520,26 @@ export function canAddElement(count: number = 1): boolean {
   return addedElements <= MAX_ADDED_AT_ONCE || !canPauseRender();
 }
 
-// Something that's added runs its effects between those of its siblings.
-function pushAdded(added: Fiber, parent: Fiber): void {
-  comparedUpdates[endOfUpdates++] = added;
+function pushChangedChild(child: Fiber, parent: Fiber, change: 1 | 2): void {
+  comparedUpdates[endOfUpdates++] = child;
   comparedUpdates[endOfUpdates++] = parent;
   comparedUpdates[endOfUpdates++] = null;
-  comparedUpdates[endOfUpdates++] = Added;
+  comparedUpdates[endOfUpdates++] = change;
   comparedUpdates[endOfUpdates++] = undefined;
   comparedUpdates[endOfUpdates++] = null;
+}
+
+// Something that's added runs its effects between those of its siblings.
+function pushAdded(added: Fiber, parent: Fiber): void {
+  pushChangedChild(added, parent, Added);
   didAddDirectly = true;
   flagsOfUpdates |= HostUpdate;
 }
 
 // What a parent removes goes before everything else in it, followed by the ones that have
-// another index now. So what it adds after that can go by the index. But that's only
-// known once the list has everything in the parent. Making place for it right away would
-// move all of that again for each parent around it. So it's added at the end, in one go.
+// another index now. So what it adds after that can go by the index. If the list already
+// has something from inside of the parent, making place for it would move all of that
+// again for each parent around it. So then it's added at the end, in one go.
 type ChangedChildren = {
   // Where it goes in the list.
   position: number,
@@ -652,7 +670,7 @@ function updateChangedElement(
       didChildrenChange = true;
       plainNodes = nextPlainNodes;
     }
-  } else if (getStatusOfUnchangedChildren(fiber) !== Unchanged) {
+  } else if (getStatusOfSameChildren(fiber) !== Unchanged) {
     return NeedsFiber;
   }
   // If something below it changed, it needs the next props as well. Otherwise, it
@@ -864,7 +882,7 @@ function updateChildrenOfProps(
   nextProps: any,
 ): DirectUpdateStatus {
   return prevProps.children === nextProps.children
-    ? getStatusOfUnchangedChildren(parent)
+    ? getStatusOfSameChildren(parent)
     : updateChildren(parent, nextProps.children);
 }
 
@@ -1022,6 +1040,14 @@ function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
 
 const NONE: Array<any> = [];
 
+// Returns where the next one goes.
+function pushRemoved(removed: Array<Fiber>, parent: Fiber): number {
+  for (let i = 0; i < removed.length; i++) {
+    pushChangedChild(removed[i], parent, Removed);
+  }
+  return endOfUpdates;
+}
+
 function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
   const nextChildren = unwrapTopLevelFragment(children);
   const isList = isArray(nextChildren);
@@ -1031,7 +1057,8 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
   }
   let status: DirectUpdateStatus = Unchanged;
   let child = parent.child;
-  const start = endOfUpdates;
+  // Where the next one that's removed goes.
+  let position = endOfUpdates;
   let removed = NONE;
   let reindexed = NONE;
   for (let i = 0; i < count; i++) {
@@ -1092,6 +1119,11 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       child = existing.sibling;
       existing = null;
     }
+    if (removed !== NONE && position === endOfUpdates) {
+      position = pushRemoved(removed, parent);
+      removed = NONE;
+      status = UpdatedDirectly;
+    }
     if (existing === null) {
       if (
         !canChangeChildrenDirectly(parent) ||
@@ -1133,8 +1165,13 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
     removed.push(child);
     child = child.sibling;
   }
+  if (removed !== NONE && position === endOfUpdates) {
+    position = pushRemoved(removed, parent);
+    removed = NONE;
+    status = UpdatedDirectly;
+  }
   if (removed !== NONE || reindexed !== NONE) {
-    changedChildren.push({position: start, parent, removed, reindexed});
+    changedChildren.push({position, parent, removed, reindexed});
     return UpdatedDirectly;
   }
   return status;

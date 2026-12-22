@@ -65,7 +65,17 @@ export function createDangerousStringForStyles(styles) {
   }
 }
 
-function setValueForStyle(style, styleName, value, isRemoved) {
+// In a form, the field with the name "style" is what form.style returns.
+export function getInlineStyle(node) {
+  const style = node.style;
+  return style && style.setProperty === undefined
+    ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'style').get.call(
+        node,
+      )
+    : style;
+}
+
+export function setValueForStyle(style, styleName, value, isRemoved) {
   const isCustomProperty = styleName.indexOf('--') === 0;
   if (__DEV__) {
     if (!isCustomProperty && !isRemoved) {
@@ -119,7 +129,7 @@ export function setValueForStyles(node, styles, prevStyles) {
     }
   }
 
-  const style = node.style;
+  const style = getInlineStyle(node);
 
   if (prevStyles != null) {
     if (__DEV__) {

@@ -167,6 +167,86 @@ describe('ReactStrictMode', () => {
           // 'B: useEffect mount',
         ]);
       });
+
+      it('should support nested strict mode in an update', async () => {
+        function Wrapper({children}) {
+          return children;
+        }
+        const strict = (
+          <React.StrictMode key="strict">
+            <Component label="B" />
+          </React.StrictMode>
+        );
+        const layouts = [
+          // It doesn't matter if something else mounts around it.
+          strict,
+          <Wrapper key="wrapper">{strict}</Wrapper>,
+          <div key="div">{strict}</div>,
+          <React.Fragment key="fragment">{strict}</React.Fragment>,
+          <React.Suspense key="suspense">{strict}</React.Suspense>,
+          <Wrapper key="nested">
+            <React.StrictMode>{strict}</React.StrictMode>
+          </Wrapper>,
+        ];
+        for (let i = 0; i < layouts.length; i++) {
+          const layout = layouts[i];
+          const root = ReactDOMClient.createRoot(document.createElement('div'));
+          await act(() => root.render(<div />));
+          log = [];
+          await act(() =>
+            root.render(
+              <div>
+                <Wrapper>
+                  <Component label="A" />
+                  {layout}
+                </Wrapper>
+              </div>,
+            ),
+          );
+          expect(log.filter(entry => !entry.endsWith('render'))).toEqual([
+            'A: useLayoutEffect mount',
+            'B: useLayoutEffect mount',
+            'A: useEffect mount',
+            'B: useEffect mount',
+            'B: useLayoutEffect unmount',
+            'B: useEffect unmount',
+            'B: useLayoutEffect mount',
+            'B: useEffect mount',
+          ]);
+        }
+      });
+
+      it('should run effects of nested strict mode twice when an Activity appears', async () => {
+        function App({mode}) {
+          return (
+            <React.Activity mode={mode}>
+              <Component label="A" />
+              <React.StrictMode>
+                <Component label="B" />
+              </React.StrictMode>
+              <React.Activity mode="hidden">
+                <React.StrictMode>
+                  <Component label="C" />
+                </React.StrictMode>
+              </React.Activity>
+            </React.Activity>
+          );
+        }
+        const root = ReactDOMClient.createRoot(document.createElement('div'));
+        await act(() => root.render(<App mode="hidden" />));
+        log = [];
+        await act(() => root.render(<App mode="visible" />));
+        expect(log.filter(entry => !entry.endsWith('render'))).toEqual([
+          'A: useLayoutEffect mount',
+          'B: useLayoutEffect mount',
+          'A: useEffect mount',
+          'B: useEffect mount',
+          'B: useLayoutEffect unmount',
+          'B: useEffect unmount',
+          'B: useLayoutEffect mount',
+          'B: useEffect mount',
+        ]);
+      });
     }
   });
 });

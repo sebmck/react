@@ -577,6 +577,9 @@ export function includesOnlyNonUrgentLanes(lanes: Lanes): boolean {
     SyncLane | InputContinuousLane | DefaultLane | GestureLane;
   return (lanes & UrgentLanes) === NoLanes;
 }
+export function getTransitionLanes(lanes: Lanes): Lanes {
+  return lanes & TransitionLanes;
+}
 export function includesOnlyTransitions(lanes: Lanes): boolean {
   return (lanes & TransitionLanes) === lanes;
 }
@@ -830,7 +833,8 @@ export type LaneInstance = {
   +lane: Lane,
   holds: number,
   storage: LaneStorage | null,
-  // The queues that have received an update in this lane.
+  // The queues that have received an update in this lane, and the transitions of
+  // the actions that started in it.
   queues: WeakSet<interface {}> | Set<interface {}> | null,
   group: LaneGroup,
   // Resolves when no action in the group is running anymore. Only created if
@@ -1021,7 +1025,7 @@ export function getLaneInstancesOfRunningActions(
 }
 
 // Returns the given lanes and all lanes that are in a group with them.
-function getLanesInSameGroups(lanes: Lanes): Lanes {
+export function getLanesInSameGroups(lanes: Lanes): Lanes {
   let allLanes = lanes;
   let lanesInGroups = lanes & combinedLanes;
   while (lanesInGroups !== NoLanes) {

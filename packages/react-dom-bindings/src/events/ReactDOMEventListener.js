@@ -130,6 +130,24 @@ export function dispatchEvent(
   nativeEvent: AnyNativeEvent,
 ): void {
   if (!_enabled) {
+    if (domEventName === 'load') {
+      // Some browsers load an empty iframe right when it's inserted. The component
+      // didn't mount yet then, so this waits until the commit is done.
+      const target = nativeEvent.target;
+      queueMicrotask(() => {
+        // Chromium removes the target once the browser has dispatched the event.
+        Object.defineProperty(nativeEvent, 'target', {
+          configurable: true,
+          value: target,
+        });
+        dispatchEvent(
+          domEventName,
+          eventSystemFlags,
+          targetContainer,
+          nativeEvent,
+        );
+      });
+    }
     return;
   }
 

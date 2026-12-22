@@ -133,6 +133,30 @@ describe('ReactDOM unknown attribute', () => {
       });
     });
 
+    // https://github.com/react/react/issues/38330
+    it('warns once for an empty string in credentialless', async () => {
+      const el = document.createElement('div');
+      const root = ReactDOMClient.createRoot(el);
+
+      await act(() => {
+        root.render(<iframe credentialless="" />);
+      });
+      assertConsoleErrorDev([
+        'Received an empty string for a boolean attribute `credentialless`. ' +
+          'This will treat the attribute as if it were false. ' +
+          'Either pass `false` to silence this warning, or ' +
+          'pass `true` if you used an empty string in earlier versions of React to indicate this attribute is true.\n' +
+          '    in iframe (at **)',
+      ]);
+
+      expect(el.firstChild.getAttribute('credentialless')).toBe(null);
+
+      // The warning is only printed once.
+      await act(() => {
+        root.render(<iframe credentialless="" />);
+      });
+    });
+
     it('passes through strings', async () => {
       await testUnknownAttributeAssignment('a string', 'a string');
     });
@@ -181,6 +205,23 @@ describe('ReactDOM unknown attribute', () => {
       await expect(test).rejects.toThrow(new TypeError('prod message'));
       assertConsoleErrorDev([
         'The provided `unknown` attribute is an unsupported type TemporalLike.' +
+          ' This value must be coerced to a string before using it here.\n' +
+          '    in div (at **)',
+      ]);
+    });
+
+    // Regression test for https://github.com/react/react/issues/37881
+    it('warns about an object without a prototype that throws', async () => {
+      const error = new TypeError('prod message');
+      const value = Object.create(null);
+      value.valueOf = () => {
+        throw error;
+      };
+      const test = () => testUnknownAttributeAssignment(value, null);
+
+      await expect(test).rejects.toThrow(error);
+      assertConsoleErrorDev([
+        'The provided `unknown` attribute is an unsupported type Object.' +
           ' This value must be coerced to a string before using it here.\n' +
           '    in div (at **)',
       ]);

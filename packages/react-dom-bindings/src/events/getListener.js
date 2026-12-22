@@ -43,9 +43,11 @@ export default function getListener(
   // $FlowFixMe[invalid-computed-prop]
   const listener = props[registrationName];
   if (
-    props.disabled &&
+    listener != null &&
     isInteractive(inst.type) &&
-    mouseEventPropPattern.test(registrationName)
+    mouseEventPropPattern.test(registrationName) &&
+    // A fieldset can disable it too.
+    (props.disabled || stateNode.matches(':disabled'))
   ) {
     return null;
   }

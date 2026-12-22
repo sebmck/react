@@ -524,7 +524,9 @@ export function readContextDuringReconciliation<T>(
   context: ReactContext<T>,
   renderLanes: Lanes,
 ): T {
-  if (currentlyRenderingFiber === null) {
+  // A component has read some already. Everything else isn't rendered, so this can still be
+  // about what read a context before it.
+  if (currentlyRenderingFiber !== consumer) {
     prepareToReadContext(consumer, renderLanes);
   }
   return readContextForConsumer(consumer, context);

@@ -659,6 +659,8 @@ export function createElement(type, config, children) {
     if (__DEV__) {
       if (
         !didWarnAboutOldJSXRuntime &&
+        // Spreading only a condition passes the condition itself, like `false`.
+        typeof config === 'object' &&
         '__self' in config &&
         // Do not assume this is the result of an oudated JSX transform if key
         // is present, because the modern JSX transform sometimes outputs

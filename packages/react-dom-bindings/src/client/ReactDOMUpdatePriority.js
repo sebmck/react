@@ -32,12 +32,17 @@ export function getCurrentUpdatePriority(): EventPriority {
   return ReactDOMSharedInternals.p; /* currentUpdatePriority */
 }
 
+// Tests can remove the DOM while React still has something scheduled.
+export function getWindowEvent(): void | Event {
+  return typeof window === 'undefined' ? undefined : window.event;
+}
+
 export function resolveUpdatePriority(): EventPriority {
   const updatePriority = ReactDOMSharedInternals.p; /* currentUpdatePriority */
   if (updatePriority !== NoEventPriority) {
     return updatePriority;
   }
-  const currentEvent = window.event;
+  const currentEvent = getWindowEvent();
   if (currentEvent === undefined) {
     return DefaultEventPriority;
   }

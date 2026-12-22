@@ -732,6 +732,53 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('updates a context that is used as a child', async () => {
+    const Context = React.createContext('none');
+    const Other = React.createContext('none');
+    const list = ['in a list: ', Context];
+    const App = ({value}) => (
+      <Context value={value}>
+        <section>
+          <p>{Context}</p>
+          <i title="same">{list}</i>
+          <React.StrictMode>{Context}</React.StrictMode>
+          <Other value="other">{Context}</Other>
+          <React.Suspense>{Context}</React.Suspense>
+          <Context value={value + ' inside'}>{Context}</Context>
+        </section>
+      </Context>
+    );
+    const values = ['a', 'b', 'c'];
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      await render(<App value={value} />);
+      expect(container.innerHTML).toBe(
+        `<section><p>${value}</p><i title="same">in a list: ${value}</i>` +
+          `${value}${value}${value}${value} inside</section>`,
+      );
+    }
+  });
+
+  it('updates every element that has the same context as a child', async () => {
+    const Context = React.createContext('none');
+    // These are never created again, so only the context says that they changed.
+    const first = <p>{Context}</p>;
+    const second = <i>{Context}</i>;
+    const App = ({value}) => (
+      <Context value={value}>
+        <div>
+          {first}
+          {second}
+          <>{Context}</>
+        </div>
+      </Context>
+    );
+    await render(<App value="a" />);
+    expect(container.innerHTML).toBe('<div><p>a</p><i>a</i>a</div>');
+    await render(<App value="b" />);
+    expect(container.innerHTML).toBe('<div><p>b</p><i>b</i>b</div>');
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
@@ -924,6 +971,60 @@ describe('ReactDOMDirectUpdates', () => {
     expect(list.textContent).toBe(expected.join(''));
     expect(reads()).toBeGreaterThan(0);
     expect(reads()).toBeLessThan(20);
+  });
+
+  it('uses the same insertion point for a group that expands and moves', async () => {
+    const ids = Array.from({length: 300}, (_, i) => i);
+    const App = ({open, tail}) => (
+      <dl>
+        {(open ? ids.slice().reverse() : ids).map(id => (
+          <React.Fragment key={id}>
+            <dt>{id}</dt>
+            {open && <dd>details</dd>}
+          </React.Fragment>
+        ))}
+        {tail && <dt key="end">end</dt>}
+      </dl>
+    );
+
+    for (let t = 0; t < 2; t++) {
+      const tail = t === 0;
+      await render(<App open={false} tail={tail} />);
+      const list = container.firstChild;
+      const titles = Array.from(list.children);
+      const key = Object.keys(list).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      // The first insertion is before any group moves. Count how many
+      // later searches pass through a group near the end.
+      let reads;
+      const method = tail ? 'insertBefore' : 'appendChild';
+      const insert = list[method];
+      const spy = jest.spyOn(list, method).mockImplementationOnce(function (
+        ...args
+      ) {
+        let group = list[key].alternate.child.child;
+        for (let i = 0; i < 250; i++) {
+          group = group.sibling;
+        }
+        reads = countSiblingReads(group);
+        return insert.apply(this, args);
+      });
+      try {
+        await render(<App open={true} tail={tail} />);
+      } finally {
+        spy.mockRestore();
+      }
+      let node = list.firstChild;
+      for (let i = ids.length - 1; i >= 0; i--) {
+        expect(node).toBe(titles[i]);
+        expect(node.nextSibling.textContent).toBe('details');
+        node = node.nextSibling.nextSibling;
+      }
+      expect(node).toBe(tail ? titles[ids.length] : null);
+      expect(reads()).toBeGreaterThan(0);
+      expect(reads()).toBeLessThan(20);
+    }
   });
 
   it('finds the place of many removed children without starting over', async () => {
@@ -1829,5 +1930,26 @@ describe('ReactDOMDirectUpdates', () => {
       '<div><section><p><b>1</b></p></section><section></section>' +
         '<section><b>1</b></section></div>',
     );
+  });
+
+  it('throws if an element that cannot have children gets some', async () => {
+    async function checkElement(props, noChildren) {
+      const testRoot = ReactDOMClient.createRoot(document.createElement('div'));
+      const show = children =>
+        act(() =>
+          testRoot.render(
+            <section>{React.createElement('br', props, children)}</section>,
+          ),
+        );
+      await show(noChildren);
+      await expect(show(<b />)).rejects.toThrow(
+        'br is a void element tag and must neither have',
+      );
+    }
+    // It has a fiber with a ref, and none without.
+    await checkElement({ref: () => {}}, null);
+    await checkElement({ref: () => {}}, undefined);
+    await checkElement({}, null);
+    await checkElement({}, undefined);
   });
 });

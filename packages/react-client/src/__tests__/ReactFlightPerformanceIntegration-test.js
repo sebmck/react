@@ -117,5 +117,71 @@ describe.each(['webpack', 'turbopack'])(
         });
       });
     });
+
+    it.each(['errored', 'aborted'])(
+      'does not measure an %s component that ended before the client started',
+      async outcome => {
+        let reject;
+        const promise = new Promise((_, r) => (reject = r));
+        async function Page() {
+          await promise;
+        }
+        const {Suspense} = React;
+        const stream = await serverAct(() =>
+          server.renderToReadableStream(
+            <div>
+              <Suspense>
+                <Page />
+              </Suspense>
+            </div>,
+            {},
+            {onError() {}},
+          ),
+        );
+        if (outcome === 'errored') {
+          await serverAct(() => reject(new Error('redirect')));
+        }
+
+        // Pretend that the clock of the server is behind.
+        const reader = stream.getReader();
+        const decoder = new TextDecoder();
+        const encoder = new TextEncoder();
+        let closed = false;
+        const lateStream = new ReadableStream({
+          async start(controller) {
+            while (!closed) {
+              const {done, value} = await reader.read();
+              if (closed) {
+                return;
+              }
+              if (done) {
+                controller.close();
+                return;
+              }
+              controller.enqueue(
+                encoder.encode(
+                  decoder
+                    .decode(value)
+                    .replace(/:N([\d.]+)/, (_, n) => ':N' + (n - 100000)),
+                ),
+              );
+              if (outcome === 'aborted') {
+                setTimeout(() => {
+                  closed = true;
+                  controller.error(new Error('navigated away'));
+                });
+              }
+            }
+          },
+        });
+        await serverAct(async () => {
+          await client.createFromReadableStream(lateStream);
+          await new Promise(resolve => setTimeout(resolve, 10));
+        });
+
+        const ends = measure.mock.calls.map(([, options]) => options.end);
+        expect(ends.filter(end => !(end >= 0))).toEqual([]);
+      },
+    );
   },
 );

@@ -441,4 +441,17 @@ describe('ReactCreateElement', () => {
     // prop is present.
     React.createElement('div', {key: 'foo', __self: this});
   });
+
+  it('ignores props that are only the result of a condition', () => {
+    // This is what the old JSX transform passes for <div {...(false && {id: 1})} />.
+    const allConfigs = [false, true, 0, '', null, undefined];
+    for (let i = 0; i < allConfigs.length; i++) {
+      const config = allConfigs[i];
+      const element = React.createElement('div', config, 'child');
+      expect(element.props).toEqual({children: 'child'});
+      expect(React.cloneElement(element, config).props).toEqual({
+        children: 'child',
+      });
+    }
+  });
 });
