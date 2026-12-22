@@ -92,7 +92,7 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 
 They're the stable channel of React 19.3.0. Always use both from the same [release](https://github.com/sebmck/react/releases). `React.version` shows which one you have.
 
-**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. That doesn't include DevTools, which [crash often](#known-gaps) and don't affect an app if you don't use them. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
+**When we make a release**, from the next one on: React's tests have to pass in every channel, apart from a few [known failures](#known-failures). Random apps have to behave the same as with React today, and we can't know of any bug that would affect an app. If someone finds one later, the fix is in the next release. [Known gaps](#known-gaps) has what's slower or not tested yet.
 
 **DevTools are different on this branch.** The React DevTools extension you have installed would show the wrong components, and it could even break the page. With this release, turn it off. From the next one on, it says that this React isn't supported. DevTools have to be built from this branch too, see [their README](packages/react-devtools-extensions/README.md#local-development).
 
@@ -259,19 +259,17 @@ How well it behaves:
 | Bundle size | 🧪 The largest part that's left is about 2 KB in the reconciler, and it's being tested |
 | Remove the code for very old browsers, 1.2 KB | 🔨 Written, its tests are next |
 | Remove what's only for Meta: extra builds, flags, tests and features | 🔨 Being built |
-| Lists: adding the first element to every row, and rows that switch to another type of element | 🔨 Being built |
+| Lists: rows that switch to another type of element | 🔨 Being built |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
-| DevTools that don't crash | 🧪 Half of it is merged, the rest is being tested |
-| An API for DevTools, so that they don't read or change fibers | 💤 Planned, after the crash |
+| An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
 | Updates after an `await` belong to their action in compiled code | 🔨 The compiler's part works. React's part is being built |
 
 ### Known gaps
 
-- **Two cases got slower with elements without fibers,** and we're fixing them. Adding the first element to every row of a long list takes 18.5 ms instead of 13.4, and hydrating a second time in the same page 19.2 instead of 16.8.
+- **Adding the first element to every row of a long list** got slower with elements without fibers. It's faster than before in the version that's being tested now, 10.1 instead of 12.4 ms.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **DevTools on this branch crash often,** and we're fixing it. In 162 of 200 random apps they had an error, because they can't always tell which children an element had before. Seven of their own tests fail because of it.
 - **Small updates inside of a page are slower than in React today,** and we're fixing it. Each level above the change gets a temporary fiber. Setting state in 100 places that are 10 levels deep takes 0.21 ms instead of 0.15, 10,000 components that each set their state 3.5 instead of 2.6, and a context that 10,000 components read 2.9 instead of 2.3. In one long list it's the other way around: 100 of 4,000 rows take 0.06 instead of 0.17.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox** haven't been tested at all, only Chromium.
@@ -553,8 +551,6 @@ One test of React fails, not because of this branch, and it's about to be remove
 | Test | What goes wrong |
 | --- | --- |
 | `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
-
-Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
 ## 🔧 Tooling
 
