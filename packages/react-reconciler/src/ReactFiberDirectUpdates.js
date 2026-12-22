@@ -18,7 +18,11 @@ import type {EarlyRender} from './ReactFiberEarlyRender';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
-import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
+import {
+  enableCPUSuspense,
+  enableOptimisticKey,
+  enableSuspenseThrottleConfig,
+} from 'shared/ReactFeatureFlags';
 import shallowEqual from 'shared/shallowEqual';
 import {
   REACT_ELEMENT_TYPE,
@@ -956,8 +960,8 @@ function updateBoundary(
     !showsContent(fiber) ||
     includesSomeLane(fiber.lanes, renderLanes) ||
     nextProps.mode === 'hidden' ||
-    nextProps.defer === true ||
-    nextProps.unstable_throttle !== undefined
+    (enableCPUSuspense && nextProps.defer === true) ||
+    (enableSuspenseThrottleConfig && nextProps.unstable_throttle !== undefined)
   ) {
     return NeedsFiber;
   }

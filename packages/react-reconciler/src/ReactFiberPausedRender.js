@@ -18,6 +18,7 @@ import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
+  enableSuspenseThrottleConfig,
 } from 'shared/ReactFeatureFlags';
 
 import is from 'shared/objectIs';
@@ -279,7 +280,6 @@ export function getAttempt(): PausedRender {
       entangledLanes: NoLanes,
       skippedLanes: NoLanes,
       deferredLane: NoLane,
-      revealTimes: null,
       startedAt: lastChange,
       renderedAt: new WeakMap(),
       deletions: new Map(),
@@ -293,9 +293,12 @@ export function getAttempt(): PausedRender {
       memoCaches: new WeakMap(),
       replacedWork: new Set(),
       mustStartOver: false,
-    };
+    } as any;
+    if (enableSuspenseThrottleConfig) {
+      (attempt as any).revealTimes = null;
+    }
   }
-  return attempt;
+  return attempt as any;
 }
 
 const NoChanges: NodeChanges = {self: 0, below: 0};
