@@ -21,12 +21,6 @@ import type * as ESTree from 'estree';
 import * as FlowParser from 'flow-parser';
 import {isDeepStrictEqual} from 'util';
 import type {ParseResult} from '@babel/parser';
-import {
-  eprh_enableUseKeyedStateCompilerLint,
-  eprh_enableVerboseNoSetStateInEffectCompilerLint,
-  eprh_enableExhaustiveEffectDependenciesCompilerLint,
-} from 'shared/ReactFeatureFlags';
-
 // Pattern for component names: starts with uppercase letter
 const COMPONENT_NAME_PATTERN = /^[A-Z]/;
 // Pattern for hook names: starts with 'use' followed by uppercase letter or digit
@@ -141,13 +135,6 @@ const COMPILER_OPTIONS: PluginOptions = {
     validateNoCapitalizedCalls: [],
     validateHooksUsage: true,
     validateNoDerivedComputationsInEffects: true,
-
-    // Experimental options controlled by ReactFeatureFlags
-    enableUseKeyedState: eprh_enableUseKeyedStateCompilerLint,
-    enableVerboseNoSetStateInEffect:
-      eprh_enableVerboseNoSetStateInEffectCompilerLint,
-    validateExhaustiveEffectDependencies:
-      eprh_enableExhaustiveEffectDependenciesCompilerLint,
   },
 };
 

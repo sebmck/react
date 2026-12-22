@@ -45,13 +45,5 @@ export const enableSchedulingProfiler: boolean =
 export const enableProfilerCommitHooks = __PROFILE__;
 export const enableProfilerNestedUpdatePhase = __PROFILE__;
 export const enableUpdaterTracking = __PROFILE__;
-export const eprh_enableUseKeyedStateCompilerLint: boolean = false;
-export const eprh_enableVerboseNoSetStateInEffectCompilerLint: boolean = false;
-export const eprh_enableExhaustiveEffectDependenciesCompilerLint:
-  | 'off'
-  | 'all'
-  | 'extra-only'
-  | 'missing-only' = 'off';
-
 // Verify that this fork exports the same flags as the shared implementation.
 null as any as ExportsType as FeatureFlagsType as ExportsType;
