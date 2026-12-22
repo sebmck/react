@@ -47,7 +47,9 @@ import {
   getEarlyRender,
   getEarlyRenderedProps,
   isEarlyRenderedType,
+  forgetUpdate,
   keepMounts,
+  keepUpdate,
   needsFiberAfterRender,
   releaseWork,
   renderEarly,
@@ -832,6 +834,7 @@ function updateComponent(
       : updateChildren(fiber, children);
   if (status > UpdatedDirectly) {
     connectEarlyWork(fiber, work);
+    keepUpdate(work);
     return status;
   }
   if (children === DidBailOut) {
@@ -839,6 +842,7 @@ function updateComponent(
     work.dependencies = fiber.dependencies;
   }
   disconnectEarlyWork(fiber, work);
+  forgetUpdate(work);
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 
@@ -1527,6 +1531,7 @@ function keepEarlyRenders(first: ListedUpdate | null): void {
   for (let update = first; update !== null; update = update.next) {
     if (update.work !== null) {
       connectWork(update.fiber, update.work);
+      keepUpdate(update.work);
     }
     if (update.change === Added) {
       keepMounts(update.fiber);
@@ -1541,21 +1546,28 @@ export type OutdatedChildren = Map<Fiber, {props: any, ref: any}>;
 // that, or null if there are none. The others stay updated.
 export function takeOutdatedUpdates(
   workInProgress: Fiber,
-  // Whether something in a child, or the child itself, changed.
-  isOutdated: (child: Fiber) => boolean,
+  isOutdated: (update: ListedUpdate) => boolean,
 ): OutdatedChildren | null {
   const permanentParent = workInProgress.alternate;
   const outdatedChildren: OutdatedChildren = new Map();
   let update = getFirstUpdate(workInProgress);
+  for (let other = update; other !== null; other = other.next) {
+    const {child} = other;
+    if (!outdatedChildren.has(child) && isOutdated(other)) {
+      outdatedChildren.set(child, {
+        props: child.memoizedProps,
+        ref: child.ref,
+      });
+    }
+  }
+  if (outdatedChildren.size === 0) {
+    return null;
+  }
   let first: ListedUpdate | null = null;
   let previous: ListedUpdate | null = null;
   while (update !== null) {
     const {fiber, child, next, work} = update;
-    let outdated = outdatedChildren.get(child);
-    if (outdated === undefined && isOutdated(child)) {
-      outdated = {props: child.memoizedProps, ref: child.ref};
-      outdatedChildren.set(child, outdated);
-    }
+    const outdated = outdatedChildren.get(child);
     // Otherwise it was removed since, or something around it was.
     const isThere = child.return === permanentParent;
     if (outdated !== undefined) {
@@ -1585,7 +1597,7 @@ export function takeOutdatedUpdates(
   } else {
     clearDirectUpdates(workInProgress);
   }
-  return outdatedChildren.size > 0 ? outdatedChildren : null;
+  return outdatedChildren;
 }
 
 // The children that something in the list is in, or null if there's no list.
