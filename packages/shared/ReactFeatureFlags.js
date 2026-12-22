@@ -8,37 +8,6 @@
  */
 
 // -----------------------------------------------------------------------------
-// Land or remove (zero effort)
-//
-// Flags that can likely be deleted or landed without consequences
-// -----------------------------------------------------------------------------
-
-// None
-
-// -----------------------------------------------------------------------------
-// Killswitch
-//
-// Flags that exist solely to turn off a change in case it causes a regression
-// when it rolls out to prod. We should remove these as soon as possible.
-// -----------------------------------------------------------------------------
-
-// None
-
-// -----------------------------------------------------------------------------
-// Land or remove (moderate effort)
-//
-// Flags that can be probably deleted or landed, but might require extra effort
-// like migrating internal callers or performance testing.
-// -----------------------------------------------------------------------------
-
-// -----------------------------------------------------------------------------
-// Slated for removal in the future (significant effort)
-//
-// These are experiments that didn't work out, and never shipped, but we can't
-// delete from the codebase until we migrate internal callers.
-// -----------------------------------------------------------------------------
-
-// -----------------------------------------------------------------------------
 // Ongoing experiments
 //
 // These are features that we're either actively exploring or are reasonably
@@ -96,7 +65,6 @@ export const enableOptimisticKey: boolean = true;
 
 export const enableCPUSuspense = __EXPERIMENTAL__;
 
-// Test in www before enabling in open source.
 // Enables DOM-server to stream its instruction set as data-attributes
 // (handled with an MutationObserver) instead of inline-scripts
 export const enableFizzExternalRuntime = __EXPERIMENTAL__;
@@ -112,7 +80,7 @@ export const enableConditionalUseWarning: boolean = true;
 // -----------------------------------------------------------------------------
 
 // TODO: Anything that's set to `true` in this section should either be cleaned
-// up (if it's on everywhere, including Meta and RN builds) or moved to a
+// up (if it's on everywhere, including React Native builds) or moved to a
 // different section of this file.
 
 // const __NEXT_MAJOR__ = __EXPERIMENTAL__;
@@ -122,20 +90,6 @@ export const enableMoveBefore: boolean = false;
 
 // Disabled caching behavior of `react/cache` in client runtimes.
 export const disableClientCache: boolean = !__EXPERIMENTAL__;
-
-// -----------------------------------------------------------------------------
-// Chopping Block
-//
-// Planned feature deprecations and breaking changes. Sorted roughly in order of
-// when we plan to enable them.
-// -----------------------------------------------------------------------------
-
-// -----------------------------------------------------------------------------
-// React DOM Chopping Block
-//
-// Similar to main Chopping Block but only flags related to React DOM. These are
-// grouped because we will likely batch all of them into a single major release.
-// -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
 // Debugging and DevTools

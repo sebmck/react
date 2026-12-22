@@ -76,11 +76,8 @@ export function setEventReplaying(implementation: EventReplaying): void {
   eventReplaying = implementation;
 }
 
-// TODO: can we stop exporting these?
 let _enabled: boolean = true;
 
-// This is exported in FB builds for use by legacy FB layer infra.
-// We'd like to remove this but it's not clear if this is safe.
 export function setEnabled(enabled: ?boolean): void {
   _enabled = !!enabled;
 }
