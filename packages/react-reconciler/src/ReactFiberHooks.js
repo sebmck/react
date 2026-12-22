@@ -3343,8 +3343,11 @@ function startTransition<S>(
   // diverges; for example, both an optimistic update and this one should
   // share the same lane.
   ReactSharedInternals.T = currentTransition;
-  const prevActionLane = enterActionOfQueue(queue);
-  dispatchOptimisticSetState(fiber, false, queue, pendingState);
+  // If this continues an action that is running, it's pending already.
+  const isContinuation = enterActionOfQueue(queue);
+  if (!isContinuation) {
+    dispatchOptimisticSetState(fiber, false, queue, pendingState);
+  }
 
   try {
     const returnValue = callback();
@@ -3384,7 +3387,9 @@ function startTransition<S>(
         thenableForFinishedState as any,
         requestUpdateLane(fiber),
       );
-    } else {
+    } else if (!isContinuation) {
+      // The action that this continues sets this state when it has finished. If
+      // it fails, that has to be the last update, or else the error is lost.
       dispatchSetStateInternal(
         fiber,
         queue,
@@ -3408,7 +3413,9 @@ function startTransition<S>(
       requestUpdateLane(fiber),
     );
   } finally {
-    exitActionOfQueue(prevActionLane);
+    if (isContinuation) {
+      exitActionOfQueue();
+    }
     setCurrentUpdatePriority(previousPriority);
 
     if (prevTransition !== null && currentTransition.types !== null) {
