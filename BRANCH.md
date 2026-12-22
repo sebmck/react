@@ -319,7 +319,7 @@ How well it behaves:
 | --- | --- |
 | Don't start a page over while someone types in the same component | 🧪 Reviewed, and in its last test. A page with 240 rows with `memo` renders 240 of them instead of 1,414 until it's open. Without `memo`, each key still renders every finished row again, like in React today |
 | Change a few rows of a long list without fibers | 🧪 Reviewed. Removing 1 of 2,000 rows takes 26% less work than with React today, and 31% less the first time. Until now it was more |
-| Need less memory on ordinary pages too, not only in long lists | 🧪 In 10 of 11 kinds of pages and lists, it takes about as much as with React today or less, for example 2.70 MB after 200 updates in an ordinary page. After going through 20 pages, it's still 6% more. It's being reviewed |
+| Need less memory on ordinary pages too, not only in long lists | 🔨 Works, and an ordinary page takes 2.66 MB instead of 2.75 after 200 updates. React today takes 2.62. But it adds 0.55 KB to the bundle, so we're keeping only the parts that save the most |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
 | Make the bundle smaller, above all in real apps | 🔨 With Vite 8, apps made with react-admin, antd and tldraw are 6.7 to 7.5 KB larger than with React today. We're finding out where that comes from |
@@ -327,7 +327,6 @@ How well it behaves:
 | Hydrate while the HTML is still arriving, instead of throwing the page away ([react/react#37321](https://github.com/react/react/issues/37321)) | 🧪 Reviewed, and about to be merged. Of 240 pages that load slowly, React today throws away 36 in Chromium and 120 in Firefox for no reason. Now it's none |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
 | Element templates: with a compiler, React only compares values | 🧪 Works, also with components and lists inside, and is being reviewed. 10,000 rows mount in 11.1 ms instead of 18.2, and update in 3.6 instead of 6.6. It costs every app 0.54 KB, also those without a compiler, so we may wait with it until one can be used |
-| One way to update instead of two, for less code and a faster first time | 🔨 An experiment. Updates without fibers and normal renders compare children in nearly the same way |
 | More realistic benchmarks | 🔨 Being built |
 
 ### Known gaps
@@ -340,7 +339,7 @@ How well it behaves:
 - **New components can get each other's state.** If an update adds the same element several times and one of them needs a fiber, for example for a Suspense boundary, a number that each creates in `useState` can show up in another order. The fix is reviewed.
 - **A transition can finish twice** in a `SuspenseList` that reveals its rows together, and the second time starts a view transition with nothing in it. It's rare, and we're looking for the cause.
 - Hydrating a `SuspenseList` still renders its rows twice.
-- Two loops compare children in nearly the same way, and the list has its own code for the commit. We're [trying to have one](#in-progress).
+- Two loops compare children in nearly the same way, and the list has its own code for the commit. [One loop for both](#-ideas) made deep trees slower.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
 - **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50.
 - **React Native** was only tested with its test suites, not in an app.
@@ -472,6 +471,7 @@ Didn't work out:
 | Start a render at the component that changed | The way down only takes about 10 µs in a normal app, and it would need another way to commit |
 | Remember what components returned, and render from that | It creates all DOM nodes again, so it isn't faster |
 | Clear a list in one step | No difference if every row is still cleaned up |
+| One function to compare children, for updates with and without fibers | 0.3 KB smaller, but components deep inside each other took 5 to 16% more instructions, because V8 no longer made one loop of it |
 | One loop to compare children, instead of one for a node with a fiber and one for what's in it | Only 19 bytes smaller, for more branches in the hottest loop |
 | Compare all props of a child with `shallowEqual` | 63 bytes smaller, but 4.2% more instructions when 10,000 components update their own state |
 | Decide once per render whether moves are animated | 57 bytes smaller, but a transition over 2,000 rows took 3.2 instead of 2.9 ms if there was a ViewTransition anywhere else |
