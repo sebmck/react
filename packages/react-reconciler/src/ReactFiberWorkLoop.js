@@ -4316,6 +4316,26 @@ function flushLayoutEffects(): void {
   pendingEffectsStatus = PENDING_AFTER_MUTATION_PHASE;
 }
 
+function runViewTransitionEvents(
+  transition: RunningViewTransition | null,
+): void {
+  const pendingEvents = pendingViewTransitionEvents;
+  const types = pendingTransitionTypes || [];
+  pendingTransitionTypes = null;
+  if (pendingEvents !== null) {
+    pendingViewTransitionEvents = null;
+    if (transition !== null) {
+      for (let i = 0; i < pendingEvents.length; i++) {
+        const viewTransitionEvent = pendingEvents[i];
+        const cleanup = viewTransitionEvent(types);
+        if (cleanup !== undefined) {
+          addViewTransitionFinishedListener(transition, cleanup);
+        }
+      }
+    }
+  }
+}
+
 function flushSpawnedWork(): void {
   if (
     pendingEffectsStatus !== PENDING_SPAWNED_WORK &&
@@ -4447,25 +4467,7 @@ function flushSpawnedWork(): void {
     // to start animating any pseudo-elements. We do this before flushing any passive
     // effects or spawned sync work since this is still part of the previous commit.
     // Even though conceptually it's like its own task between layout effets and passive.
-    const pendingEvents = pendingViewTransitionEvents;
-    let pendingTypes = pendingTransitionTypes;
-    pendingTransitionTypes = null;
-    if (pendingEvents !== null) {
-      pendingViewTransitionEvents = null;
-      if (pendingTypes === null) {
-        // Normalize the type. This is lazily created only for events.
-        pendingTypes = [];
-      }
-      if (committedViewTransition !== null) {
-        for (let i = 0; i < pendingEvents.length; i++) {
-          const viewTransitionEvent = pendingEvents[i];
-          const cleanup = viewTransitionEvent(pendingTypes);
-          if (cleanup !== undefined) {
-            addViewTransitionFinishedListener(committedViewTransition, cleanup);
-          }
-        }
-      }
-    }
+    runViewTransitionEvents(committedViewTransition);
   }
 
   // If the passive effects are the result of a discrete render, flush them
@@ -4707,29 +4709,10 @@ function flushGestureAnimations(): void {
     // We should now be after the startGestureTransition's .ready call which is late enough
     // to start animating any pseudo-elements. We have also already applied any adjustments
     // we do to the built-in animations which can now be read by the refs.
-    const pendingEvents = pendingViewTransitionEvents;
-    let pendingTypes = pendingTransitionTypes;
-    pendingTransitionTypes = null;
-    if (pendingEvents !== null) {
-      pendingViewTransitionEvents = null;
-      if (pendingTypes === null) {
-        // Normalize the type. This is lazily created only for events.
-        pendingTypes = [];
-      }
-      const appliedGesture = root.pendingGestures;
-      if (appliedGesture !== null) {
-        const runningTransition = appliedGesture.running;
-        if (runningTransition !== null) {
-          for (let i = 0; i < pendingEvents.length; i++) {
-            const viewTransitionEvent = pendingEvents[i];
-            const cleanup = viewTransitionEvent(pendingTypes);
-            if (cleanup !== undefined) {
-              addViewTransitionFinishedListener(runningTransition, cleanup);
-            }
-          }
-        }
-      }
-    }
+    const appliedGesture = root.pendingGestures;
+    runViewTransitionEvents(
+      appliedGesture !== null ? appliedGesture.running : null,
+    );
   }
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
