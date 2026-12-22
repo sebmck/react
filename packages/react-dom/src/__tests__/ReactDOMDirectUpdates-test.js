@@ -459,6 +459,31 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.textContent).toBe('105');
   });
 
+  it('keeps an unkeyed input when it becomes the only child', async () => {
+    function Field() {
+      return <input defaultValue="initial" />;
+    }
+    function App({compact}) {
+      return compact ? (
+        <div>
+          <Field />
+        </div>
+      ) : (
+        <div>
+          {null}
+          <Field />
+        </div>
+      );
+    }
+
+    await render(<App compact={false} />);
+    const input = container.querySelector('input');
+    input.value = 'typed';
+    await render(<App compact={true} />);
+    expect(container.querySelector('input')).toBe(input);
+    expect(input.value).toBe('typed');
+  });
+
   it('keeps the nodes with the same key in lists that change', async () => {
     let mounts = 0;
     const Item = ({name, value}) => {

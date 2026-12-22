@@ -1006,6 +1006,11 @@ function updateChildren(
     }
     let existing = child;
     if (child !== null && !isSamePlace(child, nextChild, i)) {
+      if (!isList && getKey(nextChild) === null) {
+        // A single unkeyed element can reuse the first unkeyed child even
+        // when it wasn't at index zero. Let reconcileSingleElement match it.
+        return NeedsFiber;
+      }
       if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
         // It's the same as the next one, whatever key that has.
         return NeedsFiber;
