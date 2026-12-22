@@ -209,98 +209,53 @@ function prepareESModules(name) {
   writeFileSync(manifestPath, JSON.stringify(manifest, null, '  '));
 }
 
-function copyDirFast(src, dst) {
-  if (!existsSync(src)) return;
-  fs.mkdirSync(dst, {recursive: true});
-  const entries = readdirSync(src, {withFileTypes: true});
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    const s = path.join(src, entry.name);
-    const d = path.join(dst, entry.name);
-    if (entry.isDirectory()) {
-      copyDirFast(s, d);
-    } else {
-      fs.copyFileSync(s, d);
-    }
-  }
-}
+// npm publishes these, also if the `files` of package.json don't have them.
+const ALWAYS_PUBLISHED = new Set(['package.json', 'LICENSE', 'README.md']);
 
-// Filters a built package directory in-place to match `package.json`'s `files` field,
-// replacing the slow `npm pack` + `rimraf` + `targz.decompress` round-trip (~590ms -> ~3ms).
-function pruneToPackageFiles(pkgDir) {
-  const pkg = JSON.parse(
-    readFileSync(path.join(pkgDir, 'package.json'), 'utf8')
-  );
-  const alwaysKeep = new Set(['package.json', 'LICENSE', 'README.md']);
-  const hasFiles = Array.isArray(pkg.files);
-  const rules = hasFiles
-    ? pkg.files.map(raw => {
-        const negated = raw.startsWith('!');
-        const cleaned = (negated ? raw.slice(1) : raw)
-          .replace(/^\.\//, '')
-          .replace(/\/+$/, '');
-        return {
-          negated,
-          pattern: cleaned,
-          isExact: !/[*?[\]{}()]/.test(cleaned),
-        };
-      })
-    : null;
+// Removes what npm wouldn't publish.
+function removeUnpublishedFiles(folder) {
+  const {files} = JSON.parse(readFileSync(`${folder}/package.json`, 'utf8'));
+  const rules = files.map(file => {
+    const name = file.replace(/^!?(\.\/)?/, '').replace(/\/+$/, '');
+    return {
+      isPublished: !file.startsWith('!'),
+      pattern: `{${name},${name}/**}`,
+    };
+  });
+  // The last one that matches decides.
+  const isPublished = file =>
+    ALWAYS_PUBLISHED.has(file) ||
+    rules.findLast(({pattern}) => minimatch(file, pattern, {dot: true}))
+      ?.isPublished === true;
 
-  function matchesFiles(relPosix) {
-    if (!hasFiles) return true;
-    if (alwaysKeep.has(relPosix)) return true;
-    let included = false;
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i];
-      if (!rule.pattern) continue;
-      const hit = rule.isExact
-        ? relPosix === rule.pattern || relPosix.startsWith(rule.pattern + '/')
-        : minimatch(relPosix, rule.pattern, {dot: true}) ||
-          minimatch(relPosix, rule.pattern + '/**', {dot: true});
-      if (hit) {
-        included = !rule.negated;
+  // Deeper ones are first, so that a folder can be empty when it's its turn.
+  const entries = readdirSync(folder, {recursive: true}).sort().reverse();
+  entries.forEach(entry => {
+    const file = path.join(folder, entry);
+    if (fs.statSync(file).isDirectory()) {
+      if (readdirSync(file).length === 0) {
+        fs.rmdirSync(file);
       }
+    } else if (
+      path.basename(file) === '.DS_Store' ||
+      !isPublished(entry.split(path.sep).join('/'))
+    ) {
+      unlinkSync(file);
     }
-    return included;
-  }
-
-  function walk(dir, relPrefix) {
-    const entries = readdirSync(dir, {withFileTypes: true});
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      const fullPath = path.join(dir, entry.name);
-      const relPosix = relPrefix ? relPrefix + '/' + entry.name : entry.name;
-      if (entry.name === '.DS_Store') {
-        fs.rmSync(fullPath, {recursive: true, force: true});
-        continue;
-      }
-      if (entry.isDirectory()) {
-        walk(fullPath, relPosix);
-        if (readdirSync(fullPath).length === 0) {
-          fs.rmdirSync(fullPath);
-        }
-      } else if (!matchesFiles(relPosix)) {
-        unlinkSync(fullPath);
-      }
-    }
-  }
-
-  walk(pkgDir, '');
+  });
 }
 
 async function prepareNpmPackage(name) {
-  const dstDir = `build/node_modules/${name}`;
-  fs.mkdirSync(dstDir, {recursive: true});
-  fs.copyFileSync('LICENSE', `${dstDir}/LICENSE`);
-  fs.copyFileSync(`packages/${name}/package.json`, `${dstDir}/package.json`);
-  if (existsSync(`packages/${name}/README.md`)) {
-    fs.copyFileSync(`packages/${name}/README.md`, `${dstDir}/README.md`);
-  }
-  copyDirFast(`packages/${name}/npm`, dstDir);
+  const source = `packages/${name}`;
+  const folder = `build/node_modules/${name}`;
+  fs.mkdirSync(folder, {recursive: true});
+  fs.copyFileSync('LICENSE', `${folder}/LICENSE`);
+  fs.copyFileSync(`${source}/package.json`, `${folder}/package.json`);
+  fs.copyFileSync(`${source}/README.md`, `${folder}/README.md`);
+  fs.cpSync(`${source}/npm`, folder, {recursive: true});
   filterOutEntrypoints(name);
   prepareESModules(name);
-  pruneToPackageFiles(dstDir);
+  removeUnpublishedFiles(folder);
 }
 
 async function prepareNpmPackages() {
