@@ -31,7 +31,7 @@ async function withNewBrowser(script, callback) {
   }
 }
 
-// PART=2/6 is the second of six parts. They take turns, so that slow cases aren't all in one.
+// PART=2/8 is the second of eight parts. They take turns, so that slow cases aren't all in one.
 function takePart(names) {
   if (process.env.PART === undefined) {
     return names;
@@ -65,7 +65,7 @@ async function main() {
   builds = addCopy(builds);
   scripts.push(scripts[0]);
   console.log(
-    'microseconds'.padEnd(55) +
+    'microseconds'.padEnd(70) +
       builds.map(({name}) => name.padStart(18)).join('') +
       '  taken off'
   );
@@ -95,7 +95,7 @@ async function main() {
     saveRuns(name, builds, runs);
     const format = ms => (ms * 1000).toFixed(ms < 0.1 ? 2 : 0);
     console.log(
-      name.padEnd(55) +
+      name.padEnd(70) +
         runs.map(all => format(getMedian(all)).padStart(18)).join('') +
         format(getMedian(allEmpty)).padStart(11) +
         runs

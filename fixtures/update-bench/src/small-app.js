@@ -1,14 +1,17 @@
 import {
   Activity,
+  Component,
   createContext,
   memo,
   startTransition,
   Suspense,
   use,
+  useActionState,
   useLayoutEffect,
   useState,
+  useTransition,
 } from 'react';
-import {createPortal, flushSync} from 'react-dom';
+import {createPortal, flushSync, useFormStatus} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
 const range = (length, create) => Array.from({length}, (_, i) => create(i));
@@ -19,7 +22,8 @@ const otherContainer = document.createElement('div');
 container.style.display = otherContainer.style.display = 'none';
 document.body.append(container, otherContainer);
 
-const createAppRoot = () => createRoot(container);
+// Without this, it logs each error.
+const createAppRoot = () => createRoot(container, {onCaughtError() {}});
 let root = createAppRoot();
 let setValue;
 let onCommit = null;
@@ -124,6 +128,108 @@ const createRowsWithComparison = getValue => ({
   ),
 });
 
+// Rows that rotate, so each step moves the last one to the start.
+const MemoRow = memo(Title);
+const rotatedIds = [
+  [0, 1, 2],
+  [2, 0, 1],
+  [1, 2, 0],
+];
+
+let items = range(10, i => i);
+function ItemList() {
+  const [ids, setIds] = useState(items);
+  setValue = setIds;
+  return (
+    <ul>
+      {ids.map(id => (
+        <li key={id}>{id}</li>
+      ))}
+    </ul>
+  );
+}
+
+function PendingCounter() {
+  const [value, set] = useState(0);
+  const [isPending, start] = useTransition();
+  setValue = next => start(() => set(next));
+  useLayoutEffect(() => {
+    onCommit?.();
+  }, [value]);
+  return <p title={isPending ? 'pending' : 'done'}>{value}</p>;
+}
+
+function SendButton() {
+  return <button disabled={useFormStatus().pending}>Send</button>;
+}
+
+function Form() {
+  const [sent, send] = useActionState(async previous => previous + 1, 0);
+  useLayoutEffect(() => {
+    onCommit?.();
+  }, [sent]);
+  return (
+    <form action={send}>
+      <input name="text" defaultValue="text" />
+      <SendButton />
+      {sent}
+    </form>
+  );
+}
+
+let setUrgentValue;
+let isInterrupting = false;
+let interruptions = 0;
+let shownValue = 0;
+
+function UrgentValue() {
+  const [value, set] = useState(0);
+  setUrgentValue = set;
+  return <p title={value} />;
+}
+
+// Makes React pause its render right after this, because it seems to take a second. The
+// urgent update is next then, before the render continues.
+function Interrupted({value}) {
+  if (isInterrupting) {
+    isInterrupting = false;
+    skipWaiting();
+    queueMicrotask(() => {
+      if (shownValue !== value) {
+        interruptions++;
+      }
+      flushSync(() => setUrgentValue(value));
+    });
+  }
+  return <p title={value} />;
+}
+
+function Thrower({value}) {
+  if (value % 2 === 1) {
+    throw new Error('expected');
+  }
+  return <b>{value}</b>;
+}
+
+class ErrorBoundary extends Component {
+  state = {hasError: false};
+  componentDidCatch() {
+    this.setState({hasError: true});
+  }
+  componentDidUpdate(prevProps, prevState) {
+    shownValue = this.props.value;
+    if (prevProps.value !== this.props.value && this.state.hasError) {
+      this.setState({hasError: false});
+    }
+    if (prevState.hasError !== this.state.hasError) {
+      onCommit?.();
+    }
+  }
+  render() {
+    return this.state.hasError ? <i>error</i> : this.props.children;
+  }
+}
+
 // React waits 300 ms from one fallback to the next content. Only the clock that React reads
 // goes ahead, so it doesn't wait.
 let skippedTime = 0;
@@ -198,6 +304,61 @@ function createEventCase(name, count) {
   };
 }
 
+function createFormCase() {
+  let form;
+  let copy;
+  const submit = target =>
+    target.dispatchEvent(
+      new SubmitEvent('submit', {bubbles: true, cancelable: true})
+    );
+  return {
+    App: Form,
+    prepare() {
+      form = container.firstChild;
+      copy = container.cloneNode(true);
+      document.body.append(copy);
+      copy = copy.firstChild;
+    },
+    update: () => waitForCommit(() => submit(form)),
+    empty: async () => {
+      submit(copy);
+    },
+    isAsync: true,
+    warmUp: 6000,
+    batch: 1000,
+  };
+}
+
+// For events that people cause all the time, but that few apps listen to.
+function createUnusedEventCase(getTarget, name) {
+  let target;
+  let copy;
+  return {
+    App: () => (
+      <ul>
+        {range(100, i => (
+          <Row key={i} index={i} value={0} />
+        ))}
+      </ul>
+    ),
+    prepare() {
+      [target, copy] = getTarget();
+    },
+    update: () => target.dispatchEvent(new Event(name)),
+    empty: () => copy.dispatchEvent(new Event(name)),
+    isUnused: true,
+    warmUp: 5000,
+  };
+}
+
+// V8 has compiled little of React by then. People see these more often than the later ones.
+const createFirstTimes = options => ({
+  ...options,
+  warmUp: 0,
+  batch: 500,
+  batches: 1,
+});
+
 // Options:
 //
 // - App: what's on the page
@@ -207,6 +368,7 @@ function createEventCase(name, count) {
 // - warmUp: how many steps before the first one that counts
 // - batch, batches: how many steps for one duration, and how many durations. The batch is
 //   even, because every other step often does the opposite.
+// - isUnused: React doesn't change anything
 const CASES = {
   'one element, flushSync': {App: OneElement},
   'the text of one element, flushSync': {App: OneText},
@@ -221,15 +383,6 @@ const CASES = {
     App: OneElementWithEffect,
     update: value => waitForCommit(() => setValue(value)),
     isAsync: true,
-  },
-  'one element, startTransition, the first 500 times': {
-    App: OneElementWithEffect,
-    update: value =>
-      waitForCommit(() => startTransition(() => setValue(value))),
-    isAsync: true,
-    warmUp: 0,
-    batch: 500,
-    batches: 1,
   },
   'one element, startTransition, after 40,000 times': {
     App: OneElementWithEffect,
@@ -253,6 +406,21 @@ const CASES = {
   },
   'swap two of 3 rows': createSwap(3),
   'swap two of 40 rows': createSwap(40),
+  'move the last of 3 memo rows': {
+    App: forValue(value =>
+      rotatedIds[value % 3].map(id => <MemoRow key={id} value={id} />)
+    ),
+  },
+  'add or remove a row': {
+    App: ItemList,
+    update() {
+      items =
+        items.length === 10
+          ? [...items.slice(0, 5), Math.max(...items) + 1, ...items.slice(5)]
+          : items.slice(0, -1);
+      flushSync(() => setValue(items));
+    },
+  },
   'hide and show a row with Activity': {
     App: forValue(value => (
       <Activity mode={value % 2 === 0 ? 'visible' : 'hidden'}>
@@ -313,6 +481,17 @@ const CASES = {
     // It isn't in the HTML.
     getState: () => container.firstChild.value,
   },
+  'start a transition with useTransition': {
+    App: PendingCounter,
+    update: value => waitForCommit(() => setValue(value)),
+    isAsync: true,
+  },
+  'run a form action with one field': createFormCase(),
+  '4,000 rows with their own comparison, 1 changes': {
+    ...createRowsWithComparison((value, i) => (i === 0 ? value : 0)),
+    warmUp: 500,
+    batch: 20,
+  },
   'remove a root with Suspense and add it again': {
     App: () => null,
     update(value) {
@@ -327,16 +506,48 @@ const CASES = {
       );
     },
     warmUp: 10000,
+    batch: 1000,
   },
   '4,000 rows with their own comparison, all change': {
     ...createRowsWithComparison(value => value),
     warmUp: 200,
     batch: 10,
   },
-  '4,000 rows with their own comparison, 1 changes': {
-    ...createRowsWithComparison((value, i) => (i === 0 ? value : 0)),
-    warmUp: 1000,
-    batch: 50,
+  'an error in a transition that was interrupted': {
+    App: forValue(value => (
+      <Activity>
+        <UrgentValue />
+        <Interrupted value={value} />
+        <ErrorBoundary value={value}>
+          <Thrower value={value} />
+        </ErrorBoundary>
+      </Activity>
+    )),
+    update: value =>
+      waitForCommit(() => {
+        isInterrupting = true;
+        startTransition(() => setValue(value));
+      }),
+    isAsync: true,
+    warmUp: 2000,
+    batch: 500,
+    getState: () => interruptions,
+  },
+  'open and close a dialog while 100 rows change': {
+    App: forValue(value => (
+      <main>
+        <ul>
+          {range(100, i => (
+            <Row key={i} index={i} value={value} />
+          ))}
+        </ul>
+        {value % 2 === 1
+          ? createPortal(<div role="dialog">text</div>, otherContainer)
+          : null}
+      </main>
+    )),
+    warmUp: 4000,
+    batch: 500,
   },
   'open and close a dialog over 1,000 rows': {
     App: forValue(value => (
@@ -351,10 +562,30 @@ const CASES = {
           : null}
       </main>
     )),
-    warmUp: 2000,
-    batch: 50,
+    warmUp: 1000,
+    batch: 20,
   },
 };
+CASES['scroll in a page with 100 rows'] = createUnusedEventCase(() => {
+  const copy = container.cloneNode(true);
+  document.body.append(copy);
+  return [container.firstChild, copy.firstChild];
+}, 'scroll');
+CASES['change the selection in a page with 100 rows'] = createUnusedEventCase(
+  () => [document, document.implementation.createHTMLDocument()],
+  'selectionchange'
+);
+for (const name of [
+  'one element, flushSync',
+  'the text of one element, flushSync',
+  'one element in a parent that renders again, flushSync',
+  'one element, setState',
+]) {
+  CASES[`${name}, the first 500 times`] = createFirstTimes(CASES[name]);
+}
+CASES['one element, startTransition, the first 500 times'] = createFirstTimes(
+  CASES['one element, startTransition, after 40,000 times']
+);
 for (const count of [20, 200]) {
   for (const name of Object.keys(EVENTS)) {
     CASES[`${name} in a page with ${count} rows`] = createEventCase(
@@ -403,6 +634,7 @@ window.measureCase = async name => {
     // The clock of a browser has steps of 0.1 ms, and some of these take 2 microseconds.
     batch = 2000,
     batches = 10,
+    isUnused = false,
   } = options;
   flushSync(() => root.render(<App />));
   if (isAsync) {
@@ -428,8 +660,10 @@ window.measureCase = async name => {
   const before = getPage(options);
   await repeat(update, isAsync, step++, 1);
   const page = getPage(options);
-  if (page === before) {
-    throw new Error(`${name} doesn't change anything.`);
+  if ((page === before) !== isUnused) {
+    throw new Error(
+      `${name} ${isUnused ? 'changes something' : "doesn't change anything"}.`
+    );
   }
   const emptyDurations = [];
   for (let i = 0; i < 10; i++) {
