@@ -6853,11 +6853,16 @@ function finishAbort(request: Request, abortableTasks: Set<Task>): void {
     if (abortableTasks.size > 0) {
       const error = request.fatalError;
       if (__DEV__) {
-        abortableTasks.forEach(task =>
-          finishAbortedTaskDEV(task, request, error),
-        );
+        abortableTasks.forEach(task => {
+          // The last one calls onAllReady, which can start to write.
+          abortableTasks.delete(task);
+          finishAbortedTaskDEV(task, request, error);
+        });
       } else {
-        abortableTasks.forEach(task => finishAbortedTask(task, request, error));
+        abortableTasks.forEach(task => {
+          abortableTasks.delete(task);
+          finishAbortedTask(task, request, error);
+        });
       }
       abortableTasks.clear();
     }
