@@ -10,6 +10,7 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  getTypicalDuration,
   saveRuns,
 } = require('./builds');
 const {printProfiles} = require('./profile');
@@ -17,11 +18,6 @@ const {printProfiles} = require('./profile');
 const ROUNDS = Number(process.env.ROUNDS || 5);
 const WARM_UP = 20;
 const MEASURED = 40;
-
-function getLowerQuartile(durations) {
-  const sorted = [...durations].sort((a, b) => a - b);
-  return sorted[sorted.length >> 2];
-}
 
 function mount(page, name) {
   return page.evaluate(args => window.mountCase(...args), [name, WARM_UP]);
@@ -80,7 +76,7 @@ async function main() {
             enoughRuns ?? MEASURED
           );
         });
-        runs[i].push(getLowerQuartile(durations));
+        runs[i].push(getTypicalDuration(durations));
       }
     }
     saveRuns(name, builds, runs);

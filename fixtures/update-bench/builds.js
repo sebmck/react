@@ -67,6 +67,25 @@ function getMedian(numbers) {
   return sorted[sorted.length >> 1];
 }
 
+function getLowerQuartile(numbers) {
+  const sorted = [...numbers].sort((a, b) => a - b);
+  return sorted[sorted.length >> 2];
+}
+
+// How long an update takes, from many in a row. Something else on the machine can only
+// make one slower, so this uses a fast one, but not the fastest.
+//
+// If a case switches between two states, every other update does the opposite, for
+// example removing what the one before added. Often only one of them is slow, and a fast
+// one of all updates would never show that. So this is the average of both.
+function getTypicalDuration(durations) {
+  const even = durations.filter((_, i) => i % 2 === 0);
+  const odd = durations.filter((_, i) => i % 2 === 1);
+  return odd.length === 0
+    ? getLowerQuartile(even)
+    : (getLowerQuartile(even) + getLowerQuartile(odd)) / 2;
+}
+
 const savedRuns = {};
 
 // With JSON=<file>, the benchmarks also write down each run, for each build.
@@ -85,5 +104,6 @@ module.exports = {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  getTypicalDuration,
   saveRuns,
 };
