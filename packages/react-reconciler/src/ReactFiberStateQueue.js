@@ -356,7 +356,7 @@ export function applyUpdates<S, A>(
     // a later render may apply it to a different state.
     if (
       revertLane !== NoLane ||
-      queue.lastRenderedReducer !== basicStateReducer ||
+      reducer !== (basicStateReducer as any) ||
       !is(prevState, newState)
     ) {
       didNothing = false;
