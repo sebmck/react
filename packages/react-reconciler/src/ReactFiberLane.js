@@ -24,7 +24,6 @@ import {
   enableUpdaterTracking,
   enableDefaultTransitionIndicator,
   enableGestureTransition,
-  disableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {clz32} from './clz32';
@@ -895,7 +894,7 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
 // A bit names one lane until nothing uses it anymore. Wrapping around to a bit
 // that's still in use joins the existing lane, even on another root.
 export type LaneInstance = {
-  +lane: Lane,
+  lane: Lane,
   holds: number,
   storage: LaneStorage | null,
   // The queues that have received an update in this lane, and the transitions of
@@ -921,6 +920,9 @@ type LaneGroup = {
 const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
 
 const laneInstances: LaneMap<LaneInstance | null> = createLaneMap(null);
+// The last one that wasn't needed anymore. Nothing but its lane was set, so the next lane
+// uses it again. Otherwise each update would create one.
+let unusedInstance: LaneInstance | null = null;
 let lanesWithStorage = NoLanes;
 // The lanes that are in a group with other lanes.
 let combinedLanes = NoLanes;
@@ -934,15 +936,20 @@ function holdLane(index: number): LaneInstance {
     return existingInstance;
   }
   const lane = 1 << index;
-  const instance: LaneInstance = {
-    lane,
-    holds: 1,
-    queues: null,
-    group: {lanes: lane, transitionTypes: null, runningActions: 0},
-    actionThenable: null,
-  } as any;
-  if (!disableClientCache) {
-    instance.storage = null;
+  let instance = unusedInstance;
+  if (instance !== null) {
+    unusedInstance = null;
+    instance.lane = instance.group.lanes = lane;
+    instance.holds = 1;
+  } else {
+    instance = {
+      lane,
+      holds: 1,
+      storage: null,
+      queues: null,
+      group: {lanes: lane, transitionTypes: null, runningActions: 0},
+      actionThenable: null,
+    };
   }
   laneInstances[index] = instance;
   return instance;
@@ -953,10 +960,20 @@ function releaseLane(index: number): void {
   if (instance !== null && --instance.holds === 0) {
     laneInstances[index] = null;
     const lane = 1 << index;
+    const {group} = instance;
+    if (
+      instance.storage === null &&
+      instance.queues === null &&
+      instance.actionThenable === null &&
+      group.lanes === lane &&
+      group.transitionTypes === null
+    ) {
+      unusedInstance = instance;
+    }
     lanesWithStorage &= ~lane;
     combinedLanes &= ~lane;
     // The next update to use this lane has nothing to do with the other lanes.
-    instance.group.lanes &= ~lane;
+    group.lanes &= ~lane;
   }
 }
 
