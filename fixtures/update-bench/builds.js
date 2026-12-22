@@ -51,6 +51,12 @@ function resolveInBuild(build, request, conditions) {
     : path.join(folder, target);
 }
 
+// Without this, a bundle that isn't an ES module runs in sloppy mode, also what comes from
+// ES modules. Only CommonJS files with their own 'use strict' would be in strict mode, and
+// that's React today, but not this branch. Then a function that uses `arguments`, such as
+// createElement, needs twice the memory in one of them. Apps load ES modules.
+const STRICT = {js: '"use strict";'};
+
 // Bundles a file of this fixture with the React of one build.
 async function bundleWithBuild(build, file, options) {
   const define = {
@@ -67,6 +73,7 @@ async function bundleWithBuild(build, file, options) {
     bundle: true,
     write: false,
     format: 'iife',
+    banner: STRICT,
     jsx: 'automatic',
     loader: {'.js': 'jsx'},
     ...options,
@@ -236,6 +243,7 @@ function saveRuns(label, builds, runs) {
 }
 
 module.exports = {
+  STRICT,
   UNCLEAR,
   addCopy,
   describeSpeedup,
