@@ -237,16 +237,17 @@ function markSuspenseBoundaryShouldCapture(
 // What a boundary waits for. It's created when something suspends in there.
 export function getRetryQueueOfBoundary(boundary: Fiber): RetryQueue {
   if (boundary.tag === OffscreenComponent) {
-    let offscreenQueue: OffscreenQueue | null = boundary.updateQueue as any;
+    const offscreenQueue: OffscreenQueue | null = boundary.updateQueue as any;
+    if (offscreenQueue !== null && offscreenQueue.retryQueue !== null) {
+      return offscreenQueue.retryQueue;
+    }
+    const retryQueue: RetryQueue = new Set();
     if (offscreenQueue === null) {
-      offscreenQueue = boundary.updateQueue = {
-        retryQueue: null,
-      };
+      boundary.updateQueue = {retryQueue} as OffscreenQueue;
+    } else {
+      offscreenQueue.retryQueue = retryQueue;
     }
-    if (offscreenQueue.retryQueue === null) {
-      offscreenQueue.retryQueue = new Set();
-    }
-    return offscreenQueue.retryQueue;
+    return retryQueue;
   }
   if (boundary.updateQueue === null) {
     boundary.updateQueue = new Set() as RetryQueue;

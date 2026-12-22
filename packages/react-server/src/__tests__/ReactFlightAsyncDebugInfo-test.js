@@ -4193,5 +4193,6 @@ describe('ReactFlightAsyncDebugInfo', () => {
     }
     const heapAfter = await measureHeap();
     expect(heapAfter - heapBefore).toBeLessThan(5 * 1024 * 1024);
-  });
+    // It waits 22,000 times. A machine that runs other tests needs more than 5 seconds.
+  }, 60000);
 });

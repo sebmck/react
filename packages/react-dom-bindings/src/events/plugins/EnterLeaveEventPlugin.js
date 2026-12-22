@@ -178,7 +178,7 @@ function extractEvents(
   let from;
   let to;
   if (isOutEvent) {
-    const related = nativeEvent.relatedTarget;
+    const related = (nativeEvent as any).relatedTarget;
     nextTargets[domEventName] = related;
     // It left the element. React may not hear about what the mouse is over next.
     lastPaths[domEventName === 'mouseout' ? 'mouseover' : 'pointerover'] = [];

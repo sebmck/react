@@ -319,17 +319,18 @@ function checkHookInDEV(hookName: HookType, deps: mixed): void {
     currentHookNameInDev = hookName;
 
     hookTypesUpdateIndexDev++;
-    if (hookTypesDev === null) {
+    const hookTypes = hookTypesDev;
+    if (hookTypes === null) {
       if (isRecordingHookTypesDev && isMounting()) {
         hookTypesDev = [hookName];
       }
     } else if (
       isRecordingHookTypesDev &&
       isMounting() &&
-      hookTypesUpdateIndexDev === hookTypesDev.length
+      hookTypesUpdateIndexDev === hookTypes.length
     ) {
-      hookTypesDev.push(hookName);
-    } else if (hookTypesDev[hookTypesUpdateIndexDev] !== hookName) {
+      hookTypes.push(hookName);
+    } else if (hookTypes[hookTypesUpdateIndexDev] !== hookName) {
       warnOnHookMismatchInDev(hookName);
     }
 
@@ -2354,6 +2355,7 @@ function useImperativeHandle<T>(
       console.error(
         'Expected useImperativeHandle() second argument to be a function ' +
           'that creates a handle. Instead received: %s.',
+        // $FlowFixMe[invalid-compare]
         create !== null ? typeof create : 'null',
       );
     }
