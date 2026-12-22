@@ -14,7 +14,7 @@ import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {
-  hasQueuedChangeEvent,
+  waitForQueuedChangeEvent,
   queueChangeEvent,
 } from '../events/ReactDOMEventReplaying';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
@@ -274,7 +274,7 @@ export function updateSelect(
 
   if (value != null) {
     if (
-      !hasQueuedChangeEvent(node) &&
+      !waitForQueuedChangeEvent(node) &&
       (lastProps === null || !isBeingUsed(node, value, lastProps.value))
     ) {
       updateOptions(node, !!multiple, value, false);
