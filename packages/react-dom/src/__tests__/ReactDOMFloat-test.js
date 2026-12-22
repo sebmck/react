@@ -5659,6 +5659,22 @@ body {
   });
 
   describe('ReactDOM.prefetchDNS(href)', () => {
+    // Regression test for https://github.com/react/react/issues/37885
+    it('warns about a second argument that has no prototype', async () => {
+      ReactDOM.prefetchDNS('foo', null);
+      ReactDOM.prefetchDNS('foo', Object.create(null));
+      assertConsoleErrorDev([
+        'ReactDOM.prefetchDNS(): Expected only one argument, `href`, ' +
+          'but encountered `null` as a second argument instead. ' +
+          'This argument is reserved for future options and is currently disallowed. ' +
+          'Try calling ReactDOM.prefetchDNS() with just a single string argument, `href`.',
+        'ReactDOM.prefetchDNS(): Expected only one argument, `href`, ' +
+          'but encountered something with type "object" as a second argument instead. ' +
+          'This argument is reserved for future options and is currently disallowed. ' +
+          'Try calling ReactDOM.prefetchDNS() with just a single string argument, `href`.',
+      ]);
+    });
+
     it('creates a dns-prefetch resource when called', async () => {
       function App({url}) {
         ReactDOM.prefetchDNS(url);
