@@ -7,10 +7,30 @@
  * @flow
  */
 
+// The browser prefers this over the src.
+export function clearSrcObject(domElement: Element): void {
+  if ((domElement as any).srcObject) {
+    (domElement as any).srcObject = null;
+  }
+}
+
 export function setSrcObject(domElement: Element, tag: string, value: any) {
   // We optimistically create the URL regardless of object type. This lets us
   // support cross-realms and any type that the browser supports like new types.
-  const url = URL.createObjectURL(value as any);
+  let url;
+  try {
+    url = URL.createObjectURL(value as any);
+  } catch (error) {
+    if (tag === 'img') {
+      throw error;
+    }
+    // Browsers don't create a URL for a MediaStream anymore. This throws for
+    // anything that isn't one.
+    (domElement as any).srcObject = value;
+    domElement.removeAttribute('src');
+    return;
+  }
+  clearSrcObject(domElement);
   const loadEvent = tag === 'img' ? 'load' : 'loadstart';
   const cleanUp = () => {
     // Once the object has started loading, then it's already collected by the

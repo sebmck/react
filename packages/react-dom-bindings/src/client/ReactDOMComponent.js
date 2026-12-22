@@ -47,7 +47,7 @@ import {
   updateTextarea,
   restoreControlledTextareaState,
 } from './ReactDOMTextarea';
-import {setSrcObject} from './ReactDOMSrcObject';
+import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
 import setTextContent from './setTextContent';
 import {
@@ -491,6 +491,9 @@ function setProp(
             } catch (x) {}
           }
         }
+      }
+      if (enableSrcObject && (tag === 'video' || tag === 'audio')) {
+        clearSrcObject(domElement);
       }
       // Fallthrough
     }

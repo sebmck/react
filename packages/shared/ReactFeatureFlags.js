@@ -110,7 +110,7 @@ export const enableSuspenseyImages: boolean = false;
 
 export const enableFizzBlockingRender = __EXPERIMENTAL__; // rel="expect"
 
-export const enableSrcObject = __EXPERIMENTAL__;
+export const enableSrcObject: boolean = true;
 
 export const enableHydrationChangeEvent = __EXPERIMENTAL__;
 
