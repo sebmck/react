@@ -41,6 +41,7 @@ These are all in `packages/react-reconciler/src`. Start with the first two:
 As of December 22, 2026:
 
 - **Speed:** all 36 kinds of rows in the benchmark were faster than in React today, most recently measured in separate runs while this was being written. They haven't all been measured again on the latest code. Filling an empty list with 16,000 rows takes 4 ms instead of 207 ms.
+- **Memory:** 10,000 rows take 15.7 MB after a few updates instead of 21.0 MB, and about the same as in React today while a render is paused.
 - **Tests:** the last full run, in all release channels, had one outdated test that has been fixed since. The other failures are listed under [Tests](#tests).
 
 Known gaps:
@@ -48,7 +49,8 @@ Known gaps:
 - `react-dom/client` in an app is 90.5 KB gzipped instead of 77.0 KB, so 17% larger.
 - With every feature turned on, 1 of 8 random apps ended up with a different DOM than in React today. It only happens with view transitions, and the cause isn't known yet.
 - Hydrating a `SuspenseList` still renders its rows twice.
-- Random apps don't cover hydration yet, and memory hasn't been measured on this branch.
+- Random apps don't cover hydration yet.
+- In about 1 of 100 random apps without view transitions, effects run in a different order when several boundaries get their data at once. It may only be timing, which isn't confirmed yet.
 - The entries of the list are five unnamed slots in one array, two loops compare children in nearly the same way, and the list has its own code for the commit. All of that should become simpler.
 - React Native was only tested with its test suites, not in an app.
 
@@ -86,6 +88,9 @@ Also in `fixtures/update-bench`:
 yarn rows /tmp/before /tmp/after
 ROUNDS=9 yarn rows /tmp/before /tmp/after --only plain portal
 yarn lists /tmp/before /tmp/after
+yarn memory /tmp/before /tmp/after
+yarn interruptions /tmp/before /tmp/after
+yarn hydration /tmp/before /tmp/after
 yarn size /tmp/before /tmp/after
 ```
 
@@ -156,11 +161,12 @@ View transitions:
 - Some boundaries were animated without a reason, and others jumped instead of being animated. \*
 - A boundary was animated if only a ref changed. React does that today, so this is different on purpose.
 
-Speed:
+Speed and memory:
 
 - Filling a nested list and removing many children were quadratic.
 - Added elements were created twice if something next to them needed a fiber.
 - A transition that added many elements didn't pause.
+- Each update that replaced an interrupted one took more memory, until one of them committed.
 - `SuspenseList` rendered its rows twice in every update where one suspended.
 - A `Profiler` counted attempts that weren't used.
 

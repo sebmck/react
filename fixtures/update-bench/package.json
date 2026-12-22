@@ -10,6 +10,9 @@
     "rows": "node rows.js",
     "lists": "node lists.js",
     "size": "node size.js",
+    "memory": "node memory.js",
+    "interruptions": "node interruptions.js",
+    "hydration": "node hydration.js",
     "compare-apps": "node compare-apps.js"
   }
 }
