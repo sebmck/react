@@ -10,6 +10,7 @@
 import {preinitModuleForSSR} from 'react-client/src/ReactFlightClientConfig';
 
 export type ModuleLoading =
+  | void
   | null
   | string
   | {
@@ -25,7 +26,7 @@ export function prepareDestinationForModuleImpl(
 ) {
   if (typeof moduleLoading === 'string') {
     preinitModuleForSSR(moduleLoading + mod, nonce, undefined);
-  } else if (moduleLoading !== null) {
+  } else if (moduleLoading != null) {
     preinitModuleForSSR(
       moduleLoading.prefix + mod,
       nonce,

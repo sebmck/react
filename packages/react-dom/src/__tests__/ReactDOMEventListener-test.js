@@ -666,43 +666,6 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
-  it('should delegate dialog events even without a direct listener', async () => {
-    const container = document.createElement('div');
-    const ref = React.createRef();
-    const onCancel = jest.fn();
-    const onClose = jest.fn();
-    document.body.appendChild(container);
-    try {
-      const root = ReactDOMClient.createRoot(container);
-      await act(() => {
-        root.render(
-          <div onCancel={onCancel} onClose={onClose}>
-            {/* Intentionally no handler on the target: */}
-            <dialog ref={ref} />
-          </div>,
-        );
-      });
-      await act(() => {
-        ref.current.dispatchEvent(
-          new Event('close', {
-            bubbles: false,
-          }),
-        );
-        ref.current.dispatchEvent(
-          new Event('cancel', {
-            bubbles: false,
-          }),
-        );
-      });
-      // Regression test: ensure React tree delegation still works
-      // even if the actual DOM element did not have a handler.
-      expect(onCancel).toHaveBeenCalledTimes(1);
-      expect(onClose).toHaveBeenCalledTimes(1);
-    } finally {
-      document.body.removeChild(container);
-    }
-  });
-
   it('should dispatch dialog events on a hydrated dialog', async () => {
     const container = document.createElement('div');
     const ref = React.createRef();
@@ -767,35 +730,58 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
-  it('should bubble non-native bubbling cancel/close events', async () => {
+  it('should not bubble cancel and close events of a dialog', async () => {
     const container = document.createElement('div');
-    const ref = React.createRef();
-    const onCancel = jest.fn();
-    const onClose = jest.fn();
+    const log = [];
+    const handlers = name => ({
+      onCancel: () => log.push('cancel ' + name),
+      onClose: () => log.push('close ' + name),
+      onCancelCapture: () => log.push('capture cancel ' + name),
+      onCloseCapture: () => log.push('capture close ' + name),
+    });
     document.body.appendChild(container);
     try {
       const root = ReactDOMClient.createRoot(container);
       await act(() => {
         root.render(
-          <div onCancel={onCancel} onClose={onClose}>
-            <dialog ref={ref} onCancel={onCancel} onClose={onClose} />
-          </div>,
+          <dialog {...handlers('outer')}>
+            {ReactDOM.createPortal(
+              <dialog id="inner" {...handlers('inner')}>
+                <dialog id="without" />
+                <input type="file" />
+              </dialog>,
+              document.body,
+            )}
+          </dialog>,
         );
       });
-      await act(() => {
-        ref.current.dispatchEvent(
-          new Event('cancel', {
-            bubbles: false,
-          }),
-        );
-        ref.current.dispatchEvent(
-          new Event('close', {
-            bubbles: false,
-          }),
-        );
-      });
-      expect(onCancel).toHaveBeenCalledTimes(2);
-      expect(onClose).toHaveBeenCalledTimes(2);
+      const dispatch = (selector, type, bubbles) => {
+        document
+          .querySelector(selector)
+          .dispatchEvent(new Event(type, {bubbles}));
+        return log.splice(0);
+      };
+      expect(dispatch('#inner', 'close', false)).toEqual([
+        'capture close outer',
+        'capture close inner',
+        'close inner',
+      ]);
+      expect(dispatch('#inner', 'cancel', false)).toEqual([
+        'capture cancel outer',
+        'capture cancel inner',
+        'cancel inner',
+      ]);
+      expect(dispatch('#without', 'close', false)).toEqual([
+        'capture close outer',
+        'capture close inner',
+      ]);
+      // Browsers send this one if someone closes the file picker, and it bubbles.
+      expect(dispatch('input', 'cancel', true)).toEqual([
+        'capture cancel outer',
+        'capture cancel inner',
+        'cancel inner',
+        'cancel outer',
+      ]);
     } finally {
       document.body.removeChild(container);
     }

@@ -146,6 +146,7 @@ import {
   NoFlags,
   DirectUpdate,
   Incomplete,
+  Placement,
   StoreConsistency,
   HostEffectMask,
   ForceClientRender,
@@ -405,6 +406,7 @@ import {
   scheduleGestureCommit,
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
+import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
@@ -434,7 +436,7 @@ import {
   keepMemoCache,
   rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
-import {discardDirectUpdates} from './ReactFiberDirectUpdates';
+import {discardDirectUpdates, getFirstUpdate} from './ReactFiberDirectUpdates';
 import type {EarlyRender} from './ReactFiberEarlyRender';
 import {
   getEarlyRenderedWork,
@@ -1685,6 +1687,21 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
     if (readsChangedStore(node)) {
       // Found an inconsistent store.
       return false;
+    }
+    if ((node.flags & StoreConsistency) !== NoFlags) {
+      // What was updated without a fiber. That isn't in subtreeFlags, because the children
+      // can still be what's on the page, with the values from before.
+      let update = getFirstUpdate(node);
+      for (; update !== null; update = update.next) {
+        const {fiber, flags, work} = update;
+        if (
+          (flags & Placement) !== NoFlags
+            ? !isRenderConsistentWithExternalStores(fiber)
+            : work !== null && readsChangedStore(work)
+        ) {
+          return false;
+        }
+      }
     }
     const child = node.child;
     if (node.subtreeFlags & StoreConsistency && child !== null) {
@@ -4178,6 +4195,9 @@ function flushMutationEffects(): void {
   // work is current during componentDidMount/Update.
   root.current = finishedWork;
   markTreeUnsettled(finishedWork);
+  if (repairPage !== null) {
+    pendingRecoverableErrors = repairPage(pendingRecoverableErrors);
+  }
   if (__DEV__) {
     warnIfPermanentFibersPointElsewhereInDEV(finishedWork);
   }

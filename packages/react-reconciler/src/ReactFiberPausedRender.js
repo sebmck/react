@@ -586,6 +586,12 @@ export function pauseRender(
   const visited: Set<Fiber | null> = new Set();
   // Go back to before the fallbacks were shown.
   boundaries.forEach((checkpoint, fiber) => {
+    const permanent = fiber.alternate;
+    if (permanent !== null && permanent.alternate !== fiber) {
+      // It began again with another fiber, for example because a SuspenseList went through
+      // its rows again. So this one isn't a part of the tree anymore.
+      return;
+    }
     const {primaryChild} = checkpoint;
     // From the point where something inside of them had suspended.
     const flagsOfSuspended =
@@ -672,9 +678,16 @@ function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
 function forgetAttempt(): void {
   resumedRender = null;
   attempt = null;
-  keptFibers.clear();
-  childrenToReuse.clear();
-  mountsToReuse.clear();
+  // Usually they're empty. Clearing them creates new storage in V8, also then.
+  if (keptFibers.size !== 0) {
+    keptFibers.clear();
+  }
+  if (childrenToReuse.size !== 0) {
+    childrenToReuse.clear();
+  }
+  if (mountsToReuse.size !== 0) {
+    mountsToReuse.clear();
+  }
   forgetMounts();
 }
 
@@ -799,14 +812,14 @@ function markOutdatedReadsInTree(
   const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
-    if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
+    if (hasOutdatedReads(node, changedContexts)) {
       markChanged(root, node, change);
     }
     forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
       if (addedOrRemoved === 1) {
         // It can have the old value, so its parent has to add it again.
         markChanged(root, nextProps, change);
-      } else if (work !== null && readsChangedContext(work, changedContexts)) {
+      } else if (work !== null && hasOutdatedReads(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -824,6 +837,15 @@ function markOutdatedReadsInTree(
       }
     }
   }
+}
+
+function hasOutdatedReads(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  return (
+    readsChangedContext(fiber, changedContexts) || readsChangedStore(fiber)
+  );
 }
 
 function readsChangedContext(
@@ -1545,6 +1567,51 @@ function hasNothingLeftToDo(
   );
 }
 
+// A SuspenseList tells what's in its rows to try again. What is complete did that
+// already before the pause, so the lanes would stay after the commit, and render and
+// commit once more for nothing. Returns whether something still needs them.
+function forgetRetries(work: Fiber, renderLanes: Lanes): boolean {
+  if (
+    (work.tag === SuspenseListComponent &&
+      // It took this lane itself, to render the rows that it left out.
+      (work.flags & DidCapture) === NoFlags) ||
+    (work.tag === SuspenseComponent && work.memoizedState === null)
+  ) {
+    work.lanes = removeLanes(work.lanes, renderLanes);
+  }
+  if (includesSomeLane(work.childLanes, renderLanes)) {
+    let isLeft = false;
+    let child = work.child;
+    if (hasPartialChildren(work) && work.alternate !== null) {
+      // What this render left out can still have something to do.
+      let other = work.alternate.child;
+      while (other !== null) {
+        const otherWork = other.alternate;
+        if (
+          includesSomeLane(other.lanes | other.childLanes, renderLanes) &&
+          (otherWork === null || otherWork.renderId !== work.renderId)
+        ) {
+          isLeft = true;
+        }
+        other = other.sibling;
+      }
+    }
+    while (child !== null) {
+      if (
+        includesSomeLane(child.lanes | child.childLanes, renderLanes) &&
+        (child.renderId !== work.renderId || forgetRetries(child, renderLanes))
+      ) {
+        isLeft = true;
+      }
+      child = child.sibling;
+    }
+    if (!isLeft) {
+      work.childLanes = removeLanes(work.childLanes, renderLanes);
+    }
+  }
+  return includesSomeLane(work.lanes | work.childLanes, renderLanes);
+}
+
 // Called for each unit of work. The lanes can be others than when it was paused.
 export function getResumedWorkStatus(
   workInProgress: Fiber,
@@ -1606,7 +1673,11 @@ export function getResumedWorkStatus(
     // It bails out, and drops what it had.
     return RenderFromCurrent;
   }
-  if (!isIncomplete && changes.below <= since) {
+  if (
+    !isIncomplete &&
+    changes.below <= since &&
+    !forgetRetries(workInProgress, renderLanes)
+  ) {
     return AlreadyComplete;
   }
   let child = workInProgress.child;

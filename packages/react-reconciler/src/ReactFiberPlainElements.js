@@ -668,8 +668,11 @@ function getStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
     fibers = [] as Array<Fiber>;
     standInsOfNodes.set(nodes, fibers);
   }
+  // A commit asks for them while it goes through the nodes of an element.
+  const position = prevPosition;
   prevPosition = 0;
   createFibers(fiber, fiber.memoizedProps.children, nodes, fibers);
+  prevPosition = position;
   return fibers;
 }
 

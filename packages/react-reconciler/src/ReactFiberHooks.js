@@ -167,6 +167,7 @@ import {requestCurrentTransition} from './ReactFiberTransition';
 import {callComponentInDEV} from './ReactFiberCallUserSpace';
 
 import {scheduleGesture} from './ReactFiberGestureScheduler';
+import hasOwnProperty from 'shared/hasOwnProperty';
 
 export type HookQueue<S, A> = {
   pending: Array<StateUpdate<S, A>> | null,
@@ -1494,28 +1495,29 @@ function useSyncExternalStore<T>(
 
   if (storeChanged) {
     fiber.flags |= PassiveEffect;
+  }
 
-    // Unless we're rendering a blocking lane, schedule a consistency check.
-    // Right before committing, we will walk the tree and check if any of the
-    // stores were mutated.
-    const root: FiberRoot | null = getWorkInProgressRoot();
+  // Unless we're rendering a blocking lane, schedule a consistency check.
+  // Right before committing, we will walk the tree and check if any of the
+  // stores were mutated. That's also for a component that read the same as before: this
+  // render can be paused and continue after the store changed.
+  const root: FiberRoot | null = getWorkInProgressRoot();
 
-    if (root === null) {
-      throw new Error(
-        'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
-      );
-    }
+  if (root === null) {
+    throw new Error(
+      'Expected a work-in-progress root. This is a bug in React. Please file an issue.',
+    );
+  }
 
-    if (
-      !isHydrating &&
-      // If a hidden tree appears, its lanes include the ones that it skipped before. Those
-      // can be blocking, but this render can still be paused. And what mounts next to
-      // something that suspends is kept until later, also if it's called again before that.
-      (currentHook === null ||
-        !includesBlockingLane(getWorkInProgressRootRenderLanes()))
-    ) {
-      pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
-    }
+  if (
+    !isHydrating &&
+    // If a hidden tree appears, its lanes include the ones that it skipped before. Those
+    // can be blocking, but this render can still be paused. And what mounts next to
+    // something that suspends is kept until later, also if it's called again before that.
+    (currentHook === null ||
+      !includesBlockingLane(getWorkInProgressRootRenderLanes()))
+  ) {
+    pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
   }
 
   return nextSnapshot;
@@ -2312,7 +2314,7 @@ function imperativeHandleEffect<T>(
   } else if (ref !== null && ref !== undefined) {
     const refObject = ref;
     if (__DEV__) {
-      if (!refObject.hasOwnProperty('current')) {
+      if (!hasOwnProperty.call(refObject, 'current')) {
         console.error(
           'Expected useImperativeHandle() first argument to either be a ' +
             'ref callback or React.createRef() object. Instead received: %s.',

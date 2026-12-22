@@ -28,6 +28,7 @@ import {
   resumeRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   stopFlowing,
   abort,
   attachAbortSignal,
@@ -44,6 +45,8 @@ import {
 } from 'react-dom-bindings/src/server/ReactFizzConfigDOM';
 
 import {textEncoder} from 'react-server/src/ReactServerStreamConfigNode';
+
+import {defineAllReady} from './ReactDOMFizzAllReady';
 
 import {ensureCorrectIsomorphicReactVersion} from '../shared/ensureCorrectIsomorphicReactVersion';
 ensureCorrectIsomorphicReactVersion();
@@ -157,6 +160,7 @@ function renderToPipeableStream(
       }
       hasStartedFlowing = true;
       prepareForStartFlowingIfBeforeAllReady(request);
+      sendWholePageIfReady(request);
       startFlowing(request, destination);
       destination.on('drain', createDrainHandler(destination, request));
       destination.on(
@@ -224,6 +228,7 @@ function renderToReadableStream(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -239,6 +244,9 @@ function renderToReadableStream(
               createFakeWritableFromReadableStreamController(controller);
           },
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, writable);
           },
           cancel: (reason): ?Promise<void> => {
@@ -250,8 +258,9 @@ function renderToReadableStream(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 0},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {
@@ -348,6 +357,7 @@ function resumeToPipeableStream(
         );
       }
       hasStartedFlowing = true;
+      sendWholePageIfReady(request);
       startFlowing(request, destination);
       destination.on('drain', createDrainHandler(destination, request));
       destination.on(
@@ -382,6 +392,7 @@ function resume(
   return new Promise((resolve, reject) => {
     let onFatalError;
     let onAllReady;
+    let waitsForAll = false;
     const allReady = new Promise<void>((res, rej) => {
       onAllReady = res;
       onFatalError = rej;
@@ -397,6 +408,9 @@ function resume(
               createFakeWritableFromReadableStreamController(controller);
           },
           pull: (controller): ?Promise<void> => {
+            if (waitsForAll) {
+              sendWholePageIfReady(request);
+            }
             startFlowing(request, writable);
           },
           cancel: (reason): ?Promise<void> => {
@@ -408,8 +422,9 @@ function resume(
         // $FlowFixMe[incompatible-type]
         {highWaterMark: 0},
       ) as any;
-      // TODO: Move to sub-classing ReadableStream.
-      stream.allReady = allReady;
+      defineAllReady(stream, allReady, () => {
+        waitsForAll = true;
+      });
       resolve(stream);
     }
     function onShellError(error: mixed) {

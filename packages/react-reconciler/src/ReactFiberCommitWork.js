@@ -9,7 +9,6 @@
 
 import type {
   Instance,
-  TextInstance,
   SuspenseInstance,
   Container,
   HoistableRoot,
@@ -227,8 +226,8 @@ import {
   commitHostPortalContainerChildren,
   commitHostHydratedActivity,
   commitHostHydratedSuspense,
-  commitHostRemoveChildFromContainer,
   commitHostRemoveChild,
+  getHostParent,
   commitHostSingletonAcquisition,
   commitHostSingletonRelease,
   resetInsertionPoints,
@@ -656,7 +655,7 @@ function commitLayoutEffectOnFiber(
     case Profiler: {
       // TODO: Should this fire inside an offscreen tree? Or should it wait to
       // fire when the tree becomes visible again.
-      if (flags & Update) {
+      if (enableProfilerTimer && flags & Update) {
         const prevProfilerEffectDuration = pushNestedEffectDurations();
 
         recursivelyTraverseLayoutEffects(
@@ -667,7 +666,7 @@ function commitLayoutEffectOnFiber(
 
         const profilerInstance = finishedWork.stateNode;
 
-        if (enableProfilerTimer && enableProfilerCommitHooks) {
+        if (enableProfilerCommitHooks) {
           // Propagate layout effect durations to the next nearest Profiler ancestor.
           // Do not reset these values until the next render so DevTools has a chance to read them first.
           profilerInstance.effectDuration += bubbleNestedEffectDurations(
@@ -872,28 +871,39 @@ function commitLayoutEffectOnFiber(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-function hideOrUnhideAllChildren(parentFiber: Fiber, isHidden: boolean) {
-  if (!supportsMutation) {
+function hideOrUnhideAllChildren(
+  parentFiber: Fiber,
+  isHidden: boolean,
+  // Everything else is in a node that's hidden or shown already.
+  onlyPortals: boolean,
+) {
+  if (
+    !supportsMutation ||
+    (onlyPortals && (parentFiber.subtreeFlags & PortalStatic) === NoFlags)
+  ) {
     return;
   }
   // Finds the nearest host component children and updates their visibility
   // to either hidden or visible.
   let child = getFirstChildInFinishedTree(parentFiber);
   while (child !== null) {
-    hideOrUnhideAllChildrenOnFiber(child, isHidden);
+    hideOrUnhideAllChildrenOnFiber(child, isHidden, onlyPortals);
     child = getSiblingInFinishedTree(child, parentFiber);
   }
 }
 
-function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
-  if (!supportsMutation) {
-    return;
-  }
+function hideOrUnhideAllChildrenOnFiber(
+  fiber: Fiber,
+  isHidden: boolean,
+  onlyPortals: boolean,
+) {
   switch (fiber.tag) {
     case HostComponent:
     case HostHoistable: {
       // Found the nearest host component. Hide it.
-      commitShowHideHostInstance(fiber, isHidden);
+      if (!onlyPortals) {
+        commitShowHideHostInstance(fiber, isHidden);
+      }
       // Typically, only the nearest host nodes need to be hidden, since that
       // has the effect of also hiding everything inside of them.
       //
@@ -904,15 +914,19 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       //
       // So, if any portals exist within the tree, regardless of how deeply
       // nested they are, we need to repeat this algorithm for its children.
-      hideOrUnhideNearestPortals(fiber, isHidden);
+      hideOrUnhideAllChildren(fiber, isHidden, true);
       return;
     }
     case HostText: {
-      commitShowHideHostTextInstance(fiber, isHidden);
+      if (!onlyPortals) {
+        commitShowHideHostTextInstance(fiber, isHidden);
+      }
       return;
     }
     case DehydratedFragment: {
-      hydration.commitShowHideSuspenseBoundary(fiber, isHidden);
+      if (!onlyPortals) {
+        hydration.commitShowHideSuspenseBoundary(fiber, isHidden);
+      }
       return;
     }
     case OffscreenComponent: {
@@ -921,7 +935,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
         // Found a nested Offscreen component that is hidden.
         // Don't search any deeper. This tree should remain hidden.
       } else {
-        hideOrUnhideAllChildren(fiber, isHidden);
+        hideOrUnhideAllChildren(fiber, isHidden, onlyPortals);
       }
       return;
     }
@@ -938,7 +952,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       const props = fiber.memoizedProps;
       inUpdateViewTransition =
         getViewTransitionClassName(props.default, props.update) !== 'none';
-      hideOrUnhideAllChildren(fiber, isHidden);
+      hideOrUnhideAllChildren(fiber, isHidden, onlyPortals);
       inUpdateViewTransition = prevUpdate;
       popMutationContext(prevMutationContext);
       return;
@@ -948,7 +962,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       // host instances are not a mutation of that boundary. Like when they
       // are inserted or removed, we treat it as a change to the root.
       const prevMutationContext = pushMutationContext();
-      hideOrUnhideAllChildren(fiber, isHidden);
+      hideOrUnhideAllChildren(fiber, isHidden, false);
       if (viewTransitionMutationContext && inUpdateViewTransition) {
         rootViewTransitionAffected = true;
       }
@@ -956,59 +970,7 @@ function hideOrUnhideAllChildrenOnFiber(fiber: Fiber, isHidden: boolean) {
       return;
     }
     default: {
-      hideOrUnhideAllChildren(fiber, isHidden);
-      return;
-    }
-  }
-}
-
-function hideOrUnhideNearestPortals(parentFiber: Fiber, isHidden: boolean) {
-  if (!supportsMutation) {
-    return;
-  }
-  if (parentFiber.subtreeFlags & PortalStatic) {
-    let child = getFirstChildInFinishedTree(parentFiber);
-    while (child !== null) {
-      hideOrUnhideNearestPortalsOnFiber(child, isHidden);
-      child = getSiblingInFinishedTree(child, parentFiber);
-    }
-  }
-}
-
-function hideOrUnhideNearestPortalsOnFiber(fiber: Fiber, isHidden: boolean) {
-  if (!supportsMutation) {
-    return;
-  }
-  switch (fiber.tag) {
-    case HostPortal: {
-      // Found a portal. Switch back to the normal hide/unhide algorithm to
-      // toggle the visibility of its children.
-      hideOrUnhideAllChildrenOnFiber(fiber, isHidden);
-      return;
-    }
-    case OffscreenComponent: {
-      const offscreenState: OffscreenState | null = fiber.memoizedState;
-      if (offscreenState !== null) {
-        // Found a nested Offscreen component that is hidden. Don't search any
-        // deeper. This tree should remain hidden.
-      } else {
-        hideOrUnhideNearestPortals(fiber, isHidden);
-      }
-      return;
-    }
-    case ViewTransitionComponent: {
-      // A portal inside animates the root only if this boundary animates
-      // its updates. See hideOrUnhideAllChildrenOnFiber.
-      const prevUpdate = inUpdateViewTransition;
-      const props = fiber.memoizedProps;
-      inUpdateViewTransition =
-        getViewTransitionClassName(props.default, props.update) !== 'none';
-      hideOrUnhideNearestPortals(fiber, isHidden);
-      inUpdateViewTransition = prevUpdate;
-      return;
-    }
-    default: {
-      hideOrUnhideNearestPortals(fiber, isHidden);
+      hideOrUnhideAllChildren(fiber, isHidden, onlyPortals);
       return;
     }
   }
@@ -1093,8 +1055,7 @@ export function detachFiberAfterEffects(fiber: Fiber) {
 // deleted subtree.
 // TODO: Update these during the whole mutation phase, not just during
 // a deletion.
-let hostParent: Instance | Container | null = null;
-let hostParentIsContainer: boolean = false;
+let hostParent: Fiber | null = null;
 
 function commitDeletionEffects(
   root: FiberRoot,
@@ -1122,44 +1083,15 @@ function commitDeletionEffects(
     // TODO: Instead of searching up the fiber return path on every deletion, we
     // can track the nearest host component on the JS stack as we traverse the
     // tree during the commit phase. This would make insertions faster, too.
-    let parent: null | Fiber = returnFiber;
-    findParent: while (parent !== null) {
-      switch (parent.tag) {
-        case HostSingleton: {
-          if (supportsSingletons) {
-            if (isSingletonScope(parent.type)) {
-              hostParent = parent.stateNode;
-              hostParentIsContainer = false;
-              break findParent;
-            }
-            break;
-          }
-          // Expected fallthrough when supportsSingletons is false
-        }
-        case HostComponent: {
-          hostParent = parent.stateNode;
-          hostParentIsContainer = false;
-          break findParent;
-        }
-        case HostRoot:
-        case HostPortal: {
-          hostParent = parent.stateNode.containerInfo;
-          hostParentIsContainer = true;
-          break findParent;
-        }
-      }
-      parent = parent.return;
-    }
+    hostParent = getHostParent(returnFiber);
     if (hostParent === null) {
       throw new Error(
         'Expected to find a host parent. This error is likely caused by ' +
           'a bug in React. Please file an issue.',
       );
     }
-
     commitDeletionEffectsOnFiber(root, returnFiber, deletedFiber);
     hostParent = null;
-    hostParentIsContainer = false;
   } else {
     // Detach refs and call componentWillUnmount() on the whole subtree.
     commitDeletionEffectsOnFiber(root, returnFiber, deletedFiber);
@@ -1248,10 +1180,8 @@ function commitDeletionEffectsOnFiber(
         commitFragmentInstanceDeletionEffects(deletedFiber);
 
         const prevHostParent = hostParent;
-        const prevHostParentIsContainer = hostParentIsContainer;
         if (isSingletonScope(deletedFiber.type)) {
-          hostParent = deletedFiber.stateNode;
-          hostParentIsContainer = false;
+          hostParent = deletedFiber;
         }
         recursivelyTraverseDeletionEffects(
           finishedRoot,
@@ -1267,7 +1197,6 @@ function commitDeletionEffectsOnFiber(
         commitHostSingletonRelease(deletedFiber);
 
         hostParent = prevHostParent;
-        hostParentIsContainer = prevHostParentIsContainer;
 
         break;
       }
@@ -1277,20 +1206,16 @@ function commitDeletionEffectsOnFiber(
       if (!offscreenSubtreeWasHidden) {
         safelyDetachRef(deletedFiber, nearestMountedAncestor);
       }
-      commitFragmentInstanceDeletionEffects(deletedFiber);
       // Intentional fallthrough to next branch
     }
     case HostText: {
       // HostComponent falls through into this case.
-      if (deletedFiber.tag === HostText) {
-        commitFragmentInstanceDeletionEffects(deletedFiber);
-      }
+      commitFragmentInstanceDeletionEffects(deletedFiber);
       // We only need to remove the nearest host child. Set the host parent
       // to `null` on the stack to indicate that nested children don't
       // need to be removed.
       if (supportsMutation) {
         const prevHostParent = hostParent;
-        const prevHostParentIsContainer = hostParentIsContainer;
         hostParent = null;
         recursivelyTraverseDeletionEffects(
           finishedRoot,
@@ -1298,26 +1223,15 @@ function commitDeletionEffectsOnFiber(
           deletedFiber,
         );
         hostParent = prevHostParent;
-        hostParentIsContainer = prevHostParentIsContainer;
 
         if (hostParent !== null) {
           // Now that all the child effects have unmounted, we can remove the
           // node from the tree.
-          if (hostParentIsContainer) {
-            commitHostRemoveChildFromContainer(
-              deletedFiber,
-              nearestMountedAncestor,
-              hostParent as any as Container,
-              deletedFiber.stateNode as Instance | TextInstance,
-            );
-          } else {
-            commitHostRemoveChild(
-              deletedFiber,
-              nearestMountedAncestor,
-              hostParent as any as Instance,
-              deletedFiber.stateNode as Instance | TextInstance,
-            );
-          }
+          commitHostRemoveChild(
+            deletedFiber,
+            nearestMountedAncestor,
+            hostParent,
+          );
         }
       } else {
         recursivelyTraverseDeletionEffects(
@@ -1336,7 +1250,6 @@ function commitDeletionEffectsOnFiber(
         if (hostParent !== null) {
           hydration.commitDehydratedFragmentDeletion(
             hostParent,
-            hostParentIsContainer,
             deletedFiber.stateNode as SuspenseInstance,
           );
         }
@@ -1347,16 +1260,13 @@ function commitDeletionEffectsOnFiber(
       if (supportsMutation) {
         // When we go into a portal, it becomes the parent to remove from.
         const prevHostParent = hostParent;
-        const prevHostParentIsContainer = hostParentIsContainer;
-        hostParent = deletedFiber.stateNode.containerInfo;
-        hostParentIsContainer = true;
+        hostParent = deletedFiber;
         recursivelyTraverseDeletionEffects(
           finishedRoot,
           nearestMountedAncestor,
           deletedFiber,
         );
         hostParent = prevHostParent;
-        hostParentIsContainer = prevHostParentIsContainer;
       } else {
         if (supportsPersistence) {
           commitHostPortalContainerChildren(
@@ -2278,7 +2188,7 @@ function commitMutationEffectsOnFiber(
         if (supportsMutation) {
           // If it's trying to unhide but the parent is still hidden, then we should not unhide.
           if (isHidden || !offscreenDirectParentIsHidden) {
-            hideOrUnhideAllChildren(finishedWork, isHidden);
+            hideOrUnhideAllChildren(finishedWork, isHidden, false);
           }
         }
       }
@@ -2760,14 +2670,9 @@ function disappearLayoutEffects(
       // TODO (Offscreen) Check: flags & RefStatic
       safelyDetachRef(finishedWork, finishedWork.return);
 
-      if (
-        // HostHoistable shares this case via fallthrough but must not be
-        // attributed to fragment instances. HostText has its own case below.
-        finishedWork.tag === HostComponent ||
-        finishedWork.tag === HostSingleton
-      ) {
-        commitFragmentInstanceDeletionEffects(finishedWork);
-      }
+      // HostHoistable must not be attributed to fragment instances. HostText has
+      // its own case below.
+      commitFragmentInstanceDeletionEffects(finishedWork);
 
       recursivelyTraverseDisappearLayoutEffects(
         finishedWork,
@@ -2971,12 +2876,7 @@ function reappearLayoutEffects(
       // Fallthrough
     }
     case HostComponent: {
-      if (
-        finishedWork.tag === HostComponent ||
-        finishedWork.tag === HostSingleton
-      ) {
-        commitFragmentInstanceInsertionEffects(finishedWork);
-      }
+      commitFragmentInstanceInsertionEffects(finishedWork);
       recursivelyTraverseReappearLayoutEffects(
         finishedRoot,
         finishedWork,
@@ -3051,7 +2951,11 @@ function reappearLayoutEffects(
     }
     case Profiler: {
       // TODO: Figure out how Profiler updates should work with Offscreen
-      if (includeWorkInProgressEffects && flags & Update) {
+      if (
+        enableProfilerTimer &&
+        includeWorkInProgressEffects &&
+        flags & Update
+      ) {
         const prevProfilerEffectDuration = pushNestedEffectDurations();
 
         recursivelyTraverseReappearLayoutEffects(
@@ -3062,7 +2966,7 @@ function reappearLayoutEffects(
 
         const profilerInstance = finishedWork.stateNode;
 
-        if (enableProfilerTimer && enableProfilerCommitHooks) {
+        if (enableProfilerCommitHooks) {
           // Propagate layout effect durations to the next nearest Profiler ancestor.
           // Do not reset these values until the next render so DevTools has a chance to read them first.
           profilerInstance.effectDuration += bubbleNestedEffectDurations(

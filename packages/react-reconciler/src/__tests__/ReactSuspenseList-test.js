@@ -3664,4 +3664,51 @@ describe('ReactSuspenseList', () => {
       </>,
     );
   });
+
+  // @gate enableSuspenseList
+  it('shows the rows that it left out if the render is paused after it', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Waiting({text}) {
+      React.use(data);
+      Scheduler.log(text);
+      return null;
+    }
+    function Row({text}) {
+      Scheduler.log(text);
+      // After two of these, the list stops and leaves the others for later.
+      Scheduler.unstable_advanceTime(300);
+      return text;
+    }
+    let setUrgent;
+    function Urgent() {
+      const [urgent, _setUrgent] = React.useState(0);
+      setUrgent = _setUrgent;
+      return urgent;
+    }
+    ReactNoop.render(
+      <>
+        <Urgent />
+        <Suspense fallback="Loading">
+          <Waiting text="before" />
+          <SuspenseList revealOrder="forwards" tail="hidden">
+            <Row key="A" text="A" />
+            <Row key="B" text="B" />
+            <Row key="C" text="C" />
+          </SuspenseList>
+          <Waiting text="after" />
+          <Waiting text="last" />
+        </Suspense>
+      </>,
+    );
+    await waitForAll(['A']);
+    expect(ReactNoop).toMatchRenderedOutput('0Loading');
+
+    resolve();
+    await waitFor(['before', 'A', 'after']);
+    ReactNoop.flushSync(() => setUrgent(1));
+    Scheduler.unstable_flushAllWithoutAsserting();
+    Scheduler.unstable_clearLog();
+    expect(ReactNoop).toMatchRenderedOutput('1ABC');
+  });
 });

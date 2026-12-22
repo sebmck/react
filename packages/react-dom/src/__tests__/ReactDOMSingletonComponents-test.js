@@ -1381,4 +1381,71 @@ describe('ReactDOM HostSingleton', () => {
     expect(log).toEqual([]);
     await act(() => root.unmount());
   });
+
+  it('keeps attributes that React did not render if it mounts again', async () => {
+    const {act} = require('internal-test-utils');
+    const root = ReactDOMClient.createRoot(document);
+    const renderPage = language =>
+      act(() =>
+        root.render(
+          <html key={language} lang={language}>
+            <head />
+            <body>{language}</body>
+          </html>,
+        ),
+      );
+    const html = document.documentElement;
+    html.setAttribute('data-stale', 'yes');
+    await renderPage('en');
+    // This was there before React, so it's still replaced.
+    expect(html.hasAttribute('data-stale')).toBe(false);
+
+    html.setAttribute('data-theme', 'dark');
+    await renderPage('de');
+    expect(html.getAttribute('lang')).toBe('de');
+    expect(html.getAttribute('data-theme')).toBe('dark');
+    await act(() => root.unmount());
+    expect(html.hasAttribute('lang')).toBe(false);
+  });
+
+  it('handles events if the container is inside of the body that it renders', async () => {
+    const ReactDOM = require('react-dom');
+    const {act} = require('internal-test-utils');
+    const inner = document.createElement('div');
+    document.body.appendChild(inner);
+    const log = [];
+    const root = ReactDOMClient.createRoot(inner);
+    await act(() =>
+      root.render(
+        <html>
+          <body onMouseEnter={() => log.push('enter body')}>
+            <button onClick={() => log.push('button')} />
+            {ReactDOM.createPortal(
+              <a onClick={() => log.push('portal')} />,
+              document.body,
+            )}
+          </body>
+        </html>,
+      ),
+    );
+    assertConsoleErrorDev([
+      'In HTML, <html> cannot be a child of <div>.\n' +
+        'This will cause a hydration error.\n' +
+        '    in html (at **)',
+    ]);
+    const {MouseEvent} = document.defaultView;
+    const click = selector =>
+      document
+        .querySelector(selector)
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    // Both of these never came back.
+    click('a');
+    click('button');
+    expect(log).toEqual(['portal', 'button']);
+    document
+      .querySelector('a')
+      .dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    expect(log).toEqual(['portal', 'button', 'enter body']);
+    await act(() => root.unmount());
+  });
 });

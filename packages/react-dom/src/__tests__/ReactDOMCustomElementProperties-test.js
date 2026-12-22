@@ -10,7 +10,7 @@
 'use strict';
 
 // https://github.com/react/react/issues/35446
-describe('ReactDOMCustomElementHydration', () => {
+describe('ReactDOMCustomElementProperties', () => {
   let React;
   let ReactDOMClient;
   let ReactDOMServer;
@@ -244,18 +244,229 @@ describe('ReactDOMCustomElementHydration', () => {
     expect(container.textContent).toBe('ready');
   });
 
-  it('leaves an element alone that is not defined yet', async () => {
-    const Tag = getTag();
-    const data = {};
-    const root = await hydrate(<Tag data={data} no={false} count={1} />);
-    const node = container.firstChild;
-    expect(node.getAttributeNames()).toEqual(['count']);
+  describe('if the element is defined later', () => {
+    let root;
 
-    define(['data'], Tag);
-    expect(node.data).toBe(undefined);
-    const next = {};
-    await act(() => root.render(<Tag data={next} no={false} count={1} />));
-    expect(node.data).toBe(next);
+    async function mountIntoContainer(element) {
+      log = [];
+      root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(element));
+    }
+
+    async function defineLater(names, tag) {
+      log = [];
+      await act(() => define(names, tag));
+    }
+
+    const render = {
+      async mounting(element) {
+        await mountIntoContainer(element);
+      },
+      async hydrating(element) {
+        root = await hydrate(element);
+      },
+    };
+
+    ['mounting', 'hydrating'].forEach(kind => {
+      it(`sets the newest properties once after ${kind}`, async () => {
+        const Tag = getTag();
+        const first = {};
+        const second = {};
+        const App = ({data}) => (
+          <div>
+            <Tag id="a" data-other="x" data={data} no={false} count={1}>
+              <Tag id="b" data={data} />
+            </Tag>
+          </div>
+        );
+        await render[kind](<App data={first} />);
+        await act(() => root.render(<App data={second} />));
+        const node = container.querySelector('#a');
+
+        await defineLater(['data', 'no', 'count'], Tag);
+        expect(log).toEqual([
+          ['b', 'data', second],
+          ['a', 'data', second],
+          ['a', 'no', false],
+          ['a', 'count', 1],
+        ]);
+        expect(node.data).toBe(second);
+        expect(node.getAttributeNames().sort()).toEqual([
+          'count',
+          'data-other',
+          'id',
+        ]);
+
+        log = [];
+        await act(() => root.render(<App data={first} />));
+        expect(log).toEqual([
+          ['b', 'data', first],
+          ['a', 'data', first],
+        ]);
+      });
+    });
+
+    it('only sets what the element did not read from its attributes', async () => {
+      const Tag = getTag();
+      await mountIntoContainer(<Tag label="text" other="text" />);
+      log = [];
+      await act(() => {
+        customElements.define(
+          Tag,
+          class extends HTMLElement {
+            constructor() {
+              super();
+              this._label = this.getAttribute('label');
+            }
+            get label() {
+              return this._label;
+            }
+            set label(value) {
+              log.push(['label', value]);
+            }
+            set other(value) {
+              log.push(['other', value]);
+            }
+          },
+        );
+      });
+      expect(log).toEqual([['other', 'text']]);
+    });
+
+    it('asks once for each tag, also if there are many elements', async () => {
+      const Tag = getTag();
+      const whenDefined = jest.spyOn(customElements, 'whenDefined');
+      await mountIntoContainer(
+        Array.from({length: 1000}, (_, i) => <Tag key={i} data={i} />),
+      );
+      expect(whenDefined).toHaveBeenCalledTimes(1);
+      whenDefined.mockRestore();
+      await defineLater(['data'], Tag);
+      expect(log.length).toBe(1000);
+
+      // Now it's defined, so React sets it right away.
+      log = [];
+      await act(() => root.render(<Tag data="new" />));
+      expect(log).toEqual([['', 'data', 'new']]);
+    });
+
+    it('ignores elements that were removed', async () => {
+      const Tag = getTag();
+      await mountIntoContainer(
+        <div>
+          <section>
+            <Tag id="inside" data={{}} />
+          </section>
+          <Tag id="direct" data={{}} />
+        </div>,
+      );
+      await act(() => root.render(<div />));
+      await defineLater(['data'], Tag);
+      expect(log).toEqual([]);
+    });
+
+    it('sets the properties of an element that is not on the page yet', async () => {
+      const Tag = getTag();
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      const Pending = () => React.use(promise);
+      const data = {};
+      await mountIntoContainer(
+        <React.Suspense fallback="loading">
+          <Tag data={data} />
+          <Pending />
+        </React.Suspense>,
+      );
+      expect(container.textContent).toBe('loading');
+      await defineLater(['data'], Tag);
+      await act(() => resolve('ready'));
+      expect(container.textContent).toBe('ready');
+      expect(container.querySelector(Tag).data).toBe(data);
+    });
+
+    it('works in a shadow root', async () => {
+      const Tag = getTag();
+      const shadowRoot = container.attachShadow({mode: 'closed'});
+      const data = {};
+      await act(() => {
+        ReactDOMClient.createRoot(shadowRoot).render(<Tag data={data} />);
+      });
+      await defineLater(['data'], Tag);
+      expect(shadowRoot.firstChild.data).toBe(data);
+    });
+
+    it('does not set old props if a setter updates or removes the element', async () => {
+      const ReactDOM = require('react-dom');
+      const Tag = getTag();
+      let update;
+      function App() {
+        const [data, setData] = React.useState('old');
+        update = setData;
+        return data === null ? null : (
+          <Tag first={1} data={data} last={1} never={1} ref={() => {}} />
+        );
+      }
+      await mountIntoContainer(<App />);
+      const node = container.firstChild;
+      log = [];
+      await act(() => {
+        const names = ['first', 'data', 'last', 'never', 'ref'];
+        class UpdatingElement extends HTMLElement {}
+        names.forEach(name => {
+          Object.defineProperty(UpdatingElement.prototype, name, {
+            get() {
+              return this['_' + name];
+            },
+            set(value) {
+              log.push([name, value]);
+              this['_' + name] = value;
+              if (name === 'first') {
+                ReactDOM.flushSync(() => update('new'));
+              } else if (name === 'last') {
+                ReactDOM.flushSync(() => update(null));
+              }
+            },
+          });
+        });
+        customElements.define(Tag, UpdatingElement);
+      });
+      expect(node.data).toBe('new');
+      expect(log).toEqual([
+        ['first', 1],
+        ['data', 'new'],
+        ['last', 1],
+      ]);
+      expect(container.firstChild).toBe(null);
+    });
+
+    it('reports an error of a setter and goes on with the next element', async () => {
+      const Tag = getTag();
+      await mountIntoContainer([
+        <Tag key="a" id="a" data={1} />,
+        <Tag key="b" id="b" data={2} />,
+      ]);
+      log = [];
+      await expect(
+        act(() => {
+          customElements.define(
+            Tag,
+            class extends HTMLElement {
+              set data(value) {
+                log.push([this.id, value]);
+                if (value === 1) {
+                  throw new Error('setter');
+                }
+              }
+            },
+          );
+        }),
+      ).rejects.toThrow('setter');
+      expect(log).toEqual([
+        ['a', 1],
+        ['b', 2],
+      ]);
+      expect(container.childNodes.length).toBe(2);
+    });
   });
 
   it('sets the properties of a boundary that hydrates later', async () => {

@@ -10567,4 +10567,56 @@ background-color: green;
       <title>next page</title>,
     );
   });
+
+  it('looks through the stylesheets of a page only once per commit', async () => {
+    const root = ReactDOMClient.createRoot(document);
+    const renderStyles = names =>
+      clientAct(() =>
+        root.render(
+          <html>
+            <head />
+            <body>
+              {names.map(name => (
+                <style key={name} href={name} precedence={name[0]}>
+                  {name}
+                </style>
+              ))}
+            </body>
+          </html>,
+        ),
+      );
+    const readStyles = () =>
+      Array.from(document.querySelectorAll('style'), node => node.textContent);
+    await renderStyles(['a1', 'b1', 'a2']);
+    expect(readStyles()).toEqual(['a1', 'a2', 'b1']);
+
+    // Others can add some too, also in the middle.
+    const other = document.createElement('style');
+    other.dataset.precedence = 'c';
+    other.dataset.href = 'c1 c2';
+    other.textContent = 'c1';
+    document.querySelector('style').after(other);
+
+    const querySelector = jest.spyOn(document, 'querySelector');
+    const querySelectorAll = jest.spyOn(document, 'querySelectorAll');
+    const names = ['a1', 'b1', 'a2', 'c1', 'c2', 'c3', 'a3', 'd1', 'b2', 'a4'];
+    await renderStyles(names);
+    expect(
+      querySelector.mock.calls.length + querySelectorAll.mock.calls.length,
+    ).toBe(1);
+    querySelector.mockRestore();
+    querySelectorAll.mockRestore();
+    // The group of a new one is the first with its precedence.
+    expect(readStyles()).toEqual([
+      'a1',
+      'a3',
+      'a4',
+      'c1',
+      'c3',
+      'a2',
+      'b1',
+      'b2',
+      'd1',
+    ]);
+  });
 });

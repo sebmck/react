@@ -1,6 +1,7 @@
 'use strict';
 
 const closure = require('./plugins/closure-plugin');
+const shortenHydrationNames = require('./plugins/hydration-names-plugin');
 const {
   groupFunctions,
   simplify,
@@ -30,6 +31,7 @@ const {
   isESModuleOfApp,
   addExports,
   writeESModuleEntries,
+  checkWhatBundlersLeaveOut,
 } = require('./es-modules');
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
@@ -431,6 +433,7 @@ function getPlugins(
             ),
           ]
         : getFileTransforms()),
+      needsCompression && shortenHydrationNames(),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),
       {
@@ -730,6 +733,9 @@ async function createBundle(bundle, bundleType) {
       }
       if (isBundleOfESModules(bundle, bundleType)) {
         writeESModuleEntries(mainOutputPath, bundle.entry);
+        if (!IS_FAST_BUILD) {
+          await checkWhatBundlersLeaveOut(mainOutputPath, bundle.entry);
+        }
       }
     } catch (error) {
       console.log(`${chalk.bgRed.black(' OH NOES! ')} ${logKey}\n`);

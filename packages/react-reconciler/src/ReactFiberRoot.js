@@ -64,6 +64,7 @@ function FiberRootNode(
   this.callbackNode = null;
   this.callbackPriority = NoLane;
   this.expirationTimes = createLaneMap(NoTimestamp);
+  this.transitionOrders = createLaneMap(0);
 
   this.pendingLanes = NoLanes;
   this.suspendedLanes = NoLanes;
