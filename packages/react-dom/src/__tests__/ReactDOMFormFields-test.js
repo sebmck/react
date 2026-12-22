@@ -1181,4 +1181,49 @@ describe('ReactDOMFormFields', () => {
       expect(log).toEqual(['', 'x']);
     },
   );
+
+  // https://github.com/react/react/issues/29036
+  it('calls onChange if another listener changes the value first', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      return (
+        <input
+          id="field"
+          value={value}
+          onChange={event => {
+            log.push(event.target.value);
+            setValue(event.target.value);
+          }}
+        />
+      );
+    }
+    await act(() => root.render(<App />));
+    const node = find('field');
+    node.addEventListener('input', () => {
+      node.value = node.value.replace(/\D/g, '');
+      // This is the second change of the same event.
+      node.value = node.value && '+' + node.value;
+    });
+    await act(() => typeText(node, '1'));
+    expect(log).toEqual(['+1']);
+    expect(node.value).toBe('+1');
+    // The listener undoes this, so nothing changed.
+    await act(() => typeText(node, '+1a'));
+    expect(log).toEqual(['+1']);
+    await act(() => node.dispatchEvent(new Event('change', {bubbles: true})));
+    expect(log).toEqual(['+1']);
+    await act(() => typeText(node, '+12'));
+    expect(log).toEqual(['+1', '+12']);
+  });
+
+  it('does not call onChange if a script sets a value and dispatches an event', async () => {
+    await act(() =>
+      root.render(<input id="field" onChange={() => log.push('change')} />),
+    );
+    await act(() => {
+      find('field').value = 'a';
+      find('field').dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    expect(log).toEqual([]);
+  });
 });
