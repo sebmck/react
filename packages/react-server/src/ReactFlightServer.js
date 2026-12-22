@@ -649,6 +649,8 @@ interface Reference {}
 type WrittenObjectEntry = {
   id: number,
   reference: string,
+  // The task that writes this object if a lazy reference stands for it.
+  lazyTask: null | Task,
 };
 
 type ReactClientReference = Reference & ReactClientValue;
@@ -2911,7 +2913,21 @@ function deferTask(request: Request, task: Task): ReactJSONValue {
   );
 
   pingTask(request, newTask);
-  return serializeLazyID(newTask.id);
+  return serializeLazyTask(request, task.model, newTask);
+}
+
+// Something else in the same row doesn't have to wait for this task. That's also
+// true for everything that refers to the same element until the task is done.
+function serializeLazyTask(
+  request: Request,
+  model: ReactClientValue,
+  task: Task,
+): string {
+  const entry = request.writtenObjects.get(model as any);
+  if (entry !== undefined && entry.id === task.id) {
+    entry.lazyTask = task;
+  }
+  return serializeLazyID(task.id);
 }
 
 function outlineTask(request: Request, task: Task): ReactJSONValue {
@@ -2936,7 +2952,7 @@ function outlineTask(request: Request, task: Task): ReactJSONValue {
   }
   // This didn't complete synchronously so it wouldn't have even if we didn't
   // outline it, so this would reduce to a lazy reference even in prod.
-  return serializeLazyID(newTask.id);
+  return serializeLazyTask(request, task.model, newTask);
 }
 
 function outlineHaltedTask(
@@ -4040,7 +4056,7 @@ function writeToDedupeMap(
   id: number,
   reference: string,
 ): WrittenObjectEntry {
-  const entry = {id, reference};
+  const entry: WrittenObjectEntry = {id, reference, lazyTask: null};
   request.writtenObjects.set(value, entry);
   return entry;
 }
@@ -4850,16 +4866,18 @@ function renderModelDestructive(
               modelRoot = null;
             } else {
               // We've already emitted this as an outlined object, so we can refer to that by its
-              // existing ID. TODO: We should use a lazy reference since, unlike plain objects,
-              // elements might suspend so it might not have emitted yet even if we have the ID for
-              // it. However, this creates an extra wrapper when it's not needed. We should really
-              // detect whether this already was emitted and synchronously available. In that
-              // case we can refer to it synchronously and only make it lazy otherwise.
-              // We currently don't have a data structure that lets us see that though.
+              // existing ID.
               if (enableFlightLedgers) {
                 recordUnitReference(resolveRunningUnit(), existingEntry.id);
               }
-              return existingEntry.reference;
+              // Unlike plain objects, elements might suspend. Until they have been emitted,
+              // or if they failed, only a lazy reference doesn't affect what's around it.
+              const lazyTask = existingEntry.lazyTask;
+              return lazyTask !== null &&
+                lazyTask.status !== COMPLETED &&
+                lazyTask.status !== RENDERING
+                ? serializeLazyID(existingEntry.id)
+                : existingEntry.reference;
             }
           } else {
             const parentEntry = writtenObjects.get(parent);

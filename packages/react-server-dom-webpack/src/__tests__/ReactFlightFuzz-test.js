@@ -1262,7 +1262,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
         roots: {entry: 'component', other: 'data'},
       }));
 
-    // @gate FIXME || !__DEV__
     it('suspended server component element used twice', () =>
       runGraph({
         nodes: {
@@ -1420,7 +1419,6 @@ describe.each(['node', 'edge'])('ReactFlightFuzz (%s)', host => {
                   'aggregate error',
                   'fragment',
                   'undefined',
-                  'colon',
                 ],
               }),
               seed,
