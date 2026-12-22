@@ -75,7 +75,15 @@ import {
   isFiberContainedByFragment,
   isFragmentContainedByFiber,
 } from 'react-reconciler/src/ReactFiberTreeReflection';
-import {compareDocumentPositionForEmptyFragment} from 'shared/ReactDOMFragmentRefShared';
+import {
+  compareDocumentPositionForEmptyFragment,
+  DOCUMENT_POSITION_CONTAINED_BY,
+  DOCUMENT_POSITION_CONTAINS,
+  DOCUMENT_POSITION_DISCONNECTED,
+  DOCUMENT_POSITION_FOLLOWING,
+  DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
+  DOCUMENT_POSITION_PRECEDING,
+} from 'shared/ReactDOMFragmentRefShared';
 
 export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
@@ -2938,6 +2946,50 @@ function FragmentInstance(this: FragmentInstanceType, fragmentFiber: Fiber) {
   this._observers = null;
 }
 
+// Calls a function with every host node of the fragment that isn't inside of
+// another one.
+function forEachFragmentChild(
+  fragmentInstance: FragmentInstanceType,
+  callback: (instance: any, child: Fiber) => void,
+): void {
+  traverseFragmentInstancesAndTextInstances(
+    fragmentInstance._fragmentFiber,
+    (child: Fiber) => {
+      callback(getInstanceFromHostFiber<Instance | TextInstance>(child), child);
+      return false;
+    },
+  );
+}
+
+function getFragmentChildren(
+  fragmentInstance: FragmentInstanceType,
+): Array<Fiber> {
+  const children: Array<Fiber> = [];
+  forEachFragmentChild(fragmentInstance, (instance, child) => {
+    children.push(child);
+  });
+  return children;
+}
+
+// Adds or removes the listeners of a fragment on one node.
+function toggleFragmentListeners(
+  fragmentInstance: FragmentInstanceType,
+  node: any,
+  method: 'addEventListener' | 'removeEventListener',
+): void {
+  const eventListeners = fragmentInstance._eventListeners;
+  if (eventListeners !== null) {
+    for (let i = 0; i < eventListeners.length; i++) {
+      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
+      node[method](
+        type,
+        attachedListener,
+        getAttachOptions(optionsOrUseCapture),
+      );
+    }
+  }
+}
+
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.addEventListener = function (
   this: FragmentInstanceType,
@@ -3002,26 +3054,12 @@ FragmentInstance.prototype.addEventListener = function (
       attachedListener,
       cleanup,
     });
-    traverseFragmentInstancesAndTextInstances(
-      this._fragmentFiber,
-      addEventListenerToChild,
-      type,
-      attachedListener,
-      attachOptions,
-    );
+    forEachFragmentChild(this, instance => {
+      instance.addEventListener(type, attachedListener, attachOptions);
+    });
   }
   this._eventListeners = listeners;
 };
-function addEventListenerToChild(
-  child: Fiber,
-  type: string,
-  listener: EventListener,
-  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
-): boolean {
-  const instance = getInstanceFromHostFiber<Instance | TextInstance>(child);
-  instance.addEventListener(type, listener, optionsOrUseCapture);
-  return false;
-}
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.removeEventListener = function (
   this: FragmentInstanceType,
@@ -3048,28 +3086,14 @@ FragmentInstance.prototype.removeEventListener = function (
     cleanup,
   } = listeners[index];
   const attachOptions = getAttachOptions(storedOptions);
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    removeEventListenerFromChild,
-    type,
-    attachedListener,
-    attachOptions,
-  );
+  forEachFragmentChild(this, instance => {
+    instance.removeEventListener(type, attachedListener, attachOptions);
+  });
   listeners.splice(index, 1);
   if (cleanup !== null) {
     cleanup();
   }
 };
-function removeEventListenerFromChild(
-  child: Fiber,
-  type: string,
-  listener: EventListener,
-  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
-): boolean {
-  const instance = getInstanceFromHostFiber<Instance | TextInstance>(child);
-  instance.removeEventListener(type, listener, optionsOrUseCapture);
-  return false;
-}
 function isOnceOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
   return opts != null && typeof opts !== 'boolean' && opts.once === true;
 }
@@ -3151,28 +3175,10 @@ FragmentInstance.prototype.dispatchEvent = function (
       parentHostInstance.nodeType === DOCUMENT_NODE
         ? (parentHostInstance as any as Document).createComment('')
         : document.createTextNode('');
-    if (eventListeners) {
-      for (let i = 0; i < eventListeners.length; i++) {
-        const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-        temp.addEventListener(
-          type,
-          attachedListener,
-          getAttachOptions(optionsOrUseCapture),
-        );
-      }
-    }
+    toggleFragmentListeners(this, temp, 'addEventListener');
     parentHostInstance.appendChild(temp);
     const cancelable = temp.dispatchEvent(event);
-    if (eventListeners) {
-      for (let i = 0; i < eventListeners.length; i++) {
-        const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-        temp.removeEventListener(
-          type,
-          attachedListener,
-          getAttachOptions(optionsOrUseCapture),
-        );
-      }
-    }
+    toggleFragmentListeners(this, temp, 'removeEventListener');
     parentHostInstance.removeChild(temp);
     return cancelable;
   } else {
@@ -3296,24 +3302,13 @@ FragmentInstance.prototype.observeUsing = function (
     this._observers = new Set();
   }
   this._observers.add(observer);
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    observeChild,
-    observer,
-  );
+  forEachFragmentChild(this, (instance, child) => {
+    // Skip text nodes - observers don't work on them
+    if (child.tag !== HostText) {
+      observer.observe(instance);
+    }
+  });
 };
-function observeChild(
-  child: Fiber,
-  observer: IntersectionObserver | ResizeObserver,
-) {
-  // Skip text nodes - observers don't work on them
-  if (child.tag === HostText) {
-    return false;
-  }
-  const instance = getInstanceFromHostFiber<Instance>(child);
-  observer.observe(instance);
-  return false;
-}
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.unobserveUsing = function (
   this: FragmentInstanceType,
@@ -3329,26 +3324,15 @@ FragmentInstance.prototype.unobserveUsing = function (
     }
   } else {
     observers.delete(observer);
-    traverseFragmentInstancesAndTextInstances(
-      this._fragmentFiber,
-      unobserveChild,
-      observer,
-    );
+    forEachFragmentChild(this, (instance, child) => {
+      // Skip text nodes - they were never observed
+      if (child.tag !== HostText) {
+        observer.unobserve(instance);
+      }
+    });
     unobservePendingChildren(this, observer);
   }
 };
-function unobserveChild(
-  child: Fiber,
-  observer: IntersectionObserver | ResizeObserver,
-) {
-  // Skip text nodes - they were never observed
-  if (child.tag === HostText) {
-    return false;
-  }
-  const instance = getInstanceFromHostFiber<Instance>(child);
-  observer.unobserve(instance);
-  return false;
-}
 
 type PendingIntersectionUnobserve = {
   fragmentInstance: FragmentInstanceType,
@@ -3374,18 +3358,12 @@ function cancelPendingIntersectionUnobserve(
   observer: IntersectionObserver | ResizeObserver,
   instance: Instance,
 ): void {
-  let writeIdx = 0;
-  for (let i = 0; i < pendingIntersectionUnobserves.length; i++) {
-    const pending = pendingIntersectionUnobserves[i];
-    if (
+  pendingIntersectionUnobserves = pendingIntersectionUnobserves.filter(
+    pending =>
       pending.fragmentInstance !== fragmentInstance ||
       pending.observer !== observer ||
-      pending.instance !== instance
-    ) {
-      pendingIntersectionUnobserves[writeIdx++] = pending;
-    }
-  }
-  pendingIntersectionUnobserves.length = writeIdx;
+      pending.instance !== instance,
+  );
 }
 
 // unobserveUsing() only walks the children that are still mounted, so release
@@ -3394,19 +3372,18 @@ function unobservePendingChildren(
   fragmentInstance: FragmentInstanceType,
   observer: IntersectionObserver | ResizeObserver,
 ): void {
-  let writeIdx = 0;
-  for (let i = 0; i < pendingIntersectionUnobserves.length; i++) {
-    const pending = pendingIntersectionUnobserves[i];
-    if (
-      pending.fragmentInstance === fragmentInstance &&
-      pending.observer === observer
-    ) {
+  pendingIntersectionUnobserves = pendingIntersectionUnobserves.filter(
+    pending => {
+      if (
+        pending.fragmentInstance !== fragmentInstance ||
+        pending.observer !== observer
+      ) {
+        return true;
+      }
       observer.unobserve(pending.instance);
-    } else {
-      pendingIntersectionUnobserves[writeIdx++] = pending;
-    }
-  }
-  pendingIntersectionUnobserves.length = writeIdx;
+      return false;
+    },
+  );
 }
 
 function schedulePendingIntersectionUnobserve(
@@ -3440,27 +3417,16 @@ FragmentInstance.prototype.getClientRects = function (
   this: FragmentInstanceType,
 ): Array<DOMRect> {
   const rects: Array<DOMRect> = [];
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    collectClientRects,
-    rects,
-  );
+  forEachFragmentChild(this, (instance, child) => {
+    let target = instance;
+    if (child.tag === HostText) {
+      target = instance.ownerDocument.createRange();
+      target.selectNodeContents(instance);
+    }
+    rects.push(...target.getClientRects());
+  });
   return rects;
 };
-function collectClientRects(child: Fiber, rects: Array<DOMRect>): boolean {
-  if (child.tag === HostText) {
-    const textNode: Text = child.stateNode;
-    const range = textNode.ownerDocument.createRange();
-    range.selectNodeContents(textNode);
-    // $FlowFixMe[method-unbinding]
-    rects.push.apply(rects, range.getClientRects());
-  } else {
-    const instance = getInstanceFromHostFiber<Instance>(child);
-    // $FlowFixMe[method-unbinding]
-    rects.push.apply(rects, instance.getClientRects());
-  }
-  return false;
-}
 // $FlowFixMe[prop-missing]
 FragmentInstance.prototype.getRootNode = function (
   this: FragmentInstanceType,
@@ -3489,14 +3455,9 @@ FragmentInstance.prototype.compareDocumentPosition = function (
     this._fragmentFiber,
   );
   if (parentHostFiber === null) {
-    return Node.DOCUMENT_POSITION_DISCONNECTED;
+    return DOCUMENT_POSITION_DISCONNECTED;
   }
-  const children: Array<Fiber> = [];
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    collectChildren,
-    children,
-  );
+  const children = getFragmentChildren(this);
   const parentHostInstance = getInstanceFromHostFiber<Instance | Container>(
     parentHostFiber,
   );
@@ -3536,17 +3497,17 @@ FragmentInstance.prototype.compareDocumentPosition = function (
     : parentHostInstance;
 
   if (parentHostInstanceFromDOM == null) {
-    return Node.DOCUMENT_POSITION_DISCONNECTED;
+    return DOCUMENT_POSITION_DISCONNECTED;
   }
 
   // Check if first and last node are actually in the expected document position
   // before relying on them as source of truth for other contained nodes
   const firstNodeIsContained =
     parentHostInstanceFromDOM.compareDocumentPosition(firstNode) &
-    Node.DOCUMENT_POSITION_CONTAINED_BY;
+    DOCUMENT_POSITION_CONTAINED_BY;
   const lastNodeIsContained =
     parentHostInstanceFromDOM.compareDocumentPosition(lastNode) &
-    Node.DOCUMENT_POSITION_CONTAINED_BY;
+    DOCUMENT_POSITION_CONTAINED_BY;
   const firstResult = firstNode.compareDocumentPosition(otherNode);
   const lastResult = lastNode.compareDocumentPosition(otherNode);
 
@@ -3557,31 +3518,31 @@ FragmentInstance.prototype.compareDocumentPosition = function (
     (!firstNodeIsContained && firstNode === otherNode) ||
     (!lastNodeIsContained && lastNode === otherNode);
   const otherNodeIsWithinFirstOrLastChild =
-    firstResult & Node.DOCUMENT_POSITION_CONTAINED_BY ||
-    lastResult & Node.DOCUMENT_POSITION_CONTAINED_BY;
+    firstResult & DOCUMENT_POSITION_CONTAINED_BY ||
+    lastResult & DOCUMENT_POSITION_CONTAINED_BY;
   const otherNodeIsBetweenFirstAndLastChildren =
     firstNodeIsContained &&
     lastNodeIsContained &&
-    firstResult & Node.DOCUMENT_POSITION_FOLLOWING &&
-    lastResult & Node.DOCUMENT_POSITION_PRECEDING;
+    firstResult & DOCUMENT_POSITION_FOLLOWING &&
+    lastResult & DOCUMENT_POSITION_PRECEDING;
 
-  let result = Node.DOCUMENT_POSITION_DISCONNECTED;
+  let result = DOCUMENT_POSITION_DISCONNECTED;
   if (
     otherNodeIsFirstOrLastChild ||
     otherNodeIsWithinFirstOrLastChild ||
     otherNodeIsBetweenFirstAndLastChildren
   ) {
-    result = Node.DOCUMENT_POSITION_CONTAINED_BY;
+    result = DOCUMENT_POSITION_CONTAINED_BY;
   } else if (otherNodeIsFirstOrLastChildDisconnected) {
     // otherNode has been portaled into another container
-    result = Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+    result = DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
   } else {
     result = firstResult;
   }
 
   if (
-    result & Node.DOCUMENT_POSITION_DISCONNECTED ||
-    result & Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+    result & DOCUMENT_POSITION_DISCONNECTED ||
+    result & DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
   ) {
     return result;
   }
@@ -3600,7 +3561,7 @@ FragmentInstance.prototype.compareDocumentPosition = function (
   if (documentPositionMatchesFiberPosition) {
     return result;
   }
-  return Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+  return DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
 };
 
 function validateDocumentPositionWithFiberTree(
@@ -3611,12 +3572,12 @@ function validateDocumentPositionWithFiberTree(
   otherNode: Instance,
 ): boolean {
   const otherFiber = getClosestInstanceFromNode(otherNode);
-  if (documentPosition & Node.DOCUMENT_POSITION_CONTAINED_BY) {
+  if (documentPosition & DOCUMENT_POSITION_CONTAINED_BY) {
     return (
       !!otherFiber && isFiberContainedByFragment(otherFiber, fragmentFiber)
     );
   }
-  if (documentPosition & Node.DOCUMENT_POSITION_CONTAINS) {
+  if (documentPosition & DOCUMENT_POSITION_CONTAINS) {
     if (otherFiber === null) {
       // otherFiber is null when otherNode is not part of a React tree. That
       // includes the document, documentElement and body, but also the root
@@ -3628,14 +3589,14 @@ function validateDocumentPositionWithFiberTree(
     }
     return isFragmentContainedByFiber(fragmentFiber, otherFiber);
   }
-  if (documentPosition & Node.DOCUMENT_POSITION_PRECEDING) {
+  if (documentPosition & DOCUMENT_POSITION_PRECEDING) {
     return (
       !!otherFiber &&
       (otherFiber === precedingBoundaryFiber ||
         isFiberPreceding(precedingBoundaryFiber, otherFiber))
     );
   }
-  if (documentPosition & Node.DOCUMENT_POSITION_FOLLOWING) {
+  if (documentPosition & DOCUMENT_POSITION_FOLLOWING) {
     return (
       !!otherFiber &&
       (otherFiber === followingBoundaryFiber ||
@@ -3671,12 +3632,7 @@ FragmentInstance.prototype.scrollIntoView = function (
     );
   }
   // First, get the children nodes
-  const children: Array<Fiber> = [];
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    collectChildren,
-    children,
-  );
+  const children = getFragmentChildren(this);
 
   const resolvedAlignToTop = alignToTop !== false;
 
@@ -3731,32 +3687,22 @@ FragmentInstance.prototype.scrollIntoView = function (
     }
   }
 
-  let i = resolvedAlignToTop ? children.length - 1 : 0;
-  while (i !== (resolvedAlignToTop ? -1 : children.length)) {
-    const child = children[i];
+  // The last one decides what's in view.
+  if (resolvedAlignToTop) {
+    children.reverse();
+  }
+  children.forEach(child => {
     // For text nodes, use Range API to scroll to their position
     if (child.tag === HostText) {
-      const textNode = getInstanceFromHostFiber<TextInstance>(child);
-      scrollTextNodeIntoView(textNode, resolvedAlignToTop);
-      i += resolvedAlignToTop ? -1 : 1;
-      continue;
+      scrollTextNodeIntoView(
+        getInstanceFromHostFiber<TextInstance>(child),
+        resolvedAlignToTop,
+      );
+    } else {
+      getInstanceFromHostFiber<Instance>(child).scrollIntoView(alignToTop);
     }
-    const instance = getInstanceFromHostFiber<Instance>(child);
-    instance.scrollIntoView(alignToTop);
-    i += resolvedAlignToTop ? -1 : 1;
-  }
+  });
 };
-
-function addFragmentHandleToFiber(
-  child: Fiber,
-  fragmentInstance: FragmentInstanceType,
-): boolean {
-  const instance = getInstanceFromHostFiber<Instance | TextInstance>(
-    child,
-  ) as any as HostNodeWithFragmentHandles;
-  addFragmentHandleToInstance(instance, fragmentInstance);
-  return false;
-}
 
 function addFragmentHandleToInstance(
   instance: HostNodeWithFragmentHandles,
@@ -3772,11 +3718,9 @@ export function createFragmentInstance(
   fragmentFiber: Fiber,
 ): FragmentInstanceType {
   const fragmentInstance = new (FragmentInstance as any)(fragmentFiber);
-  traverseFragmentInstancesAndTextInstances(
-    fragmentFiber,
-    addFragmentHandleToFiber,
-    fragmentInstance,
-  );
+  forEachFragmentChild(fragmentInstance, instance => {
+    addFragmentHandleToInstance(instance, fragmentInstance);
+  });
   return fragmentInstance;
 }
 
@@ -3791,17 +3735,7 @@ export function commitNewChildToFragmentInstance(
   childInstance: InstanceWithFragmentHandles | Text,
   fragmentInstance: FragmentInstanceType,
 ): void {
-  const eventListeners = fragmentInstance._eventListeners;
-  if (eventListeners !== null) {
-    for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      childInstance.addEventListener(
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
-    }
-  }
+  toggleFragmentListeners(fragmentInstance, childInstance, 'addEventListener');
   // Observers and fragment handles only apply to element children.
   if (childInstance.nodeType === TEXT_NODE) {
     return;
@@ -3821,17 +3755,11 @@ export function deleteChildFromFragmentInstance(
   childInstance: InstanceWithFragmentHandles | Text,
   fragmentInstance: FragmentInstanceType,
 ): void {
-  const eventListeners = fragmentInstance._eventListeners;
-  if (eventListeners !== null) {
-    for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, optionsOrUseCapture} = eventListeners[i];
-      childInstance.removeEventListener(
-        type,
-        attachedListener,
-        getAttachOptions(optionsOrUseCapture),
-      );
-    }
-  }
+  toggleFragmentListeners(
+    fragmentInstance,
+    childInstance,
+    'removeEventListener',
+  );
   if (childInstance.nodeType === TEXT_NODE) {
     return;
   }
