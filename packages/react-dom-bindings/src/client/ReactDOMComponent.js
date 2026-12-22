@@ -608,6 +608,7 @@ function setBuiltInProp(
       // We could have excluded it in the property list instead of
       // adding a special case here, but then it wouldn't be emitted
       // on server rendering (but we *do* want to emit it in SSR).
+      updateAutoFocusAttribute(domElement, value);
       trackHostMutation();
       return;
     }
@@ -917,6 +918,19 @@ function setBuiltInProp(
   }
   setValueForAttribute(domElement, attributeName, value);
   trackHostMutation();
+}
+
+// Opening a dialog or a popover focuses the element in it that has this attribute. By
+// then, it's too late for the focus() that React calls when the element mounts.
+export function updateAutoFocusAttribute(
+  domElement: Element,
+  value: mixed,
+): void {
+  if (!isTruthyValue(value)) {
+    domElement.removeAttribute('autofocus');
+  } else if (domElement.closest('dialog,[popover]') !== null) {
+    domElement.setAttribute('autofocus', '');
+  }
 }
 
 // These must not allow javascript: URLS.

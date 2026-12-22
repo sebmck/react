@@ -91,6 +91,7 @@ import type {SingletonType} from './ReactDOMComponent';
 import {
   setInitialProperties,
   updateProperties,
+  updateAutoFocusAttribute,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -665,15 +666,10 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'button':
-    case 'input':
-    case 'select':
-    case 'textarea':
-      return !!props.autoFocus;
     case 'img':
       return true;
     default:
-      return false;
+      return !!props.autoFocus;
   }
 }
 
@@ -908,6 +904,9 @@ export function commitMount(
   // does to implement the `autoFocus` attribute on the client). But
   // there are also other cases when this might happen (such as patching
   // up text content during hydration mismatch). So we'll check this again.
+  if (newProps.autoFocus) {
+    updateAutoFocusAttribute(domElement, true);
+  }
   switch (type) {
     case 'button':
     case 'input':
