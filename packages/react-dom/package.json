@@ -49,9 +49,6 @@
     "cjs/",
     "esm/"
   ],
-  "sideEffects": [
-    "./unstable_server-external-runtime.js"
-  ],
   "exports": {
     ".": {
       "react-server": "./react-dom.react-server.js",
