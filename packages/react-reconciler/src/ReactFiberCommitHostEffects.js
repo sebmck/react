@@ -681,7 +681,9 @@ function getInsertionPoint(finishedWork: Fiber): ?Instance {
 
 // Called when everything is inserted. Some may be left if an effect threw.
 export function resetInsertionPoints(): void {
-  nextInsertions.length = 0;
+  if (nextInsertions.length !== 0) {
+    nextInsertions.length = 0;
+  }
   emptySiblingTargets = null;
 }
 

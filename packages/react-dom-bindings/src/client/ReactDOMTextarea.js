@@ -67,7 +67,7 @@ export function validateTextareaProps(element: Element, props: Object) {
 
 export function updateTextarea(
   element: Element,
-  {value, defaultValue}: Object,
+  {value, defaultValue, children}: Object,
   lastProps: Object,
 ): void {
   const node: HTMLTextAreaElement = element as any;
@@ -80,9 +80,14 @@ export function updateTextarea(
   ) {
     node.value = stringValue;
   }
+  // Children are like a default value, see initTextarea. Without them, the next render
+  // would empty a field that the server sent.
   updateDefaultValue(
     node as any,
-    defaultValue != null ? defaultValue : stringValue || '',
+    defaultValue ??
+      stringValue ??
+      (isArray(children) ? children[0] : children) ??
+      '',
   );
 }
 
