@@ -468,6 +468,17 @@ function getHostParentOfContainer(container: Node): null | Fiber {
   return null;
 }
 
+// React always uses the <html>, <head> and <body> of the document, also if a root's
+// container is somewhere else in it. Then the container is inside of what it renders,
+// and going on from there would never end.
+function isInsideRoot(inst: Fiber, root: Fiber): boolean {
+  let node = inst;
+  while (node.return !== null) {
+    node = node.return;
+  }
+  return node.stateNode === root.stateNode;
+}
+
 // Outside of a shadow root, the target of an event from inside is the element that has
 // the shadow root. This finds where it really comes from, because if that's in a portal,
 // the event already went through all of the portal's parents.
@@ -568,7 +579,10 @@ export function dispatchEventForPluginEventSystem(
               parentNode = getHostParentOfContainer(host);
             }
           }
-          if (parentNode === null) {
+          if (
+            parentNode === null ||
+            (nodeTag === HostRoot && isInsideRoot(parentNode, node))
+          ) {
             return;
           }
           node = ancestorInst = parentNode;
@@ -712,10 +726,15 @@ export function queueTwoPhaseEvent(
 export function getParent(inst: Fiber | null): Fiber | null {
   let parent = inst;
   while (parent !== null) {
-    parent =
-      parent.tag === HostRoot
-        ? getHostParentOfContainer(parent.stateNode.containerInfo)
-        : parent.return;
+    if (parent.tag === HostRoot) {
+      const root = parent;
+      parent = getHostParentOfContainer(root.stateNode.containerInfo);
+      if (parent !== null && isInsideRoot(parent, root)) {
+        return null;
+      }
+    } else {
+      parent = parent.return;
+    }
     if (
       parent !== null &&
       (parent.tag === HostComponent || parent.tag === HostSingleton)

@@ -1381,4 +1381,45 @@ describe('ReactDOM HostSingleton', () => {
     expect(log).toEqual([]);
     await act(() => root.unmount());
   });
+
+  it('handles events if the container is inside of the body that it renders', async () => {
+    const ReactDOM = require('react-dom');
+    const {act} = require('internal-test-utils');
+    const inner = document.createElement('div');
+    document.body.appendChild(inner);
+    const log = [];
+    const root = ReactDOMClient.createRoot(inner);
+    await act(() =>
+      root.render(
+        <html>
+          <body onMouseEnter={() => log.push('enter body')}>
+            <button onClick={() => log.push('button')} />
+            {ReactDOM.createPortal(
+              <a onClick={() => log.push('portal')} />,
+              document.body,
+            )}
+          </body>
+        </html>,
+      ),
+    );
+    assertConsoleErrorDev([
+      'In HTML, <html> cannot be a child of <div>.\n' +
+        'This will cause a hydration error.\n' +
+        '    in html (at **)',
+    ]);
+    const {MouseEvent} = document.defaultView;
+    const click = selector =>
+      document
+        .querySelector(selector)
+        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    // Both of these never came back.
+    click('a');
+    click('button');
+    expect(log).toEqual(['portal', 'button']);
+    document
+      .querySelector('a')
+      .dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    expect(log).toEqual(['portal', 'button', 'enter body']);
+    await act(() => root.unmount());
+  });
 });
