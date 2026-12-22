@@ -222,6 +222,23 @@ These failed locally with Node 26, and aren't caused by this branch as far as we
 - `ReactFlightDOMNode`: `Buffer` pool
 - `ReactFlightAsyncDebugInfo`: file reads
 
+## Working in parallel
+
+Several people or agents can work on this at once:
+
+- **Give everyone their own worktree and branch.** Start from this branch, and copy `node_modules` with `cp -cR` on a Mac. Never symlink it.
+- **Share the machine.** Other work makes timings useless. Run everything heavy through the queue in `fixtures/update-bench`:
+
+  ```sh
+  python3 fixtures/update-bench/run.py heavy yarn test ReactResuming
+  python3 fixtures/update-bench/run.py timing node fixtures/update-bench/rows.js /tmp/before /tmp/after
+  ```
+
+  Keep each command under 5 minutes, because a timing run waits for all of them, and everyone waits for a timing run.
+
+- **Review before merging.** Check the main claim of a report yourself, then the change against the [priorities](#priorities). The measurement can be right and the explanation wrong.
+- **Change this file with the work.** A finished task updates [Status](#status), and an idea that failed goes in [Ideas](#ideas).
+
 ## Bugs fixed on this branch
 
 Almost all have a regression test. The ones marked with \* were found by comparing random apps.
