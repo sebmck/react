@@ -34,7 +34,6 @@ import {
   canRemoveTree,
   createDirectly,
   getFlagsOfTree,
-  getHostParentInList,
 } from './ReactFiberDirectChildren';
 import {
   canRenderEarly,
@@ -907,11 +906,18 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
 // They get a fiber, so that it fails again there, and the right boundary handles the error.
 export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
 
+// Whether the DOM nodes of these children are in an element that has no fiber.
+// Everything in there is in the permanent tree, so that's where to find what comes after
+// them. Further up, this commit may have changed it.
 function canChangeChildrenDirectly(parent: Fiber): boolean {
-  return (
-    getHostParentInList(parent, ownerOfList) !== null &&
-    !needsFiberToAdd.has(parent)
-  );
+  let node: Fiber | null = parent;
+  while (node !== null && node !== ownerOfList && node.tag !== HostPortal) {
+    if (node.tag === HostComponent) {
+      return !needsFiberToAdd.has(parent);
+    }
+    node = node.return;
+  }
+  return false;
 }
 
 // Check the prefix we already saw, then scan only the siblings since the

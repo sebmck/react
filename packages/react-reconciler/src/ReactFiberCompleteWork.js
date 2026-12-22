@@ -250,7 +250,7 @@ function doesRequireClone(current: null | Fiber, completedWork: Fiber) {
   return false;
 }
 
-function appendAllChildren(
+export function appendAllChildren(
   parent: Instance,
   workInProgress: Fiber,
   needsVisibilityToggle: boolean,

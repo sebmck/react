@@ -8,7 +8,7 @@
  */
 
 import type {Fiber} from './ReactInternalTypes';
-import type {Container, HostContext, Instance} from './ReactFiberConfig';
+import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
 import type {Flags} from './ReactFiberFlags';
 
@@ -37,7 +37,6 @@ import {
   detachFiberAfterEffects,
 } from './ReactFiberCommitWork';
 import {
-  appendInitialChild,
   createInstance,
   createTextInstance,
   finalizeInitialChildren,
@@ -55,6 +54,7 @@ import {
   StaticMask,
   Update,
 } from './ReactFiberFlags';
+import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
@@ -68,7 +68,6 @@ import {NoLanes} from './ReactFiberLane';
 import {getProfilerTime} from './ReactProfilerTimer';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
-  ActivityComponent,
   ClassComponent,
   ContextConsumer,
   ContextProvider,
@@ -79,9 +78,7 @@ import {
   HostText,
   MemoComponent,
   Mode,
-  OffscreenComponent,
   SimpleMemoComponent,
-  SuspenseComponent,
 } from './ReactWorkTags';
 
 // Things like `{isOpen ? <b>open</b> : null}` add or remove an element in an update.
@@ -89,39 +86,6 @@ import {
 // doesn't
 // need fibers for the elements around it. The new ones are created while comparing,
 // and added to the permanent tree and the page when that commits.
-
-// The element that has the DOM nodes of these children. It has to be inside of the one
-// with the list. Everything in there is in the permanent tree, so that's where to find
-// what comes after them. Further up, this commit may have changed it.
-export function getHostParentInList(
-  parent: Fiber,
-  parentWithFiber: Fiber | null,
-): Fiber | null {
-  let node: Fiber | null = parent;
-  while (node !== null && node !== parentWithFiber) {
-    switch (node.tag) {
-      case HostComponent:
-        return node;
-      case FunctionComponent:
-      case SimpleMemoComponent:
-      case MemoComponent:
-      case ForwardRef:
-      case ClassComponent:
-      case Fragment:
-      case ContextProvider:
-      case ContextConsumer:
-      case Mode:
-      case SuspenseComponent:
-      case ActivityComponent:
-      case OffscreenComponent:
-        node = node.return;
-        break;
-      default:
-        return null;
-    }
-  }
-  return null;
-}
 
 // Whether something can be removed without a fiber around it.
 export function canRemoveTree(fiber: Fiber): boolean {
@@ -186,18 +150,6 @@ function getHostContextInside(
     context = getChildHostContext(context, types.pop() as any);
   }
   return context;
-}
-
-function appendToInstance(instance: Instance, node: Fiber | null): void {
-  let child = node;
-  while (child !== null) {
-    if (child.tag === Fragment || isEarlyRenderedType(child)) {
-      appendToInstance(instance, child.child);
-    } else {
-      appendInitialChild(instance, child.stateNode);
-    }
-    child = child.sibling;
-  }
 }
 
 // Creates the children of a new fiber. Returns false if it's made of anything else than
@@ -359,7 +311,7 @@ function createInstances(
   if (isElement) {
     const {type, pendingProps: props} = fiber;
     const instance = createInstance(type, props, container, hostContext, fiber);
-    appendToInstance(instance, fiber.child);
+    appendAllChildren(instance, fiber, false, false);
     fiber.stateNode = instance;
     if (finalizeInitialChildren(instance, type, props, hostContext)) {
       // There's more to do once it's on the page, like to focus it.
