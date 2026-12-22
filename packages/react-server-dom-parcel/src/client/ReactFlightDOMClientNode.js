@@ -76,11 +76,21 @@ function startReadingFromStream(
     }
   });
 
+  let hasEnded = false;
+  function handleEnd() {
+    if (!hasEnded) {
+      hasEnded = true;
+      onEnd();
+    }
+  }
+
   stream.on('error', error => {
     reportGlobalError(response, error);
   });
 
-  stream.on('end', onEnd);
+  stream.on('end', handleEnd);
+  // If it's destroyed without an error, it never ends.
+  stream.on('close', handleEnd);
 }
 
 export function createFromNodeStream<T>(

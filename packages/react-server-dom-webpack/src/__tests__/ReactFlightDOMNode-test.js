@@ -3462,6 +3462,28 @@ describe('ReactFlightDOMNode', () => {
     },
   );
 
+  it('rejects if the stream is destroyed without an error', async () => {
+    // https://github.com/react/react/issues/37596
+    const stream = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(stream, {
+      moduleMap: null,
+      moduleLoading: null,
+      serverModuleMap: null,
+    });
+    stream.write('0:{"later":"$@1"}\n');
+    const {later} = await response;
+    let error = null;
+    later.then(
+      () => {},
+      e => (error = e),
+    );
+    await serverAct(() => {
+      stream.destroy();
+    });
+    expect(error).not.toBe(null);
+    expect(error.message).toBe('Connection closed.');
+  });
+
   it('can load a Client Component without moduleLoading', async () => {
     // https://github.com/react/react/issues/28658
     const ClientComponent = clientExports(
