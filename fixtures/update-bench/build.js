@@ -8,7 +8,8 @@
 // committed. It works in a temporary copy, so the `build` folder and the files
 // of this checkout stay as they are.
 //
-//   DEV=1   Make a development build.
+//   DEV=1            Make a development build.
+//   CHANNEL=stable   Build what npm has, instead of the experimental channel.
 
 const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
@@ -16,6 +17,7 @@ const os = require('os');
 const path = require('path');
 
 const REPOSITORY = path.resolve(__dirname, '../..');
+const CHANNEL = process.env.CHANNEL ?? 'experimental';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
   'react-dom/index,react-dom/client,scheduler';
@@ -123,11 +125,11 @@ function main() {
     [
       ENTRY_POINTS,
       `--type=${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
-      '--release-channel=experimental',
+      `--release-channel=${CHANNEL}`,
     ],
-    {RELEASE_CHANNEL: 'experimental'},
+    {RELEASE_CHANNEL: CHANNEL},
     build =>
-      fs.cpSync(path.join(build, 'oss-experimental'), resultFolder, {
+      fs.cpSync(path.join(build, `oss-${CHANNEL}`), resultFolder, {
         recursive: true,
       })
   );
