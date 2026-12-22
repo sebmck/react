@@ -403,6 +403,7 @@ import {
   scheduleGestureCommit,
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
+import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
@@ -4066,6 +4067,9 @@ function flushMutationEffects(): void {
   // work is current during componentDidMount/Update.
   root.current = finishedWork;
   markTreeUnsettled(finishedWork);
+  if (repairPage !== null) {
+    pendingRecoverableErrors = repairPage(pendingRecoverableErrors);
+  }
   if (__DEV__) {
     warnIfPermanentFibersPointElsewhereInDEV(finishedWork);
   }

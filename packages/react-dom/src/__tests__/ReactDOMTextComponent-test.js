@@ -109,11 +109,7 @@ describe('ReactDOMTextComponent', () => {
     expect(childNodes[2].data).toBe('bar');
   });
 
-  /**
-   * The following Node.normalize() tests are intentionally failing.
-   * See https://github.com/react/react/issues/9836 tracking whether we'll need to fix this or if it's unnecessary.
-   */
-  // @gate TODO
+  // See https://github.com/react/react/issues/9836
   it('can reconcile text merged by Node.normalize() alongside other elements', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);
@@ -142,13 +138,11 @@ describe('ReactDOMTextComponent', () => {
           <span />
           {'foo'}
         </div>,
-        container,
       );
     });
     expect(inst.textContent).toBe('barbazquxfoo');
   });
 
-  // @gate TODO
   it('can reconcile text merged by Node.normalize()', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);
@@ -172,7 +166,6 @@ describe('ReactDOMTextComponent', () => {
           {'baz'}
           {'qux'}
         </div>,
-        container,
       );
     });
     inst = container.firstChild;

@@ -126,7 +126,7 @@ import {
   getSiblingInFinishedTree,
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
-import {trackHostMutation} from './ReactFiberMutationTracking';
+import {checkMovedText, trackHostMutation} from './ReactFiberMutationTracking';
 import {commitPlainChildren, getPlainNodes} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
@@ -717,6 +717,9 @@ export function isHostContainer(hostParent: Fiber): boolean {
   return hostParent.tag === HostRoot || hostParent.tag === HostPortal;
 }
 
+// Whether what's inserted was already in the page.
+let isMoving = false;
+
 function insertOrAppendPlacementNode(
   node: Fiber,
   before: ?Instance,
@@ -728,6 +731,9 @@ function insertOrAppendPlacementNode(
   if (isHost) {
     const stateNode = node.stateNode;
     const parent = hostParent.stateNode;
+    if (isMoving && tag === HostText && checkMovedText !== null) {
+      checkMovedText(stateNode, getPermanentFiber(node).memoizedProps);
+    }
     if (isHostContainer(hostParent)) {
       if (before) {
         insertInContainerBefore(parent.containerInfo, stateNode, before);
@@ -796,6 +802,7 @@ function commitPlacement(finishedWork: Fiber): void {
     // Clear ContentReset from the effect tag
     hostParent.flags &= ~ContentReset;
   }
+  isMoving = finishedWork.alternate !== null;
   // We only have the top Fiber that was inserted but we need to recurse down its
   // children to find all the terminal nodes.
   insertOrAppendPlacementNode(

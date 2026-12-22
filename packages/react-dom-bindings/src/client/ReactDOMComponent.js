@@ -47,6 +47,7 @@ import {
 } from './ReactDOMTextarea';
 import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
+import {isTranslation} from './ReactDOMChangedOutside';
 import setTextContent, {setScriptText} from './setTextContent';
 import {
   createDangerousStringForStyles,
@@ -1713,7 +1714,10 @@ function diffHydratedCustomComponent(
     // Validate that the properties correspond to their expected values.
     switch (propKey) {
       case 'children': {
-        if (typeof value === 'string' || typeof value === 'number') {
+        if (
+          (typeof value === 'string' || typeof value === 'number') &&
+          !isTranslation(domElement.firstChild)
+        ) {
           warnForPropDifference(
             'children',
             domElement.textContent,
@@ -1846,7 +1850,10 @@ function diffHydratedGenericElement(
     // Validate that the properties correspond to their expected values.
     switch (propKey) {
       case 'children': {
-        if (typeof value === 'string' || typeof value === 'number') {
+        if (
+          (typeof value === 'string' || typeof value === 'number') &&
+          !isTranslation(domElement.firstChild)
+        ) {
           warnForPropDifference(
             'children',
             domElement.textContent,
@@ -2413,7 +2420,8 @@ export function hydrateProperties(
       // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
       domElement.textContent !== '' + children &&
       props.suppressHydrationWarning !== true &&
-      !checkForUnmatchedText(domElement.textContent, children)
+      !checkForUnmatchedText(domElement.textContent, children) &&
+      !isTranslation(domElement.firstChild)
     ) {
       return false;
     }
