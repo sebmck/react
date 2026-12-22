@@ -1571,6 +1571,51 @@ function hasNothingLeftToDo(
   );
 }
 
+// A SuspenseList tells what's in its rows to try again. What is complete did that
+// already before the pause, so the lanes would stay after the commit, and render and
+// commit once more for nothing. Returns whether something still needs them.
+function forgetRetries(work: Fiber, renderLanes: Lanes): boolean {
+  if (
+    (work.tag === SuspenseListComponent &&
+      // It took this lane itself, to render the rows that it left out.
+      (work.flags & DidCapture) === NoFlags) ||
+    (work.tag === SuspenseComponent && work.memoizedState === null)
+  ) {
+    work.lanes = removeLanes(work.lanes, renderLanes);
+  }
+  if (includesSomeLane(work.childLanes, renderLanes)) {
+    let isLeft = false;
+    let child = work.child;
+    if (hasPartialChildren(work) && work.alternate !== null) {
+      // What this render left out can still have something to do.
+      let other = work.alternate.child;
+      while (other !== null) {
+        const otherWork = other.alternate;
+        if (
+          includesSomeLane(other.lanes | other.childLanes, renderLanes) &&
+          (otherWork === null || otherWork.renderId !== work.renderId)
+        ) {
+          isLeft = true;
+        }
+        other = other.sibling;
+      }
+    }
+    while (child !== null) {
+      if (
+        includesSomeLane(child.lanes | child.childLanes, renderLanes) &&
+        (child.renderId !== work.renderId || forgetRetries(child, renderLanes))
+      ) {
+        isLeft = true;
+      }
+      child = child.sibling;
+    }
+    if (!isLeft) {
+      work.childLanes = removeLanes(work.childLanes, renderLanes);
+    }
+  }
+  return includesSomeLane(work.lanes | work.childLanes, renderLanes);
+}
+
 // Called for each unit of work. The lanes can be others than when it was paused.
 export function getResumedWorkStatus(
   workInProgress: Fiber,
@@ -1632,7 +1677,11 @@ export function getResumedWorkStatus(
     // It bails out, and drops what it had.
     return RenderFromCurrent;
   }
-  if (!isIncomplete && changes.below <= since) {
+  if (
+    !isIncomplete &&
+    changes.below <= since &&
+    !forgetRetries(workInProgress, renderLanes)
+  ) {
     return AlreadyComplete;
   }
   let child = workInProgress.child;
