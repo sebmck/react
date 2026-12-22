@@ -1420,6 +1420,47 @@ describe('ReactDOMAsyncActions', () => {
       expect(viewTransitionTypes).toEqual([['next', 'last']]);
     });
 
+    // Regression test for #37712
+    // @gate enableViewTransition
+    it('are not used by content that loads before the Transition is shown', async () => {
+      const {Suspense, ViewTransition, use} = React;
+      function Text({data}) {
+        return use(data);
+      }
+      function App() {
+        const [page, setPage] = useState(null);
+        const [widget, setWidget] = useState(null);
+        return (
+          <>
+            <button
+              id="next"
+              onClick={() => {
+                setWidget(work('widget'));
+                startTransition(() => {
+                  React.addTransitionType('forward');
+                  setPage(work('page'));
+                });
+              }}
+            />
+            <Suspense key={widget === null ? 0 : 1} fallback="Loading">
+              <ViewTransition>
+                <p id="widget">{widget !== null && <Text data={widget} />}</p>
+              </ViewTransition>
+            </Suspense>
+            <ViewTransition>
+              <p id="page">{page !== null && <Text data={page} />}Page</p>
+            </ViewTransition>
+          </>
+        );
+      }
+      await render(<App />);
+      await click('next');
+      await finish('widget');
+      await finish('page');
+      expect(viewTransitionTypes.pop()).toEqual(['forward']);
+      expect(viewTransitionTypes.every(types => types === null)).toBe(true);
+    });
+
     // @gate enableViewTransition
     it('can be added after an await', async () => {
       await render(<TypeAfterAwaitButton />);
