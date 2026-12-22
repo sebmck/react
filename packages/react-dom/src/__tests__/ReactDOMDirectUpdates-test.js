@@ -576,6 +576,57 @@ describe('ReactDOMDirectUpdates', () => {
     ]);
   });
 
+  it('fails once in each parent if several elements cannot be created', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null
+          ? this.props.name + ' failed'
+          : this.props.children;
+      }
+    }
+    const Invalid = 'not a name';
+    const App = ({count, value}) => (
+      <Boundary name="outer">
+        <section>
+          <Boundary name="inner">
+            <div>
+              {Array.from({length: count}, (_, i) => (
+                <p key={i}>
+                  <i>
+                    <u>{value === 1 ? <Invalid /> : null}</u>
+                  </i>
+                </p>
+              ))}
+            </div>
+          </Boundary>
+          <b>{value}</b>
+        </section>
+      </Boundary>
+    );
+    const counts = [1, 2, 3, 10];
+    for (let i = 0; i < counts.length; i++) {
+      const count = counts[i];
+      await render(<App key={count} count={count} value={0} />);
+      const createElement = jest.spyOn(document, 'createElement');
+      let calls;
+      try {
+        await render(<App key={count} count={count} value={1} />);
+        calls = createElement.mock.calls.filter(([type]) => type === Invalid);
+      } finally {
+        createElement.mockRestore();
+      }
+      expect(container.innerHTML).toBe(
+        '<section>inner failed<b>1</b></section>',
+      );
+      // Once in each parent, and then where it's handled, and again without pausing.
+      expect(calls.length).toBeLessThanOrEqual(count + 2);
+    }
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {

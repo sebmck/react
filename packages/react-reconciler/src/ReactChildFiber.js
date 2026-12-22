@@ -2603,16 +2603,12 @@ export function reconcileChildrenInPlace(
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (hasAddedElements()) {
-    const failedParent = createAddedInstances(workInProgress);
-    if (failedParent !== null) {
-      // What's around it gets fibers now, so that the right boundary handles the error.
-      workInProgress.child = firstChild;
-      workInProgress.mode &= ~PartialChildrenMode;
-      discardDirectUpdates(workInProgress);
-      markStructureChanged(failedParent);
-      return reconcileChildrenInPlace(current, workInProgress, children, lanes);
-    }
+  if (hasAddedElements() && !createAddedInstances(workInProgress)) {
+    // What's around those that failed gets fibers now. They can't fail in here again.
+    workInProgress.child = firstChild;
+    workInProgress.mode &= ~PartialChildrenMode;
+    discardDirectUpdates(workInProgress);
+    return reconcileChildrenInPlace(current, workInProgress, children, lanes);
   }
   return true;
 }

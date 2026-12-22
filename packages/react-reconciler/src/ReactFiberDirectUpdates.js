@@ -900,8 +900,15 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
 }
 
 function canChangeChildrenDirectly(parent: Fiber): boolean {
-  return getHostParentInList(parent, ownerOfList) !== null;
+  return (
+    getHostParentInList(parent, ownerOfList) !== null &&
+    !needsFiberToAdd.has(parent)
+  );
 }
+
+// Creating an element in these failed, for example because its type isn't a valid name.
+// They get a fiber, so that it fails again there, and the right boundary handles the error.
+export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
 
 // The normal way to add a child warns if it has no key, or the same as another one.
 function needsKeyWarning(nextChildren: Array<any>, index: number): boolean {

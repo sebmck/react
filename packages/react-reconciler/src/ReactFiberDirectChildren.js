@@ -25,6 +25,7 @@ import {
   Added,
   MAX_COMPARED_DEPTH,
   canAddElement,
+  needsFiberToAdd,
   forEachDirectUpdate,
   getComparedDepth,
   isText,
@@ -393,16 +394,16 @@ function createInstances(
   }
 }
 
-// Called when everything in a list is known. Returns the parent of what couldn't be
-// created, or null.
-export function createAddedInstances(workInProgress: Fiber): Fiber | null {
+// Called when everything in a list is known. Returns false if some of it couldn't be
+// created. The parents of that need a fiber then, see needsFiberToAdd.
+export function createAddedInstances(workInProgress: Fiber): boolean {
   const parentWithFiber: Fiber = workInProgress.alternate as any;
   const container = getRootHostContainer();
   let previousParent: Fiber | null = null;
   let hostContext: HostContext = null as any;
-  let failedParent: Fiber | null = null;
+  let didCreateAll = true;
   forEachDirectUpdate(workInProgress, (added, parent, work, change) => {
-    if (change !== Added || failedParent !== null) {
+    if (change !== Added) {
       return;
     }
     if (parent !== previousParent) {
@@ -423,13 +424,14 @@ export function createAddedInstances(workInProgress: Fiber): Fiber | null {
       }
     } catch {
       // It throws again when it renders with a fiber.
-      failedParent = parent;
+      needsFiberToAdd.add(parent);
+      didCreateAll = false;
     }
     if ((getFlagsOfTree(added) & Update) !== NoFlags) {
       workInProgress.flags |= Callback;
     }
   });
-  return failedParent;
+  return didCreateAll;
 }
 
 function mountChildren(
