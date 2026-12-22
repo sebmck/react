@@ -11,9 +11,9 @@ import {
 } from './ReactDOMControlledComponent';
 
 import {
-  batchedUpdates as batchedUpdatesImpl,
   discreteUpdates as discreteUpdatesImpl,
   flushSyncWork,
+  runEventHandlers,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
 // Used as a way to call batchedUpdates when we don't have a reference to
@@ -51,7 +51,7 @@ export function batchedUpdates(fn, a, b) {
   }
   isInsideEventHandler = true;
   try {
-    return batchedUpdatesImpl(fn, a, b);
+    return runEventHandlers(fn, a, b);
   } finally {
     isInsideEventHandler = false;
     finishEventHandler();

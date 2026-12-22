@@ -273,8 +273,8 @@ describe('ReactDOMOverlappingActions', () => {
     await click('b');
     await click('a');
     await respond('b1', '1');
-    // It waits for both of the others.
-    expect(text('b')).toBe(' (pending)');
+    // It doesn't wait for the other queue.
+    expect(text('b')).toBe('1');
     await respond('a1', '1');
     await respond('a2', '2');
     expect(text('a')).toBe('12');
@@ -546,8 +546,9 @@ describe('ReactDOMOverlappingActions', () => {
     await respond('other1', 'saved');
     await click('about');
     expect(text('stuck')).toBe('stuck1? (pending)');
-    // Nothing in the app can finish anymore.
+    // TODO: Its update after the await is held by the stuck Action.
     expect(text('other')).toBe('other1? (pending)');
-    expect(text('tab')).toBe('Home');
+    // Everything else still works.
+    expect(text('tab')).toBe('About');
   });
 });

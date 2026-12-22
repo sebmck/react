@@ -31,6 +31,7 @@ export type SharedStateClient = {
   T: null | Transition, // ReactCurrentBatchConfig for Transitions
   S: null | onStartTransitionFinish,
   G: null | onStartGestureTransitionFinish,
+  E: boolean, // Whether a renderer is calling event handlers
   // The renderer that owns the current async work, if any.
   asyncContext: null | FizzAsyncContext,
   // Outside-render client cache, chained across client renderers on the page.
@@ -70,6 +71,7 @@ const ReactSharedInternals: SharedStateClient = {
   A: null,
   T: null,
   S: null,
+  E: false,
   C: null,
   asyncContext: null,
 } as any;

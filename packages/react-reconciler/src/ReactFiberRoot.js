@@ -30,7 +30,6 @@ import {
   enableProfilerTimer,
   enableUpdaterTracking,
   enableTransitionTracing,
-  enableViewTransition,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
   enableSuspenseThrottleConfig,
@@ -106,10 +105,6 @@ function FiberRootNode(
   }
 
   this.formState = formState;
-
-  if (enableViewTransition) {
-    this.transitionTypes = null;
-  }
 
   this.pausedRenders = null;
   this.finishedRender = null;

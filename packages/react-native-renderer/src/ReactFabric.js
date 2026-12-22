@@ -21,7 +21,7 @@ import type {RenderRootOptions} from './ReactNativeTypes';
 import 'react-native/setup-env';
 
 import {
-  batchedUpdates as batchedUpdatesImpl,
+  runEventHandlers,
   discreteUpdates,
   createContainer,
   updateContainer,
@@ -224,7 +224,7 @@ function getPublicInstanceFromRootTag(
   return null;
 }
 
-setBatchingImplementation(batchedUpdatesImpl, discreteUpdates);
+setBatchingImplementation(runEventHandlers, discreteUpdates);
 
 const roots = new Map<number, FiberRoot>();
 

@@ -1237,4 +1237,107 @@ describe('ReactTransition', () => {
     assertLog(['App', 'x11 y2']);
     expect(root).toMatchRenderedOutput('x11 y2');
   });
+
+  it('overlapping updates to a queue do not hold it after an unrelated transition suspends', async () => {
+    let setValue;
+    function Slider() {
+      const [value, _setValue] = useState(0);
+      setValue = _setValue;
+      return (
+        <>
+          <Text text={'Slider ' + value} />
+          <Text text=" " />
+        </>
+      );
+    }
+    let setPage;
+    function Page() {
+      const [page, _setPage] = useState('A');
+      setPage = _setPage;
+      return page === 'A' ? page : <AsyncText text={page} />;
+    }
+
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Slider />
+          <Page />
+        </>,
+      ),
+    );
+    assertLog(['Slider 0', ' ']);
+
+    // Update the slider as often as there are lanes, each time while the
+    // previous update is still rendering.
+    startTransition(() => setValue(1));
+    for (let i = 1; i <= 10; i++) {
+      startTransition(() => setValue(i));
+      await null;
+      // Interrupt every other update, and finish it with the next one.
+      Scheduler.unstable_flushNumberOfYields(i % 2 === 1 ? 1 : 2);
+      Scheduler.unstable_clearLog();
+    }
+    // Then load a page.
+    await act(() => startTransition(() => setPage('B')));
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('Slider 10 A');
+
+    // The slider still works.
+    await act(() => startTransition(() => setValue(100)));
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('Slider 100 A');
+
+    await act(() => resolveText('B'));
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('Slider 100 B');
+  });
+
+  it('transitions are entangled separately in each root', async () => {
+    const setters = {};
+    function Page({name}) {
+      const [page, setPage] = useState('old');
+      setters[name] = setPage;
+      return page === 'old' ? page : <AsyncText text={page} />;
+    }
+    function Counter() {
+      const [count, setCount] = useState(0);
+      setters.count = setCount;
+      return <span>{count}</span>;
+    }
+    const rootX = ReactNoop.createRoot();
+    const rootY = ReactNoop.createRoot();
+    await act(() => {
+      rootX.render(<Page name="x" />);
+      rootY.render(
+        <>
+          <Page name="y" />
+          <Counter />
+        </>,
+      );
+    });
+
+    // Load a page in both roots.
+    await act(() =>
+      startTransition(() => {
+        setters.x('X1');
+        setters.y('Y1');
+      }),
+    );
+    assertLog(['Suspend! [X1]', 'Suspend! [Y1]']);
+    // Load another page in one of them. That page has to wait for the first
+    // one, but the counter is in the other root.
+    await act(() =>
+      startTransition(() => {
+        setters.x('X2');
+        setters.count(1);
+      }),
+    );
+    Scheduler.unstable_clearLog();
+    expect(rootY).toMatchRenderedOutput(
+      <>
+        old<span>1</span>
+      </>,
+    );
+  });
 });

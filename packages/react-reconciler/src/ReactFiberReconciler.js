@@ -80,6 +80,7 @@ import {
   discreteUpdates,
   flushPendingEffects,
 } from './ReactFiberWorkLoop';
+import {runEventHandlers} from './ReactFiberRootScheduler';
 import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {
   createUpdate,
@@ -463,6 +464,7 @@ export {
   flushSyncWork,
   isAlreadyRendering,
   flushPendingEffects as flushPassiveEffects,
+  runEventHandlers,
 };
 
 export function getPublicRootInstance(
