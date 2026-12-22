@@ -43,6 +43,13 @@ describe('ReactDOMFormFields', () => {
 
   const find = id => container.querySelector('#' + id);
 
+  // `root` has the other one already.
+  function replaceContainer() {
+    document.body.removeChild(container);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  }
+
   function typeText(node, value) {
     // Like a person, so without the setter that React follows.
     Object.getOwnPropertyDescriptor(
@@ -1156,5 +1163,66 @@ describe('ReactDOMFormFields', () => {
       window.dispatchEvent(new Event('pageshow'));
     });
     expect(log).toEqual([]);
+  });
+
+  it('shows the value of the props if the HTML has another one', async () => {
+    const App = ({value}) => (
+      <>
+        <input
+          id="text"
+          value={value}
+          onChange={e => log.push(e.target.value)}
+        />
+        <input id="hidden" type="hidden" value={value} />
+        <input id="uncontrolled" defaultValue={value} />
+        <input id="checkbox" type="checkbox" value={value} />
+        <textarea id="textarea" value={value} onChange={() => {}} />
+        <textarea id="uncontrolled-textarea" defaultValue={value} />
+      </>
+    );
+    replaceContainer();
+    container.innerHTML = ReactDOMServer.renderToString(<App value="server" />);
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App value="client" />);
+    });
+    expect(
+      Array.from(container.children, field => [field.id, field.value]),
+    ).toEqual([
+      ['text', 'client'],
+      ['hidden', 'client'],
+      ['uncontrolled', 'client'],
+      ['checkbox', 'client'],
+      ['textarea', 'client'],
+      ['uncontrolled-textarea', 'client'],
+    ]);
+    expect(find('hidden').getAttribute('value')).toBe('client');
+
+    // Nobody changed anything yet, and what was in the HTML is a change now.
+    expect(log).toEqual([]);
+    await act(() => typeText(find('text'), 'server'));
+    expect(log).toEqual(['server']);
+    expect(find('text').value).toBe('client');
+  });
+
+  it('resets a checkbox to the props if the HTML has something else', async () => {
+    const App = ({checked}) => (
+      <form>
+        <input
+          id="checkbox"
+          type="checkbox"
+          defaultChecked={checked}
+          suppressHydrationWarning={true}
+        />
+      </form>
+    );
+    replaceContainer();
+    container.innerHTML = ReactDOMServer.renderToString(
+      <App checked={false} />,
+    );
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App checked={true} />);
+    });
+    await act(() => container.firstChild.reset());
+    expect(find('checkbox').checked).toBe(true);
   });
 });
