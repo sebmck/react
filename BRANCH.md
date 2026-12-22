@@ -326,7 +326,7 @@ How well it behaves:
 ### Known gaps
 
 - **`useDeferredValue` never shows the new value if it comes from props, in all releases so far.** It's fixed on this branch, and the release with the fix is being tested.
-- **In Firefox, ordinary updates are slower than with React today.** Updating 4,000 rows takes 5.9 ms instead of 4.8, although it's faster in Chromium, where we measured everything until now. More cases and Safari's engine are being measured, and we're looking for the reason.
+- **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, although it's faster in Chromium, where we measured everything until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. We're looking for the reason.
 - **A class that sets its state once while it renders can crash an update.** React today only warns. It's in the current release too, and the fix is being tested.
 - **A memo component in a hidden tree can still keep an old context value.** One of about 4,400 random apps showed it, also with the current release. We're fixing it.
 - **`forwardRef` components with a `ref` got slower** with [a fix from today](https://github.com/sebmck/react/commit/0f643492dc). A theme change in react-admin takes about 10% more work than with React today, and most of that comes from it. We're fixing it.
