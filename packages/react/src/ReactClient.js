@@ -52,13 +52,13 @@ import {
   use,
   useOptimistic,
   useActionState,
+  useMemoCache,
 } from './ReactHooks';
 import ReactSharedInternals from './ReactSharedInternalsClient';
 import {startTransition, startGestureTransition} from './ReactStartTransition';
 import {addTransitionType} from './ReactTransitionType';
 import {act} from './ReactAct';
 import {captureOwnerStack} from './ReactOwnerStack';
-import * as ReactCompilerRuntime from './ReactCompilerRuntime';
 
 const Children = {
   map,
@@ -67,6 +67,10 @@ const Children = {
   toArray,
   only,
 };
+
+// Only for react-compiler-runtime, which lets compiled code work with older versions.
+// Everything else is in react/compiler-runtime.
+const __COMPILER_RUNTIME = {c: useMemoCache};
 
 export {
   Children,
@@ -103,7 +107,7 @@ export {
   isValidElement,
   ReactVersion as version,
   ReactSharedInternals as __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,
-  ReactCompilerRuntime as __COMPILER_RUNTIME,
+  __COMPILER_RUNTIME,
   // Concurrent Mode
   useTransition,
   startTransition,
