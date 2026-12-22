@@ -19,7 +19,12 @@ export type TransitionTypes = Array<string>;
 export function addTransitionType(type: string): void {
   if (enableViewTransition) {
     const transition = ReactSharedInternals.T;
-    if (transition !== null) {
+    if (
+      transition !== null &&
+      // React has read the types of an action by the time that it continues
+      // after an `await`, so these need a transition of their own, too.
+      transition !== ReactSharedInternals.R
+    ) {
       const transitionTypes = transition.types;
       if (transitionTypes === null) {
         transition.types = [type];
@@ -29,7 +34,10 @@ export function addTransitionType(type: string): void {
     } else {
       // We're in the async gap. Simulate an implicit startTransition around it.
       if (__DEV__) {
-        if (ReactSharedInternals.asyncTransitions === 0) {
+        if (
+          transition === null &&
+          ReactSharedInternals.asyncTransitions === 0
+        ) {
           if (enableGestureTransition) {
             console.error(
               'addTransitionType can only be called inside a `startTransition()` ' +
