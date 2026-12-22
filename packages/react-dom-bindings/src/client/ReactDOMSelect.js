@@ -12,6 +12,8 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
+import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
+import {isChanging} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
@@ -61,51 +63,101 @@ function checkSelectPropTypes(props: any) {
   }
 }
 
+function getExpectedOptions(
+  node: HTMLSelectElement,
+  multiple: boolean,
+  propValue: any,
+): Set<HTMLOptionElement> {
+  const expected: Set<HTMLOptionElement> = new Set();
+  const options = node.options;
+  if (multiple) {
+    const values: Set<string> = new Set();
+    if (propValue != null) {
+      for (let i = 0; i < propValue.length; i++) {
+        values.add(toString(getToStringValue(propValue[i])));
+      }
+    }
+    for (let i = 0; i < options.length; i++) {
+      if (values.has(options[i].value)) {
+        expected.add(options[i]);
+      }
+    }
+    return expected;
+  }
+  const value =
+    propValue == null ? null : toString(getToStringValue(propValue));
+  let firstEnabled = null;
+  for (let i = 0; i < options.length; i++) {
+    if (options[i].value === value) {
+      expected.add(options[i]);
+      return expected;
+    }
+    if (firstEnabled === null && !options[i].disabled) {
+      firstEnabled = options[i];
+    }
+  }
+  // A dropdown always shows an option. A list, which is what a select with a size
+  // looks like, can have none that's selected.
+  if (firstEnabled !== null && !(node.size > 1)) {
+    expected.add(firstEnabled);
+  }
+  return expected;
+}
+
 function updateOptions(
   node: HTMLSelectElement,
   multiple: boolean,
   propValue: any,
   setDefaultSelected: boolean,
 ) {
-  const options: HTMLOptionsCollection = node.options;
-
-  if (multiple) {
-    const selectedValues = propValue as Array<string>;
-    const selectedValue: {[string]: boolean} = {};
-    for (let i = 0; i < selectedValues.length; i++) {
-      // Prefix to avoid chaos with special keys.
-      selectedValue['$' + selectedValues[i]] = true;
+  const options = node.options;
+  const expected = getExpectedOptions(node, multiple, propValue);
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i];
+    const selected = expected.has(option);
+    if (option.selected !== selected) {
+      option.selected = selected;
     }
-    for (let i = 0; i < options.length; i++) {
-      const selected = selectedValue.hasOwnProperty('$' + options[i].value);
-      if (options[i].selected !== selected) {
-        options[i].selected = selected;
-      }
-      if (selected && setDefaultSelected) {
-        options[i].defaultSelected = true;
-      }
-    }
-  } else {
-    // Do not set `select.value` as exact behavior isn't consistent across all
-    // browsers for all cases.
-    const selectedValue = toString(getToStringValue(propValue));
-    let defaultSelected = null;
-    for (let i = 0; i < options.length; i++) {
-      if (options[i].value === selectedValue) {
-        options[i].selected = true;
-        if (setDefaultSelected) {
-          options[i].defaultSelected = true;
-        }
-        return;
-      }
-      if (defaultSelected === null && !options[i].disabled) {
-        defaultSelected = options[i];
-      }
-    }
-    if (defaultSelected !== null) {
-      defaultSelected.selected = true;
+    if (
+      setDefaultSelected &&
+      selected &&
+      (multiple || option.value === toString(getToStringValue(propValue)))
+    ) {
+      option.defaultSelected = true;
     }
   }
+}
+
+let optionObserver: null | MutationObserver = null;
+
+/**
+ * Options can come from components that render without the select, for example
+ * after they loaded. The browser doesn't know that one of them should be
+ * selected, so the select has to be restored when its options change.
+ */
+function observeOptions(node: HTMLSelectElement) {
+  if (optionObserver === null) {
+    optionObserver = new MutationObserver(records => {
+      const selects: Set<any> = new Set();
+      records.forEach(({target}: any) => {
+        selects.add(
+          (target.closest ? target : target.parentNode).closest('select'),
+        );
+      });
+      selects.forEach(select => {
+        const props = select && getFiberCurrentPropsFromNode(select);
+        if (props) {
+          updateSelect(select, props, props.multiple);
+        }
+      });
+    });
+  }
+  optionObserver.observe(node, {
+    attributeFilter: ['value'],
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
 }
 
 /**
@@ -152,6 +204,7 @@ export function initSelect(
   node.multiple = !!multiple;
   if (value != null) {
     updateOptions(node, !!multiple, value, false);
+    observeOptions(node);
   } else if (defaultValue != null) {
     updateOptions(node, !!multiple, defaultValue, true);
   }
@@ -164,49 +217,25 @@ export function hydrateSelect(
   multiple: ?boolean,
 ): void {
   const node: HTMLSelectElement = element as any;
-  const options: HTMLOptionsCollection = node.options;
-
-  const propValue: any = value != null ? value : defaultValue;
-
-  let changed = false;
-
-  if (multiple) {
-    const selectedValues = propValue as ?Array<string>;
-    const selectedValue: {[string]: boolean} = {};
-    if (selectedValues != null) {
-      for (let i = 0; i < selectedValues.length; i++) {
-        // Prefix to avoid chaos with special keys.
-        selectedValue['$' + selectedValues[i]] = true;
-      }
-    }
-    for (let i = 0; i < options.length; i++) {
-      const expectedSelected = selectedValue.hasOwnProperty(
-        '$' + options[i].value,
-      );
-      if (options[i].selected !== expectedSelected) {
-        changed = true;
-        break;
-      }
-    }
-  } else {
-    let selectedValue =
-      propValue == null ? null : toString(getToStringValue(propValue));
-    for (let i = 0; i < options.length; i++) {
-      if (selectedValue == null && !options[i].disabled) {
-        // We expect the first non-disabled option to be selected if the selected is null.
-        selectedValue = options[i].value;
-      }
-      const expectedSelected = options[i].value === selectedValue;
-      if (options[i].selected !== expectedSelected) {
-        changed = true;
-        break;
-      }
-    }
+  if (value != null) {
+    observeOptions(node);
   }
-  if (changed && wasChangedBeforeHydration(node)) {
-    // If the current selection is different than our initial that suggests that the user
-    // changed it before hydration. Queue a replay of the change event.
-    queueChangeEvent(node);
+  const options = node.options;
+  const expected = getExpectedOptions(
+    node,
+    !!multiple,
+    value != null ? value : defaultValue,
+  );
+  for (let i = 0; i < options.length; i++) {
+    if (
+      options[i].selected !== expected.has(options[i]) &&
+      wasChangedBeforeHydration(node)
+    ) {
+      // If the current selection is different than our initial that suggests that the user
+      // changed it before hydration. Queue a replay of the change event.
+      queueChangeEvent(node);
+      return;
+    }
   }
 }
 
@@ -218,7 +247,10 @@ export function updateSelect(
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    updateOptions(node, !!multiple, value, false);
+    if (!isChanging(node)) {
+      updateOptions(node, !!multiple, value, false);
+    }
+    observeOptions(node);
   } else if (!!wasMultiple !== !!multiple) {
     // For simplicity, reapply `defaultValue` if `multiple` is toggled.
     if (defaultValue != null) {

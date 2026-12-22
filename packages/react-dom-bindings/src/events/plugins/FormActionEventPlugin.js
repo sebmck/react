@@ -42,6 +42,36 @@ function coerceFormActionProp(
   }
 }
 
+function createFormData(
+  form: HTMLFormElement,
+  submitter: null | void | HTMLInputElement | HTMLButtonElement,
+): FormData {
+  return new FormData(
+    form,
+    // If a submit handler removed the button, it's no longer part of the form.
+    // Browsers submit the other fields then, but the constructor would throw.
+    submitter && submitter.form === form ? submitter : null,
+  );
+}
+
+function createPendingStatus(
+  form: HTMLFormElement,
+  formData: FormData,
+  action: FormStatus['action'],
+): FormStatus {
+  const pendingStatus: FormStatus = {
+    pending: true,
+    data: formData,
+    // A field can have the name "method", and form.method would be that field.
+    method: Reflect.get(HTMLFormElement.prototype, 'method', form),
+    action,
+  };
+  if (__DEV__) {
+    Object.freeze(pendingStatus);
+  }
+  return pendingStatus;
+}
+
 /**
  * This plugin invokes action functions on forms, inputs and buttons if
  * the form doesn't prevent default.
@@ -103,19 +133,10 @@ function extractEvents(
       if (didCurrentEventScheduleTransition()) {
         // We're going to set the pending form status, but because the submission
         // was prevented, we should not fire the action function.
-        const formData = new FormData(form, submitter);
-        const pendingState: FormStatus = {
-          pending: true,
-          data: formData,
-          method: form.method,
-          action: action,
-        };
-        if (__DEV__) {
-          Object.freeze(pendingState);
-        }
+        const formData = createFormData(form, submitter);
         startHostTransition(
           formInst,
-          pendingState,
+          createPendingStatus(form, formData, action),
           // Pass `null` as the action
           // TODO: Consider splitting up startHostTransition into two separate
           // functions, one that sets the form status and one that invokes
@@ -132,17 +153,13 @@ function extractEvents(
       event.preventDefault();
 
       // Dispatch the action and set a pending form status.
-      const formData = new FormData(form, submitter);
-      const pendingState: FormStatus = {
-        pending: true,
-        data: formData,
-        method: form.method,
-        action: action,
-      };
-      if (__DEV__) {
-        Object.freeze(pendingState);
-      }
-      startHostTransition(formInst, pendingState, action, formData);
+      const formData = createFormData(form, submitter);
+      startHostTransition(
+        formInst,
+        createPendingStatus(form, formData, action),
+        action,
+        formData,
+      );
     } else {
       // No earlier event prevented the default submission, and no action was
       // provided. Exit without setting a pending form status.
@@ -169,14 +186,10 @@ export function dispatchReplayedFormAction(
   action: FormData => void | Promise<void>,
   formData: FormData,
 ): void {
-  const pendingState: FormStatus = {
-    pending: true,
-    data: formData,
-    method: form.method,
-    action: action,
-  };
-  if (__DEV__) {
-    Object.freeze(pendingState);
-  }
-  startHostTransition(formInst, pendingState, action, formData);
+  startHostTransition(
+    formInst,
+    createPendingStatus(form, formData, action),
+    action,
+    formData,
+  );
 }

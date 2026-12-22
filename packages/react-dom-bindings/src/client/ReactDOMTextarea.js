@@ -13,7 +13,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import {disableTextareaChildren} from 'shared/ReactFeatureFlags';
 
-import {track, trackHydrated} from './inputValueTracking';
+import {isChanging, track, trackHydrated} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
 
 let didWarnValDefaultVal = false;
@@ -66,26 +66,18 @@ export function updateTextarea(
   {value, defaultValue}: Object,
 ): void {
   const node: HTMLTextAreaElement = element as any;
-  if (value != null) {
-    // Cast `value` to a string to ensure the value is set correctly. While
-    // browsers typically do this as necessary, jsdom doesn't.
-    const newValue = toString(getToStringValue(value));
-    // To avoid side effects (such as losing text selection), only set value if changed
-    if (newValue !== node.value) {
-      node.value = newValue;
-    }
-    // TOOO: This should respect disableInputAttributeSyncing flag.
-    if (defaultValue == null) {
-      if (node.defaultValue !== newValue) {
-        node.defaultValue = newValue;
-      }
-      return;
-    }
+  const stringValue = value != null ? toString(getToStringValue(value)) : null;
+  // To avoid side effects (such as losing text selection), only set value if changed
+  if (stringValue !== null && stringValue !== node.value && !isChanging(node)) {
+    node.value = stringValue;
   }
-  if (defaultValue != null) {
-    node.defaultValue = toString(getToStringValue(defaultValue));
-  } else {
-    node.defaultValue = '';
+  // TOOO: This should respect disableInputAttributeSyncing flag.
+  const newDefaultValue =
+    defaultValue != null
+      ? toString(getToStringValue(defaultValue))
+      : stringValue || '';
+  if (node.defaultValue !== newDefaultValue) {
+    node.defaultValue = newDefaultValue;
   }
 }
 
@@ -142,7 +134,7 @@ export function initTextarea(element: Element, props: Object): void {
     }
   }
 
-  track(element as any);
+  track(node as any, node.value);
 }
 
 export function hydrateTextarea(
@@ -162,8 +154,7 @@ export function hydrateTextarea(
   // that any change event that fires will trigger onChange on the actual
   // current value.
   const stringValue = toString(getToStringValue(initialValue));
-  const changed = trackHydrated(node as any, stringValue, false);
-  if (changed) {
+  if (trackHydrated(node as any, stringValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);

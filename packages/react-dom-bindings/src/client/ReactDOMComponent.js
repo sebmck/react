@@ -34,7 +34,11 @@ import {
   initInput,
   updateInput,
   restoreControlledInputState,
+  toChecked,
 } from './ReactDOMInput';
+import {getToStringValue, toString} from './ToStringValue';
+import {isCheckable, resetTrackedValue} from './inputValueTracking';
+import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {validateOptionProps} from './ReactDOMOption';
 import {validateSelectProps, initSelect, updateSelect} from './ReactDOMSelect';
 import {
@@ -63,6 +67,7 @@ import noop from 'shared/noop';
 import {trackHostMutation} from 'react-reconciler/src/ReactFiberMutationTracking';
 
 import {
+  disableInputAttributeSyncing,
   enableHydrationChangeEvent,
   enableScrollEndPolyfill,
   enableSrcObject,
@@ -2499,6 +2504,42 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
   return textNode.nodeValue;
 }
 
+/**
+ * A reset sets every field to its default, and doesn't tell anyone. So before it
+ * happens, the default of a controlled field becomes what it's controlled to,
+ * and React remembers the defaults as the values that it knows about.
+ *
+ * If an event handler called form.reset(), the fields are already reset when this
+ * runs. That's why it also sets the value itself.
+ */
+function prepareFormReset(form: HTMLFormElement): void {
+  const fields: any = form.elements;
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
+    const props: any = getFiberCurrentPropsFromNode(field);
+    if (!props) {
+      continue;
+    }
+    if (isCheckable(field)) {
+      if (props.checked != null) {
+        field.defaultChecked = field.checked = toChecked(props.checked);
+      }
+    } else if (props.value != null && field.options) {
+      updateSelect(field, props, props.multiple);
+      for (let j = 0; j < field.options.length; j++) {
+        const option = field.options[j];
+        option.defaultSelected = option.selected;
+      }
+    } else if (disableInputAttributeSyncing && props.value != null) {
+      // $FlowFixMe[incompatible-type]
+      field.defaultValue = field.value = toString(
+        getToStringValue(props.value),
+      );
+    }
+    resetTrackedValue(field);
+  }
+}
+
 export function restoreControlledState(
   domElement: Element,
   tag: string,
@@ -2514,6 +2555,9 @@ export function restoreControlledState(
     case 'select':
       // It can't have changed between one and multiple options.
       updateSelect(domElement, props, props.multiple);
+      return;
+    case 'form':
+      prepareFormReset(domElement as any);
       return;
   }
 }

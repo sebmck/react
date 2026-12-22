@@ -1813,4 +1813,69 @@ describe('ReactDOMSelect', () => {
       ]);
     });
   });
+
+  // Regression test for #24469
+  it('selects nothing in a list if no option has the value', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const render = value =>
+      act(() =>
+        root.render(
+          <select size={3} value={value} onChange={noop}>
+            <option value="a">a</option>
+            <option value="b">b</option>
+          </select>,
+        ),
+      );
+    await render('');
+    const node = container.firstChild;
+    expect(node.selectedIndex).toBe(-1);
+    await render('b');
+    expect(node.selectedIndex).toBe(1);
+    await render('other');
+    expect(node.selectedIndex).toBe(-1);
+  });
+
+  it('selects the option for its value if it is added or changed later', async () => {
+    let setOptions;
+    function Options() {
+      const [options, _setOptions] = React.useState(['a']);
+      setOptions = _setOptions;
+      return options.map((option, i) => <option key={i}>{option}</option>);
+    }
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() =>
+      root.render(
+        <>
+          <select value="b" onChange={noop}>
+            <Options />
+          </select>
+        </>,
+      ),
+    );
+    const node = container.firstChild;
+    expect(node.value).toBe('a');
+    await act(() => setOptions(['a', 'b', 'c']));
+    expect(node.value).toBe('b');
+    await act(() => setOptions(['a', 'c', 'b']));
+    expect(node.value).toBe('b');
+    expect(node.selectedIndex).toBe(2);
+
+    await act(() =>
+      root.render(
+        <>
+          <select multiple={true} value={['b', 'd']} onChange={noop}>
+            <optgroup>
+              <Options />
+            </optgroup>
+          </select>
+        </>,
+      ),
+    );
+    await act(() => setOptions(['a', 'b', 'c', 'd']));
+    expect(
+      Array.from(container.firstChild.selectedOptions, it => it.value),
+    ).toEqual(['b', 'd']);
+  });
 });
