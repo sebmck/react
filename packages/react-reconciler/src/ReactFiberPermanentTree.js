@@ -17,6 +17,7 @@ import {
 
 import {
   clearDirectUpdates,
+  forEachDirectUpdate,
   releaseComparedFibers,
 } from './ReactFiberDirectUpdates';
 import {detachRemovedTrees} from './ReactFiberDirectChildren';
@@ -178,6 +179,14 @@ function settle(work: Fiber, permanent: Fiber, depth: number): void {
   const firstChild = work.child;
   const isShared = firstChild === permanent.child;
   if ((work.flags & DirectUpdate) !== NoFlags) {
+    if (__DEV__) {
+      // Elements point to the fiber that created them, and it has the previous state.
+      forEachDirectUpdate(work, (_, __, previous) => {
+        if (previous !== null) {
+          previous.memoizedState = previous.updateQueue = null;
+        }
+      });
+    }
     clearDirectUpdates(work);
   }
   moveContent(work, permanent);
