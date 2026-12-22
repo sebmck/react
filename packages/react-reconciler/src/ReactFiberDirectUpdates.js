@@ -914,24 +914,27 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
   );
 }
 
-// The normal way to add a child warns if it has no key, or the same as another one.
-function needsKeyWarning(nextChildren: Array<any>, index: number): boolean {
-  if (__DEV__) {
-    const child = nextChildren[index];
-    if (typeof child !== 'object' || child === null) {
-      return false;
-    }
-    if (child.key === null) {
-      return child._store != null && !child._store.validated;
-    }
-    for (let i = 0; i < index; i++) {
-      const other = nextChildren[i];
-      if (
-        typeof other === 'object' &&
-        other !== null &&
-        other.key === child.key
-      ) {
+// Check the prefix we already saw, then scan only the siblings since the
+// last addition. Those can include children that stayed in the list.
+function hasDuplicateKey(
+  children: Array<any>,
+  start: number,
+  index: number,
+  knownKeys: Set<string> | null,
+): boolean {
+  const key = children[index].key;
+  if (knownKeys !== null && knownKeys.has(key)) {
+    return true;
+  }
+  for (let i = start; i < index; i++) {
+    const other = children[i];
+    if (typeof other === 'object' && other !== null) {
+      const otherKey = other.key;
+      if (otherKey === key) {
         return true;
+      }
+      if (knownKeys !== null) {
+        knownKeys.add(otherKey);
       }
     }
   }
@@ -1008,6 +1011,8 @@ function updateChildren(
   const start = endOfUpdates;
   let removed = NONE;
   let reindexed = NONE;
+  let knownKeys: Set<string> | null = null;
+  let firstUnchecked = 0;
   for (let i = 0; i < count; i++) {
     const nextChild = isList ? nextChildren[i] : nextChildren;
     if (rendersNothing(nextChild) || nextChild === '') {
@@ -1069,10 +1074,26 @@ function updateChildren(
     if (existing === null) {
       if (
         !canChangeChildrenDirectly(parent) ||
-        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY) ||
-        (__DEV__ && isList && needsKeyWarning(nextChildren, i))
+        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY)
       ) {
         return NeedsFiber;
+      }
+      if (__DEV__ && isList && typeof nextChild === 'object') {
+        // Let the normal path warn about missing or duplicate keys.
+        if (nextChild.key === null) {
+          if (nextChild._store != null && !nextChild._store.validated) {
+            return NeedsFiber;
+          }
+        } else if (i > 0) {
+          // Remember earlier keys only if another addition can use them.
+          if (knownKeys === null && i + 1 < count) {
+            knownKeys = new Set();
+          }
+          if (hasDuplicateKey(nextChildren, firstUnchecked, i, knownKeys)) {
+            return NeedsFiber;
+          }
+          firstUnchecked = i;
+        }
       }
       const added = create(parent, nextChild, i);
       if (added === null) {

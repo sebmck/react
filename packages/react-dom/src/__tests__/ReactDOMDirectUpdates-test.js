@@ -240,6 +240,25 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('does not scan earlier siblings for every key it adds', async () => {
+    const App = ({rows}) => <ul>{rows}</ul>;
+    await render(<App rows={[]} />);
+
+    const rows = Array.from({length: 500}, (_, i) => <li key={i}>{i}</li>);
+    const first = rows[0];
+    let reads = 0;
+    Object.defineProperty(rows, 0, {
+      get() {
+        reads++;
+        return first;
+      },
+    });
+    await render(<App rows={rows} />);
+    expect(container.firstChild.childNodes.length).toBe(rows.length);
+    expect(container.firstChild.firstChild.textContent).toBe('0');
+    expect(reads).toBeLessThan(10);
+  });
+
   it('warns about the keys of elements that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({children}) => (
@@ -248,15 +267,20 @@ describe('ReactDOMDirectUpdates', () => {
       </div>
     );
     const create = keys => keys.map(key => <b key={key} />);
+    const duplicateKey =
+      'Encountered two children with the same key, `a`. ' +
+      'Keys should be unique so that components maintain their identity across updates. ' +
+      'Non-unique keys may cause children to be duplicated and/or omitted — ' +
+      'the behavior is unsupported and could change in a future version.\n' +
+      '    in b (at **)';
     await render(<App>{create(['a'])}</App>);
     await render(<App>{create(['a', 'a'])}</App>);
-    assertConsoleErrorDev([
-      'Encountered two children with the same key, `a`. ' +
-        'Keys should be unique so that components maintain their identity across updates. ' +
-        'Non-unique keys may cause children to be duplicated and/or omitted — ' +
-        'the behavior is unsupported and could change in a future version.\n' +
-        '    in b (at **)',
-    ]);
+    assertConsoleErrorDev([duplicateKey]);
+
+    // The last addition repeats a key retained between two additions.
+    await render(<App key="mixed">{create(['b', 'a'])}</App>);
+    await render(<App key="mixed">{create(['b', 'x', 'a', 'y', 'a'])}</App>);
+    assertConsoleErrorDev([duplicateKey]);
     const List = ({count}) => (
       <div>
         <p>
