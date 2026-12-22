@@ -115,6 +115,9 @@ let mightHavePendingSyncWork: boolean = false;
 
 let isFlushingWork: boolean = false;
 
+// Whether a task did nothing because it ran in the middle of a render or commit.
+let didSkipTask: boolean = false;
+
 // The lane shared by the transitions that start in the current event. We may need
 // to know it before anything is updated.
 let currentEventTransitionLane: Lane = NoLane;
@@ -202,7 +205,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         if (nextLanes !== NoLanes) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes);
+          performSyncWorkOnRoot(root, nextLanes, true);
         }
       } else {
         const workInProgressRoot = getWorkInProgressRoot();
@@ -222,7 +225,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         ) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes);
+          performSyncWorkOnRoot(root, nextLanes, false);
         }
       }
       root = root.next;
@@ -231,7 +234,30 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
   isFlushingWork = false;
 }
 
+// In Firefox, other tasks run while alert() or the debugger blocks the current one.
+// If that one is a render or commit, they can't do anything until it's finished.
+function shouldSkipTask(): boolean {
+  if ((getExecutionContext() & (RenderContext | CommitContext)) !== NoContext) {
+    didSkipTask = true;
+    return true;
+  }
+  return false;
+}
+
+// Rendering schedules everything again when it's finished. Effects call this.
+export function scheduleSkippedTasks(): void {
+  if (didSkipTask) {
+    didSkipTask = false;
+    ensureScheduleIsScheduled();
+  }
+}
+
 function processRootScheduleInImmediateTask() {
+  if (shouldSkipTask()) {
+    didScheduleMicrotask = false;
+    return;
+  }
+
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     // Track the currently executing event if there is one so we can ignore this
     // event when logging events.
@@ -505,6 +531,12 @@ function performWorkOnRootViaSchedulerTask(
   // This is the entry point for concurrent tasks scheduled via Scheduler (and
   // postTask, in the future).
 
+  if (shouldSkipTask()) {
+    root.callbackNode = null;
+    root.callbackPriority = NoLane;
+    return null;
+  }
+
   if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
     resetNestedUpdateFlag();
   }
@@ -575,7 +607,7 @@ function performWorkOnRootViaSchedulerTask(
   // bug we're still investigating. Once the bug in Scheduler is fixed,
   // we can remove this, since we track expiration ourselves.
   const forceSync = !disableSchedulerTimeoutInWorkLoop && didTimeout;
-  performWorkOnRoot(root, lanes, forceSync);
+  performWorkOnRoot(root, lanes, forceSync, false);
 
   // The work loop yielded, but there may or may not be work left at the current
   // priority. Need to determine whether we need to schedule a continuation.
@@ -593,7 +625,11 @@ function performWorkOnRootViaSchedulerTask(
   return null;
 }
 
-function performSyncWorkOnRoot(root: FiberRoot, lanes: Lanes) {
+function performSyncWorkOnRoot(
+  root: FiberRoot,
+  lanes: Lanes,
+  areTransitionsEager: boolean,
+) {
   // This is the entry point for synchronous tasks that don't go
   // through Scheduler.
   const didFlushPassiveEffects = flushPendingEffects();
@@ -606,7 +642,7 @@ function performSyncWorkOnRoot(root: FiberRoot, lanes: Lanes) {
     syncNestedUpdateFlag();
   }
   const forceSync = true;
-  performWorkOnRoot(root, lanes, forceSync);
+  performWorkOnRoot(root, lanes, forceSync, areTransitionsEager);
 }
 
 const fakeActCallbackNode = {};

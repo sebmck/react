@@ -18,4 +18,4 @@ export const completeThrottledBoundaryWithStyles =
 export const completeSegment =
   '$RS=function(b,a){b=document.getElementById(b);a=document.getElementById(a);b.parentNode.removeChild(b);if(a){for(;b.firstChild;)a.parentNode.insertBefore(b.firstChild,a);a.parentNode.removeChild(a)}};';
 export const formReplaying =
-  'addEventListener("submit",function(a){if(!a.defaultPrevented){var b=a.target,d=a.submitter,c=b.action,e=d;if(d){var f=d.getAttribute("formAction");null!=f&&(c=f,e=null)}"javascript:throw new Error(\'React form unexpectedly submitted.\')"===c&&(a.preventDefault(),a=new FormData(b,e),c=b.ownerDocument||b,(c.$$reactFormReplay=c.$$reactFormReplay||[]).push(b,d,a))}});';
+  'addEventListener("submit",function(a){if(!a.defaultPrevented){var b=a.target,d=a.submitter,c=b.getAttribute("action"),e=d;if(d){var f=d.getAttribute("formAction");null!=f&&(c=f,e=null)}"javascript:throw new Error(\'React form unexpectedly submitted.\')"===c&&(a.preventDefault(),a=new FormData(b,e),c=b.ownerDocument||b,(c.$$reactFormReplay=c.$$reactFormReplay||[]).push(b,d,a))}});';

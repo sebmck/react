@@ -4779,6 +4779,72 @@ describe('ReactFresh', () => {
     }
   });
 
+  it('does not schedule a failed root that recovered in the same refresh', async () => {
+    if (__DEV__) {
+      const otherContainer = document.createElement('div');
+      const otherRoot = ReactDOMClient.createRoot(otherContainer, {
+        onUncaughtError() {},
+      });
+      const failedContainer = document.createElement('div');
+      root = ReactDOMClient.createRoot(failedContainer, {onUncaughtError() {}});
+      const HelloV1 = await render(() => {
+        function Hello() {
+          throw new Error('Oops');
+        }
+        $RefreshReg$(Hello, 'Hello');
+        return Hello;
+      });
+      await act(() => otherRoot.render(<HelloV1 />));
+      expect(failedContainer.textContent).toBe('');
+      expect(otherContainer.textContent).toBe('');
+
+      let didRecover = false;
+      await patch(() => {
+        function Hello() {
+          React.useLayoutEffect(() => {
+            if (!didRecover) {
+              didRecover = true;
+              otherRoot.render('Recovered');
+            }
+          });
+          return 'Hello';
+        }
+        $RefreshReg$(Hello, 'Hello');
+        return Hello;
+      });
+      expect(failedContainer.textContent).toBe('Hello');
+      expect(otherContainer.textContent).toBe('Recovered');
+    }
+  });
+
+  it('can add the first effect below a condition without a warning', async () => {
+    if (__DEV__) {
+      await render(() => {
+        function Hello() {
+          return 'A';
+        }
+        $RefreshReg$(Hello, 'Hello');
+        $RefreshSig$(Hello, 'useEffect{}');
+        return Hello;
+      });
+      const log = [];
+      // Hooks below a return count as well, so the signature is the same.
+      await patch(() => {
+        function Hello() {
+          React.useEffect(() => {
+            log.push('effect');
+          }, []);
+          return 'B';
+        }
+        $RefreshReg$(Hello, 'Hello');
+        $RefreshSig$(Hello, 'useEffect{}');
+        return Hello;
+      });
+      expect(container.textContent).toBe('B');
+      expect(log).toEqual(['effect']);
+    }
+  });
+
   // This simulates the scenario in https://github.com/react/react/issues/20100
   it('does not block DevTools when an unsupported legacy renderer is injected', () => {
     if (__DEV__) {

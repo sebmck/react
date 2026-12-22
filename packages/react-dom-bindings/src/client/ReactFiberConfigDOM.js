@@ -43,6 +43,7 @@ export {
   getCurrentUpdatePriority,
   resolveUpdatePriority,
 } from './ReactDOMUpdatePriority';
+import {getWindowEvent} from './ReactDOMUpdatePriority';
 import {
   precacheFiberNode,
   updateFiberProps,
@@ -91,6 +92,8 @@ import type {SingletonType} from './ReactDOMComponent';
 import {
   setInitialProperties,
   updateProperties,
+  updateAutoFocusAttribute,
+  listenToCustomEvents,
   clearSingletonProperties,
   hydrateProperties,
   hydrateText,
@@ -104,8 +107,10 @@ import {hydrateInput} from './ReactDOMInput';
 import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
-import {setValueForStyle} from './CSSPropertyOperations';
-import setTextContent from './setTextContent';
+import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
+import setTextContent, {setScriptText} from './setTextContent';
+import getNodeName from './getNodeName';
+import isCustomElement from '../shared/isCustomElement';
 import {
   validateDOMNesting,
   validateTextNesting,
@@ -543,17 +548,13 @@ export function createInstance(
     domElement = ownerDocument.createElementNS(SVG_NAMESPACE, type);
   } else if (!isHTML || type === 'math') {
     domElement = ownerDocument.createElementNS(MATH_NAMESPACE, type);
-  } else if (type === 'script') {
+  } else if (type === 'script' && !isScriptDataBlock(props)) {
     // Create the script via .innerHTML so its "parser-inserted" flag is
-    // set to true and it does not execute
+    // set to true and it does not execute. A data block never executes, and
+    // .innerHTML needs a Trusted Types policy.
     const div = ownerDocument.createElement('div');
     if (__DEV__) {
-      if (
-        !didWarnScriptTags &&
-        // Data block scripts are not executed by UAs anyway so
-        // we don't need to warn: https://html.spec.whatwg.org/multipage/scripting.html#attr-script-type
-        !isScriptDataBlock(props)
-      ) {
+      if (!didWarnScriptTags) {
         console.error(
           'Encountered a script tag while rendering React component. ' +
             'Scripts inside React components are never executed when rendering ' +
@@ -666,15 +667,10 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'button':
-    case 'input':
-    case 'select':
-    case 'textarea':
-      return !!props.autoFocus;
     case 'img':
       return true;
     default:
-      return false;
+      return !!props.autoFocus;
   }
 }
 
@@ -695,7 +691,7 @@ export function finalizeHydratedChildren(
     case 'img':
       return true;
     default:
-      return false;
+      return isCustomElement(type, props);
   }
 }
 
@@ -744,7 +740,7 @@ export function cloneMutableTextInstance(
 
 let currentPopstateTransitionEvent: Event | null = null;
 export function shouldAttemptEagerTransition(): boolean {
-  const event = window.event;
+  const event = getWindowEvent();
   if (event && event.type === 'popstate') {
     // This is a popstate event. Attempt to render any transition during this
     // event synchronously. Unless we already attempted during this event.
@@ -769,16 +765,16 @@ export function shouldAttemptEagerTransition(): boolean {
 
 let schedulerEvent: void | Event = undefined;
 export function trackSchedulerEvent(): void {
-  schedulerEvent = window.event;
+  schedulerEvent = getWindowEvent();
 }
 
 export function resolveEventType(): null | string {
-  const event = window.event;
+  const event = getWindowEvent();
   return event && event !== schedulerEvent ? event.type : null;
 }
 
 export function resolveEventTimeStamp(): number {
-  const event = window.event;
+  const event = getWindowEvent();
   return event && event !== schedulerEvent ? event.timeStamp : -1.1;
 }
 
@@ -906,6 +902,9 @@ export function commitMount(
   // does to implement the `autoFocus` attribute on the client). But
   // there are also other cases when this might happen (such as patching
   // up text content during hydration mismatch). So we'll check this again.
+  if (newProps.autoFocus) {
+    updateAutoFocusAttribute(domElement, true);
+  }
   switch (type) {
     case 'button':
     case 'input':
@@ -999,6 +998,10 @@ export function commitHydratedInstance(
     case 'img':
       // TODO: Should we replay onLoad events?
       break;
+    default:
+      if (isCustomElement(type, props)) {
+        listenToCustomEvents(domElement, props);
+      }
   }
 }
 
@@ -1009,6 +1012,13 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
+  if (type === 'script' && !isScriptDataBlock(newProps)) {
+    const currentType: any = domElement.getAttribute('type');
+    if (isScriptDataBlock({type: currentType})) {
+      // Scripts that we create never run, but this one would if its type changed.
+      newProps = {...newProps, type: currentType};
+    }
+  }
   // Diff and update the properties.
   updateProperties(domElement, type, oldProps, newProps);
 
@@ -1018,7 +1028,11 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
-  setTextContent(domElement, '');
+  if (domElement.nodeName === 'SCRIPT') {
+    setScriptText(domElement, '');
+  } else {
+    setTextContent(domElement, '');
+  }
 }
 
 export function commitTextUpdate(
@@ -1364,7 +1378,7 @@ export function hideInstance(instance: Instance): void {
   // TODO: Does this work for all element types? What about MathML? Should we
   // pass host context to this method?
   instance = instance as any as HTMLElement;
-  instance.style.setProperty('display', 'none', 'important');
+  getInlineStyle(instance).setProperty('display', 'none', 'important');
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
@@ -1378,10 +1392,7 @@ export function unhideDehydratedBoundary(
 }
 
 export function unhideInstance(instance: Instance, props: Props): void {
-  (instance as any as HTMLElement).style.display = getStyleValue(
-    props[STYLE],
-    'display',
-  );
+  getInlineStyle(instance).display = getStyleValue(props[STYLE], 'display');
 }
 
 // What the style prop says that a style should be, for one that we changed in
@@ -3896,7 +3907,7 @@ export function canHydrateInstance(
   while (instance.nodeType === ELEMENT_NODE) {
     const element: Element = instance as any;
     const anyProps = props as any;
-    if (element.nodeName.toLowerCase() !== type.toLowerCase()) {
+    if (getNodeName(element) !== type.toLowerCase()) {
       if (!inRootOrSingleton) {
         // Usually we error for mismatched tags.
         if (
@@ -4328,7 +4339,7 @@ export function describeHydratableInstanceForDevWarnings(
   if (instance.nodeType === ELEMENT_NODE) {
     // Reverse engineer a set of props that can print for dev warnings
     return {
-      type: instance.nodeName.toLowerCase(),
+      type: getNodeName(instance),
       props: getPropsFromElement(instance as any),
     };
   } else if (instance.nodeType === COMMENT_NODE) {
@@ -6003,7 +6014,8 @@ export function mountHoistable(
 }
 
 export function unmountHoistable(instance: Instance): void {
-  (instance.parentNode as any).removeChild(instance);
+  // Something else could've removed it from the head, such as a browser extension.
+  instance.remove();
 }
 
 export function isHostHoistableType(

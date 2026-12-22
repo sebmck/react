@@ -516,6 +516,14 @@ describe('ReactDOMTextarea', () => {
     await act(() => {
       root.render(<textarea defaultValue="gorilla" />);
     });
+    assertConsoleErrorDev([
+      'A component is changing a controlled textarea to be uncontrolled. ' +
+        'This is likely caused by the value changing from a defined to ' +
+        'undefined, which should not happen. ' +
+        'Decide between using a controlled or uncontrolled textarea ' +
+        'element for the lifetime of the component. More info: https://react.dev/link/controlled-components\n' +
+        '    in textarea (at **)',
+    ]);
 
     expect(node.value).toEqual('kitten');
   });
@@ -540,6 +548,14 @@ describe('ReactDOMTextarea', () => {
     await act(() => {
       root.render(<textarea defaultValue="gorilla" />);
     });
+    assertConsoleErrorDev([
+      'A component is changing a controlled textarea to be uncontrolled. ' +
+        'This is likely caused by the value changing from a defined to ' +
+        'undefined, which should not happen. ' +
+        'Decide between using a controlled or uncontrolled textarea ' +
+        'element for the lifetime of the component. More info: https://react.dev/link/controlled-components\n' +
+        '    in textarea (at **)',
+    ]);
 
     expect(node.value).toEqual('puppies');
   });
@@ -1143,6 +1159,39 @@ describe('ReactDOMTextarea', () => {
         '    in textarea (at **)',
       'Use the `defaultValue` or `value` props instead of setting ' +
         'children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+  });
+
+  // https://github.com/react/react/issues/16342
+  it('warns when it changes between controlled and uncontrolled', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(<textarea defaultValue="a" />);
+    });
+    await act(() => {
+      root.render(<textarea value="b" onChange={emptyFunction} />);
+    });
+    assertConsoleErrorDev([
+      'A component is changing an uncontrolled textarea to be controlled. ' +
+        'This is likely caused by the value changing from undefined to ' +
+        'a defined value, which should not happen. ' +
+        'Decide between using a controlled or uncontrolled textarea ' +
+        'element for the lifetime of the component. More info: https://react.dev/link/controlled-components\n' +
+        '    in textarea (at **)',
+    ]);
+    await act(() => {
+      root.render(<textarea value={null} onChange={emptyFunction} />);
+    });
+    assertConsoleErrorDev([
+      '`value` prop on `textarea` should not be null. Consider using an empty string to clear the component or `undefined` for uncontrolled components.\n' +
+        '    in textarea (at **)',
+      'A component is changing a controlled textarea to be uncontrolled. ' +
+        'This is likely caused by the value changing from a defined to ' +
+        'undefined, which should not happen. ' +
+        'Decide between using a controlled or uncontrolled textarea ' +
+        'element for the lifetime of the component. More info: https://react.dev/link/controlled-components\n' +
         '    in textarea (at **)',
     ]);
   });

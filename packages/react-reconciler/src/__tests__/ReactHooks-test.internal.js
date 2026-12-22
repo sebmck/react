@@ -2120,4 +2120,64 @@ describe('ReactHooks', () => {
     await act(() => setShouldThrow(true));
     expect(root).toMatchRenderedOutput('Error!');
   });
+
+  it('names the Hook if the first one of a component is conditional', async () => {
+    const {useEffect, useLayoutEffect, useState} = React;
+    const log = [];
+    function useLogger() {
+      useState(0);
+      useEffect(() => {
+        log.push('effect');
+      }, []);
+    }
+    function OnlyEffect({isEnabled}) {
+      if (!isEnabled) {
+        return 'off';
+      }
+      useLayoutEffect(() => {
+        log.push('layout effect');
+      }, []);
+      return 'on';
+    }
+    const Memoized = React.memo(function CustomHook({isEnabled}) {
+      if (!isEnabled) {
+        return 'off';
+      }
+      useLogger();
+      return 'on';
+    });
+    let root;
+    await act(() => {
+      root = ReactTestRenderer.create(
+        <>
+          <OnlyEffect isEnabled={false} />
+          <Memoized isEnabled={false} />
+        </>,
+        {unstable_isConcurrent: true},
+      );
+    });
+    await act(() => {
+      root.update(
+        <>
+          <OnlyEffect isEnabled={true} />
+          <Memoized isEnabled={true} />
+        </>,
+      );
+    });
+    const getMessage = (component, hook) =>
+      `React has detected a change in the order of Hooks called by ${component}. ` +
+      'This will lead to bugs and errors if not fixed. For more information, ' +
+      'read the Rules of Hooks: https://react.dev/link/rules-of-hooks\n\n' +
+      '   Previous render            Next render\n' +
+      '   ------------------------------------------------------\n' +
+      `1. undefined                  ${hook}\n` +
+      '   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n' +
+      `\n    in ${component} (at **)`;
+    assertConsoleErrorDev([
+      getMessage('OnlyEffect', 'useLayoutEffect'),
+      getMessage('CustomHook', 'useState'),
+    ]);
+    expect(root).toMatchRenderedOutput('onon');
+    expect(log).toEqual(['layout effect', 'effect']);
+  });
 });

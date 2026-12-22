@@ -3251,4 +3251,133 @@ describe('ReactFlightDOMNode', () => {
       AsyncLocalStorage.snapshot = snapshot;
     }
   });
+
+  it.each(['pipe', 'cancel', 'abort'])(
+    'releases the queue for tainted values when a render ends early: %s',
+    async how => {
+      if (gate(flags => !flags.enableTaint)) {
+        return;
+      }
+      const pendingRequests =
+        ReactServer
+          .__SERVER_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+          .TaintRegistryPendingRequests;
+      const sizeBefore = pendingRequests.size;
+      const model = ['shell', new Promise(() => {})];
+      const errors = [];
+      const options = {
+        onError(error) {
+          errors.push(error);
+        },
+      };
+      if (how === 'pipe') {
+        const {pipe} = await serverAct(() =>
+          ReactServerDOMServer.renderToPipeableStream(
+            model,
+            webpackMap,
+            options,
+          ),
+        );
+        const writable = new Stream.PassThrough();
+        await serverAct(() => pipe(writable));
+        expect(pendingRequests.size).toBe(sizeBefore + 1);
+        await serverAct(() => writable.destroy());
+      } else {
+        const controller = new AbortController();
+        const stream = await serverAct(() =>
+          ReactServerDOMServer.renderToReadableStream(model, webpackMap, {
+            ...options,
+            signal: controller.signal,
+          }),
+        );
+        expect(pendingRequests.size).toBe(sizeBefore + 1);
+        await serverAct(async () => {
+          if (how === 'cancel') {
+            const reader = stream.getReader();
+            await reader.read();
+            await reader.cancel();
+          } else {
+            controller.abort();
+          }
+        });
+      }
+      expect(errors.length).toBe(1);
+      expect(pendingRequests.size).toBe(sizeBefore);
+    },
+  );
+
+  it.each([
+    [undefined, 'The render was aborted by the server without a reason.'],
+    [Promise.resolve(), 'The render was aborted by the server with a promise.'],
+  ])(
+    'reports the same error for everything that is aborted with %s',
+    async (reason, message) => {
+      const blob = new Blob(['hi']);
+      blob.stream = () => new ReadableStream({});
+      let signal;
+      function App() {
+        signal = ReactServer.cacheSignal();
+        return {
+          promise: new Promise(() => {}),
+          stream: new ReadableStream({}),
+          iterable: (async function* () {
+            await new Promise(() => {});
+          })(),
+          blob,
+        };
+      }
+      const errors = [];
+      const {abort} = await serverAct(() =>
+        ReactServerDOMServer.renderToPipeableStream(
+          {root: ReactServer.createElement(App)},
+          webpackMap,
+          {
+            onError(error) {
+              errors.push(error);
+            },
+          },
+        ),
+      );
+      await serverAct(() => abort(reason));
+      expect(errors.length).toBe(4);
+      expect(errors[0].message).toBe(message);
+      expect(new Set(errors).size).toBe(1);
+      expect(signal.reason).toBe(errors[0]);
+    },
+  );
+
+  it('does not keep the callbacks of a finished render while async work from it is pending', async () => {
+    const {AsyncResource} = require('async_hooks');
+    let resource;
+    function App() {
+      // Keeps the async context of the render, like a timer does.
+      resource = new AsyncResource('test');
+      return null;
+    }
+    let onErrorRef;
+    async function render() {
+      const onError = () => {};
+      onErrorRef = new WeakRef(onError);
+      const {pipe} = await serverAct(() =>
+        ReactServerDOMServer.renderToPipeableStream(
+          {root: ReactServer.createElement(App)},
+          webpackMap,
+          {onError},
+        ),
+      );
+      const writable = new Stream.PassThrough();
+      writable.resume();
+      await serverAct(() => pipe(writable));
+    }
+    await render();
+
+    require('v8').setFlagsFromString('--expose-gc');
+    const gc = require('vm').runInNewContext('gc');
+    for (let i = 0; i < 3; i++) {
+      await require('timers/promises').setImmediate();
+      gc();
+    }
+    expect(onErrorRef.deref()).toBe(undefined);
+    expect(resource).not.toBe(undefined);
+  });
 });

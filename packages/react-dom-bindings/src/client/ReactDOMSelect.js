@@ -13,7 +13,6 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 import {getToStringValue, toString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
-import {isChanging} from './inputValueTracking';
 import {queueChangeEvent} from '../events/ReactDOMEventReplaying';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 
@@ -149,7 +148,7 @@ function observeOptions(node: HTMLSelectElement) {
       selects.forEach(select => {
         const props = select && getFiberCurrentPropsFromNode(select);
         if (props) {
-          updateSelect(select, props, props.multiple);
+          updateSelect(select, props, null);
         }
       });
     });
@@ -241,19 +240,41 @@ export function hydrateSelect(
   }
 }
 
+/**
+ * Whether this update comes from an event of the select, but doesn't change its
+ * value. Between the first event of a click and the `change` event, browsers show
+ * the new option already, and React doesn't know about it yet. Writing the old
+ * value again would lose it.
+ */
+function isBeingUsed(
+  node: HTMLSelectElement,
+  value: any,
+  lastValue: any,
+): boolean {
+  const event: any = window.event;
+  return (
+    !!event &&
+    !event._reactHandled &&
+    !!event.target &&
+    !!event.target.nodeType &&
+    node.contains(event.target) &&
+    toString(getToStringValue(value)) === toString(getToStringValue(lastValue))
+  );
+}
+
 export function updateSelect(
   element: Element,
   {value, defaultValue, multiple}: Object,
-  wasMultiple: ?boolean,
+  lastProps: null | Object,
 ): void {
   const node: HTMLSelectElement = element as any;
 
   if (value != null) {
-    if (!isChanging(node)) {
+    if (lastProps === null || !isBeingUsed(node, value, lastProps.value)) {
       updateOptions(node, !!multiple, value, false);
     }
     observeOptions(node);
-  } else if (!!wasMultiple !== !!multiple) {
+  } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {
     // For simplicity, reapply `defaultValue` if `multiple` is toggled.
     if (defaultValue != null) {
       updateOptions(node, !!multiple, defaultValue, true);

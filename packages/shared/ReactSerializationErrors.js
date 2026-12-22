@@ -182,10 +182,32 @@ function describeClientReference(ref: any) {
   return 'client';
 }
 
+// An object inside of another one is only shown if it's shorter than this. The
+// exact limits are where the objects are put together below.
+const MAX_NESTED_LENGTH = 15;
+// Every level adds at least two characters, so anything deeper than this makes
+// the objects around it too long to be shown.
+const MAX_NESTED_DEPTH = 8;
+
 export function describeObjectForErrorMessage(
   objectOrArray: {+[key: string | number]: mixed, ...} | $ReadOnlyArray<mixed>,
   expandedName?: string,
 ): string {
+  return describeObjectAtDepth(objectOrArray, expandedName, 0);
+}
+
+function describeObjectAtDepth(
+  objectOrArray: {+[key: string | number]: mixed, ...} | $ReadOnlyArray<mixed>,
+  expandedName: void | string,
+  depth: number,
+): string {
+  if (depth > MAX_NESTED_DEPTH) {
+    // This can be an object that contains itself.
+    return '...';
+  }
+  // The object itself and the property that the error is about are always shown
+  // in full. For all others we can stop once they're too long to be shown.
+  const maxLength = depth > 1 ? MAX_NESTED_LENGTH : Infinity;
   const objKind = objectName(objectOrArray);
   if (objKind !== 'Object' && objKind !== 'Array') {
     return objKind;
@@ -199,13 +221,14 @@ export function describeObjectForErrorMessage(
       const type = jsxChildrenParents.get(objectOrArray);
       str = '<' + describeElementType(type) + '>';
       const array: $ReadOnlyArray<mixed> = objectOrArray;
-      for (let i = 0; i < array.length; i++) {
+      for (let i = 0; i < array.length && str.length < maxLength; i++) {
         const value = array[i];
         let substr;
         if (typeof value === 'string') {
           substr = value;
         } else if (typeof value === 'object' && value !== null) {
-          substr = '{' + describeObjectForErrorMessage(value) + '}';
+          substr =
+            '{' + describeObjectAtDepth(value, undefined, depth + 1) + '}';
         } else {
           substr = '{' + describeValueForErrorMessage(value) + '}';
         }
@@ -224,14 +247,14 @@ export function describeObjectForErrorMessage(
       // Print Array
       str = '[';
       const array: $ReadOnlyArray<mixed> = objectOrArray;
-      for (let i = 0; i < array.length; i++) {
+      for (let i = 0; i < array.length && str.length < maxLength; i++) {
         if (i > 0) {
           str += ', ';
         }
         const value = array[i];
         let substr;
         if (typeof value === 'object' && value !== null) {
-          substr = describeObjectForErrorMessage(value);
+          substr = describeObjectAtDepth(value, undefined, depth + 1);
         } else {
           substr = describeValueForErrorMessage(value);
         }
@@ -263,7 +286,7 @@ export function describeObjectForErrorMessage(
       str = '<' + (describeElementType(type) || '...');
       const object: {+[key: string | number]: mixed, ...} = objectOrArray;
       const names = Object.keys(object);
-      for (let i = 0; i < names.length; i++) {
+      for (let i = 0; i < names.length && str.length < maxLength; i++) {
         str += ' ';
         const name = names[i];
         str += describeKeyForErrorMessage(name) + '=';
@@ -274,7 +297,7 @@ export function describeObjectForErrorMessage(
           typeof value === 'object' &&
           value !== null
         ) {
-          substr = describeObjectForErrorMessage(value);
+          substr = describeObjectAtDepth(value, undefined, depth + 1);
         } else {
           substr = describeValueForErrorMessage(value);
         }
@@ -297,7 +320,7 @@ export function describeObjectForErrorMessage(
       str = '{';
       const object: {+[key: string | number]: mixed, ...} = objectOrArray;
       const names = Object.keys(object);
-      for (let i = 0; i < names.length; i++) {
+      for (let i = 0; i < names.length && str.length < maxLength; i++) {
         if (i > 0) {
           str += ', ';
         }
@@ -306,7 +329,7 @@ export function describeObjectForErrorMessage(
         const value = object[name];
         let substr;
         if (typeof value === 'object' && value !== null) {
-          substr = describeObjectForErrorMessage(value);
+          substr = describeObjectAtDepth(value, undefined, depth + 1);
         } else {
           substr = describeValueForErrorMessage(value);
         }

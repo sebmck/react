@@ -803,4 +803,21 @@ describe('ReactFlightDOMReply', () => {
     const result = await ReactServerDOMServer.decodeReply(body);
     expect(result.hello).toBe('world');
   });
+
+  it('can pass more than nine FormData objects', async () => {
+    const list = [];
+    for (let i = 0; i < 20; i++) {
+      const formData = new FormData();
+      formData.set('key' + i, 'value' + i);
+      list.push(formData);
+    }
+    const body = await ReactServerDOMClient.encodeReply(list);
+    const result = await ReactServerDOMServer.decodeReply(
+      body,
+      webpackServerMap,
+    );
+    expect(result.map(formData => Array.from(formData.entries()))).toEqual(
+      list.map((_, i) => [['key' + i, 'value' + i]]),
+    );
+  });
 });

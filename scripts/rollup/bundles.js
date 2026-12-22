@@ -101,6 +101,19 @@ const bundles = [
     externals: ['react'],
   },
 
+  /******* Compiler Runtime React Server *******/
+  {
+    bundleTypes: [NODE_DEV, NODE_PROD],
+    moduleType: ISOMORPHIC,
+    entry: 'react/src/ReactCompilerRuntime.js',
+    name: 'react-compiler-runtime.react-server',
+    condition: 'react-server',
+    global: 'CompilerRuntime',
+    minifyWithProdErrorCodes: true,
+    wrapWithModuleBoundaries: false,
+    externals: ['react'],
+  },
+
   /******* React JSX Runtime React Server *******/
   {
     bundleTypes: [NODE_DEV, NODE_PROD],

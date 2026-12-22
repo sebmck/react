@@ -171,4 +171,62 @@ describe('ReactFlightDOMReplyNode', () => {
     expect(await root[0].text()).toBe('hi');
     expect(await root[1].text()).toBe('hi');
   });
+
+  function createBusboy(limits) {
+    return busboy({
+      headers: {'content-type': 'multipart/form-data; boundary=boundary'},
+      limits,
+    });
+  }
+
+  it('errors if Busboy is closed early', async () => {
+    const bb = busboy({
+      headers: {'content-type': 'application/x-www-form-urlencoded'},
+    });
+    const reply = ReactServerDOMServer.decodeReplyFromBusboy(
+      bb,
+      webpackServerMap,
+    );
+    bb.write('0=%7B%22a%22');
+    bb.destroy();
+    await expect(Promise.resolve(reply)).rejects.toThrow('Connection closed.');
+  });
+
+  it.each([
+    ['fileSize', {fileSize: 5}],
+    ['fieldSize', {fieldSize: 5}],
+    ['files', {files: 1}],
+    ['fields', {fields: 1}],
+  ])(
+    'errors if the arguments are cut off by the %s limit',
+    async (_, limits) => {
+      const formData = new FormData();
+      formData.append('text', '0123456789');
+      formData.append('file', new Blob(['0123456789']), 'a.txt');
+      formData.append('file', new Blob(['0123456789']), 'b.txt');
+      const body = await ReactServerDOMClient.encodeReply([formData]);
+      const bb = createBusboy(limits);
+      const reply = ReactServerDOMServer.decodeReplyFromBusboy(
+        bb,
+        webpackServerMap,
+      );
+      await pipeBodyToBusboy(bb, body, 'boundary');
+      await expect(Promise.resolve(reply)).rejects.toThrow(
+        'larger than a limit',
+      );
+    },
+  );
+
+  it('accepts arguments that are exactly as large as allowed', async () => {
+    const formData = new FormData();
+    formData.append('file', new Blob(['0123456789']), 'a.txt');
+    const body = await ReactServerDOMClient.encodeReply([formData]);
+    const bb = createBusboy({files: 1, fields: 1, parts: 2});
+    const reply = ReactServerDOMServer.decodeReplyFromBusboy(
+      bb,
+      webpackServerMap,
+    );
+    await pipeBodyToBusboy(bb, body, 'boundary');
+    expect(await (await reply)[0].get('file').text()).toBe('0123456789');
+  });
 });
