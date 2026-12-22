@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/post-dark.png">
-  <img alt="Current status, December 22, 2026, 6:56 AM CST" src="branch-graphs/post-light.png">
+  <img alt="Current status, December 22, 2026, 3:54 AM CST" src="branch-graphs/post-light.png">
 </picture>
 
 <!-- /post -->
@@ -32,7 +32,7 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **It's larger.** `react-dom/client` is 90.9 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 88.2 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **Small updates deep in a page are slower.** They take 1.3 to 1.8x as long as in React today.
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
@@ -163,6 +163,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. The numbers are from that day, so later work may have changed them. [Status](#-status) has the current ones.
 
+- **Dec 22, 07:53:** The bundle is [2.7 KB smaller](https://github.com/sebmck/react/commit/d933aabcb2), 88.2 KB instead of 90.9, because React DOM does many things in one place now instead of several. Updates that remove something on many levels at once [take half as long](https://github.com/sebmck/react/commit/214295eb30).
 - **Dec 22, 07:19:** Showing the fallbacks of 2,000 `Suspense` boundaries [takes 4.9 ms instead of 9.8](https://github.com/sebmck/react/commit/b0f18ce441), and [typing in a form with 1,000 inputs](https://github.com/sebmck/react/commit/d5260049bb) 0.007 ms instead of 0.064. React today takes 3.9 and 0.134. A memory leak and an error in a `<textarea>` are fixed too.
 - **Dec 22, 06:56:** Pages that were rendered on the server become interactive [exactly like in React today](https://github.com/sebmck/react/commit/dd634f7c14). We checked that with 200 randomly generated apps. Before, a click could make a loading state flash.
 - **Dec 22, 06:56:** Development builds [mount 15% faster](https://github.com/sebmck/react/commit/d9a1e05486), with the same warnings.
@@ -217,10 +218,10 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| Update 1 row of 10,000. The other rows are memoized | 0.40 ms | 0.0016 ms | 🟢 250x faster |
-| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 🟢 6.1x faster |
-| Fill an empty list. 16,000 rows, script only | 211.7 ms | 4.10 ms | 🟢 52x faster |
-| Reverse a list. 10,000 rows with their own lists | 141.6 ms | 23.7 ms | 🟢 6.0x faster |
+| Update 1 row of 10,000. The other rows are memoized | 0.37 ms | 0.0016 ms | 🟢 230x faster |
+| Open a page while someone types. Until it opens | 5.93 s | 0.98 s | 🟢 6.1x faster |
+| Fill an empty list. 16,000 rows, script only | 216.1 ms | 4.40 ms | 🟢 49x faster |
+| Reverse a list. 10,000 rows with their own lists | 125.1 ms | 22.8 ms | 🟢 5.5x faster |
 | Switch pages. While another one still opens | 167.4 ms | 84.1 ms | 🟢 2.0x faster |
 | Update all 10,000 rows. Every row has new props | 6.80 ms | 5.80 ms | 🟢 17% faster |
 | Update 10,000 components. Each one sets its own state | 3.90 ms | 4.00 ms | ⚪ About the same |
@@ -235,9 +236,9 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory after an update. 10,000 rows | 21.0 MB | 12.7 MB | 🟢 40% less |
 | Memory after mounting. 10,000 rows | 11.7 MB | 11.7 MB | ⚪ About the same |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 19.3 MB | 🟢 9% less |
-| react-dom/client in an app. Minified and gzipped | 77.0 KB | 90.9 KB | 🔴 18% larger |
+| react-dom/client in an app. Minified and gzipped | 77.0 KB | 88.2 KB | 🔴 14% larger |
 
-Measured on [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`3a68d63`](https://github.com/sebmck/react/commit/3a68d6361c) and [`738d185`](https://github.com/sebmck/react/commit/738d185273).
+Measured on [`6d17cfd`](https://github.com/sebmck/react/commit/6d17cfdb4d) and [`46b1a50`](https://github.com/sebmck/react/commit/46b1a50345) and [`8c7973c`](https://github.com/sebmck/react/commit/8c7973cb77) and [`3a68d63`](https://github.com/sebmck/react/commit/3a68d6361c) and [`214295e`](https://github.com/sebmck/react/commit/214295eb30).
 
 <!-- /numbers -->
 
@@ -250,7 +251,7 @@ How well it behaves:
 
 | Work | State |
 | --- | --- |
-| Bundle size, on three branches | 🧪 The first part is merged. The largest that are left are 3.2 KB in React DOM and 2.3 KB in the reconciler, and they're being tested |
+| Bundle size, on three branches | 🧪 Two parts are merged. The largest one that's left is 2.4 KB in the reconciler, and it's being tested |
 | Mounting, hydrating and moving: what's still slower than it could be | 🔨 Measuring |
 | An extra view transition if an urgent update hides what another one was changing | 💤 Not started |
 | [ES modules](#-es-modules) in the same packages, so that apps only ship what they use | 🧪 They work, and are being tested |
@@ -279,7 +280,7 @@ Check every change for these:
 1. **React's semantics stay the same, and its test suite passes.** See above. Development and production also take the same path, so that what people test is what they ship.
 2. **Algorithmic complexity.** The work for an update grows with what changed, and never faster than the number of nodes. Two bugs here were quadratic, and small benchmarks didn't show either. So measure with twice and four times as many nodes, not only one size, and look for a search or an array insert inside of a loop. Recursion counts too, because trees can be deeper than the stack.
 3. **Simplification.** Fewer concepts, special cases and lines, as long as it doesn't make React slower. A faster path next to the normal one is fine if the speed is worth its size.
-4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 18% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. Getting slightly larger is fine for a speedup that's worth it. A small one for a rare case isn't.
+4. **Bundle size.** This is the biggest problem of this branch. Fixing a bug always comes first, also if that makes it larger. Everyone who opens a page downloads React, also if they never notice that updates are faster. The bundle is 14% larger than React's today, and the goal is to make it smaller than that. Measure it with `yarn size` for every change to React's code, and write the difference in the commit. Getting slightly larger is fine for a speedup that's worth it. A small one for a rare case isn't.
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
