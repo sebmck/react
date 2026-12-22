@@ -64,7 +64,10 @@ function extractEvents(
     (domEventName === 'scroll' ||
       domEventName === 'scrollend' ||
       domEventName === 'toggle' ||
-      domEventName === 'beforetoggle');
+      domEventName === 'beforetoggle' ||
+      // Those of a <dialog> don't bubble, but the cancel event of a file input does.
+      ((domEventName === 'close' || domEventName === 'cancel') &&
+        !nativeEvent.bubbles));
 
   const listeners = accumulateListeners(
     targetInst,
