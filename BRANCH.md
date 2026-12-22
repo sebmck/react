@@ -409,7 +409,7 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 
 ### Known gaps
 
-- **Small updates take 10 to 28% longer than with React today,** and about 40% more instructions. One element that changes with `flushSync` takes 1.55 µs instead of 1.25, with `setState` 4.15 instead of 3.70, and with `startTransition` 14.3 instead of 12.1. Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. A prototype takes 1.40, 3.95 and 13.2 µs. Fixing this comes before everything else. The instructions, before that prototype:
+- **Small updates take longer than with React today:** 45 to 52% longer in the first 500 updates, and 18 to 29% after many. With `flushSync`, one element that changes takes 10.0 µs instead of 6.6 at first, and 0.97 instead of 0.75 later. With `setState`, it's 13.6 instead of 9.4, and 3.1 instead of 2.6. Our benchmarks were about long lists, so nobody had measured that, until we let random apps do the same with both versions. A prototype is down to 4 to 5% later, but still at 36 to 38% in the first 500. Fixing this comes before everything else. That was timed with a build from 15:35, and we measure it again. The instructions, before that prototype:
 
   | | The first 10 times | After 1,500 times |
   | --- | --- | --- |
@@ -1029,7 +1029,6 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#21801](https://github.com/react/react/issues/21801) | A checkbox or another field shows something other than its state after going back |
 | [#20065](https://github.com/react/react/issues/20065) | Text appears twice if the app changes a field while someone composes in it |
 | [#35446](https://github.com/react/react/issues/35446) | Events and properties of custom elements are lost when a page hydrates |
-| [#34038](https://github.com/react/react/issues/34038) (closed) | Closing an inner dialog also calls `onClose` of the outer one |
 | [#35656](https://github.com/react/react/issues/35656), [#26603](https://github.com/react/react/issues/26603) (closed) | `autoFocus` does nothing on a link |
 | [#37178](https://github.com/react/react/issues/37178) (closed) | A boundary never completes if the fallback of one inside of it still waits |
 | [#37078](https://github.com/react/react/issues/37078) (closed) | Content lands in the wrong place after a prerender is resumed |
