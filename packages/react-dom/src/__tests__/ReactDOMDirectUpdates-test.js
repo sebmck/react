@@ -1022,7 +1022,7 @@ describe('ReactDOMDirectUpdates', () => {
     expect(other.textContent).toBe('default');
   });
 
-  it('fails once in each parent if several elements cannot be created', async () => {
+  it('stops at the first one if several elements cannot be created', async () => {
     class Boundary extends React.Component {
       state = {error: null};
       static getDerivedStateFromError(error) {
@@ -1068,8 +1068,9 @@ describe('ReactDOMDirectUpdates', () => {
       expect(container.innerHTML).toBe(
         '<section>inner failed<b>1</b></section>',
       );
-      // Once in each parent, and then where it's handled, and again without pausing.
-      expect(calls.length).toBeLessThanOrEqual(count + 2);
+      // The others wait after the first one failed. That one is tried without a fiber and
+      // with one, and both again without pausing before a boundary handles it.
+      expect(calls.length).toBe(4);
     }
   });
 
@@ -1681,7 +1682,7 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  it('does not compare first if the structure changed the last time', async () => {
+  it('compares everything only once if something moves', async () => {
     const {jsx} = require('react/jsx-runtime');
     let reads = 0;
     const App = ({isOpen, text}) => {
@@ -1710,11 +1711,11 @@ describe('ReactDOMDirectUpdates', () => {
       return reads;
     };
     await update({isOpen: false, text: 'a'});
-    // The first time, it only finds out after comparing it.
-    const first = await update({isOpen: true, text: 'a'});
-    const second = await update({isOpen: false, text: 'a'});
-    expect(second).toBeLessThan(first);
-    expect(await update({isOpen: true, text: 'a'})).toBe(second);
+    // It finds out that something moved before it compares anything in there. Comparing
+    // reads each one twice, once from the previous and once from the next props.
+    expect(await update({isOpen: true, text: 'a'})).toBe(2);
+    expect(await update({isOpen: false, text: 'a'})).toBe(2);
+    expect(await update({isOpen: true, text: 'a'})).toBe(2);
     expect(container.textContent).toBe('opena');
     // If only the text changes, it goes back to updating it without fibers.
     await update({isOpen: true, text: 'b'});
