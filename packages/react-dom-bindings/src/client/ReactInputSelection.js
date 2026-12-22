@@ -27,26 +27,24 @@ function isSameOriginFrame(iframe) {
 }
 
 function getActiveElementDeep(containerInfo) {
-  let win =
-    containerInfo != null &&
-    containerInfo.ownerDocument != null &&
-    containerInfo.ownerDocument.defaultView != null
-      ? containerInfo.ownerDocument.defaultView
-      : window;
-  let element = getActiveElement(win.document);
+  const ownerDocument = containerInfo != null && containerInfo.ownerDocument;
+  const currentDocument =
+    ownerDocument && ownerDocument.defaultView != null
+      ? ownerDocument
+      : document;
+  let element = getActiveElement(currentDocument);
   // If something in a shadow root has the focus, everything outside only sees the element
   // that has the shadow root. A closed one can only be found from the inside.
-  const root = containerInfo != null ? containerInfo.getRootNode() : null;
-  if (root !== null && root.host && root.activeElement) {
+  const root = ownerDocument ? containerInfo.getRootNode() : currentDocument;
+  if (root !== currentDocument && root.host && root.activeElement) {
     element = root.activeElement;
   }
   while (element) {
-    if (element instanceof win.HTMLIFrameElement) {
+    if (getNodeName(element) === 'iframe') {
       if (!isSameOriginFrame(element)) {
         break;
       }
-      win = element.contentWindow;
-      element = getActiveElement(win.document);
+      element = getActiveElement(element.contentWindow.document);
     } else if (element.shadowRoot && element.shadowRoot.activeElement) {
       element = element.shadowRoot.activeElement;
     } else {

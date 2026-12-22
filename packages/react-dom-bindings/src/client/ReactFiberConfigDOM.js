@@ -1037,6 +1037,7 @@ export function commitUpdate(
   if (
     newProps.is != null ||
     newProps.dangerouslySetInnerHTML != null ||
+    oldProps.dangerouslySetInnerHTML != null ||
     isCustomElement(type, newProps)
   ) {
     // A custom element can run its own code when it changes.

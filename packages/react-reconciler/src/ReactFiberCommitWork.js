@@ -11,7 +11,6 @@ import type {
   Instance,
   SuspenseInstance,
   Container,
-  HoistableRoot,
   FormInstance,
   Props,
   SuspendedState,
@@ -1614,7 +1613,9 @@ function recursivelyTraverseMutationEffects(
   commitDirectUpdates(parentFiber, update, Infinity, offscreenSubtreeWasHidden);
 }
 
-let currentHoistableRoot: HoistableRoot | null = null;
+// Where stylesheets and other hoistables go depends on the container. Finding out asks the
+// renderer, so that only happens if there are any.
+let currentHoistableContainer: Container = null as any;
 
 function commitMutationEffectsOnFiber(
   finishedWork: Fiber,
@@ -1672,9 +1673,6 @@ function commitMutationEffectsOnFiber(
     }
     case HostHoistable: {
       if (supportsResources) {
-        // We cast because we always set the root at the React root and so it cannot be
-        // null while we are processing mutation effects
-        const hoistableRoot: HoistableRoot = currentHoistableRoot as any;
         recursivelyTraverseMutationEffects(root, finishedWork, lanes);
         commitReconciliationEffects(finishedWork, lanes);
 
@@ -1685,6 +1683,7 @@ function commitMutationEffectsOnFiber(
         }
 
         if (flags & (Update | HostUpdate)) {
+          const hoistableRoot = getHoistableRoot(currentHoistableContainer);
           const currentResource =
             current !== null ? current.memoizedState : null;
           const newResource = finishedWork.memoizedState;
@@ -1910,11 +1909,11 @@ function commitMutationEffectsOnFiber(
       if (supportsResources) {
         prepareToCommitHoistables();
 
-        const previousHoistableRoot = currentHoistableRoot;
-        currentHoistableRoot = getHoistableRoot(root.containerInfo);
+        const previousContainer = currentHoistableContainer;
+        currentHoistableContainer = root.containerInfo;
 
         recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        currentHoistableRoot = previousHoistableRoot;
+        currentHoistableContainer = previousContainer;
 
         commitReconciliationEffects(finishedWork, lanes);
       } else {
@@ -1982,13 +1981,11 @@ function commitMutationEffectsOnFiber(
       offscreenDirectParentIsHidden = offscreenSubtreeIsHidden;
       const prevMutationContext = pushMutationContext();
       if (supportsResources) {
-        const previousHoistableRoot = currentHoistableRoot;
-        currentHoistableRoot = getHoistableRoot(
-          finishedWork.stateNode.containerInfo,
-        );
+        const previousContainer = currentHoistableContainer;
+        currentHoistableContainer = finishedWork.stateNode.containerInfo;
         recursivelyTraverseMutationEffects(root, finishedWork, lanes);
         commitReconciliationEffects(finishedWork, lanes);
-        currentHoistableRoot = previousHoistableRoot;
+        currentHoistableContainer = previousContainer;
       } else {
         recursivelyTraverseMutationEffects(root, finishedWork, lanes);
         commitReconciliationEffects(finishedWork, lanes);
@@ -2949,7 +2946,7 @@ function reappearLayoutEffects(
           instance !== null &&
           !offscreenSubtreeIsHidden
         ) {
-          // currentHoistableRoot is only maintained during the mutation phase.
+          // currentHoistableContainer is only maintained during the mutation phase.
           // Derive the hoistable root from the instance's owner document so
           // this works in the layout phase too. Hoistable Instances are
           // hoisted to document.head, which always lives in ownerDocument.
@@ -4128,8 +4125,7 @@ function accumulateSuspenseyCommitOnFiber(
         if (fiber.memoizedState !== null) {
           suspendResource(
             suspendedState,
-            // This should always be set by visiting HostRoot first
-            currentHoistableRoot as any,
+            getHoistableRoot(currentHoistableContainer),
             fiber.memoizedState,
             fiber.memoizedProps,
           );
@@ -4171,16 +4167,15 @@ function accumulateSuspenseyCommitOnFiber(
     case HostRoot:
     case HostPortal: {
       if (supportsResources) {
-        const previousHoistableRoot = currentHoistableRoot;
-        const container: Container = fiber.stateNode.containerInfo;
-        currentHoistableRoot = getHoistableRoot(container);
+        const previousContainer = currentHoistableContainer;
+        currentHoistableContainer = fiber.stateNode.containerInfo;
 
         recursivelyAccumulateSuspenseyCommit(
           fiber,
           committedLanes,
           suspendedState,
         );
-        currentHoistableRoot = previousHoistableRoot;
+        currentHoistableContainer = previousContainer;
       } else {
         recursivelyAccumulateSuspenseyCommit(
           fiber,
