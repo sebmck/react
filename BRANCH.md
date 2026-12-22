@@ -209,6 +209,8 @@ Check every change for these:
 
 Nothing gets slower either. A measured slowdown is the next thing to fix.
 
+**Fix things instead of writing them down.** If a test fails, find out why and fix it, also if it isn't because of this branch. A list of failures that are fine hides the ones that aren't. [Known gaps](#known-gaps) and [known failures](#known-failures) are for what someone is working on.
+
 What we work on, in this order:
 
 1. Bugs, and anything that behaves differently than React today without a reason
@@ -531,7 +533,7 @@ Also run `yarn test --persistent` after a change to the commit, because React Na
 
 ### Known failures
 
-These tests fail on our machines, but not because of this branch. We ran the first four with React without our changes as well, and there they fail too, with Node 24 and 26:
+These tests fail on our machines, but not because of this branch. We're fixing them, so that every failure means something. We ran the first four with React without our changes as well, and there they fail too, with Node 24 and 26:
 
 | Test | What goes wrong |
 | --- | --- |
@@ -543,7 +545,7 @@ These tests fail on our machines, but not because of this branch. We ran the fir
 | `ReactFlightAsyncDebugInfo`: file reads | It fails in some runs and passes in others |
 | `ReactFlightDOMEdge`: large sync components | It counts bytes that include file paths, so it fails if the path of your checkout is long, about 78 characters |
 
-Seven tests of React DevTools fail because of this branch. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
+Seven tests of React DevTools fail because of this branch, and we're fixing those as well. DevTools can crash when a `Suspense` boundary that was visible suspends again, and in the Profiler.
 
 ## 🔧 Tooling
 
