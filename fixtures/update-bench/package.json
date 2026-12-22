@@ -11,6 +11,7 @@
     "build-decisions": "node build-decisions.js",
     "check-es-modules": "node check-es-modules.js",
     "pack-react": "node pack.js",
+    "pack-devtools": "node pack-devtools.js",
     "rows": "node rows.js",
     "instructions": "node instructions.js",
     "plain-rows": "node plain-rows.js",

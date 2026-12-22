@@ -17,6 +17,10 @@ function shortenCommitHash(commitHash) {
 }
 
 function getGitCommit() {
+  // A copy of a commit isn't a repository.
+  if (process.env.DEVTOOLS_COMMIT) {
+    return process.env.DEVTOOLS_COMMIT;
+  }
   const commitHash = execSync(
     'git show -s --no-show-signature --format=%H',
   ).toString();

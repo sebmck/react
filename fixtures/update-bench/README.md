@@ -28,7 +28,7 @@ The first one builds a branch or commit, the second one your files as they are n
 FAST=1 yarn build-react /tmp/after
 ```
 
-`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
+`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one. `yarn pack-devtools /tmp/packages` makes the React DevTools extension for them, for Chrome and Firefox.
 
 ## Scripts
 
