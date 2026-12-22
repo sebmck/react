@@ -142,6 +142,7 @@ import type {StoreRead, StoreReader} from './ReactFiberStore';
 import {
   commitStoreRead,
   hasStoreUpdates,
+  NoUpdateId,
   readStore,
   readStoreAgain,
   subscribeReader,
@@ -2100,15 +2101,9 @@ function updateStore<S, T>(
     subscribeReader.bind(null, root, source, reader),
     [source],
   );
-  const committedRead = reader.read;
-  if (
-    currentHook === null ||
-    committedRead.source !== source ||
-    committedRead.selector !== selector ||
-    !is(committedRead.value, read.value)
-  ) {
-    pushStoreRead(root, reader, read, getIsHydrating());
-  }
+  // Even if it's what the reader has now. This render may be paused, and commit after
+  // another one that changed it.
+  pushStoreRead(root, reader, read, getIsHydrating());
   return read.value;
 }
 
@@ -2129,7 +2124,7 @@ function readStoreInRender<S, T>(
     const state = getInitialState();
     const value: T =
       selector === undefined ? (state as any) : selector(state, undefined);
-    return {source, selector, state, value, skippedLanes: NoLanes};
+    return {source, selector, state, value, lastUpdateId: NoUpdateId};
   }
   const read = readStore(
     root,

@@ -484,6 +484,27 @@ describe('ReactConcurrentStores', () => {
   });
 
   // @gate enableConcurrentStores
+  it('reads the latest state if the first render suspended', async () => {
+    const store = createNumberStore(0);
+    const gate = createGate();
+    function Reader() {
+      const value = useStore(store.forReact);
+      Scheduler.log('Read ' + value);
+      if (value === 0) {
+        throw gate.promise;
+      }
+      return value;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<Reader />));
+    Scheduler.unstable_clearLog();
+    store.dispatch(add(1));
+    await act(() => root.render(<Reader />));
+    assertLog(['Read 1']);
+    expect(root).toMatchRenderedOutput('1');
+  });
+
+  // @gate enableConcurrentStores
   it('an update in a layout effect of the first commit is not lost', async () => {
     const store = createNumberStore(0);
     function Writer() {

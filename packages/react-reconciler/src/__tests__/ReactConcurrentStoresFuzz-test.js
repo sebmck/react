@@ -85,6 +85,10 @@ describe('ReactConcurrentStoresFuzz', () => {
     a: state => state.a,
     b: state => state.b,
     isEven: state => state.a % 2 === 0,
+    // Two updates can change this together if neither does on its own.
+    isLarge: state => state.a % 10 >= 5,
+    // Listens to the store, but never has to render.
+    nothing: state => null,
   };
 
   async function run(callback) {
@@ -97,6 +101,7 @@ describe('ReactConcurrentStoresFuzz', () => {
     const random = createRandom(seed);
     const isReplayable = random(4) !== 0;
     const isStrict = random(4) === 0;
+    const alwaysReads = isReplayable && random(2) === 0 ? 'nothing' : 'state';
     const stores = [createStore(isReplayable), createStore(isReplayable)];
     const {
       Activity,
@@ -153,7 +158,7 @@ describe('ReactConcurrentStoresFuzz', () => {
       return <reader prop={JSON.stringify([index, name, value])} />;
     });
 
-    const names = ['state', 'all', 'a', 'b', 'isEven'];
+    const names = ['state', 'all', 'a', 'b', 'isEven', 'isLarge'];
     let lastId = 0;
     function createNode(depth) {
       const id = ++lastId;
@@ -208,7 +213,7 @@ describe('ReactConcurrentStoresFuzz', () => {
         <Model index={0} />
         <Model index={1} />
         {[0, 1].map(index => (
-          <Reader key={index} id={index} index={index} name="state" />
+          <Reader key={index} id={index} index={index} name={alwaysReads} />
         ))}
         <Suspense fallback={null}>{createNode(0)}</Suspense>
         <Suspense fallback={null}>{createNode(0)}</Suspense>

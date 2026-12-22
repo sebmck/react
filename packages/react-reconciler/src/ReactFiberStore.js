@@ -18,6 +18,7 @@ import {
   NoLane,
   NoLanes,
   DefaultLane,
+  SyncUpdateLanes,
   includesOnlyTransitions,
   includesSomeLane,
   isSubsetOfLanes,
@@ -53,6 +54,7 @@ import {enqueueConcurrentStoreUpdate} from './ReactFiberConcurrentUpdates';
 // it's done, no matter which components read the store by then.
 
 type StoreUpdate<S, A> = {
+  id: number,
   // NoLane once it's committed. It stays in the queue while one before it is pending.
   lane: Lane,
   action: A | void,
@@ -100,8 +102,13 @@ export type StoreRead<S, T> = {
   selector: void | ((state: S, previous: T | void) => T),
   state: S,
   value: T,
-  skippedLanes: Lanes,
+  // The last update that was in the queue.
+  lastUpdateId: number,
 };
+
+let lastUpdateId: number = 0;
+
+export const NoUpdateId = 0;
 
 // A component on the screen, with what it has read.
 export type StoreReader<S, T> = {
@@ -147,6 +154,11 @@ function getLatestState<S, A>(store: RootStore<S, A>): S {
   return updates.length === 0
     ? store.baseState
     : updates[updates.length - 1].state;
+}
+
+function getLastSettledUpdateId(store: RootStore<any, any>): number {
+  const {updates, settledCount} = store;
+  return settledCount === 0 ? NoUpdateId : updates[settledCount - 1].id;
 }
 
 function applyUpdate<S, A>(
@@ -357,7 +369,13 @@ export function readStore<S, T>(
     fiber.lanes = mergeLanes(fiber.lanes, skippedLanes);
     markSkippedUpdateLanes(skippedLanes);
   }
-  return {source, selector, state, value, skippedLanes};
+  return {
+    source,
+    selector,
+    state,
+    value,
+    lastUpdateId: getLastSettledUpdateId(store),
+  };
 }
 
 export function hasStoreUpdates(
@@ -373,9 +391,13 @@ export function readStoreAgain<S, T>(
   root: FiberRoot,
   read: StoreRead<S, T>,
 ): T | StoreView<S> {
-  const view = getRenderedView(root, getRootStore(root, read.source));
-  if (removeLanes(view.skippedLanes, read.skippedLanes) !== NoLanes) {
-    // It didn't add these to the lanes of the component.
+  const store = getRootStore(root, read.source);
+  const view = getRenderedView(root, store);
+  if (
+    view.skippedLanes !== NoLanes &&
+    getLastSettledUpdateId(store) !== read.lastUpdateId
+  ) {
+    // Whether the component has to render for the skipped ones may be different now.
     return view;
   }
   return is(view.state, read.state)
@@ -498,7 +520,7 @@ function addUpdate<S, A>(
   action: A | void,
   state: S,
 ): void {
-  store.updates.push({lane, action, state});
+  store.updates.push({id: ++lastUpdateId, lane, action, state});
   if (root.stores !== null) {
     root.stores.updated.add(store);
   }
@@ -577,7 +599,9 @@ function handleStoreUpdate<S, A>(
 
   if (
     updatedReaders.length === 0 &&
-    !isTransition &&
+    // These always render together, and before everything else. So no render can still
+    // have to be without it.
+    isSubsetOfLanes(SyncUpdateLanes, lane) &&
     store.updates.length === 1 &&
     isRootIdle(root)
   ) {
