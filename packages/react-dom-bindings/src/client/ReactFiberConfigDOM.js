@@ -3994,11 +3994,15 @@ export function canHydrateInstance(
           // in theory lead to a hydration error later if a 3rd party injected an inline script before the React rendered nodes.
           // Falling back to client rendering if this happens should be seemless though so we will try this hueristic and revisit later
           // if we learn it is problematic
+          const typeAttr = element.getAttribute('type');
+          if (typeAttr === 'importmap' && anyProps.type !== 'importmap') {
+            // Fizz writes the importMap option into <head>. It isn't part of the tree.
+            break;
+          }
           const srcAttr = element.getAttribute('src');
           if (
             srcAttr !== (anyProps.src == null ? null : anyProps.src) ||
-            element.getAttribute('type') !==
-              (anyProps.type == null ? null : anyProps.type) ||
+            typeAttr !== (anyProps.type == null ? null : anyProps.type) ||
             element.getAttribute('crossorigin') !==
               (anyProps.crossOrigin == null ? null : anyProps.crossOrigin)
           ) {

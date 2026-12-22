@@ -11095,4 +11095,36 @@ Unfortunately that previous paragraph wasn't quite long enough so I'll continue 
       );
     });
   });
+
+  it('does not hydrate a script with the import map of the importMap option', async () => {
+    const ref = React.createRef();
+    function App() {
+      return (
+        <html>
+          <head>
+            <script ref={ref} id="data" type="application/json">
+              {'{"ok":true}'}
+            </script>
+          </head>
+          <body>hello</body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App />, {
+        importMap: {imports: {unused: '/unused.js'}},
+      }).pipe(writable);
+    });
+    const script = document.getElementById('data');
+
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, <App />, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+    expect(ref.current).toBe(script);
+    expect(document.querySelectorAll('#data').length).toBe(1);
+    expect(document.querySelectorAll('script[type=importmap]').length).toBe(1);
+  });
 });
