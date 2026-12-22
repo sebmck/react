@@ -1119,6 +1119,165 @@ describe('ReactDOMFizzSuspenseList', () => {
       expect(getShown()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
     });
 
+    async function renderAndStop(element, when, stop) {
+      let abort;
+      await serverAct(async () => {
+        const result = ReactDOMFizzServer.renderToPipeableStream(element, {
+          onError(error) {
+            errors.push(error.message || error);
+          },
+          [when]() {
+            result.pipe(writable);
+          },
+        });
+        abort = result.abort;
+      });
+      expect(hasCompleted).toBe(false);
+      await serverAct(async () => {
+        stop(abort);
+        await waitForEnd();
+      });
+    }
+
+    ['onShellReady', 'onAllReady'].forEach(when => {
+      // @gate enableSuspenseList
+      it(`ends if a part of a "together" list is aborted (${when})`, async () => {
+        const app = (
+          <div>
+            <SuspenseList revealOrder="together">
+              {[
+                row('A'),
+                <Suspense key="B" fallback={<i title="Loading B" />}>
+                  <div>
+                    <Row name="B" readyAt={1} />
+                    <Row name="C" readyAt={1} />
+                  </div>
+                </Suspense>,
+              ]}
+            </SuspenseList>
+          </div>
+        );
+        // It has one error for each of the two parts that weren't ready.
+        await renderAndStop(app, when, abort => abort('aborted'));
+        expect(getShown()).toEqual(['A', 'Loading B']);
+      });
+
+      // @gate enableSuspenseList
+      it(`ends if a part of a "together" list fails (${when})`, async () => {
+        let reject;
+        const promise = new Promise((_, rej) => (reject = rej));
+        function Fails() {
+          return React.use(promise);
+        }
+        const app = (
+          <div>
+            <SuspenseList revealOrder="together">
+              {[
+                row('A'),
+                <Suspense key="B" fallback={<i title="Loading B" />}>
+                  <Fails />
+                </Suspense>,
+              ]}
+            </SuspenseList>
+          </div>
+        );
+        await renderAndStop(app, when, () => reject(new Error('failed')));
+        expect(errors).toEqual(['failed']);
+        expect(getShown()).toEqual(['A', 'Loading B']);
+      });
+
+      // @gate enableSuspenseList
+      it(`ends if a list is in a boundary that is aborted (${when})`, async () => {
+        const app = (
+          <div>
+            <Suspense fallback={<i title="Loading" />}>
+              <SuspenseList revealOrder="forwards" tail="visible">
+                {[row('A'), row('B')]}
+              </SuspenseList>
+              <Row name="C" readyAt={1} />
+            </Suspense>
+          </div>
+        );
+        await renderAndStop(app, when, abort => abort('aborted'));
+        expect(errors).toEqual(['aborted']);
+        expect(getShown()).toEqual(['Loading']);
+      });
+    });
+
+    // @gate enableSuspenseList
+    it('ends a prerender that is aborted before the shell is ready', async () => {
+      const app = (
+        <div>
+          <SuspenseList revealOrder="forwards" tail="visible">
+            {[row('A'), row('B')]}
+          </SuspenseList>
+          <Row name="C" readyAt={1} />
+        </div>
+      );
+      const postponed = await prerender(app, null, true);
+      expect(postponed).not.toBe(null);
+      expect(buffer).toBe('');
+      stage = 1;
+      expect(await prerender(app, postponed)).toBe(null);
+      expect(getShown()).toEqual(['A', 'B', 'C']);
+    });
+
+    // @gate enableSuspenseList
+    it('waits for all of a "together" list if another list in it is done', async () => {
+      const app = (
+        <div>
+          <SuspenseList revealOrder="together">
+            {[
+              row('A', 1),
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+              <SuspenseList key="inner" revealOrder="together">
+                {[
+                  <Suspense key="C" fallback={<i title="Loading C" />}>
+                    <p title="C" />
+                  </Suspense>,
+                ]}
+              </SuspenseList>,
+            ]}
+          </SuspenseList>
+        </div>
+      );
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(app).pipe(writable);
+      });
+      expect(getShown().slice(0, 2)).toEqual(['Loading A', 'Loading B']);
+    });
+
+    // @gate enableSuspenseList
+    it('is ready only once all of a "together" list is', async () => {
+      let resolve;
+      const promise = new Promise(res => (resolve = res));
+      function Waits() {
+        return <p title={React.use(promise)} />;
+      }
+      const app = (
+        <div>
+          <p>{filler}</p>
+          <SuspenseList revealOrder="together">
+            {[
+              <Suspense key="A" fallback={<i title="Loading A" />}>
+                <Waits />
+              </Suspense>,
+              <Suspense key="B" fallback={<i title="Loading B" />}>
+                <p title="B" />
+              </Suspense>,
+            ]}
+          </SuspenseList>
+        </div>
+      );
+      const rendered = renderAll(app);
+      await new Promise(res => setImmediate(res));
+      resolve('A');
+      await rendered;
+      expect(getShown()).toEqual(['A', 'B']);
+    });
+
     const orders = [
       'forwards',
       'backwards',
