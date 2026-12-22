@@ -113,6 +113,43 @@ describe('ReactDOMCustomElementHydration', () => {
     expect(node.outerHTML).toBe(html);
   });
 
+  it('does not turn null into text for a property that every element has', async () => {
+    const Tag = define(['own', 'version']);
+    await hydrate(
+      <Tag
+        id={null}
+        title={null}
+        lang={null}
+        dir={null}
+        draggable={null}
+        own={null}
+        version={null}
+      />,
+    );
+    expect(container.firstChild.getAttributeNames()).toEqual([]);
+    expect(log).toEqual([
+      ['', 'own', null],
+      ['', 'version', null],
+    ]);
+  });
+
+  it('only sets false for a property that every element has if it is a boolean', async () => {
+    const Tag = define(['own']);
+    await hydrate(
+      <Tag
+        id={false}
+        title={false}
+        tabIndex={false}
+        draggable={false}
+        own={false}
+      />,
+    );
+    const node = container.firstChild;
+    expect(node.getAttributeNames()).toEqual(['draggable']);
+    expect(node.getAttribute('draggable')).toBe('false');
+    expect(log).toEqual([['', 'own', false]]);
+  });
+
   it('does not set what the element read from its attributes', async () => {
     const Tag = getTag();
     const element = <Tag label="text" count={5} open={true} other={{}} />;

@@ -2468,6 +2468,15 @@ export function hydrateCustomElement(
         continue;
       }
       if (
+        (value === null ||
+          (value === false && typeof element[propKey] !== 'boolean')) &&
+        propKey in HTMLElement.prototype
+      ) {
+        // Every element has this property, and the missing attribute already says it.
+        // Setting it could turn this into text, such as slot="null" or title="false".
+        continue;
+      }
+      if (
         (value === true ||
           typeof value === 'number' ||
           typeof value === 'bigint') &&
