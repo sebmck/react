@@ -12,7 +12,7 @@ import type {HostContext, HostContextDev} from './ReactFiberConfigDOM';
 import {HostContextNamespaceNone} from './ReactFiberConfigDOM';
 
 import {
-  registrationNameDependencies,
+  registrationNames,
   possibleRegistrationNames,
 } from '../events/EventRegistry';
 
@@ -93,7 +93,7 @@ function validatePropertiesInDevelopment(type: string, props: any) {
     validateARIAProperties(type, props);
     validateInputProperties(type, props);
     validateUnknownProperties(type, props, {
-      registrationNameDependencies,
+      registrationNames,
       possibleRegistrationNames,
     });
     if (
@@ -501,7 +501,7 @@ function setProp(
     // Fallthrough
     default: {
       if (isCustom) {
-        if (!registrationNameDependencies.hasOwnProperty(key)) {
+        if (!registrationNames.hasOwnProperty(key)) {
           setValueForPropertyOnCustomComponent(domElement, key, value);
           // We track mutations inside this call.
         } else if (__DEV__ && value != null && typeof value !== 'function') {
@@ -516,7 +516,7 @@ function setProp(
       ) {
         if (
           __DEV__ &&
-          registrationNameDependencies.hasOwnProperty(key) &&
+          registrationNames.hasOwnProperty(key) &&
           value != null &&
           typeof value !== 'function'
         ) {
@@ -1700,7 +1700,7 @@ function diffHydratedCustomComponent(
     if (value == null) {
       continue;
     }
-    if (registrationNameDependencies.hasOwnProperty(propKey)) {
+    if (registrationNames.hasOwnProperty(propKey)) {
       if (typeof value !== 'function') {
         warnForInvalidEventListener(propKey, value);
       }
@@ -1833,7 +1833,7 @@ function diffHydratedGenericElement(
     if (value == null) {
       continue;
     }
-    if (registrationNameDependencies.hasOwnProperty(propKey)) {
+    if (registrationNames.hasOwnProperty(propKey)) {
       if (typeof value !== 'function') {
         warnForInvalidEventListener(propKey, value);
       }
@@ -2447,7 +2447,7 @@ export function listenToCustomEvents(domElement: Element, props: Object): void {
       propKey.startsWith('on') &&
       typeof props[propKey] === 'function' &&
       props.hasOwnProperty(propKey) &&
-      !registrationNameDependencies.hasOwnProperty(propKey)
+      !registrationNames.hasOwnProperty(propKey)
     ) {
       setValueForPropertyOnCustomComponent(domElement, propKey, props[propKey]);
     }

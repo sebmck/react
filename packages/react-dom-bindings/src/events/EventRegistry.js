@@ -9,14 +9,22 @@
 
 import type {DOMEventName} from './DOMEventNames';
 
-export const allNativeEvents: Set<DOMEventName> = new Set();
+// The native events that React listens to. simpleEvents adds most of them. These are only
+// for plugins, which also use many of the others.
+export const allNativeEvents: Set<DOMEventName> = new Set([
+  'change',
+  'compositionend',
+  'compositionstart',
+  'compositionupdate',
+  'selectionchange',
+  'textInput',
+]);
 
 /**
- * Mapping from registration name to event name
+ * The name of every prop that is a listener. It's an object, because then checking a
+ * name is a single lookup.
  */
-export const registrationNameDependencies: {
-  [registrationName: string]: Array<DOMEventName>,
-} = {};
+export const registrationNames: {[registrationName: string]: true} = {};
 
 /**
  * Mapping from lowercase registration names to the properly cased version,
@@ -29,20 +37,14 @@ export const possibleRegistrationNames: {
 } = __DEV__ ? {} : (null as any);
 // Trust the developer to only use possibleRegistrationNames in __DEV__
 
-export function registerTwoPhaseEvent(
-  registrationName: string,
-  dependencies: Array<DOMEventName>,
-): void {
-  registerDirectEvent(registrationName, dependencies);
-  registerDirectEvent(registrationName + 'Capture', dependencies);
+export function registerTwoPhaseEvent(registrationName: string): void {
+  registerDirectEvent(registrationName);
+  registerDirectEvent(registrationName + 'Capture');
 }
 
-export function registerDirectEvent(
-  registrationName: string,
-  dependencies: Array<DOMEventName>,
-) {
+export function registerDirectEvent(registrationName: string): void {
   if (__DEV__) {
-    if (registrationNameDependencies[registrationName]) {
+    if (registrationNames[registrationName]) {
       console.error(
         'EventRegistry: More than one plugin attempted to publish the same ' +
           'registration name, `%s`.',
@@ -51,7 +53,7 @@ export function registerDirectEvent(
     }
   }
 
-  registrationNameDependencies[registrationName] = dependencies;
+  registrationNames[registrationName] = true;
 
   if (__DEV__) {
     const lowerCasedName = registrationName.toLowerCase();
@@ -60,9 +62,5 @@ export function registerDirectEvent(
     if (registrationName === 'onDoubleClick') {
       possibleRegistrationNames.ondblclick = registrationName;
     }
-  }
-
-  for (let i = 0; i < dependencies.length; i++) {
-    allNativeEvents.add(dependencies[i]);
   }
 }
