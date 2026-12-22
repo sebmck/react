@@ -63,7 +63,7 @@ import {
   ActivityComponent,
 } from './ReactWorkTags';
 import {getPlainNodes, mountPlainChildren} from './ReactFiberPlainElements';
-import {Added, forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {continueWithRows} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
@@ -825,16 +825,7 @@ function bubbleDurationsOfPartialChildren(
     child = child.sibling;
   }
   // Components that rendered without being a part of the tree.
-  forEachDirectUpdate(completedWork, (permanent, _, earlyWork, change) => {
-    if (change !== null) {
-      const duration: number = permanent.treeBaseDuration as any;
-      if (change === Added) {
-        actualDuration += permanent.actualDuration as any;
-        treeBaseDuration += duration;
-      } else {
-        treeBaseDuration -= duration;
-      }
-    }
+  forEachDirectUpdate(completedWork, (permanent, _, earlyWork) => {
     if (earlyWork !== null) {
       actualDuration += earlyWork.actualDuration as any;
       treeBaseDuration +=

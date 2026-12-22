@@ -106,7 +106,6 @@ import {
   AffectedParentLayout,
   ViewTransitionNamedStatic,
   PortalStatic,
-  PassiveStatic,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -235,15 +234,8 @@ import {
   resetInsertionPoints,
 } from './ReactFiberCommitHostEffects';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
-import {
-  Added,
-  Updated,
-  Removed,
-  forEachDirectUpdate,
-  getFirstUpdate,
-} from './ReactFiberDirectUpdates';
+import {forEachDirectUpdate, getFirstUpdate} from './ReactFiberDirectUpdates';
 import {getPlainNodes} from './ReactFiberPlainElements';
-import {getFlagsOfTree} from './ReactFiberDirectChildren';
 import {
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
@@ -1614,22 +1606,6 @@ function attachSuspenseRetryListeners(
   });
 }
 
-// For something that was removed without a fiber around it.
-export function commitDirectDeletion(removed: Fiber, parent: Fiber): void {
-  commitDeletionEffects(inProgressRoot as any, parent, removed);
-}
-
-// For something that was added without a fiber around it. It's in the tree already, and
-// from here on it commits like everything else that mounts.
-export function commitDirectPlacement(added: Fiber): void {
-  added.flags |= Placement;
-  commitMutationEffectsOnFiber(
-    added,
-    inProgressRoot as any,
-    inProgressLanes as any,
-  );
-}
-
 export function commitMutationEffects(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -2684,19 +2660,15 @@ function commitDirectLayoutEffects(
 ): ListedUpdate | null {
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, change, work} = update;
-    if (change === Added) {
-      commitLayoutEffectOnFiber(root, null, fiber, lanes);
-    } else if (change === Updated) {
-      if (work !== null && hasEffectsInPhase(work, Update)) {
-        commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
-      }
-      if (
-        update.ref !== undefined &&
-        (fiber.tag === HostComponent || fiber.tag === ClassComponent)
-      ) {
-        safelyAttachRef(fiber, fiber.return);
-      }
+    const {fiber, work} = update;
+    if (work !== null && hasEffectsInPhase(work, Update)) {
+      commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
+    }
+    if (
+      update.ref !== undefined &&
+      (fiber.tag === HostComponent || fiber.tag === ClassComponent)
+    ) {
+      safelyAttachRef(fiber, fiber.return);
     }
     update = update.next;
   }
@@ -3299,16 +3271,7 @@ function commitDirectPassiveMountEffects(
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
-    if (update.change === Added) {
-      commitPassiveMountOnFiber(
-        root,
-        fiber,
-        committedLanes,
-        enableProfilerTimer && enableComponentPerformanceTrack
-          ? (fiber.actualStartTime as any) + (fiber.actualDuration as any)
-          : 0,
-      );
-    } else if (work !== null && hasEffectsInPhase(work, Passive)) {
+    if (work !== null && hasEffectsInPhase(work, Passive)) {
       commitEffects(fiber, work, commitPassiveMountEffectsOfUpdate);
     }
     update = update.next;
@@ -4348,15 +4311,7 @@ function commitDirectPassiveUnmountEffects(
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
-    if (update.change === Removed) {
-      if ((getFlagsOfTree(fiber) & PassiveStatic) !== NoFlags) {
-        nextEffect = fiber;
-        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
-          fiber,
-          update.parent,
-        );
-      }
-    } else if (work !== null && hasEffectsInPhase(work, Passive)) {
+    if (work !== null && hasEffectsInPhase(work, Passive)) {
       commitEffects(fiber, work, commitPassiveUnmountEffectsOfUpdate);
     }
     update = update.next;

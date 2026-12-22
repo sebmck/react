@@ -7,7 +7,6 @@
  * @flow
  */
 
-import type {HostContext} from './ReactFiberConfig';
 import type {PlainNodes} from './ReactFiberPlainElements';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
@@ -18,7 +17,6 @@ import type {EarlyRender} from './ReactFiberEarlyRender';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
-import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 import shallowEqual from 'shared/shallowEqual';
 import {
   REACT_ELEMENT_TYPE,
@@ -26,30 +24,22 @@ import {
   REACT_OPTIMISTIC_KEY,
   REACT_PORTAL_TYPE,
 } from 'shared/ReactSymbols';
+import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 
-import {isLazyType} from './ReactFiberThenable';
+import {reuseOrCreateWork} from './ReactChildFiber';
+import {createWorkInProgress} from './ReactFiber';
 import {
   canSkipUpdate,
   maySuspendCommit,
   shouldSetTextContent,
 } from './ReactFiberConfig';
 import {
-  canRemoveTree,
-  createAddedInstances,
-  createDirectly,
-  getFlagsOfTree,
-  getHostContextInside,
-} from './ReactFiberDirectChildren';
-import {
+  beginEarlyWork,
   canRenderEarly,
   connectEarlyWork,
-  disconnectEarlyWork,
   getEarlyRender,
   getEarlyRenderedProps,
   isEarlyRenderedType,
-  forgetUpdate,
-  keepMounts,
-  keepUpdate,
   needsFiberAfterRender,
   releaseWork,
   renderEarly,
@@ -59,21 +49,19 @@ import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {getChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
   checkIfContextChanged,
+  hasChangedProvider,
   popProvider,
   pushProvider,
 } from './ReactFiberNewContext';
-import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {shouldSuspend} from './ReactFiberReconciler';
-import {
-  canPauseRender,
-  markSkippedUpdateLanes,
-  shouldPauseRender,
-} from './ReactFiberWorkLoop';
+import {markSkippedUpdateLanes, shouldPauseRender} from './ReactFiberWorkLoop';
 import {
   currentRenderId,
+  hasChildToReuse,
   hasViewTransitions,
   isPausedRenderId,
   mayAnimateMoves,
+  rememberReplacedWork,
 } from './ReactFiberPausedRender';
 import {
   Callback,
@@ -81,7 +69,8 @@ import {
   HostUpdate,
   NoFlags,
   Passive,
-  PassiveStatic,
+  PerformedWork,
+  Ref,
   RefStatic,
   Snapshot,
   StaticMask,
@@ -95,16 +84,19 @@ import {
   nextPlainNodes,
   releasePlainNodes,
 } from './ReactFiberPlainElements';
-import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
+import {
+  BegunMode,
+  NoMode,
+  OtherChildrenMode,
+  PartialChildrenMode,
+} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
   ContextProvider,
-  ForwardRef,
   Fragment,
   HostPortal,
   Mode,
-  FunctionComponent,
   HostComponent,
   HostText,
   MemoComponent,
@@ -120,21 +112,25 @@ import {
 // with the permanent ones, and keeps a list on the nearest fiber that it does
 // work on. That one updates them when it commits. Components in between are
 // rendered on the way, see ReactFiberEarlyRender.
+//
+// If something needs a fiber, what was compared until then stays. It gets one, and so does
+// everything around it, up to the node that this started with. Those have begun already,
+// so the render goes on with what needed the fiber.
 
-// One thing that changes. They're in the order in which React visits the tree: a parent
-// comes after its children, but what it removes comes before all of them.
+// One thing that changes. They're in the order in which React visits the tree, so a parent
+// comes after its children.
 export type ListedUpdate = {
   // The permanent one.
   fiber: Fiber,
-  change: DirectChange,
-  // If it was added or removed, that's its parent, because it may not lead there anymore.
-  parent: Fiber | null,
   // The child of the fiber with the list that it's in.
   child: Fiber,
   // Its next props, and the previous ones once this has committed.
   props: any,
   // Its next ref, or undefined if that's the same.
   ref: any,
+  // What the fiber with the list needs for it. The layout phase attaches refs and runs
+  // effects if it has Callback. The static flags are only new ones.
+  flags: Flags,
   // The next nodes of an element that has no fibers for what's in it.
   plainNodes: PlainNodes | null,
   // The fiber that it was rendered with if it's a component.
@@ -142,64 +138,11 @@ export type ListedUpdate = {
   next: ListedUpdate | null,
 };
 
-type DirectChange = 0 | 1 | 2 | 3;
-export const Updated = 0;
-export const Added = 1;
-export const Removed = 2;
-// It has another index now, and that's in its props.
-export const Reindexed = 3;
-
-// Function components have no instance, and the others no update queue.
-function isStoredOnInstance(fiber: Fiber): boolean {
-  switch (fiber.tag) {
-    case FunctionComponent:
-    case ForwardRef:
-    case SimpleMemoComponent:
-      return true;
-    default:
-      return false;
-  }
-}
-
+// A fiber with a list doesn't delete any of its children itself.
 export function getFirstUpdate(workInProgress: Fiber): ListedUpdate | null {
-  if (
-    (workInProgress.flags & DirectUpdate) === NoFlags ||
-    !canHaveDirectUpdates(workInProgress)
-  ) {
-    return null;
-  }
-  return isStoredOnInstance(workInProgress)
-    ? workInProgress.stateNode
-    : (workInProgress.updateQueue as any);
-}
-
-function setFirstUpdate(
-  workInProgress: Fiber,
-  first: ListedUpdate | null,
-): void {
-  if (isStoredOnInstance(workInProgress)) {
-    workInProgress.stateNode = first;
-  } else {
-    workInProgress.updateQueue = first as any;
-  }
-}
-
-export function hasDirectUpdates(workInProgress: Fiber): boolean {
-  return getFirstUpdate(workInProgress) !== null;
-}
-
-export function canHaveDirectUpdates(parent: Fiber): boolean {
-  switch (parent.tag) {
-    case HostComponent:
-    case FunctionComponent:
-    case ForwardRef:
-    case SimpleMemoComponent:
-    case Fragment:
-    case ContextProvider:
-      return true;
-    default:
-      return false;
-  }
+  return (workInProgress.flags & DirectUpdate) !== NoFlags
+    ? (workInProgress.deletions as any)
+    : null;
 }
 
 // Whether all props are the same, except for the children and the ref. Whether there are
@@ -253,13 +196,12 @@ export function needsHostUpdate(
 
 const Unchanged = 0;
 const UpdatedDirectly = 1;
-const NeedsFiber = 2;
-// It will need one the next time as well.
-const AlwaysNeedsFiber = 3;
+// It got a fiber, which is in newWork.
+const HasFiber = 2;
 // It has nothing to do, but something inside of it may. Only for updateUnchanged.
-const GoInside = 4;
+const GoInside = 3;
 
-type DirectUpdateStatus = 0 | 1 | 2 | 3 | 4;
+type DirectUpdateStatus = 0 | 1 | 2 | 3;
 
 export function isText(children: mixed): boolean {
   return (
@@ -275,33 +217,85 @@ export function rendersNothing(children: mixed): boolean {
   );
 }
 
-// The lanes of the current render, and whether no child before this one needs a
-// fiber. Otherwise, a component has to wait, so that they render in order.
 let renderLanes: Lanes = NoLanes;
+// Whether nothing before this needs a fiber. Otherwise, a component has to wait, so that
+// they render in order.
 let canRenderNow = true;
-// Whether the parent already found out that the props of its child are different.
-let didCompareProps = false;
 // Whether a context above has a different value than before.
 let didContextChange = false;
-// The permanent fiber of the one that gets the list, and its child that's compared now.
-let ownerOfList: Fiber = null as any;
+// The fiber that gets the list, the permanent one, and its child that's compared now.
+let owner: Fiber = null as any;
+let permanentOwner: Fiber = null as any;
 let childOfOwner: Fiber = null as any;
 // The list that's being made.
 let firstUpdate: ListedUpdate | null = null;
 let lastUpdate: ListedUpdate | null = null;
-// What the one with the list needs for these. The layout phase attaches refs and runs
-// effects if it has Callback, because none of the types that have a list use that for
-// something else. The static flags are only those that something has for the first time.
-let flagsOfUpdates: Flags = NoFlags;
-let staticFlagsOfUpdates: Flags = NoFlags;
+let newWork: Fiber = null as any;
+// Whether something between the owner and an update has a fiber too.
+let hasOtherOwners = false;
 
-// How many portals what's compared now is in, up to the one with the list.
-let portalDepth: number = 0;
+// It begins like every other fiber.
+function needFiber(
+  fiber: Fiber,
+  nextProps: any,
+  nextRef: any,
+): DirectUpdateStatus {
+  newWork = reuseOrCreateWork(fiber, nextProps);
+  newWork.ref = nextRef;
+  canRenderNow = false;
+  return HasFiber;
+}
 
-// What's between here and the node that needed a fiber the last time. The way down gets
-// fibers now, one after the other, and each of them compares its children. Without this,
-// that would look for the same node again at each level.
-const parentsOfFailed: Set<Fiber> = new Set();
+// The fiber of a node that's compared now, if something in it needed one.
+function getBegunWork(fiber: Fiber): Fiber | null {
+  if (fiber === permanentOwner) {
+    return owner;
+  }
+  const work = fiber.alternate;
+  return work !== null &&
+    (work.mode & BegunMode) !== NoMode &&
+    work.renderId === currentRenderId
+    ? work
+    : null;
+}
+
+// Adds a child that has a fiber. Its parent gets one as well then, as if it had begun with
+// these props. Until all of its children are compared, its sibling is its last child.
+function addWork(
+  parent: Fiber,
+  nextProps: any,
+  nextRef: any,
+  earlyWork: Fiber | null,
+  child: Fiber,
+): void {
+  let work = getBegunWork(parent);
+  if (work === null) {
+    hasOtherOwners = true;
+    if (earlyWork !== null) {
+      connectEarlyWork(parent, earlyWork);
+      beginEarlyWork(earlyWork);
+      work = earlyWork;
+    } else {
+      rememberReplacedWork(parent.alternate);
+      work = createWorkInProgress(parent, nextProps);
+    }
+    work.ref = nextRef;
+    work.memoizedProps = work.pendingProps;
+    work.mode |= BegunMode;
+    if (parent.ref !== nextRef && canHaveRef(parent)) {
+      work.flags |= Ref | RefStatic;
+    }
+  }
+  if ((work.mode & PartialChildrenMode) === NoMode) {
+    work.mode |= PartialChildrenMode;
+    work.child = child;
+  } else {
+    (work.sibling as any).sibling = child;
+  }
+  work.sibling = child;
+  child.return = work;
+  child.sibling = null;
+}
 
 function hasWork(fiber: Fiber): boolean {
   return includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes);
@@ -316,32 +310,25 @@ function hasOwnWork(fiber: Fiber): boolean {
   );
 }
 
-// If something has the same props as before, there's nothing to do for it. But something
-// in it can have an update of its own, or read a context that changed. This goes there
-// directly. What's in between doesn't change, so it doesn't get a fiber, and isn't in the
-// list either.
-function updateUnchanged(fiber: Fiber): DirectUpdateStatus {
-  const status = compareUnchanged(fiber);
-  return status === GoInside ? updateInside(fiber, true) : status;
-}
-
 function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
   if (!didContextChange && !hasWork(fiber)) {
     return Unchanged;
   }
-  releaseAbandonedWork(fiber);
+  const props = fiber.memoizedProps;
   if (
-    (parentsOfFailed.size !== 0 && parentsOfFailed.delete(fiber)) ||
-    // DevTools changed them, or Fast Refresh replaces it.
+    hasChildToReuse(fiber) ||
+    // DevTools changed them, or Fast Refresh replaces something.
     (__DEV__ &&
-      (fiber.pendingProps !== fiber.memoizedProps || fiber._debugNeedsRemount))
+      (fiber.pendingProps !== props ||
+        fiber._debugNeedsRemount ||
+        needsToRemountChild(fiber)))
   ) {
-    return NeedsFiber;
+    return needFiber(fiber, fiber.pendingProps, fiber.ref);
   }
   if (hasOwnWork(fiber)) {
     return isEarlyRenderedType(fiber)
-      ? compareNode(fiber, fiber.memoizedProps, fiber.memoizedProps, fiber.ref)
-      : NeedsFiber;
+      ? updateComponent(fiber, props, props, fiber.ref)
+      : needFiber(fiber, props, fiber.ref);
   }
   markSkippedUpdateLanes(fiber.lanes);
   switch (fiber.tag) {
@@ -349,96 +336,132 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
       return Unchanged;
     case HostComponent:
       // A form that was submitted has state, and what's in it can read that.
-      return fiber.memoizedState === null ? GoInside : NeedsFiber;
+      if (fiber.memoizedState === null) {
+        return GoInside;
+      }
+      break;
     case HostPortal:
-      return mayAnimateMoves ? NeedsFiber : GoInside;
+      if (!mayAnimateMoves) {
+        return GoInside;
+      }
+      break;
     case SuspenseComponent:
     case ActivityComponent:
-      return showsContent(fiber) ? GoInside : NeedsFiber;
+      if (showsContent(fiber)) {
+        return GoInside;
+      }
+      break;
     default:
-      return canUpdateDirectly(fiber) ? GoInside : NeedsFiber;
+      if (canUpdateDirectly(fiber)) {
+        return GoInside;
+      }
   }
+  return needFiber(fiber, props, fiber.ref);
 }
 
-// Goes through everything in a node that isn't in the list itself. This isn't recursive,
-// because a tree can be deeper than the stack.
-function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
+// If something has the same props as before, there's nothing to do for it. But something
+// in it can have an update of its own, or read a context that changed. This goes there
+// directly. What's in between doesn't change, so it only gets a fiber if something in it
+// needs one, and isn't in the list. It isn't recursive, because a tree can be deeper than the
+// stack.
+function updateInside(
+  parent: Fiber,
+  nextProps: any,
+  nextRef: any,
+  earlyWork: Fiber | null,
+): DirectUpdateStatus {
   let status: DirectUpdateStatus = Unchanged;
   if (!didContextChange && !includesSomeLane(parent.childLanes, renderLanes)) {
     return status;
   }
-  if (isUnchanged) {
-    enterUnchanged(parent);
-  }
   let node: Fiber = parent;
   let rows = didContextChange ? null : getChildrenWithWork(node);
   let child: Fiber | null = rows === null ? node.child : rows[0];
-  try {
-    while (child !== null || node !== parent) {
-      let previous = child;
-      if (child === null) {
-        // Back to what's around it.
-        previous = node;
-        leaveUnchanged(node);
-        node = node.return as any;
+  while (child !== null || node !== parent) {
+    let previous: Fiber = child as any;
+    let work = null;
+    if (child === null) {
+      // Back to what's around it.
+      previous = node;
+      leaveUnchanged(node);
+      work = getBegunWork(node);
+      node = node.return as any;
+      rows = didContextChange ? null : getChildrenWithWork(node);
+    } else {
+      if (node === permanentOwner) {
+        childOfOwner = child;
+      }
+      releaseUnusedWork(child, false);
+      const childStatus = compareUnchanged(child);
+      if (childStatus === GoInside) {
+        enterUnchanged(child);
+        node = child;
         rows = didContextChange ? null : getChildrenWithWork(node);
+        child = rows === null ? node.child : rows[0];
+        continue;
+      }
+      if (childStatus === HasFiber) {
+        work = newWork;
       } else {
-        const childStatus = compareUnchanged(child);
-        if (childStatus === GoInside) {
-          enterUnchanged(child);
-          node = child;
-          rows = didContextChange ? null : getChildrenWithWork(node);
-          child = rows === null ? node.child : rows[0];
-          continue;
-        }
-        if (childStatus > UpdatedDirectly) {
-          parentsOfFailed.add(child);
-          return NeedsFiber;
-        }
+        releaseUnusedWork(child, true);
         if (childStatus === UpdatedDirectly) {
           status = UpdatedDirectly;
         }
       }
-      child =
-        rows === null
-          ? (previous as any).sibling
-          : rows[rows.indexOf(previous as any) + 1] || null;
     }
-    return status;
-  } finally {
-    // If something needs a fiber, or there was an error.
-    while (node !== parent) {
-      leaveUnchanged(node);
-      parentsOfFailed.add(node);
-      node = node.return as any;
+    if (work !== null) {
+      if (node === parent) {
+        addWork(node, nextProps, nextRef, earlyWork, work);
+      } else {
+        addWork(node, node.memoizedProps, node.ref, null, work);
+      }
     }
-    if (isUnchanged) {
-      leaveUnchanged(parent);
-    }
+    child =
+      rows === null
+        ? previous.sibling
+        : rows[rows.indexOf(previous) + 1] || null;
   }
+  return getStatusOfParent(parent, status);
+}
+
+function getStatusOfParent(
+  parent: Fiber,
+  status: DirectUpdateStatus,
+): DirectUpdateStatus {
+  const work = getBegunWork(parent);
+  if (work === null) {
+    return status;
+  }
+  newWork = work;
+  return HasFiber;
+}
+
+function updateUnchanged(fiber: Fiber): DirectUpdateStatus {
+  const status = compareUnchanged(fiber);
+  if (status !== GoInside) {
+    return status;
+  }
+  enterUnchanged(fiber);
+  const statusInside = updateInside(
+    fiber,
+    fiber.memoizedProps,
+    fiber.ref,
+    null,
+  );
+  leaveUnchanged(fiber);
+  return statusInside;
 }
 
 function enterUnchanged(fiber: Fiber): void {
   if (fiber.tag === ContextProvider) {
-    pushProvider(fiber, fiber.type, fiber.memoizedProps.value);
-  } else if (fiber.tag === HostPortal) {
-    portalDepth++;
+    pushProvider(OtherNode, fiber.type, fiber.memoizedProps.value);
   }
 }
 
 function leaveUnchanged(fiber: Fiber): void {
   if (fiber.tag === ContextProvider) {
-    popProvider(fiber.type, fiber);
-  } else if (fiber.tag === HostPortal) {
-    portalDepth--;
+    popProvider(fiber.type, OtherNode);
   }
-}
-
-// The same for something with other props that has the same children. A context can be one
-// of them. Then the parent itself is what reads it. If it was hidden when that changed, it
-// only has a lane for it.
-function updateInsideChanged(parent: Fiber): DirectUpdateStatus {
-  return hasOwnWork(parent) ? NeedsFiber : updateInside(parent, false);
 }
 
 // An update can go through these without a fiber and without rendering them. What
@@ -465,91 +488,80 @@ function canUpdateDirectly(fiber: Fiber): boolean {
   return canPassThrough(fiber) || isEarlyRenderedType(fiber);
 }
 
-// This is recursive, but a tree can be deeper than the stack.
+// This is recursive, but a tree can be deeper than the stack. What's deeper begins with
+// its own fiber.
 const MAX_COMPARED_DEPTH = 100;
 let comparedDepth: number = 0;
 
-// Compares an element with its permanent fiber, and adds what changed to the list.
-// The caller has made sure that it has the same type and key.
-function updateElement(
+// Compares a node with its next props, and adds what changed to the list. The caller has
+// made sure that it's the same one.
+function updateNode(
   fiber: Fiber,
   nextProps: any,
   nextRef: any,
 ): DirectUpdateStatus {
   const prevProps: any = fiber.memoizedProps;
-  return prevProps === nextProps
-    ? updateUnchanged(fiber)
-    : compareNode(fiber, prevProps, nextProps, nextRef);
-}
-
-// The props are only the same for a component that has an update of its own, or that reads
-// a context that changed.
-function compareNode(
-  fiber: Fiber,
-  prevProps: any,
-  nextProps: any,
-  nextRef: any,
-): DirectUpdateStatus {
-  if ((fiber.mode & NeedsFiberMode) !== NoMode) {
-    return AlwaysNeedsFiber;
+  if (prevProps === nextProps) {
+    return updateUnchanged(fiber);
   }
-  if ((fiber.mode & NeedsFiberOnceMode) !== NoMode) {
-    fiber.mode &= ~NeedsFiberOnceMode;
-    return NeedsFiber;
+  if (fiber.tag === HostText) {
+    return pushUpdate(Unchanged, fiber, nextProps, null, null, HostUpdate);
   }
-  if (comparedDepth >= MAX_COMPARED_DEPTH) {
-    // It goes on from the fiber of this one. If it has other props, what's around it will be
-    // as deep the next time, so then it gets fibers right away, instead of being compared
-    // first.
-    return prevProps !== nextProps ? AlwaysNeedsFiber : NeedsFiber;
+  if (
+    comparedDepth >= MAX_COMPARED_DEPTH ||
+    hasChildToReuse(fiber) ||
+    !canUpdateRefDirectly(fiber, nextRef)
+  ) {
+    return needFiber(fiber, nextProps, nextRef);
   }
   comparedDepth++;
-  const status = canUpdateRefDirectly(fiber, nextRef)
-    ? updateByTag(fiber, prevProps, nextProps, nextRef)
-    : AlwaysNeedsFiber;
-  comparedDepth--;
-  if (status === AlwaysNeedsFiber) {
-    fiber.mode |= NeedsFiberMode;
-  } else if (status === NeedsFiber) {
-    // Every element around the one that needs it gets a fiber now, and then
-    // compares its children. Without this, that would start over at each level.
-    fiber.mode |= NeedsFiberOnceMode;
+  let status: DirectUpdateStatus;
+  switch (fiber.tag) {
+    case HostComponent:
+      status = updateElement(fiber, prevProps, nextProps, nextRef);
+      break;
+    case Fragment:
+      status =
+        fiber.ref !== null
+          ? needFiber(fiber, nextProps, nextRef)
+          : updateChildren(fiber, nextProps, nextProps, null, null);
+      if (status === UpdatedDirectly) {
+        pushUpdate(status, fiber, nextProps, null, null, NoFlags);
+      }
+      break;
+    case MemoComponent:
+      status = updateMemo(fiber, nextProps, nextRef);
+      break;
+    case ContextProvider:
+      status = updateProvider(fiber, prevProps, nextProps);
+      break;
+    case Mode:
+      // It only tells what's in it to be strict, and those know that already.
+      status = updateChildrenOfProps(fiber, prevProps, nextProps);
+      status = pushUpdate(status, fiber, nextProps, null, null, NoFlags);
+      break;
+    case HostPortal:
+      // It isn't a part of the ViewTransition around it.
+      status = mayAnimateMoves
+        ? needFiber(fiber, nextProps, nextRef)
+        : updateChildren(fiber, nextProps, nextProps, null, null);
+      status = pushUpdate(status, fiber, nextProps, null, null, NoFlags);
+      break;
+    case SuspenseComponent:
+    case ActivityComponent:
+      status = updateBoundary(fiber, prevProps, nextProps, nextRef);
+      break;
+    default:
+      status = isEarlyRenderedType(fiber)
+        ? updateComponent(fiber, prevProps, nextProps, nextRef)
+        : needFiber(fiber, nextProps, nextRef);
   }
+  comparedDepth--;
   return status;
 }
 
-function updateByTag(
-  fiber: Fiber,
-  prevProps: any,
-  nextProps: any,
-  nextRef: any,
-): DirectUpdateStatus {
-  switch (fiber.tag) {
-    case HostComponent:
-      return updateChangedElement(fiber, prevProps, nextProps, nextRef);
-    case Fragment:
-      return updateFragment(fiber, nextProps);
-    case MemoComponent:
-      return updateMemo(fiber, nextProps, nextRef);
-    case ContextProvider:
-      return updateProvider(fiber, prevProps, nextProps);
-    case Mode:
-      // It only tells what's in it to be strict, and those know that already.
-      return pushUpdate(
-        updateChildrenOfProps(fiber, prevProps, nextProps),
-        fiber,
-        nextProps,
-        null,
-        null,
-      );
-    case HostPortal:
-      return updatePortal(fiber, nextProps);
-    case SuspenseComponent:
-    case ActivityComponent:
-      return updateBoundary(fiber, prevProps, nextProps);
-    default:
-      return updateComponent(fiber, prevProps, nextProps, nextRef);
-  }
+function canHaveRef(fiber: Fiber): boolean {
+  return fiber.tag === HostComponent || fiber.tag === ClassComponent;
 }
 
 // Refs are detached and attached when this commits, in the same phases as always.
@@ -570,104 +582,59 @@ function canUpdateRefDirectly(fiber: Fiber, nextRef: any): boolean {
   }
 }
 
-// Adds something after another update, or first.
-function addUpdate(
-  previous: ListedUpdate | null,
-  fiber: Fiber,
-  change: DirectChange,
-  parent: Fiber | null,
-  props: any,
-  ref: any,
-  work: Fiber | null,
-): ListedUpdate {
-  const update: ListedUpdate = {
-    fiber,
-    change,
-    parent,
-    child: childOfOwner,
-    props,
-    ref,
-    plainNodes: null,
-    work,
-    next: previous === null ? firstUpdate : previous.next,
-  };
-  if (previous === null) {
-    firstUpdate = update;
-  } else {
-    previous.next = update;
-  }
-  if (previous === lastUpdate) {
-    lastUpdate = update;
-  }
-  return update;
-}
-
-// Adds a node to the list, after what's in it. It needs a fiber if any of that does.
+// Adds a node to the list, after what's in it. If it has a fiber, that has its props.
 function pushUpdate(
-  statusOfChildren: DirectUpdateStatus,
+  status: DirectUpdateStatus,
   fiber: Fiber,
   nextProps: any,
   work: Fiber | null,
   nextRef: any,
+  hostFlags: Flags,
 ): DirectUpdateStatus {
-  if (statusOfChildren > UpdatedDirectly) {
-    return statusOfChildren;
+  if (status === HasFiber) {
+    return status;
   }
+  let flags = hostFlags;
   const didRefChange = fiber.ref !== nextRef;
   if (didRefChange) {
-    flagsOfUpdates |= Callback;
+    flags |= Callback;
     if (nextRef !== null) {
-      staticFlagsOfUpdates |= RefStatic & ~fiber.flags;
+      flags |= RefStatic & ~fiber.flags;
     }
   }
-  addUpdate(
-    lastUpdate,
-    fiber,
-    Updated,
-    null,
-    nextProps,
-    didRefChange ? nextRef : undefined,
-    work,
-  );
   if (work !== null) {
-    const flags = work.flags;
-    if ((flags & Update) !== NoFlags) {
-      flagsOfUpdates |= Callback | HostUpdate;
+    const flagsOfWork = work.flags;
+    if ((flagsOfWork & Update) !== NoFlags) {
+      flags |= Callback | HostUpdate;
     }
-    flagsOfUpdates |= flags & Passive;
-    // This is for what's inside of the owner. It can mean something else for itself.
-    staticFlagsOfUpdates |=
-      (flags & StaticMask & ~fiber.flags) | (flags & Snapshot);
+    flags |=
+      (flagsOfWork & (Passive | Snapshot)) |
+      (flagsOfWork & StaticMask & ~fiber.flags);
   }
+  const update: ListedUpdate = {
+    fiber,
+    child: childOfOwner,
+    props: nextProps,
+    ref: didRefChange ? nextRef : undefined,
+    flags,
+    plainNodes: null,
+    work,
+    next: null,
+  };
+  if (lastUpdate === null) {
+    firstUpdate = update;
+  } else {
+    lastUpdate.next = update;
+  }
+  lastUpdate = update;
   return UpdatedDirectly;
 }
 
-// How many elements the node that's compared now adds without fibers. They're all
-// created at once, so if this render can pause, there can't be too many of them.
-const MAX_ADDED_AT_ONCE = 200;
-let addedElements: number = 0;
-let didAddDirectly: boolean = false;
-
-export function canAddElement(count: number = 1): boolean {
-  if (shouldPauseComparing()) {
-    return false;
-  }
-  addedElements += count;
-  return addedElements <= MAX_ADDED_AT_ONCE || !canPauseRender();
-}
-
-// Something that's added runs its effects between those of its siblings.
-function pushAdded(added: Fiber, parent: Fiber): void {
-  addUpdate(lastUpdate, added, Added, parent, null, undefined, null);
-  didAddDirectly = true;
-  flagsOfUpdates |= HostUpdate;
-}
-
-// Comparing and adding is a lot faster than rendering, but it also adds up.
+// Comparing is a lot faster than rendering, but it also adds up.
 const NODES_PER_CHECK = 16;
 let nodesUntilCheck = 0;
 
-export function shouldPauseComparing(): boolean {
+function shouldPauseComparing(): boolean {
   if (nodesUntilCheck > 0) {
     nodesUntilCheck--;
     return false;
@@ -680,75 +647,51 @@ export function shouldPauseComparing(): boolean {
   return false;
 }
 
-function getContextToAdd(fiber: Fiber, count: number): HostContext | null {
-  return count === 0 || canAddElement(count)
-    ? getHostContextInside(fiber, ownerOfList)
-    : null;
-}
-
-function updateChangedElement(
+function updateElement(
   fiber: Fiber,
   prevProps: any,
   nextProps: any,
   nextRef: any,
 ): DirectUpdateStatus {
-  if (shouldPauseComparing()) {
-    return NeedsFiber;
-  }
+  const {type} = fiber;
   const prevChildren = prevProps.children;
   const nextChildren = nextProps.children;
   const hasInnerHTML = nextProps.dangerouslySetInnerHTML != null;
+  const hasTextContent = shouldSetTextContent(type, nextProps);
   if (
+    shouldPauseComparing() ||
     fiber.memoizedState !== null ||
     hasInnerHTML !== (prevProps.dangerouslySetInnerHTML != null) ||
     // It's only a property, unless there's also something else.
-    (hasInnerHTML && (prevChildren != null || nextChildren != null))
+    (hasInnerHTML && (prevChildren != null || nextChildren != null)) ||
+    isText(prevChildren) !== isText(nextChildren) ||
+    shouldSetTextContent(type, prevProps) !== hasTextContent ||
+    (maySuspendCommit(type, nextProps) &&
+      !hasSameAttributes(prevProps, nextProps))
   ) {
-    return AlwaysNeedsFiber;
+    return needFiber(fiber, nextProps, nextRef);
   }
-
   let status: DirectUpdateStatus = Unchanged;
   let plainNodes = null;
-  const hasTextContent = shouldSetTextContent(fiber.type, nextProps);
-  if (
-    isText(prevChildren) !== isText(nextChildren) ||
-    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent
-  ) {
-    return NeedsFiber;
-  }
   if (hasTextContent && fiber.child === null) {
     // It's a property of the element. In other renderers, it's a child. A <textarea>
     // or <noscript> never has other children, also if they aren't text.
     status = prevChildren !== nextChildren ? UpdatedDirectly : Unchanged;
-  } else if (prevChildren !== nextChildren) {
-    let plainStatus;
-    try {
-      plainStatus = comparePlainChildren(
-        fiber,
-        nextChildren,
-        true,
-        portalDepth === 0,
-        getContextToAdd,
-      );
-    } catch {
-      // Something that it adds can't be created. It throws again when this element renders
-      // with a fiber, so that the right boundary handles it.
-      return NeedsFiber;
-    }
+  } else if (prevChildren === nextChildren) {
+    status = updateInsideChanged(fiber, nextProps, nextRef);
+  } else {
+    const plainStatus = comparePlainChildren(fiber, nextChildren, true, null);
     if (plainStatus === PlainNeedsOwnFiber) {
-      return NeedsFiber;
+      return needFiber(fiber, nextProps, nextRef);
     }
     if (plainStatus === PlainNeedsFibers) {
-      status = updateChildren(fiber, nextChildren);
+      status = updateChildren(fiber, nextChildren, nextProps, nextRef, null);
     } else if (plainStatus === PlainUpdated) {
-      flagsOfUpdates |= HostUpdate;
       status = UpdatedDirectly;
       plainNodes = nextPlainNodes;
     }
-  } else {
-    status = updateInsideChanged(fiber);
   }
-  if (status > UpdatedDirectly) {
+  if (status === HasFiber) {
     return status;
   }
   // If something below it changed, it needs the next props as well. Otherwise, it
@@ -759,20 +702,24 @@ function updateChangedElement(
     mayAnimateMoves ||
     fiber.ref !== nextRef ||
     // It does more than to update its attributes.
-    !canSkipUpdate(fiber.type) ||
+    !canSkipUpdate(type) ||
     !hasSameAttributes(prevProps, nextProps)
   ) {
-    if (maySuspendCommit(fiber.type, nextProps)) {
-      return AlwaysNeedsFiber;
-    }
-    pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef);
+    pushUpdate(
+      UpdatedDirectly,
+      fiber,
+      nextProps,
+      null,
+      nextRef,
+      // Only a view transition has to know that nothing on the page changes.
+      hasViewTransitions &&
+        !mayAnimateMoves &&
+        plainNodes === null &&
+        !needsHostUpdate(type, prevProps, nextProps)
+        ? NoFlags
+        : HostUpdate,
+    );
     (lastUpdate as any).plainNodes = plainNodes;
-    if (
-      (flagsOfUpdates & HostUpdate) === NoFlags &&
-      (mayAnimateMoves || needsHostUpdate(fiber.type, prevProps, nextProps))
-    ) {
-      flagsOfUpdates |= HostUpdate;
-    }
     return UpdatedDirectly;
   }
   if (hasViewTransitions) {
@@ -790,24 +737,22 @@ function updateComponent(
   nextProps: any,
   nextRef: any,
 ): DirectUpdateStatus {
-  if (!canRenderEarly(fiber)) {
-    return AlwaysNeedsFiber;
-  }
   if (
-    __DEV__ &&
-    prevProps === nextProps &&
-    fiber.tag === ClassComponent &&
-    fiber.updateQueue !== null &&
-    (fiber.updateQueue as any).queue.pending === null
+    !canRenderEarly(fiber) ||
+    (__DEV__ &&
+      prevProps === nextProps &&
+      fiber.tag === ClassComponent &&
+      fiber.updateQueue !== null &&
+      (fiber.updateQueue as any).queue.pending === null)
   ) {
     // DevTools can ask an error boundary to show its error, or to stop.
-    return NeedsFiber;
+    return needFiber(fiber, nextProps, nextRef);
   }
   const isUnchanged =
     prevProps === nextProps ||
     (fiber.tag === SimpleMemoComponent && shallowEqual(prevProps, nextProps));
   if (isUnchanged && !hasOwnWork(fiber)) {
-    return updateInside(fiber, false);
+    return updateInside(fiber, prevProps, nextRef, null);
   }
   const work = renderEarly(
     fiber,
@@ -817,30 +762,32 @@ function updateComponent(
     canRenderNow,
   );
   if (work === null) {
-    return NeedsFiber;
+    return needFiber(fiber, nextProps, nextRef);
   }
   // That was only asked before it rendered. So it isn't given up again right after that for
   // the few elements that most components return.
   nodesUntilCheck = NODES_PER_CHECK;
   const render: EarlyRender = getEarlyRender(work) as any;
   const {children} = render;
-  const status = needsFiberAfterRender(work, render)
-    ? NeedsFiber
-    : children === DidBailOut
-      ? updateInside(fiber, false)
-      : updateChildren(fiber, children);
-  if (status > UpdatedDirectly) {
+  if (needsFiberAfterRender(work, render)) {
     connectEarlyWork(fiber, work);
-    keepUpdate(work);
-    return status;
+    return needFiber(fiber, work.pendingProps, nextRef);
   }
+  const props = work.pendingProps;
   if (children === DidBailOut) {
     // A context that's one of its children wasn't read this time.
     work.dependencies = fiber.dependencies;
   }
-  disconnectEarlyWork(fiber, work);
-  forgetUpdate(work);
-  return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
+  return pushUpdate(
+    children === DidBailOut
+      ? updateInside(fiber, props, nextRef, work)
+      : updateChildren(fiber, children, props, nextRef, work),
+    fiber,
+    props,
+    work,
+    nextRef,
+    NoFlags,
+  );
 }
 
 // It renders the component in it, unless the props are the same.
@@ -852,44 +799,34 @@ function updateMemo(
   let nextProps = newProps;
   const component = fiber.child;
   if (component === null || !isEarlyRenderedType(component)) {
-    return AlwaysNeedsFiber;
+    return needFiber(fiber, nextProps, nextRef);
   }
-  const compare = fiber.type.compare;
-  if (compare !== null && !didCompareProps) {
-    // It's called when the parent compares its children, or when it begins. Not both.
-    return NeedsFiber;
+  const compare = fiber.type.compare || shallowEqual;
+  if (fiber.ref === nextRef) {
+    try {
+      if (compare(component.memoizedProps, nextProps)) {
+        return updateInside(fiber, nextProps, nextRef, null);
+      }
+    } catch {
+      // It throws again when it begins, so that it's the one that failed.
+      return needFiber(fiber, nextProps, nextRef);
+    }
   }
-  if (
-    compare === null &&
-    fiber.ref === nextRef &&
-    shallowEqual(component.memoizedProps, nextProps)
-  ) {
-    return updateInside(fiber, false);
-  }
-  didCompareProps = false;
   // If it finished before a pause, that's what these have to be the same as.
   const finishedProps = getEarlyRenderedProps(component);
   if (finishedProps !== null && shallowEqual(finishedProps, nextProps)) {
     nextProps = finishedProps;
   }
-  return pushUpdate(
-    updateElement(component, nextProps, nextRef),
-    fiber,
-    nextProps,
-    null,
-    nextRef,
-  );
-}
-
-// Its props are its children.
-function updateFragment(fiber: Fiber, nextChildren: any): DirectUpdateStatus {
-  if (fiber.ref !== null) {
-    return AlwaysNeedsFiber;
+  releaseUnusedWork(component, false);
+  if (updateNode(component, nextProps, nextRef) === HasFiber) {
+    addWork(fiber, nextProps, nextRef, null, newWork);
+    getStatusOfParent(fiber, HasFiber);
+    // React DevTools reads this flag.
+    newWork.flags |= PerformedWork;
+    return HasFiber;
   }
-  const status = updateChildren(fiber, nextChildren);
-  return status === Unchanged
-    ? status
-    : pushUpdate(status, fiber, nextChildren, null, null);
+  releaseUnusedWork(component, true);
+  return pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef, NoFlags);
 }
 
 // The components inside of it read the value while they render here.
@@ -900,34 +837,17 @@ function updateProvider(
 ): DirectUpdateStatus {
   if (__DEV__ && !('value' in nextProps)) {
     // The normal way warns about this.
-    return AlwaysNeedsFiber;
+    return needFiber(fiber, nextProps, null);
   }
   const context: ReactContext<any> = fiber.type;
   const didContextChangeAbove = didContextChange;
   didContextChange =
     didContextChangeAbove || !is(prevProps.value, nextProps.value);
-  let status: DirectUpdateStatus = NeedsFiber;
-  pushProvider(fiber, context, nextProps.value);
-  try {
-    status = updateChildrenOfProps(fiber, prevProps, nextProps);
-  } finally {
-    popProvider(context, fiber);
-    didContextChange = didContextChangeAbove;
-  }
-  return pushUpdate(status, fiber, nextProps, null, null);
-}
-
-// Its props are its children. They're somewhere else on the page, so what's added in it
-// needs another container than everything else in this list.
-function updatePortal(fiber: Fiber, nextChildren: any): DirectUpdateStatus {
-  if (mayAnimateMoves) {
-    // It isn't a part of the ViewTransition around it.
-    return NeedsFiber;
-  }
-  portalDepth++;
-  const status = updateChildren(fiber, nextChildren);
-  portalDepth--;
-  return pushUpdate(status, fiber, nextChildren, null, null);
+  pushProvider(OtherNode, context, nextProps.value);
+  const status = updateChildrenOfProps(fiber, prevProps, nextProps);
+  popProvider(context, OtherNode);
+  didContextChange = didContextChangeAbove;
+  return pushUpdate(status, fiber, nextProps, null, null, NoFlags);
 }
 
 // Whether that's all that a boundary has, and nothing is about to change that.
@@ -944,11 +864,12 @@ function showsContent(boundary: Fiber): boolean {
 }
 
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
-// something does, it needs a fiber to show its fallback.
+// something may, it has a fiber to show its fallback.
 function updateBoundary(
   fiber: Fiber,
   prevProps: any,
   nextProps: any,
+  nextRef: any,
 ): DirectUpdateStatus {
   if (
     !showsContent(fiber) ||
@@ -957,17 +878,34 @@ function updateBoundary(
     nextProps.defer === true ||
     nextProps.unstable_throttle !== undefined
   ) {
-    return NeedsFiber;
+    return needFiber(fiber, nextProps, nextRef);
   }
   const content: Fiber = fiber.child as any;
-  const status = pushUpdate(
-    updateChildrenOfProps(content, prevProps, nextProps),
-    content,
-    {mode: 'visible', children: nextProps.children},
-    null,
-    null,
-  );
-  return pushUpdate(status, fiber, nextProps, null, null);
+  const contentProps = {mode: 'visible', children: nextProps.children};
+  releaseUnusedWork(content, false);
+  const status =
+    prevProps.children === nextProps.children
+      ? updateInsideChanged(content, contentProps, null)
+      : updateChildren(content, nextProps.children, contentProps, null, null);
+  if (status === HasFiber) {
+    addWork(fiber, nextProps, nextRef, null, newWork);
+    return getStatusOfParent(fiber, status);
+  }
+  pushUpdate(status, content, contentProps, null, null, NoFlags);
+  return pushUpdate(status, fiber, nextProps, null, null, NoFlags);
+}
+
+// Something with other props has the same children. A context can be one of them. Then the
+// parent itself is what reads it. If it was hidden when that changed, it only has a lane for
+// it.
+function updateInsideChanged(
+  parent: Fiber,
+  nextProps: any,
+  nextRef: any,
+): DirectUpdateStatus {
+  return hasOwnWork(parent)
+    ? needFiber(parent, nextProps, nextRef)
+    : updateInside(parent, nextProps, nextRef, null);
 }
 
 function updateChildrenOfProps(
@@ -976,8 +914,8 @@ function updateChildrenOfProps(
   nextProps: any,
 ): DirectUpdateStatus {
   return prevProps.children === nextProps.children
-    ? updateInsideChanged(parent)
-    : updateChildren(parent, nextProps.children);
+    ? updateInsideChanged(parent, nextProps, null)
+    : updateChildren(parent, nextProps.children, nextProps, null, null);
 }
 
 // Whether a child still is the fragment or nested array that has this fiber.
@@ -1025,24 +963,6 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
   );
 }
 
-// Creating an element in these failed, for example because its type isn't a valid name.
-// They get a fiber, so that it fails again there, and the right boundary handles the error.
-export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
-
-// Whether the DOM nodes of these children are in an element that has no fiber.
-// Everything in there is in the permanent tree, so that's where to find what comes after
-// them. Further up, this commit may have changed it.
-function canChangeChildrenDirectly(parent: Fiber): boolean {
-  let node: Fiber | null = parent;
-  while (node !== null && node !== ownerOfList && node.tag !== HostPortal) {
-    if (node.tag === HostComponent) {
-      return !needsFiberToAdd.has(parent);
-    }
-    node = node.return;
-  }
-  return false;
-}
-
 // The normal way to add a child warns if it has no key.
 export function needsKeyWarning(child: any): boolean {
   return (
@@ -1076,226 +996,12 @@ export function hasDuplicateKeys(children: any): boolean {
   return false;
 }
 
-function getKey(nextChild: any): any {
-  return typeof nextChild === 'object' && nextChild.key !== undefined
-    ? nextChild.key
-    : null;
-}
-
-// Whether a node and the next child at an index are in the same place, by their keys if
-// they have one. They can still be of another type. If there's only one next child, and
-// not in a list, it's the first one without a key, wherever that was.
-function isSamePlace(
-  child: Fiber,
-  nextChild: any,
-  index: number,
-  isList: boolean,
-): boolean {
-  return child.key === null
-    ? (child.index === index || !isList) &&
-        !rendersNothing(nextChild) &&
-        nextChild !== '' &&
-        getKey(nextChild) === null
-    : !rendersNothing(nextChild) && child.key === getKey(nextChild);
-}
-
-// Whether this is another node than the one that was in its place. If it isn't clear,
-// that needs a fiber.
-function isReplaced(child: Fiber, nextChild: any): boolean {
-  return typeof nextChild !== 'object'
-    ? child.tag !== HostText
-    : nextChild.$$typeof === REACT_ELEMENT_TYPE &&
-        child.elementType !== nextChild.type &&
-        nextChild.type !== REACT_FRAGMENT_TYPE &&
-        // It can be the same once it's loaded.
-        !isLazyType(nextChild.type) &&
-        !isLazyType(child.elementType) &&
-        (!__DEV__ || !isCompatibleFamilyForHotReloading(child, nextChild));
-}
-
-// To find out where everything is, it may have to look at all children for each of them.
-const MAX_CHILDREN_TO_SEARCH = 32;
-
-function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
-  if (
-    !canChangeChildrenDirectly(parent) ||
-    // It could be the same as one with another key.
-    (enableOptimisticKey && removed.key === REACT_OPTIMISTIC_KEY) ||
-    !canRemoveTree(removed)
-  ) {
-    return false;
-  }
-  flagsOfUpdates |= HostUpdate;
-  if ((getFlagsOfTree(removed) & PassiveStatic) !== NoFlags) {
-    flagsOfUpdates |= Passive;
-  }
-  return true;
-}
-
-const NONE: Array<any> = [];
-
-function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
-  const nextChildren = unwrapTopLevelFragment(children);
-  if (__DEV__ && hasDuplicateKeys(nextChildren)) {
-    return NeedsFiber;
-  }
-  const isList = isArray(nextChildren);
-  const count = isList ? nextChildren.length : 1;
-  let status: DirectUpdateStatus = Unchanged;
-  let child: Fiber | null = parent.child;
-  // What it removes goes right after what's before the parent, and then what has another
-  // index now. So what it adds after that can go by the index.
-  const before = lastUpdate;
-  let removed = NONE;
-  let reindexed = NONE;
-  for (let i = 0; i < count; i++) {
-    const nextChild = isList ? nextChildren[i] : nextChildren;
-    if (rendersNothing(nextChild) || nextChild === '') {
-      if (child !== null && child.key === null && child.index === i) {
-        if (!canRemoveDirectly(child, parent)) {
-          return NeedsFiber;
-        }
-        removed = removed === NONE ? [] : removed;
-        removed.push(child);
-        child = child.sibling;
-      }
-      continue;
-    }
-    let existing = child;
-    // Usually it's the same element as before, in the same place.
-    const isSameElement =
-      child !== null &&
-      child.index === i &&
-      child.elementType !== null &&
-      child.elementType === nextChild.type &&
-      child.key === nextChild.key;
-    if (
-      !isSameElement &&
-      child !== null &&
-      !isSamePlace(child, nextChild, i, isList)
-    ) {
-      if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
-        // It's the same as the next one, whatever key that has.
-        return NeedsFiber;
-      }
-      if (child.key === null && child.index > i && getKey(nextChild) === null) {
-        // There was nothing in this place.
-        existing = null;
-      } else {
-        if (count > MAX_CHILDREN_TO_SEARCH) {
-          return NeedsFiber;
-        }
-        existing = child.sibling;
-        while (
-          existing !== null &&
-          !isSamePlace(existing, nextChild, i, isList)
-        ) {
-          existing = existing.sibling;
-        }
-        // The ones before it are gone, unless they come later. Then they moved.
-        while (existing !== null && child !== null && child !== existing) {
-          const missing: Fiber = child;
-          for (let j = i + 1; j < count; j++) {
-            if (isSamePlace(missing, nextChildren[j], j, isList)) {
-              return NeedsFiber;
-            }
-          }
-          if (!canRemoveDirectly(missing, parent)) {
-            return NeedsFiber;
-          }
-          removed = removed === NONE ? [] : removed;
-          removed.push(missing);
-          child = missing.sibling;
-        }
-      }
-    }
-    if (
-      !isSameElement &&
-      existing !== null &&
-      isReplaced(existing, nextChild)
-    ) {
-      if (!canRemoveDirectly(existing, parent)) {
-        return NeedsFiber;
-      }
-      removed = removed === NONE ? [] : removed;
-      removed.push(existing);
-      child = existing.sibling;
-      existing = null;
-    }
-    if (existing === null) {
-      if (
-        !canChangeChildrenDirectly(parent) ||
-        (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY) ||
-        (__DEV__ && isList && needsKeyWarning(nextChild))
-      ) {
-        return NeedsFiber;
-      }
-      const added = create(parent, nextChild, i);
-      if (added === null) {
-        return NeedsFiber;
-      }
-      pushAdded(added, parent);
-      status = UpdatedDirectly;
-      continue;
-    }
-    if (enableOptimisticKey && existing.key === REACT_OPTIMISTIC_KEY) {
-      return NeedsFiber;
-    }
-    if (existing.index !== i) {
-      reindexed = reindexed === NONE ? [] : reindexed;
-      reindexed.push(existing, i);
-    }
-    const childStatus = updateChild(existing, nextChild);
-    if (childStatus > UpdatedDirectly) {
-      return childStatus;
-    }
-    if (childStatus === UpdatedDirectly) {
-      status = UpdatedDirectly;
-    }
-    child = existing.sibling;
-  }
-  // All of the next ones are there already, so what's left was removed.
-  while (child !== null) {
-    if (!canRemoveDirectly(child, parent)) {
-      return NeedsFiber;
-    }
-    removed = removed === NONE ? [] : removed;
-    removed.push(child);
-    child = child.sibling;
-  }
-  let previous = before;
-  for (let i = 0; i < removed.length; i++) {
-    previous = addUpdate(
-      previous,
-      removed[i],
-      Removed,
-      parent,
-      null,
-      undefined,
-      null,
-    );
-  }
-  for (let i = 0; i < reindexed.length; i += 2) {
-    previous = addUpdate(
-      previous,
-      reindexed[i],
-      Reindexed,
-      parent,
-      reindexed[i + 1],
-      undefined,
-      null,
-    );
-  }
-  if (previous !== before) {
-    return UpdatedDirectly;
-  }
-  return status;
-}
-
 // The ref of the last child that getNextProps was called for.
 export let refOfNextProps: any = null;
 
-export const OtherNode: {} = {};
+// Providers are also pushed for this one while comparing. Theirs can get a work fiber until
+// they're popped, and then it would look like the value changed only in between.
+export const OtherNode: Fiber = {alternate: null} as any;
 
 // The next props of a node, or `OtherNode` if the next child is another one.
 export function getNextProps(child: Fiber, nextChild: any): any {
@@ -1332,175 +1038,200 @@ export function getNextProps(child: Fiber, nextChild: any): any {
   return props;
 }
 
-// If a render was abandoned, what it had would stay in memory.
-function releaseAbandonedWork(fiber: Fiber): void {
+// Whether Fast Refresh is about to replace a child with a new one.
+export function needsToRemountChild(parent: Fiber): boolean {
+  if (__DEV__) {
+    let child = parent.child;
+    while (child !== null) {
+      if (child._debugNeedsRemount) {
+        return true;
+      }
+      child = child.sibling;
+    }
+  }
+  return false;
+}
+
+// Whether the next children are the same nodes in the same places. If not, their parent
+// compares them with a fiber. Finding that out first means that nothing is compared for
+// nothing.
+function hasSameChildren(parent: Fiber, nextChildren: any): boolean {
+  let child = parent.child;
+  if (
+    __DEV__ &&
+    (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent))
+  ) {
+    return false;
+  }
+  const isList = isArray(nextChildren);
+  const count = isList ? nextChildren.length : 1;
+  for (let i = 0; i < count; i++) {
+    const nextChild = isList ? nextChildren[i] : nextChildren;
+    if (rendersNothing(nextChild) || nextChild === '') {
+      continue;
+    }
+    if (
+      child === null ||
+      child.index !== i ||
+      (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) ||
+      getNextProps(child, nextChild) === OtherNode
+    ) {
+      return false;
+    }
+    child = child.sibling;
+  }
+  return child === null;
+}
+
+// Compares all children. If one of them needs a fiber, the parent has one after this.
+function updateChildren(
+  parent: Fiber,
+  children: any,
+  // What the parent renders next, and the fiber that it already rendered with.
+  nextProps: any,
+  nextRef: any,
+  earlyWork: Fiber | null,
+): DirectUpdateStatus {
+  const nextChildren = unwrapTopLevelFragment(children);
+  if (!hasSameChildren(parent, nextChildren)) {
+    if (parent === permanentOwner) {
+      return HasFiber;
+    }
+    if (earlyWork !== null) {
+      connectEarlyWork(parent, earlyWork);
+    }
+    needFiber(parent, nextProps, nextRef);
+    newWork.mode |= OtherChildrenMode;
+    return HasFiber;
+  }
+  const isList = isArray(nextChildren);
+  let status: DirectUpdateStatus = Unchanged;
+  let didCreateWork = false;
+  let child: Fiber | null = parent.child;
+  while (child !== null) {
+    const nextChild = isList ? nextChildren[child.index] : nextChildren;
+    if (parent === permanentOwner) {
+      childOfOwner = child;
+    }
+    releaseUnusedWork(child, false);
+    const props = getNextProps(child, nextChild);
+    const ref = refOfNextProps;
+    const childStatus =
+      __DEV__ && nextChild._debugInfo != null
+        ? needFiber(child, props, ref)
+        : updateNode(child, props, ref);
+    if (childStatus === HasFiber) {
+      if (__DEV__) {
+        newWork._debugInfo = nextChild._debugInfo;
+        if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
+          newWork._debugOwner = nextChild._owner;
+        }
+      }
+      addWork(parent, nextProps, nextRef, earlyWork, newWork);
+      didCreateWork = true;
+    } else {
+      releaseUnusedWork(child, true);
+      if (childStatus === UpdatedDirectly) {
+        status = UpdatedDirectly;
+      }
+    }
+    child = child.sibling;
+  }
+  return didCreateWork ? getStatusOfParent(parent, HasFiber) : status;
+}
+
+// If a render was abandoned, what it had would stay in memory. If a node doesn't need a
+// fiber, what an earlier attempt of this render did isn't needed either. But a component
+// that only rendered may still be.
+function releaseUnusedWork(fiber: Fiber, isFinished: boolean): void {
   const work = fiber.alternate;
   if (
     work !== null &&
-    work.renderId !== currentRenderId &&
-    !isPausedRenderId(work.renderId)
+    (work.renderId === currentRenderId
+      ? isFinished || (work.mode & BegunMode) !== NoMode
+      : !isPausedRenderId(work.renderId))
   ) {
     releaseWork(fiber);
-  }
-}
-
-// Updates a node with the next child that's in the same place.
-function updateChild(child: Fiber, nextChild: any): DirectUpdateStatus {
-  releaseAbandonedWork(child);
-  if (
-    __DEV__ &&
-    typeof nextChild === 'object' &&
-    (nextChild as any)._debugInfo != null
-  ) {
-    // The fiber has a copy of this.
-    return NeedsFiber;
-  }
-  const nextProps = getNextProps(child, nextChild);
-  if (nextProps === OtherNode) {
-    return NeedsFiber;
-  }
-  const status = updateNode(child, nextProps, refOfNextProps);
-  if (status <= UpdatedDirectly) {
-    releaseFinishedWork(child);
-  }
-  return status;
-}
-
-// An earlier attempt of this render may have paused in here, and it doesn't need that
-// anymore.
-function releaseFinishedWork(fiber: Fiber): void {
-  if (
-    fiber.alternate !== null &&
-    fiber.alternate.renderId === currentRenderId
-  ) {
-    releaseWork(fiber);
-  }
-}
-
-function updateNode(
-  fiber: Fiber,
-  nextProps: any,
-  nextRef: any,
-): DirectUpdateStatus {
-  if (fiber.tag === HostText) {
-    if (fiber.memoizedProps === nextProps) {
-      return Unchanged;
-    }
-    flagsOfUpdates |= HostUpdate;
-    return pushUpdate(Unchanged, fiber, nextProps, null, null);
-  }
-  return canUpdateDirectly(fiber)
-    ? updateElement(fiber, nextProps, nextRef)
-    : AlwaysNeedsFiber;
-}
-
-function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
-  if (portalDepth > 0) {
-    return null;
-  }
-  return createDirectly(
-    parent,
-    nextChild,
-    index,
-    ownerOfList,
-    renderLanes,
-    canRenderNow,
-  );
-}
-
-// Called if a child was added, removed or moved. That often happens in every update,
-// for example if something is shown every other time. So the next time, everything
-// around it gets a fiber without comparing what's in it first.
-export function markStructureChanged(permanentParent: Fiber): void {
-  let fiber: Fiber | null = permanentParent;
-  while (
-    fiber !== null &&
-    canHaveDirectUpdates(fiber) &&
-    (fiber.mode & (NeedsFiberMode | NeedsFiberOnceMode)) === NoMode
-  ) {
-    fiber.mode |= NeedsFiberOnceMode;
-    fiber = fiber.return;
   }
 }
 
 // Called when a commit is done. These are only for comparing, but what they point to would
 // stay in memory until the next update, even if its root is gone.
 export function releaseComparedFibers(): void {
-  firstUpdate = lastUpdate = null;
-  parentsOfFailed.clear();
   releasePlainNodes();
-  ownerOfList = childOfOwner = null as any;
+  newWork = owner = permanentOwner = childOfOwner = null as any;
 }
 
-// Called before the children of a node are compared.
-export function startDirectUpdates(
+function listUpdate(workInProgress: Fiber, update: ListedUpdate): void {
+  const {flags} = update;
+  workInProgress.flags |=
+    DirectUpdate | (flags & (HostUpdate | Callback | Passive));
+  workInProgress.subtreeFlags |= flags & (StaticMask | Snapshot);
+}
+
+// Works on the children that changed or that have an update, and leaves out the others.
+// Returns false if they aren't the same nodes as before.
+export function updateChildrenDirectly(
   current: Fiber,
+  workInProgress: Fiber,
+  // Or undefined, if they're the same elements.
+  children: any,
   lanes: Lanes,
-  mayHaveContextChange: boolean,
-): void {
-  ownerOfList = current;
+): boolean {
+  owner = workInProgress;
+  permanentOwner = current;
   renderLanes = lanes;
-  didContextChange = mayHaveContextChange;
-  portalDepth = 0;
-  didAddDirectly = false;
-  addedElements = 0;
+  // Something in the children may read a context that changed.
+  didContextChange = hasChangedProvider();
+  canRenderNow = true;
+  hasOtherOwners = false;
   comparedDepth = 0;
   firstUpdate = lastUpdate = null;
-  flagsOfUpdates = staticFlagsOfUpdates = NoFlags;
-}
-
-// Called if the children have to be compared in another way.
-export function abandonDirectUpdates(): void {
-  keepEarlyRenders(firstUpdate);
-}
-
-// Gives the list to the fiber that updates them when it commits. Returns false if
-// something that was added couldn't be created.
-export function finishDirectUpdates(workInProgress: Fiber): boolean {
-  if (firstUpdate !== null) {
-    setFirstUpdate(workInProgress, firstUpdate);
-    workInProgress.flags |= DirectUpdate;
-  }
-  workInProgress.flags |= flagsOfUpdates;
-  workInProgress.subtreeFlags |= staticFlagsOfUpdates;
-  return !didAddDirectly || createAddedInstances(workInProgress);
-}
-
-// If a child is an element or text that can be updated without a fiber, adds that
-// to the list of the parent. Returns false if it needs one. The caller has made
-// sure that it has the same type, key and ref.
-export function updateDirectly(
-  child: Fiber,
-  nextProps: any,
-  nextRef: any,
-  isBeforeFibers: boolean,
-  areDifferent: boolean,
-): boolean {
-  childOfOwner = child;
-  canRenderNow = isBeforeFibers;
-  didCompareProps = areDifferent;
-  const previous = lastUpdate;
-  const prevFlags = flagsOfUpdates;
-  const prevStaticFlags = staticFlagsOfUpdates;
-  const status = updateNode(child, nextProps, nextRef);
-  // This one gets its fiber right away.
-  child.mode &= ~NeedsFiberOnceMode;
-  if (parentsOfFailed.size !== 0) {
-    parentsOfFailed.delete(child);
-  }
-  if (status > UpdatedDirectly) {
-    keepEarlyRenders(previous === null ? firstUpdate : previous.next);
-    lastUpdate = previous;
-    if (previous === null) {
-      firstUpdate = null;
-    } else {
-      previous.next = null;
-    }
-    flagsOfUpdates = prevFlags;
-    staticFlagsOfUpdates = prevStaticFlags;
+  const {sibling} = workInProgress;
+  if (children === undefined) {
+    updateInside(current, null, null, null);
+  } else if (
+    updateChildren(current, children, null, null, null) === HasFiber &&
+    (workInProgress.mode & PartialChildrenMode) === NoMode
+  ) {
     return false;
   }
+  workInProgress.sibling = sibling;
+  if (hasOtherOwners) {
+    giveUpdatesToOwners();
+  } else if (firstUpdate !== null) {
+    workInProgress.deletions = firstUpdate as any;
+    for (let update = firstUpdate; update !== null; update = update.next) {
+      listUpdate(workInProgress, update);
+    }
+  }
+  firstUpdate = lastUpdate = null;
   return true;
+}
+
+// The nearest parent that has a fiber commits an update.
+function giveUpdatesToOwners(): void {
+  const lastOfOwners: Map<Fiber, ListedUpdate> = new Map();
+  let update = firstUpdate;
+  while (update !== null) {
+    const {next} = update;
+    let child = update.fiber;
+    let work = null;
+    while ((work = getBegunWork(child.return as any)) === null) {
+      child = child.return as any;
+    }
+    update.child = child;
+    update.next = null;
+    const last = lastOfOwners.get(work);
+    if (last === undefined) {
+      work.deletions = update as any;
+    } else {
+      last.next = update;
+    }
+    lastOfOwners.set(work, update);
+    listUpdate(work, update);
+    update = next;
+  }
 }
 
 // These say what has to be done when something is hidden or unmounted. So everything
@@ -1515,26 +1246,6 @@ export function getAddedStaticFlags(
     flags |= RefStatic;
   }
   return flags & ~fiber.flags;
-}
-
-// While a component is in the list, updates inside of it only reach its permanent fiber.
-function connectWork(fiber: Fiber, work: Fiber): void {
-  work.childLanes = fiber.childLanes;
-  connectEarlyWork(fiber, work);
-}
-
-// The components in the list are compared again, but they don't have to render again.
-function keepEarlyRenders(first: ListedUpdate | null): void {
-  for (let update = first; update !== null; update = update.next) {
-    const {work} = update;
-    if (work !== null) {
-      connectWork(update.fiber, work);
-      keepUpdate(work);
-    }
-    if (update.change === Added) {
-      keepMounts(update.fiber);
-    }
-  }
 }
 
 // The children of a node that need a fiber after all, with what they render next.
@@ -1591,7 +1302,7 @@ export function takeOutdatedUpdates(
     update = next;
   }
   if (first !== null) {
-    setFirstUpdate(workInProgress, first);
+    workInProgress.deletions = first as any;
   } else {
     clearDirectUpdates(workInProgress);
   }
@@ -1611,16 +1322,29 @@ export function getUpdatedChildren(workInProgress: Fiber): Set<Fiber> | null {
   return children;
 }
 
+// Called before a node with a list begins again. The components in the list are compared
+// again, but they don't have to render again.
 export function discardDirectUpdates(workInProgress: Fiber): void {
-  keepEarlyRenders(getFirstUpdate(workInProgress));
+  let update = getFirstUpdate(workInProgress);
+  for (; update !== null; update = update.next) {
+    if (update.work !== null) {
+      connectWork(update.fiber, update.work);
+    }
+  }
   clearDirectUpdates(workInProgress);
 }
 
-export function clearDirectUpdates(workInProgress: Fiber): void {
-  if (hasDirectUpdates(workInProgress)) {
-    setFirstUpdate(workInProgress, null);
+function clearDirectUpdates(workInProgress: Fiber): void {
+  if ((workInProgress.flags & DirectUpdate) !== NoFlags) {
+    workInProgress.deletions = null;
     workInProgress.flags &= ~(DirectUpdate | HostUpdate | Callback);
   }
+}
+
+// While a component is in the list, updates inside of it only reach its permanent fiber.
+function connectWork(fiber: Fiber, work: Fiber): void {
+  work.childLanes = fiber.childLanes;
+  connectEarlyWork(fiber, work);
 }
 
 // Once this has committed, it's the previous props instead of the next ones, and the
@@ -1631,20 +1355,12 @@ export function forEachDirectUpdate(
     fiber: Fiber,
     nextProps: any,
     work: Fiber | null,
-    // Whether it was added or removed. Then the props are its parent instead.
-    change: 1 | 2 | null,
+    // Only for DevTools.
+    change: null,
   ) => void,
 ): void {
   let update = getFirstUpdate(finishedWork);
   for (; update !== null; update = update.next) {
-    const {fiber, change, parent, props, work} = update;
-    if (change !== Reindexed) {
-      callback(
-        fiber,
-        change === Updated ? props : parent,
-        work,
-        change === Updated ? null : (change as any),
-      );
-    }
+    callback(update.fiber, update.props, update.work, null);
   }
 }

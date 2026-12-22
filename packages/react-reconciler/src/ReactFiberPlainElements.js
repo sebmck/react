@@ -43,7 +43,6 @@ import {
   needsKeyWarning,
   rendersNothing,
 } from './ReactFiberDirectUpdates';
-import {DirectUpdate, NoFlags} from './ReactFiberFlags';
 import {getRootHostContainer} from './ReactFiberHostContext';
 import {NoLanes} from './ReactFiberLane';
 import {trackHostMutation} from './ReactFiberMutationTracking';
@@ -135,9 +134,7 @@ export function hasPlainChildren(type: any, props: any): boolean {
 }
 
 export function getPlainNodes(fiber: Fiber): PlainNodes | null {
-  return supportsElementsWithoutFibers &&
-    fiber.tag === HostComponent &&
-    (fiber.flags & DirectUpdate) === NoFlags
+  return supportsElementsWithoutFibers && fiber.tag === HostComponent
     ? (fiber.updateQueue as any)
     : null;
 }
@@ -312,8 +309,8 @@ let prevNodes: PlainNodes = NoPlainNodes;
 let nextNodes: PlainNodes = NoPlainNodes;
 let prevPosition: number = 0;
 let nextPosition: number = 0;
-// How many nodes there would be with those that are added, or -1 if this can't add any.
-let addedNodes: number = -1;
+// How many nodes there would be with those that are added.
+let addedNodes: number = 0;
 
 function countNodes(child: any): number {
   let count = 0;
@@ -393,8 +390,7 @@ function updateChildren(
         if (
           (!isAtEnd && (hasKey(prevChild) || hasKey(nextChild))) ||
           (hasNode &&
-            (addedNodes === -1 ||
-              isArray(nextChild) ||
+            (isArray(nextChild) ||
               (__DEV__ && isList && needsWarning(nextChildren, nextChild)) ||
               !canAdd(nextChild)))
         ) {
@@ -572,9 +568,8 @@ export function comparePlainChildren(
   fiber: Fiber,
   nextChildren: any,
   canUpdate: boolean,
-  canAddChildren: boolean,
-  // Returns null if this render already added a lot. Then it can go on with a fiber.
-  getHostContextIfPossible: (fiber: Fiber, count: number) => HostContext | null,
+  // Only an element that has a fiber can add something.
+  hostContext: HostContext | null,
 ): PlainStatus {
   const nodes = getPlainNodes(fiber);
   if (nodes === null) {
@@ -584,7 +579,7 @@ export function comparePlainChildren(
   // Without siblings, a text is a property of the element around it, and not a node.
   const canCompare = !isText(prevChildren) && !isText(nextChildren);
   nextPlainNodes = nodes;
-  addedNodes = canAddChildren ? nodes.length : -1;
+  addedNodes = nodes.length;
   step = Comparing;
   const status = canCompare
     ? updateChildren(null, prevChildren, nextChildren, null as any, fiber)
@@ -593,10 +588,6 @@ export function comparePlainChildren(
     return status;
   }
   if (canUpdate && status === PlainRestructured) {
-    const hostContext = getHostContextIfPossible(
-      fiber,
-      addedNodes - nodes.length,
-    );
     if (hostContext === null) {
       return PlainNeedsOwnFiber;
     }

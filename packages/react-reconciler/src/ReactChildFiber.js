@@ -8,7 +8,6 @@
  */
 
 import type {ReactElement} from 'shared/ReactElementType';
-import type {TypeOfMode} from './ReactTypeOfMode';
 import type {
   ReactPortal,
   Thenable,
@@ -29,7 +28,6 @@ import {
   Placement,
   ChildDeletion,
   Forked,
-  PerformedWork,
   PlacementDEV,
 } from './ReactFiberFlags';
 import {
@@ -49,9 +47,6 @@ import {
   HostPortal,
   Fragment,
   FunctionComponent,
-  HostComponent,
-  MemoComponent,
-  SimpleMemoComponent,
 } from './ReactWorkTags';
 import isArray from 'shared/isArray';
 import {
@@ -70,47 +65,18 @@ import {
 } from './ReactFiber';
 import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
+import {hasPartialChildren} from './ReactFiberPermanentFiber';
+import {PartialChildrenMode} from './ReactTypeOfMode';
 import {
-  hasPartialChildren,
-  getChildrenWithWork,
-} from './ReactFiberPermanentFiber';
-import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
-import {
-  canHaveDirectUpdates,
-  discardDirectUpdates,
-  hasSameAttributes,
-  rendersNothing,
-  markStructureChanged,
-  OtherNode,
-  getNextProps,
-  refOfNextProps,
-  startDirectUpdates,
-  abandonDirectUpdates,
-  finishDirectUpdates,
   getUpdatedChildren,
-  hasDuplicateKeys,
-  unwrapTopLevelFragment,
-  updateDirectly,
+  needsToRemountChild,
+  updateChildrenDirectly,
 } from './ReactFiberDirectUpdates';
-import {
-  getEarlyRenderedWork,
-  releaseWork,
-  takeMount,
-} from './ReactFiberEarlyRender';
-import {canSkipUpdate} from './ReactFiberConfig';
+import {getEarlyRenderedWork} from './ReactFiberEarlyRender';
 import {hasChangedProvider} from './ReactFiberNewContext';
-import is from 'shared/objectIs';
-import hasOwnProperty from 'shared/hasOwnProperty';
 import {includesSomeLane} from './ReactFiberLane';
 import {getIsHydrating} from './ReactFiberHydrationContext';
-import {
-  isPausedRenderId,
-  hasChildToReuse,
-  reuseChild,
-  reuseMountedChildren,
-  currentRenderId,
-  hasViewTransitions,
-} from './ReactFiberPausedRender';
+import {reuseChild, reuseMountedChildren} from './ReactFiberPausedRender';
 import {pushTreeFork} from './ReactFiberTreeContext';
 import {
   SuspenseException,
@@ -458,18 +424,6 @@ type ChildReconciler = (
 ) => Fiber | null;
 
 // What was kept from before the render was interrupted, or a new fiber to work on.
-// A component may have rendered already, before its parent needed a fiber.
-function createOrTakeFiber(
-  element: ReactElement,
-  mode: TypeOfMode,
-  lanes: Lanes,
-): Fiber {
-  return (
-    takeMount(element, mode, lanes) ||
-    createFiberFromElement(element, mode, lanes)
-  );
-}
-
 export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
   return (
     getEarlyRenderedWork(current, pendingProps) ||
@@ -729,7 +683,7 @@ function createChildReconciler(
       }
     }
     // Insert
-    const created = createOrTakeFiber(element, returnFiber.mode, lanes);
+    const created = createFiberFromElement(element, returnFiber.mode, lanes);
     coerceRef(created, element);
     created.return = returnFiber;
     if (__DEV__) {
@@ -842,7 +796,11 @@ function createChildReconciler(
     if (typeof newChild === 'object' && newChild !== null) {
       switch (newChild.$$typeof) {
         case REACT_ELEMENT_TYPE: {
-          const created = createOrTakeFiber(newChild, returnFiber.mode, lanes);
+          const created = createFiberFromElement(
+            newChild,
+            returnFiber.mode,
+            lanes,
+          );
           coerceRef(created, newChild);
           created.return = returnFiber;
           if (__DEV__) {
@@ -1699,7 +1657,7 @@ function createChildReconciler(
       validateFragmentProps(element, created, returnFiber);
       return created;
     } else {
-      const created = createOrTakeFiber(element, returnFiber.mode, lanes);
+      const created = createFiberFromElement(element, returnFiber.mode, lanes);
       coerceRef(created, element);
       created.return = returnFiber;
       if (__DEV__) {
@@ -2011,75 +1969,20 @@ export function resetChildReconcilerOnUnwind(): void {
   thenableIndexCounter = 0;
 }
 
-// Whether Fast Refresh is about to replace a child with a new one.
-function needsToRemountChild(parent: Fiber): boolean {
-  if (__DEV__) {
-    let child = parent.child;
-    while (child !== null) {
-      if (child._debugNeedsRemount) {
-        return true;
-      }
-      child = child.sibling;
-    }
-  }
-  return false;
-}
-
-// An earlier attempt of the same render may have worked on a child that has no
-// work anymore.
-function disconnectUnusedWork(child: Fiber, workInProgress: Fiber): void {
-  const work = child.alternate;
-  if (
-    work !== null &&
-    (work.renderId === workInProgress.renderId ||
-      // Or a render that was abandoned. It would stay in memory.
-      !isPausedRenderId(work.renderId))
-  ) {
-    releaseWork(child);
-  }
-}
-
-// Creates what the list adds. Returns false if that failed, and the children have to be
-// compared again. What's around those that failed gets fibers then.
-function finishChildren(current: Fiber, workInProgress: Fiber): boolean {
-  if (finishDirectUpdates(workInProgress)) {
-    return true;
-  }
-  workInProgress.child = current.child;
-  workInProgress.mode &= ~PartialChildrenMode;
-  discardDirectUpdates(workInProgress);
-  return false;
-}
-
-// Works on the children that have work, and leaves out the others.
-function cloneChildrenWithWork(
+// If a paused tree only has the children that had work, adds those that got some
+// since. The list has the order of the tree, so nothing can be added to it anymore.
+function addMissingChildren(
   current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
   // Children that also have to be worked on.
   outdatedChildren: OutdatedChildren | null,
+  updatedChildren: Set<Fiber> | null,
 ): void {
-  const isShared = workInProgress.child === current.child;
-  // If this was paused, these are done, but they keep their lanes until it commits.
-  const updatedChildren = getUpdatedChildren(workInProgress);
-  // The list has the order of the tree, so nothing can be added to it later.
-  const canUpdateDirectly =
-    isShared &&
-    outdatedChildren === null &&
-    updatedChildren === null &&
-    canHaveDirectUpdates(workInProgress);
   const mayHaveContextChange = hasChangedProvider();
-  if (canUpdateDirectly) {
-    startDirectUpdates(current, renderLanes, mayHaveContextChange);
-  }
-  const rows =
-    isShared && outdatedChildren === null && !mayHaveContextChange
-      ? getChildrenWithWork(current)
-      : null;
-  let index = 0;
-  // If this was paused, it may already have some of them, in the same order.
-  let nextKept = isShared ? null : workInProgress.child;
-  let child = rows === null ? current.child : rows[0];
+  let nextKept =
+    workInProgress.child === current.child ? null : workInProgress.child;
+  let child = current.child;
   let previous: Fiber | null = null;
   while (child !== null) {
     let work: Fiber | null = null;
@@ -2088,34 +1991,21 @@ function cloneChildrenWithWork(
     if (nextKept !== null && nextKept.alternate === child) {
       work = nextKept;
       nextKept = nextKept.sibling;
-    } else if (outdated !== undefined) {
-      work = reuseOrCreateWork(child, outdated.props);
-      work.ref = outdated.ref;
-      work.return = workInProgress;
     } else if (
-      (mayHaveContextChange ||
+      outdated !== undefined ||
+      ((mayHaveContextChange ||
         includesSomeLane(child.lanes | child.childLanes, renderLanes)) &&
-      (updatedChildren === null || !updatedChildren.has(child))
+        // These are done, but they keep their lanes until it commits.
+        (updatedChildren === null || !updatedChildren.has(child)))
     ) {
-      if (
-        canUpdateDirectly &&
-        // It, or something in it, may have been finished before a pause.
-        !hasChildToReuse(child) &&
-        updateDirectly(
-          child,
-          child.memoizedProps,
-          child.ref,
-          previous === null,
-          false,
-        )
-      ) {
-        disconnectUnusedWork(child, workInProgress);
-      } else {
-        work = reuseOrCreateWork(child, child.pendingProps);
-        work.return = workInProgress;
+      work = reuseOrCreateWork(
+        child,
+        outdated !== undefined ? outdated.props : child.pendingProps,
+      );
+      if (outdated !== undefined) {
+        work.ref = outdated.ref;
       }
-    } else {
-      disconnectUnusedWork(child, workInProgress);
+      work.return = workInProgress;
     }
     if (work !== null) {
       if (previous === null) {
@@ -2125,35 +2015,34 @@ function cloneChildrenWithWork(
       }
       previous = work;
     }
-    child = rows === null ? child.sibling : rows[++index] || null;
+    child = child.sibling;
   }
   if (previous !== null) {
     previous.sibling = null;
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (canUpdateDirectly && !finishChildren(current, workInProgress)) {
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
-  }
 }
 
-// If a paused tree only has the children that had work, adds those that got some
-// since.
 export function addChildrenWithWork(
   workInProgress: Fiber,
   renderLanes: Lanes,
   outdatedChildren: OutdatedChildren | null,
 ): void {
   const current = workInProgress.alternate;
-  if (
-    current !== null &&
-    (workInProgress.child === current.child ||
-      hasPartialChildren(workInProgress))
-  ) {
-    cloneChildrenWithWork(
+  if (current === null) {
+    return;
+  }
+  const isShared = workInProgress.child === current.child;
+  const updatedChildren = getUpdatedChildren(workInProgress);
+  if (isShared && outdatedChildren === null && updatedChildren === null) {
+    updateChildrenDirectly(current, workInProgress, undefined, renderLanes);
+  } else if (isShared || hasPartialChildren(workInProgress)) {
+    addMissingChildren(
       current,
       workInProgress,
       renderLanes,
       outdatedChildren,
+      updatedChildren,
     );
   }
 }
@@ -2165,18 +2054,12 @@ export function continueWithUpdatedChildren(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): boolean {
-  if (
+  return (
     canRenderPartialChildren(current, renderLanes) &&
+    workInProgress.child === current.child &&
     !needsToRemountChild(workInProgress) &&
-    // If a context changed, comparing the children finds what reads it.
-    (!hasChangedProvider() ||
-      (workInProgress.child === current.child &&
-        canHaveDirectUpdates(workInProgress)))
-  ) {
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
-    return true;
-  }
-  return false;
+    updateChildrenDirectly(current, workInProgress, undefined, renderLanes)
+  );
 }
 
 export function cloneChildFibers(workInProgress: Fiber): void {
@@ -2311,237 +2194,4 @@ export function validateSuspenseListChildren(
       }
     }
   }
-}
-
-// The same as shallowEqual, but faster if the children are different, which is
-// usually the case.
-function hasSameProps(prevProps: any, nextProps: any): boolean {
-  return (
-    is(prevProps.children, nextProps.children) &&
-    // If they're undefined, they may also be missing in one of them.
-    hasOwnProperty.call(prevProps, 'children') ===
-      hasOwnProperty.call(nextProps, 'children') &&
-    // For a component, it's a prop like the others.
-    is(prevProps.ref, nextProps.ref) &&
-    hasOwnProperty.call(prevProps, 'ref') ===
-      hasOwnProperty.call(nextProps, 'ref') &&
-    hasSameAttributes(prevProps, nextProps)
-  );
-}
-
-// The last time that a memo component's own comparison was called, by the next props. The
-// children can be compared again if one of them needs something else, and when they begin.
-const comparisons: WeakMap<
-  any,
-  {renderId: number, compare: mixed, prevProps: any, areEqual: boolean},
-> = new WeakMap();
-
-export function compareMemo(
-  compare: (any, any) => boolean,
-  prevProps: any,
-  nextProps: any,
-): boolean {
-  const last = comparisons.get(nextProps);
-  if (
-    last !== undefined &&
-    last.renderId === currentRenderId &&
-    last.compare === compare &&
-    last.prevProps === prevProps
-  ) {
-    return last.areEqual;
-  }
-  const areEqual = compare(prevProps, nextProps);
-  comparisons.set(nextProps, {
-    renderId: currentRenderId,
-    compare,
-    prevProps,
-    areEqual,
-  });
-  return areEqual;
-}
-
-const Unchanged = 0;
-const NeedsWork = 1;
-// It's a memo component, and its props were already compared.
-const HasDifferentProps = 2;
-
-// Whether a child would render something different with these props. If not,
-// it doesn't have to be worked on.
-function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
-  let prevProps: any = child.memoizedProps;
-  if (prevProps === nextProps) {
-    return Unchanged;
-  }
-  switch (child.tag) {
-    case SimpleMemoComponent:
-      return hasSameProps(prevProps, nextProps) ? Unchanged : HasDifferentProps;
-    case MemoComponent: {
-      if (child.child === null) {
-        return NeedsWork;
-      }
-      // Those have default props.
-      prevProps = child.child.memoizedProps;
-      const compare = child.type.compare;
-      try {
-        return (
-          compare !== null
-            ? compareMemo(compare, prevProps, nextProps)
-            : hasSameProps(prevProps, nextProps)
-        )
-          ? Unchanged
-          : HasDifferentProps;
-      } catch {
-        // It throws again when it renders, so that it's the one that failed.
-        return NeedsWork;
-      }
-    }
-    case HostComponent:
-      return !hasViewTransitions && // It may have moved, see updateChangedElement.
-        canSkipUpdate(child.type) &&
-        hasSameProps(prevProps, nextProps)
-        ? Unchanged
-        : NeedsWork;
-    default:
-      return NeedsWork;
-  }
-}
-
-// If a child was added to the end of a long list or removed from it, comparing the
-// others first would be for nothing. Finding that out is a lot faster.
-const LONG_LIST = 32;
-
-function hasChildrenInSamePlaces(
-  firstChild: Fiber | null,
-  nextChildren: Array<any>,
-): boolean {
-  let child = firstChild;
-  for (let i = 0; i < nextChildren.length; i++) {
-    if (rendersNothing(nextChildren[i])) {
-      continue;
-    }
-    if (child === null || child.index !== i) {
-      return false;
-    }
-    child = child.sibling;
-  }
-  return child === null;
-}
-
-// If the children are the same nodes in the same order, only the ones that
-// changed have to be worked on, and the list can stay as it is. Returns false if
-// they aren't.
-export function reconcileChildrenInPlace(
-  current: Fiber,
-  workInProgress: Fiber,
-  children: any,
-  lanes: Lanes,
-): boolean {
-  const nextChildren = unwrapTopLevelFragment(children);
-  if (typeof nextChildren !== 'object' || nextChildren === null) {
-    return false;
-  }
-  const isList = isArray(nextChildren);
-  const count = isList ? nextChildren.length : 1;
-  if (__DEV__ && hasDuplicateKeys(nextChildren)) {
-    // The normal way warns about it, each time.
-    return false;
-  }
-  if (
-    count > LONG_LIST &&
-    !hasChildrenInSamePlaces(current.child, nextChildren as any)
-  ) {
-    markStructureChanged(current);
-    return false;
-  }
-  // Something in the children may read a context that changed.
-  const mayHaveContextChange = hasChangedProvider();
-  const mayHaveDirectUpdates = canHaveDirectUpdates(workInProgress);
-  startDirectUpdates(current, lanes, mayHaveContextChange);
-  const firstChild = current.child;
-  let previous: Fiber | null = null;
-  let child = firstChild;
-  let i = 0;
-  for (; i < count; i++) {
-    const nextChild = (isList ? nextChildren[i] : nextChildren) as any;
-    if (rendersNothing(nextChild)) {
-      continue;
-    }
-    if (child === null || child.index !== i) {
-      break;
-    }
-    if (__DEV__ && child._debugNeedsRemount) {
-      break;
-    }
-    const nextProps = getNextProps(child, nextChild);
-    if (nextProps === OtherNode) {
-      break;
-    }
-    const nextRef = refOfNextProps;
-    const comparison =
-      child.tag === HostText ||
-      (!mayHaveContextChange &&
-        child.ref === nextRef &&
-        !includesSomeLane(child.lanes | child.childLanes, lanes))
-        ? compareWithProps(child, nextProps)
-        : NeedsWork;
-    const didCompareProps = comparison === HasDifferentProps;
-    if (comparison === Unchanged) {
-      disconnectUnusedWork(child, workInProgress);
-    } else if (
-      mayHaveDirectUpdates &&
-      // That's only about new props.
-      (nextProps === child.memoizedProps ||
-        (child.mode & NeedsFiberMode) === NoMode) &&
-      // The fiber has a copy of this.
-      (!__DEV__ || nextChild._debugInfo == null) &&
-      // It, or something in it, may have been finished before a pause.
-      !hasChildToReuse(child) &&
-      updateDirectly(
-        child,
-        nextProps,
-        nextRef,
-        previous === null,
-        didCompareProps,
-      )
-    ) {
-      disconnectUnusedWork(child, workInProgress);
-    } else {
-      const work = reuseOrCreateWork(child, nextProps);
-      if (didCompareProps) {
-        // So that it isn't compared again.
-        work.flags |= PerformedWork;
-      }
-      work.return = workInProgress;
-      work.sibling = null;
-      work.ref = nextRef;
-      if (__DEV__) {
-        work._debugInfo = nextChild._debugInfo;
-        if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
-          work._debugOwner = nextChild._owner;
-        }
-      }
-      if (previous === null) {
-        workInProgress.child = work;
-      } else {
-        previous.sibling = work;
-      }
-      previous = work;
-    }
-    child = child.sibling;
-  }
-  if (i < count || child !== null) {
-    // Something was added, removed or moved.
-    workInProgress.child = firstChild;
-    abandonDirectUpdates();
-    markStructureChanged(current);
-    return false;
-  }
-  // If nothing changed, it shares its children with the current fiber.
-  if (previous !== null) {
-    workInProgress.mode |= PartialChildrenMode;
-  }
-  return (
-    finishChildren(current, workInProgress) ||
-    reconcileChildrenInPlace(current, workInProgress, children, lanes)
-  );
 }

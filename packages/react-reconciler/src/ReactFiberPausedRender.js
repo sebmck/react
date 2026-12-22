@@ -36,11 +36,9 @@ import {
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {
-  Added,
   forEachDirectUpdate,
-  hasDirectUpdates,
+  getFirstUpdate,
   takeOutdatedUpdates,
-  Updated,
 } from './ReactFiberDirectUpdates';
 import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
@@ -50,12 +48,6 @@ import {
   hasChangedProvider,
   providesChangedContext,
 } from './ReactFiberNewContext';
-import type {KeptEarlyRenders} from './ReactFiberEarlyRender';
-import {
-  continueWithEarlyRenders,
-  forgetKeptEarlyRenders,
-  takeKeptEarlyRenders,
-} from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -86,6 +78,7 @@ import {
 } from './ReactFiberLane';
 import {
   HasViewTransitionMode,
+  BegunMode,
   IncompleteMode,
   NoMode,
   NotStartedMode,
@@ -169,8 +162,6 @@ export type PausedRender = {
   // Fibers of this render whose node has another one now, although what's around the
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
-  // Components that rendered, but don't have a fiber in the tree yet.
-  earlyRenders: KeptEarlyRenders | null,
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
   mountsWithHooks: WeakSet<Fiber>,
@@ -288,7 +279,6 @@ export function getAttempt(): PausedRender {
       changedContexts: new Set(),
       didReadStore: false,
       behindFallback: new Map(),
-      earlyRenders: null,
       mountsWithHooks: new WeakSet(),
       memoCaches: new WeakMap(),
       replacedWork: new Set(),
@@ -419,12 +409,9 @@ export function trackChangesOfCommit(
         markContextChanged(pausedRenders, HostTransitionContext);
       }
     }
-    if (hasDirectUpdates(finished)) {
+    if (getFirstUpdate(finished) !== null) {
       getNodeChanges(root, permanent).below = change;
-      forEachDirectUpdate(finished, (leaf, nextProps, _, addedOrRemoved) => {
-        if (addedOrRemoved !== null) {
-          return;
-        }
+      forEachDirectUpdate(finished, (leaf, nextProps) => {
         // What's around it may not be in the list.
         markChanged(root, leaf, change);
         if (
@@ -502,8 +489,12 @@ function markParentsIncomplete(
 function markNotStarted(firstSibling: Fiber | null): void {
   let sibling = firstSibling;
   while (sibling !== null) {
-    // If it was kept from an earlier attempt, it's in the same state as then.
-    if (!keptFibers.has(sibling)) {
+    if ((sibling.mode & BegunMode) !== NoMode) {
+      // What's in it may not have started, but its children are known.
+      sibling.mode = (sibling.mode & ~BegunMode) | IncompleteMode;
+      markNotStarted(sibling.child);
+    } else if (!keptFibers.has(sibling)) {
+      // If it was kept from an earlier attempt, it's in the same state as then.
       sibling.mode |= NotStartedMode;
     }
     sibling = sibling.sibling;
@@ -574,10 +565,7 @@ export function pauseRender(
   }
   const {deletions, boundaries, boundariesToRestart} = paused;
   if (next !== null) {
-    if (!keptFibers.has(next)) {
-      next.mode |= NotStartedMode;
-    }
-    markNotStarted(next.sibling);
+    markNotStarted(next);
     let parent = next.return;
     while (parent !== null) {
       parent.mode |= IncompleteMode;
@@ -637,7 +625,6 @@ export function pauseRender(
   });
   deletions.clear();
   paused.root.mode |= IncompleteMode;
-  paused.earlyRenders = takeKeptEarlyRenders(paused.id);
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {
@@ -678,7 +665,6 @@ function forgetAttempt(): void {
   keptFibers.clear();
   childrenToReuse.clear();
   mountsToReuse.clear();
-  forgetKeptEarlyRenders();
 }
 
 // Called when a render starts. If it continues a paused one, returns that.
@@ -730,10 +716,6 @@ export function startRender(
       connectToPermanent(work);
     });
     resumed.replacedWork.clear();
-    if (resumed.earlyRenders !== null) {
-      continueWithEarlyRenders(resumed.earlyRenders);
-      resumed.earlyRenders = null;
-    }
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
       markDifferentUpdates(root, resumed.entangledLanes ^ entangledLanes);
@@ -809,13 +791,8 @@ function markOutdatedReadsInTree(
     if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
       markChanged(root, node, change);
     }
-    forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
-      if (addedOrRemoved === Added) {
-        if (anyReadsChangedContext(fiber, changedContexts)) {
-          // It was created with the old value, so its parent has to add it again.
-          markChanged(root, nextProps, change);
-        }
-      } else if (work !== null && readsChangedContext(work, changedContexts)) {
+    forEachDirectUpdate(node, (fiber, _, work) => {
+      if (work !== null && readsChangedContext(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -833,24 +810,6 @@ function markOutdatedReadsInTree(
       }
     }
   }
-}
-
-// The same for a new node, and everything in it.
-function anyReadsChangedContext(
-  fiber: Fiber,
-  changedContexts: Set<ReactContext<any>>,
-): boolean {
-  if (readsChangedContext(fiber, changedContexts)) {
-    return true;
-  }
-  let child = fiber.child;
-  while (child !== null) {
-    if (anyReadsChangedContext(child, changedContexts)) {
-      return true;
-    }
-    child = child.sibling;
-  }
-  return false;
 }
 
 function readsChangedContext(
@@ -1398,7 +1357,7 @@ function findOutdatedChildren(
     (hasChangedProvider() || providesChangedContext(workInProgress));
   const unchangedParents: Set<Fiber> = new Set();
   let outdated = takeOutdatedUpdates(workInProgress, update => {
-    const {fiber, child, change, props} = update;
+    const {fiber, child, props} = update;
     const changes = readNodeChanges(root, child);
     if (changes.self > since) {
       return true;
@@ -1411,8 +1370,7 @@ function findOutdatedChildren(
       // Something in it may have an update that this render hasn't seen. What's in the
       // list keeps its lanes until this commits, so it can also be only that.
       includesSomeLane(child.lanes | child.childLanes, renderLanes) ||
-      (change === Updated &&
-        fiber.tag === ContextProvider &&
+      (fiber.tag === ContextProvider &&
         readNodeChanges(root, fiber).below > since &&
         // If it was removed since, it has no props anymore.
         fiber.memoizedProps !== null &&
@@ -1643,7 +1601,7 @@ export function getResumedWorkStatus(
     hasUnmountedInstance(workInProgress) ||
     ((isShared ||
       hasPartialChildren(workInProgress) ||
-      hasDirectUpdates(workInProgress)) &&
+      getFirstUpdate(workInProgress) !== null) &&
       !canAddChildrenWithWork(workInProgress, renderLanes))
   ) {
     collectChildrenToReuse(workInProgress);
@@ -1666,9 +1624,8 @@ export function getResumedWorkStatus(
   );
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
-  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot
-    : NoFlags;
+  workInProgress.subtreeFlags &=
+    getFirstUpdate(workInProgress) !== null ? StaticMask | Snapshot : NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

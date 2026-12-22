@@ -75,14 +75,10 @@ import {
 } from './ReactFiberConfig';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
 import {
-  Added,
-  Reindexed,
-  Removed,
   getAddedStaticFlags,
   getFirstUpdate,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
-import {commitAdded, commitRemoved} from './ReactFiberDirectChildren';
 import {
   commitClassSnapshot,
   commitHookEffectListMount,
@@ -402,30 +398,18 @@ export function commitDirectUpdates(
   const permanentParent = finishedWork.alternate;
   let update = first;
   while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, parent, props} = update;
-    switch (update.change) {
-      case Added:
-        commitAdded(fiber, parent as any, permanentParent);
-        break;
-      case Removed:
-        commitRemoved(fiber, parent as any, permanentParent);
-        break;
-      case Reindexed:
-        fiber.index = props;
-        break;
-      default:
-        // Its next props are in the fiber then. DevTools compares them with these.
-        update.props = fiber.memoizedProps;
-        commitDirectUpdate(
-          fiber,
-          props,
-          update.work,
-          update.ref,
-          isHidden,
-          permanentParent,
-          update.plainNodes,
-        );
-    }
+    const {fiber, props} = update;
+    // Its next props are in the fiber then. DevTools compares them with these.
+    update.props = fiber.memoizedProps;
+    commitDirectUpdate(
+      fiber,
+      props,
+      update.work,
+      update.ref,
+      isHidden,
+      permanentParent,
+      update.plainNodes,
+    );
     update = update.next;
   }
   return update;
