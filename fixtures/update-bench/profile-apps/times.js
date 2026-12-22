@@ -237,6 +237,8 @@ function readTrace(file) {
         mainThread:
           addUp(tasks.filter(({ts}) => ts >= from && ts < to)) / times,
         compiling: addUp(main.filter(({name}) => COMPILING.test(name))) / times,
+        optimizingHere:
+          addUp(main.filter(({name}) => OPTIMIZING.test(name))) / times,
         optimizing: addUpAll(OPTIMIZING) / times,
         collecting:
           addUp(main.filter(({name}) => COLLECTING.test(name))) / times,
