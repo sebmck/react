@@ -2,8 +2,9 @@
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
 
-// Collects every name that react and react-dom ever exported, from the versions on
-// npm, and writes those that they don't have anymore to removedExports.json.
+// Collects the names that react and react-dom exported since React 15, from the
+// versions on npm, and writes those that they don't have anymore to
+// removedExports.json.
 //
 //   node scripts/rollup/update-removed-exports.js
 //
@@ -51,25 +52,24 @@ async function fetchText(url) {
   return response.text();
 }
 
-// The newest patch of each stable minor, and one canary and experimental version
-// per month, because some names were only in those.
+// Libraries with ES modules became common after this version. What only older ones,
+// or canary and experimental versions had isn't worth it: many libraries use React in
+// a way that makes bundlers keep every name, and all 72 names were 0.5 KB in each of
+// those apps.
+const OLDEST_MAJOR = 15;
+
+// The newest patch of each stable minor.
 function selectVersions(times) {
   const selected = new Map();
-  for (const [version, time] of Object.entries(times)) {
+  for (const version of Object.keys(times)) {
     const stable = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-    const prerelease = /-(canary|experimental|next)-/.exec(version);
-    if (version.startsWith('0.0.') && prerelease === null) {
-      // These are from another project, which had the name before React.
+    if (stable === null || +stable[1] < OLDEST_MAJOR) {
       continue;
     }
-    if (stable !== null) {
-      const key = `${stable[1]}.${stable[2]}`;
-      const patch = +stable[3];
-      if (patch >= (selected.get(key)?.patch ?? 0)) {
-        selected.set(key, {version, patch});
-      }
-    } else if (prerelease !== null) {
-      selected.set(`${prerelease[1]} ${time.slice(0, 7)}`, {version});
+    const key = `${stable[1]}.${stable[2]}`;
+    const patch = +stable[3];
+    if (patch >= (selected.get(key)?.patch ?? 0)) {
+      selected.set(key, {version, patch});
     }
   }
   return [...selected.values()].map(({version}) => version);
