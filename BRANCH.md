@@ -11,25 +11,37 @@
 
 **I want React to be as small and as fast as possible, without changing how it behaves.** This branch is where I'm trying that.
 
+### How it started
+
 It started as [react/react#38863](https://github.com/react/react/pull/38863). Unfinished renders continue instead of starting over, and every node has one fiber instead of two. Those two changes made a lot of other things possible, so this branch keeps pulling on them: less code, less memory, and maybe answers to a few problems that people have had with React for years. Some of that will turn out to be a bad idea, and then it says so here.
+
+### Who made it
 
 **All of the work on this branch was done by Claude Opus 5.6**, directed by [@sebmck](https://github.com/sebmck). The exceptions are [a commit by Aiden Bai](https://github.com/sebmck/react/commit/8461c88e6a) and the pull requests by [Suvesh Moza](https://github.com/sebmck/react/pull/1) and [Ken Wheeler](https://github.com/sebmck/react/pull/2). [Others](#people) found bugs and changed the design with their questions.
 
 I'm not on the React team, and I don't know if any of this will end up in React. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
-What works so far, compared to React today:
+### What works
+
+Compared to React today:
 
 - **You can type while a page opens.** The page takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over.
 - **It needs less memory.** 10,000 rows take 25% less after a few updates.
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** Random apps ran the same in 199 of 200 cases. The last one shows one view transition too many.
 
-What doesn't: **it's larger.** `react-dom/client` is 90.6 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities). [Status](#status) has the rest.
+### What doesn't yet
 
-What's being looked into:
+- **It's larger.** `react-dom/client` is 90.6 KB in an app instead of 77.0 KB, minified and gzipped. Everyone pays for that, so getting it down is [really important](#priorities).
+- **Small updates deep in a page are slower.** They take 1.3 to 1.8x as long as in React today.
+- **The DevTools you have installed don't work with it.** They have to be [built from this branch](#use-it-in-your-app).
+
+[Status](#status) has the rest.
+
+### What's next
 
 - **Size.** Remove what one fiber per node makes unnecessary, simplify the rest of React's source, and let apps ship only what they use.
-- **Speed.** Plain elements without fibers, fewer renders that change nothing, a faster development build and faster server rendering.
+- **Speed.** Plain elements won't have fibers at all, which also saves memory. Small updates have to be at least as fast as today, and the development build should be faster.
 - **Old problems.** Hydration that doesn't run every component, stores that work with transitions, components that can move to another parent, forms, and [React's open issues](#reacts-open-issues).
 
 All of these are in [Experiments](#experiments), with the answers we have.
