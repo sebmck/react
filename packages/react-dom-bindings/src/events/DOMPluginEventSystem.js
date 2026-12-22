@@ -26,7 +26,6 @@ import {
   HostText,
 } from 'react-reconciler/src/ReactWorkTags';
 
-import getEventTarget from './getEventTarget';
 import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
 import {DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
@@ -309,8 +308,8 @@ function dispatchEventsForPlugins(
   nativeEvent: AnyNativeEvent,
   targetInst: null | Fiber,
   targetContainer: EventTarget,
+  nativeEventTarget: EventTarget,
 ): void {
-  const nativeEventTarget = getEventTarget(nativeEvent);
   const dispatchQueue: DispatchQueue = [];
   extractEvents(
     dispatchQueue,
@@ -446,10 +445,9 @@ function getHostParentOfContainer(
 function getInstanceInShadowRoot(
   domEventName: DOMEventName,
   nativeEvent: AnyNativeEvent,
+  target: any,
 ): null | Fiber {
-  const target: any = nativeEvent.target;
   if (
-    !target ||
     !target.shadowRoot ||
     // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
     // element outside of the shadow root.
@@ -472,6 +470,7 @@ export function dispatchEventForPluginEventSystem(
   nativeEvent: AnyNativeEvent,
   targetInst: null | Fiber,
   targetContainer: EventTarget,
+  nativeEventTarget: EventTarget,
 ): void {
   let ancestorInst = targetInst;
   if (
@@ -495,7 +494,8 @@ export function dispatchEventForPluginEventSystem(
       // If we find that "rootContainer", we find the parent fiber
       // sub-tree for that root and make that our ancestor instance.
       let node: null | Fiber =
-        getInstanceInShadowRoot(domEventName, nativeEvent) || targetInst;
+        getInstanceInShadowRoot(domEventName, nativeEvent, nativeEventTarget) ||
+        targetInst;
 
       mainLoop: while (true) {
         if (node === null) {
@@ -557,6 +557,7 @@ export function dispatchEventForPluginEventSystem(
       nativeEvent,
       ancestorInst,
       targetContainer,
+      nativeEventTarget,
     ),
   );
 }
