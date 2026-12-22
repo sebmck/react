@@ -138,7 +138,9 @@ function moveDeclarations(functionPath, code, edits) {
     },
     VariableDeclaration({node: declaration, parentPath}) {
       if (declaration.kind !== 'var') {
-        throw new Error('Expected that Closure only leaves `var`.');
+        // The compressor puts a function that's only called once into its call, as a
+        // block with `let`. That only exists in there, so it has to stay.
+        return;
       }
       let position = declaration.start;
       let isFirst = true;

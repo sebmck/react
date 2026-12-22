@@ -2619,6 +2619,7 @@ export function disappearLayoutEffectsForDEVValidation(finishedWork: Fiber) {
   }
 }
 
+/** @noinline */
 function disappearLayoutEffects(
   finishedWork: Fiber,
   layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
@@ -4257,7 +4258,7 @@ function commitDirectPassiveUnmountEffects(
         nextEffect = fiber;
         commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
           fiber,
-          update.parent,
+          update.props,
         );
       }
     } else if (work !== null && hasEffectsInPhase(work, Passive)) {
@@ -4501,6 +4502,7 @@ function recursivelyTraverseDisconnectPassiveEffects(
   }
 }
 
+/** @noinline */
 export function disconnectPassiveEffect(
   finishedWork: Fiber,
   includeWorkInProgressEffects: boolean,

@@ -2675,6 +2675,7 @@ export function attachOutputs(): void {
  * If an event handler called form.reset(), the fields are already reset when this
  * runs. That's why it also sets the value itself.
  */
+/** @noinline */
 function prepareFormReset(form: HTMLFormElement): void {
   // A field can have the name "elements", and form.elements would be that field.
   const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);

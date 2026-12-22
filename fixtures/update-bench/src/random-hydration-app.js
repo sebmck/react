@@ -658,6 +658,8 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
     createPortal: children =>
       app.isServer ? null : ReactDOM.createPortal(children, document.body),
     waitForAction: () => app.actions.wait(),
+    isHydrated: true,
+    countsChanges: true,
   };
   const shared = createSharedComponents(React, tools);
   const inputs = createInputComponents(React, tools);

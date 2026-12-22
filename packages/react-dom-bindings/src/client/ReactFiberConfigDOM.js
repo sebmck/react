@@ -666,6 +666,7 @@ export function finalizeInitialChildren(
   }
 }
 
+/** @noinline */
 export function finalizeHydratedChildren(
   domElement: Instance,
   type: string,
@@ -871,6 +872,7 @@ function handleErrorInNextTick(error: any) {
 
 export const supportsMutation: boolean = true;
 
+/** @noinline */
 export function commitMount(
   domElement: Instance,
   type: string,
@@ -929,6 +931,7 @@ export function commitMount(
   }
 }
 
+/** @noinline */
 export function commitHydratedInstance(
   domElement: Instance,
   type: string,
@@ -1635,6 +1638,7 @@ export function restoreRootViewTransitionName(rootContainer: Container): void {
   }
 }
 
+/** @noinline */
 function getComputedTransform(style: CSSStyleDeclaration): string {
   // Gets the merged transform of all the short hands.
   const computedStyle: any = style;
@@ -1693,6 +1697,7 @@ function replaceTransforms(
   });
 }
 
+/** @noinline */
 function moveOutOfViewport(
   originalStyle: CSSStyleDeclaration,
   element: HTMLElement,
@@ -1725,6 +1730,7 @@ function moveOldFrameIntoViewport(keyframe: any): void {
   }
 }
 
+/** @noinline */
 export function cloneRootViewTransitionContainer(
   rootContainer: Container,
 ): Instance {
@@ -1825,6 +1831,7 @@ export function cloneRootViewTransitionContainer(
   return clone;
 }
 
+/** @noinline */
 export function removeRootViewTransitionClone(
   rootContainer: Container,
   clone: Instance,
@@ -1913,6 +1920,7 @@ export function wasInstanceInViewport(
   return measurement.view;
 }
 
+/** @noinline */
 export function hasInstanceChanged(
   oldMeasurement: InstanceMeasurement,
   newMeasurement: InstanceMeasurement,
@@ -1934,6 +1942,7 @@ export function hasInstanceChanged(
   );
 }
 
+/** @noinline */
 export function hasInstanceAffectedParent(
   oldMeasurement: InstanceMeasurement,
   newMeasurement: InstanceMeasurement,
@@ -4381,6 +4390,7 @@ export function getFirstHydratableChildWithinSuspenseInstance(
 let previousHydratableOnEnteringScopedSingleton: null | HydratableInstance =
   null;
 
+/** @noinline */
 export function getFirstHydratableChildWithinSingleton(
   type: string,
   singletonInstance: Instance,
@@ -4612,6 +4622,7 @@ export function flushHydrationEvents(): void {
   }
 }
 
+/** @noinline */
 export function shouldDeleteUnhydratedTailInstances(
   parentType: mixed,
   tailInstance: HydratableInstance,
@@ -4872,6 +4883,7 @@ export function resolveSingletonInstance(
 
 const releasedSingletons: WeakSet<Instance> = new WeakSet();
 
+/** @noinline */
 export function acquireSingletonInstance(
   type: string,
   props: Props,
@@ -5713,6 +5725,7 @@ function stylesheetPropsFromRawProps(
     precedence: null,
   };
 }
+/** @noinline */
 function preloadStylesheet(
   ownerDocument: Document,
   key: string,
@@ -5740,6 +5753,7 @@ function preloadStylesheet(
   trackLoadingState(instance, state);
 }
 
+/** @noinline */
 function preloadPropsFromStylesheet(
   props: StylesheetQualifyingProps,
 ): PreloadProps {
@@ -5951,6 +5965,7 @@ type KeyedTagCache = Map<string, Array<Element>>;
 type DocumentTagCaches = Map<Document, KeyedTagCache>;
 let tagCaches: null | DocumentTagCaches = null;
 
+/** @noinline */
 export function hydrateHoistable(
   hoistableRoot: HoistableRoot,
   type: HoistableTagType,
@@ -6457,6 +6472,7 @@ export function suspendInstance(
   }
 }
 
+/** @noinline */
 export function suspendResource(
   state: SuspendedState,
   hoistableRoot: HoistableRoot,

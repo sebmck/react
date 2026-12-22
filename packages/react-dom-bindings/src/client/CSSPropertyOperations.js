@@ -113,6 +113,7 @@ export function setValueForStyle(style, styleName, value, isRemoved) {
  * @param {DOMElement} node
  * @param {object} styles
  */
+/** @noinline */
 export function setValueForStyles(node, styles, prevStyles) {
   if (styles != null && typeof styles !== 'object') {
     throw new Error(

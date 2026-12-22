@@ -584,6 +584,7 @@ export function getHighestPriorityPendingLanes(root: FiberRoot): Lanes {
   return getHighestPriorityLanes(root, root.pendingLanes);
 }
 
+/** @noinline */
 export function getLanesToRetrySynchronouslyOnError(
   root: FiberRoot,
   originallyAttemptedLanes: Lanes,
@@ -1140,6 +1141,7 @@ export function addLaneToQueue(
   return lanesOfQueue;
 }
 
+/** @noinline */
 export function addTransitionTypesToLane(
   lane: Lane,
   transitionTypes: TransitionTypes,
@@ -1553,6 +1555,7 @@ export function markRootEntangled(root: FiberRoot, entangledLanes: Lanes) {
   }
 }
 
+/** @noinline */
 export function upgradePendingLanesToSync(
   root: FiberRoot,
   lanesToUpgrade: Lanes,
@@ -1571,6 +1574,7 @@ export function upgradePendingLanesToSync(
   }
 }
 
+/** @noinline */
 export function markHiddenUpdate(
   root: FiberRoot,
   update: StateUpdate<any, any>,
@@ -1587,6 +1591,7 @@ export function markHiddenUpdate(
   update.lane = lane | OffscreenLane;
 }
 
+/** @noinline */
 export function getLanesWithHiddenUpdates(
   root: FiberRoot,
   lanes: Lanes,

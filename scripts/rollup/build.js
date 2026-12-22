@@ -1,6 +1,7 @@
 'use strict';
 
 const closure = require('./plugins/closure-plugin');
+const shortenHydrationNames = require('./plugins/hydration-names-plugin');
 const {
   groupFunctions,
   simplify,
@@ -432,6 +433,7 @@ function getPlugins(
             ),
           ]
         : getFileTransforms()),
+      needsCompression && shortenHydrationNames(),
       // For the external runtime we turn global identifiers into local.
       entry.includes('server-external-runtime') && externalRuntime(),
       {
@@ -455,6 +457,10 @@ function getPlugins(
       // relatively readable.
       //
       // For the minified builds, the names will be mangled later.
+      //
+      // It puts functions that are only used once into the one that calls them. Those that
+      // most apps don't need, or rarely, have a @noinline comment. A browser compiles a
+      // function as a whole, so they would take memory in every app otherwise.
       //
       // We don't bother with sourcemaps at this step. The sourcemaps we publish
       // are only for whitespace and symbol renaming; they don't map back to
@@ -765,8 +771,8 @@ async function buildWithRolldown(rollupConfig, outputPath, format) {
     esModule: false,
     exports: 'auto',
     externalLiveBindings: false,
-    // React's own comments are only useful in its source.
-    comments: {legal: true, annotation: true, jsdoc: false},
+    // Closure needs the @noinline comments, and removes all of them.
+    comments: {legal: true, annotation: true, jsdoc: true},
   });
   await result.close();
 }

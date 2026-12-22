@@ -42,6 +42,7 @@ export type ScheduledGesture = {
   next: null | ScheduledGesture, // The next scheduled gesture in the queue for this root.
 };
 
+/** @noinline */
 export function scheduleGesture(
   root: FiberRoot,
   provider: GestureTimeline,
@@ -131,6 +132,7 @@ export function startScheduledGesture(
   return null;
 }
 
+/** @noinline */
 export function cancelScheduledGesture(
   root: FiberRoot,
   gesture: ScheduledGesture,

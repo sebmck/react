@@ -116,6 +116,7 @@ export function getContainerFromFiber(fiber: Fiber): null | Container {
     : null;
 }
 
+/** @noinline */
 export function findCurrentFiberUsingSlowPath(
   fiberToFind: Fiber,
 ): Fiber | null {
@@ -337,6 +338,7 @@ export function fiberIsPortaledIntoHost(fiber: Fiber): boolean {
   return foundPortalParent;
 }
 
+/** @noinline */
 export function getFragmentPortalContainerInfo(fiber: Fiber): null | Container {
   let parent = fiber.return;
   while (parent !== null) {
@@ -472,6 +474,7 @@ function findNextSibling(child: Fiber): boolean {
   return true;
 }
 
+/** @noinline */
 export function isFiberContainedByFragment(
   fiber: Fiber,
   fragmentFiber: Fiber,
@@ -489,6 +492,7 @@ export function isFiberContainedByFragment(
   return false;
 }
 
+/** @noinline */
 export function isFragmentContainedByFiber(
   fragmentFiber: Fiber,
   otherFiber: Fiber,
@@ -510,6 +514,7 @@ export function isFragmentContainedByFiber(
   return false;
 }
 
+/** @noinline */
 export function isFiberPreceding(fiber: Fiber, otherFiber: Fiber): boolean {
   const commonAncestor = getLowestCommonAncestor(
     fiber,
@@ -546,6 +551,7 @@ function isFiberPrecedingCheck(
   return false;
 }
 
+/** @noinline */
 export function isFiberFollowing(fiber: Fiber, otherFiber: Fiber): boolean {
   const commonAncestor = getLowestCommonAncestor(
     fiber,

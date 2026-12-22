@@ -152,6 +152,7 @@ export function markTreeSettled(): void {
 // Before something suspends, some of what's next to it may have rendered. That's
 // abandoned when the fallback shows, but the permanent fibers still point to it.
 // What's in the tree has parents that didn't go back to their previous children.
+/** @noinline */
 function isInCommittedTree(work: Fiber): boolean {
   let parent = work.return;
   while (parent !== null) {
@@ -203,7 +204,9 @@ const MANY_CHILDREN = 32;
 const MAX_TRACKED_CHILDREN = 32;
 // The same as in ReactFiberLane, which has to be loaded later.
 const NoLanes: Lanes = 0;
-let hasTrackedChildren = false;
+// How many parents are in there. Usually none, and then nothing has to look. If one is
+// collected as garbage, it stays too high, and that's only slower.
+let trackedParentCount = 0;
 
 // Called before an update is added to the lanes of a parent.
 export function markChildWithWork(parent: Fiber, child: Fiber): void {
@@ -217,13 +220,14 @@ export function markChildWithWork(parent: Fiber, child: Fiber): void {
       }
       row = row.sibling;
     }
+    forgetChildrenWithWork(parent);
     childrenWithWork.set(parent, [child]);
-    hasTrackedChildren = true;
-  } else if (hasTrackedChildren) {
+    trackedParentCount++;
+  } else if (trackedParentCount !== 0) {
     const rows = childrenWithWork.get(parent);
     if (rows !== undefined && !rows.includes(child)) {
       if (rows.length === MAX_TRACKED_CHILDREN) {
-        childrenWithWork.delete(parent);
+        forgetChildrenWithWork(parent);
       } else {
         rows.push(child);
       }
@@ -232,13 +236,13 @@ export function markChildWithWork(parent: Fiber, child: Fiber): void {
 }
 
 export function forgetChildrenWithWork(parent: Fiber): void {
-  if (hasTrackedChildren) {
-    childrenWithWork.delete(parent);
+  if (trackedParentCount !== 0 && childrenWithWork.delete(parent)) {
+    trackedParentCount--;
   }
 }
 
 export function getChildrenWithWork(parent: Fiber): Array<Fiber> | null {
-  if (!hasTrackedChildren) {
+  if (trackedParentCount === 0) {
     return null;
   }
   const rows = childrenWithWork.get(parent);

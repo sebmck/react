@@ -82,6 +82,13 @@ function getExports(code) {
     .map(([local, exported = local]) => ({local, exported}));
 }
 
+// Makes a module its own default export. terser can't read the shorter
+// `export * as default`. With `export default self`, some bundlers would keep what
+// isn't used.
+function exportItselfAsDefault(file) {
+  return `import * as self from './${file}';\nexport { self as default };\n`;
+}
+
 // Makes `import React from 'react'` work, and imports of names that this build
 // doesn't have. They're undefined, like with CommonJS. Otherwise, one old library
 // would be enough that an app doesn't build anymore.
@@ -100,7 +107,7 @@ function addExports(code, entry) {
   );
 
   if (exportsItselfAsDefault(entry)) {
-    code += `export * as default from './${getProductionFile(entry)}';\n`;
+    code += exportItselfAsDefault(getProductionFile(entry));
   } else {
     const properties = own.map(({local, exported}) =>
       local === exported ? local : `${exported}: ${local}`
@@ -123,7 +130,8 @@ function getEntryWithoutMode(productionFile, entry) {
   const code = fs.readFileSync(productionFile, 'utf8');
   const names = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
     .flatMap(([block]) => getExports(block))
-    .map(({exported}) => exported);
+    .map(({exported}) => exported)
+    .filter(name => name !== 'default');
   return (
     `import * as production from './${production}';\n` +
     `import development from '../${ENTRIES[entry]}';\n` +
@@ -135,7 +143,7 @@ function getEntryWithoutMode(productionFile, entry) {
       )
       .join('') +
     (entry === 'react-dom/client'
-      ? `export * as default from './${file}';\n`
+      ? exportItselfAsDefault(file)
       : `var all = process.env.NODE_ENV === 'production' ` +
         `? production.default : development;\n` +
         `export { all as default };\n`)

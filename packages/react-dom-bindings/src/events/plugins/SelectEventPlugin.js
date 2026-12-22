@@ -43,6 +43,7 @@ const modifierKeys: Set<string> = new Set(['Alt', 'Control', 'Meta', 'Shift']);
  * The return value will not be consistent across nodes or browsers, but
  * two identical selections on the same node will return identical objects.
  */
+/** @noinline */
 function getSelection(node: any) {
   if ('selectionStart' in node && hasSelectionCapabilities(node)) {
     return {

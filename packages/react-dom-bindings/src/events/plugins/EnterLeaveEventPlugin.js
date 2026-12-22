@@ -87,6 +87,7 @@ export function isKnownOverEvent(nativeEvent: AnyNativeEvent): boolean {
 // Usually, an over event comes right after an out event for the same movement, and
 // then the out event already did everything. Firefox doesn't send one if the element
 // under the mouse was removed.
+/** @noinline */
 function didHandleOutEvent({next}: LastMove, target: any): boolean {
   while (target && target !== next) {
     // Outside of a shadow root, the mouse went to the element that has it.

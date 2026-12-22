@@ -433,7 +433,11 @@ import {
   keepMemoCache,
   rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
-import {discardDirectUpdates} from './ReactFiberDirectUpdates';
+import {
+  Added,
+  discardDirectUpdates,
+  getFirstUpdate,
+} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
@@ -1677,6 +1681,21 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
     if (readsChangedStore(node)) {
       // Found an inconsistent store.
       return false;
+    }
+    if ((node.flags & StoreConsistency) !== NoFlags) {
+      // What was updated without a fiber. That isn't in subtreeFlags, because the children
+      // can still be what's on the page, with the values from before.
+      let update = getFirstUpdate(node);
+      for (; update !== null; update = update.next) {
+        const {fiber, change, work} = update;
+        if (
+          change === Added
+            ? !isRenderConsistentWithExternalStores(fiber)
+            : work !== null && readsChangedStore(work)
+        ) {
+          return false;
+        }
+      }
     }
     const child = node.child;
     if (node.subtreeFlags & StoreConsistency && child !== null) {
@@ -3080,6 +3099,7 @@ function replaySuspendedUnitOfWork(unitOfWork: Fiber): void {
   continueWith(unitOfWork, next);
 }
 
+/** @noinline */
 function replayBeginWork(unitOfWork: Fiber): null | Fiber {
   // This is a fork of beginWork specifcally for replaying a fiber that
   // just suspended.
@@ -4432,6 +4452,7 @@ function flushSpawnedWork(): void {
   }
 }
 
+/** @noinline */
 function applyGestureOnRoot(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -5075,6 +5096,7 @@ export function pingGestureRoot(root: FiberRoot): void {
   ensureRootIsScheduled(root);
 }
 
+/** @noinline */
 export function restartGestureRoot(root: FiberRoot): void {
   if (
     workInProgressRoot === root &&

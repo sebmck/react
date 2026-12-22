@@ -268,6 +268,16 @@ async function openAndClose(number) {
   }
 }
 
+// V8 has a cache for numbers that became text. It grows once, by 64 KB, and when that
+// happens depends on chance. An app that runs for a while has the large one anyway.
+export function fillNumberCache() {
+  let length = 0;
+  for (let i = 0; i < 40000; i++) {
+    length += ('number ' + i).length;
+  }
+  return length;
+}
+
 export async function runStep(scenario, index) {
   const {times = 1, run} = scenarios[scenario].steps[index];
   for (let i = 0; i < times; i++) {
