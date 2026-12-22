@@ -20,7 +20,7 @@ yarn build-react /tmp/before main
 yarn build-react /tmp/after
 ```
 
-The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build with the runtime of Fast Refresh, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
 
 `FAST=1` takes 10 to 20 seconds the first time, and 2 to 4 after that, because it remembers each file that it compiled. It's for the scripts that check or compare what React does, such as `compare-apps`. Those behave the same with it, but it isn't the code we ship: it leaves out Closure, and uses another bundler for some files. So the scripts that measure size, memory or speed refuse such a build. Check with a real build too before you ship something.
 
@@ -36,6 +36,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 
 | Script | Purpose |
 | --- | --- |
+| `yarn scenarios /tmp/before /tmp/after` | How long people wait in an app: opening a page, typing, dialogs, a table, a theme, other pages, data that arrives and dragging. `CPU=6` makes the processor of this machine 6x slower, to be more like a slow phone. It isn't a real phone. `--only open dialog` runs some of them, and `ROUNDS=9` more rounds than 7. Builds with `SERVER=1` also hydrate a page and render it on a server, and those with `DEV=1` have their own scenarios with Fast Refresh. Start here, the others are for one kind of work at a time or for far more rows than a page has. |
 | `yarn rows /tmp/before /tmp/after` | How long an update of 4,000 rows takes, for each kind of row in [src/row-kinds.js](src/row-kinds.js). `--only plain portal` runs some of them, and `ROUNDS=9` more rounds than 5. `PROFILE=1` records a CPU profile of each instead. |
 | `yarn plain-rows /tmp/before /tmp/after` | How long it takes to mount, update and unmount 10,000 rows that are mostly plain elements. |
 | `yarn updates /tmp/before /tmp/after` | One kind of work at a time: own state, new props, contexts, stores, inputs, Suspense, Activity, dialogs, memo components with their own comparison, many roots, reversing, mounting and removing. `--only inside` runs those with that in their name. |
