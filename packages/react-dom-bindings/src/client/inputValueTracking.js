@@ -68,6 +68,10 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
       setValue(value);
+      if (this === composingField && this.value !== knownValue) {
+        // This ends the composition, and Chromium doesn't have an event for that.
+        composingField = null;
+      }
       set.call(this, value);
     },
   });
@@ -151,8 +155,18 @@ function endComposition(): void {
  * An update with another value than before does know what it wants, unless the event
  * is from before hydration.
  */
-export function isChanging(node: any, hasNewValue: boolean): boolean {
-  if (node === composingField || waitForQueuedChangeEvent(node)) {
+export function isChanging(
+  node: any,
+  hasNewValue: boolean,
+  nextValue: mixed,
+): boolean {
+  // An app clears a field when it's done with the text, for example after it sent a
+  // message. If that stayed in the field, it would be a part of the next one.
+  const isCleared = hasNewValue && nextValue === '';
+  if (node === composingField && !isCleared) {
+    return true;
+  }
+  if (waitForQueuedChangeEvent(node)) {
     return true;
   }
   const event: any = window.event;
@@ -178,6 +192,9 @@ export function isChanging(node: any, hasNewValue: boolean): boolean {
 
 // Before a form is reset, because that changes the values without the setter.
 export function resetTrackedValue(node: ElementWithValueTracker): void {
+  if (node === composingField && node.value !== node.defaultValue) {
+    composingField = null;
+  }
   const tracker = node._valueTracker;
   if (tracker) {
     tracker.setValue(

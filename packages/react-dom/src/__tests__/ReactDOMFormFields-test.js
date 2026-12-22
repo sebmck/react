@@ -898,4 +898,79 @@ describe('ReactDOMFormFields', () => {
     node.dispatchEvent(new Event('blur'));
     expect(node.value).toBe('b');
   });
+
+  it.each(['input', 'textarea'])(
+    'clears the %s after its text was sent while it was composed',
+    async Tag => {
+      function App() {
+        const [value, setValue] = React.useState('');
+        return (
+          <>
+            <Tag
+              id="text"
+              value={value}
+              onChange={e => setValue(e.target.value)}
+            />
+            <button id="send" onClick={() => setValue('')} />
+          </>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      node.dispatchEvent(
+        new CompositionEvent('compositionstart', {bubbles: true}),
+      );
+      const {set} = Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      );
+      set.call(node, 'hey');
+      await act(
+        () =>
+          void node.dispatchEvent(
+            new InputEvent('input', {bubbles: true, isComposing: true}),
+          ),
+      );
+      // The button doesn't take the focus.
+      await act(() => find('send').click());
+      expect(node.value).toBe('');
+    },
+  );
+
+  it.each(['a script', 'a reset'])(
+    'writes to a field again after %s ended the composition',
+    async how => {
+      let setValue;
+      function App() {
+        const [value, _setValue] = React.useState('');
+        setValue = _setValue;
+        return (
+          <form id="form">
+            <input id="text" value={value} onChange={() => {}} />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const node = find('text');
+      node.dispatchEvent(
+        new CompositionEvent('compositionstart', {bubbles: true}),
+      );
+      Object.getOwnPropertyDescriptor(
+        node.constructor.prototype,
+        'value',
+      ).set.call(node, 'hey');
+      await act(() => setValue('other'));
+      expect(node.value).toBe('hey');
+      // Chromium has no event for this.
+      await act(() => {
+        if (how === 'a script') {
+          node.value = '';
+        } else {
+          find('form').reset();
+        }
+      });
+      await act(() => setValue('new'));
+      expect(node.value).toBe('new');
+    },
+  );
 });

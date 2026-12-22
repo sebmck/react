@@ -124,6 +124,7 @@ export function updateInput(
   const canWrite = !isChanging(
     node,
     value !== lastProps.value || checked !== lastProps.checked,
+    value,
   );
   if (!canWrite) {
     restoreAfterEvent(node);
