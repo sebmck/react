@@ -40,6 +40,7 @@ import {
   PerformedWork,
   Snapshot,
   StaticMask,
+  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {
@@ -580,7 +581,9 @@ export function needsFiberForEffects(work: Fiber): boolean {
   if (flags === NoFlags) {
     return false;
   }
-  return (flags & ~(Update | Passive | Snapshot)) !== NoFlags;
+  return (
+    (flags & ~(Update | Passive | Snapshot | StoreConsistency)) !== NoFlags
+  );
 }
 
 // Whether there's more to do than to move its state.

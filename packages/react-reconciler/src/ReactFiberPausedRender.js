@@ -806,16 +806,16 @@ function markOutdatedReadsInTree(
   const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
-    if (readsChangedContext(node, changedContexts) || readsChangedStore(node)) {
+    if (hasOutdatedReads(node, changedContexts)) {
       markChanged(root, node, change);
     }
     forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
       if (addedOrRemoved === Added) {
-        if (anyReadsChangedContext(fiber, changedContexts)) {
+        if (hasOutdatedReadsInside(fiber, changedContexts)) {
           // It was created with the old value, so its parent has to add it again.
           markChanged(root, nextProps, change);
         }
-      } else if (work !== null && readsChangedContext(work, changedContexts)) {
+      } else if (work !== null && hasOutdatedReads(work, changedContexts)) {
         markChanged(root, fiber, change);
       }
     });
@@ -835,17 +835,26 @@ function markOutdatedReadsInTree(
   }
 }
 
-// The same for a new node, and everything in it.
-function anyReadsChangedContext(
+function hasOutdatedReads(
   fiber: Fiber,
   changedContexts: Set<ReactContext<any>>,
 ): boolean {
-  if (readsChangedContext(fiber, changedContexts)) {
+  return (
+    readsChangedContext(fiber, changedContexts) || readsChangedStore(fiber)
+  );
+}
+
+// The same for a new node, and everything in it.
+function hasOutdatedReadsInside(
+  fiber: Fiber,
+  changedContexts: Set<ReactContext<any>>,
+): boolean {
+  if (hasOutdatedReads(fiber, changedContexts)) {
     return true;
   }
   let child = fiber.child;
   while (child !== null) {
-    if (anyReadsChangedContext(child, changedContexts)) {
+    if (hasOutdatedReadsInside(child, changedContexts)) {
       return true;
     }
     child = child.sibling;
@@ -1667,7 +1676,7 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
   workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot
+    ? StaticMask | Snapshot | StoreConsistency
     : NoFlags;
   while (child !== null) {
     keptFibers.add(child);

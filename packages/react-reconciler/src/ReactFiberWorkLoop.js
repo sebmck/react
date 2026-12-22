@@ -432,7 +432,11 @@ import {
   keepMemoCache,
   rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
-import {discardDirectUpdates} from './ReactFiberDirectUpdates';
+import {
+  Added,
+  discardDirectUpdates,
+  getFirstUpdate,
+} from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
 
 const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
@@ -1676,6 +1680,20 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
     if (readsChangedStore(node)) {
       // Found an inconsistent store.
       return false;
+    }
+    if ((node.subtreeFlags & StoreConsistency) !== NoFlags) {
+      // What was updated without a fiber.
+      let update = getFirstUpdate(node);
+      for (; update !== null; update = update.next) {
+        const {fiber, change, work} = update;
+        if (
+          change === Added
+            ? !isRenderConsistentWithExternalStores(fiber)
+            : work !== null && readsChangedStore(work)
+        ) {
+          return false;
+        }
+      }
     }
     const child = node.child;
     if (node.subtreeFlags & StoreConsistency && child !== null) {
