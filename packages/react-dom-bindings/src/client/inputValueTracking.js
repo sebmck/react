@@ -18,14 +18,10 @@ interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
 }
 
-function isCheckable(elem: HTMLInputElement) {
-  const type = elem.type;
-  const nodeName = elem.nodeName;
-  return (
-    nodeName &&
-    nodeName.toLowerCase() === 'input' &&
-    (type === 'checkbox' || type === 'radio')
-  );
+// A <textarea> also has a type, but it's always "textarea".
+export function isCheckable(node: HTMLInputElement): boolean {
+  const type = node.type;
+  return type === 'checkbox' || type === 'radio';
 }
 
 function getTracker(node: ElementWithValueTracker) {
