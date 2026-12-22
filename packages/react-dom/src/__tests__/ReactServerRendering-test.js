@@ -1114,4 +1114,26 @@ describe('ReactDOMServer', () => {
       expect(output).toBe(`<my-custom-element></my-custom-element>`);
     });
   });
+
+  // Regression test for https://github.com/react/react/issues/19848
+  it('warns about variable number of dependencies that are not strings', () => {
+    function App() {
+      const [dependencies, setDependencies] = React.useState([Symbol('a')]);
+      React.useMemo(() => {}, dependencies);
+      if (dependencies.length === 1) {
+        setDependencies([Symbol('a'), Object.create(null)]);
+      }
+      return 'done';
+    }
+    expect(ReactDOMServer.renderToString(<App />)).toBe('done');
+    assertConsoleErrorDev([
+      'The final argument passed to useMemo changed size ' +
+        'between renders. The order and size of this array must remain ' +
+        'constant.\n' +
+        '\n' +
+        'Previous: [Symbol(a)]\n' +
+        'Incoming: [Symbol(a), {…}]\n' +
+        '    in App (at **)',
+    ]);
+  });
 });

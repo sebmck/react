@@ -591,6 +591,34 @@ describe('ReactHooks', () => {
     ]);
   });
 
+  // Regression test for https://github.com/react/react/issues/19848
+  it('warns about variable number of dependencies that are not strings', async () => {
+    const {useLayoutEffect} = React;
+    function App({dependencies}) {
+      useLayoutEffect(() => {}, dependencies);
+      return null;
+    }
+    let root;
+    await act(() => {
+      root = ReactTestRenderer.create(
+        <App dependencies={[Symbol('a'), Object.create(null)]} />,
+        {unstable_isConcurrent: true},
+      );
+    });
+    await act(() => {
+      root.update(<App dependencies={[Symbol('a')]} />);
+    });
+    assertConsoleErrorDev([
+      'The final argument passed to useLayoutEffect changed size ' +
+        'between renders. The order and size of this array must remain ' +
+        'constant.\n' +
+        '\n' +
+        'Previous: [Symbol(a), {…}]\n' +
+        'Incoming: [Symbol(a)]\n' +
+        '    in App (at **)',
+    ]);
+  });
+
   it('warns if switching from dependencies to no dependencies', async () => {
     const {useMemo} = React;
     function App({text, hasDeps}) {
