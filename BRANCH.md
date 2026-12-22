@@ -538,8 +538,6 @@ Most of the tests that used to fail here only did so with Node 26. They pass wit
 | Test | What goes wrong |
 | --- | --- |
 | `ReactDOMServerPartialHydration`: `LegacyHidden` | It should fail with an error about hydration, but our tests stop a long loop first. The text it goes through is an error with the path of the checkout in most lines |
-| `ReactFlightDOMEdge`: large sync components | It counts bytes that include file paths, so it fails if the path of your checkout is long, about 78 characters |
-| `ReactFlightAsyncDebugInfo`: file reads | It fails in some runs and passes in others |
 | `ReactClassEquivalence` | It passes, but only if you start it with `yarn test` |
 | Two tests with very deep trees, in `ReactDOMFizzShellHydration` and `ReactDOMFizzServer` | Only with Node 26. Once the stack is used up, `__DEV__` "is not defined" |
 
