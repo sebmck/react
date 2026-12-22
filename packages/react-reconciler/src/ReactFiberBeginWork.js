@@ -194,7 +194,6 @@ import {
   canRenderPartialChildren,
   markViewTransitionInParents,
 } from './ReactFiberPermanentTree';
-import {getParentOfChildren} from './ReactFiberPermanentFiber';
 import {
   pushHostContext,
   pushHostContainer,
@@ -233,7 +232,6 @@ import {
   readContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
-  scheduleContextWorkOnParentPath,
 } from './ReactFiberNewContext';
 import {
   renderWithHooks,
@@ -3294,20 +3292,21 @@ export function updateDehydratedSuspenseComponent(
   }
 }
 
-function propagateSuspenseContextChange(
-  workInProgress: Fiber,
-  firstChild: null | Fiber,
-  renderLanes: Lanes,
-): void {
+// This goes through what's on the page, because that has the fallbacks. If this render
+// was paused before, its rows can still be from before they were shown.
+function propagateSuspenseContextChange(list: Fiber, renderLanes: Lanes): void {
   // Mark any Suspense boundaries with fallbacks as having work to do.
   // If they were previously forced into fallbacks, they may now be able
   // to unblock.
-  let node = firstChild;
+  let node = list.child;
+  if (node !== null) {
+    node.return = list;
+  }
   while (node !== null) {
     if (node.tag === SuspenseComponent) {
       const state: SuspenseState | null = node.memoizedState;
       if (state !== null) {
-        scheduleContextWorkOnFiber(node, renderLanes, workInProgress);
+        scheduleContextWorkOnFiber(node, renderLanes, list);
       }
     } else if (node.tag === SuspenseListComponent) {
       // If the tail is hidden there might not be an Suspense boundaries
@@ -3315,27 +3314,16 @@ function propagateSuspenseContextChange(
       // list itself.
       // We don't have to traverse to the children of the list since
       // the list will propagate the change when it rerenders.
-      scheduleContextWorkOnFiber(node, renderLanes, workInProgress);
+      scheduleContextWorkOnFiber(node, renderLanes, list);
     } else if (node.child !== null) {
-      const child = node.child;
-      const parent = getParentOfChildren(node);
-      if (parent === node) {
-        child.return = node;
-        node = child;
-        continue;
-      }
-      propagateSuspenseContextChange(parent, parent.child, renderLanes);
-      if (includesSomeLane(parent.childLanes, renderLanes)) {
-        scheduleContextWorkOnParentPath(node, renderLanes, workInProgress);
-      }
-    }
-    if (node === workInProgress) {
-      return;
+      node.child.return = node;
+      node = node.child;
+      continue;
     }
     // $FlowFixMe[incompatible-use] found when upgrading Flow
     while (node.sibling === null) {
       // $FlowFixMe[incompatible-use] found when upgrading Flow
-      if (node.return === null || node.return === workInProgress) {
+      if (node.return === null || node.return === list) {
         return;
       }
       node = node.return;
@@ -3570,20 +3558,14 @@ function updateSuspenseListComponent(
   const treeForkCount = getIsHydrating() ? getForksAtLevel(workInProgress) : 0;
 
   if (!shouldForceFallback) {
-    const didSuspendBefore =
-      current !== null && (current.flags & DidCapture) !== NoFlags;
-    if (didSuspendBefore) {
+    if (current !== null && (current.flags & DidCapture) !== NoFlags) {
       if (enableSuspenseThrottleConfig && revealOrder === 'together') {
         markSuspenseListRetry();
       }
       // If we previously forced a fallback, we need to schedule work
       // on any nested boundaries to let them know to try to render
       // again. This is the same as context updating.
-      propagateSuspenseContextChange(
-        workInProgress,
-        workInProgress.child,
-        renderLanes,
-      );
+      propagateSuspenseContextChange(current, renderLanes);
     }
   }
 

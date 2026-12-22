@@ -348,6 +348,63 @@ describe('ReactResumingFeatures', () => {
     expect(seen).toEqual([1]);
   });
 
+  // @gate enableSuspenseList
+  it('renders a suspended row of a list once more, not again and again', async () => {
+    const never = new Promise(() => {});
+    function Data() {
+      Scheduler.log('Data');
+      return React.use(never);
+    }
+    function Content() {
+      const [count, setCount] = useState(0);
+      set.count = setCount;
+      return <Text text={'Content ' + count} />;
+    }
+    function Row() {
+      const [isWaiting, setIsWaiting] = useState(false);
+      set.isWaiting = setIsWaiting;
+      return (
+        <Suspense fallback="Loading">
+          <Content />
+          {isWaiting ? <Data /> : null}
+        </Suspense>
+      );
+    }
+    function Slow({name}) {
+      const [count, setCount] = useState(0);
+      set[name] = setCount;
+      return <Text text={name + count} />;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <React.unstable_SuspenseList revealOrder="forwards" tail="visible">
+            <Row />
+            <div />
+          </React.unstable_SuspenseList>
+          <Slow name="A" />
+          <Slow name="B" />
+        </>,
+      ),
+    );
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      startTransition(() => {
+        set.count(1);
+        set.A(1);
+        set.B(1);
+      });
+      await waitFor(['Content 1', 'A1']);
+      // The row suspends, while the paused render still has its content.
+      ReactNoop.flushSync(() => set.isWaiting(true));
+      Scheduler.unstable_clearLog();
+      // A1 was finished already.
+      await waitForAll(['Content 1', 'Data', 'B1']);
+    });
+    assertLog([]);
+  });
+
   it('keeps what finished in a boundary that would show its fallback', async () => {
     const resolve = {};
     const promises = {};

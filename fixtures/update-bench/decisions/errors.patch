@@ -1,0 +1,27 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 2e042f34fc..fc8b973c9d 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -1269,6 +1269,22 @@ export function performWorkOnRoot(
+             lanesThatJustErrored,
+             errorRetryLanes,
+           );
++          if (
++            exitStatus === RootSuspendedWithDelay &&
++            errorRetryLanes !== lanesThatJustErrored
++          ) {
++            const didFixError = workInProgressRootConcurrentErrors === null;
++            const recoverableErrors = workInProgressRootRecoverableErrors;
++            const interleavedLanes = workInProgressRootInterleavedUpdatedLanes;
++            lanes = lanesThatJustErrored;
++            exitStatus = recoverFromConcurrentError(root, lanes, lanes);
++            if (exitStatus === RootErrored && didFixError) {
++              lanes = errorRetryLanes;
++              exitStatus = renderRootSync(root, lanes, false);
++              workInProgressRootRecoverableErrors = recoverableErrors;
++              workInProgressRootInterleavedUpdatedLanes = interleavedLanes;
++            }
++          }
+           renderWasConcurrent = false;
+           // Need to check the exit status again.
+           if (exitStatus !== RootErrored) {

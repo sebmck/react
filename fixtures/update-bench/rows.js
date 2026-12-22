@@ -8,19 +8,13 @@ const {
   bundleWithBuild,
   withNewPage,
   getMedian,
+  getTypicalDuration,
   saveRuns,
 } = require('./builds');
 const {printProfiles} = require('./profile');
 
 const UPDATES_PER_ROUND = 60;
 const ROUNDS = Number(process.env.ROUNDS || 5);
-
-// Something else on the machine can only make an update slower, so this uses a
-// fast one, but not the fastest.
-function getLowerQuartile(durations) {
-  const sorted = [...durations].sort((a, b) => a - b);
-  return sorted[sorted.length >> 2];
-}
 
 function measureRound(script, kind) {
   return withNewPage(script, async page => {
@@ -30,7 +24,7 @@ function measureRound(script, kind) {
       [kind, UPDATES_PER_ROUND]
     );
     const output = await page.evaluate(() => window.getOutput());
-    return {duration: getLowerQuartile(durations), output};
+    return {duration: getTypicalDuration(durations), output};
   });
 }
 
