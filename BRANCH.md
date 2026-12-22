@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 11:39 AM CST. 125 of React's open issues are fixed. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Render before the next paint while scrolling; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 11:40 AM CST. 125 of React's open issues are fixed. React in a small app: 73.9 KB, 1.07× larger. If it hydrates: 79.2 KB, 1.2× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Render before the next paint while scrolling; Send complete HTML; Continue an interrupted page; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -309,6 +309,7 @@ How well it behaves:
 | Need less memory on ordinary pages too, not only in long lists | 🧪 The first fix brings an ordinary page to what React needs today. Code for rare cases was compiled along with what always runs |
 | Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
 | Render before the next paint while scrolling, so that long lists don't go blank | 🧪 Works in three browsers, and is being reviewed |
+| Send complete HTML if a server waited for the whole page | 🧪 Works, and is being reviewed. Prerendered pages stay as they are |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
 | More realistic benchmarks | 🔨 Being built |
@@ -510,7 +511,7 @@ These have nothing to do with async rendering:
 | Can React keep working if a translator or an extension changed the page? Today, that's one of the most common crashes. | Not public yet | Running |
 | Can hooks take less memory and time? Their shape comes from when React copied them on every render. | Not public yet | Running |
 | How much of React's event system can the browser do today? | Not public yet | **Little, without apps noticing.** Sharing the listeners between roots saves 19% of the work for a new root, and 90 bytes. Everything larger changes behavior. For example, the browser's own `beforeinput` would break fields that only let some letters through, and listening only to the events that are used lost events in portals before React 17 |
-| If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | **Yes, without an option,** because React can see that someone waited for all of it. An article of 40 KB starts to show after 1.4 KB instead of 12.4, doesn't jump, and is complete without JavaScript. The other side: what comes after a very large part shows later. Not merged yet |
+| If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | **Yes, without an option,** because React can see that someone waited for all of it. An article of 40 KB starts to show after 1.4 KB instead of 12.4, doesn't jump, and is complete without JavaScript. The other side: what comes after a very large part shows later. We'll do it for `onAllReady` and `allReady`, where an app asks for the final HTML, but not for `prerender` |
 
 ## 🎲 Fuzzing
 
