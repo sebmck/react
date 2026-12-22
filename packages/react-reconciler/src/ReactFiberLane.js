@@ -24,6 +24,7 @@ import {
   enableUpdaterTracking,
   enableDefaultTransitionIndicator,
   enableGestureTransition,
+  disableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {clz32} from './clz32';
@@ -936,11 +937,13 @@ function holdLane(index: number): LaneInstance {
   const instance: LaneInstance = {
     lane,
     holds: 1,
-    storage: null,
     queues: null,
     group: {lanes: lane, transitionTypes: null, runningActions: 0},
     actionThenable: null,
-  };
+  } as any;
+  if (!disableClientCache) {
+    instance.storage = null;
+  }
   laneInstances[index] = instance;
   return instance;
 }
