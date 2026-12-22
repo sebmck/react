@@ -869,13 +869,16 @@ describe('ReactFlightDOMEdge', () => {
     }
 
     const stream = await serverAct(() =>
-      ReactServerDOMServer.renderToReadableStream(paragraphs),
+      ReactServerDOMServer.renderToReadableStream(paragraphs, null, {
+        // Stacks contain the path of this file, which can have any length.
+        filterStackFrame: () => false,
+      }),
     );
 
     const [stream2, drip] = dripStream(stream);
 
     // Allow some of the content through.
-    drip(__DEV__ ? 7500 : 5000);
+    drip(5000);
 
     const result = await ReactServerDOMClient.createFromReadableStream(
       stream2,
