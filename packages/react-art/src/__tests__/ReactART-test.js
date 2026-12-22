@@ -30,10 +30,13 @@ jest.resetModules();
 // share isomorphic
 jest.mock('scheduler', () => Scheduler);
 jest.mock('react', () => React);
-jest.mock(
-  'shared/ReactSharedInternals',
-  () => React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,
-);
+// In builds, renderers get these from React.
+if (gate(flags => flags.source)) {
+  jest.mock(
+    'shared/ReactSharedInternals',
+    () => React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,
+  );
+}
 const ReactDOMClient = require('react-dom/client');
 
 let Group;

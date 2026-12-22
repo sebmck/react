@@ -418,7 +418,7 @@ export function canMoveInitialChildren(type: string): boolean {
 export function canSkipUpdate(type: string): boolean {
   return false;
 }
-export const supportsElementsWithoutFibers = false;
+export const supportsElementsWithoutFibers: boolean = false;
 export function canCreateWithoutFiber(type: string, props: Object): boolean {
   return false;
 }

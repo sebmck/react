@@ -18,6 +18,7 @@ import type {
   SuspenseListRevealOrder,
   SuspenseListTailMode,
   ProfilerProps,
+  Thenable,
 } from 'shared/ReactTypes';
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';

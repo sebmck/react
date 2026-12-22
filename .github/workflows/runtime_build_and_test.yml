@@ -1,26 +1,20 @@
-# Keep this name in sync with the `workflow_run.workflows` list in
-# runtime_sizebot_comment.yml, which matches on this exact string rather than on
-# the file name. Renaming it here alone stops sizebot from ever commenting again,
-# and nothing fails: the comment workflow simply never triggers.
 name: (Runtime) Build and Test
 
 on:
   push:
     branches:
-      # release branches (keep in sync with branches that receive artifact attestations)
-      - main
-      - releases/**
+      # The default branch. An expression isn't allowed here.
+      - sebmck/one-update-path
   pull_request:
-  # Manual re-runs are allowed. The workflow always runs on the SHA it was
-  # dispatched from (github.sha); no user-supplied ref is accepted, because
-  # downstream workflows (e.g. runtime_release_from_ci) consume this
-  # workflow's artifacts under a protected environment.
+    branches:
+      - sebmck/one-update-path
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # A newer push to the same branch or pull request cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -516,7 +510,7 @@ jobs:
         #
         # Note that this means that scripts/release/download-experimental-build.js must be run with
         # --no-verify when downloading a build from a fork.
-        if: github.event_name == 'push' && (github.ref_name == 'main' || startsWith(github.ref_name, 'releases/')) || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch || github.event.pull_request.head.repo.full_name == github.repository
         with:
           subject-name: artifacts_combined.zip
           subject-digest: sha256:${{ steps.upload_artifacts_combined.outputs.artifact-digest }}
@@ -931,7 +925,7 @@ jobs:
 
   # ----- SIZEBOT -----
   sizebot:
-    if: ${{ github.event_name == 'pull_request' && github.ref_name != 'main' && github.event.pull_request.base.ref == 'main' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch }}
     name: Run sizebot
     needs: [build_and_lint]
     permissions:
@@ -962,7 +956,7 @@ jobs:
         if: steps.node_modules.outputs.cache-hit != 'true'
       - name: Resolve base commit for comparison
         # Compare against the commit this pull request diverged from, not the
-        # current tip of the base branch. Otherwise, once main moves ahead,
+        # current tip of the base branch. Otherwise, once that moves ahead,
         # unrelated commits show up as size changes on every pull request.
         id: base
         run: |
@@ -979,11 +973,8 @@ jobs:
           if GH_TOKEN=${{ github.token }} scripts/release/download-experimental-build.js --commit=${{ steps.base.outputs.sha }} ${{ (github.event.pull_request.head.repo.full_name != github.repository && '--noVerify') || ''}}; then
             mv ./build ./base-build
           else
-            # Rendered as a warning comment by render-comment.js on the
-            # default branch, which also fails the comment workflow's check.
-            jq --null-input --arg baseSha "${{ steps.base.outputs.sha }}" \
-              '{version: 1, status: "base-build-not-found", baseSha: $baseSha}' \
-              > sizebot-results.json
+            # A newer push cancels a build, so not every commit has one.
+            echo "There's no build of ${{ steps.base.outputs.sha }}, where this pull request starts, to compare the sizes with." >> "$GITHUB_STEP_SUMMARY"
             echo "missing=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Delete extraneous files
@@ -1006,23 +997,7 @@ jobs:
       - name: Display structure of build for PR
         run: ls -R build
       - run: echo ${{ github.event.pull_request.head.sha || github.sha }} >> build/COMMIT_SHA
-      - name: Measure size changes
-        # Only measures and records the numbers. The comment is rendered and
-        # posted by runtime_sizebot_comment.yml, which runs on the workflow_run
-        # trigger because this job's token is read-only for pull requests from
-        # forks and so cannot comment.
-        # Skipped when the base build is missing: the download step already
-        # wrote the not-found results.
+      - name: Compare sizes
+        # The result is in the summary of the run.
         if: steps.download_base.outputs.missing != 'true'
-        run: node ./scripts/sizebot/compare-sizes.js
-      - name: Archive sizebot results
-        uses: actions/upload-artifact@v4
-        with:
-          name: sizebot-results
-          path: sizebot-results.json
-          if-no-files-found: error
-      # Note: a missing base build does not fail this job on purpose. A failed
-      # job would fail the whole run, and render-comment.js only reads the
-      # results of successful runs, so the warning would never be rendered.
-      # Instead the comment workflow fails on the sizebot-problem.txt marker
-      # after posting the warning, same as for build configuration drift.
+        run: node ./scripts/sizebot/compare-sizes.js >> "$GITHUB_STEP_SUMMARY"
