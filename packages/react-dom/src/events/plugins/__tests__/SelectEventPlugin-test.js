@@ -268,4 +268,30 @@ describe('SelectEventPlugin', () => {
     expect(onSelect.mock.calls[0][0].target).toBe(node);
   });
 
+  // https://github.com/react/react/issues/38176
+  ['open', 'closed'].forEach(mode => {
+    it(`works inside of a shadow root that is ${mode}`, async () => {
+      const onSelect = jest.fn();
+      const shadowRoot = container.attachShadow({mode});
+      const root = ReactDOMClient.createRoot(shadowRoot);
+      await act(() => {
+        root.render(
+          <input type="text" defaultValue="hello" onSelect={onSelect} />,
+        );
+      });
+      const node = shadowRoot.firstChild;
+      node.focus();
+      node.setSelectionRange(0, 1);
+      node.dispatchEvent(
+        new KeyboardEvent('keyup', {bubbles: true, composed: true}),
+      );
+      expect(onSelect).toHaveBeenCalledTimes(1);
+
+      // Nothing was selected since then.
+      node.dispatchEvent(
+        new KeyboardEvent('keyup', {bubbles: true, composed: true}),
+      );
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+  });
 });

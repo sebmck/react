@@ -19,7 +19,6 @@ import isTextInputElement from '../isTextInputElement';
 import shallowEqual from 'shared/shallowEqual';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
-import getActiveElement from '../../client/getActiveElement';
 import {getNodeFromInstance} from '../../client/ReactDOMComponentTree';
 import {hasSelectionCapabilities} from '../../client/ReactInputSelection';
 import {DOCUMENT_NODE} from '../../client/HTMLNodeType';
@@ -42,7 +41,7 @@ function registerEvents() {
   ]);
 }
 
-let activeElement = null;
+let activeElement: any = null;
 let activeElementInst = null;
 let lastSelection = null;
 let mouseDown = false;
@@ -62,7 +61,12 @@ function getSelection(node: any) {
   } else {
     const win =
       (node.ownerDocument && node.ownerDocument.defaultView) || window;
-    const selection = win.getSelection();
+    const root = node.getRootNode();
+    // In Chromium, the window doesn't know what's selected in a shadow root.
+    const selection =
+      typeof root.getSelection === 'function'
+        ? root.getSelection()
+        : win.getSelection();
     return {
       anchorNode: selection.anchorNode,
       anchorOffset: selection.anchorOffset,
@@ -98,13 +102,13 @@ function constructSelectEvent(
   // Ensure we have the right element, and that the user is not dragging a
   // selection (this matches native `select` event behavior). In HTML5, select
   // fires only on input and textarea thus if there's no focused element we
-  // won't dispatch.
-  const doc = getEventTargetDocument(nativeEventTarget);
-
+  // won't dispatch. Outside of a shadow root, the active element is the one that
+  // has the shadow root, so this has to look inside.
   if (
     mouseDown ||
     activeElement == null ||
-    activeElement !== getActiveElement(doc)
+    activeElement.ownerDocument !== getEventTargetDocument(nativeEventTarget) ||
+    activeElement.getRootNode().activeElement !== activeElement
   ) {
     return;
   }
