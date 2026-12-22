@@ -4524,9 +4524,26 @@ export function flushHydrationEvents(): void {
 }
 
 export function shouldDeleteUnhydratedTailInstances(
-  parentType: string,
+  parentType: mixed,
+  tailInstance: HydratableInstance,
 ): boolean {
-  return parentType !== 'form' && parentType !== 'button';
+  if (parentType === 'form' || parentType === 'button') {
+    return false;
+  }
+  // The server adds the fields of a Server Action after an <input> that submits
+  // it, so they can be at the end of any parent.
+  let instance: null | HydratableInstance = tailInstance;
+  while (instance !== null) {
+    if (
+      instance.nodeName !== 'INPUT' ||
+      (instance as any).type !== 'hidden' ||
+      !(instance as any).name.startsWith('$ACTION_')
+    ) {
+      return true;
+    }
+    instance = getNextHydratableSibling(instance);
+  }
+  return false;
 }
 
 // -------------------
