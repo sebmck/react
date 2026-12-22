@@ -30,6 +30,7 @@
     "compare-props": "node compare-props.js",
     "check-fixtures": "node check-fixtures.js",
     "check-loading": "node check-loading.js",
+    "check-early-use": "node check-early-use.js",
     "check-devtools": "node check-devtools.js",
     "compare-hydration": "node compare-hydration.js",
     "test-without": "node test-without.js",
