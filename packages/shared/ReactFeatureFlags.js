@@ -104,7 +104,7 @@ export const enableViewTransitionParentEnterExit = __EXPERIMENTAL__;
 
 export const enableGestureTransition = __EXPERIMENTAL__;
 
-export const enableScrollEndPolyfill = __EXPERIMENTAL__;
+export const enableScrollEndPolyfill: boolean = true;
 
 export const enableSuspenseyImages: boolean = false;
 

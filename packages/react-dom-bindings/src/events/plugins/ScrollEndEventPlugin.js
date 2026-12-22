@@ -51,6 +51,7 @@ function registerEvents() {
     'touchend',
     'mousedown',
     'mouseup',
+    'dragend',
   ]);
 }
 
@@ -60,7 +61,7 @@ function manualDispatchScrollEndEvent(
   target: EventTarget,
 ) {
   const dispatchQueue: DispatchQueue = [];
-  const listeners = accumulateTwoPhaseListeners(inst, 'onScrollEnd');
+  const listeners = accumulateTwoPhaseListeners(inst, 'onScrollEnd', true);
   if (listeners.length > 0) {
     const event: ReactSyntheticEvent = new SyntheticUIEvent(
       'onScrollEnd',
@@ -159,6 +160,8 @@ function extractEvents(
           isMouseDown = true;
           break;
         }
+        // There's no mouseup after something was dragged.
+        case 'dragend':
         case 'mouseup': {
           isMouseDown = false;
           break;

@@ -839,6 +839,8 @@ export function accumulateSinglePhaseListeners(
 export function accumulateTwoPhaseListeners(
   targetFiber: Fiber | null,
   reactName: string,
+  // Some events don't bubble. They're still captured by every parent.
+  onlyBubbleOnTarget?: boolean,
 ): Array<DispatchListener> {
   const captureName = reactName + 'Capture';
   const listeners: Array<DispatchListener> = [];
@@ -861,7 +863,10 @@ export function accumulateTwoPhaseListeners(
           createDispatchListener(instance, captureListener, currentTarget),
         );
       }
-      const bubbleListener = getListener(instance, reactName);
+      const bubbleListener =
+        onlyBubbleOnTarget && instance !== targetFiber
+          ? null
+          : getListener(instance, reactName);
       if (bubbleListener != null) {
         listeners.push(
           createDispatchListener(instance, bubbleListener, currentTarget),
