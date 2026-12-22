@@ -23,7 +23,7 @@ describe('ReactDOMCustomElementProperties', () => {
     jest.resetModules();
     React = require('react');
     ReactDOMClient = require('react-dom/client');
-    ReactDOMServer = require('react-dom/server.browser');
+    ReactDOMServer = require('react-dom/server');
     act = require('internal-test-utils').act;
     container = document.createElement('div');
     document.body.appendChild(container);

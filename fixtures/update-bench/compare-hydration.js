@@ -63,8 +63,8 @@
  *   If only one build has an uncaught error, it doesn't search.
  *
  *   React today sometimes enters an element twice if what the mouse was over is gone.
- *   So "entered r/2 twice" is only a bug if the second build does it. It also misses
- *   some elements, and that isn't compared.
+ *   So "entered r/2 twice" is only a bug if the second build does it. With DECISIONS,
+ *   that's explained. It also misses some elements, and that isn't compared.
  *
  *   What's left can still be fine, for example if one build does in one commit
  *   what the other one does in two. So look at each difference before you call it

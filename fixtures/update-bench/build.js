@@ -9,8 +9,11 @@
 // of this checkout stay as they are.
 //
 //   PATCHES=a.patch,b.patch   Apply these first.
-//   DEV=1            Make a development build.
-//   SERVER=1         Also build react-dom/server for Node, for compare-hydration.js.
+//   DEV=1            Make a development build, with the runtime of Fast Refresh.
+//   SERVER=1         Also build react-dom/server and Server Components for Node, for
+//                    compare-hydration.js, compare-server.js and compare-flight.js.
+//   COMPLETE=1       Make both, with everything that an app or its tests could use, for
+//                    library-tests.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
 //   FAST=1           Takes seconds, for scripts that check behavior, such as
 //                    compare-apps.js. It leaves out Closure and uses another bundler,
@@ -26,11 +29,20 @@ const CHANNEL = process.env.CHANNEL ?? 'experimental';
 const IS_FAST = process.env.FAST === '1';
 // This file is in a build that's only for checking behavior.
 const FAST_BUILD_MARKER = 'not-for-benchmarks';
+const IS_COMPLETE = process.env.COMPLETE === '1';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
   'react-dom/index,react-dom/client,scheduler' +
   (process.env.SERVER === '1'
-    ? ',react-dom-server.node,react-dom-server-legacy.node'
+    ? ',react-dom-server.node,react-dom-server-legacy.node,react.react-server,' +
+      'jsx-runtime.react-server,react-dom.react-server,' +
+      'react-server-dom-webpack-server.node,react-server-dom-webpack-client.node'
+    : '') +
+  (process.env.DEV === '1' ? ',react-refresh/runtime' : '') +
+  (IS_COMPLETE
+    ? ',react.react-server,react-jsx,react-compiler-runtime,react-dom.react-server,' +
+      'react-dom-server,react-dom/test-utils,react-dom/profiling,react-is,' +
+      'react-test-renderer'
     : '');
 
 // Copying node_modules takes minutes. This only makes a link for each package. The
@@ -170,7 +182,13 @@ function main() {
     commit,
     [
       ENTRY_POINTS,
-      `--type=ESM,${process.env.DEV === '1' ? 'NODE_DEV' : 'NODE_PROD'}`,
+      `--type=ESM,${
+        IS_COMPLETE
+          ? 'NODE_DEV,NODE_PROD'
+          : process.env.DEV === '1'
+            ? 'NODE_DEV'
+            : 'NODE_PROD'
+      }`,
       `--release-channel=${CHANNEL}`,
     ],
     {RELEASE_CHANNEL: CHANNEL},

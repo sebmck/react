@@ -49,6 +49,7 @@ import type {
   Chunk,
 } from 'react-server/src/ReactServerStreamConfig';
 
+import isImagePreloadWithoutHref from '../shared/isImagePreloadWithoutHref';
 import type {FormStatus} from '../shared/ReactDOMFormActions';
 
 import {
@@ -141,6 +142,7 @@ const SentCompletedShellId /*             */ = 0b000100000;
 const SentMarkShellTime /*                */ = 0b001000000;
 const NeedUpgradeToViewTransitions /*     */ = 0b010000000;
 const SentUpgradeToViewTransitions /*     */ = 0b100000000;
+const SentLateStyles /*                   */ = 0b1000000000;
 
 type NonceOption =
   | string
@@ -234,6 +236,8 @@ export type RenderState = {
   // We need to track whether the current request has flushed any style resources
   // without sending an instruction to hoist them. we do that here
   stylesToHoist: boolean,
+  // What the parts of boundaries need that an earlier prerender has written already.
+  lateStylesheets: null | Array<StylesheetResource>,
 
   // We allow the legacy renderer to extend this object.
 
@@ -289,6 +293,9 @@ export type ResumableState = {
   // postamble state
   hasBody: boolean,
   hasHtml: boolean,
+
+  // Stylesheets of boundaries that aren't complete yet, by their key.
+  lateStylesheets?: Array<[string, StylesheetProps]> | void,
 
   // Resources - Request local cache
   unknownResources: {
@@ -553,6 +560,7 @@ export function createRenderState(
     // like a module global for currently rendering boundary
     hoistableState: null,
     stylesToHoist: false,
+    lateStylesheets: null,
   };
 
   if (bootstrapScripts !== undefined) {
@@ -658,7 +666,7 @@ export function resumeRenderState(
   resumableState: ResumableState,
   nonce: NonceOption | void,
 ): RenderState {
-  return createRenderState(
+  const renderState = createRenderState(
     resumableState,
     nonce,
     resumableState.externalRuntimeConfig,
@@ -666,6 +674,41 @@ export function resumeRenderState(
     undefined,
     undefined,
   );
+  if ((resumableState.instructions & SentLateStyles) !== NothingSent) {
+    // The next boundary that completes moves them to where they belong.
+    resumableState.instructions &= ~SentLateStyles;
+    renderState.stylesToHoist = true;
+  }
+  const lateStylesheets = resumableState.lateStylesheets;
+  if (lateStylesheets !== undefined) {
+    renderState.lateStylesheets = lateStylesheets.map(([key, props]) => {
+      const resource: StylesheetResource = {state: PRELOADED, props};
+      getStyleQueue(renderState, props['data-precedence']).sheets.set(
+        key,
+        resource,
+      );
+      return resource;
+    });
+    resumableState.lateStylesheets = undefined;
+  }
+  return renderState;
+}
+
+function getStyleQueue(
+  renderState: RenderState,
+  precedence: string,
+): StyleQueue {
+  let styleQueue = renderState.styles.get(precedence);
+  if (!styleQueue) {
+    styleQueue = {
+      precedence: escapeTextForBrowser(precedence),
+      rules: [] as Array<string>,
+      hrefs: [] as Array<string>,
+      sheets: new Map() as Map<string, StylesheetResource>,
+    };
+    renderState.styles.set(precedence, styleQueue);
+  }
+  return styleQueue;
 }
 
 export function createResumableState(
@@ -756,8 +799,29 @@ export function resetResumableState(
   resumableState.instructions = NothingSent; // Nothing was flushed so no instructions could've flushed.
 }
 
-export function completeResumableState(resumableState: ResumableState): void {
+export function completeResumableState(
+  resumableState: ResumableState,
+  renderState: RenderState,
+  wroteShellBefore: boolean,
+): void {
   // This function is called when we have completed a prerender and there is a shell.
+  if (wroteShellBefore) {
+    // Styles can't go into the shell anymore. A boundary that isn't complete only
+    // preloads its stylesheets, so whoever completes it has to add them. We don't know
+    // which boundary needs which one, so all that complete later wait for all of them.
+    const lateStylesheets: Array<[string, StylesheetProps]> = [];
+    renderState.styles.forEach(styleQueue => {
+      styleQueue.sheets.forEach((stylesheet, key) => {
+        lateStylesheets.push([key, stylesheet.props]);
+      });
+      if (styleQueue.hrefs.length > 0) {
+        resumableState.instructions |= SentLateStyles;
+      }
+    });
+    if (lateStylesheets.length > 0) {
+      resumableState.lateStylesheets = lateStylesheets;
+    }
+  }
   resumableState.bootstrapScriptContent = undefined;
   resumableState.bootstrapScripts = undefined;
   resumableState.bootstrapModules = undefined;
@@ -2741,7 +2805,7 @@ function pushStartTextArea(
     value = '' + children;
   }
 
-  if (typeof value === 'string' && value[0] === '\n') {
+  if (startsWithNewline(value)) {
     // text/html ignores the first character in these tags if it's a newline
     // Prefer to break application/xml over text/html (for now) by adding
     // a newline specifically to get eaten by the parser. (Alternately for
@@ -2848,8 +2912,8 @@ function pushLink(
     noscriptTagInScope ||
     props.itemProp != null ||
     typeof rel !== 'string' ||
-    typeof href !== 'string' ||
-    href === ''
+    ((typeof href !== 'string' || href === '') &&
+      !isImagePreloadWithoutHref(props))
   ) {
     if (__DEV__) {
       if (rel === 'stylesheet' && typeof props.precedence === 'string') {
@@ -2910,16 +2974,8 @@ function pushLink(
         // We are going to create this resource now so it is marked as Exists
         resumableState.styleResources[key] = EXISTS;
 
-        // If this is the first time we've encountered this precedence we need
-        // to create a StyleQueue
         if (!styleQueue) {
-          styleQueue = {
-            precedence: escapeTextForBrowser(precedence),
-            rules: [] as Array<string>,
-            hrefs: [] as Array<string>,
-            sheets: new Map() as Map<string, StylesheetResource>,
-          };
-          renderState.styles.set(precedence, styleQueue);
+          styleQueue = getStyleQueue(renderState, precedence);
         }
 
         const resource: StylesheetResource = {
@@ -3116,15 +3172,7 @@ function pushStyle(
     }
 
     if (!styleQueue) {
-      // This is the first time we've encountered this precedence we need
-      // to create a StyleQueue.
-      styleQueue = {
-        precedence: escapeTextForBrowser(precedence),
-        rules: [] as Array<string>,
-        hrefs: [] as Array<string>,
-        sheets: new Map() as Map<string, StylesheetResource>,
-      };
-      renderState.styles.set(precedence, styleQueue);
+      styleQueue = getStyleQueue(renderState, precedence);
     }
 
     const nonceStyle = renderState.nonce.style;
@@ -3500,6 +3548,7 @@ function pushTitle(
   target: Array<string>,
   props: Object,
   renderState: RenderState,
+  textEmbedded: boolean,
   formatContext: FormatContext,
 ): ReactNodeList {
   const noscriptTagInScope = formatContext.tagScope & NOSCRIPT_SCOPE;
@@ -3557,6 +3606,12 @@ function pushTitle(
     !noscriptTagInScope &&
     props.itemProp == null
   ) {
+    if (textEmbedded) {
+      // This title follows text but we aren't writing a tag. while not as efficient as possible we need
+      // to be safe and assume text will follow by inserting a textSeparator
+      target.push(textSeparator);
+    }
+
     if (isFallback) {
       // Hoistable Elements for fallbacks are simply omitted. we don't want to emit them early
       // because they are likely superceded by primary content and we want to avoid needing to clean
@@ -4035,6 +4090,25 @@ function pushStartCustomElement(
 
 const leadingNewline = '\n';
 
+// If a node is an array, this looks for the first text in it. The result is
+// undefined if nothing in the node is visible, so that what follows is first.
+function startsWithNewline(node: ReactNodeList): void | boolean {
+  if (isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const result = startsWithNewline(node[i]);
+      if (result !== undefined) {
+        return result;
+      }
+    }
+    return undefined;
+  }
+  if (node == null || node === '' || typeof node === 'boolean') {
+    return undefined;
+  }
+  // The parser turns a carriage return into a newline before it drops it.
+  return typeof node === 'string' && (node[0] === '\n' || node[0] === '\r');
+}
+
 function pushStartPreformattedElement(
   target: Array<string>,
   props: Object,
@@ -4079,8 +4153,8 @@ function pushStartPreformattedElement(
   // See: <http://www.w3.org/TR/html5/syntax.html#newlines>
   // See: Parsing of "textarea" "listing" and "pre" elements
   //  from <http://www.w3.org/TR/html5/syntax.html#parsing-main-inbody>
-  // TODO: This doesn't deal with the case where the child is an array
-  // or component that returns a string.
+  // TODO: This doesn't deal with the case where the child is a component that
+  // returns a string.
   if (innerHTML != null) {
     if (children != null) {
       throw new Error(
@@ -4098,7 +4172,7 @@ function pushStartPreformattedElement(
 
     const html = innerHTML.__html;
     if (html !== null && html !== undefined) {
-      if (typeof html === 'string' && html.length > 0 && html[0] === '\n') {
+      if (startsWithNewline(html)) {
         target.push(leadingNewline + html);
       } else {
         if (__DEV__) {
@@ -4108,7 +4182,7 @@ function pushStartPreformattedElement(
       }
     }
   }
-  if (typeof children === 'string' && children[0] === '\n') {
+  if (startsWithNewline(children)) {
     target.push(leadingNewline);
   }
   return children;
@@ -4230,7 +4304,7 @@ export function pushStartInstance(
     case 'object':
       return pushStartObject(target, props, formatContext);
     case 'title':
-      return pushTitle(target, props, renderState, formatContext);
+      return pushTitle(target, props, renderState, textEmbedded, formatContext);
     case 'link':
       return pushLink(
         target,
@@ -5296,6 +5370,13 @@ export function writeHoistablesForBoundary(
   hoistableState.styles.forEach(flushStyleTagsLateForBoundary, destination);
   currentlyFlushingRenderState = null;
 
+  const lateStylesheets = renderState.lateStylesheets;
+  if (lateStylesheets !== null) {
+    lateStylesheets.forEach(stylesheet =>
+      hoistableState.stylesheets.add(stylesheet),
+    );
+  }
+
   // Determine if this boundary has stylesheets that need to be awaited upon completion
   hoistableState.stylesheets.forEach(hasStylesToHoist);
 
@@ -5385,8 +5466,8 @@ function preloadLateStyle(this: Destination, stylesheet: StylesheetResource) {
 }
 
 function preloadLateStyles(this: Destination, styleQueue: StyleQueue) {
+  // They stay in here, because other boundaries can need them later.
   styleQueue.sheets.forEach(preloadLateStyle, this);
-  styleQueue.sheets.clear();
 }
 
 const blockingRenderChunkStart = '<link rel="expect" href="#';
@@ -6523,16 +6604,8 @@ function preinitStyle(
       // We are going to create this resource now so it is marked as Exists
       resumableState.styleResources[key] = EXISTS;
 
-      // If this is the first time we've encountered this precedence we need
-      // to create a StyleQueue
       if (!styleQueue) {
-        styleQueue = {
-          precedence: escapeTextForBrowser(precedence),
-          rules: [] as Array<string>,
-          hrefs: [] as Array<string>,
-          sheets: new Map() as Map<string, StylesheetResource>,
-        };
-        renderState.styles.set(precedence, styleQueue);
+        styleQueue = getStyleQueue(renderState, precedence);
       }
 
       const resource = {

@@ -1,0 +1,223 @@
+{
+  "apollo": {
+    "tests": 1092,
+    "failed": [
+      "src/react/ssr/__tests__/prerenderStatic.test.tsx > prerender: AbortSignal times out during render - can be resumed with `resumeAndPrerender`",
+      "src/react/ssr/__tests__/prerenderStatic.test.tsx > real-life kitchen sink use case with prerender and `useSuspenseQuery`",
+      "src/react/ssr/__tests__/prerenderStatic.test.tsx > real-life kitchen sink use case with prerenderToNodeStream and `useSuspenseQuery`"
+    ]
+  },
+  "ariakit": {
+    "tests": 2255,
+    "failed": []
+  },
+  "base-ui": {
+    "tests": 14725,
+    "failed": []
+  },
+  "base-ui in Chromium": {
+    "tests": 13838,
+    "failed": []
+  },
+  "base-ui in Chromium, production": {
+    "tests": 10,
+    "failed": []
+  },
+  "downshift": {
+    "tests": 1112,
+    "failed": [
+      "src/__tests__/downshift.get-button-props.js > getToggleButtonProps returns all given props",
+      "src/__tests__/downshift.get-menu-props.js > using a composite component and calling getMenuProps without a refKey results in an error",
+      "src/__tests__/downshift.get-root-props.js > renders fine when rendering a composite component that uses refs forwarding"
+    ]
+  },
+  "floating-ui": {
+    "tests": 292,
+    "failed": []
+  },
+  "headless-ui": {
+    "tests": 1093,
+    "failed": [
+      "packages/@headlessui-react/src/components/transition/transition.test.tsx > Setup API nested should yell at us when we forgot to forward a ref on the Transition component",
+      "packages/@headlessui-react/src/components/transition/transition.test.tsx > Setup API nested should yell at us when we forgot to forward the ref on one of the Transition.Child components",
+      "packages/@headlessui-react/src/components/transition/transition.test.tsx > Setup API shallow should yell at us when we forget to forward the ref when using a render prop"
+    ]
+  },
+  "hello-pangea-dnd": {
+    "tests": 1312,
+    "failed": [
+      "test/unit/health/drop-dev-warnings-for-prod.spec.ts > should contain warnings in development",
+      "test/unit/health/drop-dev-warnings-for-prod.spec.ts > should not contain warnings in production",
+      "test/unit/integration/server-side-rendering/server-rendering.spec.tsx > should support rendering to a string",
+      "test/unit/integration/server-side-rendering/server-rendering.spec.tsx > should support rendering to static markup",
+      "test/unit/view/drag-drop-context/content-security-protection-nonce.spec.tsx > should insert nonce into style tag"
+    ]
+  },
+  "jotai": {
+    "tests": 445,
+    "failed": []
+  },
+  "lexical": {
+    "tests": 338,
+    "failed": []
+  },
+  "lexical in Chromium": {
+    "tests": 5,
+    "failed": []
+  },
+  "motion": {
+    "tests": 805,
+    "failed": [
+      "packages/framer-motion/src/components/AnimatePresence/__tests__/AnimatePresence.test.tsx > AnimatePresence Animates a component back in if it's re-added before animating out",
+      "packages/framer-motion/src/components/AnimatePresence/__tests__/AnimatePresence.test.tsx > AnimatePresence when: afterChildren fires correctly",
+      "packages/framer-motion/src/motion/__tests__/animate-prop.test.tsx > animate prop as object fires onAnimationStart when animation begins",
+      "packages/framer-motion/src/motion/__tests__/animate-prop.test.tsx > animate prop as object mount animation doesn't run if `initial={false}`",
+      "packages/framer-motion/src/motion/__tests__/custom-non-dom-ref.test.tsx > motion.create() wrapping a custom component with a non-DOM ref throws an actionable invariant when the ref isn't an element",
+      "packages/framer-motion/src/motion/__tests__/transition-keyframes.test.tsx > keyframes transition if initial={false}, take state of final keyframe",
+      "packages/framer-motion/src/motion/__tests__/variant.test.tsx > animate prop as variant fires onAnimationStart when animation begins",
+      "packages/framer-motion/src/motion/__tests__/variant.test.tsx > animate prop as variant when: afterChildren works correctly",
+      "packages/framer-motion/src/motion/utils/__tests__/use-motion-ref.test.tsx > useMotionRef should call cleanup function on unmount when ref returns one (React 19)",
+      "packages/framer-motion/src/motion/utils/__tests__/use-motion-ref.test.tsx > useMotionRef should call external ref callback with element on mount",
+      "packages/framer-motion/src/motion/utils/__tests__/use-motion-ref.test.tsx > useMotionRef should work with forwardRef components"
+    ]
+  },
+  "mui": {
+    "tests": 7844,
+    "failed": [
+      "packages/mui-material/src/Button/Button.test.js > (the whole file)",
+      "packages/mui-material/src/InputBase/InputBase.test.js > (the whole file)",
+      "packages/mui-material/src/InputLabel/InputLabel.test.js > (the whole file)"
+    ]
+  },
+  "mui in Chromium": {
+    "tests": 7248,
+    "failed": [
+      "packages/mui-lab/src/Masonry/Masonry.test.js > <Masonry /> render should render with correct default styles"
+    ]
+  },
+  "radix": {
+    "tests": 531,
+    "failed": []
+  },
+  "react-aria": {
+    "tests": 7849,
+    "failed": [
+      "packages/@adobe/react-spectrum/test/datepicker/DatePicker.test.js > DatePicker calendar popover should display a time field when a CalendarDateTime value is used",
+      "packages/@adobe/react-spectrum/test/datepicker/DatePicker.test.js > DatePicker calendar popover should not throw error when deleting values from time field when CalendarDateTime value is used",
+      "packages/@adobe/react-spectrum/test/datepicker/DateRangePicker.test.js > DateRangePicker calendar popover should display time fields when a CalendarDateTime value is used",
+      "packages/@adobe/react-spectrum/test/datepicker/DateRangePicker.test.js > DateRangePicker labeling should have selected range description with a time",
+      "packages/@adobe/react-spectrum/test/dialog/DialogTrigger.test.js > DialogTrigger should not try to restore focus to the outer dialog when the inner dialog opens",
+      "packages/@adobe/react-spectrum/test/list/ListView.test.js > (the whole file)",
+      "packages/@adobe/react-spectrum/test/list/ListViewDnd.test.js > (the whole file)",
+      "packages/@adobe/react-spectrum/test/table/Table.test.js > (the whole file)",
+      "packages/@adobe/react-spectrum/test/table/TableNestedRows.test.js > (the whole file)",
+      "packages/@adobe/react-spectrum/test/table/TreeGridTable.test.tsx > (the whole file)"
+    ]
+  },
+  "react-hook-form": {
+    "tests": 2070,
+    "failed": []
+  },
+  "react-pdf": {
+    "tests": 125,
+    "failed": [
+      "packages/renderer/tests/debug.test.jsx >  debug should not render debug if false passed",
+      "packages/renderer/tests/debug.test.jsx >  debug should not render debug if undefined passed",
+      "packages/renderer/tests/debug.test.jsx >  debug should show origin pointer",
+      "packages/renderer/tests/debug.test.jsx >  debug should show paddings and margins",
+      "packages/renderer/tests/debug.test.jsx >  debug should show size of Text component",
+      "packages/renderer/tests/emoji.test.jsx >  emoji should support Unicode 13.0 emoji",
+      "packages/renderer/tests/emoji.test.jsx >  emoji should support builder function",
+      "packages/renderer/tests/link.test.jsx >  Link should render TEXT component",
+      "packages/renderer/tests/link.test.jsx >  Link should render text",
+      "packages/renderer/tests/namedDestinations.test.jsx >  named destinations should visually match snapshot",
+      "packages/renderer/tests/pageWrap.test.jsx >  pageWrap should match snapshot",
+      "packages/renderer/tests/resume.test.jsx >  resume should match snapshot",
+      "packages/renderer/tests/svg.test.jsx >  Svg should render Chart",
+      "packages/renderer/tests/svg.test.jsx >  Svg should render Chart2",
+      "packages/renderer/tests/svg.test.jsx >  Svg should render Tspan component",
+      "packages/renderer/tests/text.test.jsx >  text should hyphenate text with soft hyphen",
+      "packages/renderer/tests/text.test.jsx >  text should match snapshot",
+      "packages/renderer/tests/text.test.jsx >  text should support verticalAlign super and sub",
+      "packages/renderer/tests/text.test.jsx >  text should wrap CJK text at character boundaries",
+      "packages/renderer/tests/text.test.jsx >  text should wrap mixed CJK and Latin text"
+    ]
+  },
+  "react-prosemirror in Chromium": {
+    "tests": 187,
+    "failed": []
+  },
+  "react-query": {
+    "tests": 449,
+    "failed": []
+  },
+  "react-redux": {
+    "tests": 145,
+    "failed": []
+  },
+  "react-router": {
+    "tests": 3392,
+    "failed": []
+  },
+  "react-spring": {
+    "tests": 281,
+    "failed": []
+  },
+  "react-three-fiber": {
+    "tests": 283,
+    "failed": []
+  },
+  "react-virtual": {
+    "tests": 16,
+    "failed": []
+  },
+  "react-virtual in Chromium, production": {
+    "tests": 74,
+    "failed": []
+  },
+  "react-window": {
+    "tests": 321,
+    "failed": []
+  },
+  "slate": {
+    "tests": 420,
+    "failed": []
+  },
+  "swr": {
+    "tests": 393,
+    "failed": [
+      "test/use-swr-fetcher.test.tsx > useSWR - fetcher should use the latest fetcher reference with the suspense mode when the key has been changed",
+      "test/use-swr-infinite-preload.test.tsx > useSWRInfinite - preload preload the fetcher function with the suspense mode",
+      "test/use-swr-infinite.test.tsx > useSWRInfinite should update the getKey reference with the suspense mode",
+      "test/use-swr-preload.test.tsx > useSWR - preload avoid suspense waterfall by prefetching the resources",
+      "test/use-swr-preload.test.tsx > useSWR - preload preload the fetcher function with the suspense mode",
+      "test/use-swr-promise.test.tsx > useSWR - promise should allow passing promises as fallback",
+      "test/use-swr-promise.test.tsx > useSWR - promise should allow passing promises as fallbackData",
+      "test/use-swr-promise.test.tsx > useSWR - promise should handle errors with fallback promises",
+      "test/use-swr-promise.test.tsx > useSWR - promise should handle same fallback promise that is already pending",
+      "test/use-swr-promise.test.tsx > useSWR - promise should suspend when resolving the fallback promise",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should avoid unnecessary re-renders",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should only render fallback once when `keepPreviousData` is set to true",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should pause when key changes",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should render correctly when key changes (but with same response data)",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should render correctly when key changes (from null to valid key)",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should render fallback",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should render multiple SWR fallbacks",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should return `undefined` data for falsy key",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should throw errors",
+      "test/use-swr-suspense.test.tsx > useSWR - suspense should work for non-promises"
+    ]
+  },
+  "tanstack-router": {
+    "tests": 1036,
+    "failed": []
+  },
+  "testing-library": {
+    "tests": 251,
+    "failed": []
+  },
+  "zustand": {
+    "tests": 298,
+    "failed": []
+  }
+}

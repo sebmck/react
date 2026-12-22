@@ -69,36 +69,31 @@ function getExpectedOptions(
   propValue: any,
 ): Set<HTMLOptionElement> {
   const expected: Set<HTMLOptionElement> = new Set();
+  const values = new Set(
+    (propValue == null
+      ? []
+      : multiple
+        ? Array.from(propValue)
+        : [propValue]
+    ).map(value => toString(getToStringValue(value))),
+  );
   const options = node.options;
-  if (multiple) {
-    const values: Set<string> = new Set();
-    if (propValue != null) {
-      for (let i = 0; i < propValue.length; i++) {
-        values.add(toString(getToStringValue(propValue[i])));
-      }
-    }
-    for (let i = 0; i < options.length; i++) {
-      if (values.has(options[i].value)) {
-        expected.add(options[i]);
-      }
-    }
-    return expected;
-  }
-  const value =
-    propValue == null ? null : toString(getToStringValue(propValue));
   let firstEnabled = null;
   for (let i = 0; i < options.length; i++) {
-    if (options[i].value === value) {
-      expected.add(options[i]);
-      return expected;
+    const option = options[i];
+    if (values.has(option.value)) {
+      expected.add(option);
+      if (!multiple) {
+        return expected;
+      }
     }
-    if (firstEnabled === null && !options[i].disabled) {
-      firstEnabled = options[i];
+    if (firstEnabled === null && !option.disabled) {
+      firstEnabled = option;
     }
   }
   // A dropdown always shows an option. A list, which is what a select with a size
   // looks like, can have none that's selected.
-  if (firstEnabled !== null && !(node.size > 1)) {
+  if (firstEnabled !== null && !multiple && !(node.size > 1)) {
     expected.add(firstEnabled);
   }
   return expected;
@@ -110,14 +105,11 @@ const knownOptions: WeakMap<
   Set<HTMLOptionElement>,
 > = new WeakMap();
 
-function updateOptions(
+function selectOptions(
   node: HTMLSelectElement,
-  multiple: boolean,
-  propValue: any,
-  setDefaultSelected: boolean,
+  expected: Set<HTMLOptionElement>,
 ) {
   const options = node.options;
-  const expected = getExpectedOptions(node, multiple, propValue);
   knownOptions.set(node, expected);
   for (let i = 0; i < options.length; i++) {
     const option = options[i];
@@ -125,14 +117,29 @@ function updateOptions(
     if (option.selected !== selected) {
       option.selected = selected;
     }
-    if (
-      setDefaultSelected &&
-      selected &&
-      (multiple || option.value === toString(getToStringValue(propValue)))
-    ) {
-      option.defaultSelected = true;
-    }
   }
+}
+
+function updateDefaultOptions(
+  node: HTMLSelectElement,
+  multiple: boolean,
+  defaultValue: any,
+  keepSelection: boolean,
+) {
+  const options = Array.from(node.options);
+  const expected = getExpectedOptions(node, multiple, defaultValue);
+  const selection = keepSelection
+    ? new Set(options.filter(option => option.selected))
+    : expected;
+  // This comes first, because it can change what's selected.
+  options.forEach(option => {
+    option.defaultSelected =
+      expected.has(option) &&
+      (multiple ||
+        (defaultValue != null &&
+          option.value === toString(getToStringValue(defaultValue))));
+  });
+  selectOptions(node, selection);
 }
 
 /**
@@ -257,10 +264,10 @@ export function initSelect(
   const node: HTMLSelectElement = element as any;
   node.multiple = !!multiple;
   if (value != null) {
-    updateOptions(node, !!multiple, value, false);
+    selectOptions(node, getExpectedOptions(node, !!multiple, value));
     observeOptions(node);
   } else if (defaultValue != null) {
-    updateOptions(node, !!multiple, defaultValue, true);
+    updateDefaultOptions(node, !!multiple, defaultValue, false);
   }
 }
 
@@ -312,16 +319,19 @@ export function updateSelect(
       toString(getToStringValue(value)) !==
         toString(getToStringValue(lastProps.value));
     if (!isChanging(node, hasNewValue)) {
-      updateOptions(node, !!multiple, value, false);
+      selectOptions(node, getExpectedOptions(node, !!multiple, value));
     }
     observeOptions(node);
-  } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {
-    // For simplicity, reapply `defaultValue` if `multiple` is toggled.
-    if (defaultValue != null) {
-      updateOptions(node, !!multiple, defaultValue, true);
-    } else {
-      // Revert the select back to its default unselected state.
-      updateOptions(node, !!multiple, multiple ? [] : '', false);
+  } else if (lastProps !== null) {
+    const hasNewMultiple = !!lastProps.multiple !== !!multiple;
+    if (
+      hasNewMultiple ||
+      toString(getToStringValue(defaultValue)) !==
+        toString(getToStringValue(lastProps.defaultValue))
+    ) {
+      // A new default is what a reset of the form gives. It's not selected before
+      // that, unless `multiple` is toggled.
+      updateDefaultOptions(node, !!multiple, defaultValue, !hasNewMultiple);
     }
   }
 }

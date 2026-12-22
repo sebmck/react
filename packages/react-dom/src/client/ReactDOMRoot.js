@@ -16,6 +16,7 @@ import {
   queueExplicitHydrationTarget,
 } from 'react-dom-bindings/src/events/ReactDOMEventReplaying';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
+import noop from 'shared/noop';
 import {
   enableDefaultTransitionIndicator,
   enableSuspenseThrottleConfig,
@@ -170,7 +171,9 @@ function readRootOptions(options: any) {
     onUncaughtError = defaultOnUncaughtError,
     onCaughtError = defaultOnCaughtError,
     onRecoverableError = defaultOnRecoverableError,
-    onDefaultTransitionIndicator = defaultOnDefaultTransitionIndicator,
+    onDefaultTransitionIndicator = enableDefaultTransitionIndicator
+      ? defaultOnDefaultTransitionIndicator
+      : noop,
     formState = null,
   } = options || {};
   return {
@@ -181,7 +184,7 @@ function readRootOptions(options: any) {
     onRecoverableError,
     onDefaultTransitionIndicator: enableDefaultTransitionIndicator
       ? onDefaultTransitionIndicator
-      : defaultOnDefaultTransitionIndicator,
+      : noop,
     formState,
   };
 }

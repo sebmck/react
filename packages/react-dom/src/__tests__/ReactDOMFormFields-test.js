@@ -43,6 +43,13 @@ describe('ReactDOMFormFields', () => {
 
   const find = id => container.querySelector('#' + id);
 
+  // `root` has the other one already.
+  function replaceContainer() {
+    document.body.removeChild(container);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  }
+
   function typeText(node, value) {
     // Like a person, so without the setter that React follows.
     Object.getOwnPropertyDescriptor(
@@ -1190,5 +1197,518 @@ describe('ReactDOMFormFields', () => {
       window.dispatchEvent(new Event('pageshow'));
     });
     expect(log).toEqual([]);
+  });
+
+  it('shows the value of the props if the HTML has another one', async () => {
+    const App = ({value}) => (
+      <>
+        <input
+          id="text"
+          value={value}
+          onChange={e => log.push(e.target.value)}
+        />
+        <input id="hidden" type="hidden" value={value} />
+        <input id="uncontrolled" defaultValue={value} />
+        <input id="checkbox" type="checkbox" value={value} />
+        <textarea id="textarea" value={value} onChange={() => {}} />
+        <textarea id="uncontrolled-textarea" defaultValue={value} />
+      </>
+    );
+    replaceContainer();
+    container.innerHTML = ReactDOMServer.renderToString(<App value="server" />);
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App value="client" />);
+    });
+    expect(
+      Array.from(container.children, field => [field.id, field.value]),
+    ).toEqual([
+      ['text', 'client'],
+      ['hidden', 'client'],
+      ['uncontrolled', 'client'],
+      ['checkbox', 'client'],
+      ['textarea', 'client'],
+      ['uncontrolled-textarea', 'client'],
+    ]);
+    expect(find('hidden').getAttribute('value')).toBe('client');
+
+    // Nobody changed anything yet, and what was in the HTML is a change now.
+    expect(log).toEqual([]);
+    await act(() => typeText(find('text'), 'server'));
+    expect(log).toEqual(['server']);
+    expect(find('text').value).toBe('client');
+  });
+
+  it('resets a checkbox to the props if the HTML has something else', async () => {
+    const App = ({checked}) => (
+      <form>
+        <input
+          id="checkbox"
+          type="checkbox"
+          defaultChecked={checked}
+          suppressHydrationWarning={true}
+        />
+      </form>
+    );
+    replaceContainer();
+    container.innerHTML = ReactDOMServer.renderToString(
+      <App checked={false} />,
+    );
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App checked={true} />);
+    });
+    await act(() => container.firstChild.reset());
+    expect(find('checkbox').checked).toBe(true);
+  });
+
+  it('calls the reset function of a form if a library replaced it', async () => {
+    const form = React.createRef();
+    await act(() =>
+      root.render(
+        <form ref={form} action={() => {}}>
+          <input id="text" />
+        </form>,
+      ),
+    );
+    const {reset} = form.current;
+    form.current.reset = function () {
+      log.push('reset');
+      reset.call(this);
+    };
+    find('text').value = 'typed';
+    await act(() => form.current.requestSubmit());
+    expect(log).toEqual(['reset']);
+    expect(find('text').value).toBe('');
+  });
+
+  // https://github.com/react/react/issues/26998
+  it.each(['input', 'textarea'])(
+    'calls onChange if the %s shows a default that changed',
+    async Type => {
+      const onChange = event => log.push(event.target.value);
+      const render = defaultValue =>
+        act(() =>
+          root.render(
+            <Type id="field" defaultValue={defaultValue} onChange={onChange} />,
+          ),
+        );
+      await render('');
+      await render('new');
+      expect(find('field').value).toBe('new');
+      await act(() => typeText(find('field'), ''));
+      expect(log).toEqual(['']);
+      // Now it doesn't show the default anymore.
+      await render('newer');
+      expect(find('field').value).toBe('');
+      await act(() => typeText(find('field'), 'x'));
+      expect(log).toEqual(['', 'x']);
+    },
+  );
+
+  // https://github.com/react/react/issues/29036
+  it('calls onChange if another listener changes the value first', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      return (
+        <input
+          id="field"
+          value={value}
+          onChange={event => {
+            log.push(event.target.value);
+            setValue(event.target.value);
+          }}
+        />
+      );
+    }
+    await act(() => root.render(<App />));
+    const node = find('field');
+    node.addEventListener('input', () => {
+      node.value = node.value.replace(/\D/g, '');
+      // This is the second change of the same event.
+      node.value = node.value && '+' + node.value;
+    });
+    await act(() => typeText(node, '1'));
+    expect(log).toEqual(['+1']);
+    expect(node.value).toBe('+1');
+    // The listener undoes this, so nothing changed.
+    await act(() => typeText(node, '+1a'));
+    expect(log).toEqual(['+1']);
+    await act(() => node.dispatchEvent(new Event('change', {bubbles: true})));
+    expect(log).toEqual(['+1']);
+    await act(() => typeText(node, '+12'));
+    expect(log).toEqual(['+1', '+12']);
+  });
+
+  it('does not call onChange if a script sets a value and dispatches an event', async () => {
+    await act(() =>
+      root.render(<input id="field" onChange={() => log.push('change')} />),
+    );
+    await act(() => {
+      find('field').value = 'a';
+      find('field').dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    expect(log).toEqual([]);
+  });
+
+  it.each(['an action', 'a button', 'a script'])(
+    'keeps what is in an <output> if %s resets the form',
+    async how => {
+      let setCount;
+      function App() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return (
+          <form id="form" action={how === 'an action' ? () => {} : undefined}>
+            <output id="output" form="form">
+              {count % 2 === 0 ? <b>even</b> : null}
+              {count}/{10}
+            </output>
+            <output id="text">{'text ' + count}</output>
+            <button
+              id="button"
+              type={how === 'an action' ? 'submit' : 'reset'}
+            />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const output = find('output');
+      const nodes = Array.from(output.childNodes);
+      for (let i = 1; i < 4; i++) {
+        await act(() =>
+          how === 'a script' ? find('form').reset() : find('button').click(),
+        );
+        if (how !== 'an action') {
+          jest.runAllTimers();
+        }
+        expect(output.outerHTML).toContain('form="form"');
+        await act(() => setCount(i));
+        expect(output.textContent).toBe(
+          (i % 2 === 0 ? 'even' : '') + i + '/10',
+        );
+        expect(find('text').textContent).toBe('text ' + i);
+        expect(output.lastChild).toBe(nodes[3]);
+      }
+    },
+  );
+
+  it('keeps the text of a component in an <output> if the form is reset', async () => {
+    function Text({value}) {
+      return value;
+    }
+    const render = value =>
+      root.render(
+        <form id="form">
+          <output id="output">
+            <Text value={value} />
+          </output>
+        </form>,
+      );
+    await act(() => render('first'));
+    const text = find('output').firstChild;
+    find('form').reset();
+    jest.runAllTimers();
+    await act(() => render('second'));
+    expect(find('output').firstChild).toBe(text);
+    expect(find('output').textContent).toBe('second');
+  });
+
+  it('finds an <output> in the form while onReset is called', async () => {
+    await act(() =>
+      root.render(
+        <form
+          id="form"
+          onReset={event => log.push(event.target.elements.sum.textContent)}>
+          <output name="sum">
+            {1} + {2}
+          </output>
+        </form>,
+      ),
+    );
+    find('form').reset();
+    expect(log).toEqual(['1 + 2']);
+    jest.runAllTimers();
+    expect(find('form').elements.sum.outerHTML).toBe(
+      '<output name="sum">1 + 2</output>',
+    );
+  });
+
+  describe('if a handler renders before onChange is called', () => {
+    let element;
+    let setState;
+
+    // Renders two fields inside of a parent. The handlers get a function that renders
+    // everything again right away, without another state of the fields.
+    async function renderFields(getParentProps, getFieldProps = () => ({})) {
+      function App() {
+        const [count, setCount] = React.useState(0);
+        const [state, _setState] = React.useState({box: false, text: 'a'});
+        setState = change => _setState(old => ({...old, ...change}));
+        const update = () => ReactDOM.flushSync(() => setCount(n => n + 1));
+        return (
+          <div data-count={count} {...getParentProps(update)}>
+            <input
+              id="box"
+              type="checkbox"
+              checked={state.box}
+              onChange={e => {
+                log.push(e.target.checked);
+                setState({box: e.target.checked});
+              }}
+              {...getFieldProps(update)}
+            />
+            <input
+              id="text"
+              value={state.text}
+              onChange={e => {
+                log.push(e.target.value);
+                setState({text: e.target.value});
+              }}
+              {...getFieldProps(update)}
+            />
+            <input id="other" onFocus={update} />
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+    }
+
+    beforeEach(() => {
+      element = container;
+    });
+
+    const get = id => element.querySelector('#' + id);
+    const click = () =>
+      act(() => {
+        get('box').dispatchEvent(
+          new MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          }),
+        );
+      });
+    const type = text => act(() => typeText(get('text'), text));
+    const read = () => [get('box').checked, get('text').value];
+
+    it('keeps the change in a shadow root', async () => {
+      element = container.attachShadow({mode: 'open'});
+      root = ReactDOMClient.createRoot(element);
+      await renderFields(update => ({onClick: update, onInput: update}));
+      await click();
+      await type('ab');
+      expect(log).toEqual([true, 'ab']);
+      expect(read()).toEqual([true, 'ab']);
+    });
+
+    it('keeps the change if the handler causes another event', async () => {
+      await renderFields(() => ({onClick: () => get('other').focus()}));
+      await click();
+      expect(log).toEqual([true]);
+      expect(read()).toEqual([true, 'a']);
+    });
+
+    // An app that rejects a letter puts the caret back, or measures the field.
+    // https://github.com/react/react/issues/31358
+    it('writes the state before layout effects if onChange rejects a change', async () => {
+      function App() {
+        const [count, setCount] = React.useState(0);
+        const onChange = () => setCount(count + 1);
+        React.useLayoutEffect(() => {
+          log.push([
+            get('box').checked,
+            get('text').value,
+            get('select').value,
+          ]);
+          if (count > 0) {
+            get('text').setSelectionRange(2, 2);
+          }
+        });
+        return (
+          <div data-count={count}>
+            <input
+              id="box"
+              type="checkbox"
+              checked={false}
+              onChange={onChange}
+            />
+            <textarea id="text" value="1234" onChange={onChange} />
+            <select id="select" value="a" onChange={onChange}>
+              <option>a</option>
+              <option>b</option>
+            </select>
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      await click();
+      await type('12x34');
+      expect(get('text').selectionStart).toBe(2);
+      await act(() => {
+        get('select').value = 'b';
+        get('select').dispatchEvent(new Event('change', {bubbles: true}));
+      });
+      const state = [false, '1234', 'a'];
+      expect(log).toEqual([state, state, state, state]);
+    });
+
+    it('writes the state if onChange renders right away', async () => {
+      await renderFields(
+        update => ({onInput: update}),
+        update => ({
+          onChange(event) {
+            log.push(event.target.value);
+            update();
+            log.push(event.target.value);
+            event.target.setSelectionRange(0, 0);
+          },
+        }),
+      );
+      await type('ab');
+      expect(log).toEqual(['ab', 'a']);
+      expect(get('text').selectionStart).toBe(0);
+    });
+
+    it('shows the state if it stays the same', async () => {
+      const parentProps = update => ({onClick: update, onInput: update});
+      await renderFields(parentProps, () => ({onChange() {}}));
+      await click();
+      await type('ab');
+      expect(read()).toEqual([false, 'a']);
+      await renderFields(parentProps, () => ({
+        onChange: undefined,
+        readOnly: true,
+      }));
+      await click();
+      await type('ab');
+      expect(read()).toEqual([false, 'a']);
+    });
+
+    it('shows the state if the click is prevented', async () => {
+      await renderFields(update => ({
+        onClick(event) {
+          update();
+          event.preventDefault();
+          update();
+        },
+      }));
+      for (let i = 0; i < 2; i++) {
+        await click();
+        jest.runAllTimers();
+        expect(read()).toEqual([false, 'a']);
+      }
+      expect(log).toEqual([]);
+    });
+
+    it('shows the state if the handlers throw', async () => {
+      const onError = event => event.preventDefault();
+      window.addEventListener('error', onError);
+      const fail = () => {
+        throw new Error('fail');
+      };
+      try {
+        await renderFields(
+          update => ({
+            onClick() {
+              update();
+              fail();
+            },
+          }),
+          () => ({onChange: fail}),
+        );
+        // Both errors are reported.
+        await expect(click).rejects.toMatchObject({errors: {length: 2}});
+        expect(read()).toEqual([false, 'a']);
+        await act(() => setState({box: true}));
+        expect(read()).toEqual([true, 'a']);
+      } finally {
+        window.removeEventListener('error', onError);
+      }
+    });
+
+    it('shows the state if a listener is not a function', async () => {
+      const onError = event => event.preventDefault();
+      window.addEventListener('error', onError);
+      try {
+        await renderFields(() => ({onChange: 'invalid'}));
+        assertConsoleErrorDev([
+          'Expected `onChange` listener to be a function, instead got a value of `string` type.\n' +
+            '    in div (at **)\n' +
+            '    in App (at **)',
+        ]);
+        await expect(click).rejects.toThrow(
+          'Expected `onChange` listener to be',
+        );
+        expect(read()).toEqual([false, 'a']);
+        // Nothing waits for onChange anymore.
+        await act(() => {
+          get('box').checked = true;
+          setState({text: 'b'});
+        });
+        expect(read()).toEqual([false, 'b']);
+      } finally {
+        window.removeEventListener('error', onError);
+      }
+    });
+
+    it('shows the state if a handler stops the event', async () => {
+      await renderFields(update => ({
+        onInputCapture(event) {
+          update();
+          event.stopPropagation();
+        },
+      }));
+      await type('ab');
+      jest.runAllTimers();
+      expect(log).toEqual([]);
+      expect(read()).toEqual([false, 'a']);
+    });
+
+    it('writes another state of the handler right away', async () => {
+      await renderFields(update => ({
+        onInput() {
+          ReactDOM.flushSync(() => setState({text: 'other'}));
+          log.push(get('text').value);
+          update();
+        },
+      }));
+      await type('ab');
+      expect(log).toEqual(['other', 'other']);
+      expect(read()).toEqual([false, 'other']);
+    });
+
+    it('checks the right radio buttons in two forms with the same name', async () => {
+      function App() {
+        const [count, setCount] = React.useState(0);
+        const [choice, setChoice] = React.useState('1');
+        return (
+          <div
+            data-count={count}
+            onClick={() => ReactDOM.flushSync(() => setCount(n => n + 1))}>
+            {['x', 'y'].map(form => (
+              <form key={form}>
+                {['1', '2'].map(option => (
+                  <input
+                    key={option}
+                    id={form + option}
+                    type="radio"
+                    name="choice"
+                    checked={choice === option}
+                    onChange={() => setChoice(option)}
+                  />
+                ))}
+              </form>
+            ))}
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(() => get('x2').click());
+      expect(['x1', 'x2', 'y1', 'y2'].map(id => get(id).checked)).toEqual([
+        false,
+        true,
+        false,
+        true,
+      ]);
+    });
   });
 });

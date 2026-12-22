@@ -1771,6 +1771,11 @@ function commitMutationEffectsOnFiber(
     }
     case HostSingleton: {
       if (supportsSingletons) {
+        if (flags & ContentReset) {
+          // Before its new children are added.
+          commitHostResetTextContent(finishedWork);
+          finishedWork.flags &= ~ContentReset;
+        }
         recursivelyTraverseMutationEffects(root, finishedWork, lanes);
         commitReconciliationEffects(finishedWork, lanes);
         if (flags & Ref) {

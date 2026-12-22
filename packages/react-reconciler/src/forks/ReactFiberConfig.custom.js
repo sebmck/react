@@ -208,7 +208,7 @@ export const isViewTransitionEnabledInPersistenceMode =
 // -------------------
 export const isSuspenseInstancePending = $$$config.isSuspenseInstancePending;
 // Optional, for renderers that can hydrate before everything is there.
-export const getEndOfLoadingHTML =
+export const getEndOfLoadingHTML: (instance: any) => any =
   $$$config.getEndOfLoadingHTML || (() => null);
 export const waitForHTML = $$$config.waitForHTML;
 export const isSuspenseInstanceFallback = $$$config.isSuspenseInstanceFallback;

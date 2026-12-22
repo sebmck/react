@@ -1417,6 +1417,28 @@ body {
     );
   });
 
+  it('keeps texts apart if there is a title between them', async () => {
+    const app = (
+      <div>
+        {'before'}
+        <title>Title</title>
+        {'after'}
+      </div>
+    );
+    await act(() => {
+      renderToPipeableStream(app).pipe(writable);
+    });
+    expect(container.querySelector('div').textContent).toBe('beforeafter');
+    const errors = [];
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        errors.push(error.message);
+      },
+    });
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+  });
+
   it('hoists late stylesheets the correct precedence', async () => {
     function PresetPrecedence() {
       ReactDOM.preinit('preset', {as: 'style', precedence: 'preset'});
@@ -5769,6 +5791,118 @@ body {
     });
   });
 
+  it('adds the stylesheets of a fallback that replaces an error', async () => {
+    function Throws() {
+      throw new Error('Oops');
+    }
+    await act(() => {
+      renderToPipeableStream(
+        <html>
+          <body>
+            <Suspense fallback="loading...">
+              <BlockedOn value="content">
+                <Suspense
+                  fallback={
+                    <>
+                      <link
+                        rel="stylesheet"
+                        href="fallback"
+                        precedence="default"
+                      />
+                      <div>fallback</div>
+                    </>
+                  }>
+                  <Throws />
+                </Suspense>
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>,
+        {onError() {}},
+      ).pipe(writable);
+    });
+    await act(() => resolveText('content'));
+    expect(
+      document.querySelector('link[rel="stylesheet"][href="fallback"]'),
+    ).not.toBe(null);
+    expect(document.body.textContent).toContain('loading...');
+    await act(() => loadStylesheets());
+    assertLog(['load stylesheet: fallback']);
+    expect(getMeaningfulChildren(document.body)[0]).toEqual(
+      <div>fallback</div>,
+    );
+  });
+
+  it('waits for a stylesheet that another boundary was the first to need', async () => {
+    await act(() => {
+      renderToPipeableStream(
+        <html>
+          <body>
+            <Suspense fallback="loading A">
+              <BlockedOn value="A1">
+                <link rel="stylesheet" href="shared" precedence="default" />
+              </BlockedOn>
+              <BlockedOn value="A2">A</BlockedOn>
+            </Suspense>
+            <Suspense fallback="loading B">
+              <BlockedOn value="B">
+                <link rel="stylesheet" href="shared" precedence="default" />
+                <div>B</div>
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>,
+      ).pipe(writable);
+    });
+    // The first boundary only preloads it.
+    await act(() => resolveText('A1'));
+    await act(() => resolveText('B'));
+    expect(
+      document.querySelector('link[rel="stylesheet"][href="shared"]'),
+    ).not.toBe(null);
+    expect(document.body.textContent).toContain('loading B');
+    await act(() => loadStylesheets());
+    assertLog(['load stylesheet: shared']);
+    expect(document.body.textContent).toContain('loading A');
+    expect(document.body.textContent).not.toContain('loading B');
+  });
+
+  it('waits for a stylesheet that is added late to a fallback', async () => {
+    function Throws() {
+      throw new Error('Oops');
+    }
+    await act(() => {
+      renderToPipeableStream(
+        <html>
+          <body>
+            <Suspense fallback="loading...">
+              <Suspense
+                fallback={
+                  <BlockedOn value="fallback">
+                    <link rel="stylesheet" href="late" precedence="default" />
+                    <div>fallback</div>
+                  </BlockedOn>
+                }>
+                <Throws />
+              </Suspense>
+              <BlockedOn value="content">content</BlockedOn>
+            </Suspense>
+          </body>
+        </html>,
+        {onError() {}},
+      ).pipe(writable);
+    });
+    await act(() => resolveText('content'));
+    await act(() => resolveText('fallback'));
+    expect(
+      document.querySelector('link[rel="stylesheet"][href="late"]'),
+    ).not.toBe(null);
+    expect(document.body.textContent).toContain('loading...');
+    await act(() => loadStylesheets());
+    assertLog(['load stylesheet: late']);
+    expect(document.body.textContent).not.toContain('loading...');
+  });
+
   it('does not wait for stylesheets of completed fallbacks', async () => {
     function Unblock({value}) {
       resolveText(value);
@@ -8616,6 +8750,49 @@ background-color: green;
       );
     });
 
+    it('adds the styles of a boundary that failed on the server after they were sent', async () => {
+      const css = '.a { color: red; }';
+      let isServer = true;
+      function ThrowsOnServer() {
+        if (isServer) {
+          throw new Error('Oops');
+        }
+        return null;
+      }
+      const app = (
+        <html>
+          <body>
+            <Suspense fallback="loading">
+              <BlockedOn value="first">
+                <div>content</div>
+                <style href="foo" precedence="default">
+                  {css}
+                </style>
+              </BlockedOn>
+              <BlockedOn value="second">
+                <ThrowsOnServer />
+              </BlockedOn>
+            </Suspense>
+          </body>
+        </html>
+      );
+      await act(() => {
+        renderToPipeableStream(app, {onError() {}}).pipe(writable);
+      });
+      await act(() => resolveText('first'));
+      await act(() => resolveText('second'));
+      expect(document.querySelector('style').media).toBe('not all');
+
+      isServer = false;
+      ReactDOMClient.hydrateRoot(document, app, {onRecoverableError() {}});
+      await waitForAll([]);
+      expect(document.body.textContent).toContain('content');
+      const style = document.querySelector(
+        'style[data-href="foo"]:not([media])',
+      );
+      expect(style.textContent).toBe(css);
+    });
+
     it('can emit styles early when a partial boundary flushes', async () => {
       const css = 'body { background-color: red; }';
       await act(() => {
@@ -10441,6 +10618,64 @@ background-color: green;
     assertLog(['load preload: foo', 'load stylesheet: foo']);
     await waitForAll([]);
     expect(containers[0].textContent).toBe('Store: 1 styled');
+  });
+
+  // https://github.com/react/react/issues/31352
+  it('hoists image preloads that only have imageSrcSet', async () => {
+    const links = ['a', 'b'].map(name => (
+      <link
+        key={name}
+        id={name}
+        rel="preload"
+        as="image"
+        imageSrcSet={name + ' 1x'}
+      />
+    ));
+    function App({children}) {
+      return (
+        <html>
+          <head />
+          <body>
+            <div>{children}</div>
+          </body>
+        </html>
+      );
+    }
+    await act(() => {
+      renderToPipeableStream(<App>{links}</App>).pipe(writable);
+    });
+    const [a, b] = document.head.querySelectorAll('link[as=image]');
+    expect([a.id, b.id]).toEqual(['a', 'b']);
+
+    // They find their own elements in any order.
+    const errors = [];
+    const root = ReactDOMClient.hydrateRoot(
+      document,
+      <App>{[links[1], links[0]]}</App>,
+      {onRecoverableError: error => errors.push(error.message)},
+    );
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+    expect(Array.from(document.querySelectorAll('link[as=image]'))).toEqual([
+      a,
+      b,
+    ]);
+
+    root.render(<App>{links[1]}</App>);
+    await waitForAll([]);
+    expect(Array.from(document.querySelectorAll('link[as=image]'))).toEqual([
+      b,
+    ]);
+
+    // Without an image, it stays where it is.
+    root.render(
+      <App>
+        <link rel="preload" as="style" />
+      </App>,
+    );
+    await waitForAll([]);
+    expect(document.querySelectorAll('link[as=image]').length).toBe(0);
+    expect(document.querySelectorAll('div > link').length).toBe(1);
   });
 
   it('moves tags that stream in after the shell into the head', async () => {

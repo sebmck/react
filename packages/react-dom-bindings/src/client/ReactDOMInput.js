@@ -18,13 +18,13 @@ import {
   isCheckable,
   isChanging,
   track,
+  updateDefaultValue,
   trackHydrated,
   updateValueIfChanged,
 } from './inputValueTracking';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 
-import type {ToStringValue} from './ToStringValue';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
 import {queueChangeEvent} from '../events/ReactDOMMissedChanges';
 
@@ -191,14 +191,14 @@ export function updateInput(
       // "0.0" for 0). Mirror what's displayed, like the value setter does.
       // Not redundant with the assignment above: browsers sanitize invalid
       // assigned values to "", in which case we sync the React value below.
-      setDefaultValue(node, getToStringValue(node.value));
+      updateDefaultValue(node, node.value);
     } else {
-      setDefaultValue(node, getToStringValue(value));
+      updateDefaultValue(node, value);
     }
   } else if (defaultValue != null) {
-    setDefaultValue(node, getToStringValue(defaultValue));
+    updateDefaultValue(node, defaultValue);
   } else if (lastProps.defaultValue != null) {
-    node.removeAttribute('value');
+    updateDefaultValue(node, null);
   }
 
   // The checked attribute only changes when it needs
@@ -317,7 +317,15 @@ export function hydrateInput(
       ? 'true'
       : 'false'
     : initialValue;
-  if (trackHydrated(node, knownValue)) {
+  const changed = trackHydrated(
+    node,
+    knownValue,
+    value != null || defaultValue != null ? initialValue : null,
+  );
+  if (node.defaultChecked !== initialChecked) {
+    node.defaultChecked = initialChecked;
+  }
+  if (changed) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);
@@ -373,12 +381,5 @@ export function restoreControlledInputState(element: Element, props: Object) {
       }
       updateValueIfChanged(otherNode);
     }
-  }
-}
-
-function setDefaultValue(node: HTMLInputElement, value: ToStringValue) {
-  const nextValue = toString(value);
-  if (node.defaultValue !== nextValue) {
-    node.defaultValue = nextValue;
   }
 }
