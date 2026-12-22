@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 1:42 PM CST. React issues fixed: 129, +18 unreported, bugs that we found. Bundle size: 1.07× larger (React today 68.8 KB, This branch 73.4 KB). With hydration: 1.14× larger (React today 68.8 KB, This branch 78.6 KB). Memory, 10,000 rows: 2.2× less (React today 21.0 MB, This branch 9.5 MB). Memory, usual page: 1.07× more (React today 2.67 MB, This branch 2.85 MB). Bugs fixed by area: Forms and inputs, 20; Events and elements, 17; Components and hooks, 14; Server Components, 14; Development and tests, 12; Hydration, 11; Rendering on the server, 11; Suspense, lazy and actions, 11; View transitions, 7; Media and resources, 6; Memory, 6. Slower than React today: Update 10,000 components, 1.11× slower. Working on: Don't start a page over while someone types in the same component, being tested; Change a few rows of a long list without fibers, being tested; Need less memory on ordinary pages too, being tested; Send complete HTML, being tested; Hydrate while the HTML is still arriving, being tested; Element templates, being tested; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; One way to update instead of two, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 2:14 PM CST. React issues fixed: 131, +18 unreported, bugs that we found. Bundle size: 1.08× larger (React today 68.8 KB, This branch 74.4 KB). With hydration: 1.17× larger (React today 68.8 KB, This branch 80.2 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 20; Events and elements, 17; Components and hooks, 14; Server Components, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Type into 1 of 1,000 fields, 1.2× slower; Update a store, 1.14× slower; Update 10,000 components, 1.11× slower. Working on: Send complete HTML, being tested; Element templates, being tested; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Make the bundle smaller, being built; An API for DevTools, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -41,19 +41,19 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **Some interrupted pages still start over,** like in React today. That happens if the text that someone types is in the same component as the page. [We're fixing it](#in-progress).
-- **It's larger.** `react-dom/client` is 73.4 KB in an app that only uses `createRoot`, and 78.6 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.5 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **Without `memo`, an interrupted page can still start over,** like in React today. That happens if the text that someone types is in the same component as the page. [Rows with `memo`](#known-gaps) keep what they have.
+- **It's larger.** `react-dom/client` is 74.4 KB in an app that only uses `createRoot`, and 80.2 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.5 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
 [Status](#-status) has the rest.
 
 ### 🚧 What we're working on
 
-1. **Interruptions in real apps.** A page has to continue after typing also if the text is in the same component as the page.
+1. **Real apps.** Everyday things like opening a page have to be at least as fast as today, and the bundle as small.
 2. **The first time.** Opening a page and going to another one have to be at least as fast as today, not only after a warm-up.
 3. **Size.** Simplify the rest of React's source, and get real apps [as small as today](#-es-modules), not only small ones.
 4. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-5. **React's own bugs.** 129 of its [open issues](ISSUES.md) are fixed here so far.
+5. **React's own bugs.** 131 of its [open issues](ISSUES.md) are fixed here so far.
 6. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
@@ -190,6 +190,10 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 13:59:** [Changing a few rows of a long list](https://github.com/sebmck/react/commit/a621f1ebf3) is faster than with React today. In a list of 2,000, adding or removing one takes 29% fewer instructions, and 9% fewer the first time. A review of it found that new components could [get each other's state](https://github.com/sebmck/react/commit/e29d1ea2f3), an older bug of ours. That's fixed too.
+- **Dec 22, 13:54:** Typing next to a page that opens [doesn't start it over anymore](https://github.com/sebmck/react/commit/7d6b376a70) if the text is in the same component. A page with 240 rows with `memo` renders 240 of them instead of 1,414.
+- **Dec 22, 13:54:** 2 more of React's open issues are fixed, 131 in total. A page from a server [isn't thrown away](https://github.com/sebmck/react/commit/ad8d992ec4) anymore because React hydrates faster than the HTML arrives, and a `<title>` with several parts [shows all of them](https://github.com/sebmck/react/commit/57bcdce389). Also 4 that React had closed without a fix, for example an error that [stopped the whole page for good](https://github.com/sebmck/react/commit/b69e96e66f).
+- **Dec 22, 13:54:** Packing the packages for npm [takes 0.06 s instead of 8.6](https://github.com/sebmck/react/commit/10ae391b78). [Sam Saccone](https://github.com/samccone) found that, together with other ways to make our tools faster.
 - **Dec 22, 13:42:** The [seventh release](https://github.com/sebmck/react/releases/tag/one-update-path-4c6f6c52d2) has the faster small updates, and fixes an error of our own: if the mouse moved while a page from the server hydrated, [none of the handlers for it ran](https://github.com/sebmck/react/commit/787e6626ff).
 - **Dec 22, 13:42:** Random apps found [a page that freezes](https://github.com/sebmck/react/commit/be30d785a8) with `useDeferredValue(value, initialValue)`, in React today too, and 5 mistakes of ours in renders that are interrupted or hidden. All are fixed. The apps use every hook with values from every place now, which is what had been missing.
 - **Dec 22, 13:21:** [Small updates deep in a page](https://github.com/sebmck/react/commit/71c01e1e25) are faster than in React today, and were up to 1.4x slower before. If nothing changes between a component and the nearest fiber above it, React goes straight to it. Updating 100 places takes 0.078 ms instead of 0.145, and changing a context for 1 reader in 2,000 rows 0.020 instead of 0.105.
@@ -282,29 +286,31 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| Update 1 row of 10,000. The other rows are memoized | 0.34 ms | 0.0016 ms | 🟢 210x faster |
+| Update 1 row of 10,000. The other rows are memoized | 0.31 ms | 0.0015 ms | 🟢 210x faster |
 | Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 🟢 6.1x faster |
-| Fill an empty list. 16,000 rows, script only | 209.6 ms | 4.30 ms | 🟢 49x faster |
-| Reverse a list. 10,000 rows with their own lists | 126.1 ms | 23.9 ms | 🟢 5.3x faster |
-| Switch pages. While another one still opens, no router | 127.9 ms | 74.4 ms | 🟢 72% faster |
-| Update all 10,000 rows. Every row has new props | 4.10 ms | 3.30 ms | 🟢 24% faster |
-| Update 10,000 components. Each one sets its own state | 2.60 ms | 3.50 ms | 🔴 35% slower |
-| Update 100 of 4,000 rows. Each one sets its own state | 0.17 ms | 0.0550 ms | 🟢 3.2x faster |
-| Update 100 places in a page. State that is 10 levels deep | 0.15 ms | 0.21 ms | 🔴 40% slower |
-| Change a context for 1 reader. In a page with 2,000 rows | 0.0950 ms | 0.11 ms | 🔴 16% slower |
-| Change a context. 10,000 components read it | 2.30 ms | 2.90 ms | 🔴 26% slower |
-| Update nested components. 100 chains, each 300 deep | 3.20 ms | 4.10 ms | 🔴 28% slower |
-| Mount 10,000 rows. After a warm-up | 7.80 ms | 7.60 ms | ⚪ About the same |
-| Remove 10,000 rows. After a warm-up | 2.90 ms | 1.30 ms | 🟢 2.2x faster |
-| Hydrate 10,000 rows. The first time in a page | 20.9 ms | 17.8 ms | 🟢 17% faster |
-| Memory after an update. 10,000 rows | 21.0 MB | 9.5 MB | 🟢 2.2x less |
-| Memory of an ordinary page. After 200 updates | 2.67 MB | 2.85 MB | 🔴 7% more |
-| Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
-| Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 73.4 KB | 🔴 7% larger |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.6 KB | 🔴 14% larger |
+| Fill an empty list. 16,000 rows, script only | 205.7 ms | 4.50 ms | 🟢 46x faster |
+| Reverse a list. 10,000 rows with their own lists | 216.6 ms | 20.8 ms | 🟢 10x faster |
+| Switch pages. While another one still opens, no router | 121.0 ms | 71.6 ms | 🟢 69% faster |
+| Update all 10,000 rows. Every row has new props | 4.20 ms | 4.00 ms | ⚪ About the same |
+| Update 10,000 components. Each one sets its own state | 2.70 ms | 3.00 ms | 🔴 11% slower |
+| Update 100 of 4,000 rows. Each one sets its own state | 0.18 ms | 0.0450 ms | 🟢 3.9x faster |
+| Update 100 places in a page. State that is 10 levels deep | 0.14 ms | 0.0775 ms | 🟢 87% faster |
+| Change a context for 1 reader. In a page with 2,000 rows | 0.10 ms | 0.0200 ms | 🟢 5.3x faster |
+| Change a context. 10,000 components read it | 2.30 ms | 2.30 ms | ⚪ About the same |
+| Update nested components. 100 chains, each 300 deep | 3.25 ms | 3.35 ms | ⚪ About the same |
+| Update a store. 10,000 components read it | 2.80 ms | 3.20 ms | 🔴 14% slower |
+| Type into 1 of 1,000 fields. All of them share their state | 0.50 ms | 0.60 ms | 🔴 20% slower |
+| Mount 10,000 rows. After a warm-up | 7.45 ms | 7.05 ms | 🟢 6% faster |
+| Remove 10,000 rows. After a warm-up | 2.90 ms | 1.20 ms | 🟢 2.4x faster |
+| Hydrate 10,000 rows. The first time in a page | 19.6 ms | 17.4 ms | 🟢 13% faster |
+| Memory after an update. 10,000 rows | 21.2 MB | 9.4 MB | 🟢 2.2x less |
+| Memory of an ordinary page. After 200 updates | 2.58 MB | 2.84 MB | 🔴 10% more |
+| Memory after mounting. 10,000 rows | 11.7 MB | 8.8 MB | 🟢 24% less |
+| Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.8 MB | 🟢 26% less |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 74.4 KB | 🔴 8% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 80.2 KB | 🔴 17% larger |
 
-Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`b6f4b46`](https://github.com/sebmck/react/commit/b6f4b462cb) and [`76d1973`](https://github.com/sebmck/react/commit/76d197368d).
+Measured on [`756dc3c`](https://github.com/sebmck/react/commit/756dc3ccbf) and [`719f0c3`](https://github.com/sebmck/react/commit/719f0c3530).
 
 <!-- /numbers -->
 
@@ -317,31 +323,26 @@ How well it behaves:
 
 | Work | State |
 | --- | --- |
-| Don't start a page over while someone types in the same component | 🧪 Reviewed, and in its last test. A page with 240 rows with `memo` renders 240 of them instead of 1,414 until it's open. Without `memo`, each key still renders every finished row again, like in React today |
-| Change a few rows of a long list without fibers | 🧪 Reviewed. Removing 1 of 2,000 rows takes 26% less work than with React today, and 31% less the first time. Until now it was more |
 | Need less memory on ordinary pages too, not only in long lists | 🔨 Works, and an ordinary page takes 2.66 MB instead of 2.75 after 200 updates. React today takes 2.62. But it adds 0.55 KB to the bundle, so we're keeping only the parts that save the most |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 Ours calls more small functions, 137,000 instead of 90,000 to open a page |
 | Be as fast as today in Firefox and Safari too | 🔨 The first timings in Firefox are 15 to 25% slower |
-| Make the bundle smaller, above all in real apps | 🔨 With Vite 8, apps made with react-admin, antd and tldraw are 6.7 to 7.5 KB larger than with React today. We're finding out where that comes from |
+| Make the bundle smaller, above all in real apps | 🔨 The first 0.5 KB are found. Nearly all of the 7 KB that real apps are larger by is our own code for speed, so we're trying to write that again with half the size |
 | Send complete HTML if a server waited for the whole page | 🧪 Works, and is being reviewed. Prerendered pages stay as they are |
-| Hydrate while the HTML is still arriving, instead of throwing the page away ([react/react#37321](https://github.com/react/react/issues/37321)) | 🧪 Reviewed, and about to be merged. Of 240 pages that load slowly, React today throws away 36 in Chromium and 120 in Firefox for no reason. Now it's none |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Works, and all of their 609 tests pass. Mounting got slower while they're open, and we're fixing that |
-| Element templates: with a compiler, React only compares values | 🧪 Works, also with components and lists inside, and is being reviewed. 10,000 rows mount in 11.1 ms instead of 18.2, and update in 3.6 instead of 6.6. It costs every app 0.54 KB, also those without a compiler, so we may wait with it until one can be used |
+| Element templates: with a compiler, React only compares values | 🧪 Works, also with components and lists inside, and is reviewed. 10,000 rows mount in 11.1 ms instead of 18.2, and update in 3.6 instead of 6.6. It costs every app 0.54 KB, also those without a compiler, so we may wait with it until one can be used |
 | More realistic benchmarks | 🔨 Being built |
 
 ### Known gaps
 
-- **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, while Chromium takes about as long as with React today, and is what we measured everything with until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. All of it comes from the objects that we create for each update, and from collecting them again. The compiled code runs as many instructions as with React today. For about a third, the fix is being tested. Firefox only keeps 16 fields inside of an object, and a fiber has 23.
+- **In Firefox, ordinary updates are slower than with React today.** Updating all of 4,000 rows takes about 15 to 35% longer there in 11 of 12 cases, while Chromium takes about as long as with React today, and is what we measured everything with until now. What was made much faster is also much faster in Firefox and in Safari's engine: one of 10,000 rows, a few updates in a long list, reversing and removing. All of it comes from the objects that we create for each update, and from collecting them again. The compiled code runs as many instructions as with React today. About a third [is fixed](https://github.com/sebmck/react/commit/c2317702b3): Firefox only keeps 16 fields inside of an object, and a fiber has 23.
 - **A `SuspenseList` with large rows can hang a server render** that waits for everything, with `onAllReady` or `prerender`. We're fixing it.
-- **An interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [We're fixing it](#in-progress) for rows with `memo`.
+- **Without `memo`, an interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [What we tried against that](#-lessons-and-dead-ends) had worse problems.
 - **The first time something happens, React needs more time here.** In a realistic app on a fast laptop, opening a page takes 13.3 ms instead of 12.3, the first click while it opens 13.4 instead of 11.9, and going to another page about 4.6 instead of 3.8. We measured that before the faster small updates, and changing the theme was slower then too. It takes about 5% fewer instructions than with React today now. Until it's on the screen, the difference is about 10%. After a warm-up it's gone, so most of our benchmarks didn't show it. Hydrating a page takes 12.4 ms instead of 11.6. Sorting a table takes 7% less, and checking a box in one 10% less.
-- **An ordinary page needs 7 to 9% more memory than with React today,** 2.85 MB instead of 2.67 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
-- **New components can get each other's state.** If an update adds the same element several times and one of them needs a fiber, for example for a Suspense boundary, a number that each creates in `useState` can show up in another order. The fix is reviewed.
-- **A transition can finish twice** in a `SuspenseList` that reveals its rows together, and the second time starts a view transition with nothing in it. It's rare, and we're looking for the cause.
+- **An ordinary page needs 10% more memory than with React today,** 2.84 MB instead of 2.58 after 200 updates. Its objects take less, but there's more code, and on a page of that size the code outweighs it. An update also creates more garbage, for example 31% more for each letter in a search field. Only pages with thousands of rows need clearly less.
 - Hydrating a `SuspenseList` still renders its rows twice.
 - Two loops compare children in nearly the same way, and the list has its own code for the commit. [One loop for both](#-ideas) made deep trees slower.
 - **React DevTools** that are already released don't work with this branch, and don't attach to it. They read fibers directly and don't know about updates without one. They also change fibers, for example when they highlight a component, and that broke the page. Only the version on this branch works.
-- **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50.
+- **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50. Removing and adding every other row of a long list, again and again, takes 14% more instructions.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. Updates are [slower in Firefox](#known-gaps). Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
@@ -393,7 +394,7 @@ These are all in `packages/react-reconciler/src`. Start with the first two:
 
 ### What always has to be true
 
-If you change one of these on purpose, change it here too. They were checked with React's tests in development. The last two don't hold yet, and could hide a bug.
+If you change one of these on purpose, change it here too. They were checked with React's tests in development.
 
 1. Every child of a work fiber has the right `return` before anything walks through it, also if the permanent fiber shares its children.
 2. The list of changes is in the order of the tree. For each parent, removed nodes come first, then new indexes, then everything inside. Children come before their parent.
@@ -407,8 +408,8 @@ If you change one of these on purpose, change it here too. They were checked wit
 10. A fiber of an element that has no children can still have elements in it. Outside of a render, use `getCurrentFirstChild`. In a render, call `comparePlainChildren` before reading `child`.
 11. The `updateQueue` of a fiber of an element is its list of DOM nodes, unless it has the `DirectUpdate` flag.
 12. To get from a DOM node to its fiber, use `getInstanceFromNode` or `getClosestInstanceFromNode`. The `__reactFiber$` property can be the fiber of an element around it.
-13. **Not yet:** a list that's cleared leaves none of its flags behind.
-14. **Not yet:** only finished work can be reached from a permanent fiber.
+13. A list that's cleared leaves none of its flags behind, except `Passive` on its parent. That only makes the commit look for effects.
+14. After a commit, `child`, `sibling` and `return` only lead to permanent fibers. `alternate` can still point to work that was given up, until the node renders again.
 
 ## 📌 Decisions
 
@@ -432,6 +433,8 @@ Don't change these without asking. If one changes, update it here.
 | The comparison of a `memo` component can run before the components next to it render | It shouldn't have side effects, and it still runs once |
 | Actions that start in different events don't wait for each other | One slow action held back all others and every navigation, and one that never finished stopped them for good. This differs from React today |
 | Updates from scrolling and resizing render before the browser paints | Otherwise a list shows an empty frame first. An app that takes long to render then scrolls less smoothly, unless it uses `startTransition` or `useDeferredValue`. This differs from React today |
+| A `<title>` with several parts shows them joined | React today warns, and leaves the title empty on the server |
+| If the HTML of a page is still arriving, hydration waits for what's missing, for at most 3 to 10 seconds | Otherwise React hydrates faster than the browser reads the HTML, and throws away a page that's right. A real mismatch directly in `<body>` is repaired later because of that |
 | Custom elements get their properties when a page hydrates | Until now, they only got them once something changed. This differs from React today |
 | If a click on a checkbox or radio button is prevented, `onChange` isn't called | The browser undoes the change, so the app would have the wrong state. A page without React behaves the same. This differs from React today |
 | `import React from 'react'` is read-only in production | Bundlers can then leave out what an app doesn't use. `require('react')` can still be changed |
@@ -466,6 +469,7 @@ Didn't work out:
 | Many components in a row, each inside the last one, without any fibers | Not faster (3.5 instead of 3.3 ms), although each level needs a fiber that's copied back after the commit |
 | Leave out view transitions in apps that never use them | 3.6 KB less in a small app, but 0.5 to 0.8 KB more in react-admin, antd and tldraw. Their libraries look for newer hooks in ways that bundlers can't follow, such as `{...React}`, so everything in `react` stays |
 | Replace the text of an element with other elements without a fiber | The first letter in a list that highlights matches took 17% more instructions. A transition can only add 200 elements that way, so most rows are probably compared twice |
+| Use fibers for the first update after a page opens, and update without them from then on | The first click gets 10% cheaper, and the click that switches costs twice as much as that saved, because the browser compiles the other functions then |
 | Reuse temporary fibers from a pool | 6.5 instead of 6.6 ms, and it keeps 0.4 MB |
 | Smaller permanent fibers | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
 | Start a render at the component that changed | The way down only takes about 10 µs in a normal app, and it would need another way to commit |
@@ -503,7 +507,7 @@ So it helps small apps the most, and does nearly nothing for one that uses all o
 - **We checked that there's only one copy** with esbuild, Rollup, Rolldown, webpack, Vite and Node. Turbopack, Parcel, Metro and Bun haven't been tested.
 - **Old libraries still build.** Some import a name that React removed, like `createFactory`. That stays `undefined`, as it is today, instead of stopping the build.
 - **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions with `require('react')` isn't noticed by code that imports React.
-- **`import React from 'react'` can't be changed in production.** `React.createElement = …` throws an error, and Vite 8 already stops the build. Because of that, bundlers know what an app uses of `React`, and leave out the rest. That saves 2.2 to 2.4 KB with Vite 7 and 8. webpack already did that, but gets 0.8 KB larger if a library uses `require('react')`. esbuild and Rolldown without Vite don't remove anything there, and get 0.6 KB larger.
+- **`import React from 'react'` can't be changed in production.** `React.createElement = …` throws an error, and Vite 8 already stops the build. Because of that, bundlers know what an app uses of `React`, and leave out the rest. That saves 2.2 to 2.4 KB with Vite 7 and 8. webpack already did that, but gets 0.8 KB larger if a library uses `require('react')`. esbuild doesn't remove anything there, and Rolldown without Vite only if you add `production` to its `resolve.conditionNames`. Without that, both get 0.6 KB larger.
   - Development and `require('react')` stay as they are, so why-did-you-render and `@axe-core/react` still work.
   - If a tool assigns to `React` in production, update it, let it use `require('react')`, or turn the ES modules off, see below. `React.hasOwnProperty(…)` doesn't work either, because a module isn't an ordinary object. `Object.hasOwn(React, …)` does.
   - `@preact/signals-react` 2 doesn't build with Vite 8.3 or newer anymore. Version 3 does. Its automatic mode doesn't support React 19 either way.
@@ -537,7 +541,7 @@ Larger problems that this design may make possible. Each has its own branch, and
 | Can React start requests earlier, so that they don't wait for each other? What a child loads can depend on its parent. | [`sebmck/wip-data-waterfalls`](https://github.com/sebmck/react/tree/sebmck/wip-data-waterfalls) | **Only for something that's already on the page.** If a parent and its child load new data, React still has the child from before. So it can start both requests at once: 103 instead of 205 ms. On the first load there's no child yet, and only a framework can know what comes next. Not merged, because it makes some requests that nobody needs |
 | Can several Actions run at once without waiting for the slowest? What should the page show if they finish in another order, or one fails? | [`sebmck/wip-overlapping-actions`](https://github.com/sebmck/react/tree/sebmck/wip-overlapping-actions) | **Yes, without a new API.** An action that starts in an event is independent, and errors show at once. It also fixes four bugs in React today. It's merged |
 | Does React render at the right moment? Virtual lists go blank when someone scrolls fast, because the update comes after the browser has painted. | Not public yet | **Not for scrolling.** Browsers send scroll events right before they paint, so React's update always came one frame late. If it renders in the animation frame instead, fast lists aren't blank anymore in three browsers, for 78 bytes. The browser's own scheduler doesn't help: it also runs after the paint, and Safari doesn't have it. It's being reviewed |
-| While React is busy, how long does someone wait until the page reacts to a click or a key? All of our benchmarks measure how long React works, and none measures that wait. | Not public yet | Just started |
+| While React is busy, how long does someone wait until the page reacts to a click or a key? All of our benchmarks measure how long React works, and none measured that wait. | Not public yet | **It's already as short as it can be, except in one case.** Nearly all of the longest waits are for one slow component, or for work that the click needs too. But after 5 seconds, React renders the rest of a transition in one go. A page with 7 seconds of work freezes for up to 2.5 of them, and for 7 in React today. With a fix of 0.09 KB, the longest wait is 55 ms. It's being reviewed. `scheduler.yield()` made it worse, and `isInputPending` barely helped |
 
 These have nothing to do with async rendering:
 
@@ -589,6 +593,8 @@ KEYED_LIST_SEEDS=2000 yarn test ReactDOMKeyedListFuzz
 ```
 
 `ReactResumingFuzz` reduces a failure to a small case and prints it. Run that one with `RESUMING_FUZZ_CASE='{...}'`, and add `RESUMING_FUZZ_DEBUG=1` to see each step.
+
+`ReactResumingContextFuzz` does that too. Run its small case again with `CONTEXT_FUZZ_CASE='{...}'`, add `CONTEXT_FUZZ_DEBUG=1` to see each action and the page after it, and `CONTEXT_FUZZ_DOM=1` to use React DOM. If it only fails without React DOM, look at the test renderer first.
 
 After a change, run new seeds, not only those that passed before. To trust a random test, break something on purpose and check that it fails.
 
@@ -772,6 +778,7 @@ Thanks to everyone who made this better. Being listed doesn't mean that someone 
 - [Theo](https://github.com/t3dotgg) tried this branch in [T3 Code](https://github.com/pingdotgg/t3code), and reported that lists froze in development, that an input lost its text, and two slowdowns.
 - [Suvesh Moza](https://github.com/suveshmoza) sent the first pull request. It makes showing many empty components at once fast, and has tests and benchmarks for three more problems.
 - [Ken Wheeler](https://github.com/kenwheeler) made adding many rows fast in development too, where each key was compared with all of the ones before it. Three things in long lists are fast because of Ken too: rows that each show more than one element, updates of a few rows at once, and groups that move while they get new children.
+- [Sam Saccone](https://github.com/samccone) made packing our packages more than 100 times faster, and measured where our build and our benchmarks lose time.
 
 ## 🐛 Bugs in React today that are fixed here
 
@@ -835,6 +842,11 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#37765](https://github.com/react/react/issues/37765) | A view transition throws if the root is a ShadowRoot |
 | [#27524](https://github.com/react/react/issues/27524) | Long lists go blank while someone scrolls |
 | [#9023](https://github.com/react/react/issues/9023), [#27128](https://github.com/react/react/issues/27128) | A checkbox shows the opposite of its state if the click was prevented |
+| [#37321](https://github.com/react/react/issues/37321) | A page from a server is thrown away because React hydrates faster than its HTML arrives |
+| [#33341](https://github.com/react/react/issues/33341) | A `<title>` with more than one part is empty |
+| [#37323](https://github.com/react/react/issues/37323) (closed) | After an error that can't be read, nothing on the page updates anymore |
+| [#25969](https://github.com/react/react/issues/25969) (closed) | Text with a quote in `<noscript>` causes a mismatch |
+| [#29235](https://github.com/react/react/issues/29235), [#27573](https://github.com/react/react/issues/27573) (closed) | Nested lazy components render again and again |
 
 ## 📬 React's open issues
 

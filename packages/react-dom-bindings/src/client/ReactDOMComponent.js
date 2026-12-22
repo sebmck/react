@@ -1847,7 +1847,10 @@ function diffHydratedGenericElement(
     // Validate that the properties correspond to their expected values.
     switch (propKey) {
       case 'children': {
-        if (typeof value === 'string' || typeof value === 'number') {
+        if (
+          tag !== 'noscript' &&
+          (typeof value === 'string' || typeof value === 'number')
+        ) {
           warnForPropDifference(
             'children',
             domElement.textContent,
@@ -2414,6 +2417,9 @@ export function hydrateProperties(
       // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
       domElement.textContent !== '' + children &&
       props.suppressHydrationWarning !== true &&
+      // A browser that runs scripts doesn't parse what's in here. So a character
+      // that the server escaped stays escaped, and nobody sees it.
+      tag !== 'noscript' &&
       !checkForUnmatchedText(domElement.textContent, children)
     ) {
       return false;

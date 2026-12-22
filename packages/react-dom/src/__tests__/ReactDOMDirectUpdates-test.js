@@ -578,6 +578,314 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('adds and removes rows anywhere in a long list', async () => {
+    let log = [];
+    const Row = React.memo(({id}) => {
+      const [state] = React.useState(() => ({id}));
+      React.useLayoutEffect(() => {
+        log.push('+' + id);
+        return () => log.push('-' + id);
+      }, [id]);
+      return <li title={state.id}>{id}</li>;
+    });
+    const App = ({ids, hasKeys}) => (
+      <ul>
+        {ids.map((id, i) =>
+          id === null ? null : <Row key={hasKeys ? id : i} id={id} />,
+        )}
+      </ul>
+    );
+    let seed = 1;
+    const random = count => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % count;
+    };
+    let nextId = 100;
+    let ids = Array.from({length: 100}, (_, i) => i);
+    await render(<App ids={ids} hasKeys={true} />);
+    for (let i = 0; i < 60; i++) {
+      const previous = ids;
+      const previousNodes = Array.from(container.querySelectorAll('li'));
+      ids = ids.slice();
+      for (let j = random(6); j >= 0; j--) {
+        const at = random(ids.length);
+        switch (random(5)) {
+          case 0:
+            ids.splice(at, 1 + random(10));
+            break;
+          case 1:
+            ids.splice(at, 0, nextId++, null, nextId++);
+            break;
+          case 2:
+            ids[at] = nextId++;
+            break;
+          case 3:
+            ids.unshift(nextId++);
+            break;
+          default:
+            // One that moves.
+            if (i % 4 === 0) {
+              ids.push(...ids.splice(at, 1));
+            } else {
+              ids.push(nextId++);
+            }
+        }
+      }
+      log = [];
+      await render(<App ids={ids} hasKeys={true} />);
+      const nodes = Array.from(container.querySelectorAll('li'));
+      const rows = ids.filter(id => id !== null);
+      const previousRows = previous.filter(id => id !== null);
+      expect(nodes.map(node => node.textContent)).toEqual(rows.map(String));
+      // What stays keeps its state and its element.
+      expect(nodes.map(node => node.title)).toEqual(rows.map(String));
+      rows.forEach((id, index) => {
+        const before = previousRows.indexOf(id);
+        if (before !== -1) {
+          expect(nodes[index]).toBe(previousNodes[before]);
+        }
+      });
+      expect(log.sort()).toEqual(
+        [
+          ...previousRows.filter(id => !rows.includes(id)).map(id => '-' + id),
+          ...rows.filter(id => !previousRows.includes(id)).map(id => '+' + id),
+        ].sort(),
+      );
+    }
+    // Without keys, the ones at the same index are the same.
+    await render(<App ids={ids} hasKeys={false} />);
+    const first = container.querySelector('li');
+    await render(<App ids={[ids[0], null, ...ids]} hasKeys={false} />);
+    expect(container.querySelector('li')).toBe(first);
+    expect(container.textContent).toBe(
+      [ids[0], ...ids].filter(id => id !== null).join(''),
+    );
+  });
+
+  it('shows a tree that has a provider in it', async () => {
+    const Theme = React.createContext('none');
+    const Size = React.createContext('none');
+    let renders = 0;
+    const Reader = () => {
+      renders++;
+      return <b>{React.useContext(Theme) + React.useContext(Size)}</b>;
+    };
+    let setTheme;
+    const App = ({isShown}) => {
+      const [theme, set] = React.useState('light');
+      setTheme = set;
+      return (
+        <div>
+          <Reader />
+          {isShown ? (
+            <section>
+              <Theme value={theme}>
+                <Reader />
+                <Size value="large">
+                  <Reader />
+                </Size>
+              </Theme>
+              <Reader />
+            </section>
+          ) : null}
+        </div>
+      );
+    };
+    await render(<App isShown={false} />);
+    renders = 0;
+    await render(<App isShown={true} />);
+    const html = theme =>
+      '<div><b>nonenone</b><section>' +
+      `<b>${theme}none</b><b>${theme}large</b><b>nonenone</b></section></div>`;
+    expect(container.innerHTML).toBe(html('light'));
+    expect(renders).toBe(4);
+    await act(() => setTheme('dark'));
+    expect(container.innerHTML).toBe(html('dark'));
+    await render(<App isShown={false} />);
+    expect(container.innerHTML).toBe('<div><b>nonenone</b></div>');
+  });
+
+  // The same element is added in three places. The last one needs a fiber, so all of
+  // them are added again in another way, but what already rendered doesn't render again.
+  describe('if the same element is added more than once', () => {
+    let nextNumber;
+    let effects;
+    let show;
+
+    async function addThreeTimes(reader, Parent) {
+      function App() {
+        const [isShown, setIsShown] = React.useState(false);
+        show = () => setIsShown(true);
+        return (
+          <div>
+            <main>
+              {isShown ? <Parent value={1}>{reader}</Parent> : null}
+              {isShown ? <Parent value={2}>{reader}</Parent> : null}
+              {isShown ? (
+                <Parent value={3}>
+                  {reader}
+                  <React.Suspense />
+                </Parent>
+              ) : null}
+            </main>
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(() => show());
+      return Array.from(container.querySelectorAll('i')).map(
+        node => node.textContent,
+      );
+    }
+
+    beforeEach(() => {
+      nextNumber = 1;
+      effects = [];
+    });
+
+    it('each shows the context of its own provider', async () => {
+      const Context = React.createContext(0);
+      function Reader() {
+        const value = React.useContext(Context);
+        const [first] = React.useState(value);
+        return <i>{value + ' since ' + first}</i>;
+      }
+      expect(await addThreeTimes(<Reader />, Context.Provider)).toEqual([
+        '1 since 1',
+        '2 since 2',
+        '3 since 3',
+      ]);
+    });
+
+    it('each keeps what it created when it rendered', async () => {
+      function Numbered() {
+        const [number] = React.useState(() => nextNumber++);
+        const id = React.useId();
+        React.useLayoutEffect(() => {
+          effects.push(number);
+        }, [number]);
+        return <i title={id}>{number}</i>;
+      }
+      const Parent = ({children}) => <p>{children}</p>;
+      expect(await addThreeTimes(<Numbered />, Parent)).toEqual([
+        '1',
+        '2',
+        '3',
+      ]);
+      expect(effects).toEqual([1, 2, 3]);
+      const ids = Array.from(container.querySelectorAll('i')).map(
+        node => node.title,
+      );
+      expect(ids).toEqual(ids.slice().sort());
+    });
+
+    it('each reads a context that changed while the render was paused', async () => {
+      const Outer = React.createContext('a');
+      const Inner = React.createContext(0);
+      let setOuter;
+      let add;
+      function Reader() {
+        const text = React.useContext(Outer) + React.useContext(Inner);
+        Scheduler.log(text);
+        return <i>{text}</i>;
+      }
+      const reader = <Reader />;
+      const List = React.memo(() => {
+        const [isShown, setIsShown] = React.useState(false);
+        add = () => setIsShown(true);
+        return (
+          <main>
+            {isShown
+              ? [1, 2, 3, 4].map(value => (
+                  <Inner.Provider key={value} value={value}>
+                    {reader}
+                    {value === 4 ? <React.Suspense /> : null}
+                  </Inner.Provider>
+                ))
+              : null}
+          </main>
+        );
+      });
+      function App() {
+        const [value, setValue] = React.useState('a');
+        setOuter = setValue;
+        return (
+          <Outer.Provider value={value}>
+            <List />
+          </Outer.Provider>
+        );
+      }
+      await act(() => root.render(<App />));
+      await act(async () => {
+        React.startTransition(() => add());
+        await waitFor(['a1', 'a2']);
+        ReactDOM.flushSync(() => setOuter('b'));
+      });
+      Scheduler.unstable_clearLog();
+      expect(
+        Array.from(container.querySelectorAll('i')).map(
+          node => node.textContent,
+        ),
+      ).toEqual(['b1', 'b2', 'b3', 'b4']);
+    });
+
+    it('each shows its own context if there are others after a pause', async () => {
+      const Context = React.createContext(0);
+      let add;
+      let setFirst;
+      function Reader() {
+        const value = React.useContext(Context);
+        Scheduler.log(value);
+        return <i>{value}</i>;
+      }
+      const reader = <Reader />;
+      function List() {
+        const [isShown, setIsShown] = React.useState(false);
+        const [first, set] = React.useState(1);
+        add = () => setIsShown(true);
+        setFirst = set;
+        return (
+          <main>
+            {isShown
+              ? [first, first + 1, first + 2].map(value => (
+                  <Context.Provider key={value} value={value}>
+                    {reader}
+                    {value === first + 2 ? <React.Suspense /> : null}
+                  </Context.Provider>
+                ))
+              : null}
+          </main>
+        );
+      }
+      await act(() =>
+        root.render(
+          <div>
+            <List />
+          </div>,
+        ),
+      );
+      for (let pauseAfter = 1; pauseAfter <= 3; pauseAfter++) {
+        await act(() => root.render(null));
+        await act(() =>
+          root.render(
+            <div>
+              <List />
+            </div>,
+          ),
+        );
+        await act(async () => {
+          React.startTransition(() => add());
+          await waitFor([1, 2, 3].slice(0, pauseAfter));
+          ReactDOM.flushSync(() => setFirst(2));
+        });
+        Scheduler.unstable_clearLog();
+        expect(container.querySelector('main').innerHTML).toBe(
+          '<i>2</i><i>3</i><i>4</i>',
+        );
+      }
+    });
+  });
+
   it('calls getSnapshotBeforeUpdate in order, before anything changes', async () => {
     const log = [];
     class Snapshot extends React.Component {

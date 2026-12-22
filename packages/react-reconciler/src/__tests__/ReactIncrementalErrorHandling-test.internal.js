@@ -1865,4 +1865,47 @@ describe('ReactIncrementalErrorHandling', () => {
       await waitForThrow('Error when completing root');
     });
   }
+
+  it('handles a thrown value that throws when something reads it', async () => {
+    const {proxy, revoke} = Proxy.revocable({}, {});
+    revoke();
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null
+          ? 'Caught ' + this.state.error.name
+          : this.props.children;
+      }
+    }
+    function Bad() {
+      throw proxy;
+    }
+    let onEvent;
+    function App({children}) {
+      const event = React.useEffectEvent(() => 'Event');
+      React.useEffect(() => {
+        onEvent = event;
+      }, []);
+      return children;
+    }
+    const root = ReactNoop.createRoot({onCaughtError() {}});
+    await act(() => root.render(<App>Fine</App>));
+    await act(() =>
+      root.render(
+        <App>
+          <ErrorBoundary>
+            <Bad />
+          </ErrorBoundary>
+        </App>,
+      ),
+    );
+    expect(root).toMatchRenderedOutput('Caught TypeError');
+    // React isn't rendering anymore.
+    expect(onEvent()).toBe('Event');
+    await act(() => root.render(<App>Fine again</App>));
+    expect(root).toMatchRenderedOutput('Fine again');
+  });
 });

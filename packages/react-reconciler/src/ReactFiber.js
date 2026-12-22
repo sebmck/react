@@ -110,46 +110,50 @@ if (__DEV__) {
   }
 }
 
-function FiberNode(
-  this: $FlowFixMe,
+// This creates a plain object with all fields at once, instead of a constructor that
+// adds them one by one. A fiber has more fields than SpiderMonkey keeps inside of an
+// object, so there each new fiber had to grow twice.
+function createFiber(
   tag: WorkTag,
   pendingProps: mixed,
   key: ReactKey,
   mode: TypeOfMode,
-) {
-  // Instance
-  this.tag = tag;
-  this.key = key;
-  this.elementType = null;
-  this.type = null;
-  this.stateNode = null;
+): Fiber {
+  const fiber: Fiber = {
+    // Instance
+    tag,
+    key,
+    elementType: null,
+    type: null,
+    stateNode: null,
 
-  // Fiber
-  this.return = null;
-  this.child = null;
-  this.sibling = null;
-  this.index = 0;
+    // Fiber
+    return: null,
+    child: null,
+    sibling: null,
+    index: 0,
 
-  this.ref = null;
+    ref: null,
 
-  this.pendingProps = pendingProps;
-  this.memoizedProps = null;
-  this.updateQueue = null;
-  this.memoizedState = null;
-  this.dependencies = null;
+    pendingProps,
+    memoizedProps: null,
+    updateQueue: null,
+    memoizedState: null,
+    dependencies: null,
 
-  this.mode = mode & ~ModesOfOneFiber;
+    mode: mode & ~ModesOfOneFiber,
 
-  // Effects
-  this.flags = NoFlags;
-  this.subtreeFlags = NoFlags;
-  this.deletions = null;
+    // Effects
+    flags: NoFlags,
+    subtreeFlags: NoFlags,
+    deletions: null,
 
-  this.lanes = NoLanes;
-  this.childLanes = NoLanes;
+    lanes: NoLanes,
+    childLanes: NoLanes,
 
-  this.alternate = null;
-  this.renderId = currentRenderId;
+    alternate: null,
+    renderId: currentRenderId,
+  };
 
   if (enableProfilerTimer) {
     // Note: The following is done to avoid a v8 performance cliff.
@@ -165,47 +169,25 @@ function FiberNode(
     // https://github.com/react/react/issues/14365
     // https://bugs.chromium.org/p/v8/issues/detail?id=8538
 
-    this.actualDuration = -0;
-    this.actualStartTime = -1.1;
-    this.selfBaseDuration = -0;
-    this.treeBaseDuration = -0;
+    fiber.actualDuration = -0;
+    fiber.actualStartTime = -1.1;
+    fiber.selfBaseDuration = -0;
+    fiber.treeBaseDuration = -0;
   }
 
   if (__DEV__) {
     // This isn't directly used but is handy for debugging internals:
-    this._debugInfo = null;
-    this._debugOwner = null;
-    this._debugStack = null;
-    this._debugTask = null;
-    this._debugNeedsRemount = false;
-    this._debugHookTypes = null;
+    fiber._debugInfo = null;
+    fiber._debugOwner = null;
+    fiber._debugStack = null;
+    fiber._debugTask = null;
+    fiber._debugNeedsRemount = false;
+    fiber._debugHookTypes = null;
     if (!hasBadMapPolyfill && typeof Object.preventExtensions === 'function') {
-      Object.preventExtensions(this);
+      Object.preventExtensions(fiber);
     }
   }
-}
-
-// This is a constructor function, rather than a POJO constructor, still
-// please ensure we do the following:
-// 1) Nobody should add any instance methods on this. Instance methods can be
-//    more difficult to predict when they get optimized and they are almost
-//    never inlined properly in static compilers.
-// 2) Nobody should rely on `instanceof Fiber` for type testing. We should
-//    always know when it is a fiber.
-// 3) We might want to experiment with using numeric keys since they are easier
-//    to optimize in a non-JIT environment.
-// 4) We can easily go from a constructor to a createFiber object literal if that
-//    is faster.
-// 5) It should be easy to port this to a C struct and keep a C implementation
-//    compatible.
-function createFiber(
-  tag: WorkTag,
-  pendingProps: mixed,
-  key: ReactKey,
-  mode: TypeOfMode,
-): Fiber {
-  // $FlowFixMe[invalid-constructor]: the shapes are exact here but Flow doesn't like constructors
-  return new FiberNode(tag, pendingProps, key, mode);
+  return fiber;
 }
 
 function shouldConstruct(Component: Function) {

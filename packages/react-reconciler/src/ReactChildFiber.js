@@ -49,7 +49,6 @@ import {
   HostPortal,
   Fragment,
   FunctionComponent,
-  HostComponent,
   MemoComponent,
   SimpleMemoComponent,
 } from './ReactWorkTags';
@@ -97,7 +96,6 @@ import {
   releaseWork,
   takeMount,
 } from './ReactFiberEarlyRender';
-import {canSkipUpdate} from './ReactFiberConfig';
 import {hasChangedProvider} from './ReactFiberNewContext';
 import is from 'shared/objectIs';
 import hasOwnProperty from 'shared/hasOwnProperty';
@@ -109,7 +107,6 @@ import {
   reuseChild,
   reuseMountedChildren,
   currentRenderId,
-  hasViewTransitions,
 } from './ReactFiberPausedRender';
 import {pushTreeFork} from './ReactFiberTreeContext';
 import {
@@ -2398,13 +2395,9 @@ function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
         return NeedsWork;
       }
     }
-    case HostComponent:
-      return !hasViewTransitions && // It may have moved, see updateChangedElement.
-        canSkipUpdate(child.type) &&
-        hasSameProps(prevProps, nextProps)
-        ? Unchanged
-        : NeedsWork;
     default:
+      // An element is compared when it's updated without a fiber. Doing that here too
+      // would compare all of its props twice, also a long text.
       return NeedsWork;
   }
 }
