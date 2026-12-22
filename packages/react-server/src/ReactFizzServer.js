@@ -4757,9 +4757,76 @@ function renderNode(
     // Render
     const childrenLength = segment.children.length;
     const chunkLength = segment.chunks.length;
+    const previousLastPushedText = segment.lastPushedText;
     try {
       return renderNodeDestructive(request, task, node, childIndex);
     } catch (thrownValue) {
+      if (
+        typeof thrownValue === 'object' &&
+        thrownValue !== null &&
+        thrownValue.message === 'Maximum call stack size exceeded' &&
+        !request.aborted
+      ) {
+        // This was a stack overflow. We do a lot of recursion in React by default for
+        // performance but it can lead to stack overflows in extremely deep trees.
+        // We do have the ability to create a trampoline if this happens which makes
+        // this kind of zero-cost.
+        //
+        // The new task starts with this node again. What the task says it's at can
+        // be anything inside of this node, because the overflow can happen in any
+        // call. Restore it before calling anything, because that can overflow too.
+        // Then the renderNode above us does the same with its own node.
+        segment.children.length = childrenLength;
+        segment.chunks.length = chunkLength;
+        segment.lastPushedText = previousLastPushedText;
+        task.node = node;
+        task.childIndex = childIndex;
+        task.formatContext = previousFormatContext;
+        if (!disableLegacyContext) {
+          task.legacyContext = previousLegacyContext;
+        }
+        task.context = previousContext;
+        task.keyPath = previousKeyPath;
+        task.treeContext = previousTreeContext;
+        task.componentStack = previousComponentStack;
+        if (__DEV__) {
+          task.debugTask = previousDebugTask;
+        }
+        const boundary = task.blockedBoundary;
+        const row = task.row;
+        const allPendingTasks = request.allPendingTasks;
+        const pendingRootTasks = request.pendingRootTasks;
+        const boundaryPendingTasks =
+          boundary === null ? 0 : boundary.pendingTasks;
+        const rowPendingTasks = row === null ? 0 : row.pendingTasks;
+        try {
+          resetHooksState();
+          // Restore all active ReactContexts to what they were before.
+          switchContext(previousContext);
+          const newTask = spawnNewSuspendedRenderTask(
+            request,
+            // $FlowFixMe[incompatible-type]: Refined.
+            task,
+            null,
+          );
+          // Immediately schedule the task for retrying.
+          request.pingedTasks.push(newTask);
+          return;
+        } catch (error) {
+          segment.children.length = childrenLength;
+          segment.lastPushedText = previousLastPushedText;
+          request.allPendingTasks = allPendingTasks;
+          request.pendingRootTasks = pendingRootTasks;
+          if (boundary !== null) {
+            boundary.pendingTasks = boundaryPendingTasks;
+          }
+          if (row !== null) {
+            row.pendingTasks = rowPendingTasks;
+          }
+          throw thrownValue;
+        }
+      }
+
       resetHooksState();
 
       // Reset the write pointers to where we started.
@@ -4834,42 +4901,6 @@ function renderNode(
           );
           const ping = newTask.ping;
           wakeable.then(ping.resolve, ping.reject);
-
-          // Restore the context. We assume that this will be restored by the inner
-          // functions in case nothing throws so we don't use "finally" here.
-          task.formatContext = previousFormatContext;
-          if (!disableLegacyContext) {
-            task.legacyContext = previousLegacyContext;
-          }
-          task.context = previousContext;
-          task.keyPath = previousKeyPath;
-          task.treeContext = previousTreeContext;
-          task.componentStack = previousComponentStack;
-          if (__DEV__) {
-            task.debugTask = previousDebugTask;
-          }
-          // Restore all active ReactContexts to what they were before.
-          switchContext(previousContext);
-          return;
-        }
-        if (x.message === 'Maximum call stack size exceeded') {
-          // This was a stack overflow. We do a lot of recursion in React by default for
-          // performance but it can lead to stack overflows in extremely deep trees.
-          // We do have the ability to create a trampoile if this happens which makes
-          // this kind of zero-cost.
-          const thenableState =
-            thrownValue === SuspenseException
-              ? getThenableStateAfterSuspending()
-              : null;
-          const newTask = spawnNewSuspendedRenderTask(
-            request,
-            // $FlowFixMe[incompatible-type]: Refined.
-            task,
-            thenableState,
-          );
-
-          // Immediately schedule the task for retrying.
-          request.pingedTasks.push(newTask);
 
           // Restore the context. We assume that this will be restored by the inner
           // functions in case nothing throws so we don't use "finally" here.
