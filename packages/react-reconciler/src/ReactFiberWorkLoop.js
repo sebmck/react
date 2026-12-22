@@ -210,6 +210,7 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
+  getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
   addFiberToLanesMap,
@@ -426,7 +427,6 @@ import {
   scheduleGestureCommit,
   stopCommittedGesture,
 } from './ReactFiberGestureScheduler';
-import {claimQueuedTransitionTypes} from './ReactFiberTransitionTypes';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
@@ -4132,6 +4132,12 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  // Read the Transition Types for this commit before the root releases its
+  // finished lanes below.
+  const transitionTypes = enableViewTransition
+    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
+    : null;
+
   // The root releases its finished lanes below. Hold them through layout,
   // which a View Transition may defer until after the current task.
   holdLanes(lanes);
@@ -4158,8 +4164,7 @@ function commitRoot(
   if (enableViewTransition) {
     pendingViewTransitionEvents = null;
     if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-      // Claim any pending Transition Types for this commit.
-      pendingTransitionTypes = claimQueuedTransitionTypes(root);
+      pendingTransitionTypes = transitionTypes;
       passiveSubtreeMask = PassiveTransitionMask;
     } else {
       pendingTransitionTypes = null;
