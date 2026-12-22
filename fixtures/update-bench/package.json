@@ -31,6 +31,7 @@
     "check-fixtures": "node check-fixtures.js",
     "check-loading": "node check-loading.js",
     "check-early-use": "node check-early-use.js",
+    "check-view-transitions": "node check-view-transitions.js",
     "check-devtools": "node check-devtools.js",
     "compare-hydration": "node compare-hydration.js",
     "compare-server": "node compare-server.js",
