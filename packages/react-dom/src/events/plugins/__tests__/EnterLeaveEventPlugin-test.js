@@ -622,4 +622,160 @@ describe('EnterLeaveEventPlugin', () => {
     await move(sibling, shadowRoot.firstChild);
     expect(log).toEqual(['leave sibling', 'enter host']);
   });
+
+  // https://github.com/react/react/issues/6807
+  it('leaves the parent of an element that was removed', async () => {
+    const log = [];
+    function App({isOpen}) {
+      return (
+        <div>
+          <div
+            onMouseEnter={() => log.push('enter')}
+            onMouseLeave={() => log.push('leave')}>
+            {isOpen ? <b /> : <i />}
+          </div>
+          <div />
+        </div>
+      );
+    }
+    const move = (from, to) =>
+      act(() => {
+        to.dispatchEvent(
+          new MouseEvent('mouseover', {
+            bubbles: true,
+            cancelable: true,
+            relatedTarget: from,
+          }),
+        );
+      });
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App isOpen={false} />));
+    const [parent, sibling] = container.firstChild.childNodes;
+    const removed = parent.firstChild;
+    await move(document.body, removed);
+    expect(log).toEqual(['enter']);
+    await act(() => root.render(<App isOpen={true} />));
+    // Safari doesn't send a mouseout event, and says that the mouse comes from the
+    // element that was removed.
+    await move(removed, sibling);
+    expect(log).toEqual(['enter', 'leave']);
+
+    // Or it moved to what replaced it.
+    log.length = 0;
+    const next = parent.firstChild;
+    await move(document.body, next);
+    await act(() => root.render(<App isOpen={false} />));
+    log.length = 0;
+    await move(next, parent.firstChild);
+    expect(log).toEqual([]);
+
+    // Or it left the root.
+    const last = parent.firstChild;
+    await act(() => root.render(<App isOpen={true} />));
+    await move(last, document.body);
+    expect(log).toEqual(['leave']);
+    await move(document.body, sibling);
+    expect(log).toEqual(['leave']);
+  });
+
+  it('leaves the parent if its handler replaced what the mouse entered', async () => {
+    const log = [];
+    function App() {
+      const [isOpen, setIsOpen] = React.useState(false);
+      return (
+        <div>
+          <div
+            onMouseEnter={() => {
+              log.push('enter');
+              ReactDOM.flushSync(() => setIsOpen(true));
+            }}
+            onMouseLeave={() => log.push('leave')}>
+            {isOpen ? <b /> : <i />}
+          </div>
+          <div />
+        </div>
+      );
+    }
+    const dispatch = (type, target, relatedTarget) =>
+      act(() => {
+        target.dispatchEvent(
+          new MouseEvent(type, {bubbles: true, relatedTarget}),
+        );
+      });
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    const [parent, sibling] = container.firstChild.childNodes;
+    const removed = parent.firstChild;
+    await dispatch('mouseover', sibling, document.body);
+    // This replaces it, so the mouseover event of the removed element gets lost.
+    await dispatch('mouseout', sibling, removed);
+    expect(log).toEqual(['enter']);
+    // Firefox notices that something else is there now.
+    await dispatch('mouseover', parent.firstChild, sibling);
+    expect(log).toEqual(['enter']);
+
+    await act(() => root.render(null));
+    log.length = 0;
+    await act(() => root.render(<App />));
+    const [nextParent, nextSibling] = container.firstChild.childNodes;
+    const nextRemoved = nextParent.firstChild;
+    await dispatch('mouseover', nextSibling, document.body);
+    await dispatch('mouseout', nextSibling, nextRemoved);
+    // Safari doesn't.
+    await dispatch('mouseover', nextSibling, nextRemoved);
+    expect(log).toEqual(['enter', 'leave']);
+  });
+
+  it('does not leave what is around a root in a shadow root if an element in it was removed', async () => {
+    const log = [];
+    const shadowRoot = container.attachShadow({mode: 'open'});
+    const root = ReactDOMClient.createRoot(shadowRoot);
+    const render = isOpen =>
+      act(() =>
+        root.render(
+          <div
+            onMouseEnter={() => log.push('enter')}
+            onMouseLeave={() => log.push('leave')}>
+            {isOpen ? <b /> : <i />}
+          </div>,
+        ),
+      );
+    const enter = target =>
+      act(() => {
+        target.dispatchEvent(
+          new MouseEvent('mouseover', {bubbles: true, composed: true}),
+        );
+      });
+    await render(true);
+    const parent = shadowRoot.firstChild;
+    await enter(parent.firstChild);
+    await render(false);
+    await enter(parent.firstChild);
+    expect(log).toEqual(['enter']);
+  });
+
+  it('enters an element once if the document is another root', async () => {
+    const log = [];
+    const otherDocument = document.implementation.createHTMLDocument();
+    const otherContainer = otherDocument.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(otherContainer);
+    // The document listens to the mouse before it's a root.
+    await act(() => otherRoot.render(<p onMouseEnter={() => {}} />));
+    const documentRoot = ReactDOMClient.createRoot(otherDocument);
+    await act(() =>
+      documentRoot.render(
+        <html>
+          <body>
+            <p onMouseEnter={() => log.push('document')} />
+          </body>
+        </html>,
+      ),
+    );
+    await act(() => {
+      otherDocument
+        .querySelector('p')
+        .dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    });
+    expect(log).toEqual(['document']);
+  });
 });

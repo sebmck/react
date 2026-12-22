@@ -26,6 +26,7 @@ import {
   restoreStateIfNeeded,
 } from '../ReactDOMControlledComponent';
 
+import {detachOutputs} from '../../client/ReactDOMComponent';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 import isCustomElement from '../../shared/isCustomElement';
 
@@ -107,9 +108,10 @@ function extractEvents(
     case 'reset':
       if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
         // The browser resets the fields after this event, but only if no handler
-        // prevents that.
+        // prevents that. Handlers can still find every field in the form.
         runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
           if (!nativeEvent.defaultPrevented) {
+            detachOutputs(nativeEventTarget as any);
             enqueueStateRestore(nativeEventTarget as any as Node);
           }
         });
