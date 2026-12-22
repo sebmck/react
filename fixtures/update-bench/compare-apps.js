@@ -40,7 +40,24 @@
  *   VERBOSE=1         Print every step of every app.
  *   INTERRUPT_TWICE=1 Interrupt about half of the transitions a second time.
  *   DEV=1             Use the development build, with StrictMode around the app.
- *                     Make the builds with --type=NODE_DEV for this.
+ *                     Make the builds with DEV=1 for this.
+ *   DEVTOOLS=<file>   Install DevTools for b, and inspect a few components after
+ *                     each step. React has to do the same as without it, and
+ *                     DevTools mustn't throw. The file is dist/backend.js of
+ *                     react-devtools-core. For the version in this repository,
+ *                     from its root:
+ *
+ *     yarn build-for-devtools
+ *     cd packages/react-devtools-core && yarn build:backend
+ *
+ *                     Released versions don't attach to this branch on purpose, but
+ *                     they do to React without it:
+ *
+ *     mkdir /tmp/devtools
+ *     curl https://registry.npmjs.org/react-devtools-core/-/react-devtools-core-8.0.1.tgz \
+ *       | tar -xz -C /tmp/devtools
+ *
+ *                     Then the file is /tmp/devtools/package/dist/backend.js.
  *
  *   It exits with 1 if anything was different.
  *
@@ -79,6 +96,7 @@ const esbuild = require('esbuild');
 // These come from the root of the repository.
 const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
+const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {findBuilds} = require('./builds');
 const {createClock} = require('./src/compare-runs');
 
@@ -1177,7 +1195,13 @@ async function finishAllWork({Scheduler, clock}) {
 
 // What's compared after each step. This also empties the logs for the next one.
 function saveStep(session, description) {
-  const {app, window, reportedErrors} = session;
+  const {app, window, reportedErrors, devTools} = session;
+  if (devTools !== null) {
+    inspectComponents(devTools, session.devToolsRandom);
+    reportedErrors.push(
+      ...devTools.errors.splice(0).map(error => `DevTools, ${error}`)
+    );
+  }
   const inputs = [...window.document.querySelectorAll('input')];
   session.steps.push({
     description,
@@ -1340,7 +1364,9 @@ async function runSteps(session, tree) {
   };
   const Tails = () => {
     const [state, setState] = React.useState(0);
-    session.updateTail = () => setState(count => count + 1);
+    // Only the first one, because DevTools also calls this to find its hooks, and
+    // then setState does nothing.
+    session.updateTail ??= () => setState(count => count + 1);
     return Array.from({length: 40}, (_, i) =>
       React.createElement(Tail, {key: i, value: state})
     );
@@ -1503,12 +1529,22 @@ async function runApp(version, seed, options) {
   const restoreGlobals = installGlobals(window, clock, error => {
     reportedErrors.push(String((error && error.message) || error));
   });
+  // Before React, because React looks for it when it starts.
+  const devTools =
+    version.devToolsFile === undefined
+      ? null
+      : installDevTools(window, version.devToolsFile);
+  if (devTools !== null) {
+    globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = devTools.hook;
+  }
   const random = createRandom(seed);
   const tree = createRandomTree(random, getComponentKinds(options.features));
   const session = {
     ...version.createReact(),
     window,
     clock,
+    devTools,
+    devToolsRandom: createRandom(seed),
     // The steps continue with the random numbers that come after the app's.
     random,
     options,
@@ -1528,9 +1564,16 @@ async function runApp(version, seed, options) {
     saveStep(session, 'an error stopped the app');
   } finally {
     restoreGlobals();
+    delete globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
     window.close();
   }
+  if (devTools !== null && devTools.updateCount === 0) {
+    throw new Error(
+      "DevTools didn't notice any update. It may not support this build of React."
+    );
+  }
   return {
+    inspectedCount: devTools === null ? 0 : devTools.inspectedCount,
     steps: session.steps,
     renderCount: session.app.renderCount,
     interruptedCount: session.interruptedCount,
@@ -1655,6 +1698,9 @@ function printSummary(totals, differences) {
   console.log(`effects, refs, lifecycles and events: ${totals.logged}`);
   console.log(`components rendered by a: ${totals.rendersA}`);
   console.log(`components rendered by b: ${totals.rendersB}`);
+  if (totals.inspected > 0) {
+    console.log(`components inspected with DevTools: ${totals.inspected}`);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -1726,6 +1772,7 @@ async function main() {
   checkMeasuredTimes();
   const versionA = await loadVersion('a', options.folders[0]);
   const versionB = await loadVersion('b', options.folders[1]);
+  versionB.devToolsFile = process.env.DEVTOOLS;
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];
@@ -1736,6 +1783,7 @@ async function main() {
     logged: 0,
     rendersA: 0,
     rendersB: 0,
+    inspected: 0,
   };
 
   for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
@@ -1746,6 +1794,7 @@ async function main() {
     totals.interrupted += runA.interruptedCount;
     totals.rendersA += runA.renderCount;
     totals.rendersB += runB.renderCount;
+    totals.inspected += runB.inspectedCount;
     for (const step of runA.steps) {
       totals.logged += step.log.length;
     }
