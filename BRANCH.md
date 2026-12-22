@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 10:50 AM CST. 107 of React's open issues are fixed. React in a small app: 80.6 KB, 1.05× larger. If it hydrates: 85.8 KB, 1.11× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Make the bundle smaller; An API for DevTools; Fix more of React's own bugs; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 10:53 AM CST. 125 of React's open issues are fixed. React in a small app: 80.3 KB, 1.04× larger. If it hydrates: 85.5 KB, 1.11× larger. Memory with 10,000 rows: 2.2× less. Memory of an ordinary page: 1.07× more. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Fix a context that can keep its old value; Need less memory on ordinary pages too; Make the bundle smaller; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -41,7 +41,7 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **It's larger.** `react-dom/client` is 80.6 KB in an app that only uses `createRoot`, and 85.8 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 80.3 KB in an app that only uses `createRoot`, and 85.5 KB if it uses `hydrateRoot`. React today is 77.0 KB in both, minified and gzipped. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **Small updates deep in a page are slower.** They take 1.2 to 1.4x as long as in React today. [We're working on it](#known-gaps).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
@@ -52,7 +52,7 @@ Compared to React today:
 1. **Small updates.** They have to be at least as fast as today, also deep in a page.
 2. **Size.** Simplify the rest of React's source, and let more apps [leave out what they don't use](#-es-modules), such as view transitions.
 3. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-4. **React's own bugs.** 107 of its [open issues](ISSUES.md) are fixed here so far.
+4. **React's own bugs.** 125 of its [open issues](ISSUES.md) are fixed here so far.
 5. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
@@ -189,6 +189,10 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 10:52:** [About 394,000 lines less](https://github.com/sebmck/react/commit/7e68a4b6cc). The old React Compiler and `eslint-plugin-react-hooks` are gone, because the compiler has [its own repository](https://github.com/react/compiler) and [oxlint](#linting) has the rules. The rest of what only Meta could use is gone too, such as legacy context and tracing. The packages on npm behave the same.
+- **Dec 22, 10:52:** A very deep page [no longer loses most of its HTML](https://github.com/sebmck/react/commit/50bf62c94c) on the server without an error. React today can do that: of 3,000 elements inside of each other, 2,673 were missing.
+- **Dec 22, 10:52:** 4 more of React's [open issues](ISSUES.md) are fixed. For example, view transitions with 300 items [no longer block Chromium](https://github.com/sebmck/react/commit/6cf97ed884) for 2.6 seconds, and [`onMouseEnter` was missing](https://github.com/sebmck/react/commit/e63eebdfb6) in Firefox if the element above was removed. 14 others are gone because of the new design, mostly memory that was never freed, so 125 in total.
+- **Dec 22, 10:52:** A small app gets [80.3 KB of React](https://github.com/sebmck/react/commit/1ba7899836) instead of 80.6.
 - **Dec 22, 10:41:** 20 more of React's [open issues](ISSUES.md) are fixed, about events, elements and forms, so 77 in total. For example, a click in a portal [called `onClick` twice](https://github.com/sebmck/react/commit/934df7ccd6), an empty `<iframe>` [never called `onLoad`](https://github.com/sebmck/react/commit/99eabbde2c), and buttons [reacted to the mouse](https://github.com/sebmck/react/commit/a70ac2260e) in a disabled `<fieldset>`.
 - **Dec 22, 10:41:** 15 more are fixed in components, hooks, hydration and `Suspense`, so 92. For example, going back [showed a fallback](https://github.com/sebmck/react/commit/0e68bae92b) instead of the current page, unrelated updates failed with ["Maximum update depth exceeded"](https://github.com/sebmck/react/commit/b86aa6825f), and an `alert` in Firefox [could make React throw](https://github.com/sebmck/react/commit/b74f6d5a12).
 - **Dec 22, 10:41:** 15 more are fixed in Server Components and rendering on the server, so 107. For example, a nested form [arrived empty](https://github.com/sebmck/react/commit/60e4474d4c) from its tenth part on, compiled code [crashed in Server Components](https://github.com/sebmck/react/commit/a53f4455be), and a timer [kept finished requests in memory](https://github.com/sebmck/react/commit/dde4f03a2f). Together, these 50 make a small app 0.8 KB larger.
@@ -280,10 +284,10 @@ Last updated December 22, 2026. Update this in the same commit as the work that 
 | Memory of an ordinary page. After 200 updates | 2.67 MB | 2.85 MB | 🔴 7% more |
 | Memory after mounting. 10,000 rows | 11.7 MB | 8.9 MB | 🟢 23% less |
 | Memory after 10 interruptions. 10,000 rows | 21.2 MB | 15.7 MB | 🟢 26% less |
-| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 80.6 KB | 🔴 5% larger |
-| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 85.8 KB | 🔴 11% larger |
+| react-dom/client with createRoot. In an app, minified and gzipped | 77.0 KB | 80.3 KB | 🔴 4% larger |
+| react-dom/client with hydrateRoot. In an app, minified and gzipped | 77.0 KB | 85.5 KB | 🔴 11% larger |
 
-Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`b6f4b46`](https://github.com/sebmck/react/commit/b6f4b462cb) and [`1cad2cf`](https://github.com/sebmck/react/commit/1cad2cff07).
+Measured on [`d9fcf84`](https://github.com/sebmck/react/commit/d9fcf8469c) and [`b6f4b46`](https://github.com/sebmck/react/commit/b6f4b462cb) and [`7e68a4b`](https://github.com/sebmck/react/commit/7e68a4b6cc).
 
 <!-- /numbers -->
 
@@ -297,11 +301,10 @@ How well it behaves:
 | Work | State |
 | --- | --- |
 | Small updates deep in a page, without a fiber for each level above them | 🧪 Works, and is being measured |
+| Fix a context that can keep its old value | 🧪 The fix is being tested |
+| Need less memory on ordinary pages too, not only in long lists | 🔨 Looking for where 0.4 MB of extra code comes from |
 | Make the bundle smaller | 🔨 Leaving out view transitions in apps that don't use them would save the most, up to 5.5 KB |
-| Remove what's only for Meta: extra builds, flags, tests and features | 🧪 The builds, flags and test setups are gone, and the features are being tested |
-| Remove the old React Compiler, and `eslint-plugin-react-hooks` | 🧪 Being tested |
 | An API for DevTools, so that they don't read or change fibers | 🔨 Being designed |
-| Fix more of React's own bugs | 🔨 3 more are fixed, and 16 others already don't happen here. Their tests are being added |
 | Element templates: with a compiler, React only compares values | 🔨 Being built |
 | More realistic benchmarks | 🔨 Being built |
 
@@ -651,6 +654,15 @@ Several people or agents can work on this at once:
 - **Review before merging.** Check the main claim of a report yourself, then the change against the [priorities](#-priorities). The measurement can be right and the explanation wrong.
 - **Change this file with the work.** A finished task updates [Status](#-status), and [Milestones](#-milestones) if it's a big step. An idea that failed goes in [Ideas](#-ideas).
 
+### Taking changes from React
+
+What's gone here still changes in React's repository. So when you merge from there:
+
+- **Keep deleted files deleted:** `compiler/`, `packages/eslint-plugin-react-hooks`, `*.www.js` and `*.native-fb.js`.
+- **Conflicts around a flag that's gone:** keep our side, and then make the same change to the branch that's left. A new use of such a flag doesn't conflict and is silently undefined, but Flow finds it.
+- **New flags** only go into `ReactFeatureFlags.js` and the forks `experimental`, `native-oss` and `test-renderer`. If a flag is only on at Meta, leave its code out.
+- **Tests:** drop `@gate www`, `@gate fb`, `@gate variant` and `__VARIANT__`. A gate with a flag that doesn't exist makes the test fail.
+
 ## 🙌 How to help
 
 **An agent reviews all issues and pull requests, so slop them up as much as you want.** We'll handle validating and merging them.
@@ -695,6 +707,7 @@ We found these while working on this branch. Each one happens in React today, wi
 - If an urgent update fails while a transition waits for data, [fallbacks replace what's on the page](https://github.com/sebmck/react/commit/286ae06c74).
 - If two parts of a page start to wait for data shortly after each other, React [renders them over and over](https://github.com/sebmck/react/commit/66804d5937) until it arrives. The page looks done, but the processor stays busy. The same happens if a click waits for data and [also changes a deferred value](https://github.com/sebmck/react/commit/b86408eb6a).
 - If a context changes before the content directly in its provider is hydrated, React [throws the server's HTML away](https://github.com/sebmck/react/commit/18962dee4a).
+- If a page is thousands of elements deep, most of it [can be missing](https://github.com/sebmck/react/commit/50bf62c94c) in the HTML from the server, without an error.
 - If a context is used as a child in several places next to each other, only the first [gets the new value](https://github.com/sebmck/react/commit/bcc3003260) when it changes.
 - If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment.
 - If a row of a `SuspenseList` waits for data in an update, [all of its rows render twice](https://github.com/sebmck/react/commit/afce09fe74).
