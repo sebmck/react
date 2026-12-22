@@ -36,6 +36,7 @@ export function scheduleFrame(callback) {
   const run = () => {
     if (!didRun) {
       didRun = true;
+      document.removeEventListener('visibilitychange', run);
       callback();
     }
   };
@@ -44,7 +45,7 @@ export function scheduleFrame(callback) {
   } else {
     requestAnimationFrame(run);
     // It might become hidden before the frame.
-    document.addEventListener('visibilitychange', run, {once: true});
+    document.addEventListener('visibilitychange', run);
   }
 }
 

@@ -10,7 +10,7 @@
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
 import type {DOMEventName} from './DOMEventNames';
 
-import {registerTwoPhaseEvent} from './EventRegistry';
+import {allNativeEvents, registerTwoPhaseEvent} from './EventRegistry';
 import {
   ANIMATION_CANCEL,
   ANIMATION_END,
@@ -88,7 +88,8 @@ function registerSimpleEvent(
   type: string,
 ): void {
   simpleEvents.set(domEventName, {reactName, type, EventCtor});
-  registerTwoPhaseEvent(reactName, [domEventName]);
+  allNativeEvents.add(domEventName);
+  registerTwoPhaseEvent(reactName);
 }
 
 // NOTE: Capitalization is important in these lists!

@@ -38,10 +38,10 @@ import {
 } from 'react-reconciler/src/ReactFiberTreeReflection';
 
 function registerEvents() {
-  registerDirectEvent('onMouseEnter', ['mouseout', 'mouseover']);
-  registerDirectEvent('onMouseLeave', ['mouseout', 'mouseover']);
-  registerDirectEvent('onPointerEnter', ['pointerout', 'pointerover']);
-  registerDirectEvent('onPointerLeave', ['pointerout', 'pointerover']);
+  registerDirectEvent('onMouseEnter');
+  registerDirectEvent('onMouseLeave');
+  registerDirectEvent('onPointerEnter');
+  registerDirectEvent('onPointerLeave');
 }
 
 // Where the last out event said that the mouse or pointer goes next.
@@ -66,7 +66,16 @@ function didHandleOutEvent(
     announcedTargets.set(nativeEvent, nextTargets[outEventName]);
     nextTargets[outEventName] = null;
   }
-  return announcedTargets.get(nativeEvent) === nativeEventTarget;
+  const announcedTarget = announcedTargets.get(nativeEvent);
+  let target: any = nativeEventTarget;
+  while (target) {
+    if (target === announcedTarget) {
+      return true;
+    }
+    // Outside of a shadow root, the mouse went to the element that has it.
+    target = target.getRootNode ? target.getRootNode().host : null;
+  }
+  return false;
 }
 
 /**

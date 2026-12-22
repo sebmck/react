@@ -466,4 +466,37 @@ describe('EnterLeaveEventPlugin', () => {
     await move(below, document.body, both);
     expect(log).toEqual(['leave below', 'leave parent']);
   });
+
+  it('does not leave what is around a shadow root when the mouse moves into a root inside', async () => {
+    const log = [];
+    const listen = name => ({
+      onMouseEnter: () => log.push('enter ' + name),
+      onMouseLeave: () => log.push('leave ' + name),
+    });
+    await act(() =>
+      ReactDOMClient.createRoot(container).render(
+        <div {...listen('parent')}>
+          <div {...listen('sibling')} />
+          <div {...listen('host')} />
+        </div>,
+      ),
+    );
+    const [sibling, host] = container.firstChild.childNodes;
+    const shadowRoot = host.attachShadow({mode: 'open'});
+    await act(() => ReactDOMClient.createRoot(shadowRoot).render(<button />));
+    const move = (from, to) =>
+      act(() => {
+        const options = {bubbles: true, cancelable: true, composed: true};
+        from.dispatchEvent(
+          new MouseEvent('mouseout', {...options, relatedTarget: to}),
+        );
+        to.dispatchEvent(
+          new MouseEvent('mouseover', {...options, relatedTarget: from}),
+        );
+      });
+    await move(document.body, sibling);
+    log.length = 0;
+    await move(sibling, shadowRoot.firstChild);
+    expect(log).toEqual(['leave sibling', 'enter host']);
+  });
 });
