@@ -105,14 +105,11 @@ const knownOptions: WeakMap<
   Set<HTMLOptionElement>,
 > = new WeakMap();
 
-function updateOptions(
+function selectOptions(
   node: HTMLSelectElement,
-  multiple: boolean,
-  propValue: any,
-  setDefaultSelected: boolean,
+  expected: Set<HTMLOptionElement>,
 ) {
   const options = node.options;
-  const expected = getExpectedOptions(node, multiple, propValue);
   knownOptions.set(node, expected);
   for (let i = 0; i < options.length; i++) {
     const option = options[i];
@@ -120,14 +117,29 @@ function updateOptions(
     if (option.selected !== selected) {
       option.selected = selected;
     }
-    if (
-      setDefaultSelected &&
-      selected &&
-      (multiple || option.value === toString(getToStringValue(propValue)))
-    ) {
-      option.defaultSelected = true;
-    }
   }
+}
+
+function updateDefaultOptions(
+  node: HTMLSelectElement,
+  multiple: boolean,
+  defaultValue: any,
+  keepSelection: boolean,
+) {
+  const options = Array.from(node.options);
+  const expected = getExpectedOptions(node, multiple, defaultValue);
+  const selection = keepSelection
+    ? new Set(options.filter(option => option.selected))
+    : expected;
+  // This comes first, because it can change what's selected.
+  options.forEach(option => {
+    option.defaultSelected =
+      expected.has(option) &&
+      (multiple ||
+        (defaultValue != null &&
+          option.value === toString(getToStringValue(defaultValue))));
+  });
+  selectOptions(node, selection);
 }
 
 /**
@@ -252,10 +264,10 @@ export function initSelect(
   const node: HTMLSelectElement = element as any;
   node.multiple = !!multiple;
   if (value != null) {
-    updateOptions(node, !!multiple, value, false);
+    selectOptions(node, getExpectedOptions(node, !!multiple, value));
     observeOptions(node);
   } else if (defaultValue != null) {
-    updateOptions(node, !!multiple, defaultValue, true);
+    updateDefaultOptions(node, !!multiple, defaultValue, false);
   }
 }
 
@@ -307,16 +319,19 @@ export function updateSelect(
       toString(getToStringValue(value)) !==
         toString(getToStringValue(lastProps.value));
     if (!isChanging(node, hasNewValue)) {
-      updateOptions(node, !!multiple, value, false);
+      selectOptions(node, getExpectedOptions(node, !!multiple, value));
     }
     observeOptions(node);
-  } else if (lastProps !== null && !!lastProps.multiple !== !!multiple) {
-    // For simplicity, reapply `defaultValue` if `multiple` is toggled.
-    if (defaultValue != null) {
-      updateOptions(node, !!multiple, defaultValue, true);
-    } else {
-      // Revert the select back to its default unselected state.
-      updateOptions(node, !!multiple, multiple ? [] : '', false);
+  } else if (lastProps !== null) {
+    const hasNewMultiple = !!lastProps.multiple !== !!multiple;
+    if (
+      hasNewMultiple ||
+      toString(getToStringValue(defaultValue)) !==
+        toString(getToStringValue(lastProps.defaultValue))
+    ) {
+      // A new default is what a reset of the form gives. It's not selected before
+      // that, unless `multiple` is toggled.
+      updateDefaultOptions(node, !!multiple, defaultValue, !hasNewMultiple);
     }
   }
 }

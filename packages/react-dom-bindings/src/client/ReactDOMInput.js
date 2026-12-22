@@ -317,7 +317,15 @@ export function hydrateInput(
       ? 'true'
       : 'false'
     : initialValue;
-  if (trackHydrated(node, knownValue)) {
+  const changed = trackHydrated(
+    node,
+    knownValue,
+    value != null || defaultValue != null ? initialValue : null,
+  );
+  if (node.defaultChecked !== initialChecked) {
+    node.defaultChecked = initialChecked;
+  }
+  if (changed) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);

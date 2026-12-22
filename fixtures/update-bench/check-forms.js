@@ -164,6 +164,34 @@ const checks = [
     {checkbox: true, select: 'c'},
   ],
   [
+    'newDefaults',
+    '#21025',
+    async page => {
+      const read = () =>
+        page.evaluate(() =>
+          ['text', 'select', 'multiple'].map(
+            id => document.getElementById(id).value
+          )
+        );
+      const results = [];
+      await page.fill('#text', 'b');
+      await page.selectOption('#select', 'b');
+      await page.selectOption('#multiple', 'b');
+      await page.click('#save');
+      await settle(page);
+      results.push(await read());
+      await page.click('#change');
+      await page.click('#back');
+      await settle(page);
+      results.push(await read());
+      return results;
+    },
+    [
+      ['b', 'b', 'b'],
+      ['c', 'c', 'c'],
+    ],
+  ],
+  [
     'resetUncontrolled',
     '#19078',
     async page => {

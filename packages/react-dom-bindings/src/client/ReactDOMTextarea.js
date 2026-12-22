@@ -159,7 +159,7 @@ export function hydrateTextarea(
   // that any change event that fires will trigger onChange on the actual
   // current value.
   const stringValue = toString(getToStringValue(initialValue));
-  if (trackHydrated(node as any, stringValue)) {
+  if (trackHydrated(node as any, stringValue, stringValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);
