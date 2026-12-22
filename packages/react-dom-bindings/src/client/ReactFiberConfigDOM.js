@@ -88,6 +88,7 @@ export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
 import type {SingletonType} from './ReactDOMComponent';
 import {
+  setInitialImageSource,
   setInitialProperties,
   updateProperties,
   updateAutoFocusAttribute,
@@ -297,10 +298,17 @@ const DOCUMENT_READY_STATE_LOADING = 'loading';
 
 const STYLE = 'style';
 
-opaque type HostContextNamespace = 0 | 1 | 2;
-export const HostContextNamespaceNone: HostContextNamespace = 0;
+opaque type HostContextNamespace = 0 | 1 | 2 | 3;
+const HostContextNamespaceNone: HostContextNamespace = 0;
 const HostContextNamespaceSvg: HostContextNamespace = 1;
 const HostContextNamespaceMath: HostContextNamespace = 2;
+// Not a namespace, but an <img> in a <picture> has to know. Everything else in it is
+// the same as in any HTML element.
+const HostContextPicture: HostContextNamespace = 3;
+
+export function isHTMLContext(context: HostContextNamespace): boolean {
+  return context === HostContextNamespaceNone || context === HostContextPicture;
+}
 
 let eventsEnabled: ?boolean = null;
 let selectionInformation: null | SelectionInformation = null;
@@ -358,13 +366,15 @@ function getChildHostContextProd(
   parentNamespace: HostContextNamespace,
   type: string,
 ): HostContextNamespace {
-  if (parentNamespace === HostContextNamespaceNone) {
+  if (isHTMLContext(parentNamespace)) {
     // No (or default) parent namespace: potential entry point.
     switch (type) {
       case 'svg':
         return HostContextNamespaceSvg;
       case 'math':
         return HostContextNamespaceMath;
+      case 'picture':
+        return HostContextPicture;
       default:
         return HostContextNamespaceNone;
     }
@@ -505,7 +515,7 @@ export function createInstance(
   );
 
   let domElement: Instance;
-  const isHTML = hostContextProd === HostContextNamespaceNone;
+  const isHTML = isHTMLContext(hostContextProd);
   if (
     hostContextProd === HostContextNamespaceSvg ||
     (isHTML && type === 'svg')
@@ -632,8 +642,29 @@ export function finalizeInitialChildren(
 ): boolean {
   setInitialProperties(domElement, type, props);
   switch (type) {
-    case 'img':
+    case 'img': {
+      const context: HostContextProd = __DEV__
+        ? (hostContext as any as HostContextDev).context
+        : (hostContext as any);
+      if (context !== HostContextPicture) {
+        setInitialImageSource(domElement, props);
+      }
       return true;
+    }
+    case 'picture':
+      // Safari starts to load an image as soon as it has a source. If that's before it's
+      // in its <picture>, it also loads the one for browsers that support none of the
+      // others.
+      for (let i = 0; i < domElement.children.length; i++) {
+        const child: Instance = domElement.children[i] as any;
+        if (child.nodeName === 'IMG') {
+          setInitialImageSource(
+            child,
+            getFiberCurrentPropsFromNode(child) as any,
+          );
+        }
+      }
+      return !!props.autoFocus;
     default:
       return !!props.autoFocus;
   }
@@ -877,6 +908,11 @@ export function commitMount(
       // only need to assign one. And Safari just never triggers a new load event which means this technique
       // is already a noop regardless of which properties are assigned. We should revisit if browsers update
       // this heuristic in the future.
+      if (newProps.srcSet && !(domElement as any).srcset) {
+        // It was added to a <picture> that's already on the page.
+        setInitialImageSource(domElement, newProps);
+        return;
+      }
       if (newProps.src) {
         const src = (newProps as any).src;
         if (enableSrcObject && typeof src === 'object') {

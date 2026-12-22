@@ -4031,4 +4031,84 @@ describe('ReactDOMComponent', () => {
     expect(script.textContent).toBe('window.didRun = 2;');
     document.body.removeChild(container);
   });
+
+  it('only sets the source of an image once it is in its picture', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const log = [];
+    const restore = ['src', 'srcset'].map(name => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        HTMLImageElement.prototype,
+        name,
+      );
+      return () =>
+        Object.defineProperty(HTMLImageElement.prototype, name, descriptor);
+    });
+    const setAttribute = Element.prototype.setAttribute;
+    const track = (image, name, value) => {
+      const picture = image.parentNode;
+      log.push(
+        `${name}=${value} in ${picture ? picture.innerHTML.split('>')[0] + '>' : 'nothing'}`,
+      );
+      setAttribute.call(image, name, value);
+    };
+    ['src', 'srcset'].forEach(name =>
+      Object.defineProperty(HTMLImageElement.prototype, name, {
+        configurable: true,
+        get() {
+          return this.getAttribute(name) || '';
+        },
+        set(value) {
+          track(this, name, value);
+        },
+      }),
+    );
+    Element.prototype.setAttribute = function (name, value) {
+      if (this.nodeName === 'IMG' && /^src(set)?$/i.test(name)) {
+        track(this, name.toLowerCase(), value);
+      } else {
+        setAttribute.call(this, name, value);
+      }
+    };
+    const Image = props => <img {...props} />;
+    try {
+      await act(() =>
+        root.render(
+          <picture>
+            <source srcSet="a.webp" />
+            <Image src="a.png" srcSet="a2.png 2x" />
+          </picture>,
+        ),
+      );
+      expect(log.length).toBeGreaterThan(1);
+      log.forEach(line =>
+        expect(line).toContain('in <source srcset="a.webp">'),
+      );
+      expect(container.querySelector('img').getAttribute('src')).toBe('a.png');
+      expect(container.querySelector('img').getAttribute('srcset')).toBe(
+        'a2.png 2x',
+      );
+
+      // An image can also be added later.
+      log.length = 0;
+      await act(() =>
+        root.render(
+          <picture>
+            <source srcSet="a.webp" />
+            <Image key="new" src="b.png" srcSet="b2.png 2x" />
+          </picture>,
+        ),
+      );
+      expect(log.length).toBeGreaterThan(1);
+      log.forEach(line =>
+        expect(line).toContain('in <source srcset="a.webp">'),
+      );
+      expect(container.innerHTML).toBe(
+        '<picture><source srcset="a.webp"><img srcset="b2.png 2x" src="b.png"></picture>',
+      );
+    } finally {
+      restore.forEach(callback => callback());
+      Element.prototype.setAttribute = setAttribute;
+    }
+  });
 });

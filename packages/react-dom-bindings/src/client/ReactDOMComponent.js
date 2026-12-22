@@ -9,7 +9,7 @@
 
 import type {HostContext, HostContextDev} from './ReactFiberConfigDOM';
 
-import {HostContextNamespaceNone} from './ReactFiberConfigDOM';
+import {isHTMLContext} from './ReactFiberConfigDOM';
 
 import {
   registrationNameDependencies,
@@ -1026,7 +1026,7 @@ function setChangedProps(
   const isNewImage = lastProps === null && tag === 'img';
   for (const propKey in nextProps) {
     if (isNewImage && (propKey === 'src' || propKey === 'srcSet')) {
-      // setInitialProperties sets these last.
+      // setInitialImageSource sets these last.
       continue;
     }
     const nextProp = nextProps[propKey];
@@ -1117,19 +1117,19 @@ export function setInitialProperties(
     case 'textarea':
       initTextarea(domElement, props);
       break;
-    case 'img':
-      // Safari (and possibly Firefox) begin fetching the image as soon as the
-      // `src` or `srcSet` property is set. If we set these before other
-      // properties that can modify the request (such as crossorigin) or the
-      // resource fetch (such as sizes) then the browser will load the wrong
-      // thing or load more than one thing. So setChangedProps leaves these for last.
-      if (props.srcSet != null) {
-        setBuiltInProp(domElement, tag, 'srcSet', props.srcSet, props, null);
-      }
-      if (props.src != null) {
-        setBuiltInProp(domElement, tag, 'src', props.src, props, null);
-      }
-      break;
+  }
+}
+
+// The caller decides when an image can start to load. Safari (and possibly Firefox) begin
+// fetching it as soon as the `src` or `srcSet` property is set. If we set these before
+// other properties that can modify the request (such as crossorigin) or the resource fetch
+// (such as sizes) then the browser will load the wrong thing or load more than one thing.
+export function setInitialImageSource(domElement: Element, props: Object) {
+  if (props.srcSet != null) {
+    setBuiltInProp(domElement, 'img', 'srcSet', props.srcSet, props, null);
+  }
+  if (props.src != null) {
+    setBuiltInProp(domElement, 'img', 'src', props.src, props, null);
   }
 }
 
@@ -1785,11 +1785,7 @@ function diffHydratedCustomComponent(
         // This is a DEV-only path
         const hostContextDev: HostContextDev = hostContext as any;
         const hostContextProd = hostContextDev.context;
-        if (
-          hostContextProd === HostContextNamespaceNone &&
-          tag !== 'svg' &&
-          tag !== 'math'
-        ) {
+        if (isHTMLContext(hostContextProd) && tag !== 'svg' && tag !== 'math') {
           extraAttributes.delete(propKey.toLowerCase());
         } else {
           extraAttributes.delete(propKey);
@@ -2335,11 +2331,7 @@ function diffHydratedGenericElement(
         const hostContextDev: HostContextDev = hostContext as any;
         const hostContextProd = hostContextDev.context;
 
-        if (
-          hostContextProd === HostContextNamespaceNone &&
-          tag !== 'svg' &&
-          tag !== 'math'
-        ) {
+        if (isHTMLContext(hostContextProd) && tag !== 'svg' && tag !== 'math') {
           extraAttributes.delete(attributeName.toLowerCase());
         } else {
           const standardName = getPossibleStandardName(propKey);
