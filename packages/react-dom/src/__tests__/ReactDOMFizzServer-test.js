@@ -6833,6 +6833,54 @@ describe('ReactDOMFizzServer', () => {
       expect(document.querySelector('title').textContent).toBe('d | 4');
     });
 
+    it('should hydrate an svg title with text and values', async () => {
+      const App = () => (
+        <svg>
+          <title>
+            {'a & b'}
+            {null} | {1}
+          </title>
+        </svg>
+      );
+      await act(() => {
+        const {pipe} = renderToPipeableStream(<App />);
+        pipe(writable);
+      });
+      const title = container.querySelector('title');
+      expect(title.textContent).toBe('a & b | 1');
+      const errors = [];
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError(error) {
+          errors.push(error.message);
+        },
+      });
+      await waitForAll([]);
+      expect(errors).toEqual([]);
+      expect(container.querySelector('title')).toBe(title);
+    });
+
+    it('should remove the text if there is none anymore', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      const getText = () => document.querySelector('title').textContent;
+      // eslint-disable-next-line no-for-of-loops/no-for-of-loops
+      for (const empty of [null, [null, false], undefined]) {
+        root.render(<title>{['a', 1]}</title>);
+        await waitForAll([]);
+        expect(getText()).toBe('a1');
+        root.render(<title>{empty}</title>);
+        await waitForAll([]);
+        expect(getText()).toBe('');
+        // It doesn't write again if nothing changed.
+        document.title = 'from somewhere else';
+        root.render(<title>{empty}</title>);
+        await waitForAll([]);
+        expect(getText()).toBe('from somewhere else');
+      }
+      root.render(<title dangerouslySetInnerHTML={{__html: 'html'}} />);
+      await waitForAll([]);
+      expect(getText()).toBe('html');
+    });
+
     it('should warn in dev when given an array with an element', async () => {
       function App() {
         return (
