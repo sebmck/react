@@ -16,6 +16,8 @@ let Scheduler;
 let act;
 let assertLog;
 let container;
+let portal;
+let Context;
 
 // With two fibers per node, the one that isn't current still had what was
 // rendered before, until the node updated again (#16087).
@@ -28,6 +30,8 @@ describe('ReactDOMReleasesMemory', () => {
     Scheduler = require('scheduler');
     ({act, assertLog} = require('internal-test-utils'));
     container = document.createElement('div');
+    portal = document.createElement('div');
+    Context = React.createContext(0);
   });
 
   // Whether something can still be found through the fibers of the container.
@@ -344,6 +348,66 @@ describe('ReactDOMReleasesMemory', () => {
       false,
       false,
     ]);
+  });
+
+  // An update goes through all of these without a fiber.
+  [
+    ['a portal', children => ReactDOM.createPortal(children, portal)],
+    ['StrictMode', children => <React.StrictMode>{children}</React.StrictMode>],
+    [
+      'a provider',
+      children => <Context.Provider value={0}>{children}</Context.Provider>,
+    ],
+    [
+      'a Suspense boundary',
+      children => <React.Suspense>{children}</React.Suspense>,
+    ],
+    [
+      'an Activity boundary',
+      children => <React.Activity>{children}</React.Activity>,
+    ],
+  ].forEach(([name, wrap]) => {
+    it('releases what an abandoned render has inside of ' + name, async () => {
+      const {waitFor} = require('internal-test-utils');
+      let setApp;
+      const Child = ({data}) => {
+        Scheduler.log(data.name);
+        return <b title={data.name}>{data.name}</b>;
+      };
+      const Parent = React.memo(({data}) => (
+        <article>{wrap(<Child data={data} />)}</article>
+      ));
+      const Slow = () => {
+        Scheduler.log('Slow');
+        return null;
+      };
+      const first = {name: 'first'};
+      const abandoned = {name: 'abandoned'};
+      function App() {
+        const [app, _setApp] = React.useState({data: first, count: 0});
+        setApp = _setApp;
+        return (
+          <div title={app.count}>
+            <Parent data={app.data} />
+            <Slow />
+            <Slow />
+          </div>
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => setApp({data: abandoned, count: 1}));
+        await waitFor(['abandoned', 'Slow']);
+        ReactDOM.flushSync(() => setApp({data: first, count: 1}));
+      });
+      Scheduler.unstable_clearLog();
+      await act(() => setApp({data: first, count: 2}));
+      Scheduler.unstable_clearLog();
+      expect(container.querySelector('div').title).toBe('2');
+      expect(isReachable(abandoned)).toBe(false);
+    });
   });
 
   // What the reconciler keeps in its own variables can't be found from the container.

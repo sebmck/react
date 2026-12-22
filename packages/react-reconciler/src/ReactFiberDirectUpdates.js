@@ -317,8 +317,9 @@ function mayChildrenReadChangedContext(fiber: Fiber, depth: number): boolean {
   return false;
 }
 
-// Whether there's a way to update this kind of node without a fiber.
-function canUpdateDirectly(fiber: Fiber): boolean {
+// An update can go through these without a fiber and without rendering them. What
+// renders is only in between.
+export function canPassThrough(fiber: Fiber): boolean {
   switch (fiber.tag) {
     case HostComponent:
     case HostPortal:
@@ -328,10 +329,16 @@ function canUpdateDirectly(fiber: Fiber): boolean {
     case ContextProvider:
     case SuspenseComponent:
     case ActivityComponent:
+    case OffscreenComponent:
       return true;
     default:
-      return isEarlyRenderedType(fiber);
+      return false;
   }
+}
+
+// Whether there's a way to update this kind of node without a fiber.
+function canUpdateDirectly(fiber: Fiber): boolean {
+  return canPassThrough(fiber) || isEarlyRenderedType(fiber);
 }
 
 // This is recursive, but a tree can be deeper than the stack. The same for what's added.
@@ -896,16 +903,16 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
   );
 }
 
+// Creating an element in these failed, for example because its type isn't a valid name.
+// They get a fiber, so that it fails again there, and the right boundary handles the error.
+export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
+
 function canChangeChildrenDirectly(parent: Fiber): boolean {
   return (
     getHostParentInList(parent, ownerOfList) !== null &&
     !needsFiberToAdd.has(parent)
   );
 }
-
-// Creating an element in these failed, for example because its type isn't a valid name.
-// They get a fiber, so that it fails again there, and the right boundary handles the error.
-export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
 
 // The normal way to add a child warns if it has no key, or the same as another one.
 function needsKeyWarning(nextChildren: Array<any>, index: number): boolean {

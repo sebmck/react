@@ -33,6 +33,7 @@ import {
   renderForwardRef,
   renderFunctionComponent,
 } from './ReactFiberBeginWork';
+import {canPassThrough} from './ReactFiberDirectUpdates';
 import {
   NeedsPropagation,
   NoFlags,
@@ -66,9 +67,7 @@ import {
   ClassComponent,
   ContextConsumer,
   ForwardRef,
-  Fragment,
   FunctionComponent,
-  HostComponent,
   MemoComponent,
   SimpleMemoComponent,
 } from './ReactWorkTags';
@@ -478,7 +477,7 @@ export function releaseWork(permanent: Fiber): void {
 }
 
 // The components inside of an abandoned one may have rendered as well. Nothing visits
-// them if this one has nothing to do now. It only looks at the elements in between, so
+// them if this one has nothing to do now. It only looks at what's in between, so
 // it's not more than what that render did.
 function releaseWorkInside(parent: Fiber, abandonedId: number): void {
   let child = parent.child;
@@ -488,11 +487,7 @@ function releaseWorkInside(parent: Fiber, abandonedId: number): void {
       if (work.renderId === abandonedId) {
         releaseWork(child);
       }
-    } else if (
-      child.tag === HostComponent ||
-      child.tag === Fragment ||
-      child.tag === MemoComponent
-    ) {
+    } else if (canPassThrough(child)) {
       releaseWorkInside(child, abandonedId);
     }
     child = child.sibling;
