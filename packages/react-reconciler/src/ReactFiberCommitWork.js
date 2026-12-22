@@ -2800,6 +2800,11 @@ function commitMutationEffectsOnFiber(
       if (enableViewTransition) {
         if (flags & Ref) {
           if (!offscreenSubtreeWasHidden && current !== null) {
+            if (__DEV__) {
+              // It also has this flag if its name changed. If it still has one, the
+              // layout phase tracks it again.
+              untrackNamedViewTransition(current);
+            }
             safelyDetachRef(current, current.return);
           }
         }

@@ -17,6 +17,7 @@ let Suspense;
 let SuspenseList;
 let ViewTransition;
 let act;
+let assertConsoleErrorDev;
 let assertLog;
 let Scheduler;
 let textCache;
@@ -32,7 +33,7 @@ describe('ReactDOMViewTransition', () => {
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
     act = require('internal-test-utils').act;
-    assertLog = require('internal-test-utils').assertLog;
+    ({assertConsoleErrorDev, assertLog} = require('internal-test-utils'));
     Activity = React.Activity;
     Suspense = React.Suspense;
     ViewTransition = React.ViewTransition;
@@ -2572,5 +2573,45 @@ describe('ReactDOMViewTransition', () => {
       expect(elements.length).toBe(6);
       expect(elements.filter(p => !!p.style.viewTransitionName)).toEqual([]);
     });
+  });
+
+  // Regression test for https://github.com/react/react/issues/37866
+  // @gate enableViewTransition
+  it('does not warn about a name that another ViewTransition had before', async () => {
+    function App({first, second}) {
+      return (
+        <>
+          <ViewTransition name={first}>
+            <i />
+          </ViewTransition>
+          {second && (
+            <ViewTransition name={second}>
+              <b />
+            </ViewTransition>
+          )}
+        </>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App first="cover" />));
+    await act(() => root.render(<App />));
+    await act(() => root.render(<App second="cover" />));
+    // They can also swap their names.
+    await act(() => root.render(<App first="other" second="cover" />));
+    await act(() => root.render(<App first="cover" second="other" />));
+
+    // It still warns if both are there at the same time.
+    await act(() => root.render(<App first="other" second="other" />));
+    assertConsoleErrorDev([
+      'There are two <ViewTransition name="other"> components with the same name mounted ' +
+        'at the same time. This is not supported and will cause View Transitions ' +
+        'to error. Try to use a more unique name e.g. by using a namespace prefix ' +
+        'and adding the id of an item to the name.\n' +
+        '    in ViewTransition (at **)\n' +
+        '    in App (at **)',
+      'The existing <ViewTransition name="other"> duplicate has this stack trace.\n' +
+        '    in ViewTransition (at **)\n' +
+        '    in App (at **)',
+    ]);
   });
 });
