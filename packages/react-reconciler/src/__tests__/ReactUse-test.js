@@ -2372,4 +2372,72 @@ describe('ReactUse', () => {
     await act(() => setCount(1));
     expect(root).toMatchRenderedOutput('AcontextB1');
   });
+
+  it('warns about an uncached promise that takes a while', async () => {
+    let requests = [];
+    function request() {
+      return new Promise(resolve => requests.push(resolve));
+    }
+    function App() {
+      return use(request());
+    }
+    const allApps = [
+      <App />,
+      <Suspense fallback="Loading">
+        <App />
+      </Suspense>,
+    ];
+    for (let i = 0; i < allApps.length; i++) {
+      const app = allApps[i];
+      const root = ReactNoop.createRoot();
+      await act(() => startTransition(() => root.render(app)));
+      const warnings = [];
+      spyOnDev(console, 'error').mockImplementation(message => {
+        warnings.push(message);
+      });
+      for (let j = 0; j < 10; j++) {
+        await act(() => {
+          const resolvers = requests;
+          requests = [];
+          resolvers.forEach(resolve => resolve('Done'));
+        });
+      }
+      if (__DEV__) {
+        console.error.mockRestore();
+        expect(warnings).toEqual([
+          'A component was suspended by an uncached promise. Creating promises inside a Client Component or hook is not yet supported, except via a Suspense-compatible library or framework.',
+        ]);
+      }
+    }
+  });
+
+  it('does not warn if every update has a new promise', async () => {
+    let resolve;
+    let setPromise;
+    function App() {
+      const [promise, _setPromise] = useState(null);
+      setPromise = _setPromise;
+      return promise === null ? 'Empty' : use(promise);
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <Suspense fallback="Loading">
+          <App />
+        </Suspense>,
+      ),
+    );
+    for (let i = 0; i < 10; i++) {
+      const promise = new Promise(r => (resolve = r));
+      await act(() => {
+        if (i % 2 === 0) {
+          startTransition(() => setPromise(promise));
+        } else {
+          setPromise(promise);
+        }
+      });
+      await act(() => resolve('Done ' + i));
+      expect(root).toMatchRenderedOutput('Done ' + i);
+    }
+  });
 });

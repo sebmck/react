@@ -21,6 +21,9 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import {callLazyInitInDEV} from './ReactFiberCallUserSpace';
 
 import {getWorkInProgressRoot} from './ReactFiberWorkLoop';
+import {getSuspenseHandler} from './ReactFiberSuspenseContext';
+import {getPermanentFiber} from './ReactFiberPermanentFiber';
+import getComponentNameFromFiber from './getComponentNameFromFiber';
 
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 
@@ -133,6 +136,77 @@ export function clearUseWarningsOfRoot(root: FiberRoot): void {
   }
 }
 
+function warnAboutUncachedPromise(): void {
+  if (__DEV__) {
+    // TODO: This warning should link to a corresponding docs page.
+    console.error(
+      'A component was suspended by an uncached promise. Creating ' +
+        'promises inside a Client Component or hook is not yet ' +
+        'supported, except via a Suspense-compatible library or framework.',
+    );
+  }
+}
+
+type SuspendedUse = {
+  thenable: Thenable<any>,
+  // How many promises in a row have resolved without being read afterwards.
+  unreadCount: number,
+};
+
+// DEV-only. What suspended in each boundary, or in the shell of each root, by
+// position. A component that suspends while it mounts has no other identity,
+// because its fiber isn't kept.
+const suspendedUses: WeakMap<
+  interface {},
+  Map<string, SuspendedUse>,
+> = new WeakMap();
+const readThenables: WeakSet<Thenable<any>> = new WeakSet();
+
+function isUncachedPromiseLoop(
+  fiber: Fiber,
+  index: number,
+  thenable: Thenable<any>,
+): boolean {
+  const handler = getSuspenseHandler();
+  const container =
+    handler !== null ? getPermanentFiber(handler) : getWorkInProgressRoot();
+  if (container === null) {
+    return false;
+  }
+  let position = `${index}`;
+  let node: Fiber | null = fiber;
+  while (node !== null && node !== handler) {
+    position +=
+      '/' +
+      (getComponentNameFromFiber(node) || '') +
+      ':' +
+      (typeof node.key === 'string' ? node.key : node.index);
+    node = node.return;
+  }
+
+  let uses = suspendedUses.get(container);
+  if (uses === undefined) {
+    uses = new Map();
+    suspendedUses.set(container, uses);
+  }
+  const previous = uses.get(position);
+  if (previous === undefined) {
+    uses.set(position, {thenable, unreadCount: 0});
+    return false;
+  }
+  if (readThenables.has(previous.thenable)) {
+    previous.unreadCount = 0;
+  } else if (isThenableResolved(previous.thenable)) {
+    // The component didn't read its promise when it had resolved. It asked for
+    // another one instead.
+    previous.unreadCount++;
+  }
+  previous.thenable = thenable;
+  // An update can also replace a promise that has just resolved. That doesn't
+  // happen many times in a row.
+  return previous.unreadCount === 3;
+}
+
 export function trackUsedThenable<T>(
   thenableState: ThenableState,
   thenable: Thenable<T>,
@@ -171,12 +245,7 @@ export function trackUsedThenable<T>(
           // granular warnings.
           thenableStateDev.didWarnAboutUncachedPromise = true;
 
-          // TODO: This warning should link to a corresponding docs page.
-          console.error(
-            'A component was suspended by an uncached promise. Creating ' +
-              'promises inside a Client Component or hook is not yet ' +
-              'supported, except via a Suspense-compatible library or framework.',
-          );
+          warnAboutUncachedPromise();
         }
       }
 
@@ -232,6 +301,9 @@ export function trackUsedThenable<T>(
       // This could be a bad instrumentation that doesn't set .value.
       // We're not type-checking since this is a hot path where you can
       // track down easily when something becomes `undefined` unexpectedly.
+      if (__DEV__) {
+        readThenables.add(thenable);
+      }
       const fulfilledValue: T = thenable.value;
       return fulfilledValue;
     }
@@ -289,6 +361,14 @@ export function trackUsedThenable<T>(
               "adding `'use client'` to a module that was originally written " +
               'for the server.',
           );
+        }
+
+        if (
+          __DEV__ &&
+          fiber !== null &&
+          isUncachedPromiseLoop(fiber, index, thenable)
+        ) {
+          warnAboutUncachedPromise();
         }
 
         const pendingThenable: PendingThenable<T> = thenable as any;
