@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status, December 22, 2026, 10:29 AM CST. 57 of React's open issues are fixed. React in a small app: 79.8 KB, 1.04× larger. If it hydrates: 84.9 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Fix more of React's own bugs; Make the bundle smaller; Fix an extra view transition; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
+  <img alt="Current status, December 22, 2026, 10:30 AM CST. 57 of React's open issues are fixed. React in a small app: 79.8 KB, 1.04× larger. If it hydrates: 84.9 KB, 1.1× larger. Memory after an update: 2.2× less. Slower than React today: Update 100 places in a page, 1.4× slower; Update 10,000 components, 1.3× slower; Update nested components, 1.3× slower; Change a context, 1.3× slower; Change a context for 1 reader, 1.2× slower. Being worked on: Small updates deep in a page; Remove what's only for Meta; Remove the old React Compiler; Fix more of React's own bugs; Make the bundle smaller; Fix an extra view transition; An API for DevTools; Element templates; More realistic benchmarks." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -22,6 +22,15 @@ It started as [react/react#38863](https://github.com/react/react/pull/38863). Un
 I'm not on the React team, and I don't know if any of this will end up in React. The code, tests, fixtures and notes are all here for anyone who finds them useful.
 
 ### ✅ What works
+
+<!-- post -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/post-dark.png">
+  <img alt="Speed compared to React today" src="branch-graphs/post-light.png">
+</picture>
+
+<!-- /post -->
 
 Compared to React today:
 
