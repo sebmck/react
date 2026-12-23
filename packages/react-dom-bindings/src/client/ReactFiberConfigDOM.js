@@ -680,7 +680,8 @@ export function finalizeHydratedChildren(
     case 'select':
     case 'textarea':
       return true;
-    // TODO: Should we replay onLoad events of images?
+    case 'img':
+      return !!(props as any).onError;
     default:
       // This is for each element, so it only looks for what every custom element has in its name.
       // commitHydratedInstance checks the rest.
@@ -953,6 +954,25 @@ export function commitHydratedInstance(
       rememberFocus();
       hydrateTextarea(domElement, props.value, props.defaultValue);
       break;
+    case 'img': {
+      // It failed before anything listened. Setting the source again loads it again, and then
+      // the browser fires a new event. If a component does the same in an effect, as in
+      // Next.js, that's still only one.
+      const image: HTMLImageElement = domElement as any;
+      if (
+        (props as any).onError &&
+        image.complete &&
+        image.naturalWidth === 0
+      ) {
+        const {src, srcset} = image;
+        if (src) {
+          image.src = src;
+        } else if (srcset) {
+          image.srcset = srcset;
+        }
+      }
+      break;
+    }
     default:
       // This is also called for what's at the top of a tree, whatever it is.
       if (isCustomElement(type, props)) {

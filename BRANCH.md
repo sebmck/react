@@ -457,6 +457,7 @@ Everything that an app could notice when it changes from React today to this bra
 | `{a: undefined}` arrives from a Server Component with its property | The property is missing | Nothing |
 | If an object without a prototype is passed to a Server Function, it throws. Editors like Tiptap make such objects | With temporary references, which Next.js always uses, the server gets something that it can't read, and saving it loses the data without an error | Copy it first, for example with `{...object}` |
 | If a property of a custom element has no setter, such as `form` in many of them, React sets the attribute | It throws, and the page is gone if there's no error boundary | Nothing |
+| If an image failed before React was there, and it has `onError`, React loads it once more, so that `onError` runs | `onError` never runs, and the broken image stays | Nothing. If the server doesn't have it, it gets one more request |
 
 **Builds**
 

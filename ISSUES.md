@@ -218,7 +218,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#37091](https://github.com/react/react/issues/37091) | Asks for a build with only ES modules. | 4 | 4 | Open |
 | [#22702](https://github.com/react/react/issues/22702) | Updating text that Chrome translated throws, because the translation replaced the text nodes. | 4 | 4 | Fixed in [`c2628c7`](https://github.com/sebmck/react/commit/c2628c7641) |
 | [#17256](https://github.com/react/react/issues/17256) | The app crashes with a removeChild error after an extension or a translator changed the page. | 4 | 4 | Fixed in [`c2628c7`](https://github.com/sebmck/react/commit/c2628c7641) |
-| [#15446](https://github.com/react/react/issues/15446) | Events that happen before hydration are lost, such as the error of an image. | 4 | 4 | Open |
+| [#15446](https://github.com/react/react/issues/15446) | Events that happen before hydration are lost, such as the error of an image. | 4 | 4 | Fixed for images that failed. Other events are open |
 | [#11503](https://github.com/react/react/issues/11503) | React only ships CommonJS, so bundlers can't leave out unused exports. | 4 | 4 | Open |
 | [#11211](https://github.com/react/react/issues/11211) | onBeforeInput is made from textInput and keypress, not from the browser's beforeinput event. | 4 | 4 | Open |
 | [#10021](https://github.com/react/react/issues/10021) | Asks for ES modules in the npm package. | 4 | 4 | Open |

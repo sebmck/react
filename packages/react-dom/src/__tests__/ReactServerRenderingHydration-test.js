@@ -1099,4 +1099,31 @@ describe('ReactDOMServerHydration', () => {
     });
     expect(events).toEqual(['my-element']);
   });
+
+  it('#15446: loads an image again if it failed before React was there', async () => {
+    const App = ({src}) => (
+      <div>
+        <img id="failed" src={src} onError={() => {}} />
+        <img id="loaded" src={src} onError={() => {}} />
+        <img id="loading" src={src} onError={() => {}} />
+        <img id="unused" src={src} />
+      </div>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(<App src="/a.png" />);
+    const loadedAgain = [];
+    container.querySelectorAll('img').forEach(image => {
+      const {id} = image;
+      const src = image.src;
+      Object.defineProperties(image, {
+        complete: {value: id !== 'loading'},
+        naturalWidth: {value: id === 'loaded' ? 5 : 0},
+        src: {get: () => src, set: value => loadedAgain.push([id, value])},
+      });
+    });
+    await act(() =>
+      ReactDOMClient.hydrateRoot(container, <App src="/a.png" />),
+    );
+    expect(loadedAgain).toEqual([['failed', 'http://localhost/a.png']]);
+  });
 });
