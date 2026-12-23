@@ -5308,4 +5308,50 @@ describe('ReactDOMDirectUpdates', () => {
       expect(outside.innerHTML).toBe('');
     });
   });
+
+  it('only puts small integers in the lanes of fibers', async () => {
+    let list = null;
+    const seen = [];
+    function getFiber(node) {
+      return node[
+        Object.keys(node).find(name => name.startsWith('__reactFiber'))
+      ];
+    }
+    function Row({id}) {
+      const fiber = list !== null ? getFiber(list) : null;
+      if (fiber !== null && fiber.alternate !== null) {
+        // Those after this one didn't begin yet.
+        let row = fiber.alternate.child;
+        while (row !== null) {
+          seen.push(row[getFieldName(row, 'lanes')]);
+          row = row.sibling;
+        }
+      }
+      return <li>{id}</li>;
+    }
+    const Rows = React.memo(function Rows({count}) {
+      return (
+        <ul ref={node => void (list = node)}>
+          {Array.from({length: count}, (_, id) => (
+            <Row key={id} id={id} />
+          ))}
+        </ul>
+      );
+    });
+    let setCount;
+    function App() {
+      const [count, set] = React.useState(1);
+      setCount = set;
+      return <Rows count={React.useDeferredValue(count)} />;
+    }
+    await render(<App />);
+    seen.length = 0;
+    // That many are only added with fibers if the render can pause.
+    await act(() => setCount(300));
+    expect(list.childNodes.length).toBe(300);
+    expect(seen.some(lanes => lanes !== 0)).toBe(true);
+    // These have 31 bits in Chrome, and one is for the sign. With anything larger, V8 gives
+    // all fibers another shape.
+    expect(Math.max(...seen)).toBeLessThan(2 ** 30);
+  });
 });

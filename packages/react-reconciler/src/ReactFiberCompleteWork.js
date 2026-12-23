@@ -154,6 +154,7 @@ import {
   trackSuspenseListReveal,
 } from './ReactFiberWorkLoop';
 import {
+  getLanesForFiber,
   OffscreenLane,
   SomeRetryLane,
   includesOnlyRetriesOrOffscreen,
@@ -1532,7 +1533,7 @@ function completeRareWork(
 
       if ((workInProgress.flags & DidCapture) !== NoFlags) {
         // Something suspended. Re-render with the fallback children.
-        workInProgress.lanes = renderLanes;
+        workInProgress.lanes = getLanesForFiber(renderLanes);
         if (
           enableProfilerTimer &&
           (workInProgress.mode & ProfileMode) !== NoMode

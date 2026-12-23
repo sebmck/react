@@ -58,6 +58,7 @@ import {
 import {logUncaughtError, logCaughtError} from './ReactFiberErrorLogger';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {
+  getLanesForFiber,
   SyncLane,
   includesSomeLane,
   mergeLanes,
@@ -231,7 +232,7 @@ function markSuspenseBoundaryShouldCapture(
   suspenseBoundary.flags |= ShouldCapture;
   // TODO: I think we can remove this, since we now use `DidCapture` in
   // the begin phase to prevent an early bailout.
-  suspenseBoundary.lanes = rootRenderLanes;
+  suspenseBoundary.lanes = getLanesForFiber(rootRenderLanes);
 }
 
 // What a boundary waits for. It's created when something suspends in there.

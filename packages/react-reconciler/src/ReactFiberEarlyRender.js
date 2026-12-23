@@ -13,6 +13,7 @@ import type {Lanes} from './ReactFiberLane';
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import {
+  getLanesForFiber,
   NoLanes,
   includesSomeLane,
   intersectLanes,
@@ -306,7 +307,7 @@ function createEarlyRender(
     children,
     failure: failureOfComponent,
     lanes: work.lanes,
-    renderedLanes,
+    renderedLanes: getLanesForFiber(renderedLanes),
     change,
     order,
     work,
@@ -329,7 +330,7 @@ function keepInFiber(
   change: number,
 ): void {
   work.deletions = children;
-  work.childLanes = renderedLanes;
+  work.childLanes = getLanesForFiber(renderedLanes);
   work.subtreeFlags = change;
 }
 
@@ -562,7 +563,7 @@ export function takeMount(
     return null;
   }
   fiber.mode = mode;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   fiber.child = fiber.sibling = null;
   fiber.index = 0;
   if (enableProfilerTimer && (mode & ProfileMode) !== NoMode) {

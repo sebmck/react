@@ -904,6 +904,13 @@ export function intersectLanes(a: Lanes | Lane, b: Lanes | Lane): Lanes {
 
 // Seems redundant, but it changes the type from a single lane (used for
 // updates) to a group of lanes (used for flushing work).
+// The lanes of a fiber that gets work in this render. DeferredLane is the only lane that's not
+// a small integer in Chrome. If one fiber had it, all of them would get another shape, one by
+// one. A render that has it always has another lane, too.
+export function getLanesForFiber(renderLanes: Lanes): Lanes {
+  return renderLanes & ~DeferredLane;
+}
+
 export function laneToLanes(lane: Lane): Lanes {
   return lane;
 }

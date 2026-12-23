@@ -69,7 +69,7 @@ import {getComponentNameFromOwner} from 'react-reconciler/src/getComponentNameFr
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
 import {currentRenderId, markFiberOwner} from './ReactFiberPausedRender';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
-import {NoLanes} from './ReactFiberLane';
+import {getLanesForFiber, NoLanes} from './ReactFiberLane';
 import {
   NoMode,
   ConcurrentMode,
@@ -351,7 +351,7 @@ export function resetWorkInProgress(
   if (current === null) {
     // Reset to createFiber's initial values.
     workInProgress.childLanes = NoLanes;
-    workInProgress.lanes = renderLanes;
+    workInProgress.lanes = getLanesForFiber(renderLanes);
 
     workInProgress.child = null;
     workInProgress.memoizedProps = null;
@@ -551,7 +551,7 @@ export function createFiberFromTypeAndProps(
   const fiber = createFiber(fiberTag, pendingProps, key, mode);
   fiber.elementType = type;
   fiber.type = resolvedType;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
 
   if (__DEV__) {
     fiber._debugOwner = owner;
@@ -595,7 +595,7 @@ export function createFiberFromFragment(
   key: ReactKey,
 ): Fiber {
   const fiber = createFiber(Fragment, elements, key, mode);
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 
@@ -617,7 +617,7 @@ function createFiberFromProfiler(
 
   const fiber = createFiber(Profiler, pendingProps, key, mode | ProfileMode);
   fiber.elementType = REACT_PROFILER_TYPE;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
 
   if (enableProfilerTimer) {
     fiber.stateNode = {
@@ -637,7 +637,7 @@ export function createFiberFromSuspense(
 ): Fiber {
   const fiber = createFiber(SuspenseComponent, pendingProps, key, mode);
   fiber.elementType = REACT_SUSPENSE_TYPE;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 
@@ -650,7 +650,7 @@ export function createFiberFromSuspenseList(
 ): Fiber {
   const fiber = createFiber(SuspenseListComponent, pendingProps, key, mode);
   fiber.elementType = REACT_SUSPENSE_LIST_TYPE;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 
@@ -663,7 +663,7 @@ export function createFiberFromOffscreen(
   const fiber = createFiber(OffscreenComponent, pendingProps, key, mode);
   // It has to know if everything around it is hidden, also without effects in it.
   fiber.flags = LayoutStatic | PassiveStatic;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 /** @noinline */
@@ -675,7 +675,7 @@ export function createFiberFromActivity(
 ): Fiber {
   const fiber = createFiber(ActivityComponent, pendingProps, key, mode);
   fiber.elementType = REACT_ACTIVITY_TYPE;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 
@@ -690,7 +690,7 @@ export function createFiberFromViewTransition(
   mode |= SuspenseyImagesMode;
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 
@@ -700,7 +700,7 @@ export function createFiberFromText(
   lanes: Lanes,
 ): Fiber {
   const fiber = createFiber(HostText, content, null, mode);
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 
@@ -718,7 +718,7 @@ export function createFiberFromPortal(
   lanes: Lanes,
 ): Fiber {
   const fiber = createFiber(HostPortal, portal.children, portal.key, mode);
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   fiber.stateNode = {
     containerInfo: portal.containerInfo,
     pendingChildren: null, // Used by persistent updates
@@ -733,6 +733,6 @@ export function createFiberFromThrow(
   lanes: Lanes,
 ): Fiber {
   const fiber = createFiber(Throw, error, null, mode);
-  fiber.lanes = lanes;
+  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
