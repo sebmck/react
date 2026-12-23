@@ -193,7 +193,100 @@ function printEveryStep(seed, runA, runB) {
   });
 }
 
+// Renders this many components. With a half, it goes on after that until something commits.
+function workUntil(Scheduler, componentCount) {
+  if (componentCount >= 1) {
+    Scheduler.unstable_flushNumberOfYields(Math.floor(componentCount));
+  }
+  if (componentCount % 1 !== 0) {
+    Scheduler.unstable_flushUntilNextPaint();
+  }
+}
+
+// What React does depends on where its renders are stopped. So before a difference counts, an
+// app can run again with all stops at other places.
+const OTHER_PAUSES = Number(process.env.PAUSES || 0);
+const MAX_COMPONENTS_BEFORE_PAUSE = 150;
+
+// Half of them stop each render up to four components earlier or later, and the others after
+// any number. Some of the stops are right after a commit.
+function createPauses(seed, index) {
+  const random = createRandom(seed * 1000 + index);
+  return componentCount =>
+    (index % 2 === 0
+      ? Math.max(0, componentCount + random(9) - 4)
+      : random(MAX_COMPONENTS_BEFORE_PAUSE)) + (random(4) === 0 ? 0.5 : 0);
+}
+
+const isAboutTheLog = kind => /order|log|commits/.test(kind);
+
+// Whether two steps are the same in what was different at first. If that was the page or its
+// fields, the log doesn't matter: it depends even more on the stops.
+function hasSameResult(step, otherStep, kind, compare) {
+  const difference = compare(step, otherStep);
+  return (
+    difference === null ||
+    (!isAboutTheLog(kind) && isAboutTheLog(difference.kind))
+  );
+}
+
+// Whether the first version is allowed to do what the second one did: it only has to be stopped
+// at other places for that. Then the difference isn't a bug of the second one.
+//
+// That the second one can also do what the first one did proves nothing. Every bug that needs
+// a pause looks like that. So it's only printed, because it says that this depends on one.
+//
+// `run` gets the name of a version and its stops.
+async function isOnlyTiming(
+  seed,
+  {a, b},
+  difference,
+  run,
+  compare = compareStep
+) {
+  const {stepIndex, kind} = difference;
+  // The last one unmounts everything. If they were still different before that, what the
+  // second one did has to stay like that in the first one too, and not only be there for a
+  // moment. Later updates depend on what's mounted, so the steps can have other names.
+  const getEnd = ({steps}) => ({...steps.at(-2), description: ''});
+  const differenceAtEnd = compare(getEnd(a), getEnd(b));
+  const isLike = (next, other) =>
+    hasSameResult(
+      next.steps[stepIndex],
+      other.steps[stepIndex],
+      kind,
+      compare
+    ) &&
+    (differenceAtEnd === null ||
+      hasSameResult(
+        getEnd(next),
+        getEnd(other),
+        differenceAtEnd.kind,
+        compare
+      ));
+  let allowed = 0;
+  let repeated = 0;
+  let avoided = 0;
+  for (let i = 0; i < OTHER_PAUSES; i++) {
+    allowed += isLike(await run('a', createPauses(seed, i)), b) ? 1 : 0;
+    const next = await run('b', createPauses(seed, i));
+    repeated += isLike(next, b) ? 1 : 0;
+    avoided += isLike(next, a) ? 1 : 0;
+  }
+  // If the first one hardly ever does it, and the second one often, they're still different.
+  const isTiming = allowed > 0 && allowed * 4 >= repeated;
+  console.log(
+    `Seed ${seed}: with ${OTHER_PAUSES} other pauses, a did what b did ${allowed} times, and ` +
+      `b did it again ${repeated} times. ${isTiming ? "So it's only timing" : 'So it stays different'}. ` +
+      `b did what a did ${avoided} times`
+  );
+  return isTiming;
+}
+
 module.exports = {
+  OTHER_PAUSES,
+  isOnlyTiming,
+  workUntil,
   createRandom,
   createClock,
   loadVersion,

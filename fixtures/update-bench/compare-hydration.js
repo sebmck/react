@@ -45,6 +45,9 @@
  *   SERVER=<build>  Render the HTML with another build.
  *   SHOW=10         Print the first 10 differences, instead of 3.
  *   MAX_SEARCH=20   Search for at most 20 seconds for each app, instead of 180.
+ *   PAUSES=40       If an app is still different, run it 40 more times with each build, and
+ *                   stop all renders at other places. If the first build then does what
+ *                   the second one did, it doesn't count as different. See below.
  *   VERBOSE=1       Print every step of every app, and which decision explains a
  *                   difference.
  *   DECISIONS=<folder>
@@ -81,6 +84,14 @@
  *   So "entered r/2 twice" is only a bug if the second build does it. With DECISIONS,
  *   that's explained. It also misses some elements, and that isn't compared.
  *
+ *   The search moves the stops of one step, so it misses what depends on several steps.
+ *   PAUSES=40 is for that. Only the first build can show that a difference is fine, by
+ *   doing the same as the second one. If the second one can also do what the first one
+ *   did, that proves nothing, because every bug that needs a pause looks like that. If
+ *   the first build does it much less often than the second one, it still counts.
+ *   Keep the usual MAX_SEARCH with it. With a short one, some apps are reported that the
+ *   search would have explained.
+ *
  *   What's left can still be fine, for example if one build does in one commit
  *   what the other one does in two. So look at each difference before you call it
  *   a bug.
@@ -108,6 +119,9 @@ const {Worker} = require('worker_threads');
 const {JSDOM, VirtualConsole} = require('jsdom');
 const {findBuilds} = require('./builds');
 const {
+  OTHER_PAUSES,
+  isOnlyTiming,
+  workUntil,
   createClock,
   createRandom,
   loadVersion,
@@ -297,13 +311,7 @@ function workOnComponents(session, componentCount) {
       Scheduler.unstable_advanceTime(6);
     }
   } else {
-    if (componentCount >= 1) {
-      Scheduler.unstable_flushNumberOfYields(Math.floor(componentCount));
-    }
-    if (componentCount % 1 !== 0) {
-      // And until it commits.
-      Scheduler.unstable_flushUntilNextPaint();
-    }
+    workUntil(Scheduler, componentCount);
   }
   if (
     Scheduler.unstable_hasPendingWork() &&
@@ -799,7 +807,11 @@ async function runInterruptedStep(session, starts) {
     const otherCount = session.otherCounts.get(stopIndex);
     workOnComponents(
       session,
-      otherCount === undefined ? componentCount : otherCount
+      session.movePause !== null
+        ? session.movePause(componentCount)
+        : otherCount === undefined
+          ? componentCount
+          : otherCount
     );
     const log = session.app.log.join('\n');
     session.stops.push({componentCount, stepIndex: session.steps.length, log});
@@ -965,7 +977,9 @@ async function runApp(
   tree,
   page,
   otherCounts = new Map(),
-  expectedRun = null
+  expectedRun = null,
+  // If there is one, all renders stop after as many components as this returns.
+  movePause = null
 ) {
   const window = await openBrowser();
   const reportedErrors = [];
@@ -1011,6 +1025,7 @@ async function runApp(
     stops: [],
     // By the index of a stop, how many components to render instead.
     otherCounts,
+    movePause,
     // If there is one, this ends at the first step that's different from it.
     expectedRun,
     expectedStepCount: 0,
@@ -1303,6 +1318,11 @@ function printSummary(totals, differences) {
   console.log(
     `  of these, once a was stopped earlier or later: ${totals.appsWithMovedStops}`
   );
+  if (OTHER_PAUSES > 0) {
+    console.log(
+      `  of these, only with other pauses: ${totals.appsWithOtherPauses}`
+    );
+  }
   for (const [decision, seeds] of explained) {
     console.log(`  different because of "${decision}": ${seeds.join(', ')}`);
   }
@@ -1465,6 +1485,7 @@ async function main() {
     logged: 0,
     crashes: 0,
     appsWithMovedStops: 0,
+    appsWithOtherPauses: 0,
     countsA: createCounts(),
     countsB: createCounts(),
     explained: new Map(),
@@ -1547,6 +1568,29 @@ async function main() {
         const seeds = totals.explained.get(decision) || [];
         totals.explained.set(decision, [...seeds, seed]);
         continue;
+      }
+      if (OTHER_PAUSES > 0) {
+        const isTiming = await isOnlyTiming(
+          seed,
+          {a: firstRunA, b: runB},
+          difference,
+          (name, movePause) =>
+            runApp(
+              watcher,
+              name === 'a' ? versionA : versionB,
+              features,
+              seed,
+              tree,
+              page,
+              new Map(),
+              null,
+              movePause
+            )
+        );
+        if (isTiming) {
+          totals.appsWithOtherPauses++;
+          continue;
+        }
       }
       differences.push({seed, ...difference});
       if (didGiveUp) {
