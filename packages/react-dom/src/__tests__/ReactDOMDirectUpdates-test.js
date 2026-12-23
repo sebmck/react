@@ -1839,7 +1839,13 @@ describe('ReactDOMDirectUpdates', () => {
     const App = ({children, isAnimated}) => (
       <>
         {isAnimated && <React.ViewTransition>animated</React.ViewTransition>}
-        {React.createElement('main', null, ...[].concat(children))}
+        <main>
+          {React.createElement(
+            React.Fragment,
+            {key: 'a'},
+            ...[].concat(children),
+          )}
+        </main>
       </>
     );
     const getKept = async (list, single, isAnimated) => {
