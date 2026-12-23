@@ -5,7 +5,7 @@ index c79bd2a34a..86fddbd8c3 100644
 @@ -777,6 +777,15 @@ export function comparePlainChildren(
    }
    prevContent = content;
-   prevItem = 0;
+   prevItem = addedNodes = 0;
 +  const prevChildren = fiber.memoizedProps.children;
 +  if (isArray(prevChildren)) {
 +    for (let i = 0, item = 1; item < content.length; i++) {
