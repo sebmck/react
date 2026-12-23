@@ -217,7 +217,26 @@ function getHighestPriorityLanes(root: FiberRoot, lanes: Lanes | Lane): Lanes {
     return getOldestTransitionLane(root, lanes & TransitionUpdateLanes);
   }
   if (lane & TransitionDeferredLanes) {
-    return lanes & TransitionDeferredLanes;
+    // Two components can defer the same value in different lanes, so these change together. But
+    // they don't wait for those of a transition that hasn't finished. That is nearly always
+    // something that isn't on the page yet. There are only four lanes, so one of its values can
+    // share a lane with one that is.
+    let independentLanes = NoLanes;
+    let deferredLanes = lanes & TransitionDeferredLanes;
+    while (deferredLanes !== NoLanes) {
+      const index = pickArbitraryLaneIndex(deferredLanes);
+      const deferredLane = 1 << index;
+      if (
+        !includesSomeLane(
+          root.entanglements[index],
+          root.pendingLanes & TransitionUpdateLanes,
+        )
+      ) {
+        independentLanes |= deferredLane;
+      }
+      deferredLanes &= ~deferredLane;
+    }
+    return independentLanes || lane;
   }
   if (lane & RetryLanes) {
     return lanes & RetryLanes;

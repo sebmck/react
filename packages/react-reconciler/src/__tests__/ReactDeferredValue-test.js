@@ -1557,4 +1557,126 @@ describe('ReactDeferredValue', () => {
       </>,
     );
   });
+
+  async function actWithoutLog(callback) {
+    await act(callback);
+    Scheduler.unstable_clearLog();
+  }
+
+  it('shows a deferred value while a transition that has nothing to do with it waits', async () => {
+    let setQuery;
+    let setPage;
+    function Search() {
+      const [query, _setQuery] = useState('A');
+      setQuery = _setQuery;
+      return <AsyncText text={useDeferredValue(query)} />;
+    }
+    function Details() {
+      return useDeferredValue('Full', 'Preview');
+    }
+    function Page() {
+      const [page, _setPage] = useState(1);
+      setPage = _setPage;
+      return page === 1 ? (
+        'Page 1'
+      ) : (
+        <>
+          <Details />
+          <AsyncText text="Page 2" />
+        </>
+      );
+    }
+    resolveText('A');
+    const root = ReactNoop.createRoot();
+    await actWithoutLog(() =>
+      root.render(
+        <>
+          <Suspense>
+            <Search />
+          </Suspense>
+          <hr />
+          <Suspense>
+            <Page />
+          </Suspense>
+        </>,
+      ),
+    );
+    await actWithoutLog(() => setQuery('B'));
+    await actWithoutLog(() => startTransition(() => setPage(2)));
+    expect(root).toMatchRenderedOutput(
+      <>
+        A
+        <hr />
+        Page 1
+      </>,
+    );
+
+    await actWithoutLog(() => resolveText('B'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        B
+        <hr />
+        Page 1
+      </>,
+    );
+    await actWithoutLog(() => resolveText('Page 2'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        B
+        <hr />
+        {'Full'}
+        {'Page 2'}
+      </>,
+    );
+  });
+
+  it('changes a value that two components defer in the same commit', async () => {
+    const setters = {};
+    const commits = [];
+    const root = ReactNoop.createRoot();
+    function useCommitLog(value) {
+      React.useLayoutEffect(() => {
+        commits.push(root.getChildrenAsJSX());
+      }, [value]);
+    }
+    const Both = React.memo(({a, b}) => {
+      const text = useDeferredValue(a) + useDeferredValue(b);
+      useCommitLog(text);
+      return text;
+    });
+    const OnlyA = React.memo(({a}) => {
+      const text = useDeferredValue(a);
+      useCommitLog(text);
+      return text;
+    });
+    function App() {
+      const [a, setA] = useState('A1');
+      const [b, setB] = useState('B1');
+      setters.a = setA;
+      setters.b = setB;
+      return (
+        <>
+          <Both a={a} b={b} />
+          <hr />
+          <OnlyA a={a} />
+        </>
+      );
+    }
+    await actWithoutLog(() => root.render(<App />));
+    commits.length = 0;
+    await actWithoutLog(() => {
+      ReactNoop.flushSync(() => setters.a('A2'));
+      // This renders only one of them again, so its value gets another lane.
+      ReactNoop.flushSync(() => setters.b('B2'));
+    });
+    const last = (
+      <>
+        A2B2
+        <hr />
+        A2
+      </>
+    );
+    expect(root).toMatchRenderedOutput(last);
+    expect(commits).toEqual([last, last]);
+  });
 });

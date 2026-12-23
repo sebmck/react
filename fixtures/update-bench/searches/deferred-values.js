@@ -4,6 +4,11 @@
 // or wait. React shows the previous or initial value first, and renders the real one after
 // that. If it forgets that second render, the page keeps the wrong value, and nothing else
 // looks wrong. So this knows what has to be there once all data has arrived: only real values.
+//
+// Two components also defer the same value, and one of them another one too. React may render
+// deferred values one after the other, but these two have to change in the same commit. In about
+// 1 of 3,000 apps of this search they don't, with React today too, so look there first if a new
+// seed finds one. Apps that are made to provoke it do that far more often.
 
 const ORDERS = ['forwards', 'backwards', 'together', 'independent'];
 const KINDS = ['boundary', 'boundary', 'list', 'activity', 'toggle', 'element'];
@@ -16,6 +21,8 @@ module.exports = {
     const {createElement: h, Suspense} = React;
     const SuspenseList = React.SuspenseList || React.unstable_SuspenseList;
 
+    const SharedContext = React.createContext(0);
+    const OtherContext = React.createContext(0);
     let nextId = 0;
     let nodesLeft = 3 + random(8);
     const setters = new Map();
@@ -116,10 +123,56 @@ module.exports = {
       }
     }
 
+    let shared = 0;
+    let other = 0;
+    const sharedWaits = [null, 'one', 'two'][random(3)];
+    const readShared = (name, value) => {
+      if (name === sharedWaits && value > 0) {
+        read(`shared ${value}`, 'use');
+      }
+      return value;
+    };
+    const elements = new Set();
+    // Called after each commit that changed one of them, also if it's replaced right away.
+    const checkShared = () => {
+      const [one, two] = Array.from(elements, element => element.textContent);
+      if (elements.size === 2 && one !== two) {
+        page.fail(`one value is shown as ${one} and as ${two}`);
+      }
+    };
+    const addElement = element => {
+      elements.add(element);
+      return () => elements.delete(element);
+    };
+    const One = React.memo(() => {
+      const value = React.useDeferredValue(React.useContext(SharedContext));
+      const otherValue = React.useDeferredValue(React.useContext(OtherContext));
+      React.useLayoutEffect(checkShared, [value, otherValue]);
+      return h('u', {ref: addElement}, readShared('one', value));
+    });
+    const Two = React.memo(() => {
+      const value = React.useDeferredValue(React.useContext(SharedContext));
+      React.useLayoutEffect(checkShared, [value]);
+      return h('u', {ref: addElement}, readShared('two', value));
+    });
+    const sharedContent = h(
+      Suspense,
+      {fallback: 'Loading'},
+      h(One, null),
+      h(Two, null)
+    );
+
     const tree = [createNode(0), createNode(0)];
     const {container, render: renderRoot} = page.createRoot();
     const update = () =>
-      renderRoot(h(Suspense, {fallback: 'Loading'}, tree.map(render)));
+      renderRoot(
+        h(
+          SharedContext,
+          {value: shared},
+          h(OtherContext, {value: other}, sharedContent),
+          h(Suspense, {fallback: 'Loading'}, tree.map(render))
+        )
+      );
     const priorities = ['urgent', 'default', 'transition'];
     page.update(priorities[random(3)], update);
     page.step('mount');
@@ -127,7 +180,7 @@ module.exports = {
     const ids = Array.from(values.keys());
     const switches = Array.from(isOn.keys());
     for (let i = 6 + random(12); i > 0; i--) {
-      const kind = random(8);
+      const kind = random(10);
       const priority = priorities[random(3)];
       let description;
       if (kind < 3) {
@@ -152,6 +205,16 @@ module.exports = {
       } else if (kind < 7) {
         page.resolve(random(20));
         description = 'some data arrives';
+      } else if (kind === 8) {
+        const urgent = priorities[random(2)];
+        shared++;
+        page.update(urgent, update);
+        description = `${urgent}: the shared value gets ${shared}`;
+      } else if (kind === 9) {
+        const urgent = priorities[random(2)];
+        other++;
+        page.update(urgent, update);
+        description = `${urgent}: the other value gets ${other}`;
       } else {
         const time = [50, 400][random(2)];
         page.letTimePass(time);
