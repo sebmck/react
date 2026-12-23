@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 99136a153a..2ef4a7a2de 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -4018,7 +4018,7 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
+       // the Incomplete flag because unwinding to the nearest boundary will
+       // happen synchronously.
+       returnFiber.flags |= Incomplete;
+-      forgetFlagsOfChildren(returnFiber);
++      returnFiber.subtreeFlags = NoFlags;
+       if (
+         returnFiber.tag !== SuspenseListComponent ||
+         (returnFiber.flags & ShouldCapture) === NoFlags
