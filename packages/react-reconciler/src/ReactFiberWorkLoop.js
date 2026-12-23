@@ -3985,7 +3985,10 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // Since we're restarting, remove anything that is not a host effect
       // from the effect tag. What's static is about the instance, which stays.
       next.flags &= HostEffectMask | StaticMask;
-      markCaptured(next);
+      markCaptured(
+        next,
+        !includesBlockingLane(workInProgressRootEntangledRenderLanes),
+      );
       workInProgress = next;
       return;
     }

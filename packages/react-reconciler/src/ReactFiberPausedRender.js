@@ -174,7 +174,7 @@ export type PausedRender = {
   didReadStore: boolean,
   // What was mounting in boundaries that show their fallback instead, since the
   // last pause.
-  behindFallback: Map<Fiber, MountsByParent>,
+  behindFallback: Map<Fiber, MountsByParent> | null,
   // Fibers of this render whose node has another one now, although what's around the
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
@@ -281,8 +281,8 @@ function canContinueInside(fiber: Fiber): boolean {
 }
 
 // The current render if it's paused or finished. Most renders commit right after that, and
-// nothing in them suspended or threw. So its collections are only created once they're
-// needed, by getAttempt or pauseRender.
+// most can't pause, also if something in them suspended. So its collections are only created
+// once they're needed, by getAttempt or pauseRender.
 export function getAttemptToKeep(): PausedRender {
   if (attempt === null) {
     // The type is for what it has after that.
@@ -296,6 +296,7 @@ export function getAttemptToKeep(): PausedRender {
       startedAt: lastChange,
       didReadStore: false,
       earlyRenders: null,
+      behindFallback: null,
       mustStartOver: false,
     } as any;
     if (enableSuspenseThrottleConfig) {
@@ -313,7 +314,6 @@ function createCollections(render: PausedRender): void {
     render.boundariesToRestart = new Set();
     render.hydratedBoundaries = new Set();
     render.changedContexts = new Set();
-    render.behindFallback = new Map();
     render.mountsWithHooks = new WeakSet();
     render.memoCaches = new WeakMap();
     render.replacedWork = new Set();
@@ -498,7 +498,6 @@ export function markUnwound(
   workInProgress: Fiber,
   didSkipSiblings: boolean,
 ): void {
-  const {deletions} = getAttempt();
   if (didSkipSiblings) {
     markNotStarted(workInProgress.sibling);
   }
@@ -506,8 +505,11 @@ export function markUnwound(
   if (parent !== null) {
     parent.mode |= IncompleteMode;
     const deletedChildren = parent.deletions;
-    if (deletedChildren !== null && !deletions.has(parent)) {
-      deletions.set(parent, deletedChildren);
+    if (deletedChildren !== null) {
+      const {deletions} = getAttempt();
+      if (!deletions.has(parent)) {
+        deletions.set(parent, deletedChildren);
+      }
     }
   }
 }
@@ -547,7 +549,6 @@ export function isDehydrated(boundary: Fiber | null): boolean {
 
 // What was mounting in a boundary doesn't have to do that again once it's shown.
 function keepMountedContent(boundary: Fiber): void {
-  const {behindFallback} = getAttempt();
   const primaryChild = boundary.child;
   if (
     boundary.tag === SuspenseComponent &&
@@ -560,7 +561,11 @@ function keepMountedContent(boundary: Fiber): void {
     // An Offscreen that's new is recreated each time, so what's in it goes by the boundary.
     collectMounts(primaryChild, getPermanentFiber(boundary), mounts);
     if (mounts.size !== 0) {
-      behindFallback.set(boundary, mounts);
+      const render = getAttemptToKeep();
+      if (render.behindFallback === null) {
+        render.behindFallback = new Map();
+      }
+      render.behindFallback.set(boundary, mounts);
     }
   }
 }
@@ -605,28 +610,29 @@ function collectMounts(
 }
 
 // Called when a boundary has captured something, before it begins again.
-export function markCaptured(boundary: Fiber): void {
-  const {boundaries, boundariesToRestart} = getAttempt();
+export function markCaptured(boundary: Fiber, canPause: boolean): void {
   const primaryChild = boundary.child;
   keepMountedContent(boundary);
   // It completes with its fallback, unless the render is paused before it commits.
   boundary.mode &= ~IncompleteMode;
   if (boundary.tag === HostRoot) {
     // No boundary handled an error.
-    getAttempt().mustStartOver = true;
+    getAttemptToKeep().mustStartOver = true;
+  } else if (!canPause) {
+    // The rest is only for going back to before this.
   } else if (
     boundary.tag === SuspenseComponent &&
     primaryChild !== null &&
     canContinueInside(boundary)
   ) {
-    boundaries.set(boundary, {
+    getAttempt().boundaries.set(boundary, {
       primaryChild,
       flags: boundary.flags,
       childLanes: boundary.childLanes,
       actualDuration: boundary.actualDuration,
     });
   } else {
-    boundariesToRestart.add(boundary);
+    getAttempt().boundariesToRestart.add(boundary);
   }
 }
 
@@ -1361,7 +1367,7 @@ export function discardBehindFallback(boundary: Fiber): void {
 
 function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
   const {behindFallback} = render;
-  if (behindFallback === undefined) {
+  if (behindFallback === null) {
     // Nothing suspended.
     return;
   }
@@ -1373,7 +1379,7 @@ function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
       });
     }
   });
-  behindFallback.clear();
+  render.behindFallback = null;
 }
 
 function hasDifferentContext(fiber: Fiber): boolean {
