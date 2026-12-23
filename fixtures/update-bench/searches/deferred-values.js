@@ -1,0 +1,196 @@
+'use strict';
+
+// Deferred values, with and without an initial one, in everything that can be shown, hidden,
+// or wait. React shows the previous or initial value first, and renders the real one after
+// that. If it forgets that second render, the page keeps the wrong value, and nothing else
+// looks wrong. So this knows what has to be there once all data has arrived: only real values.
+
+const ORDERS = ['forwards', 'backwards', 'together', 'independent'];
+const KINDS = ['boundary', 'boundary', 'list', 'activity', 'toggle', 'element'];
+
+module.exports = {
+  description: 'deferred values that never become the real ones',
+  count: 700,
+  async run(page, random) {
+    const {React} = page;
+    const {createElement: h, Suspense} = React;
+    const SuspenseList = React.SuspenseList || React.unstable_SuspenseList;
+
+    let nextId = 0;
+    let nodesLeft = 3 + random(8);
+    const setters = new Map();
+    // What each component has to show in the end, and what's shown or hidden.
+    const values = new Map();
+    const isOn = new Map();
+    const withOwnState = new Set();
+
+    function createNode(depth) {
+      nodesLeft--;
+      const id = nextId++;
+      if (nodesLeft < 0 || depth > 4 || random(3) === 0) {
+        values.set(id, 0);
+        const hasOwnState = random(2) === 0;
+        if (hasOwnState) {
+          withOwnState.add(id);
+        }
+        return {
+          kind: 'deferred',
+          id,
+          hasInitial: random(2) === 0,
+          // Then only this component updates, without what's around it.
+          hasOwnState,
+          waits: [null, 'use', 'throw'][random(3)],
+        };
+      }
+      const kind = KINDS[random(KINDS.length)];
+      isOn.set(id, random(3) > 0);
+      return {
+        kind: kind === 'list' && !SuspenseList ? 'boundary' : kind,
+        id,
+        order: ORDERS[random(ORDERS.length)],
+        // Something else in it that waits.
+        waits: random(3) === 0,
+        children: Array.from({length: 1 + random(3)}, () =>
+          createNode(depth + 1)
+        ),
+      };
+    }
+
+    const resolved = new Set();
+    function read(name, waits) {
+      const promise = page.load(name);
+      promise.then(() => resolved.add(name));
+      if (waits === 'use') {
+        React.use(promise);
+      } else if (!resolved.has(name)) {
+        throw promise;
+      }
+    }
+    function Waits({id}) {
+      read(`data of ${id}`, 'throw');
+      return null;
+    }
+    function Deferred({node: {id, hasInitial, hasOwnState, waits}, value}) {
+      const [ownValue, setOwnValue] = React.useState(value);
+      const realValue = hasOwnState ? ownValue : value;
+      const shown = hasInitial
+        ? React.useDeferredValue(realValue, 'initial')
+        : React.useDeferredValue(realValue);
+      React.useLayoutEffect(() => {
+        if (hasOwnState) {
+          setters.set(id, setOwnValue);
+          return () => setters.delete(id);
+        }
+      }, [id, hasOwnState]);
+      if (waits !== null) {
+        read(`${id}: ${shown}`, waits);
+      }
+      return h('b', {'data-id': id}, String(shown));
+    }
+
+    function render(node) {
+      const {kind, id} = node;
+      if (kind === 'deferred') {
+        return h(Deferred, {key: id, node, value: values.get(id)});
+      }
+      const children = node.children.map(render);
+      const other = node.waits ? h(Waits, {key: 'waits', id}) : null;
+      const isShown = isOn.get(id);
+      switch (kind) {
+        case 'boundary':
+          return h(Suspense, {key: id, fallback: 'Loading'}, children, other);
+        case 'list':
+          return h(SuspenseList, {key: id, revealOrder: node.order}, children);
+        case 'activity':
+          return h(
+            React.Activity || 'div',
+            {key: id, mode: isShown ? 'visible' : 'hidden'},
+            children
+          );
+        case 'toggle':
+          return isShown
+            ? h(Suspense, {key: id, fallback: 'Loading'}, children, other)
+            : null;
+        default:
+          return h('div', {key: id}, children);
+      }
+    }
+
+    const tree = [createNode(0), createNode(0)];
+    const {container, render: renderRoot} = page.createRoot();
+    const update = () =>
+      renderRoot(h(Suspense, {fallback: 'Loading'}, tree.map(render)));
+    const priorities = ['urgent', 'default', 'transition'];
+    page.update(priorities[random(3)], update);
+    page.step('mount');
+
+    const ids = Array.from(values.keys());
+    const switches = Array.from(isOn.keys());
+    for (let i = 6 + random(12); i > 0; i--) {
+      const kind = random(8);
+      const priority = priorities[random(3)];
+      let description;
+      if (kind < 3) {
+        const id = ids[random(ids.length)];
+        const value = values.get(id) + 1;
+        values.set(id, value);
+        const setOwnValue = setters.get(id);
+        page.update(priority, () => {
+          if (setOwnValue !== undefined) {
+            setOwnValue(value);
+          }
+          if (setOwnValue === undefined || random(2) === 0) {
+            update();
+          }
+        });
+        description = `${priority}: ${id} gets ${value}`;
+      } else if (kind < 5 && switches.length > 0) {
+        const id = switches[random(switches.length)];
+        isOn.set(id, !isOn.get(id));
+        page.update(priority, update);
+        description = `${priority}: switch ${id}`;
+      } else if (kind < 7) {
+        page.resolve(random(20));
+        description = 'some data arrives';
+      } else {
+        const time = [50, 400][random(2)];
+        page.letTimePass(time);
+        description = `${time} ms later`;
+      }
+      if (random(3) > 0) {
+        await page.tasks();
+      }
+      page.step(description);
+    }
+
+    // What's shown last can need more data.
+    for (let i = 0; i < 8; i++) {
+      page.resolve();
+      await page.settle();
+    }
+    page.step('everything has arrived');
+    // Something that waited has a state from when it mounted.
+    page.update('default', () => {
+      setters.forEach((setOwnValue, id) => setOwnValue(values.get(id)));
+      update();
+    });
+    for (let i = 0; i < 8; i++) {
+      page.resolve();
+      await page.settle();
+    }
+    page.step('the last update');
+    container.querySelectorAll('b').forEach(element => {
+      const id = Number(element.dataset.id);
+      if (withOwnState.has(id) && !setters.has(id)) {
+        // It's hidden, so its effects are gone, and nothing told it the last value.
+        return;
+      }
+      if (element.textContent !== String(values.get(id))) {
+        page.fail(`${id} shows ${element.textContent}, not ${values.get(id)}`);
+      }
+    });
+    if (container.textContent.includes('Loading')) {
+      page.fail('a fallback is left');
+    }
+  },
+};

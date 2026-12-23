@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberBeginWork.js b/packages/react-reconciler/src/ReactFiberBeginWork.js
+index 79bda438cc..e0fc8e9eaf 100644
+--- a/packages/react-reconciler/src/ReactFiberBeginWork.js
++++ b/packages/react-reconciler/src/ReactFiberBeginWork.js
+@@ -2084,7 +2084,7 @@ function getRemainingWorkInPrimaryTree(
+     // TODO: We could make this a per-subtree value instead of a global one.
+     // Would need to track it on the context stack somehow, similar to what
+     // we'd have to do for resumable contexts.
+-    remainingLanes = mergeLanes(remainingLanes, peekDeferredLane());
++    peekDeferredLane();
+   }
+   return remainingLanes;
+ }
