@@ -2330,7 +2330,8 @@ function performUpdateOfComponent(
   setCanAnimateCommit(false);
   const flags = flagsOfOnlyUpdates;
   const hasPassiveEffects = (flags & Passive) !== NoFlags;
-  if (hasPassiveEffects) {
+  if (hasPassiveEffects && !includesSyncLane(lanes)) {
+    // Otherwise they run at the end of this commit.
     schedulePassiveEffects();
   }
   const previousTransition = ReactSharedInternals.T;
