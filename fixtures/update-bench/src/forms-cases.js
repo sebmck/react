@@ -1,5 +1,6 @@
 import {useState, useEffect, useRef, useActionState, Suspense} from 'react';
 import {flushSync, useFormStatus} from 'react-dom';
+import {createRoot} from 'react-dom/client';
 
 // Every case is a small form. check-forms.js uses it like a person would, and
 // then compares the page with the state.
@@ -152,8 +153,54 @@ function RemovedForm() {
   );
 }
 
+const html = {__html: '<div id="form"></div>'};
+
+// The form has its own root, in a frame or in the HTML of a <body>. That's removed without
+// unmounting the root of the form.
+function FrameWithForm() {
+  const [isOpen, setIsOpen] = useState(true);
+  const [count, setCount] = useState(0);
+  const frame = useRef(null);
+  window.openForm = () => {
+    const frameDocument = frame.current.contentDocument;
+    const frameRoot = createRoot(frameDocument);
+    const renderPage = body =>
+      flushSync(() =>
+        frameRoot.render(
+          <html>
+            <head />
+            {body}
+          </html>
+        )
+      );
+    renderPage(<body dangerouslySetInnerHTML={html} />);
+    flushSync(() =>
+      createRoot(frameDocument.getElementById('form')).render(
+        <form>
+          <input defaultValue="text" />
+        </form>
+      )
+    );
+    window.closeBody = () => renderPage(null);
+    window.form = new WeakRef(frameDocument.querySelector('form'));
+    frameDocument.querySelector('input').focus();
+  };
+  window.closeFrame = () => {
+    window.closeBody = null;
+    flushSync(() => setIsOpen(false));
+  };
+  window.update = () => flushSync(() => setCount(it => it + 1));
+  return (
+    <>
+      {isOpen ? <iframe ref={frame} /> : null}
+      <p>{count}</p>
+    </>
+  );
+}
+
 export const cases = {
   removedForm: RemovedForm,
+  frameWithForm: FrameWithForm,
   resetByAction() {
     const [, action] = useActionState(async () => {
       log.push('action');

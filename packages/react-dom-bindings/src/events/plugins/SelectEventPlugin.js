@@ -200,4 +200,25 @@ function extractEvents(
   }
 }
 
-export {registerEvents, extractEvents, isTracking};
+// If the field with the focus is removed, there's no focusout event, or React ignores it,
+// because it was the one that removed it. Then this would keep the field in memory, and all
+// that was removed with it, until another one has the focus.
+function forgetRemovedField(): void {
+  // In a frame that was removed, everything is still connected.
+  if (
+    !activeElement.isConnected ||
+    activeElement.ownerDocument.defaultView === null
+  ) {
+    activeElement = null;
+    activeElementInst = null;
+    lastSelection = null;
+  }
+}
+
+export {
+  activeElement as focusedField,
+  registerEvents,
+  extractEvents,
+  forgetRemovedField,
+  isTracking,
+};

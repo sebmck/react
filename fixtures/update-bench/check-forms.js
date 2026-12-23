@@ -51,6 +51,18 @@ const goToStart = page =>
   );
 const settle = page => page.waitForTimeout(60);
 
+// Browsers don't always free something the first time.
+async function isFormInMemory(page) {
+  for (let i = 0; i < 5; i++) {
+    await settle(page);
+    await page.requestGC();
+    if (await page.evaluate(() => window.form.deref() === undefined)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function fillAll(page) {
   await page.click('#text');
   await page.keyboard.type('hi');
@@ -603,9 +615,24 @@ const checks = [
         window.update();
         window.update();
       });
-      await settle(page);
-      await page.requestGC();
-      return page.evaluate(() => window.form.deref() !== undefined);
+      return isFormInMemory(page);
+    },
+    false,
+  ],
+  [
+    'removedForm',
+    'is still in memory, and its field had the focus',
+    async page => {
+      // After typing, Firefox itself keeps the field.
+      await page.focus('form input');
+      await page.evaluate(() => {
+        window.form = new WeakRef(document.querySelector('form'));
+        window.closeForm();
+        // React and the browser can still know what they changed last.
+        window.update();
+        window.update();
+      });
+      return isFormInMemory(page);
     },
     false,
   ],
@@ -628,6 +655,42 @@ const checks = [
       return readLog(page);
     },
     ['submit'],
+  ],
+  [
+    'frameWithForm',
+    'is still in memory after its <body> was removed',
+    async page => {
+      await settle(page);
+      await page.evaluate(() => window.openForm());
+      await settle(page);
+      await page.evaluate(() => {
+        window.closeBody();
+        window.update();
+        window.update();
+      });
+      // React also knows the target of the last event.
+      await page.hover('p');
+      return isFormInMemory(page);
+    },
+    false,
+  ],
+  [
+    'frameWithForm',
+    'is still in memory after the frame was removed',
+    async page => {
+      await settle(page);
+      await page.evaluate(() => window.openForm());
+      await settle(page);
+      await page.evaluate(() => {
+        window.closeFrame();
+        window.update();
+        window.update();
+      });
+      // React also knows the target of the last event.
+      await page.hover('p');
+      return isFormInMemory(page);
+    },
+    false,
   ],
   [
     'replacedSubmitter',

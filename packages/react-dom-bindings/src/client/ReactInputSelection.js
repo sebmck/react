@@ -222,7 +222,10 @@ export function rememberFocus() {
   }
 }
 
+// Returns whether the commit removed, moved or added something. If it only changed attributes
+// and texts, nobody asked for the focus.
 export function restoreFocus(containerInfo) {
+  const mayHaveRemovedElements = containerOfFocus === null;
   containerOfFocus = null;
   focusedElement = null;
   if (selectionInformation !== null) {
@@ -230,6 +233,7 @@ export function restoreFocus(containerInfo) {
     selectionInformation = null;
     restoreSelection(information, containerInfo);
   }
+  return mayHaveRemovedElements;
 }
 
 // Setting the value of a field moves its caret, and an editor loses the selection in a text

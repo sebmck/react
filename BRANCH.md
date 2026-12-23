@@ -403,6 +403,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If an app adds its own listener for a CSS transition or animation to the container of a root, before any element has a prop for that event, it's called [before the handlers in React](https://github.com/sebmck/react/commit/e5d05736fc) | React's handlers are called first | Nothing, unless the order matters |
 | If a click on a checkbox or radio button is prevented, `onChange` isn't called. The browser undoes the change, so the app would have the wrong state | It's called | Nothing, or use `onClick` |
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
+| If a form or dialog is removed while a field in it has the focus, it's freed | It stays in memory until another text field gets the focus | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
 | While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
 | An `<output>` with more than a text in it keeps its content when its form is reset. For that, it has an empty `form` attribute for a moment | Firefox and Safari replace the content with its text, and React can throw later | Nothing |

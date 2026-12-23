@@ -115,6 +115,10 @@ import {
   validateTextNesting,
   updatedAncestorInfoDev,
 } from './validateDOMNesting';
+import {
+  focusedField,
+  forgetRemovedField,
+} from '../events/plugins/SelectEventPlugin';
 import {setEnabled as ReactBrowserEventEmitterSetEnabled} from '../events/ReactDOMEventListener';
 import {SVG_NAMESPACE, MATH_NAMESPACE} from './DOMNamespaces';
 import {
@@ -415,7 +419,9 @@ export const prepareForCallback = rememberFocus;
 export function resetAfterCommit(containerInfo: Container): void {
   try {
     // This calls focus() of the element, and an app can replace that.
-    restoreFocus(containerInfo);
+    if (restoreFocus(containerInfo) && focusedField !== null) {
+      forgetRemovedField();
+    }
   } finally {
     ReactBrowserEventEmitterSetEnabled(true);
     // This doesn't keep the container in memory.
