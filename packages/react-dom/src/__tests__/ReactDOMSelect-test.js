@@ -1971,6 +1971,27 @@ describe('ReactDOMSelect', () => {
     expect(node.selectedIndex).toBe(-1);
   });
 
+  it('selects the option for its value if it is added after it hydrated', async () => {
+    let setOptions;
+    function App() {
+      const [options, _setOptions] = React.useState(['a']);
+      setOptions = _setOptions;
+      return options.map((option, i) => <option key={i}>{option}</option>);
+    }
+    const element = (
+      <select value="b" onChange={noop}>
+        <App />
+      </select>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(element);
+    await act(() => ReactDOMClient.hydrateRoot(container, element));
+    const node = container.firstChild;
+    expect(node.value).toBe('a');
+    await act(() => setOptions(['a', 'b', 'c']));
+    expect(node.value).toBe('b');
+  });
+
   it('selects the option for its value if it is added or changed later', async () => {
     let setOptions;
     function Options() {

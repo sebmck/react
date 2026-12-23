@@ -45,6 +45,29 @@ describe('ReactDOMActivity', () => {
     document.body.removeChild(container);
   });
 
+  it('attaches the refs of what belongs into the head again when it shows again', async () => {
+    const refs = [];
+    const ref = element => {
+      refs.push(element === null ? null : element.nodeName);
+    };
+    const root = ReactDOMClient.createRoot(container);
+    const render = mode =>
+      act(() =>
+        root.render(
+          <Activity mode={mode}>
+            <meta name="first" content="a" ref={ref} />
+          </Activity>,
+        ),
+      );
+    await render('visible');
+    expect(refs).toEqual(['META']);
+    await render('hidden');
+    expect(refs).toEqual(['META', null]);
+    await render('visible');
+    expect(refs).toEqual(['META', null, 'META']);
+    await act(() => root.unmount());
+  });
+
   function Text(props) {
     Scheduler.log(props.text);
     return <span prop={props.text}>{props.children}</span>;

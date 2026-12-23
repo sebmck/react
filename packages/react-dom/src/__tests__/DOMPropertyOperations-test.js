@@ -1199,6 +1199,31 @@ describe('DOMPropertyOperations', () => {
       expect(customelement.getAttribute('oncustomevent')).toBe(null);
     });
 
+    it('does not set a property of a custom element that never had a value for it', async () => {
+      const values = [];
+      class ElementWithProperty extends HTMLElement {
+        set onmyevent(value) {
+          values.push(value);
+        }
+        get onmyevent() {
+          return null;
+        }
+      }
+      window.customElements.define('with-event-property', ElementWithProperty);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = ReactDOMClient.createRoot(container);
+      const onmyevent = jest.fn();
+      await act(() => root.render(<with-event-property onmyevent={null} />));
+      values.length = 0;
+      await act(() =>
+        root.render(<with-event-property onmyevent={onmyevent} />),
+      );
+      container.firstChild.dispatchEvent(new Event('myevent'));
+      expect(onmyevent).toHaveBeenCalledTimes(1);
+      expect(values).toEqual([]);
+    });
+
     it('custom element custom event handlers assign multiple types with setter', async () => {
       const container = document.createElement('div');
       document.body.appendChild(container);
