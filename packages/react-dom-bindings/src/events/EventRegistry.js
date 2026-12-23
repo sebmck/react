@@ -40,12 +40,15 @@ export const possibleRegistrationNames: {
 } = __DEV__ ? {} : (null as any);
 // Trust the developer to only use possibleRegistrationNames in __DEV__
 
+// Returns the name for the capture phase.
 export function registerTwoPhaseEvent(
   registrationName: string,
   lateEvent?: DOMEventName,
-): void {
+): string {
+  const captureName = registrationName + 'Capture';
   registerDirectEvent(registrationName, lateEvent);
-  registerDirectEvent(registrationName + 'Capture', lateEvent);
+  registerDirectEvent(captureName, lateEvent);
+  return captureName;
 }
 
 export function registerDirectEvent(
