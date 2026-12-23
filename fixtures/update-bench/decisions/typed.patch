@@ -1,0 +1,12 @@
+diff --git a/packages/shared/ReactFeatureFlags.js b/packages/shared/ReactFeatureFlags.js
+--- a/packages/shared/ReactFeatureFlags.js
++++ b/packages/shared/ReactFeatureFlags.js
+@@ -112,7 +112,7 @@
+ 
+ export const enableSrcObject = __EXPERIMENTAL__;
+ 
+-export const enableHydrationChangeEvent = __EXPERIMENTAL__;
++export const enableHydrationChangeEvent: boolean = true;
+ 
+ export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
+ 

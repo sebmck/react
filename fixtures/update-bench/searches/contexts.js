@@ -180,7 +180,7 @@ module.exports = {
         await page.settle();
       }
       if (random(5) === 0) {
-        page.resolve(random(10));
+        page.resolveName(`data ${random(waitCount + 1)}`);
         await page.settle();
       }
       check(`step ${i}`);

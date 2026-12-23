@@ -1,0 +1,22 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 2e042f34fc..1ee9fd8cc7 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -1024,6 +1024,17 @@ export function scheduleUpdateOnFiber(
+   // Check if the work loop is currently suspended and waiting for data to
+   // finish loading.
+   if (
++    (executionContext & RenderContext) !== NoContext &&
++    root !== workInProgressRoot
++  ) {
++    // Another root is rendering right now, so don't reset its render.
++    const cancelPendingCommit = root.cancelPendingCommit;
++    if (cancelPendingCommit !== null) {
++      root.cancelPendingCommit = null;
++      cancelPendingCommit();
++      markRootPinged(root, root.suspendedCommitLanes);
++    }
++  } else if (
+     // Suspended render phase
+     (root === workInProgressRoot &&
+       (workInProgressSuspendedReason === SuspendedOnData ||

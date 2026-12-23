@@ -1,0 +1,43 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 37085ddf0f..3d037210e2 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -2655,6 +2655,7 @@ function commitLayoutEffectsOfUpdate(leaf: Fiber, previous: Fiber): void {
+ 
+ // Attaches the refs and runs the layout effects of everything in the list that comes
+ // before a child.
++let swapped: ListedUpdate | null = null;
+ export function commitDirectLayoutEffects(
+   root: FiberRoot,
+   lanes: Lanes,
+@@ -2667,9 +2668,29 @@ export function commitDirectLayoutEffects(
+     if (change === Added) {
+       commitLayoutEffectOnFiber(root, null, fiber, lanes);
+     } else if (change === Updated) {
+-      if (work !== null && hasEffectsInPhase(work, Update)) {
++      const {next} = update;
++      const hasSwapped =
++        next !== null &&
++        next.change === Updated &&
++        next.work !== null &&
++        next.fiber.return === fiber.return &&
++        next.child.index < beforeIndex &&
++        hasEffectsInPhase(next.work, Update);
++      if (hasSwapped) {
++        commitEffects(
++          (next as any).fiber,
++          (next as any).work,
++          commitLayoutEffectsOfUpdate,
++        );
++      }
++      if (
++        work !== null &&
++        swapped !== update &&
++        hasEffectsInPhase(work, Update)
++      ) {
+         commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
+       }
++      swapped = hasSwapped ? next : null;
+       if (
+         update.ref !== undefined &&
+         (fiber.tag === HostComponent || fiber.tag === ClassComponent)

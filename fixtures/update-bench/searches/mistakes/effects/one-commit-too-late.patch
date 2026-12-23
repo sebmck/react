@@ -1,0 +1,27 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 37085ddf0f..e944bde2f1 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -2655,6 +2655,7 @@ function commitLayoutEffectsOfUpdate(leaf: Fiber, previous: Fiber): void {
+ 
+ // Attaches the refs and runs the layout effects of everything in the list that comes
+ // before a child.
++let lateUpdate: ListedUpdate | null = null;
+ export function commitDirectLayoutEffects(
+   root: FiberRoot,
+   lanes: Lanes,
+@@ -2667,8 +2668,13 @@ export function commitDirectLayoutEffects(
+     if (change === Added) {
+       commitLayoutEffectOnFiber(root, null, fiber, lanes);
+     } else if (change === Updated) {
++      const late = lateUpdate;
++      lateUpdate = null;
++      if (late !== null) {
++        commitEffects(late.fiber, late.work as any, commitLayoutEffectsOfUpdate);
++      }
+       if (work !== null && hasEffectsInPhase(work, Update)) {
+-        commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
++        lateUpdate = update;
+       }
+       if (
+         update.ref !== undefined &&

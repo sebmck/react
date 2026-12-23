@@ -1,12 +1,29 @@
 'use strict';
 
-// Random boundaries in each other, whose components wait for data and for code. After each
+// Random boundaries in each other, whose components wait for data and for code. What they ask
+// for depends on props, a store or a context, and some throw promises, like many libraries do.
+// Nothing listens to a store for a component that never got on the page. After each
 // step, everything that can render does, and time may pass. Then it says what's on the page,
 // and what has been requested so far. While a boundary waits, what's in it can already load,
 // so if one version asks for something later, people wait longer.
 //
 // React holds the next change back for 300 ms after a fallback appeared. What it listens to
 // in that time isn't the same as later, so some steps let time pass, and most don't.
+
+// How a component gets its data. `use` is what most do.
+const READERS = [
+  'use',
+  'use',
+  'memo',
+  // All at once, and not one after the other.
+  'parallel',
+  'throws',
+  'class',
+  'store',
+  'context',
+  // First for one value, and then for another one.
+  'deferred',
+];
 
 const ORDERS = ['forwards', 'forwards', 'backwards', 'together', 'independent'];
 
@@ -24,10 +41,31 @@ module.exports = {
       if (!requests.has(key)) {
         let resolve;
         const promise = new Promise(r => (resolve = r));
-        requests.set(key, {promise, resolve});
+        requests.set(key, {promise, resolve, isResolved: false});
       }
       return requests.get(key).promise;
     }
+
+    function resolveRequest(key) {
+      load(key);
+      const request = requests.get(key);
+      request.isResolved = true;
+      request.resolve();
+    }
+
+    // What the readers with 'store' and 'context' have read, for each update inside.
+    const Context = React.createContext(0);
+    let contextValue = 0;
+    let setContext;
+    const store = new Map();
+    const getStoreValue = id => store.get(id) || 0;
+    const listeners = new Set();
+    const subscribe = listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const createKey = (id, version, value, i) =>
+      `${id}.${version}${value === null ? '' : `+${value}`}.${i}`;
 
     // The app. Each update makes a copy with something else in it.
     let nextId = 0;
@@ -43,6 +81,7 @@ module.exports = {
           version: 0,
           count: 1 + (random(3) === 0 ? 1 : 0),
           isLazy: random(6) === 0,
+          reads: READERS[random(READERS.length)],
         };
       }
       if (kind < 6) {
@@ -50,7 +89,11 @@ module.exports = {
       }
       return {
         kind:
-          kind < 10 ? 'boundary' : kind < 11 && SuspenseList ? 'list' : 'div',
+          kind < 9
+            ? 'boundary'
+            : kind < 10 && SuspenseList
+              ? 'list'
+              : ['div', 'deferred', 'activity', 'hidden'][random(4)],
         id: nextId++,
         order: ORDERS[random(ORDERS.length)],
         tail: [undefined, 'visible', 'collapsed'][random(3)],
@@ -77,24 +120,42 @@ module.exports = {
       version,
       count,
       isLazy,
+      reads,
       children,
     }) {
       return children
         ? `${kind} ${id}${kind === 'list' ? ` ${order} ${tail}` : ''} [${children
             .map(describe)
             .join(', ')}]`
-        : `${isLazy ? 'lazy ' : ''}${kind} ${id}.${version}${
-            count > 1 ? ` x${count}` : ''
-          }`;
+        : `${isLazy ? 'lazy ' : ''}${
+            reads && reads !== 'use' ? `${reads} ` : ''
+          }${kind} ${id}.${version}${count > 1 ? ` x${count}` : ''}`;
     }
+    // What a component would read now.
+    const getValue = (id, reads) =>
+      reads === 'store'
+        ? getStoreValue(id)
+        : reads === 'context'
+          ? contextValue
+          : reads === 'deferred'
+            ? 'last'
+            : null;
     function getKeys(node) {
-      return getNodes(node).flatMap(({kind, id, version, count, isLazy}) =>
-        kind !== 'reader'
-          ? []
-          : [
-              ...(isLazy ? [`code ${id}`] : []),
-              ...Array.from({length: count}, (_, i) => `${id}.${version}.${i}`),
-            ]
+      return getNodes(node).flatMap(
+        ({kind, id, version, count, isLazy, reads}) =>
+          kind !== 'reader'
+            ? []
+            : [
+                ...(isLazy ? [`code ${id}`] : []),
+                ...Array.from({length: count}, (_, i) =>
+                  createKey(id, version, getValue(id, reads), i)
+                ),
+                ...(reads === 'deferred'
+                  ? Array.from({length: count}, (_, i) =>
+                      createKey(id, version, 'first', i)
+                    )
+                  : []),
+              ]
       );
     }
     function change(node, id, update) {
@@ -120,21 +181,66 @@ module.exports = {
       });
     }
 
-    function Reader({node: {id, version, count}}) {
-      for (let i = 0; i < count; i++) {
-        React.use(load(`${id}.${version}.${i}`));
+    function throwRequest(key) {
+      const promise = load(key);
+      if (!requests.get(key).isResolved) {
+        throw promise;
       }
+    }
+    function Reader({node: {id, version, count, reads}}) {
+      let value = null;
+      if (reads === 'store') {
+        value = React.useSyncExternalStore(subscribe, () => getStoreValue(id));
+      } else if (reads === 'context') {
+        value = React.useContext(Context);
+      } else if (reads === 'deferred') {
+        value = React.useDeferredValue('last', 'first');
+      }
+      const keys = Array.from({length: count}, (_, i) =>
+        createKey(id, version, value, i)
+      );
+      if (reads === 'parallel') {
+        keys.forEach(load);
+      }
+      keys.forEach(key =>
+        reads === 'throws' ? throwRequest(key) : React.use(load(key))
+      );
       return `${id}.${version} `;
     }
+    class ClassReader extends React.Component {
+      render() {
+        const {id, version, count} = this.props.node;
+        for (let i = 0; i < count; i++) {
+          throwRequest(createKey(id, version, null, i));
+        }
+        return `${id}.${version} `;
+      }
+    }
+    const MemoReader = React.memo(Reader);
+    const getReader = reads =>
+      reads === 'class' ? ClassReader : reads === 'memo' ? MemoReader : Reader;
+    function Deferred({node}) {
+      const {children} = React.useDeferredValue(node);
+      return h('p', null, children.map(render));
+    }
+    function App({children}) {
+      const [value, setValue] = React.useState(0);
+      setContext = setValue;
+      return h(Context.Provider, {value}, children);
+    }
     const lazyReaders = new Map();
-    function getType({id, isLazy}) {
+    function getType({id, isLazy, reads}) {
       if (!isLazy) {
-        return Reader;
+        return getReader(reads);
       }
       if (!lazyReaders.has(id)) {
         lazyReaders.set(
           id,
-          React.lazy(() => load(`code ${id}`).then(() => ({default: Reader})))
+          React.lazy(() =>
+            load(`code ${id}`).then(() => ({
+              default: getReader(reads),
+            }))
+          )
         );
       }
       return lazyReaders.get(id);
@@ -164,6 +270,17 @@ module.exports = {
             },
             children
           );
+        case 'deferred':
+          return h(Deferred, {key: id, node});
+        case 'activity':
+        case 'hidden':
+          return React.Activity
+            ? h(
+                React.Activity,
+                {key: id, mode: kind === 'hidden' ? 'hidden' : 'visible'},
+                children
+              )
+            : h('div', {key: id}, children);
         default:
           return h('div', {key: id}, children);
       }
@@ -182,11 +299,18 @@ module.exports = {
       for (let i = 0; i < 4; i++) {
         await page.tasks();
       }
+      await page.comeToRest();
       page.log(`requested: ${[...requests.keys()].sort().join(' ')}`);
       page.step(description);
     }
 
-    renderRoot(render(tree));
+    const getApp = () => h(App, null, render(tree));
+    function runUpdate(update) {
+      const how = ['transition', 'default', 'urgent'][random(3)];
+      page.update(how, update);
+      return how;
+    }
+    renderRoot(getApp());
     await finish(`mount ${describe(tree)}`);
     for (let i = 4 + random(8); i > 0; i--) {
       const kind = random(10);
@@ -195,26 +319,39 @@ module.exports = {
         const keys = getKeys(tree);
         if (keys.length > 0) {
           const key = keys[random(keys.length)];
-          load(key);
-          requests.get(key).resolve();
+          resolveRequest(key);
           await finish(`${key} arrives`);
         }
       } else if (kind < 7) {
         const time = [50, 200, 1000][random(3)];
         page.letTimePass(time);
         await finish(`${time} ms later`);
+      } else if (kind < 8) {
+        const readers = getNodes(tree).filter(
+          ({reads}) => reads === 'store' || reads === 'context'
+        );
+        if (readers.length > 0) {
+          const {id, reads} = readers[random(readers.length)];
+          const how = runUpdate(() => {
+            if (reads === 'store') {
+              store.set(id, getStoreValue(id) + 1);
+              listeners.forEach(listener => listener());
+            } else {
+              setContext(++contextValue);
+            }
+          });
+          await finish(`${how} of the ${reads} of ${id}`);
+        }
       } else {
         changeTree();
-        const how = ['transition', 'default', 'urgent'][random(3)];
-        page.update(how, () => renderRoot(render(tree)));
+        const how = runUpdate(() => renderRoot(getApp()));
         await finish(`${how} ${describe(tree)}`);
       }
     }
     for (let i = 0; i < 12; i++) {
-      getKeys(tree).forEach(key => {
-        load(key);
-        requests.get(key).resolve();
-      });
+      getKeys(tree).forEach(resolveRequest);
+      // A deferred value can still be an older one.
+      requests.forEach((_, key) => resolveRequest(key));
       await finish('everything arrives');
       page.letTimePass(1000);
     }

@@ -38,11 +38,12 @@ const METRICS = {
 // update took 31% more or 1% less because of it. So there are two numbers:
 //
 // - The first times: all of the first 80 runs, added up.
-// - After many times: a low one of the last batches, because compiling and collecting
-//   garbage can only add to it.
-const BATCHES = 16;
+// - After many times: a low one of runs 321 to 480, because compiling and collecting
+//   garbage can only add to it. V8 isn't done before that: typing in our own app was
+//   4% slower than with another build after 100 runs, and 2% faster after 320.
+const BATCHES = 48;
 const FIRST_BATCHES = 8;
-const LAST_BATCHES = 6;
+const LAST_BATCHES = 16;
 
 // It goes on until both halves of the rounds agree about each build, as if there were two
 // copies of it. If they don't after this many, the result is unclear.

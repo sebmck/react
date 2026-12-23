@@ -30,7 +30,14 @@ function createRandom(seed) {
 async function loadVersion(name, folder, isDevelopment = false) {
   const result = await esbuild.build({
     stdin: {
-      contents: `module.exports = {
+      contents: `// Each commit calls this last, except for passive effects.
+      const Scheduler = require('scheduler');
+      const {unstable_requestPaint: requestPaint} = Scheduler;
+      Scheduler.unstable_requestPaint = () => {
+        globalThis.onReactCommit?.();
+        requestPaint();
+      };
+      module.exports = {
         React: require('react'),
         ReactDOM: require('react-dom'),
         ReactDOMClient: require('react-dom/client'),
@@ -127,6 +134,9 @@ function compareStep(a, b) {
       a: a.log,
       b: b.log,
     };
+  }
+  if (a.commits !== undefined && !areListsEqual(a.commits, b.commits)) {
+    return {kind: 'different commits', a: a.commits, b: b.commits};
   }
   return null;
 }

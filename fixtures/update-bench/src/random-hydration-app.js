@@ -13,7 +13,40 @@ const {
 const {createInputComponents} = require('./random-inputs');
 
 // These are only in an app if they're asked for, so that seeds stay the same apps.
-const EXTRA_FEATURES = ['children', 'editable', 'forms', 'throws', 'inputs'];
+const EXTRA_FEATURES = [
+  'children',
+  'editable',
+  'forms',
+  'throws',
+  'inputs',
+  // Fields and buttons that change themselves, like `onChange={() => setOn(on => !on)}`. Then
+  // it matters how often a handler runs. People click, type and press keys in these, also
+  // before React is there.
+  'controls',
+  // Each in a SuspenseList, if the server's React has that, so not in the stable channel.
+  'suspenselist',
+  // Boundaries whose fallback has a boundary too, which can also wait.
+  'fallbacks',
+  // Content that takes longer to render, and waits for one thing after the other. Work is
+  // done one task at a time, so renders also stop because their time is over.
+  'slow',
+];
+
+const REVEAL_ORDERS = ['forwards', 'backwards', 'together', 'independent'];
+// What someone can use in a component of the kind 'controls'.
+const CONTROLS = [
+  'checkbox',
+  'checkbox with onClick',
+  'uncontrolled checkbox',
+  'radio',
+  'select',
+  'text',
+  'text with onInput',
+  'textarea',
+  'button',
+  'label',
+  'submit',
+];
 
 const COMPONENT_KINDS = [
   // Kinds that are in here more often are picked more often.
@@ -42,7 +75,9 @@ function createRandomTree(random, features = []) {
   let lastId = 0;
   const kinds = [
     ...COMPONENT_KINDS,
-    ...features.flatMap(feature => [feature, feature, feature]),
+    ...features
+      .filter(feature => feature !== 'slow')
+      .flatMap(feature => [feature, feature, feature]),
   ];
   // Without a boundary around it, a mismatch renders everything on the client,
   // and then there's nothing left to hydrate. So only some apps can have that.
@@ -71,7 +106,12 @@ function createRandomTree(random, features = []) {
     if (depth === 0) {
       return 4 + random(3);
     }
-    if (depth > 5 || kind === 'list' || kind === 'input') {
+    if (
+      depth > 5 ||
+      kind === 'list' ||
+      kind === 'input' ||
+      kind === 'controls'
+    ) {
       return 0;
     }
     return depth < 3 ? 1 + random(3) : random(3);
@@ -96,10 +136,49 @@ function createRandomTree(random, features = []) {
     if (kind === 'inputs') {
       node.pick = random(1e9);
     }
-    const areChildrenInBoundary = isInBoundary || kind === 'suspense';
+    if (kind === 'controls') {
+      node.controls = Array.from(
+        {length: 1 + random(3)},
+        () => CONTROLS[random(CONTROLS.length)]
+      );
+    }
+    if (features.includes('slow')) {
+      node.isSlow = random(2) === 0;
+      node.waitCount = 1 + random(2);
+    }
+    if (kind === 'suspenselist') {
+      node.order = REVEAL_ORDERS[random(REVEAL_ORDERS.length)];
+      node.tail = [undefined, 'collapsed', 'hidden'][random(3)];
+    }
+    const areChildrenInBoundary =
+      isInBoundary || kind === 'suspense' || kind === 'fallbacks';
     const childCount = pickChildCount(kind, depth);
     for (let i = 0; i < childCount; i++) {
       node.children.push(createNode(depth + 1, areChildrenInBoundary));
+    }
+    if (kind === 'suspenselist') {
+      // Each row has a boundary, or it wouldn't do anything.
+      node.children = Array.from({length: 2 + random(2)}, () => ({
+        ...createNode(depth + 2, true),
+        kind:
+          random(4) === 0 && features.includes('fallbacks')
+            ? 'fallbacks'
+            : 'suspense',
+      }));
+    }
+    if (kind === 'fallbacks' || kind === 'suspenselist') {
+      const addFallback = boundary => {
+        if (boundary.kind === 'fallbacks') {
+          boundary.fallback = {
+            ...createNode(6, true),
+            kind:
+              features.includes('slow') && random(2) === 0
+                ? 'waits'
+                : 'suspense',
+          };
+        }
+      };
+      [node, ...node.children].forEach(addFallback);
     }
     if (kind === 'list') {
       node.row = createNode(depth + 2, isInBoundary);
@@ -468,6 +547,159 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
     );
   }
 
+  // Someone can click or type before this is hydrated. Each handler changes the state from
+  // what it is, so if one runs twice, or not at all, the page isn't the same.
+  function Control({kind, name}) {
+    const [count, setCount] = React.useState(0);
+    const [text, setText] = React.useState('');
+    const isOn = count % 2 === 1;
+    const handle = (type, update) => event => {
+      const {value, checked} = event.target;
+      log(`${type} on ${name} ${kind}: ${count} ${value} ${checked}`);
+      update?.(event);
+    };
+    const add = () => setCount(previous => previous + 1);
+    const props = {
+      'data-control': kind,
+      onKeyDown: handle('keydown'),
+      onFocus: handle('focus'),
+      onBlur: handle('blur'),
+    };
+    const input = (type, more) =>
+      createElement('input', {type, ...props, ...more});
+    let field;
+    switch (kind) {
+      case 'checkbox':
+        field = input('checkbox', {
+          checked: isOn,
+          onChange: handle('change', add),
+        });
+        break;
+      case 'checkbox with onClick':
+        field = input('checkbox', {
+          checked: isOn,
+          readOnly: true,
+          onClick: handle('click', add),
+        });
+        break;
+      case 'uncontrolled checkbox':
+        field = input('checkbox', {onChange: handle('change', add)});
+        break;
+      case 'radio':
+        field = ['a', 'b', 'c'].map((option, i) =>
+          input('radio', {
+            key: option,
+            name,
+            value: option,
+            checked: count % 3 === i,
+            onChange: handle('change', () =>
+              setCount(previous => (previous % 3 === i ? previous + 3 : i))
+            ),
+          })
+        );
+        break;
+      case 'select':
+        field = createElement(
+          'select',
+          {
+            ...props,
+            value: 'o' + (count % 3),
+            onChange: handle('change', add),
+          },
+          ['o0', 'o1', 'o2'].map(option =>
+            createElement('option', {key: option, value: option}, option)
+          )
+        );
+        break;
+      case 'text':
+        field = input('text', {
+          value: text,
+          onChange: handle('change', event => {
+            setText(event.target.value);
+            add();
+          }),
+        });
+        break;
+      case 'text with onInput':
+        field = input('text', {
+          defaultValue: 'start',
+          onInput: handle('input', add),
+        });
+        break;
+      case 'textarea':
+        field = createElement('textarea', {
+          ...props,
+          value: text,
+          onChange: handle('change', event => {
+            const {length} = event.target.value;
+            setText(previous => previous + length);
+            add();
+          }),
+        });
+        break;
+      case 'button':
+        field = createElement(
+          'button',
+          {...props, type: 'button', onClick: handle('click', add)},
+          'button'
+        );
+        break;
+      case 'label':
+        field = createElement(
+          'label',
+          {onClick: handle('click')},
+          createElement('b', {'data-control': kind}, 'label'),
+          createElement('input', {
+            type: 'checkbox',
+            checked: isOn,
+            onChange: handle('change', add),
+          })
+        );
+        break;
+      default:
+        field = createElement(
+          'form',
+          {
+            onSubmit: handle('submit', event => {
+              event.preventDefault();
+              add();
+            }),
+          },
+          createElement('button', {...props, type: 'submit'}, 'submit')
+        );
+    }
+    return createElement('span', null, count, text, field);
+  }
+
+  function Controls({node, id}) {
+    trackRender(id);
+    const [state] = useCounter(id);
+    return createElement(
+      'fieldset',
+      {'data-path': id, title: state},
+      node.controls.map((kind, i) =>
+        createElement(Control, {key: i, kind, name: `${id}.${i}`})
+      )
+    );
+  }
+
+  const SuspenseList = React.SuspenseList || React.unstable_SuspenseList;
+
+  function ListOfBoundaries({node, id, value}) {
+    trackRender(id);
+    const [state] = useCounter(id);
+    const children = renderChildren(node, id, value + state);
+    if (!app.hasSuspenseList) {
+      return children;
+    }
+    const canHaveTail = node.order === 'forwards' || node.order === 'backwards';
+    return createElement(
+      SuspenseList,
+      {revealOrder: node.order, tail: canHaveTail ? node.tail : undefined},
+      children
+    );
+  }
+
   // The ref changes with every second state, and the element with every fifth.
   function ElementWithRef({node, id}) {
     trackRender(id);
@@ -498,7 +730,11 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
     const [state] = useCounter(id);
     return createElement(
       React.Suspense,
-      {fallback: createElement('s', null, 'waiting for ', id)},
+      {
+        fallback: node.fallback
+          ? createElement(Node, {node: node.fallback, id: id + '?', value})
+          : createElement('s', null, 'waiting for ', id),
+      },
       createElement(BoundaryContent, {node, id: id + '!', value: value + state})
     );
   });
@@ -507,24 +743,47 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
   // and on the client, like with code that the client still has to load.
   function useData(node, id) {
     const data = app.isServer ? node.serverData : node.clientData;
+    const ids = Array.from(
+      {length: node.waitCount ?? 1},
+      (_, i) => id + '+'.repeat(i)
+    );
     if (app.isServer && node.clientData === 'late') {
-      app.lateOnClient.add(id);
+      ids.forEach(name => app.lateOnClient.add(name));
     }
     if (data === 'no data') {
       return;
     }
-    const request = getRequest(app, id);
-    const isLate = app.isServer ? data === 'late' : app.lateOnClient.has(id);
-    if (!isLate && !request.isDone) {
-      request.resolve();
+    for (const name of ids) {
+      const request = getRequest(app, name);
+      const isLate = app.isServer
+        ? data === 'late'
+        : app.lateOnClient.has(name);
+      if (!isLate && !request.isDone) {
+        request.resolve();
+      }
+      React.use(request.promise);
     }
-    React.use(request.promise);
   }
 
   function WaitsForData({node, id}) {
     trackRender(id);
+    if (node.isSlow && !app.isServer) {
+      Scheduler.unstable_advanceTime(6);
+    }
     useData(node, id);
     return createElement('u', null, 'data');
+  }
+
+  // Without a boundary of its own, so if it's in a fallback, the boundary around waits too.
+  // Only on the client.
+  function WaitsInFallback({id}) {
+    trackRender(id);
+    if (app.isServer) {
+      app.lateOnClient.add(id);
+    } else {
+      React.use(getRequest(app, id).promise);
+    }
+    return createElement('s', null, 'fallback that waits');
   }
 
   function BoundaryContent({node, id, value}) {
@@ -688,11 +947,18 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
       case 'ref':
         return createElement(ElementWithRef, {node, id});
       case 'suspense':
+      case 'fallbacks':
         return createElement(SuspenseBoundary, {
           node,
           id,
           value: node.passesValue ? value : 0,
         });
+      case 'waits':
+        return createElement(WaitsInFallback, {id});
+      case 'controls':
+        return createElement(Controls, {node, id});
+      case 'suspenselist':
+        return createElement(ListOfBoundaries, {node, id, value});
       case 'store':
         return createElement(StoreReader, {node, id});
       case 'activity':
@@ -750,6 +1016,7 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
 
 module.exports = {
   EXTRA_FEATURES,
+  FEATURES_OF_ALL: EXTRA_FEATURES.slice(0, 5),
   createRandomTree,
   createAppState,
   createComponents,

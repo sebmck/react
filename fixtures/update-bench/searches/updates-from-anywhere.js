@@ -80,7 +80,8 @@ module.exports = {
       trees.push(createNode(2), createNode(1));
     }
 
-    const createPlan = () =>
+    let planCount = 0;
+    const createRandomPlan = () =>
       random(3) === 0
         ? {
             remainder: random(3),
@@ -90,6 +91,11 @@ module.exports = {
           }
         : null;
     function addPlans(node) {
+      const {id} = node;
+      const createPlan = () => {
+        const plan = createRandomPlan();
+        return page.has(`plan ${id} ${planCount++}`) ? plan : null;
+      };
       node.inLayoutEffect = createPlan();
       node.hasPassiveEffect = random(2) === 0;
       node.inPassiveEffect = createPlan();
@@ -128,7 +134,8 @@ module.exports = {
     function renderNode(node, value) {
       const {id} = node;
       const text = h('b', {key: 'text', title: value}, id, ' ', value);
-      const children = node.children.map(child =>
+      const shown = node.children.filter(({id}) => page.has(`node ${id}`));
+      const children = shown.map(child =>
         h(child.kind === 8 ? ClassNode : FunctionNode, {
           key: child.id,
           node: child,

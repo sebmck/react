@@ -50,7 +50,11 @@ async function waitForServer() {
 // pieces: `shell` is there first, and each of `laterHTML` comes when some more
 // data was there on the server.
 async function renderPage({React, ReactDOM, ReactDOMServer}, tree, random) {
+  const hasSuspenseList = Boolean(
+    React.SuspenseList || React.unstable_SuspenseList
+  );
   const app = createAppState(true);
+  app.hasSuspenseList = hasSuspenseList;
   const App = createComponents({React, ReactDOM}, app);
   const output = new PassThrough();
   let html = '';
@@ -91,7 +95,7 @@ async function renderPage({React, ReactDOM, ReactDOMServer}, tree, random) {
       laterHTML.push(html);
     }
   }
-  return {shell, laterHTML, lateOnClient: app.lateOnClient};
+  return {shell, laterHTML, lateOnClient: app.lateOnClient, hasSuspenseList};
 }
 
 module.exports = {loadServer, renderPage};

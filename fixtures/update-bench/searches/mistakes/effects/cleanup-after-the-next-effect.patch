@@ -1,0 +1,17 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 37085ddf0f..8f99a100ae 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -1600,11 +1600,10 @@ export function commitOnlyPassiveEffects(
+   updates: ListedUpdate,
+   committedLanes: Lanes,
+ ): void {
+-  commitDirectPassiveUnmountEffects(updates, Infinity);
+-  // Otherwise something was only removed. Nothing else renders before this.
+   if ((flagsOfOnlyUpdates & Passive) !== NoFlags) {
+     commitDirectPassiveMountEffects(root, committedLanes, updates, Infinity);
+   }
++  commitDirectPassiveUnmountEffects(updates, Infinity);
+ }
+ 
+ export function commitMutationEffects(
