@@ -40,7 +40,11 @@ export function getTrackedValue(node: HTMLInputElement): string {
  * Remembers the value that React knows about, to tell later if a person changed
  * it. Values that are set by code are known, so this also follows the setter.
  */
-export function track(node: ElementWithValueTracker, knownValue: string): void {
+// Without a value, it's the one that the field has.
+export function track(
+  node: ElementWithValueTracker,
+  serverValue: null | string,
+): void {
   const valueField = isCheckable(node) ? 'checked' : 'value';
   const descriptor = Object.getOwnPropertyDescriptor(
     node.constructor.prototype,
@@ -59,6 +63,8 @@ export function track(node: ElementWithValueTracker, knownValue: string): void {
     return;
   }
   const {get, set} = descriptor;
+  let knownValue =
+    serverValue === null ? '' + (get.call(node) as any) : serverValue;
   const setValue = (value: any) => {
     if (__DEV__) {
       checkFormFieldValueStringCoercion(value);
@@ -122,7 +128,7 @@ export function trackHydrated(
     // This doesn't change what a person typed.
     node.defaultValue = defaultValue;
   }
-  track(node, changed ? serverValue : getTrackedValue(node));
+  track(node, changed ? serverValue : null);
   return changed;
 }
 
