@@ -177,16 +177,23 @@ describe('connecting to React', () => {
           // There's only what DevTools keep in there.
           expect(Object.keys(info.node)).toEqual(['data']);
           expect(isFiber(info.node)).toBe(false);
-          expect(Object.values(info).filter(isFiber)).toEqual([]);
-          expect((info.children || []).filter(isFiber)).toEqual([]);
+          // Printing a fiber takes minutes, so this only has the names.
+          expect(Object.keys(info).filter(name => isFiber(info[name]))).toEqual(
+            [],
+          );
+          expect((info.children || []).some(isFiber)).toBe(false);
           last = info.node;
         };
+        const tree = [];
         try {
-          readTree(root, null, true, check);
+          readTree(root, null, true, info => tree.push({...info}));
         } catch (error) {
           // It's a root of the other renderer.
           return;
         }
+        // Not in there, because that would also catch what this finds. And React uses the same
+        // object for each of them.
+        tree.forEach(check);
         readParents(last, check);
       });
     });
