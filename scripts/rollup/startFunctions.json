@@ -70,6 +70,15 @@
       "getFlagsOfTree",
       "setPreviousSibling"
     ],
+    "commitChild": [
+      "commitTextUpdate",
+      "trackHostMutation"
+    ],
+    "commitChildren": [
+      "commitChild",
+      "getEnd",
+      "hasNoNode"
+    ],
     "commitDeletionEffects": [
       "commitDeletionEffectsOnFiber",
       "detachFiberMutation",
@@ -204,7 +213,8 @@
       "insertOrAppendPlacementNode"
     ],
     "commitPlainChildren": [
-      "updateChildren"
+      "commitChildren",
+      "getKnownStandIns"
     ],
     "commitReconciliationEffects": [
       "commitHostPlacement"
@@ -226,16 +236,7 @@
     "compareChild": [
       "hasNoItems",
       "hasSameAttributes",
-      "isPlainElement",
-      "isText"
-    ],
-    "compareChildren": [
-      "compareChild",
-      "getEnd",
-      "hasNoNode",
-      "isArray",
-      "isSameChild",
-      "skipChild"
+      "isPlainElement"
     ],
     "compareNode": [
       "updateByTag"
@@ -248,9 +249,16 @@
       "startDirectUpdates"
     ],
     "comparePlainChildren": [
-      "compareChildren",
-      "createFibersOfContent",
+      "compareSameShape",
       "getPlainContent",
+      "isText"
+    ],
+    "compareSameShape": [
+      "compareChild",
+      "getEnd",
+      "hasNoNode",
+      "isArray",
+      "isSameElement",
       "isText"
     ],
     "compareUnchanged": [
@@ -420,7 +428,7 @@
     ],
     "finishQueueingConcurrentUpdates": [
       "addPendingUpdate",
-      "isStillWaiting",
+      "isStillWaiting$1",
       "markUpdateLaneFromFiberToRoot"
     ],
     "finishRenderingHooks": [
@@ -543,7 +551,7 @@
       "getHighestPriorityLane"
     ],
     "getOnlyUpdatedFiber": [
-      "isStillWaiting"
+      "isStillWaiting$1"
     ],
     "getParentFragmentInstances": [
       "forEachParentFragmentInstance"
@@ -580,6 +588,9 @@
       "hasOwn",
       "objectIs"
     ],
+    "hasSameValue": [
+      "objectIs"
+    ],
     "hasSelectionCapabilities": [
       "getNodeName",
       "isEditingHost"
@@ -606,6 +617,8 @@
       "isOptimisticKey"
     ],
     "isSameContent": [
+      "isArray",
+      "rendersNothing",
       "unwrapTopLevelFragment"
     ],
     "isSamePlace": [
@@ -756,7 +769,6 @@
       "getHighestPriorityLane"
     ],
     "popProvider": [
-      "didProviderChange",
       "pop"
     ],
     "prepareForCommit": [
@@ -924,9 +936,6 @@
     "shouldSkipTask": [
       "getExecutionContext"
     ],
-    "skipChild": [
-      "hasNoNode"
-    ],
     "startDefaultTransitionIndicatorIfNeeded": [
       "hasOngoingIsomorphicIndicator",
       "startIsomorphicDefaultIndicatorIfNeeded"
@@ -959,24 +968,14 @@
       "pushUpdate",
       "shouldPauseComparing",
       "shouldSetTextContent",
-      "updateChildren$1",
+      "updateChildren",
       "updateInsideChanged"
     ],
-    "updateChild": [
-      "commitTextUpdate",
-      "trackHostMutation"
-    ],
-    "updateChild$2": [
+    "updateChild$1": [
       "getNextProps",
       "updateNode"
     ],
     "updateChildren": [
-      "getEnd",
-      "hasNoNode",
-      "isSameChild",
-      "updateChild"
-    ],
-    "updateChildren$1": [
       "addChangesOfList",
       "addChild",
       "canRemoveDirectly",
@@ -985,7 +984,7 @@
       "isSamePlace",
       "rendersNothing",
       "unwrapTopLevelFragment",
-      "updateChild$2",
+      "updateChild$1",
       "updateChildrenByPlace"
     ],
     "updateChildrenByPlace": [
@@ -1006,7 +1005,7 @@
       "pushUpdate",
       "renderEarly",
       "setInstanceWithChangedProps",
-      "updateChildren$1"
+      "updateChildren"
     ],
     "updateElement": [
       "compareNode"
@@ -1028,7 +1027,7 @@
       "setChangedProps"
     ],
     "updateProvider": [
-      "objectIs",
+      "hasSameValue",
       "popProvider",
       "pushProvider",
       "pushUpdate",
@@ -1041,7 +1040,7 @@
       "isReplaced",
       "pushMoved",
       "rendersNothing",
-      "updateChild$2"
+      "updateChild$1"
     ],
     "useContext": [
       "checkIsRendering",
