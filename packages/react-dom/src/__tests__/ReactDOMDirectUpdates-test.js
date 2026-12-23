@@ -4703,4 +4703,108 @@ describe('ReactDOMDirectUpdates', () => {
       });
     });
   });
+
+  // Something that needs a fiber in each update comes after the rows. If React only finds that
+  // out there, it compares them a second time.
+  it('compares what is next to a boundary only once if that waits', async () => {
+    const never = new Promise(() => {});
+    const Waits = () => React.use(never);
+    const Row = ({value}) => <li className="row">{value}</li>;
+    const count = async Boundary => {
+      const App = ({value}) => (
+        <main>
+          <ul>
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(id => (
+              <Row key={id} value={value} />
+            ))}
+          </ul>
+          <Boundary value={value} />
+        </main>
+      );
+      const list = document.createElement('div');
+      const listRoot = ReactDOMClient.createRoot(list);
+      for (let value = 0; value < 4; value++) {
+        await act(() => listRoot.render(<App value={value} />));
+      }
+      let reads = 0;
+      list.querySelectorAll('.row').forEach(node => {
+        const key = Object.keys(node).find(name =>
+          name.startsWith('__reactFiber'),
+        );
+        const fiber = node[key][getFieldName(node[key], 'return')];
+        const field = getFieldName(fiber, 'index');
+        let index = fiber[field];
+        Object.defineProperty(fiber, field, {
+          get() {
+            reads++;
+            return index;
+          },
+          set(value) {
+            index = value;
+          },
+        });
+      });
+      await act(() => listRoot.render(<App value={4} />));
+      expect(list.querySelector('.row').textContent).toBe('4');
+      await act(() => listRoot.unmount());
+      return reads;
+    };
+    const expected = await count(({value}) => <p>{value}</p>);
+    expect(expected).toBeGreaterThan(8);
+    expect(
+      await count(({value}) => (
+        <React.Suspense fallback={value}>
+          <Waits />
+        </React.Suspense>
+      )),
+    ).toBeLessThan(expected * 1.5);
+  });
+
+  it('updates a component directly again after something in it needed a fiber', async () => {
+    let setCount;
+    let setData;
+    const Data = ({data}) => <b>{data === null ? 'text' : React.use(data)}</b>;
+    const Counter = () => {
+      const [count, _setCount] = React.useState(0);
+      const [data, _setData] = React.useState(null);
+      setCount = _setCount;
+      setData = _setData;
+      return (
+        <main>
+          <p>{count}</p>
+          <React.Suspense fallback="waiting">
+            <Data data={data} />
+          </React.Suspense>
+        </main>
+      );
+    };
+    await render(<Counter />);
+    let resolve;
+    await act(() => setData(new Promise(r => (resolve = r))));
+    expect(container.textContent).toBe('0textwaiting');
+    await act(() => resolve('done'));
+    expect(container.textContent).toBe('0done');
+
+    // It can still expect that the next one is like the last one.
+    await act(() => setCount(1));
+    const node = container.firstChild;
+    const element =
+      node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
+    // The one of the component.
+    const fiber = element[getFieldName(element, 'return')];
+    let fibers = 0;
+    let alternate = fiber.alternate;
+    Object.defineProperty(fiber, 'alternate', {
+      get: () => alternate,
+      set(next) {
+        fibers += next !== null ? 1 : 0;
+        alternate = next;
+      },
+    });
+    for (let count = 2; count < 6; count++) {
+      await act(() => setCount(count));
+      expect(container.textContent).toBe(`${count}done`);
+    }
+    expect(fibers).toBe(0);
+  });
 });

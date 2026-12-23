@@ -2115,6 +2115,10 @@ function updateSuspenseComponent(
     // rendering the fallback children.
     showFallback = true;
     workInProgress.flags &= ~DidCapture;
+    if (current !== null && current.memoizedState !== null) {
+      // It has waited before, so it probably still does in the next update.
+      markStructureChanged(current.return as any);
+    }
   }
 
   // Check if the primary children spawned a deferred task (useDeferredValue)
