@@ -665,8 +665,9 @@ export function canPassThrough(fiber: Fiber): boolean {
   }
 }
 
-// This is recursive, but a tree can be deeper than the stack.
-const MAX_COMPARED_DEPTH = 100;
+// This is recursive, but a tree can be deeper than the stack. In Chromium, that has room for
+// about 850 levels before this code is optimized, and the app needs some of it too.
+const MAX_COMPARED_DEPTH = 200;
 let comparedDepth: number = 0;
 
 // Compares an element with its permanent fiber, and adds what changed to the list.

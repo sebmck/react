@@ -2407,7 +2407,7 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  // Comparing stops after 100 nodes, and continues with an empty stack. Every level has two.
+  // Comparing stops after 200 nodes, and continues with an empty stack. Every level has two.
   it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
     const Context = React.createContext(0);
     for (let seed = 1; seed <= 10; seed++) {
@@ -2440,7 +2440,7 @@ describe('ReactDOMDirectUpdates', () => {
           <Child index={0} levels={levels} value={value} />
         </Context>
       );
-      let state = {levels: 45 + next(11), value: 0, context: 0};
+      let state = {levels: 95 + next(11), value: 0, context: 0};
       const counts = Array(state.levels).fill(0);
       const chain = document.createElement('div');
       const chainRoot = ReactDOMClient.createRoot(chain);
@@ -2452,7 +2452,7 @@ describe('ReactDOMDirectUpdates', () => {
         rendered = [];
         switch (next(5)) {
           case 0:
-            state = {...state, levels: 45 + next(11)};
+            state = {...state, levels: 95 + next(11)};
             await act(show);
             while (counts.length < state.levels) {
               counts.push(0);
