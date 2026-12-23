@@ -11,6 +11,7 @@ import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
+import type {OffscreenState} from './ReactFiberOffscreenComponent';
 
 import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
@@ -1253,6 +1254,30 @@ function findSuspendedThenable(content: Fiber): Wakeable | null {
   return thenables[thenables.length - 1] as any;
 }
 
+// Whether it's hidden, and what's in there doesn't change. That's how an app looks with tabs
+// or pages that it keeps, each time that something around them renders. If some of it still
+// has to render, or waits for data, it renders again, so that it isn't forgotten.
+function staysHidden(boundary: Fiber, prevProps: any, nextProps: any): boolean {
+  if (
+    nextProps.mode !== 'hidden' ||
+    prevProps.mode !== 'hidden' ||
+    (boundary.lanes | boundary.childLanes) !== NoLanes ||
+    (didContextChange && mayReadContext(boundary))
+  ) {
+    return false;
+  }
+  const content = boundary.child;
+  const state: OffscreenState | null =
+    content !== null ? content.memoizedState : null;
+  return (
+    boundary.memoizedState === null &&
+    content !== null &&
+    state !== null &&
+    state.baseLanes === NoLanes &&
+    isSameContent(content, prevProps.children, nextProps.children)
+  );
+}
+
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
 // something does, it needs a fiber to show its fallback.
 /** @noinline */
@@ -1261,6 +1286,10 @@ function updateBoundary(
   prevProps: any,
   nextProps: any,
 ): DirectUpdateStatus {
+  if (staysHidden(fiber, prevProps, nextProps)) {
+    fiber.pendingProps = fiber.memoizedProps = nextProps;
+    return Unchanged;
+  }
   if (
     !showsContent(fiber) ||
     includesSomeLane(fiber.lanes, renderLanes) ||

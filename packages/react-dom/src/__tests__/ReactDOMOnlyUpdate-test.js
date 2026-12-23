@@ -1640,6 +1640,37 @@ describe('ReactDOMOnlyUpdate', () => {
     }
   });
 
+  // Like a layout with tabs or pages that it keeps.
+  it('does not commit the root for a hidden Activity with the same content', async () => {
+    const content = [
+      <b key="b">hidden</b>,
+      <Updated key="u" render={s => s} />,
+    ];
+    let setCount;
+    function Layout({children}) {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <p title={count}>
+          <React.Activity mode={count === 4 ? 'visible' : 'hidden'}>
+            {children}
+          </React.Activity>
+        </p>
+      );
+    }
+    await mount(<Layout>{content}</Layout>);
+    const hidden = '<b style="display: none;">hidden</b>';
+    for (let i = 1; i < 4; i++) {
+      await act(() => setCount(i));
+      expect(getHTML()).toBe(`<p title="${i}">${hidden}</p>`);
+    }
+    expect(log).toEqual([]);
+    expectNoCommitOfRoot();
+    expectNothingPending();
+    await act(() => setCount(4));
+    expect(getHTML()).toBe('<p title="4"><b style="">hidden</b>0</p>');
+  });
+
   describe('in a hidden Activity', () => {
     let setMode;
     let setVisible;
