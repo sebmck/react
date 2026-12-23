@@ -29,7 +29,7 @@ Every performance number of [this branch](BRANCH.md), compared with React today,
 
 ## The results
 
-🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67).
+🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff).
 
 | Benchmark | What it is | Release | Chrome's engine | Firefox | Safari's engine |
 | --- | --- | --- | --- | --- | --- |
