@@ -174,6 +174,7 @@ import {
   PassiveTransitionMask,
 } from './ReactFiberFlags';
 import {
+  RetryLanes,
   NoLanes,
   NoLane,
   SyncLane,
@@ -3835,16 +3836,26 @@ function throwAndUnwindWorkLoop(
       // still a pending retry that will happen once the data streams in.
       // We should start rendering that even before the data streams in so we
       // can prerender the siblings.
+      const boundary = getSuspenseHandler();
       if (
-        suspendedReason === SuspendedOnData ||
-        suspendedReason === SuspendedOnAction ||
-        suspendedReason === SuspendedOnImmediate ||
-        suspendedReason === SuspendedOnDeprecatedThrowPromise
+        boundary !== null &&
+        boundary.tag === SuspenseComponent &&
+        (suspendedReason === SuspendedOnData ||
+          suspendedReason === SuspendedOnAction ||
+          suspendedReason === SuspendedOnImmediate ||
+          suspendedReason === SuspendedOnDeprecatedThrowPromise ||
+          // Another retry was going to render the siblings. Rendering the boundary now takes
+          // that away, although this skips them again.
+          (boundary.alternate !== null &&
+            includesSomeLane(
+              removeLanes(
+                boundary.alternate.lanes,
+                workInProgressRootRenderLanes,
+              ),
+              RetryLanes,
+            )))
       ) {
-        const boundary = getSuspenseHandler();
-        if (boundary !== null && boundary.tag === SuspenseComponent) {
-          boundary.flags |= ScheduleRetry;
-        }
+        boundary.flags |= ScheduleRetry;
       }
     } else {
       // This is a prerender. Don't skip the siblings.

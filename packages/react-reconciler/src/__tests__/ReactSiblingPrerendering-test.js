@@ -791,6 +791,38 @@ describe('ReactSiblingPrerendering', () => {
       expect(getRequests()).toEqual(['A', 'B', 'initial']);
     });
 
+    it('requests what comes after a deferred value that waits', async () => {
+      const Deferred = () =>
+        React.use(request(React.useDeferredValue('final', 'initial')));
+      const root = ReactNoop.createRoot();
+      root.render(
+        <Suspense fallback="Loading">
+          <Deferred />
+          <Data texts={['next']} />
+        </Suspense>,
+      );
+      // The render for the final value comes before the retry, and suspends as well.
+      await finish();
+      expect(getRequests()).toEqual(['final', 'initial', 'next']);
+    });
+
+    it('requests what a transition adds to a boundary that waits', async () => {
+      const App = ({isNew}) => (
+        <Suspense fallback="Loading">
+          <Data texts={['A']} />
+          {isNew ? <Data texts={['B']} /> : null}
+        </Suspense>
+      );
+      const root = ReactNoop.createRoot();
+      root.render(<App isNew={false} />);
+      // The retry is next, but doesn't render yet.
+      await waitForMicrotasks();
+      Scheduler.unstable_flushUntilNextPaint();
+      React.startTransition(() => root.render(<App isNew={true} />));
+      await finish();
+      expect(getRequests()).toEqual(['A', 'B']);
+    });
+
     it('listens to an inner boundary after a transition', async () => {
       function App({isNew}) {
         return (
