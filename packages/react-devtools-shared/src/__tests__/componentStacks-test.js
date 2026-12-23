@@ -22,12 +22,7 @@ describe('component stack', () => {
     act = utils.act;
 
     React = require('react');
-    if (
-      React.version.startsWith('19') &&
-      React.version.includes('experimental')
-    ) {
-      supportsOwnerStacks = true;
-    }
+    supportsOwnerStacks = React.captureOwnerStack !== undefined;
   });
 
   const {render} = getVersionedRenderImplementation();
