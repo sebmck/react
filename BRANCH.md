@@ -898,6 +898,7 @@ Didn't work out:
 | Idea | Why not |
 | --- | --- |
 | A smaller core, where comparing without fibers never gives up, so that children are only compared in one way ([22423dc](https://github.com/sebmck/react/commit/22423dcf3b)) | It started 1.1 KB smaller, but every fix to make it as fast as before cost some of that, and in the end it was 0.04 KB. On the Mac, everything takes as long as without it. The faster small updates also start and commit in a way of their own, so there would be two ways again. What came out of it stayed: moving rows directly, and what makes nested components slow |
+| A smaller file for renders that are paused | Joining code that looks alike saved 20 lines, but not a byte: gzip had found it already. What did make it smaller, at most 0.13 KB, made some steps up to twice as slow |
 | Joining functions in the build so that a page opens faster from the browser's cache | The realistic app still takes 2% more instructions than with React today, 5% without it, and a small page stays at 7% more. Joining everything costs 6 KB |
 | Finding only the element under the mouse for the first event in a list, and remembering nothing | Moving over rows afterwards took 10 to 38% more instructions. The first `mouseover` takes as long as in React today anyway |
 | Telling people to render the first time with `flushSync`, so that a page opens faster | A small app opened about 15% faster than with React today in two of three visits. In a realistic one it made no clear difference: 2 to 7% less time, and two copies of the same React were 4 to 5% apart |
