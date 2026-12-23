@@ -1185,6 +1185,76 @@ describe('ReactDOMActivity', () => {
     }
   });
 
+  it("doesn't show older data first in a page that was hidden while it updated", async () => {
+    const setters = new Map();
+    const promises = new Map();
+    function useCount(name) {
+      const [count, setCount] = React.useState(0);
+      setters.set(name, setCount);
+      return count;
+    }
+    function Data({name}) {
+      if (!name.endsWith('0')) {
+        if (!promises.has(name)) {
+          let resolve;
+          const promise = new Promise(_resolve => (resolve = _resolve));
+          promises.set(name, {promise, resolve});
+        }
+        React.use(promises.get(name).promise);
+      }
+      return name;
+    }
+    function Count({name}) {
+      const count = useCount(name);
+      return (
+        <p>
+          <Data name={name + count} />
+        </p>
+      );
+    }
+    function App() {
+      const mode = useCount('mode');
+      return (
+        <>
+          <Activity mode={mode % 2 === 0 ? 'visible' : 'hidden'}>
+            <Count name="A" />
+            <Activity mode="hidden">
+              <Count name="B" />
+            </Activity>
+          </Activity>
+          <Count name="C" />
+        </>
+      );
+    }
+    const updateLater = (...names) =>
+      React.startTransition(() =>
+        names.forEach(name => setters.get(name)(count => count + 1)),
+      );
+
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await act(() => updateLater('C'));
+    await act(() => {
+      updateLater('mode', 'A');
+      updateLater('B');
+    });
+    await act(() => {
+      updateLater('A');
+      updateLater('C');
+    });
+    await act(() => updateLater('A'));
+    await act(() => updateLater('mode'));
+    expect(container.textContent).toBe('A0B0C0');
+
+    const showNextData = async () => {
+      await act(() => promises.forEach(({resolve}) => resolve()));
+      return container.textContent;
+    };
+    expect(await showNextData()).toBe('A0B0C2');
+    expect(await showNextData()).toBe('A3B0C2');
+    expect(await showNextData()).toBe('A3B1C2');
+  });
+
   it('shows the newest state of a page that waited for older data while it was hidden', async () => {
     const never = new Promise(() => {});
     const setters = {};
