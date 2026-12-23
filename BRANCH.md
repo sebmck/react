@@ -605,7 +605,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 | What's slower | State |
 | --- | --- |
-| The first 500 small updates | 🔨 A short path for a single component makes most of them as fast as today or faster. [The first 10, and those from 100 to 500](#known-gaps), still take 12 to 29% longer. We compared every function that one update runs with a [tiny React](#-experiments): about a third of what ours still does is for nothing, like asking whether something is paused or setting up contexts for children that nobody visits. So we're trying one question at the start instead, whether anything special is going on |
+| The first 500 small updates | 🔨 We compared every function that one update runs with a [tiny React](#-experiments). About a third of what ours does is for nothing, like asking whether something is paused, or setting up contexts for children that nobody visits. A prototype asks once at the start whether anything special is going on. With it, the first 500 updates with `flushSync` take 8 to 20% fewer instructions than in React today, instead of 13 to 24% more. It isn't correct in every case yet, and has no times |
 | Rows with their own comparison | 🧪 The fix makes them faster than today, and is being tested |
 | Another option of a `<select>` | 🧪 As fast as today with the fix, which is being tested |
 | `Activity` and `Suspense` | 🔨 `Activity` gets close to today with the [smaller core](#in-progress). For `Suspense`, we try to leave out a render that nobody needs |
