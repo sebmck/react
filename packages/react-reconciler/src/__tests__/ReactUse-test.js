@@ -2412,4 +2412,24 @@ describe('ReactUse', () => {
       expect(root).toMatchRenderedOutput('Loading');
     }
   });
+
+  it('does not keep the functions that loaded React in memory', async () => {
+    // V8 keeps every function in the stack of an error, with its code, until someone reads
+    // or replaces the stack. This error is there from the start.
+    let suspenseException;
+    const promise = new Promise(() => {});
+    function App() {
+      try {
+        return use(promise);
+      } catch (error) {
+        suspenseException = error;
+        throw error;
+      }
+    }
+    await act(() => {
+      startTransition(() => ReactNoop.createRoot().render(<App />));
+    });
+    expect(suspenseException.message).toContain('This is not a real error');
+    expect(suspenseException.stack).toBe(`Error: ${suspenseException.message}`);
+  });
 });

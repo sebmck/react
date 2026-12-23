@@ -7,6 +7,7 @@
  * @flow
  */
 
+import forgetStack from 'shared/forgetStack';
 import type {
   ReactConsumerType,
   ReactContext,
@@ -298,10 +299,12 @@ import {resolveLazy} from './ReactFiberThenable';
 
 // A special exception that's used to unwind the stack when an update flows
 // into a dehydrated boundary.
-export const SelectiveHydrationException: mixed = new Error(
-  "This is not a real error. It's an implementation detail of React's " +
-    "selective hydration feature. If this leaks into userspace, it's a bug in " +
-    'React. Please file an issue.',
+export const SelectiveHydrationException: mixed = forgetStack(
+  new Error(
+    "This is not a real error. It's an implementation detail of React's " +
+      "selective hydration feature. If this leaks into userspace, it's a bug in " +
+      'React. Please file an issue.',
+  ),
 );
 
 let didReceiveUpdate: boolean = false;

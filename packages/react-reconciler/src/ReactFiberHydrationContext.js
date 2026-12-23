@@ -7,6 +7,7 @@
  * @flow
  */
 
+import forgetStack from 'shared/forgetStack';
 import type {Wakeable} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {
@@ -313,9 +314,11 @@ function tryHydrateText(fiber: Fiber, nextInstance: any) {
   return false;
 }
 
-export const HydrationMismatchException: mixed = new Error(
-  'Hydration Mismatch Exception: This is not a real error, and should not leak into ' +
-    "userspace. If you're seeing this, it's likely a bug in React.",
+export const HydrationMismatchException: mixed = forgetStack(
+  new Error(
+    'Hydration Mismatch Exception: This is not a real error, and should not leak into ' +
+      "userspace. If you're seeing this, it's likely a bug in React.",
+  ),
 );
 
 // Hydration can be faster than the HTML arrives. What's missing at the end of it isn't

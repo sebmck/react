@@ -25,6 +25,7 @@ import {getSuspenseHandler} from './ReactFiberSuspenseContext';
 import {getPermanentFiber} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from './getComponentNameFromFiber';
 
+import forgetStack from 'shared/forgetStack';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 
 import {enableConditionalUseWarning} from 'shared/ReactFeatureFlags';
@@ -57,28 +58,34 @@ export function getThenablesFromState(
 
 // An error that is thrown (e.g. by `use`) to trigger Suspense. If we
 // detect this is caught by userspace, we'll log a warning in development.
-export const SuspenseException: mixed = new Error(
-  "Suspense Exception: This is not a real error! It's an implementation " +
-    'detail of `use` to interrupt the current render. You must either ' +
-    'rethrow it immediately, or move the `use` call outside of the ' +
-    '`try/catch` block. Capturing without rethrowing will lead to ' +
-    'unexpected behavior.\n\n' +
-    'To handle async errors, wrap your component in an error boundary, or ' +
-    "call the promise's `.catch` method and pass the result to `use`.",
+export const SuspenseException: mixed = forgetStack(
+  new Error(
+    "Suspense Exception: This is not a real error! It's an implementation " +
+      'detail of `use` to interrupt the current render. You must either ' +
+      'rethrow it immediately, or move the `use` call outside of the ' +
+      '`try/catch` block. Capturing without rethrowing will lead to ' +
+      'unexpected behavior.\n\n' +
+      'To handle async errors, wrap your component in an error boundary, or ' +
+      "call the promise's `.catch` method and pass the result to `use`.",
+  ),
 );
 
-export const SuspenseyCommitException: mixed = new Error(
-  'Suspense Exception: This is not a real error, and should not leak into ' +
-    "userspace. If you're seeing this, it's likely a bug in React.",
+export const SuspenseyCommitException: mixed = forgetStack(
+  new Error(
+    'Suspense Exception: This is not a real error, and should not leak into ' +
+      "userspace. If you're seeing this, it's likely a bug in React.",
+  ),
 );
 
-export const SuspenseActionException: mixed = new Error(
-  "Suspense Exception: This is not a real error! It's an implementation " +
-    'detail of `useActionState` to interrupt the current render. You must either ' +
-    'rethrow it immediately, or move the `useActionState` call outside of the ' +
-    '`try/catch` block. Capturing without rethrowing will lead to ' +
-    'unexpected behavior.\n\n' +
-    'To handle async errors, wrap your component in an error boundary.',
+export const SuspenseActionException: mixed = forgetStack(
+  new Error(
+    "Suspense Exception: This is not a real error! It's an implementation " +
+      'detail of `useActionState` to interrupt the current render. You must either ' +
+      'rethrow it immediately, or move the `useActionState` call outside of the ' +
+      '`try/catch` block. Capturing without rethrowing will lead to ' +
+      'unexpected behavior.\n\n' +
+      'To handle async errors, wrap your component in an error boundary.',
+  ),
 );
 // This is a noop thenable that we use to trigger a fallback in throwException.
 // TODO: It would be better to refactor throwException into multiple functions
