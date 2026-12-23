@@ -3727,6 +3727,25 @@ function isHiddenInput(node: any): boolean {
   return node.nodeName === 'INPUT' && node.type === 'hidden';
 }
 
+function hasSameAttribute(
+  element: Element,
+  name: string,
+  value: mixed,
+): boolean {
+  return element.getAttribute(name) === (value == null ? null : value);
+}
+
+// rel + href should usually be enough to uniquely identify a link however crossOrigin can vary for rel preconnect
+// and title could vary for rel alternate
+function isSameLink(element: Element, props: any): boolean {
+  return (
+    hasSameAttribute(element, 'rel', props.rel) &&
+    hasSameAttribute(element, 'href', props.href || null) &&
+    hasSameAttribute(element, 'crossorigin', props.crossOrigin) &&
+    hasSameAttribute(element, 'title', props.title)
+  );
+}
+
 // We are going to try to exclude an element of the right type if we can definitely identify it as a hoisted
 // Node or if we can guess that the node is likely hoisted or was inserted by a 3rd party script or browser extension
 // using high entropy attributes for certain types. This technique will fail for strange insertions like
@@ -3737,8 +3756,6 @@ function canBeInRootOrSingleton(
   type: string,
   props: any,
 ): boolean {
-  const isSame = (name: string, value: mixed) =>
-    element.getAttribute(name) === (value == null ? null : value);
   switch (type) {
     // case 'title':
     //We assume all titles are matchable. You should only have one in the Document, at least in a hoistable scope
@@ -3753,15 +3770,10 @@ function canBeInRootOrSingleton(
       // Links come in many forms and we do expect 3rd parties to inject them into <head> / <body>. We exclude known resources
       // and then use high-entroy attributes like href which are almost always used and almost always unique to filter out unlikely
       // matches.
-      const rel = element.getAttribute('rel');
       return (
-        !(rel === 'stylesheet' && element.hasAttribute('data-precedence')) &&
-        // rel + href should usually be enough to uniquely identify a link however crossOrigin can vary for rel preconnect
-        // and title could vary for rel alternate
-        rel === props.rel &&
-        isSame('href', props.href === '' ? null : props.href) &&
-        isSame('crossorigin', props.crossOrigin) &&
-        isSame('title', props.title)
+        !(
+          props.rel === 'stylesheet' && element.hasAttribute('data-precedence')
+        ) && isSameLink(element, props)
       );
     }
     case 'style':
@@ -3774,14 +3786,17 @@ function canBeInRootOrSingleton(
       // in theory lead to a hydration error later if a 3rd party injected an inline script before the React rendered nodes.
       // Falling back to client rendering if this happens should be seemless though so we will try this hueristic and revisit later
       // if we learn it is problematic
-      if (isSame('type', 'importmap') && props.type !== 'importmap') {
+      if (
+        hasSameAttribute(element, 'type', 'importmap') &&
+        props.type !== 'importmap'
+      ) {
         // Fizz writes the importMap option into <head>. It isn't part of the tree.
         return false;
       }
       return (
-        (isSame('src', props.src) &&
-          isSame('type', props.type) &&
-          isSame('crossorigin', props.crossOrigin)) ||
+        (hasSameAttribute(element, 'src', props.src) &&
+          hasSameAttribute(element, 'type', props.type) &&
+          hasSameAttribute(element, 'crossorigin', props.crossOrigin)) ||
         // This script is for a different src/type/crossOrigin. It may be an async script resource
         // or it may just be a mistmatch
         !element.getAttribute('src') ||
@@ -5725,9 +5740,8 @@ function insertStylesheet(
 // These links do the same in the body, and Chromium loads what one preloads again if it moves.
 const WORKS_IN_BODY = /^(pre(load|connect|fetch)|modulepreload|dns-prefetch)$/;
 
-type KeyedTagCache = Map<string, Array<Element>>;
-type DocumentTagCaches = Map<Document, KeyedTagCache>;
-let tagCaches: null | DocumentTagCaches = null;
+// The tags in each document that can be hydrated, by their type and their address or content.
+let tagCaches: null | Map<Document, Map<string, Array<Element>>> = null;
 
 /** @noinline */
 export function hydrateHoistable(
@@ -5738,23 +5752,20 @@ export function hydrateHoistable(
 ): Instance {
   const ownerDocument = getDocumentFromRoot(hoistableRoot);
 
-  let instance: ?Instance = null;
+  const isLink = type === 'link';
+  let instance: ?Instance;
   if (type === 'title') {
     instance = ownerDocument.getElementsByTagName('title')[0];
     if (
-      !instance ||
-      isOwnedInstance(instance) ||
-      instance.namespaceURI === SVG_NAMESPACE ||
-      instance.hasAttribute('itemprop')
+      instance &&
+      (isOwnedInstance(instance) ||
+        instance.namespaceURI === SVG_NAMESPACE ||
+        instance.hasAttribute('itemprop'))
     ) {
-      instance = ownerDocument.createElement(type);
-      mountHoistable(ownerDocument, type, instance);
-    } else {
-      moveIntoHead(ownerDocument, instance);
+      instance = null;
     }
-    setInitialProperties(instance, type, getHoistableProps(type, props));
   } else {
-    let content = null;
+    let content: any = null;
     if (props.content != null) {
       // We coerce content to string because it is the most likely one to
       // use a `toString` capable value. For the rest we just do identity match
@@ -5764,42 +5775,44 @@ export function hydrateHoistable(
       }
       content = '' + props.content;
     }
-    // It's the same tag if all of these are.
-    const names =
-      type === 'link'
-        ? ['href', 'rel', 'title', 'crossorigin', 'imagesrcset']
-        : ['content', 'name', 'property', 'http-equiv', 'charset'];
-    const values: Array<any> =
-      type === 'link'
-        ? [
-            props.href || null,
-            props.rel,
-            props.title,
-            props.crossOrigin,
-            isImagePreloadWithoutHref(props) ? props.imageSrcSet : undefined,
-          ]
-        : [content, props.name, props.property, props.httpEquiv, props.charSet];
-    const nodes =
-      getHydratableHoistables(type, names[0], ownerDocument).get(
-        type + (values[0] || ''),
-      ) || [];
+    const nodes = getHydratableHoistables(
+      type,
+      isLink ? props.href : content,
+      ownerDocument,
+    );
     const index = nodes.findIndex(node =>
-      names.every(
-        (name, i) =>
-          node.getAttribute(name) === (values[i] == null ? null : values[i]) ||
+      isLink
+        ? isSameLink(node, props) &&
           // With an address, that says enough.
-          (name === 'imagesrcset' && values[i] === undefined),
-      ),
+          (!isImagePreloadWithoutHref(props) ||
+            hasSameAttribute(node, 'imagesrcset', props.imageSrcSet))
+        : hasSameAttribute(node, 'content', content) &&
+          hasSameAttribute(node, 'name', props.name) &&
+          hasSameAttribute(node, 'property', props.property) &&
+          hasSameAttribute(node, 'http-equiv', props.httpEquiv) &&
+          hasSameAttribute(node, 'charset', props.charSet),
     );
     if (index !== -1) {
       instance = nodes.splice(index, 1)[0];
-      if (type !== 'link' || !WORKS_IN_BODY.test(props.rel)) {
-        moveIntoHead(ownerDocument, instance);
-      }
-    } else {
-      instance = ownerDocument.createElement(type);
-      setInitialProperties(instance, type, props);
-      mountHoistable(ownerDocument, type, instance);
+    }
+  }
+
+  const isFromServer = !!instance;
+  if (!instance) {
+    instance = ownerDocument.createElement(type);
+  }
+  // There's only one title, so the one from the server doesn't have to be the same.
+  if (!isFromServer || type === 'title') {
+    setInitialProperties(instance, type, getHoistableProps(type, props));
+  }
+  if (!isFromServer) {
+    mountHoistable(ownerDocument, type, instance);
+  } else if (!isLink || !WORKS_IN_BODY.test(props.rel)) {
+    // What streams in after the shell is in the body, because the head has already
+    // been sent. Some tags only count in the head, such as a canonical link.
+    const head: Element = ownerDocument.head as any;
+    if (!head.contains(instance)) {
+      head.appendChild(instance);
     }
   }
 
@@ -5808,52 +5821,37 @@ export function hydrateHoistable(
   return instance;
 }
 
-// What streams in after the shell is in the body, because the head has already
-// been sent. Some tags only count in the head, such as a canonical link.
-function moveIntoHead(ownerDocument: Document, instance: Element): void {
-  const head: Element = ownerDocument.head as any;
-  if (!head.contains(instance)) {
-    head.appendChild(instance);
-  }
-}
-
+// The tags in the page that nothing has taken yet and that have this address or content.
 function getHydratableHoistables(
   type: HoistableTagType,
-  keyAttribute: string,
+  value: ?string,
   ownerDocument: Document,
-): KeyedTagCache {
-  const caches: DocumentTagCaches = tagCaches || (tagCaches = new Map());
-  const cache: KeyedTagCache = caches.get(ownerDocument) || new Map();
+): Array<Element> {
+  const caches = tagCaches || (tagCaches = new Map());
+  const cache: Map<string, Array<Element>> = caches.get(ownerDocument) ||
+  new Map();
   caches.set(ownerDocument, cache);
 
-  if (cache.has(type)) {
+  if (!cache.has(type)) {
     // We use type as a special key that signals that this cache has been seeded for this type
-    return cache;
-  }
-
-  // Mark this cache as seeded for this type
-  cache.set(type, null as any);
-
-  const nodes = ownerDocument.getElementsByTagName(type);
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    if (
-      !isOwnedInstance(node) &&
-      (type !== 'link' || node.getAttribute('rel') !== 'stylesheet') &&
-      node.namespaceURI !== SVG_NAMESPACE
-    ) {
-      const nodeKey = node.getAttribute(keyAttribute) || '';
-      const key = type + nodeKey;
-      const existing = cache.get(key);
-      if (existing) {
-        existing.push(node);
-      } else {
-        cache.set(key, [node]);
+    cache.set(type, []);
+    Array.from(ownerDocument.getElementsByTagName(type)).forEach(node => {
+      if (
+        !isOwnedInstance(node) &&
+        (type !== 'link' || node.getAttribute('rel') !== 'stylesheet') &&
+        node.namespaceURI !== SVG_NAMESPACE
+      ) {
+        const key =
+          type +
+          (node.getAttribute(type === 'link' ? 'href' : 'content') || '');
+        const nodes = cache.get(key) || [];
+        nodes.push(node);
+        cache.set(key, nodes);
       }
-    }
+    });
   }
 
-  return cache;
+  return cache.get(type + (value || '')) || [];
 }
 
 export function mountHoistable(

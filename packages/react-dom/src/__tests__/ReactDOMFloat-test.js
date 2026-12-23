@@ -2778,6 +2778,32 @@ body {
     ]);
   });
 
+  it('hydrates a <link> without a rel in the head', async () => {
+    // It isn't hoisted, because it's unknown what it's for.
+    const app = (
+      <html>
+        <head>
+          <link href="/a" title="a" />
+        </head>
+        <body>text</body>
+      </html>
+    );
+    await act(() => {
+      renderToPipeableStream(app).pipe(writable);
+    });
+    const link = document.querySelector('link[title="a"]');
+    const errors = [];
+    ReactDOMClient.hydrateRoot(document, app, {
+      onRecoverableError(error) {
+        errors.push(error.message);
+      },
+    });
+    await waitForAll([]);
+    expect(errors).toEqual([]);
+    expect(document.querySelectorAll('link[title="a"]').length).toBe(1);
+    expect(document.querySelector('link[title="a"]')).toBe(link);
+  });
+
   it('can hydrate resources and components in the head and body even if a browser or 3rd party script injects extra html nodes', async () => {
     // This is a stress test case for hydrating a complex combination of hoistable elements, hoistable resources and host components
     // in an environment that has been manipulated by 3rd party scripts/extensions to modify the <head> and <body>
