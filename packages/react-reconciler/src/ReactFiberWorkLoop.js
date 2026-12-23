@@ -17,7 +17,10 @@ import type {
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
-import type {SuspenseState} from './ReactFiberSuspenseComponent';
+import type {
+  SuspenseListRenderState,
+  SuspenseState,
+} from './ReactFiberSuspenseComponent';
 import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 import type {SuspenseProps} from 'shared/ReactTypes';
 import {
@@ -159,6 +162,7 @@ import {
   ShouldSuspendCommit,
   MaySuspendCommit,
   ScheduleRetry,
+  ShouldCapture,
   PassiveTransitionMask,
 } from './ReactFiberFlags';
 import {
@@ -388,6 +392,7 @@ import {
   getSuspenseHandler,
   getShellBoundary,
 } from './ReactFiberSuspenseContext';
+import {canBeLeftOut} from './ReactFiberSuspenseComponent';
 import {
   addChildrenWithWork,
   resetChildReconcilerOnUnwind,
@@ -2560,7 +2565,16 @@ export function shouldRemainOnPreviousScreen(): boolean {
     // that suspending the work loop won't block an actual update, because
     // retries don't "update" anything; they fill in fallbacks that were left
     // behind by a previous transition.
-    return handler === getShellBoundary();
+    //
+    // A new row of a SuspenseList can also be directly in a boundary that shows its content.
+    // A retry never replaces that with a fallback, so it would wait forever.
+    return (
+      handler === getShellBoundary() ||
+      canBeLeftOut(handler) ||
+      (handler.tag === SuspenseComponent &&
+        handler.alternate !== null &&
+        handler.alternate.memoizedState === null)
+    );
   }
 
   // For all other Lanes besides Transitions and Retries, we should not wait
@@ -3508,7 +3522,12 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // happen synchronously.
       returnFiber.flags |= Incomplete;
       returnFiber.subtreeFlags = NoFlags;
-      returnFiber.deletions = null;
+      if (
+        returnFiber.tag !== SuspenseListComponent ||
+        (returnFiber.flags & ShouldCapture) === NoFlags
+      ) {
+        returnFiber.deletions = null;
+      } // Otherwise it goes on without the new row, and doesn't look at its children again.
     }
 
     if (!skipSiblings) {
@@ -5545,6 +5564,24 @@ export function trackSuspenseBoundaryRetry(
       time,
     );
     workInProgressRootLastReveal = Math.max(workInProgressRootLastReveal, time);
+  }
+}
+
+// A SuspenseList can go through its rows again, and then doesn't show what was ready.
+export function trackSuspenseListReveal(
+  renderState: SuspenseListRenderState,
+  isSecondPass: boolean,
+): void {
+  if (enableSuspenseThrottleConfig) {
+    if (isSecondPass && renderState.revealTimesBefore !== undefined) {
+      [workInProgressRootFirstReveal, workInProgressRootLastReveal] =
+        renderState.revealTimesBefore;
+    } else {
+      renderState.revealTimesBefore = [
+        workInProgressRootFirstReveal,
+        workInProgressRootLastReveal,
+      ];
+    }
   }
 }
 

@@ -1699,6 +1699,11 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
     markParentsIncomplete(fiber, visited);
     return;
   }
+  if (fiber.tag === ActivityComponent && isDehydrated(fiber.alternate)) {
+    // It just hydrated, so what's in it was on the page already. Starting again would add
+    // it once more, because the HTML has been claimed.
+    return;
+  }
   let child = fiber.child;
   while (child !== null && child.renderId === fiber.renderId) {
     markBoundariesToHide(child, visited);

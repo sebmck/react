@@ -17,7 +17,7 @@
  *   run in jsdom, also while the page still arrives. A Suspense boundary has to show its
  *   content, or its fallback if something in it failed or was aborted.
  * - no id is there twice, and each stylesheet, script, title and so on is there once
- * - the page hydrates without an error, and is still the same
+ * - the page hydrates without an error, is still the same, and useId is the same
  * - a finished render doesn't stay in memory
  *
  * Then it compares the finished pages and the callbacks of the two builds.
@@ -50,9 +50,6 @@
  * What it can't check
  *
  *   - What someone sees while the page arrives, how it looks, and view transitions.
- *   - Hydrating a SuspenseList with revealOrder="backwards". React can't do that yet.
- *   - The client with a SuspenseList that has stylesheets or deferred boundaries in it.
- *     It can stay on a fallback, or not show them at all, also in React today.
  *   - What's different between Node and the builds for browsers, Bun and other servers.
  *   - Server Components. compare-flight.js has them.
  */
@@ -103,7 +100,7 @@ function createCase(seed) {
     page: {
       timePerTick: [1, 50, 400, 3000][random(4)],
       loadsStylesheetsEarly: random(2) === 0,
-      hydrates: random(3) === 0 && !trees.some(hasUnsupportedList),
+      hydrates: random(3) === 0,
     },
   };
 }
@@ -112,21 +109,6 @@ function hasKind(tree, kind) {
   let result = false;
   forEachNode(tree.children, node => {
     result = result || node.kind === kind;
-  });
-  return result;
-}
-
-// See "What it can't check" at the top.
-function hasUnsupportedList(tree) {
-  let result = false;
-  forEachNode(tree.children, list => {
-    if (list.kind === 'suspenseList') {
-      result = result || /backwards/.test(list.revealOrder);
-      forEachNode(list.children, ({kind, variant}) => {
-        const isDeferred = kind === 'suspense' && variant === 0;
-        result = result || kind === 'stylesheet' || isDeferred;
-      });
-    }
   });
   return result;
 }
