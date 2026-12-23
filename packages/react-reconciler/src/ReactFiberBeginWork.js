@@ -107,6 +107,7 @@ import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFrom
 import getComponentNameFromType from 'shared/getComponentNameFromType';
 import ReactStrictModeWarnings from './ReactStrictModeWarnings';
 import {
+  REACT_ELEMENT_TYPE,
   REACT_LAZY_TYPE,
   REACT_FORWARD_REF_TYPE,
   REACT_MEMO_TYPE,
@@ -802,6 +803,19 @@ function updateOffscreenComponent(
     }
 
     if (!includesSomeLane(renderLanes, OffscreenLane as Lane)) {
+      if (
+        current !== null &&
+        hasNothingToPrerender(current, prevState, nextChildren)
+      ) {
+        workInProgress.lanes = NoLanes;
+        return deferHiddenOffscreenComponent(
+          current,
+          workInProgress,
+          NoLanes,
+          renderLanes,
+          NoLanes,
+        );
+      }
       // We're hidden, and we're not rendering at Offscreen. We will bail out
       // and resume this tree later.
 
@@ -974,6 +988,32 @@ function getLanesStillWaiting(
     });
   }
   return lanes;
+}
+
+// If hidden content is the same element as before, and nothing in it has an update or reads a
+// context that changed, it's up to date. Then React doesn't have to render it once more when
+// it has nothing else to do.
+// What was hidden when it hydrated is in the tree before it rendered for the first time. It has no
+// lanes then, because only what's around it has one, but also no props yet.
+function hasNothingToPrerender(
+  current: Fiber,
+  prevState: OffscreenState | null,
+  nextChildren: any,
+): boolean {
+  const prevProps: OffscreenProps | null = current.memoizedProps;
+  return (
+    prevProps !== null &&
+    // An array can change in place.
+    typeof nextChildren === 'object' &&
+    nextChildren !== null &&
+    nextChildren.$$typeof === REACT_ELEMENT_TYPE &&
+    nextChildren === prevProps.children &&
+    // It could have been hidden before all of it had rendered.
+    (prevState === null || prevState.baseLanes === NoLanes) &&
+    current.lanes === NoLanes &&
+    getPendingLanesOfHiddenChildren(current) === NoLanes &&
+    !hasChangedProvider()
+  );
 }
 
 function deferHiddenOffscreenComponent(
