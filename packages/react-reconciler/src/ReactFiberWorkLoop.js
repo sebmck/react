@@ -147,6 +147,7 @@ import {
   Incomplete,
   StoreConsistency,
   HostEffectMask,
+  StaticMask,
   ForceClientRender,
   BeforeMutationMask,
   MutationMask,
@@ -439,8 +440,6 @@ import {
   getFirstUpdate,
 } from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeEarlyRender} from './ReactFiberEarlyRender';
-
-const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
 
 type ExecutionContext = number;
 
@@ -3473,8 +3472,8 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // begin phase. This branch will return us to the normal work loop.
       //
       // Since we're restarting, remove anything that is not a host effect
-      // from the effect tag.
-      next.flags &= HostEffectMask;
+      // from the effect tag. What's static is about the instance, which stays.
+      next.flags &= HostEffectMask | StaticMask;
       markCaptured(next);
       workInProgress = next;
       return;
@@ -4944,7 +4943,7 @@ function addPingListener(
   let pingCache = root.pingCache;
   let threadIDs;
   if (pingCache === null) {
-    pingCache = root.pingCache = new PossiblyWeakMap();
+    pingCache = root.pingCache = new WeakMap();
     threadIDs = new Set<mixed>();
     pingCache.set(wakeable, threadIDs);
   } else {
@@ -4982,14 +4981,12 @@ export function attachContextPreservingListener(
   listener: () => void,
 ): void {
   if (
-    // Without native promises there's no context to preserve.
-    typeof Promise !== 'function' ||
     // Tests that use act expect the listener to run synchronously, inside the
     // act scope that settled the wakeable. They don't need the async context.
     // Checking actQueue first avoids the misconfigured-environment warning
     // that isConcurrentActEnvironment logs inside an act scope.
-    (__DEV__ &&
-      (ReactSharedInternals.actQueue !== null || isConcurrentActEnvironment()))
+    __DEV__ &&
+    (ReactSharedInternals.actQueue !== null || isConcurrentActEnvironment())
   ) {
     wakeable.then(listener, listener);
     return;

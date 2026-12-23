@@ -61,18 +61,10 @@ import {
   isOwnedInstance,
 } from './ReactDOMComponentTree';
 import {
-  traverseFragmentInstancesAndTextInstances,
-  getFragmentParentInstanceOrContainerFiber,
-  getInstanceFromHostFiber,
-  isFiberFollowing,
-  isFiberPreceding,
+  traverseVisibleHostNodes,
   getFragmentInstanceOrTextInstanceSiblings,
-  traverseFragmentInstancesAndTextInstancesDeeply,
-  fiberIsPortaledIntoHost,
-  getFragmentPortalContainerInfo,
-  getFragmentRootContainerInfo,
-  isFiberContainedByFragment,
-  isFragmentContainedByFiber,
+  compareTreePosition,
+  doesFiberContain,
 } from 'react-reconciler/src/ReactFiberTreeReflection';
 import {
   compareDocumentPositionForEmptyFragment,
@@ -147,9 +139,12 @@ import {
 import {
   HostComponent,
   HostHoistable,
+  HostPortal,
+  HostRoot,
   HostText,
   HostSingleton,
 } from 'react-reconciler/src/ReactWorkTags';
+import {getCurrentFirstChild} from 'react-reconciler/src/ReactFiberPermanentFiber';
 import {
   checkText,
   checkTextInPage,
@@ -2966,18 +2961,17 @@ type StoredEventListener = {
   type: string,
   listener: EventListener,
   capture: boolean,
-  // When once:true, a wrapper that removes the fragment listener after the
-  // first fire. Otherwise the same as listener.
+  // What the host children get. The fragment itself takes care of once and signal.
   attachedListener: EventListener,
-  // For the host children. The fragment itself takes care of once and signal.
-  attachOptions: void | EventListenerOptionsOrUseCapture,
-  cleanup: null | (() => void),
+  attachOptions: EventListenerOptionsOrUseCapture,
+  signal: void | null | AbortSignal,
+  remove: () => void,
 };
 
 export type FragmentInstanceType = {
   _fragmentFiber: Fiber,
-  _eventListeners: null | Array<StoredEventListener>,
-  _observers: null | Set<IntersectionObserver | ResizeObserver>,
+  _eventListeners: Array<StoredEventListener>,
+  _observers: Set<IntersectionObserver | ResizeObserver>,
   addEventListener(
     type: string,
     listener: EventListener,
@@ -3004,33 +2998,41 @@ export type FragmentInstanceType = {
 
 function FragmentInstance(this: FragmentInstanceType, fragmentFiber: Fiber) {
   this._fragmentFiber = fragmentFiber;
-  this._eventListeners = null;
-  this._observers = null;
+  this._eventListeners = [];
+  this._observers = new Set();
 }
 
-// Calls a function with every host node of the fragment that isn't inside of
-// another one.
-function forEachFragmentChild(
+// Calls a function with the host nodes of a fragment, until it returns true.
+function findFragmentChild(
   fragmentInstance: FragmentInstanceType,
-  callback: (instance: any, child: Fiber) => void,
+  isDeep: boolean,
+  callback: (node: any, child: Fiber) => mixed,
 ): void {
-  traverseFragmentInstancesAndTextInstances(
-    fragmentInstance._fragmentFiber,
-    (child: Fiber) => {
-      callback(getInstanceFromHostFiber<Instance | TextInstance>(child), child);
-      return false;
-    },
+  traverseVisibleHostNodes(
+    getCurrentFirstChild(fragmentInstance._fragmentFiber),
+    isDeep,
+    child => callback(child.stateNode, child) === true,
   );
 }
 
-function getFragmentChildren(
+// With portals, that's what the closest one is in, if there's no host node between.
+function getFragmentParent(
   fragmentInstance: FragmentInstanceType,
-): Array<Fiber> {
-  const children: Array<Fiber> = [];
-  forEachFragmentChild(fragmentInstance, (instance, child) => {
-    children.push(child);
-  });
-  return children;
+  includePortals: boolean,
+  onlyRoot: boolean,
+): any {
+  let parent = fragmentInstance._fragmentFiber.return;
+  while (parent !== null) {
+    const {tag, stateNode} = parent;
+    if (tag === HostRoot || (includePortals && tag === HostPortal)) {
+      return stateNode.containerInfo;
+    }
+    if (!onlyRoot && (tag === HostComponent || tag === HostSingleton)) {
+      return stateNode;
+    }
+    parent = parent.return;
+  }
+  return null;
 }
 
 // Adds or removes the listeners of a fragment on one node.
@@ -3039,115 +3041,30 @@ function toggleFragmentListeners(
   node: any,
   method: 'addEventListener' | 'removeEventListener',
 ): void {
-  const eventListeners = fragmentInstance._eventListeners;
-  if (eventListeners !== null) {
-    for (let i = 0; i < eventListeners.length; i++) {
-      const {type, attachedListener, attachOptions} = eventListeners[i];
-      node[method](type, attachedListener, attachOptions);
-    }
-  }
+  fragmentInstance._eventListeners.forEach(item =>
+    node[method](item.type, item.attachedListener, item.attachOptions),
+  );
 }
 
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.addEventListener = function (
-  this: FragmentInstanceType,
+function indexOfEventListener(
+  fragmentInstance: FragmentInstanceType,
   type: string,
   listener: EventListener,
-  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
-): void {
-  // Options are only read once, like in the DOM. The caller could change them later.
-  const capture = isCaptureOption(optionsOrUseCapture);
-  let attachOptions = optionsOrUseCapture;
-  let isOnce = false;
-  let signal: null | AbortSignal = null;
-  let cleanup: null | (() => void) = null;
-  if (optionsOrUseCapture != null && typeof optionsOrUseCapture !== 'boolean') {
-    // The fragment takes care of once and signal.
-    attachOptions = {
-      capture: optionsOrUseCapture.capture,
-      passive: optionsOrUseCapture.passive,
-    };
-    isOnce = optionsOrUseCapture.once === true;
-    signal = optionsOrUseCapture.signal || null;
-    if (signal !== null && signal.aborted) {
-      return;
-    }
-  }
-
-  if (this._eventListeners === null) {
-    this._eventListeners = [];
-  }
-
-  const listeners = this._eventListeners;
-  // Element.addEventListener will only apply uniquely new event listeners by default. Since we
-  // need to collect the listeners to apply to appended children, we track them ourselves.
-  const isNewEventListener =
-    indexOfEventListener(listeners, type, listener, capture) === -1;
-  if (isNewEventListener) {
-    const fragmentInstance = this;
-    let attachedListener = listener;
-    if (isOnce) {
-      // once is fragment-scoped: the first fire on any child removes this
-      // listener from the fragment and every host child.
-      attachedListener = function (this: EventTarget, event: Event) {
-        fragmentInstance.removeEventListener(type, listener, capture);
-        callEventListener(listener, this, event);
-      };
-    }
-    if (signal !== null) {
-      const onAbort = fragmentInstance.removeEventListener.bind(
-        fragmentInstance,
-        type,
-        listener,
-        capture,
-      );
-      signal.addEventListener('abort', onAbort, {once: true});
-      // $FlowFixMe[method-unbinding]
-      cleanup = signal.removeEventListener.bind(signal, 'abort', onAbort);
-    }
-    listeners.push({
-      type,
-      listener,
-      capture,
-      attachedListener,
-      attachOptions,
-      cleanup,
-    });
-    forEachFragmentChild(this, instance => {
-      instance.addEventListener(type, attachedListener, attachOptions);
-    });
-  }
-  this._eventListeners = listeners;
-};
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.removeEventListener = function (
-  this: FragmentInstanceType,
-  type: string,
-  listener: EventListener,
-  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
-): void {
-  const listeners = this._eventListeners;
-  if (listeners === null) {
-    return;
-  }
-  const index = indexOfEventListener(
-    listeners,
-    type,
-    listener,
-    isCaptureOption(optionsOrUseCapture),
+  options: any,
+): number {
+  const capture = isCaptureOption(options);
+  return fragmentInstance._eventListeners.findIndex(
+    item =>
+      item.type === type &&
+      item.listener === listener &&
+      item.capture === capture,
   );
-  if (index === -1) {
-    return;
-  }
-  const {attachedListener, attachOptions, cleanup} = listeners[index];
-  forEachFragmentChild(this, instance => {
-    instance.removeEventListener(type, attachedListener, attachOptions);
-  });
-  listeners.splice(index, 1);
-  if (cleanup !== null) {
-    cleanup();
-  }
-};
+}
+
+function isCaptureOption(options: any): boolean {
+  return options === true || !!(options && options.capture);
+}
+
 function callEventListener(
   listener: EventListener,
   target: EventTarget,
@@ -3159,517 +3076,336 @@ function callEventListener(
     listener.handleEvent(event);
   }
 }
-function isCaptureOption(opts: ?EventListenerOptionsOrUseCapture): boolean {
-  return opts != null && typeof opts !== 'boolean'
-    ? !!opts.capture
-    : opts === true;
-}
-function indexOfEventListener(
-  eventListeners: Array<StoredEventListener>,
+
+const fragmentPrototype: any = (FragmentInstance as any).prototype;
+
+fragmentPrototype.addEventListener = function (
+  this: FragmentInstanceType,
   type: string,
   listener: EventListener,
-  capture: boolean,
-): number {
-  for (let i = 0; i < eventListeners.length; i++) {
-    const item = eventListeners[i];
-    if (
-      item.type === type &&
-      item.listener === listener &&
-      item.capture === capture
-    ) {
-      return i;
+  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
+): void {
+  // Options are only read once, like in the DOM. The caller could change them later.
+  const options: any = optionsOrUseCapture || {};
+  const {once, signal, passive} = options;
+  const capture = isCaptureOption(optionsOrUseCapture);
+  if (
+    (signal && signal.aborted) ||
+    // Like an element, this ignores one that it has already.
+    indexOfEventListener(this, type, listener, capture) !== -1
+  ) {
+    return;
+  }
+  const remove = () => this.removeEventListener(type, listener, capture);
+  const attachedListener = once
+    ? // The first time on any child removes it from all of them.
+      function (this: EventTarget, event: Event) {
+        remove();
+        callEventListener(listener, this, event);
+      }
+    : listener;
+  const attachOptions: any = {capture: capture || undefined, passive};
+  if (signal) {
+    signal.addEventListener('abort', remove, {once: true});
+  }
+  this._eventListeners.push({
+    type,
+    listener,
+    capture,
+    attachedListener,
+    attachOptions,
+    signal,
+    remove,
+  });
+  findFragmentChild(this, false, node => {
+    node.addEventListener(type, attachedListener, attachOptions);
+  });
+};
+
+fragmentPrototype.removeEventListener = function (
+  this: FragmentInstanceType,
+  type: string,
+  listener: EventListener,
+  optionsOrUseCapture?: EventListenerOptionsOrUseCapture,
+): void {
+  const index = indexOfEventListener(this, type, listener, optionsOrUseCapture);
+  if (index !== -1) {
+    const [{attachedListener, attachOptions, signal, remove}] =
+      this._eventListeners.splice(index, 1);
+    findFragmentChild(this, false, node => {
+      node.removeEventListener(type, attachedListener, attachOptions);
+    });
+    if (signal) {
+      signal.removeEventListener('abort', remove);
     }
   }
-  return -1;
-}
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.dispatchEvent = function (
+};
+
+fragmentPrototype.dispatchEvent = function (
   this: FragmentInstanceType,
   event: Event,
 ): boolean {
-  const parentHostFiber = getFragmentParentInstanceOrContainerFiber(
-    this._fragmentFiber,
-  );
-  if (parentHostFiber === null) {
+  const parent = getFragmentParent(this, false, false);
+  if (parent === null) {
     return true;
   }
-  const parentHostInstance = getInstanceFromHostFiber<Instance | Container>(
-    parentHostFiber,
-  );
   const eventListeners = this._eventListeners;
-  if (
-    (eventListeners !== null && eventListeners.length > 0) ||
-    !event.bubbles
-  ) {
-    // The temporary node stands in for the fragment's position so that its own
-    // listeners fire before the event propagates to the parent. A Document can
-    // only hold comments and processing instructions alongside its
-    // documentElement, so a Text node would be an invalid child there.
-    const temp =
-      parentHostInstance.nodeType === DOCUMENT_NODE
-        ? (parentHostInstance as any as Document).createComment('')
-        : document.createTextNode('');
-    if (eventListeners !== null) {
-      eventListeners.forEach(item => {
-        temp.addEventListener(
-          item.type,
-          function (this: EventTarget, dispatchedEvent: Event) {
-            // One that ran before could have removed this one.
-            if (eventListeners.includes(item)) {
-              callEventListener(item.attachedListener, this, dispatchedEvent);
-            }
-          },
-          item.attachOptions,
-        );
-      });
-    }
-    parentHostInstance.appendChild(temp);
-    try {
-      return temp.dispatchEvent(event);
-    } finally {
-      temp.remove();
-    }
-  } else {
-    return parentHostInstance.dispatchEvent(event);
+  if (eventListeners.length === 0 && event.bubbles) {
+    return parent.dispatchEvent(event);
+  }
+  // The temporary node stands in for the fragment's position so that its own
+  // listeners fire before the event propagates to the parent. A Document can
+  // only hold comments and processing instructions alongside its
+  // documentElement, so a Text node would be an invalid child there.
+  const temp =
+    parent.nodeType === DOCUMENT_NODE
+      ? parent.createComment('')
+      : document.createTextNode('');
+  eventListeners.forEach(item => {
+    temp.addEventListener(
+      item.type,
+      function (this: EventTarget, dispatchedEvent: Event) {
+        // One that ran before could have removed this one.
+        if (eventListeners.includes(item)) {
+          callEventListener(item.attachedListener, this, dispatchedEvent);
+        }
+      },
+      item.attachOptions,
+    );
+  });
+  parent.appendChild(temp);
+  try {
+    return temp.dispatchEvent(event);
+  } finally {
+    temp.remove();
   }
 };
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.focus = function (
+
+fragmentPrototype.focus = function (
   this: FragmentInstanceType,
   focusOptions?: FocusOptions,
 ): void {
-  traverseFragmentInstancesAndTextInstancesDeeply(
-    this._fragmentFiber,
-    setFocusOnFiberIfFocusable,
-    focusOptions,
+  findFragmentChild(
+    this,
+    true,
+    (node, child) =>
+      child.tag !== HostText && setFocusIfFocusable(node, focusOptions),
   );
 };
-function setFocusOnFiberIfFocusable(
-  fiber: Fiber,
-  focusOptions?: FocusOptions,
-): boolean {
-  // Skip text nodes - they are not focusable
-  if (fiber.tag === HostText) {
-    return false;
-  }
-  const instance = getInstanceFromHostFiber<Instance>(fiber);
-  return setFocusIfFocusable(instance, focusOptions);
-}
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.focusLast = function (
+
+fragmentPrototype.focusLast = function (
   this: FragmentInstanceType,
   focusOptions?: FocusOptions,
 ): void {
-  const children: Array<Fiber> = [];
-  traverseFragmentInstancesAndTextInstancesDeeply(
-    this._fragmentFiber,
-    collectChildren,
-    children,
-  );
-  for (let i = children.length - 1; i >= 0; i--) {
-    const child = children[i];
-    if (setFocusOnFiberIfFocusable(child, focusOptions)) {
-      break;
+  const elements: Array<Instance> = [];
+  findFragmentChild(this, true, (node, child) => {
+    if (child.tag !== HostText) {
+      elements.unshift(node);
     }
-  }
+  });
+  elements.some(node => setFocusIfFocusable(node, focusOptions));
 };
-function collectChildren(child: Fiber, collection: Array<Fiber>): boolean {
-  collection.push(child);
-  return false;
-}
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.blur = function (this: FragmentInstanceType): void {
-  const parentHostFiber = getFragmentParentInstanceOrContainerFiber(
-    this._fragmentFiber,
-  );
-  if (parentHostFiber === null) {
-    return;
-  }
-  const parentInstanceOrContainer = getInstanceFromHostFiber<
-    Instance | Container,
-  >(parentHostFiber);
-  // Instance is included in the Container type for DOM.
-  const ownerDocument = getOwnerDocumentFromRootContainer(
-    parentInstanceOrContainer,
-  );
-  const activeElement = ownerDocument.activeElement;
-  if (activeElement === null) {
-    return;
-  }
-  traverseFragmentInstancesAndTextInstances(
-    this._fragmentFiber,
-    blurActiveElementWithinFragment,
-    activeElement,
-  );
+
+fragmentPrototype.blur = function (this: FragmentInstanceType): void {
+  findFragmentChild(this, false, node => {
+    const {activeElement} = node.ownerDocument;
+    if (node.contains(activeElement)) {
+      activeElement.blur();
+      return true;
+    }
+  });
 };
-function blurActiveElementWithinFragment(
-  child: Fiber,
-  activeElement: Element,
+
+// Observers don't work on text.
+function toggleObserver(
+  fragmentInstance: FragmentInstanceType,
+  observer: any,
+  method: 'observe' | 'unobserve',
 ): boolean {
-  // Skip text nodes - they can't be focused
-  if (child.tag === HostText) {
-    return false;
-  }
-  const instance = getInstanceFromHostFiber<Instance>(child);
-  if (instance === activeElement || instance.contains(activeElement)) {
-    // $FlowFixMe[prop-missing]
-    activeElement.blur();
-    return true;
-  }
-  return false;
+  let hasText = false;
+  let hasElement = false;
+  findFragmentChild(fragmentInstance, false, (node, child) => {
+    if (child.tag === HostText) {
+      hasText = true;
+    } else {
+      hasElement = true;
+      observer[method](node);
+    }
+  });
+  return hasText && !hasElement;
 }
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.observeUsing = function (
+
+fragmentPrototype.observeUsing = function (
   this: FragmentInstanceType,
   observer: IntersectionObserver | ResizeObserver,
 ): void {
+  this._observers.add(observer);
+  const hasOnlyText = toggleObserver(this, observer, 'observe');
   if (__DEV__) {
-    let hasText = false;
-    let hasElement = false;
-    traverseFragmentInstancesAndTextInstances(
-      this._fragmentFiber,
-      (child: Fiber) => {
-        if (child.tag === HostText) {
-          hasText = true;
-        } else {
-          // Stop traversal, found element
-          hasElement = true;
-          return true;
-        }
-        return false;
-      },
-    );
-    if (hasText && !hasElement) {
+    if (hasOnlyText) {
       console.error(
         'observeUsing() was called on a FragmentInstance with only text children. ' +
           'Observers do not work on text nodes.',
       );
     }
   }
-  if (this._observers === null) {
-    this._observers = new Set();
-  }
-  this._observers.add(observer);
-  forEachFragmentChild(this, (instance, child) => {
-    // Skip text nodes - observers don't work on them
-    if (child.tag !== HostText) {
-      observer.observe(instance);
-    }
-  });
 };
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.unobserveUsing = function (
+
+fragmentPrototype.unobserveUsing = function (
   this: FragmentInstanceType,
   observer: IntersectionObserver | ResizeObserver,
 ): void {
-  const observers = this._observers;
-  if (observers === null || !observers.has(observer)) {
-    if (__DEV__) {
-      console.error(
-        'You are calling unobserveUsing() with an observer that is not being observed with this fragment ' +
-          'instance. First attach the observer with observeUsing()',
-      );
+  if (this._observers.delete(observer)) {
+    toggleObserver(this, observer, 'unobserve');
+    // The children that are gone aren't found anymore.
+    forgetDeletedChildren(this, observer);
+  } else if (__DEV__) {
+    console.error(
+      'You are calling unobserveUsing() with an observer that is not being observed with this fragment ' +
+        'instance. First attach the observer with observeUsing()',
+    );
+  }
+};
+
+// Those are observed until after the next paint.
+let deletedChildren: Array<{
+  fragmentInstance: FragmentInstanceType,
+  observer: IntersectionObserver | ResizeObserver,
+  instance: Instance,
+}> = [];
+
+// Stops observing all that match. One that came back is only taken out of the list.
+function forgetDeletedChildren(
+  fragmentInstance?: FragmentInstanceType,
+  observer?: IntersectionObserver | ResizeObserver,
+  returnedInstance?: Instance,
+): void {
+  const previous = deletedChildren;
+  deletedChildren = [];
+  previous.forEach(item => {
+    if (
+      fragmentInstance &&
+      (item.fragmentInstance !== fragmentInstance ||
+        item.observer !== observer ||
+        (returnedInstance && item.instance !== returnedInstance))
+    ) {
+      deletedChildren.push(item);
+    } else if (!returnedInstance) {
+      item.observer.unobserve(item.instance);
     }
-  } else {
-    observers.delete(observer);
-    forEachFragmentChild(this, (instance, child) => {
-      // Skip text nodes - they were never observed
-      if (child.tag !== HostText) {
-        observer.unobserve(instance);
-      }
-    });
-    unobservePendingChildren(this, observer);
-  }
-};
-
-type PendingIntersectionUnobserve = {
-  fragmentInstance: FragmentInstanceType,
-  observer: IntersectionObserver,
-  instance: Instance,
-};
-
-let pendingIntersectionUnobserves: Array<PendingIntersectionUnobserve> = [];
-let intersectionUnobserveScheduled: boolean = false;
-
-function isIntersectionObserver(
-  observer: IntersectionObserver | ResizeObserver,
-): boolean {
-  // IntersectionObserver has rootMargin; ResizeObserver does not. Avoid
-  // instanceof so jsdom mocks and cross-realm observers still match.
-  return typeof (observer as any).rootMargin === 'string';
-}
-
-// A later commit can reinsert the same node before the post-paint unobserve
-// runs (Activity hidden → visible). Cancel so the flush does not drop it.
-function cancelPendingIntersectionUnobserve(
-  fragmentInstance: FragmentInstanceType,
-  observer: IntersectionObserver | ResizeObserver,
-  instance: Instance,
-): void {
-  pendingIntersectionUnobserves = pendingIntersectionUnobserves.filter(
-    pending =>
-      pending.fragmentInstance !== fragmentInstance ||
-      pending.observer !== observer ||
-      pending.instance !== instance,
-  );
-}
-
-// unobserveUsing() only walks the children that are still mounted, so release
-// the deleted ones that are waiting for their exit record.
-function unobservePendingChildren(
-  fragmentInstance: FragmentInstanceType,
-  observer: IntersectionObserver | ResizeObserver,
-): void {
-  pendingIntersectionUnobserves = pendingIntersectionUnobserves.filter(
-    pending => {
-      if (
-        pending.fragmentInstance !== fragmentInstance ||
-        pending.observer !== observer
-      ) {
-        return true;
-      }
-      observer.unobserve(pending.instance);
-      return false;
-    },
-  );
-}
-
-function schedulePendingIntersectionUnobserve(
-  fragmentInstance: FragmentInstanceType,
-  observer: IntersectionObserver,
-  instance: Instance,
-): void {
-  pendingIntersectionUnobserves.push({
-    fragmentInstance,
-    observer,
-    instance,
   });
-  if (!intersectionUnobserveScheduled) {
-    intersectionUnobserveScheduled = true;
-    // Unobserving in this commit would cancel the record IntersectionObserver
-    // delivers for the now disconnected target. Wait until after paint so the
-    // exit fires first, then drop the observer's strong ref to the node.
-    requestPostPaintCallback(() => {
-      intersectionUnobserveScheduled = false;
-      const pending = pendingIntersectionUnobserves;
-      pendingIntersectionUnobserves = [];
-      for (let i = 0; i < pending.length; i++) {
-        const item = pending[i];
-        item.observer.unobserve(item.instance);
-      }
-    });
-  }
 }
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.getClientRects = function (
+
+function createTextRange(textNode: any): Range {
+  const range = textNode.ownerDocument.createRange();
+  range.selectNodeContents(textNode);
+  return range;
+}
+
+fragmentPrototype.getClientRects = function (
   this: FragmentInstanceType,
 ): Array<DOMRect> {
   const rects: Array<DOMRect> = [];
-  forEachFragmentChild(this, (instance, child) => {
-    let target = instance;
-    if (child.tag === HostText) {
-      target = instance.ownerDocument.createRange();
-      target.selectNodeContents(instance);
-    }
-    rects.push(...target.getClientRects());
+  findFragmentChild(this, false, (node, child) => {
+    rects.push(
+      ...(child.tag === HostText
+        ? createTextRange(node)
+        : node
+      ).getClientRects(),
+    );
   });
   return rects;
 };
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.getRootNode = function (
+
+fragmentPrototype.getRootNode = function (
   this: FragmentInstanceType,
   getRootNodeOptions?: {composed: boolean},
 ): Document | ShadowRoot | FragmentInstanceType {
-  const parentHostFiber = getFragmentParentInstanceOrContainerFiber(
-    this._fragmentFiber,
-  );
-  if (parentHostFiber === null) {
-    return this;
-  }
-  const parentHostInstance = getInstanceFromHostFiber<Instance | Container>(
-    parentHostFiber,
-  );
-  const rootNode =
-    // $FlowFixMe[incompatible-type] Flow expects Node
-    parentHostInstance.getRootNode(getRootNodeOptions) as Document | ShadowRoot;
-  return rootNode;
+  const parent = getFragmentParent(this, false, false);
+  return parent === null ? this : parent.getRootNode(getRootNodeOptions);
 };
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.compareDocumentPosition = function (
+
+fragmentPrototype.compareDocumentPosition = function (
   this: FragmentInstanceType,
   otherNode: Instance,
 ): number {
-  const parentHostFiber = getFragmentParentInstanceOrContainerFiber(
-    this._fragmentFiber,
-  );
-  if (parentHostFiber === null) {
+  const fragmentFiber = this._fragmentFiber;
+  const hostParent = getFragmentParent(this, false, false);
+  if (hostParent === null) {
     return DOCUMENT_POSITION_DISCONNECTED;
   }
-  const children = getFragmentChildren(this);
-  const parentHostInstance = getInstanceFromHostFiber<Instance | Container>(
-    parentHostFiber,
-  );
-
+  let parent = getFragmentParent(this, true, false);
+  const children: Array<Fiber> = [];
+  findFragmentChild(this, false, (node, child) => {
+    children.push(child);
+  });
   if (children.length === 0) {
-    // Match non-empty CDP: when portaled, position against the portal
-    // container rather than the React host parent.
-    let emptyParentHostInstance = parentHostInstance;
-    if (fiberIsPortaledIntoHost(this._fragmentFiber)) {
-      const portalContainer = getFragmentPortalContainerInfo(
-        this._fragmentFiber,
-      );
-      if (portalContainer != null) {
-        emptyParentHostInstance = portalContainer;
-      }
-    }
     return compareDocumentPositionForEmptyFragment(
-      this._fragmentFiber,
-      emptyParentHostInstance,
+      fragmentFiber,
+      parent,
       otherNode,
-      getInstanceFromHostFiber,
+      child => child.stateNode,
     );
   }
 
-  const firstNode = getInstanceFromHostFiber<Instance | TextInstance>(
-    children[0],
-  );
-  const lastNode = getInstanceFromHostFiber<Instance | TextInstance>(
-    children[children.length - 1],
-  );
-
-  // If the fragment has been portaled into another host instance, we need to
-  // our best guess is to use the parent of the child instance, rather than
-  // the fiber tree host parent.
-  const parentHostInstanceFromDOM = fiberIsPortaledIntoHost(this._fragmentFiber)
-    ? (firstNode.parentNode as any as ?Instance)
-    : parentHostInstance;
-
-  if (parentHostInstanceFromDOM == null) {
-    return DOCUMENT_POSITION_DISCONNECTED;
+  const firstChild = children[0];
+  const lastChild = children[children.length - 1];
+  const firstNode = firstChild.stateNode;
+  const lastNode = lastChild.stateNode;
+  if (parent !== hostParent) {
+    // In a portal, our best guess is the parent in the page.
+    parent = firstNode.parentNode;
+    if (parent === null) {
+      return DOCUMENT_POSITION_DISCONNECTED;
+    }
   }
 
   // Check if first and last node are actually in the expected document position
   // before relying on them as source of truth for other contained nodes
-  const firstNodeIsContained =
-    parentHostInstanceFromDOM.compareDocumentPosition(firstNode) &
-    DOCUMENT_POSITION_CONTAINED_BY;
-  const lastNodeIsContained =
-    parentHostInstanceFromDOM.compareDocumentPosition(lastNode) &
-    DOCUMENT_POSITION_CONTAINED_BY;
+  const isFirstContained =
+    parent.compareDocumentPosition(firstNode) & DOCUMENT_POSITION_CONTAINED_BY;
+  const isLastContained =
+    parent.compareDocumentPosition(lastNode) & DOCUMENT_POSITION_CONTAINED_BY;
   const firstResult = firstNode.compareDocumentPosition(otherNode);
   const lastResult = lastNode.compareDocumentPosition(otherNode);
 
-  const otherNodeIsFirstOrLastChild =
-    (firstNodeIsContained && firstNode === otherNode) ||
-    (lastNodeIsContained && lastNode === otherNode);
-  const otherNodeIsFirstOrLastChildDisconnected =
-    (!firstNodeIsContained && firstNode === otherNode) ||
-    (!lastNodeIsContained && lastNode === otherNode);
-  const otherNodeIsWithinFirstOrLastChild =
-    firstResult & DOCUMENT_POSITION_CONTAINED_BY ||
-    lastResult & DOCUMENT_POSITION_CONTAINED_BY;
-  const otherNodeIsBetweenFirstAndLastChildren =
-    firstNodeIsContained &&
-    lastNodeIsContained &&
-    firstResult & DOCUMENT_POSITION_FOLLOWING &&
-    lastResult & DOCUMENT_POSITION_PRECEDING;
-
-  let result = DOCUMENT_POSITION_DISCONNECTED;
+  // Double check that the result matches the state of the React tree. If it doesn't,
+  // we have a case of portaled or otherwise injected elements.
+  const otherFiber = getClosestInstanceFromNode(otherNode);
+  let result = firstResult;
+  let isExpected;
   if (
-    otherNodeIsFirstOrLastChild ||
-    otherNodeIsWithinFirstOrLastChild ||
-    otherNodeIsBetweenFirstAndLastChildren
+    (isFirstContained && firstNode === otherNode) ||
+    (isLastContained && lastNode === otherNode) ||
+    (firstResult | lastResult) & DOCUMENT_POSITION_CONTAINED_BY ||
+    (isFirstContained &&
+      isLastContained &&
+      // Browsers can say anything about the order of nodes that aren't connected.
+      !(firstResult & DOCUMENT_POSITION_DISCONNECTED) &&
+      firstResult & DOCUMENT_POSITION_FOLLOWING &&
+      lastResult & DOCUMENT_POSITION_PRECEDING)
   ) {
     result = DOCUMENT_POSITION_CONTAINED_BY;
-  } else if (otherNodeIsFirstOrLastChildDisconnected) {
-    // otherNode has been portaled into another container
-    result = DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
-  } else {
-    result = firstResult;
+    isExpected = otherFiber && doesFiberContain(fragmentFiber, otherFiber);
+  } else if (firstNode !== otherNode && lastNode !== otherNode) {
+    isExpected =
+      result &
+      (DOCUMENT_POSITION_DISCONNECTED |
+        DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC)
+        ? true
+        : result & DOCUMENT_POSITION_CONTAINS
+          ? // What isn't part of a React tree can only be around all of it.
+            otherFiber ||
+            otherNode.contains(getFragmentParent(this, false, true))
+          : otherFiber &&
+            (result & DOCUMENT_POSITION_PRECEDING
+              ? compareTreePosition(firstChild, otherFiber) <= 0
+              : compareTreePosition(lastChild, otherFiber) >= 0);
   }
-
-  if (
-    result & DOCUMENT_POSITION_DISCONNECTED ||
-    result & DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
-  ) {
-    return result;
-  }
-
-  // Now that we have the result from the DOM API, we double check it matches
-  // the state of the React tree. If it doesn't, we have a case of portaled or
-  // otherwise injected elements and we return DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC.
-  const documentPositionMatchesFiberPosition =
-    validateDocumentPositionWithFiberTree(
-      result,
-      this._fragmentFiber,
-      children[0],
-      children[children.length - 1],
-      otherNode,
-    );
-  if (documentPositionMatchesFiberPosition) {
-    return result;
-  }
-  return DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
+  return isExpected ? result : DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC;
 };
 
-function validateDocumentPositionWithFiberTree(
-  documentPosition: number,
-  fragmentFiber: Fiber,
-  precedingBoundaryFiber: Fiber,
-  followingBoundaryFiber: Fiber,
-  otherNode: Instance,
-): boolean {
-  const otherFiber = getClosestInstanceFromNode(otherNode);
-  if (documentPosition & DOCUMENT_POSITION_CONTAINED_BY) {
-    return (
-      !!otherFiber && isFiberContainedByFragment(otherFiber, fragmentFiber)
-    );
-  }
-  if (documentPosition & DOCUMENT_POSITION_CONTAINS) {
-    if (otherFiber === null) {
-      // otherFiber is null when otherNode is not part of a React tree. That
-      // includes the document, documentElement and body, but also the root
-      // container and any element above it. All of them contain the whole
-      // React tree, so check containment of the root container rather than
-      // enumerating the nodes above it.
-      const rootContainer = getFragmentRootContainerInfo(fragmentFiber);
-      return rootContainer !== null && otherNode.contains(rootContainer);
-    }
-    return isFragmentContainedByFiber(fragmentFiber, otherFiber);
-  }
-  if (documentPosition & DOCUMENT_POSITION_PRECEDING) {
-    return (
-      !!otherFiber &&
-      (otherFiber === precedingBoundaryFiber ||
-        isFiberPreceding(precedingBoundaryFiber, otherFiber))
-    );
-  }
-  if (documentPosition & DOCUMENT_POSITION_FOLLOWING) {
-    return (
-      !!otherFiber &&
-      (otherFiber === followingBoundaryFiber ||
-        isFiberFollowing(followingBoundaryFiber, otherFiber))
-    );
-  }
-
-  return false;
-}
-
-function scrollTextNodeIntoView(
-  textNode: TextInstance,
-  resolvedAlignToTop: boolean,
-): void {
-  const range = textNode.ownerDocument.createRange();
-  range.selectNodeContents(textNode);
-  const rect = range.getBoundingClientRect();
-  const scrollY = resolvedAlignToTop
-    ? window.scrollY + rect.top
-    : window.scrollY + rect.bottom - window.innerHeight;
-  window.scrollTo(window.scrollX + rect.left, scrollY);
-}
-
-// $FlowFixMe[prop-missing]
-FragmentInstance.prototype.scrollIntoView = function (
+fragmentPrototype.scrollIntoView = function (
   this: FragmentInstanceType,
   alignToTop?: boolean,
 ): void {
@@ -3679,47 +3415,45 @@ FragmentInstance.prototype.scrollIntoView = function (
         'scrollIntoViewOptions. Use the alignToTop boolean instead.',
     );
   }
-  // First, get the children nodes
-  const children = getFragmentChildren(this);
+  const isAlignedToTop = alignToTop !== false;
+  let targets: Array<any> = [];
+  findFragmentChild(this, false, node => {
+    targets.push(node);
+  });
 
-  const resolvedAlignToTop = alignToTop !== false;
-
-  // If there are no children, we can use the parent and siblings to determine a position
-  if (children.length === 0) {
-    const hostSiblings = getFragmentInstanceOrTextInstanceSiblings(
+  if (targets.length === 0) {
+    // Without children, what's around it says where it is.
+    const [previous, next] = getFragmentInstanceOrTextInstanceSiblings(
       this._fragmentFiber,
     );
-    const targetFiber = resolvedAlignToTop
-      ? hostSiblings[1] ||
-        hostSiblings[0] ||
-        getFragmentParentInstanceOrContainerFiber(this._fragmentFiber)
-      : hostSiblings[0] || hostSiblings[1];
+    const sibling = isAlignedToTop ? next || previous : previous || next;
+    targets = [
+      sibling !== null
+        ? sibling.stateNode
+        : isAlignedToTop
+          ? getFragmentParent(this, false, false)
+          : null,
+    ];
+  } else if (isAlignedToTop) {
+    // The last one decides what's in view.
+    targets.reverse();
+  }
 
-    if (targetFiber === null) {
-      return;
-    }
-    // For text node siblings, use Range API to scroll to their position
-    if (targetFiber.tag === HostText) {
-      const textNode = getInstanceFromHostFiber<TextInstance>(targetFiber);
-      scrollTextNodeIntoView(textNode, resolvedAlignToTop);
-      return;
-    }
-    const target = getInstanceFromHostFiber<Instance | Container>(targetFiber);
-    // If the parent host fiber is a HostRoot, the target is a Container
-    // which is not necessarily an Element with a scrollIntoView method.
-    if (target.nodeType === DOCUMENT_NODE) {
-      // A Document is always in view.
-    } else if (target.nodeType === DOCUMENT_FRAGMENT_NODE) {
-      const fragment = target as any as DocumentFragment;
-      // ShadowRoot always has a host: https://dom.spec.whatwg.org/#ref-for-concept-documentfragment-host%E2%91%A5
-      // A generic DocumentFragment doesn't implement this property but conceptually
-      // host is a nullable Element: https://dom.spec.whatwg.org/#concept-documentfragment-host
-      const host =
-        'host' in fragment ? (fragment as any as ShadowRoot).host : null;
-      if (host !== null) {
-        // The ShadowRoot's host element marks the position where the
-        // fragment's content would appear.
-        host.scrollIntoView(alignToTop);
+  targets.forEach((target: any) => {
+    const nodeType = target && target.nodeType;
+    if (nodeType === TEXT_NODE) {
+      const rect = createTextRange(target).getBoundingClientRect();
+      window.scrollTo(
+        window.scrollX + rect.left,
+        window.scrollY +
+          (isAlignedToTop ? rect.top : rect.bottom - window.innerHeight),
+      );
+    } else if (nodeType === ELEMENT_NODE) {
+      target.scrollIntoView(alignToTop);
+    } else if (nodeType === DOCUMENT_FRAGMENT_NODE) {
+      // The host of a shadow root is where its content appears.
+      if (target.host) {
+        target.host.scrollIntoView(alignToTop);
       } else if (__DEV__) {
         console.warn(
           'You are attempting to scroll a FragmentInstance that is only ' +
@@ -3727,28 +3461,8 @@ FragmentInstance.prototype.scrollIntoView = function (
             'performed.',
         );
       }
-      return;
-    } else {
-      // Narrowed down to Element by nodeType check above, but Flow doesn't know that.
-      const element = target as any as Element;
-      element.scrollIntoView(alignToTop);
     }
-  }
-
-  // The last one decides what's in view.
-  if (resolvedAlignToTop) {
-    children.reverse();
-  }
-  children.forEach(child => {
-    // For text nodes, use Range API to scroll to their position
-    if (child.tag === HostText) {
-      scrollTextNodeIntoView(
-        getInstanceFromHostFiber<TextInstance>(child),
-        resolvedAlignToTop,
-      );
-    } else {
-      getInstanceFromHostFiber<Instance>(child).scrollIntoView(alignToTop);
-    }
+    // A Document is always in view.
   });
 };
 
@@ -3766,8 +3480,8 @@ export function createFragmentInstance(
   fragmentFiber: Fiber,
 ): FragmentInstanceType {
   const fragmentInstance = new (FragmentInstance as any)(fragmentFiber);
-  forEachFragmentChild(fragmentInstance, instance => {
-    addFragmentHandleToInstance(instance, fragmentInstance);
+  findFragmentChild(fragmentInstance, false, node => {
+    addFragmentHandleToInstance(node, fragmentInstance);
   });
   return fragmentInstance;
 }
@@ -3785,18 +3499,16 @@ export function commitNewChildToFragmentInstance(
 ): void {
   toggleFragmentListeners(fragmentInstance, childInstance, 'addEventListener');
   // Observers and fragment handles only apply to element children.
-  if (childInstance.nodeType === TEXT_NODE) {
-    return;
-  }
-  const instance: InstanceWithFragmentHandles = childInstance as any;
-  const observers = fragmentInstance._observers;
-  if (observers !== null) {
-    observers.forEach(observer => {
-      cancelPendingIntersectionUnobserve(fragmentInstance, observer, instance);
+  if (childInstance.nodeType === ELEMENT_NODE) {
+    const instance: InstanceWithFragmentHandles = childInstance as any;
+    fragmentInstance._observers.forEach(observer => {
+      // The same node can come back before it stops being observed, if an Activity gets
+      // hidden and shown.
+      forgetDeletedChildren(fragmentInstance, observer, instance);
       observer.observe(instance);
     });
+    addFragmentHandleToInstance(instance, fragmentInstance);
   }
-  addFragmentHandleToInstance(instance, fragmentInstance);
 }
 
 export function deleteChildFromFragmentInstance(
@@ -3808,28 +3520,25 @@ export function deleteChildFromFragmentInstance(
     childInstance,
     'removeEventListener',
   );
-  if (childInstance.nodeType === TEXT_NODE) {
-    return;
-  }
-  const instance: InstanceWithFragmentHandles = childInstance as any;
-  const observers = fragmentInstance._observers;
-  if (observers !== null) {
-    observers.forEach(observer => {
-      if (isIntersectionObserver(observer)) {
-        // Stay observed until the next IntersectionObserver delivery so a
-        // disconnected target still gets an isIntersecting: false record.
-        schedulePendingIntersectionUnobserve(
-          fragmentInstance,
-          observer as any as IntersectionObserver,
-          instance,
-        );
-      } else {
+  if (childInstance.nodeType === ELEMENT_NODE) {
+    const instance: InstanceWithFragmentHandles = childInstance as any;
+    fragmentInstance._observers.forEach(observer => {
+      // IntersectionObserver has rootMargin; ResizeObserver does not. Avoid
+      // instanceof so jsdom mocks and cross-realm observers still match.
+      if (typeof (observer as any).rootMargin !== 'string') {
         observer.unobserve(instance);
+      } else if (
+        // Unobserving in this commit would cancel the record IntersectionObserver
+        // delivers for the now disconnected target. Wait until after paint so the
+        // exit fires first, then drop the observer's strong ref to the node.
+        deletedChildren.push({fragmentInstance, observer, instance}) === 1
+      ) {
+        requestPostPaintCallback(() => forgetDeletedChildren());
       }
     });
-  }
-  if (instance.reactFragments != null) {
-    instance.reactFragments.delete(fragmentInstance);
+    if (instance.reactFragments != null) {
+      instance.reactFragments.delete(fragmentInstance);
+    }
   }
 }
 
@@ -5965,6 +5674,10 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
     );
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
+      if (isStyleOfHiddenBoundary(node)) {
+        // It isn't in the right position, and gets hoisted by the Fizz runtime.
+        continue;
+      }
       // $FlowFixMe[prop-missing]
       const precedence: string = node.dataset.precedence;
       const group = index.groups.get(precedence);
@@ -5977,15 +5690,19 @@ function getStylesheetIndex(root: HoistableRoot): StylesheetIndex {
   }
   return index;
 }
+
+// If that boundary failed on the server, nothing ever turns it on.
+function isStyleOfHiddenBoundary(node: Element): boolean {
+  return node.nodeName === 'STYLE' && node.getAttribute('media') === 'not all';
+}
+
 function indexStyleTag(index: StylesheetIndex, node: Element): void {
   // $FlowFixMe[prop-missing]
   const hrefs: void | string = node.dataset.href;
   if (
     node.nodeName === 'STYLE' &&
     hrefs !== undefined &&
-    // It belongs to a boundary that isn't shown yet. If that failed on the server,
-    // nothing ever turns it on.
-    node.getAttribute('media') !== 'not all'
+    !isStyleOfHiddenBoundary(node)
   ) {
     hrefs.split(' ').forEach(href => {
       if (!index.styles.has(href)) {
@@ -6036,114 +5753,68 @@ export function hydrateHoistable(
   const ownerDocument = getDocumentFromRoot(hoistableRoot);
 
   let instance: ?Instance = null;
-  getInstance: switch (type) {
-    case 'title': {
-      instance = ownerDocument.getElementsByTagName('title')[0];
-      if (
-        !instance ||
-        isOwnedInstance(instance) ||
-        instance.namespaceURI === SVG_NAMESPACE ||
-        instance.hasAttribute('itemprop')
-      ) {
-        instance = ownerDocument.createElement(type);
-        (ownerDocument.head as any).insertBefore(
-          instance,
-          ownerDocument.querySelector('head > title'),
-        );
-      } else {
-        moveIntoHead(ownerDocument, instance);
-      }
-      setInitialProperties(instance, type, getHoistableProps(type, props));
-      precacheFiberNode(internalInstanceHandle, instance);
-      markNodeAsHoistable(instance);
-      return instance;
+  if (type === 'title') {
+    instance = ownerDocument.getElementsByTagName('title')[0];
+    if (
+      !instance ||
+      isOwnedInstance(instance) ||
+      instance.namespaceURI === SVG_NAMESPACE ||
+      instance.hasAttribute('itemprop')
+    ) {
+      instance = ownerDocument.createElement(type);
+      mountHoistable(ownerDocument, type, instance);
+    } else {
+      moveIntoHead(ownerDocument, instance);
     }
-    case 'link': {
-      const cache = getHydratableHoistableCache('link', 'href', ownerDocument);
-      const key = type + (props.href || '');
-      const maybeNodes = cache.get(key);
-      if (maybeNodes) {
-        const nodes = maybeNodes;
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i];
-          if (
-            node.getAttribute('href') !==
-              (props.href == null || props.href === '' ? null : props.href) ||
-            node.getAttribute('rel') !==
-              (props.rel == null ? null : props.rel) ||
-            node.getAttribute('title') !==
-              (props.title == null ? null : props.title) ||
-            node.getAttribute('crossorigin') !==
-              (props.crossOrigin == null ? null : props.crossOrigin) ||
-            (isImagePreloadWithoutHref(props) &&
-              node.getAttribute('imagesrcset') !== props.imageSrcSet)
-          ) {
-            // mismatch, try the next node;
-            continue;
-          }
-          instance = node;
-          nodes.splice(i, 1);
-          moveIntoHead(ownerDocument, node);
-          break getInstance;
-        }
+    setInitialProperties(instance, type, getHoistableProps(type, props));
+  } else {
+    let content = null;
+    if (props.content != null) {
+      // We coerce content to string because it is the most likely one to
+      // use a `toString` capable value. For the rest we just do identity match
+      // passing non-strings here is not really valid anyway.
+      if (__DEV__) {
+        checkAttributeStringCoercion(props.content, 'content');
       }
+      content = '' + props.content;
+    }
+    // It's the same tag if all of these are.
+    const names =
+      type === 'link'
+        ? ['href', 'rel', 'title', 'crossorigin', 'imagesrcset']
+        : ['content', 'name', 'property', 'http-equiv', 'charset'];
+    const values: Array<any> =
+      type === 'link'
+        ? [
+            props.href || null,
+            props.rel,
+            props.title,
+            props.crossOrigin,
+            isImagePreloadWithoutHref(props) ? props.imageSrcSet : undefined,
+          ]
+        : [content, props.name, props.property, props.httpEquiv, props.charSet];
+    const nodes =
+      getHydratableHoistables(type, names[0], ownerDocument).get(
+        type + (values[0] || ''),
+      ) || [];
+    const index = nodes.findIndex(node =>
+      names.every(
+        (name, i) =>
+          node.getAttribute(name) === (values[i] == null ? null : values[i]) ||
+          // With an address, that says enough.
+          (name === 'imagesrcset' && values[i] === undefined),
+      ),
+    );
+    if (index !== -1) {
+      instance = nodes.splice(index, 1)[0];
+      moveIntoHead(ownerDocument, instance);
+    } else {
       instance = ownerDocument.createElement(type);
       setInitialProperties(instance, type, props);
-      (ownerDocument.head as any).appendChild(instance);
-      break;
+      mountHoistable(ownerDocument, type, instance);
     }
-    case 'meta': {
-      const cache = getHydratableHoistableCache(
-        'meta',
-        'content',
-        ownerDocument,
-      );
-      const key = type + (props.content || '');
-      const maybeNodes = cache.get(key);
-      if (maybeNodes) {
-        const nodes = maybeNodes;
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i];
-
-          // We coerce content to string because it is the most likely one to
-          // use a `toString` capable value. For the rest we just do identity match
-          // passing non-strings here is not really valid anyway.
-          if (__DEV__) {
-            checkAttributeStringCoercion(props.content, 'content');
-          }
-          if (
-            node.getAttribute('content') !==
-              (props.content == null ? null : '' + props.content) ||
-            node.getAttribute('name') !==
-              (props.name == null ? null : props.name) ||
-            node.getAttribute('property') !==
-              (props.property == null ? null : props.property) ||
-            node.getAttribute('http-equiv') !==
-              (props.httpEquiv == null ? null : props.httpEquiv) ||
-            node.getAttribute('charset') !==
-              (props.charSet == null ? null : props.charSet)
-          ) {
-            // mismatch, try the next node;
-            continue;
-          }
-          instance = node;
-          nodes.splice(i, 1);
-          moveIntoHead(ownerDocument, node);
-          break getInstance;
-        }
-      }
-      instance = ownerDocument.createElement(type);
-      setInitialProperties(instance, type, props);
-      (ownerDocument.head as any).appendChild(instance);
-      break;
-    }
-    default:
-      throw new Error(
-        `getNodesForType encountered a type it did not expect: "${type}". This is a bug in React.`,
-      );
   }
 
-  // This node is a match
   precacheFiberNode(internalInstanceHandle, instance);
   markNodeAsHoistable(instance);
   return instance;
@@ -6158,27 +5829,14 @@ function moveIntoHead(ownerDocument: Document, instance: Element): void {
   }
 }
 
-function getHydratableHoistableCache(
+function getHydratableHoistables(
   type: HoistableTagType,
   keyAttribute: string,
   ownerDocument: Document,
 ): KeyedTagCache {
-  let cache: KeyedTagCache;
-  let caches: DocumentTagCaches;
-  if (tagCaches === null) {
-    cache = new Map();
-    caches = tagCaches = new Map();
-    caches.set(ownerDocument, cache);
-  } else {
-    caches = tagCaches;
-    const maybeCache = caches.get(ownerDocument);
-    if (!maybeCache) {
-      cache = new Map();
-      caches.set(ownerDocument, cache);
-    } else {
-      cache = maybeCache;
-    }
-  }
+  const caches: DocumentTagCaches = tagCaches || (tagCaches = new Map());
+  const cache: KeyedTagCache = caches.get(ownerDocument) || new Map();
+  caches.set(ownerDocument, cache);
 
   if (cache.has(type)) {
     // We use type as a special key that signals that this cache has been seeded for this type
@@ -6528,7 +6186,10 @@ export function suspendInstance(
       state.imgBytes += estimateImageBytes(instance as any);
       state.suspenseyImages.push(instance as any);
     }
-    const ping = onUnsuspendImg.bind(state);
+    const ping = () => {
+      state.imgCount--;
+      commitIfReady(state, false);
+    };
     // $FlowFixMe[prop-missing]
     instance.decode().then(ping, ping);
   }
@@ -6564,17 +6225,9 @@ export function suspendResource(
           // as part of the preamble and therefore synchronously loaded. It could have
           // errored however which we still do not yet have a means to detect. For now
           // we assume it is loaded.
-          const maybeLoadingState: ?Promise<mixed> = (instance as any)._p;
-          if (
-            maybeLoadingState !== null &&
-            typeof maybeLoadingState === 'object' &&
-            // $FlowFixMe[method-unbinding]
-            typeof maybeLoadingState.then === 'function'
-          ) {
-            const loadingState = maybeLoadingState;
-            state.count++;
-            const ping = onUnsuspend.bind(state);
-            loadingState.then(ping, ping);
+          const loadingState: any = (instance as any)._p;
+          if (loadingState && typeof loadingState.then === 'function') {
+            waitForLoading(state, loadingState);
           }
           resource.state.loading |= Inserted;
           resource.instance = instance;
@@ -6597,10 +6250,7 @@ export function suspendResource(
 
       const preloadEl = resource.state.preload;
       if (preloadEl && (resource.state.loading & Settled) === NotLoaded) {
-        state.count++;
-        const ping = onUnsuspend.bind(state);
-        preloadEl.addEventListener('load', ping);
-        preloadEl.addEventListener('error', ping);
+        waitForLoading(state, preloadEl);
       }
     }
   }
@@ -6621,10 +6271,23 @@ export function suspendOnActiveViewTransition(
   if (activeViewTransition == null) {
     return false;
   }
-  state.count++;
-  const ping = onUnsuspend.bind(state);
-  activeViewTransition.finished.then(ping, ping);
+  waitForLoading(state, activeViewTransition.finished);
   return true;
+}
+
+// Waits for a promise, or for an element that loads.
+function waitForLoading(state: SuspendedState, target: any): void {
+  state.count++;
+  const ping = () => {
+    state.count--;
+    commitIfReady(state, false);
+  };
+  if (typeof target.then === 'function') {
+    target.then(ping, ping);
+  } else {
+    target.addEventListener('load', ping);
+    target.addEventListener('error', ping);
+  }
 }
 
 const SUSPENSEY_STYLESHEET_TIMEOUT = 60000;
@@ -6635,24 +6298,32 @@ const SUSPENSEY_IMAGE_TIME_ESTIMATE = 500;
 
 let estimatedBytesWithinLimit: number = 0;
 
-function stopWaiting(state: SuspendedState): void {
-  if (state.stylesheets) {
-    insertSuspendedStylesheets(state, state.stylesheets);
-  }
-  unsuspendCommit(state);
-}
-
-function unsuspendCommit(state: SuspendedState): void {
-  const {unsuspend, viewTransitionDocument} = state;
+function commitIfReady(state: SuspendedState, isTimeout: boolean): void {
   if (
-    unsuspend !== null &&
-    // Another root may have started one while this was waiting. Committing now would
-    // skip it.
-    (viewTransitionDocument === null ||
-      !suspendOnActiveViewTransition(state, viewTransitionDocument))
+    isTimeout ||
+    (state.count === 0 && (state.imgCount === 0 || !state.waitingForImages))
   ) {
-    state.unsuspend = null;
-    unsuspend();
+    const stylesheets = state.stylesheets;
+    if (stylesheets) {
+      // If we haven't actually inserted the stylesheets yet we need to do so now before starting the commit.
+      // The reason we do this after everything else has finished is because we want to have all the stylesheets
+      // load synchronously right before mutating. Ideally the new styles will cause a single recalc only on the
+      // new tree. When we filled up stylesheets we only inlcuded stylesheets with matching media attributes so we
+      // wait for them to load before actually continuing. We expect this to increase the count above zero
+      insertSuspendedStylesheets(state, stylesheets);
+    }
+    const {unsuspend, viewTransitionDocument} = state;
+    if (
+      unsuspend &&
+      (isTimeout || !stylesheets) &&
+      // Another root may have started one while this was waiting. Committing now would
+      // skip it.
+      (viewTransitionDocument === null ||
+        !suspendOnActiveViewTransition(state, viewTransitionDocument))
+    ) {
+      state.unsuspend = null;
+      unsuspend();
+    }
   }
 }
 
@@ -6682,7 +6353,7 @@ export function waitForCommitToBeReady(
         // This counts from now, unlike the timer for images. If someone waited a minute
         // for data, it would skip a view transition that has only just started.
         state.viewTransitionDocument = null;
-        stopWaiting(state);
+        commitIfReady(state, true);
       }, SUSPENSEY_STYLESHEET_TIMEOUT);
 
       if (state.imgBytes > 0 && estimatedBytesWithinLimit === 0) {
@@ -6700,9 +6371,7 @@ export function waitForCommitToBeReady(
       const imgTimer = setTimeout(() => {
         // We're no longer blocked on images. If CSS resolves after this we can commit.
         state.waitingForImages = false;
-        if (state.count === 0) {
-          stopWaiting(state);
-        }
+        commitIfReady(state, state.count === 0);
       }, imgTimeout + timeoutOffset);
 
       const stopTimers = () => {
@@ -6749,46 +6418,6 @@ export function getSuspendedCommitReason(
   return null;
 }
 
-function checkIfFullyUnsuspended(state: SuspendedState) {
-  if (state.count === 0 && (state.imgCount === 0 || !state.waitingForImages)) {
-    if (state.stylesheets) {
-      // If we haven't actually inserted the stylesheets yet we need to do so now before starting the commit.
-      // The reason we do this after everything else has finished is because we want to have all the stylesheets
-      // load synchronously right before mutating. Ideally the new styles will cause a single recalc only on the
-      // new tree. When we filled up stylesheets we only inlcuded stylesheets with matching media attributes so we
-      // wait for them to load before actually continuing. We expect this to increase the count above zero
-      insertSuspendedStylesheets(state, state.stylesheets);
-    } else {
-      unsuspendCommit(state);
-    }
-  }
-}
-
-function onUnsuspend(this: SuspendedState) {
-  this.count--;
-  checkIfFullyUnsuspended(this);
-}
-
-function onUnsuspendImg(this: SuspendedState) {
-  this.imgCount--;
-  checkIfFullyUnsuspended(this);
-}
-
-// We use a value that is type distinct from precedence to track which one is last.
-// This ensures there is no collision with user defined precedences. Normally we would
-// just track this in module scope but since the precedences are tracked per HoistableRoot
-// we need to associate it to something other than a global scope hence why we try to
-// colocate it with the map of precedences in the first place
-const LAST_PRECEDENCE = null;
-
-// This is typecast to non-null because it will always be set before read.
-// it is important that this not be used except when the stack guarantees it exists.
-// Currentlyt his is only during insertSuspendedStylesheet.
-let precedencesByRoot: Map<
-  HoistableRoot,
-  Map<string | typeof LAST_PRECEDENCE, Instance>,
-> = null as any;
-
 function insertSuspendedStylesheets(
   state: SuspendedState,
   resources: Map<StylesheetResource, HoistableRoot>,
@@ -6804,85 +6433,28 @@ function insertSuspendedStylesheets(
   // Temporarily increment count. we don't want any synchronously loaded stylesheets to try to unsuspend
   // before we finish inserting all stylesheets.
   state.count++;
-
-  precedencesByRoot = new Map();
-  resources.forEach(insertStylesheetIntoRoot, state);
-  precedencesByRoot = null as any;
-
+  // This isn't in a commit, so anything could have changed them.
+  stylesheetIndexes = null;
+  resources.forEach((root, resource) => {
+    // Otherwise it was inserted by another root committing.
+    if ((resource.state.loading & Inserted) === NotLoaded) {
+      // We only call this after we have constructed an instance so we assume it here
+      const instance: Instance = resource.instance as any;
+      waitForLoading(state, instance);
+      insertStylesheet(
+        instance,
+        instance.getAttribute('data-precedence') as any,
+        root,
+      );
+      resource.state.loading |= Inserted;
+    }
+  });
+  stylesheetIndexes = null;
   // We can remove our temporary count and if we're still at zero we can unsuspend.
   // If we are in the synchronous phase before deciding if the commit should suspend and this
   // ends up hitting the unsuspend path it will just invoke the noop unsuspend.
-  onUnsuspend.call(state);
-}
-
-function insertStylesheetIntoRoot(
-  this: SuspendedState,
-  root: HoistableRoot,
-  resource: StylesheetResource,
-  map: Map<StylesheetResource, HoistableRoot>,
-) {
-  if (resource.state.loading & Inserted) {
-    // This resource was inserted by another root committing. we don't need to insert it again
-    return;
-  }
-
-  let last;
-  let precedences = precedencesByRoot.get(root);
-  if (!precedences) {
-    precedences = new Map();
-    precedencesByRoot.set(root, precedences);
-    const nodes = root.querySelectorAll(
-      'link[data-precedence],style[data-precedence]',
-    );
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      if (
-        node.nodeName === 'LINK' ||
-        // We omit style tags with media="not all" because they are not in the right position
-        // and will be hoisted by the Fizz runtime imminently.
-        node.getAttribute('media') !== 'not all'
-      ) {
-        precedences.set(
-          // $FlowFixMe[prop-missing]
-          node.dataset.precedence,
-          node,
-        );
-        last = node;
-      }
-    }
-    if (last) {
-      precedences.set(LAST_PRECEDENCE, last);
-    }
-  } else {
-    last = precedences.get(LAST_PRECEDENCE);
-  }
-
-  // We only call this after we have constructed an instance so we assume it here
-  const instance: HTMLLinkElement = resource.instance as any;
-  // We will always have a precedence for stylesheet instances
-  const precedence: string = instance.getAttribute('data-precedence') as any;
-
-  const prior = precedences.get(precedence) || last;
-  if (prior === last) {
-    precedences.set(LAST_PRECEDENCE, instance);
-  }
-  precedences.set(precedence, instance);
-
-  this.count++;
-  const onComplete = onUnsuspend.bind(this);
-  instance.addEventListener('load', onComplete);
-  instance.addEventListener('error', onComplete);
-
-  if (prior) {
-    (prior.parentNode as any).insertBefore(instance, prior.nextSibling);
-  } else {
-    const parent =
-      root.nodeType === DOCUMENT_NODE
-        ? ((root as any as Document).head as any as Element)
-        : (root as any as ShadowRoot);
-    parent.insertBefore(instance, parent.firstChild);
-  }
-  resource.state.loading |= Inserted;
+  state.count--;
+  commitIfReady(state, false);
 }
 
 export const NotPendingTransition: TransitionStatus = NotPending;

@@ -1,7 +1,7 @@
 'use strict';
 
-// Counts the instructions that the process of a page takes, for instructions.js and
-// library-apps.js.
+// Counts the instructions that the process of a page takes, for instructions.js,
+// library-apps.js and devtools-updates.js.
 
 const {spawn} = require('child_process');
 const path = require('path');

@@ -144,6 +144,8 @@ function getPrimitiveStackCache(): Map<string, Array<any>> {
 }
 
 let currentFiber: null | Fiber = null;
+// A copy. The component writes to it, and what it writes has to stay out of the app.
+let currentMemoCache: null | {data: Array<Array<mixed>>, index: number} = null;
 let currentHook: null | Hook = null;
 let currentContextDependency: null | ContextDependency<mixed> = null;
 let currentThenableIndex: number = 0;
@@ -564,29 +566,20 @@ function useId(): string {
 // useMemoCache is an implementation detail of Forget's memoization
 // it should not be called directly in user-generated code
 function useMemoCache(size: number): Array<mixed> {
-  const fiber = currentFiber;
+  // We don't write anything to hookLog on purpose, so this hook remains invisible to users.
+  const memoCache = currentMemoCache;
   // Don't throw, in case this is called from getPrimitiveStackCache
-  if (fiber == null) {
+  if (memoCache === null) {
     return [];
   }
-
-  const memoCache =
-    // $FlowFixMe[incompatible-use]: updateQueue is mixed
-    fiber.updateQueue != null ? fiber.updateQueue.memoCache : null;
-  if (memoCache == null) {
-    return [];
-  }
-
   let data = memoCache.data[memoCache.index];
   if (data === undefined) {
-    data = memoCache.data[memoCache.index] = new Array(size);
+    data = new Array(size);
     for (let i = 0; i < size; i++) {
       data[i] = REACT_MEMO_CACHE_SENTINEL;
     }
+    memoCache.data[memoCache.index] = data;
   }
-
-  // We don't write anything to hookLog on purpose, so this hook remains invisible to users.
-
   memoCache.index++;
   return data;
 }
@@ -935,6 +928,24 @@ function isReactWrapper(functionName: void | string, wrapperName: string) {
   return hookName === wrapperName;
 }
 
+// Minifiers rename the functions of a React that's bundled as an ES module.
+function isHookName(functionName: void | string): boolean {
+  return (
+    functionName !== undefined &&
+    /(^|[. ])(unstable_|experimental_)?use/.test(functionName)
+  );
+}
+
+function isSameCall(a: void | ParsedStackFrame, b: ParsedStackFrame): boolean {
+  // Not the source, because that has the name of what the function was called on.
+  return (
+    a !== undefined &&
+    a.fileName === b.fileName &&
+    a.lineNumber === b.lineNumber &&
+    a.columnNumber === b.columnNumber
+  );
+}
+
 function findPrimitiveIndex(hookStack: ParsedStackFrame[], hook: HookLogEntry) {
   const stackCache = getPrimitiveStackCache();
   const primitiveStack = stackCache.get(hook.primitive);
@@ -947,17 +958,21 @@ function findPrimitiveIndex(hookStack: ParsedStackFrame[], hook: HookLogEntry) {
     if (primitiveStack[i].source !== hookStack[i].source) {
       // If the next two frames are functions called `useX` then we assume that they're part of the
       // wrappers that the React package or other packages adds around the dispatcher.
-      if (
-        i < hookStack.length - 1 &&
-        isReactWrapper(hookStack[i].functionName, hook.dispatcherHookName)
+      // Only React calls the dispatcher, so the frame after its own is one with any name.
+      for (
+        let skipped = 0;
+        skipped < 2 && i < hookStack.length - 1;
+        skipped++
       ) {
-        i++;
-      }
-      if (
-        i < hookStack.length - 1 &&
-        isReactWrapper(hookStack[i].functionName, hook.dispatcherHookName)
-      ) {
-        i++;
+        const {functionName} = hookStack[i];
+        if (
+          isReactWrapper(functionName, hook.dispatcherHookName) ||
+          (i > 0 &&
+            isSameCall(primitiveStack[i - 1], hookStack[i - 1]) &&
+            !isHookName(functionName))
+        ) {
+          i++;
+        }
       }
 
       return i;
@@ -1043,10 +1058,13 @@ function buildTree(
     let displayName = hook.displayName;
     if (displayName === null && primitiveFrame !== null) {
       displayName =
-        parseHookName(primitiveFrame.functionName) ||
         // Older versions of React do not have sourcemaps.
         // In those versions there was always a 1:1 mapping between wrapper and dispatcher method.
-        parseHookName(hook.dispatcherHookName);
+        parseHookName(
+          isHookName(primitiveFrame.functionName)
+            ? primitiveFrame.functionName
+            : hook.dispatcherHookName,
+        );
     }
     if (stack !== null) {
       // Note: The indices 0 <= n < length-1 will contain the names.
@@ -1373,6 +1391,16 @@ function inspectHooksOfFiberImpl(
   // current state from them.
   currentHook = fiber.memoizedState as Hook;
   currentFiber = fiber;
+  const updateQueue: any = fiber.updateQueue;
+  currentMemoCache =
+    updateQueue != null && updateQueue.memoCache != null
+      ? {
+          data: updateQueue.memoCache.data.map((data: Array<mixed>) =>
+            data.slice(),
+          ),
+          index: 0,
+        }
+      : null;
   const thenableState =
     fiber.dependencies && fiber.dependencies._debugThenableState;
   // In DEV the thenableState is an inner object.
@@ -1435,6 +1463,7 @@ function inspectHooksOfFiberImpl(
     return inspectHooksImpl(type, props, currentDispatcher);
   } finally {
     currentFiber = null;
+    currentMemoCache = null;
     currentHook = null;
     currentContextDependency = null;
     currentThenableState = null;

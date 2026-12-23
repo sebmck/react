@@ -207,4 +207,10 @@ if (require.main === module) {
   main();
 }
 
-module.exports = {FAST_BUILD_MARKER, REPOSITORY, withCopy, buildInCopy};
+module.exports = {
+  FAST_BUILD_MARKER,
+  REPOSITORY,
+  linkPackages,
+  withCopy,
+  buildInCopy,
+};

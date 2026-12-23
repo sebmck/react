@@ -61,7 +61,6 @@ export const HostEffectMask = /*               */ 0b0000000000000000111111111111
 // These are not really side effects, but we still reuse this field.
 export const Incomplete = /*                   */ 0b0000000000000001000000000000000;
 export const ShouldCapture = /*                */ 0b0000000000000010000000000000000;
-export const ForceUpdateForLegacySuspense = /* */ 0b0000000000000100000000000000000;
 export const DidPropagateContext = /*          */ 0b0000000000001000000000000000000;
 export const NeedsPropagation = /*             */ 0b0000000000010000000000000000000;
 
@@ -71,6 +70,9 @@ export const NeedsPropagation = /*             */ 0b0000000000010000000000000000
 // since we can defer traversing the tree during layout to look for Passive effects,
 // and instead rely on the static flag as a signal that there may be cleanup work.
 export const Forked = /*                       */ 0b0000000000100000000000000000000;
+// It has read a context, or it hides something that may. If nothing in a tree has this, a
+// context that changed doesn't matter for it.
+export const ContextStatic = /*                */ 0b0000000000000100000000000000000;
 export const SnapshotStatic = /*               */ 0b0000000001000000000000000000000;
 export const LayoutStatic = /*                 */ 0b0000000010000000000000000000000;
 export const RefStatic = LayoutStatic;
@@ -146,4 +148,5 @@ export const StaticMask =
   ViewTransitionStaticParent |
   ViewTransitionNamedStatic |
   PortalStatic |
+  ContextStatic |
   Forked;

@@ -37,6 +37,8 @@ import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
 
 type SimpleEvent = {
   reactName: string,
+  // Kept, because browsers have to look up a new string for each element around the target.
+  captureName: string,
   type: string,
   EventCtor: $FlowFixMe,
 };
@@ -77,9 +79,9 @@ function registerSimpleEvent(
   reactName: string,
   type: string,
 ): void {
-  simpleEvents.set(domEventName, {reactName, type, EventCtor});
+  const captureName = registerTwoPhaseEvent(reactName);
+  simpleEvents.set(domEventName, {reactName, captureName, type, EventCtor});
   allNativeEvents.add(domEventName);
-  registerTwoPhaseEvent(reactName);
 }
 
 function registerLateEvents(
@@ -90,8 +92,8 @@ function registerLateEvents(
   suffixes.forEach(suffix => {
     const reactName = 'on' + prefix + suffix;
     const type: DOMEventName = (prefix + suffix).toLowerCase() as any;
-    simpleEvents.set(type, {reactName, type, EventCtor});
-    registerTwoPhaseEvent(reactName, type);
+    const captureName = registerTwoPhaseEvent(reactName, type);
+    simpleEvents.set(type, {reactName, captureName, type, EventCtor});
   });
 }
 
