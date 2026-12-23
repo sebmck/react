@@ -643,8 +643,6 @@ describe('ReactDOMReleasesMemory', () => {
     expect(getProps(container.querySelector('s'))).toBe(sameProps);
   });
 
-  // In development, something still has the first two.
-  // @gate !__DEV__
   it('releases the previous state right after only one component updated', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
