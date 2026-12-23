@@ -165,6 +165,7 @@ This counts in how many tests, random apps and pages each feature is used. **The
 - **In browsers, the random apps are too simple.** They have no `Suspense` that waits, no error boundaries and none of the newer hooks. The same apps run with all of that, but without a real browser.
 - **Until this table, no random app had** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. Now about 1,000 of 2,000 more use each of them, and they did the same as with React today.
 - **`useDebugValue` does nothing in production,** and random apps only run that here.
+- **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that [all of our releases get it wrong](BRANCH.md#known-gaps). We're adding searches for that now.
 - **What isn't in the table:** the server and Server Components, see the files above. DevTools and the experimental channel have checks of their own, which aren't counted here. View transitions have 13 more pages for that channel.
 - **Safari:** nothing. WebKit from Playwright is close to it, but it isn't Safari.
 
