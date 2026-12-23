@@ -70,6 +70,7 @@ import {
   DeferredLane,
   NoLane,
   NoLanes,
+  includesBlockingLane,
   includesDeferredWork,
   includesUpdate,
   includesSomeLane,
@@ -484,7 +485,10 @@ export function markUnwound(
   if (parent !== null) {
     parent.mode |= IncompleteMode;
     const deletedChildren = parent.deletions;
-    if (deletedChildren !== null) {
+    if (
+      deletedChildren !== null &&
+      !includesBlockingLane(currentRootRenderLanes)
+    ) {
       const {deletions} = getAttempt();
       if (!deletions.has(parent)) {
         deletions.set(parent, deletedChildren);
@@ -550,10 +554,13 @@ function keepMountedContent(boundary: Fiber): void {
     primaryChild !== null &&
     primaryChild.tag === OffscreenComponent
   ) {
-    const mounts: MountsByParent = new Map();
     // An Offscreen that's new is recreated each time, so what's in it goes by the boundary.
-    collectMounts(primaryChild, getPermanentFiber(boundary), mounts);
-    if (mounts.size !== 0) {
+    const mounts = collectMounts(
+      primaryChild,
+      getPermanentFiber(boundary),
+      null,
+    );
+    if (mounts !== null) {
       const render = getAttemptToKeep();
       if (render.behindFallback === null) {
         render.behindFallback = new Map();
@@ -563,13 +570,13 @@ function keepMountedContent(boundary: Fiber): void {
   }
 }
 
-// Finds what's new in content that may have been there before. Returns whether there's
-// anything.
+// Returns null if nothing mounted in this subtree. Allocate the map only once
+// something mounted before a sibling suspended.
 function collectMounts(
   parent: Fiber,
   permanentParent: Fiber,
-  mounts: MountsByParent,
-): boolean {
+  mounts: MountsByParent | null,
+): MountsByParent | null {
   let mounted: null | Array<Fiber> = null;
   let hasMounts = false;
   let child = parent.child;
@@ -591,19 +598,25 @@ function collectMounts(
       // Its content is kept on its own.
       !isShowingFallback(child) &&
       // It decides what its rows show.
-      child.tag !== SuspenseListComponent &&
-      collectMounts(child, getPermanentFiber(child), mounts)
+      child.tag !== SuspenseListComponent
     ) {
-      hasMounts = true;
+      const found = collectMounts(child, getPermanentFiber(child), mounts);
+      if (found !== null) {
+        mounts = found;
+        hasMounts = true;
+      }
     }
     child = child.sibling;
   }
   if (mounted !== null || hasMounts) {
     // Also without any of its own, so that the next render gets to those inside of it.
+    if (mounts === null) {
+      mounts = new Map();
+    }
     mounts.set(permanentParent, mounted);
-    return true;
+    return mounts;
   }
-  return false;
+  return null;
 }
 
 // Called when a boundary has captured something, before it begins again.

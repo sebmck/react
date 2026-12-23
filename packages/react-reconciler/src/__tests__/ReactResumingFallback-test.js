@@ -766,6 +766,36 @@ describe('ReactResumingFallback', () => {
       return <b>{label + id}</b>;
     }
 
+    it('keeps mounts under separate parents when a sync update suspends', async () => {
+      const root = ReactNoop.createRoot();
+      function App({show}) {
+        return (
+          <React.Suspense fallback="loading">
+            <section>{show && <Stateful label="left" />}</section>
+            <aside>{show && <Stateful label="right" />}</aside>
+            {show && <Data name="data" />}
+          </React.Suspense>
+        );
+      }
+      await act(() => root.render(<App show={false} />));
+      ReactNoop.flushSync(() => root.render(<App show={true} />));
+      expect(created).toBe(2);
+      // The sync render can't resume, but the retry can reuse both mounts.
+      await act(() => resolvers.data());
+      expect(created).toBe(2);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <section>
+            <b>left1</b>
+          </section>
+          <aside>
+            <b>right2</b>
+          </aside>
+          <i>data</i>
+        </>,
+      );
+    });
+
     it('renders what reads a context again if that changed', async () => {
       const Theme = React.createContext('light');
       const Themed = React.memo(function Themed() {
