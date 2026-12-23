@@ -223,7 +223,7 @@ Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in t
 
 ### Speedometer in Safari’s engine
 
-There’s no clear difference overall. 4 of 8 apps are faster, and the chat room is slower.
+There’s no clear difference overall. 4 of 8 apps are faster. The chat room takes longer, but one of its steps [doesn’t do the same work in both versions](#loading-older-messages-isnt-comparable-there).
 
 | App | React today | This branch | Difference in time | React today with itself |
 | --- | --- | --- | --- | --- |
@@ -237,7 +237,13 @@ There’s no clear difference overall. 4 of 8 apps are faster, and the chat room
 | TodoMVC with React | 82.8 ms | 76.3 ms | 🟢 7.9% less (2.6 to 13.0) | 2.5% |
 | **All of them** | **294 ms** | **285 ms** | **⚪ 2.8% less (-0.1 to 5.7)** | **2.1%** |
 
-Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are loading older messages in the chat room (73.4 to 84.2 ms, 15% more), changing the order of comments (87.3 to 96.7, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). We thought that creating many elements is slow there, because nearly all of these steps do that, but it's faster: with release 25, creating 1,000 rows takes 14% less time than with React today, and 5,000 rows 46% less. Only the first 100 may take a bit longer, and deleting 5,000 rows takes 5 to 7% longer. So we don't know the reason yet. It also isn't what React does to the page: in the chat room's three slower steps, it makes the same changes in the same order as React today. So it's our JavaScript, or what the browser does around it.
+Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are changing the order of comments (87.3 to 96.7 ms, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). These do the same work in both versions, and we don't know the reason yet. We thought that creating many elements is slow there, but it's faster: with release 25, creating 1,000 rows takes 14% less time than with React today, and 5,000 rows 46% less. Only the first 100 may take a bit longer, and deleting 5,000 rows takes 5 to 7% longer.
+
+#### Loading older messages isn’t comparable there
+
+We listed this step of the chat room as our largest loss in Safari’s engine, 15% more with release 23 and 11% with releases 25 and 26. That was wrong. The step scrolls to the top five times and then waits for the browser, not for React. By the time that it ends, this branch has rendered one more page of messages: it makes 5,988 changes to the page, and React today 4,630. So it does 29% more in 11% more time. In Chrome’s engine and Firefox, both make the same number of changes.
+
+The time of the whole chat room contains this step. With release 26, it’s 1.9% more (0.2 to 3.8), and scrolling and switching rooms show no clear difference anymore. Speedometer doesn’t check whether two versions do the same work in a step, so our next benchmarks count it for each one.
 
 ### What to know about Speedometer
 
