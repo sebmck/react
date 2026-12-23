@@ -6,7 +6,7 @@
 //
 //   node trace-start.js <build> [more builds]
 //
-//   ROUNDS=9, BUNDLER=webpack, INLINE=1   The same as in scenarios.js.
+//   ROUNDS=9, BUNDLER=webpack, INLINE=1, CPU=6   The same as in scenarios.js.
 //   SCENARIO=hydrate                      Or open, or first-click, which it is otherwise.
 
 const fs = require('fs');
@@ -18,6 +18,7 @@ const {bundleWithBuild, findBuilds, getMedian} = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 9);
 const SCENARIO = process.env.SCENARIO || 'first-click';
+const CPU = Number(process.env.CPU || 1);
 const TRACE = path.join(os.tmpdir(), `trace-start-${process.pid}.json`);
 
 const GROUPS = [
@@ -88,6 +89,21 @@ function readRun({traceEvents}, done) {
   if (evaluated) {
     add('(until the script starts)', evaluated.ts - from);
   }
+  const onOtherThreads = inPage.filter(
+    ({tid, ts, name}) =>
+      tid !== mark.tid &&
+      ts >= from &&
+      ts < to &&
+      /^v8\.parseOnBackground$/.test(name)
+  );
+  if (onOtherThreads.length > 0) {
+    const ends = onOtherThreads.map(({ts, dur}) => ts + dur);
+    add(
+      '(the other thread starts with the script)',
+      onOtherThreads[0].ts - from
+    );
+    add('(the other thread is done with the script)', Math.max(...ends) - from);
+  }
   result['(functions compiled when called)'] = events.filter(
     ({name}) => name === 'V8.CompileCode'
   ).length;
@@ -155,6 +171,10 @@ async function main() {
         )
       );
       await page.goto('http://app.test/');
+      if (CPU !== 1) {
+        const session = await page.context().newCDPSession(page);
+        await session.send('Emulation.setCPUThrottlingRate', {rate: CPU});
+      }
       await browser.startTracing(page, {
         path: TRACE,
         categories: [

@@ -339,6 +339,7 @@ async function recordEngine(app, action, folder) {
 }
 
 module.exports = {
+  withPage,
   TIMES,
   inParallel,
   measureCounts,
