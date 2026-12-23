@@ -7,8 +7,6 @@
  * @flow
  */
 
-import hasOwn from 'shared/hasOwn';
-
 const ATTRIBUTE_NAME_START_CHAR =
   ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD';
 export const ATTRIBUTE_NAME_CHAR: string =
@@ -18,23 +16,18 @@ const VALID_ATTRIBUTE_NAME_REGEX: RegExp = new RegExp(
   '^[' + ATTRIBUTE_NAME_START_CHAR + '][' + ATTRIBUTE_NAME_CHAR + ']*$',
 );
 
-const illegalAttributeNameCache: {[string]: boolean} = {};
-const validatedAttributeNameCache: {[string]: boolean} = {};
+const checkedNames: Map<string, boolean> = new Map();
 
 export default function isAttributeNameSafe(attributeName: string): boolean {
-  if (hasOwn(validatedAttributeNameCache, attributeName)) {
-    return true;
+  let isSafe = checkedNames.get(attributeName);
+  if (isSafe === undefined) {
+    isSafe = VALID_ATTRIBUTE_NAME_REGEX.test(attributeName);
+    checkedNames.set(attributeName, isSafe);
+    if (__DEV__) {
+      if (!isSafe) {
+        console.error('Invalid attribute name: `%s`', attributeName);
+      }
+    }
   }
-  if (hasOwn(illegalAttributeNameCache, attributeName)) {
-    return false;
-  }
-  if (VALID_ATTRIBUTE_NAME_REGEX.test(attributeName)) {
-    validatedAttributeNameCache[attributeName] = true;
-    return true;
-  }
-  illegalAttributeNameCache[attributeName] = true;
-  if (__DEV__) {
-    console.error('Invalid attribute name: `%s`', attributeName);
-  }
-  return false;
+  return isSafe;
 }

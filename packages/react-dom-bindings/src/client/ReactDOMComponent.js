@@ -409,6 +409,56 @@ function isTruthyValue(value: any): any {
   return value && typeof value !== 'function' && typeof value !== 'symbol';
 }
 
+// Built-in props that do anything else than to set the attribute with their name, or the one
+// that getAttributeAlias knows. A switch with all of these names would compare each other
+// prop with every one of them.
+const IgnoredProp = 0;
+const TabIndexProp = 1;
+const ControlProp = 2;
+const InputProp = 3;
+const SelectedProp = 4;
+const BooleanPropertyProp = 5;
+const AutoFocusProp = 6;
+const DataProp = 7;
+const SrcProp = 8;
+const HrefProp = 9;
+const ActionProp = 10;
+const EnumeratedProp = 11;
+const BooleanProp = 12;
+const OverloadedBooleanProp = 13;
+const NumberProp = 14;
+const XlinkHrefProp = 15;
+const XlinkProp = 16;
+const XmlProp = 17;
+
+const propKinds: Map<string, number> = new Map();
+// In the order of the numbers above.
+[
+  'suppressContentEditableWarning suppressHydrationWarning innerHTML innerText textContent ref',
+  'tabIndex',
+  'value defaultValue checked defaultChecked',
+  'name type',
+  'selected',
+  'multiple muted',
+  'autoFocus',
+  'data',
+  'src',
+  'href',
+  'action formAction',
+  'contentEditable spellCheck draggable autoReverse externalResourcesRequired focusable ' +
+    'preserveAlpha',
+  'credentialless inert allowFullScreen async autoPlay controls default defer disabled ' +
+    'disablePictureInPicture disableRemotePlayback formNoValidate hidden loop noModule ' +
+    'noValidate open playsInline readOnly required reversed scoped seamless itemScope',
+  'capture download',
+  'cols rows size span rowSpan start',
+  'xlinkHref',
+  'xlinkActuate xlinkArcrole xlinkRole xlinkShow xlinkTitle xlinkType',
+  'xmlBase xmlLang xmlSpace',
+].forEach((names, kind) =>
+  names.split(' ').forEach(name => propKinds.set(name, kind)),
+);
+
 // Sets a prop that has the same meaning on built-in and on custom elements.
 function setProp(
   domElement: Element,
@@ -419,6 +469,12 @@ function setProp(
   prevValue: mixed,
   isCustom: boolean,
 ): void {
+  if (key === 'className' && !isCustom) {
+    // Most elements have it.
+    setValueForKnownAttribute(domElement, 'class', value);
+    trackHostMutation();
+    return;
+  }
   switch (key) {
     case 'children': {
       if (value != null) {
@@ -486,47 +542,45 @@ function setProp(
       setValueForStyles(domElement, value, prevValue);
       return;
     }
-    case 'onClick':
-    case 'onMouseEnter':
-    case 'onMouseLeave':
-    case 'onPointerEnter':
-    case 'onPointerLeave':
-    case 'onScroll':
-    case 'onScrollEnd': {
-      if (value != null) {
-        if (__DEV__ && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
-        }
-        // It listens already if there was a handler before. Most handlers are new
-        // in every render.
-        if (prevValue == null) {
-          listenForEventProp(domElement, key);
-        }
-      }
-      return;
-    }
-    case 'suppressContentEditableWarning':
-    case 'suppressHydrationWarning':
-    case 'innerHTML':
-    case 'innerText':
-    case 'textContent':
-    case 'ref': {
-      // Noop
-      return;
-    }
     case 'popover':
       listenToNonDelegatedEvent('beforetoggle', domElement);
       listenToNonDelegatedEvent('toggle', domElement);
     // Fallthrough
     default: {
-      if (key[0] === 'o' && registrationNames[key] === true) {
-        // React listens to it already.
-        if (__DEV__ && value != null && typeof value !== 'function') {
-          warnForInvalidEventListener(key, value);
+      if (key[0] === 'o') {
+        switch (key) {
+          case 'onClick':
+          case 'onMouseEnter':
+          case 'onMouseLeave':
+          case 'onPointerEnter':
+          case 'onPointerLeave':
+          case 'onScroll':
+          case 'onScrollEnd': {
+            if (value != null) {
+              if (__DEV__ && typeof value !== 'function') {
+                warnForInvalidEventListener(key, value);
+              }
+              // It listens already if there was a handler before. Most handlers are new
+              // in every render.
+              if (prevValue == null) {
+                listenForEventProp(domElement, key);
+              }
+            }
+            return;
+          }
         }
-        return;
+        if (registrationNames[key] === true) {
+          // React listens to it already.
+          if (__DEV__ && value != null && typeof value !== 'function') {
+            warnForInvalidEventListener(key, value);
+          }
+          return;
+        }
       }
       if (isCustom && !registrationNames.hasOwnProperty(key)) {
+        if (propKinds.get(key) === IgnoredProp) {
+          return;
+        }
         setValueForPropertyOnCustomComponent(domElement, key, value);
         // We track mutations inside this call.
         return;
@@ -571,25 +625,17 @@ function setBuiltInProp(
   prevValue: mixed,
 ): void {
   let attributeName = key;
-  switch (key) {
-    // These are very common props and therefore are in the beginning of the switch.
-    // TODO: aria-label is a very common prop but allows booleans so is not like the others
-    // but should ideally go in this list too.
-    case 'className':
-      setValueForKnownAttribute(domElement, 'class', value);
-      trackHostMutation();
+  switch (propKinds.get(key)) {
+    case IgnoredProp:
       return;
-    case 'tabIndex':
+    case TabIndexProp:
       // This has to be case sensitive in SVG.
       setValueForKnownAttribute(domElement, 'tabindex', value);
       trackHostMutation();
       return;
     // The functions for each kind of form control set these together, after all
     // other props.
-    case 'value':
-    case 'defaultValue':
-    case 'checked':
-    case 'defaultChecked':
+    case ControlProp:
       if (
         tag === 'input' ||
         ((tag === 'select' || tag === 'textarea') &&
@@ -609,14 +655,13 @@ function setBuiltInProp(
         value = '' + (value as any);
       }
       break;
-    case 'name':
-    case 'type':
+    case InputProp:
       if (tag === 'input') {
         trackHostMutation();
         return;
       }
       break;
-    case 'selected':
+    case SelectedProp:
       if (tag !== 'option') {
         break;
       }
@@ -628,12 +673,11 @@ function setBuiltInProp(
       return;
     // Note: `option.selected` is not updated if `select.multiple` is
     // disabled with `removeAttribute`. We have special logic for handling this.
-    case 'multiple':
-    case 'muted':
+    case BooleanPropertyProp:
       (domElement as any)[key] = isTruthyValue(value);
       trackHostMutation();
       return;
-    case 'autoFocus': {
+    case AutoFocusProp: {
       // We polyfill it separately on the client during commit.
       // We could have excluded it in the property list instead of
       // adding a special case here, but then it wouldn't be emitted
@@ -643,12 +687,12 @@ function setBuiltInProp(
       return;
     }
     // These attributes accept URLs. These must not allow javascript: URLS.
-    case 'data':
+    case DataProp:
       if (tag !== 'object') {
         break;
       }
     // fallthrough
-    case 'src': {
+    case SrcProp: {
       if (enableSrcObject && typeof value === 'object' && value !== null) {
         // Some tags support object sources like Blob, File, MediaSource and MediaStream.
         if (tag === 'img' || tag === 'video' || tag === 'audio') {
@@ -686,7 +730,7 @@ function setBuiltInProp(
       }
       // Fallthrough
     }
-    case 'href': {
+    case HrefProp: {
       if (
         value === '' &&
         // <a href=""> is fine for "reload" links.
@@ -717,8 +761,7 @@ function setBuiltInProp(
       setURLAttribute(domElement, key, value);
       return;
     }
-    case 'action':
-    case 'formAction': {
+    case ActionProp: {
       // TODO: Consider moving these special cases to the form, input and button tags.
       if (__DEV__) {
         validateFormActionInDevelopment(tag, key, value, props);
@@ -744,60 +787,18 @@ function setBuiltInProp(
         // The regular diffing doesn't apply since we compare against the previous props.
         // Instead, we need to force them to be set to whatever they should be now.
         // This would be a lot cleaner if we did this whole fork in the per-tag approach.
-        if (key === 'formAction') {
-          if (tag !== 'input') {
-            // Setting the name here isn't completely safe for inputs if this is switching
-            // to become a radio button. In that case we let the tag based override take
-            // control.
-            setBuiltInProp(domElement, tag, 'name', props.name, props, null);
-          }
-          setBuiltInProp(
-            domElement,
-            tag,
-            'formEncType',
-            props.formEncType,
-            props,
-            null,
-          );
-          setBuiltInProp(
-            domElement,
-            tag,
-            'formMethod',
-            props.formMethod,
-            props,
-            null,
-          );
-          setBuiltInProp(
-            domElement,
-            tag,
-            'formTarget',
-            props.formTarget,
-            props,
-            null,
-          );
-        } else {
-          setBuiltInProp(
-            domElement,
-            tag,
-            'encType',
-            props.encType,
-            props,
-            null,
-          );
-          setBuiltInProp(domElement, tag, 'method', props.method, props, null);
-          setBuiltInProp(domElement, tag, 'target', props.target, props, null);
-        }
+        // An input sets its name itself, because it could be a radio button now.
+        (key === 'action'
+          ? ['encType', 'method', 'target']
+          : ['name', 'formEncType', 'formMethod', 'formTarget']
+        ).forEach(name =>
+          setBuiltInProp(domElement, tag, name, props[name], props, null),
+        );
       }
       setURLAttribute(domElement, key, value);
       return;
     }
-    case 'contentEditable':
-    case 'spellCheck':
-    case 'draggable':
-    case 'autoReverse':
-    case 'externalResourcesRequired':
-    case 'focusable':
-    case 'preserveAlpha': {
+    case EnumeratedProp: {
       // Booleanish String
       // These are "enumerated" attributes that accept "true" and "false".
       // In React, we let users pass `true` and `false` even though technically
@@ -809,11 +810,13 @@ function setBuiltInProp(
       }
       break;
     }
-    // Boolean
-    case 'credentialless':
-    case 'inert': {
+    case BooleanProp: {
       if (__DEV__) {
-        if (value === '' && !didWarnForNewBooleanPropsWithEmptyValue[key]) {
+        if (
+          value === '' &&
+          (key === 'inert' || key === 'credentialless') &&
+          !didWarnForNewBooleanPropsWithEmptyValue[key]
+        ) {
           didWarnForNewBooleanPropsWithEmptyValue[key] = true;
           console.error(
             'Received an empty string for a boolean attribute `%s`. ' +
@@ -824,36 +827,10 @@ function setBuiltInProp(
           );
         }
       }
-    }
-    // Fallthrough for boolean props that don't have a warning for empty strings.
-    case 'allowFullScreen':
-    case 'async':
-    case 'autoPlay':
-    case 'controls':
-    case 'default':
-    case 'defer':
-    case 'disabled':
-    case 'disablePictureInPicture':
-    case 'disableRemotePlayback':
-    case 'formNoValidate':
-    case 'hidden':
-    case 'loop':
-    case 'noModule':
-    case 'noValidate':
-    case 'open':
-    case 'playsInline':
-    case 'readOnly':
-    case 'required':
-    case 'reversed':
-    case 'scoped':
-    case 'seamless':
-    case 'itemScope': {
       value = isTruthyValue(value) ? '' : null;
       break;
     }
-    // Overloaded Boolean
-    case 'capture':
-    case 'download': {
+    case OverloadedBooleanProp: {
       // An attribute that can be used as a flag as well as with a value.
       // When true, it should be present (set either to an empty string or its name).
       // When false, it should be omitted.
@@ -863,12 +840,7 @@ function setBuiltInProp(
       }
       break;
     }
-    case 'cols':
-    case 'rows':
-    case 'size':
-    case 'span':
-    case 'rowSpan':
-    case 'start': {
+    case NumberProp: {
       // These are HTML attributes that must be numbers, and positive ones except
       // for the last two.
       if (
@@ -881,15 +853,10 @@ function setBuiltInProp(
       }
       break;
     }
-    case 'xlinkHref':
+    case XlinkHrefProp:
       setURLAttribute(domElement, key, value);
       return;
-    case 'xlinkActuate':
-    case 'xlinkArcrole':
-    case 'xlinkRole':
-    case 'xlinkShow':
-    case 'xlinkTitle':
-    case 'xlinkType':
+    case XlinkProp:
       setValueForNamespacedAttribute(
         domElement,
         xlinkNamespace,
@@ -898,9 +865,7 @@ function setBuiltInProp(
       );
       trackHostMutation();
       return;
-    case 'xmlBase':
-    case 'xmlLang':
-    case 'xmlSpace':
+    case XmlProp:
       setValueForNamespacedAttribute(
         domElement,
         xmlNamespace,
@@ -909,24 +874,15 @@ function setBuiltInProp(
       );
       trackHostMutation();
       return;
-    // Properties that should not be allowed on custom elements.
-    case 'is': {
+    default:
       if (__DEV__) {
-        if (prevValue != null) {
+        if (key === 'is' && prevValue != null) {
           console.error(
             'Cannot update the "is" prop after it has been initialized.',
           );
         }
-      }
-      // TODO: We shouldn't actually set this attribute, because we've already
-      // passed it to createElement. We don't also need the attribute.
-      // However, our tests currently query for it so it's plausible someone
-      // else does too so it's break.
-      break;
-    }
-    case 'popoverTarget':
-      if (__DEV__) {
         if (
+          key === 'popoverTarget' &&
           !didWarnPopoverTargetObject &&
           value != null &&
           typeof value === 'object'
@@ -938,8 +894,6 @@ function setBuiltInProp(
           );
         }
       }
-      break;
-    default:
       attributeName = getAttributeAlias(key);
   }
   setValueForAttribute(domElement, attributeName, value);
@@ -998,70 +952,53 @@ function listenForEventProp(domElement: Element, key: string): void {
   }
 }
 
+const voidElements: Set<string> = new Set(
+  (
+    'area base br col embed hr img input keygen link menuitem meta param source track ' +
+    'wbr'
+  ).split(' '),
+);
+
 function validateNoContent(tag: string): void {
-  switch (tag) {
-    case 'area':
-    case 'base':
-    case 'br':
-    case 'col':
-    case 'embed':
-    case 'hr':
-    case 'img':
-    case 'input':
-    case 'keygen':
-    case 'link':
-    case 'menuitem':
-    case 'meta':
-    case 'param':
-    case 'source':
-    case 'track':
-    case 'wbr':
-      // TODO: Can we make this a DEV warning to avoid this deny list?
-      throw new Error(
-        `${tag} is a void element tag and must neither have \`children\` nor ` +
-          'use `dangerouslySetInnerHTML`.',
-      );
+  if (voidElements.has(tag)) {
+    // TODO: Can we make this a DEV warning to avoid this deny list?
+    throw new Error(
+      `${tag} is a void element tag and must neither have \`children\` nor ` +
+        'use `dangerouslySetInnerHTML`.',
+    );
   }
 }
 
-// Sets everything that's different from the last props. An element that's new
-// has none.
+// Sets everything that's different from the last props.
 function setChangedProps(
   domElement: Element,
   tag: string,
-  lastProps: null | Object,
+  lastProps: Object,
   nextProps: Object,
 ): void {
   const isCustom = isCustomElement(tag, nextProps);
-  if (lastProps !== null) {
-    for (const propKey in lastProps) {
-      const lastProp = lastProps[propKey];
-      if (
-        (isCustom ? lastProp !== undefined : lastProp != null) &&
-        lastProps.hasOwnProperty(propKey) &&
-        !nextProps.hasOwnProperty(propKey)
-      ) {
-        setProp(
-          domElement,
-          tag,
-          propKey,
-          // Only custom elements can tell these apart.
-          isCustom ? undefined : null,
-          nextProps,
-          lastProp,
-          isCustom,
-        );
-      }
+  for (const propKey in lastProps) {
+    const lastProp = lastProps[propKey];
+    if (
+      (isCustom ? lastProp !== undefined : lastProp != null) &&
+      lastProps.hasOwnProperty(propKey) &&
+      !nextProps.hasOwnProperty(propKey)
+    ) {
+      setProp(
+        domElement,
+        tag,
+        propKey,
+        // Only custom elements can tell these apart.
+        isCustom ? undefined : null,
+        nextProps,
+        lastProp,
+        isCustom,
+      );
     }
   }
-  const isNewImage = lastProps === null && tag === 'img';
   for (const propKey in nextProps) {
-    if (isNewImage && (propKey === 'src' || propKey === 'srcSet')) {
-      // setInitialImageSource sets these last.
-      continue;
-    }
     const nextProp = nextProps[propKey];
-    const lastProp = lastProps === null ? undefined : lastProps[propKey];
+    const lastProp = lastProps[propKey];
     if (
       nextProp !== lastProp &&
       (isCustom || nextProp != null || lastProp != null) &&
@@ -1077,9 +1014,6 @@ function setChangedProps(
         isCustom,
       );
     }
-  }
-  if (isCustom && lastProps === null) {
-    waitForDefinition(domElement);
   }
 }
 
@@ -1136,7 +1070,21 @@ export function setInitialProperties(
 
   // TODO: Make sure that we check isMounted before firing any of these events.
   listenToNonDelegatedEventsOfTag(tag, domElement);
-  setChangedProps(domElement, tag, null, props);
+  const isCustom = isCustomElement(tag, props);
+  for (const propKey in props) {
+    const prop = props[propKey];
+    if (
+      (isCustom ? prop !== undefined : prop != null) &&
+      props.hasOwnProperty(propKey) &&
+      // setInitialImageSource sets these last.
+      (tag !== 'img' || (propKey !== 'src' && propKey !== 'srcSet'))
+    ) {
+      setProp(domElement, tag, propKey, prop, props, undefined, isCustom);
+    }
+  }
+  if (isCustom) {
+    waitForDefinition(domElement);
+  }
   if (__DEV__) {
     validateControlInDevelopment(domElement, tag, props);
   }

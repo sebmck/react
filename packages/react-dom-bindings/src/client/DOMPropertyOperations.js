@@ -104,15 +104,12 @@ export function getValueForAttributeOnCustomComponent(
 
 // Attributes with any other value are removed.
 export function isAttributeValue(value: mixed): boolean {
-  switch (typeof value) {
-    case 'undefined':
-    case 'function':
-    case 'symbol':
-    case 'boolean':
-      return false;
-    default:
-      return value !== null;
-  }
+  return (
+    value != null &&
+    typeof value !== 'boolean' &&
+    typeof value !== 'function' &&
+    typeof value !== 'symbol'
+  );
 }
 
 export function setValueForAttribute(
