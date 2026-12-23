@@ -1478,6 +1478,444 @@ const cases = {
       ],
     },
   },
+  'components that compare their props': {
+    'gives them a new number': {
+      create(onStep) {
+        const Show = ({value}) => <i>{String(value)}</i>;
+        const MemoShow = memo(Show);
+        class PureShow extends React.PureComponent {
+          render() {
+            return <b>{String(this.props.value)}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <MemoShow value={step} />
+              <PureShow value={step} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>1</i><b>1</b></p>',
+        '<p><i>2</i><b>2</b></p>',
+        '<p><i>3</i><b>3</b></p>',
+      ],
+    },
+    'gives them zero, minus zero, NaN and NaN again': {
+      create(onStep) {
+        const Show = ({value}) => (
+          <i>{Object.is(value, -0) ? '-0' : String(value)}</i>
+        );
+        const MemoShow = memo(Show);
+        class PureShow extends React.PureComponent {
+          render() {
+            const {value} = this.props;
+            return <b>{Object.is(value, -0) ? '-0' : String(value)}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          const value = [0, -0, NaN, NaN][step];
+          return (
+            <p>
+              <MemoShow value={value} />
+              <PureShow value={value} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>-0</i><b>-0</b></p>',
+        '<p><i>NaN</i><b>NaN</b></p>',
+        '<p><i>NaN</i><b>NaN</b></p>',
+      ],
+    },
+    'gives them another kind of nothing': {
+      create(onStep) {
+        const Show = ({value}) => <i>{String(value)}</i>;
+        const MemoShow = memo(Show);
+        class PureShow extends React.PureComponent {
+          render() {
+            return <b>{String(this.props.value)}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <MemoShow value={[null, undefined, false, ''][step]} />
+              <PureShow value={[null, undefined, false, ''][step]} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>null</i><b>null</b></p>',
+        '<p><i>undefined</i><b>undefined</b></p>',
+        '<p><i>false</i><b>false</b></p>',
+        '<p><i></i><b></b></p>',
+      ],
+    },
+    'leaves a prop out every other time': {
+      create(onStep) {
+        const Show = ({value}) => <i>{String(value)}</i>;
+        const MemoShow = memo(Show);
+        class PureShow extends React.PureComponent {
+          render() {
+            return <b>{String(this.props.value)}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          const props = step % 2 ? {} : {value: step};
+          return (
+            <p>
+              <MemoShow {...props} />
+              <PureShow {...props} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>undefined</i><b>undefined</b></p>',
+        '<p><i>2</i><b>2</b></p>',
+        '<p><i>undefined</i><b>undefined</b></p>',
+      ],
+    },
+    'gives them another prop instead': {
+      create(onStep) {
+        const Keys = props => (
+          <i>{Object.keys(props).join() + props.a + props.b}</i>
+        );
+        const MemoKeys = memo(Keys);
+        class PureKeys extends React.PureComponent {
+          render() {
+            return (
+              <b>
+                {Object.keys(this.props).join() + this.props.a + this.props.b}
+              </b>
+            );
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          const props =
+            step % 2 ? {a: undefined, b: step} : {a: step, c: undefined};
+          return (
+            <p>
+              <MemoKeys {...props} />
+              <PureKeys {...props} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>a,c0undefined</i><b>a,c0undefined</b></p>',
+        '<p><i>a,bundefined1</i><b>a,bundefined1</b></p>',
+        '<p><i>a,c2undefined</i><b>a,c2undefined</b></p>',
+        '<p><i>a,bundefined3</i><b>a,bundefined3</b></p>',
+      ],
+    },
+    'gives them a new object each time': {
+      create(onStep) {
+        const MemoList = memo(({data}) => <i>{data.n}</i>);
+        class PureList extends React.PureComponent {
+          render() {
+            return <b>{this.props.data.n}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <MemoList data={{n: step}} />
+              <PureList data={{n: step}} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>1</i><b>1</b></p>',
+        '<p><i>2</i><b>2</b></p>',
+        '<p><i>3</i><b>3</b></p>',
+      ],
+    },
+    'gives them an object that changed, and then a copy': {
+      create(onStep) {
+        const MemoList = memo(({data}) => <i>{data.n}</i>);
+        class PureList extends React.PureComponent {
+          render() {
+            return <b>{this.props.data.n}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          const data = useKept(() => ({n: 0}));
+          onStep(n => {
+            data.n = n;
+            setStep(n);
+          });
+          const value = step === 3 ? {...data} : data;
+          return (
+            <p>
+              <MemoList data={value} />
+              <PureList data={value} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>3</i><b>3</b></p>',
+      ],
+    },
+    'gives them a function that reads new state': {
+      create(onStep) {
+        const MemoCall = memo(({read}) => <i>{read()}</i>);
+        class PureCall extends React.PureComponent {
+          render() {
+            return <b>{this.props.read()}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          const read = () => step;
+          return (
+            <p>
+              <MemoCall read={read} />
+              <PureCall read={read} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0</i><b>0</b></p>',
+        '<p><i>1</i><b>1</b></p>',
+        '<p><i>2</i><b>2</b></p>',
+        '<p><i>3</i><b>3</b></p>',
+      ],
+    },
+    'gives them other children': {
+      create(onStep) {
+        const MemoBox = memo(({children}) => <span>{children}</span>);
+        class PureBox extends React.PureComponent {
+          render() {
+            return <b>{this.props.children}</b>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <MemoBox>
+                <i>{step}</i>
+              </MemoBox>
+              <PureBox>{step}</PureBox>
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><span><i>0</i></span><b>0</b></p>',
+        '<p><span><i>1</i></span><b>1</b></p>',
+        '<p><span><i>2</i></span><b>2</b></p>',
+        '<p><span><i>3</i></span><b>3</b></p>',
+      ],
+    },
+    'has a comparison that forgets a prop': {
+      create(onStep) {
+        const Pair = ({a, b}) => <i>{a + '/' + b}</i>;
+        const Forgets = memo(Pair, (previous, next) => previous.a === next.a);
+        const AlwaysNew = memo(Pair, () => false);
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <Forgets a={step >> 1} b={step} />
+              <AlwaysNew a={0} b={step} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0/0</i><i>0/0</i></p>',
+        '<p><i>0/0</i><i>0/1</i></p>',
+        '<p><i>1/2</i><i>0/2</i></p>',
+        '<p><i>1/2</i><i>0/3</i></p>',
+      ],
+    },
+    'has a comparison that is the wrong way around': {
+      create(onStep) {
+        const Wrong = memo(
+          ({value}) => <Counter n={value} />,
+          (previous, next) => previous.value !== next.value,
+        );
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <Wrong value={step >> 1} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><b>0#1</b></p>',
+        '<p><b>0#1</b></p>',
+        '<p><b>0#1</b></p>',
+        '<p><b>0#1</b></p>',
+      ],
+    },
+    'has a shouldComponentUpdate that forgets a prop': {
+      create(onStep) {
+        class Forgets extends React.Component {
+          shouldComponentUpdate(next) {
+            return next.a !== this.props.a;
+          }
+          render() {
+            return <i>{this.props.a + '/' + this.props.b}</i>;
+          }
+        }
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <Forgets a={step >> 1} b={step} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i>0/0</i></p>',
+        '<p><i>0/0</i></p>',
+        '<p><i>1/2</i></p>',
+        '<p><i>1/2</i></p>',
+      ],
+    },
+    'has a shouldComponentUpdate that skips, and reads the props later': {
+      create(onStep) {
+        class Skips extends React.Component {
+          shouldComponentUpdate(next) {
+            skipped.push(this.props.value + '>' + next.value);
+            return next.value === 3;
+          }
+          render() {
+            return <i>{skipped.join() + ' ' + this.props.value}</i>;
+          }
+        }
+        const skipped = [];
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <p>
+              <Skips value={step} />
+            </p>
+          );
+        };
+      },
+      expected: [
+        '<p><i> 0</i></p>',
+        '<p><i> 0</i></p>',
+        '<p><i> 0</i></p>',
+        '<p><i>0&gt;1,1&gt;2,2&gt;3 3</i></p>',
+      ],
+    },
+    'sets the same and other state in a PureComponent': {
+      create(onStep) {
+        return class App extends React.PureComponent {
+          state = {a: 0, b: 0};
+          render() {
+            onStep(n => this.setState(n === 2 ? {a: 1} : {a: 1, b: n}));
+            return <i>{this.state.a + '/' + this.state.b}</i>;
+          }
+        };
+      },
+      expected: ['<i>0/0</i>', '<i>1/1</i>', '<i>1/1</i>', '<i>1/3</i>'],
+    },
+    'changes a PureComponent state in place and sets it': {
+      create(onStep) {
+        return class App extends React.PureComponent {
+          state = {data: {n: 0}};
+          render() {
+            onStep(n => {
+              const {data} = this.state;
+              data.n = n;
+              this.setState({data: n === 3 ? {...data} : data});
+            });
+            return <i>{this.state.data.n}</i>;
+          }
+        };
+      },
+      expected: ['<i>0</i>', '<i>0</i>', '<i>0</i>', '<i>3</i>'],
+      // Only its parent makes it render again.
+      expectedWithParent: ['<i>0</i>', '<i>1</i>', '<i>2</i>', '<i>3</i>'],
+    },
+    'puts the same key on other props': {
+      create(onStep) {
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          return (
+            <ul>
+              {[0, 1].map(n => (
+                <MemoCounter key={n} n={n === step % 2 ? 'x' : step} />
+              ))}
+            </ul>
+          );
+        };
+      },
+      expected: [
+        '<ul><b>x#1</b><b>0#2</b></ul>',
+        '<ul><b>1#1</b><b>x#2</b></ul>',
+        '<ul><b>x#1</b><b>2#2</b></ul>',
+        '<ul><b>3#1</b><b>x#2</b></ul>',
+      ],
+    },
+    'moves components that get other props': {
+      create(onStep) {
+        return function App() {
+          const [step, setStep] = useState(0);
+          onStep(setStep);
+          const names = ['a', 'b', 'c'];
+          return (
+            <ul>
+              {names.map((_, i) => {
+                const name = names[(i + step) % 3];
+                return <MemoCounter key={name} n={name + step} />;
+              })}
+            </ul>
+          );
+        };
+      },
+      expected: [
+        '<ul><b>a0#1</b><b>b0#2</b><b>c0#3</b></ul>',
+        '<ul><b>b1#2</b><b>c1#3</b><b>a1#1</b></ul>',
+        '<ul><b>c2#3</b><b>a2#1</b><b>b2#2</b></ul>',
+        '<ul><b>a3#1</b><b>b3#2</b><b>c3#3</b></ul>',
+      ],
+    },
+  },
   'the page': {
     'adds a node at the end': {
       create(onStep) {
