@@ -186,15 +186,15 @@ describe('ReactDOMReleasesMemory', () => {
           section[
             Object.keys(section).find(key => key.startsWith('__reactFiber'))
           ];
-        const props = fiber.memoizedProps;
-        expect(props.title).toBe(i);
+        const props = getFieldName(fiber, 'memoizedProps');
+        expect(fiber[props].title).toBe(i);
         log.length = 0;
         await act(() => show(0));
         expect(container.innerHTML).toBe('<div></div>');
         expect(log).toEqual(hasEffect ? ['cleanup ' + i] : []);
         // React lets go of it, also if the root has nothing to commit after that.
         expect(fiber.child).toBe(null);
-        expect(fiber.memoizedProps).toBe(null);
+        expect(fiber[props]).toBe(null);
       }
     });
   });

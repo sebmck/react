@@ -3705,8 +3705,9 @@ describe('ReactDOMDirectUpdates', () => {
         main[Object.keys(main).find(name => name.startsWith('__reactFiber'))];
       const other = fiber.child;
       let reads = 0;
-      const {childLanes} = other;
-      Object.defineProperty(other, 'childLanes', {
+      const name = getFieldName(other, 'childLanes');
+      const childLanes = other[name];
+      Object.defineProperty(other, name, {
         get() {
           reads++;
           return childLanes;
