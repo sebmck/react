@@ -659,6 +659,74 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.querySelector('b')).toBe(inner);
   });
 
+  it('keeps renders and effect order when a chain adds a boundary', async () => {
+    let setCount;
+    function Nested({depth, value, ref}) {
+      Scheduler.log('render ' + depth);
+      React.useLayoutEffect(() => {
+        Scheduler.log('layout ' + depth);
+      });
+      const [count, set] = React.useState(0);
+      if (depth === 0) {
+        setCount = set;
+        const child = <b ref={ref}>{value + count}</b>;
+        return value === 2 ? <React.Suspense>{child}</React.Suspense> : child;
+      }
+      return <Nested depth={depth - 1} value={value} ref={ref} />;
+    }
+    const refs = [React.createRef(), React.createRef()];
+    const log = [
+      'render 2',
+      'render 1',
+      'render 0',
+      'layout 0',
+      'layout 1',
+      'layout 2',
+    ];
+    await mount(
+      value => <Nested depth={2} value={value} ref={refs[value % 2]} />,
+      0,
+    );
+    assertLog(log);
+    const first = refs[0].current;
+    await act(() => {
+      setCount(3);
+      setApp(1);
+    });
+    assertLog(log);
+    expect(refs[0].current).toBe(null);
+    expect(refs[1].current).toBe(first);
+    expect(first.textContent).toBe('4');
+    // Add a boundary while preserving the order of the layout effects.
+    await act(() => setApp(2));
+    assertLog(log);
+    expect(refs[1].current).toBe(null);
+    expect(refs[0].current.textContent).toBe('5');
+  });
+
+  it('renders each component once in a deep chain of children', async () => {
+    let renders = 0;
+    function Child({depth, value}) {
+      renders++;
+      return depth === 0 ? (
+        <b>{value}</b>
+      ) : (
+        <Child depth={depth - 1} value={value} />
+      );
+    }
+    await mount(value => <Child depth={125} value={value} />, 'a');
+    const first = container.firstChild;
+    const values = ['b', 'c'];
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      renders = 0;
+      await act(() => setApp(value));
+      expect(renders).toBe(126);
+      expect(container.firstChild).toBe(first);
+      expect(container.textContent).toBe(value);
+    }
+  });
+
   it('updates a component that returns something else', async () => {
     const outputs = {
       nothing: null,
@@ -2159,6 +2227,24 @@ describe('ReactDOMEarlyRender', () => {
     // The ones before the pause aren't called again.
     await waitForAll(['b2', 'b3', 'b4']);
     expect(container.textContent).toBe('b0b1b2b3b4');
+  });
+
+  it('pauses between nested components without repeating their renders', async () => {
+    function Nested({depth, value}) {
+      Scheduler.log(value + depth);
+      return depth === 0 ? (
+        <b>{value}</b>
+      ) : (
+        <Nested depth={depth - 1} value={value} />
+      );
+    }
+    await mount(value => <Nested depth={3} value={value} />, 'a');
+    assertLog(['a3', 'a2', 'a1', 'a0']);
+    React.startTransition(() => setApp('b'));
+    await waitFor(['b3', 'b2']);
+    expect(container.textContent).toBe('a');
+    await waitForAll(['b1', 'b0']);
+    expect(container.textContent).toBe('b');
   });
 
   it('continues a paused render after a component in it was removed', async () => {
