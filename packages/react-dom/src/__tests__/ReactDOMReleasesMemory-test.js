@@ -675,6 +675,61 @@ describe('ReactDOMReleasesMemory', () => {
     ]);
   });
 
+  // In development, something else still has the promise.
+  (__DEV__ ? ['an error'] : ['an error', 'a promise']).forEach(kind => {
+    it(`releases ${kind} that a component threw in its own update`, async () => {
+      require('v8').setFlagsFromString('--expose_gc');
+      const collectGarbage = require('vm').runInNewContext('gc');
+      const {setImmediate} = require('timers');
+      let thrown = null;
+      let update;
+      const Child = () => {
+        const [isWaiting, setWaiting] = React.useState(false);
+        update = setWaiting;
+        if (isWaiting) {
+          if (kind === 'an error') {
+            thrown = thrown || new Error('expected');
+            throw thrown;
+          }
+          thrown = thrown || new Promise(() => {});
+          React.use(thrown);
+        }
+        return <i>child</i>;
+      };
+      class Catches extends React.Component {
+        state = {hasFailed: false};
+        static getDerivedStateFromError() {
+          return {hasFailed: true};
+        }
+        render() {
+          return this.state.hasFailed ? 'failed' : this.props.children;
+        }
+      }
+      const root = ReactDOMClient.createRoot(container, {onCaughtError() {}});
+      await act(() =>
+        root.render(
+          <main>
+            <Catches>
+              <React.Suspense fallback="waits">
+                <Child />
+              </React.Suspense>
+            </Catches>
+          </main>,
+        ),
+      );
+      await act(() => update(true));
+      expect(container.textContent).toMatch(/failed|waits/);
+      await act(() => root.unmount());
+      const ref = new WeakRef(thrown);
+      thrown = update = null;
+      for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        collectGarbage();
+      }
+      expect(ref.deref()).toBe(undefined);
+    });
+  });
+
   it('releases what mounted next to something that suspended once the boundary is gone', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
