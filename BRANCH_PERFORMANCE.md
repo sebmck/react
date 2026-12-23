@@ -247,6 +247,8 @@ The time of the whole chat room contains this step. With release 26, it’s 1.9%
 
 ### What to know about Speedometer
 
+- **Both versions do the same work in all other steps.** We counted the changes to the page in all 38 steps of these 8 apps with release 26, in three browsers. Loading older messages in Safari’s engine is the only one where they differ every time.
+- **The news site and Stormbox vary by themselves.** Their steps don’t wait for the app, so how much happens within one changes from run to run, by up to 45% with the same version. Small differences there mean nothing.
 - **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn’t run with React today either.
 - **react-redux was slower before:** with release 19, its two apps took 12 and 9% longer than with React today.
 - **You can’t compare the score with others.** It’s 6.07 in Chrome’s engine, 4.08 in Firefox and 3.52 in Safari’s engine, and 5.81, 3.71 and 3.42 with React today. That’s only for these eight apps, on a server without a screen.
