@@ -590,6 +590,129 @@ describe('EnterLeaveEventPlugin', () => {
     expect(log).toEqual(['over', 'enter']);
   });
 
+  it('enters a parent once if an element is removed that hydrated because of the mouse', async () => {
+    const log = [];
+    const never = new Promise(() => {});
+    let isClient = false;
+    const Late = () => {
+      if (isClient) {
+        React.use(never);
+      }
+      return <i>late</i>;
+    };
+    const late = (
+      <React.Suspense>
+        <Late />
+      </React.Suspense>
+    );
+    let setRemoved;
+    const Removable = () => {
+      const [isRemoved, set] = React.useState(false);
+      setRemoved = set;
+      return isRemoved ? null : <b>content</b>;
+    };
+    const app = (
+      <div
+        onMouseEnter={() => log.push('enter')}
+        onMouseLeave={() => log.push('leave')}>
+        <React.Suspense>
+          <Removable />
+        </React.Suspense>
+        {late}
+        <u>other</u>
+      </div>
+    );
+    const ReactDOMServer = require('react-dom/server');
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    isClient = true;
+    const dispatch = (type, target, relatedTarget) =>
+      target.dispatchEvent(
+        new MouseEvent(type, {bubbles: true, cancelable: true, relatedTarget}),
+      );
+    await act(async () => {
+      ReactDOMClient.hydrateRoot(container, app);
+      // Nothing is hydrated yet, so React replays this once it is.
+      dispatch('mouseover', container.querySelector('b'), document.body);
+    });
+    expect(log).toEqual(['enter']);
+
+    await act(() => setRemoved(true));
+    expect(container.querySelector('b')).toBe(null);
+    const waiting = container.querySelector('i');
+    const other = container.querySelector('u');
+    await act(() => dispatch('mouseover', waiting, null));
+    await act(() => {
+      dispatch('mouseout', waiting, other);
+      dispatch('mouseover', other, waiting);
+    });
+    expect(log).toEqual(['enter']);
+    await act(() => dispatch('mouseout', other, document.body));
+    expect(log).toEqual(['enter', 'leave']);
+  });
+
+  it('enters a parent once if the mouse gets from a removed element to what is not hydrated yet', async () => {
+    const log = [];
+    let resolve;
+    const promise = new Promise(r => {
+      resolve = r;
+    });
+    let isClient = false;
+    const Late = () => {
+      if (isClient) {
+        React.use(promise);
+      }
+      return <i>late</i>;
+    };
+    const late = (
+      <React.Suspense>
+        <Late />
+      </React.Suspense>
+    );
+    let setRemoved;
+    const App = () => {
+      const [isRemoved, set] = React.useState(false);
+      setRemoved = set;
+      return (
+        <div
+          onMouseEnter={() => log.push('enter')}
+          onMouseLeave={() => log.push('leave')}>
+          {isRemoved ? null : <b>content</b>}
+          {late}
+          <u>other</u>
+        </div>
+      );
+    };
+    const ReactDOMServer = require('react-dom/server');
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    isClient = true;
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    const dispatch = (type, target, relatedTarget) =>
+      target.dispatchEvent(
+        new MouseEvent(type, {bubbles: true, cancelable: true, relatedTarget}),
+      );
+    await act(() =>
+      dispatch('mouseover', container.querySelector('b'), document.body),
+    );
+    expect(log).toEqual(['enter']);
+
+    await act(() => setRemoved(true));
+    const waiting = container.querySelector('i');
+    const other = container.querySelector('u');
+    await act(() => dispatch('mouseover', waiting, null));
+    // Now it hydrates, and React replays the event.
+    await act(() => resolve());
+    expect(container.querySelector('i')).toBe(waiting);
+    expect(log).toEqual(['enter']);
+    await act(() => {
+      dispatch('mouseout', waiting, other);
+      dispatch('mouseover', other, waiting);
+    });
+    await act(() => dispatch('mouseout', other, document.body));
+    expect(log).toEqual(['enter', 'leave']);
+  });
+
   it('does not leave what is around a shadow root when the mouse moves into a root inside', async () => {
     const log = [];
     const listen = name => ({

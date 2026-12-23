@@ -152,7 +152,11 @@ function extractEvents(
   // Where an over event without an out event came from.
   let overFrom: null | Fiber = null;
 
-  if (isOverEvent && !isReplayingEvent(nativeEvent)) {
+  if (isOverEvent && isReplayingEvent(nativeEvent)) {
+    // The element wasn't hydrated when the mouse got there. From now on, it's what the
+    // mouse was over last. What was that before can have been removed.
+    overFrom = getParentOfRemoved(getMoveBefore(eventTypePrefix, nativeEvent));
+  } else if (isOverEvent) {
     // If this is an over event with a target, we might have already dispatched
     // the event in the out event of the other target. If this is replayed,
     // then it's because we couldn't dispatch against this target previously
