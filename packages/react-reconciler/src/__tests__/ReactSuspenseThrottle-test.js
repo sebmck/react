@@ -259,6 +259,62 @@ describe('ReactSuspenseThrottle', () => {
   });
 
   // @gate enableSuspenseThrottleConfig && alwaysThrottleRetries
+  it('reveals a sibling before one that has an error and still has to wait', async () => {
+    class ErrorBoundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error === null
+          ? this.props.children
+          : this.state.error.message;
+      }
+    }
+    function Throws() {
+      readText('A');
+      throw new Error('Error in A');
+    }
+    const root = ReactNoop.createRoot();
+    root.render(
+      <>
+        <Suspense unstable_throttle={1000} fallback="Loading A...">
+          <ErrorBoundary>
+            <Throws />
+          </ErrorBoundary>
+        </Suspense>
+        <Suspense unstable_throttle={300} fallback="Loading B...">
+          <ErrorBoundary>
+            <AsyncText text="B" />
+            <Throws />
+          </ErrorBoundary>
+        </Suspense>
+      </>,
+    );
+    await waitForAll([
+      'Suspend! [A]',
+      'Suspend! [B]',
+      'Suspend! [A]',
+      'Suspend! [B]',
+      'Suspend! [A]',
+    ]);
+    advanceTimers(400);
+    resolveText('A');
+    resolveText('B');
+    // It used to render again and again here, until A was due.
+    for (let i = 0; i < 10; i++) {
+      await null;
+    }
+    Scheduler.unstable_flushAllWithoutAsserting();
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('Loading A...Error in A');
+
+    advanceTimers(600);
+    await waitForAll([]);
+    expect(root).toMatchRenderedOutput('Error in AError in A');
+  });
+
+  // @gate enableSuspenseThrottleConfig && alwaysThrottleRetries
   it('reveals an unconfigured sibling according to the root throttle', async () => {
     // B uses the root's 1000ms throttle. A has its own 300ms throttle.
     const root = ReactNoop.createRoot({unstable_suspenseThrottle: 1000});

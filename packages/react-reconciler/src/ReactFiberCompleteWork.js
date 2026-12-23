@@ -160,7 +160,6 @@ import {
   claimNextRetryLane,
   includesOnlySuspenseyCommitEligibleLanes,
 } from './ReactFiberLane';
-import {resetChildFibers} from './ReactChildFiber';
 import {
   rememberOwnDuration,
   transferActualDuration,
@@ -1211,28 +1210,24 @@ function completeSuspenseListComponent(
               );
             }
 
+            if (getIsHydrating()) {
+              // What's in the rows is on the page already, so there's nothing to hide. And
+              // the HTML has been claimed, so they can't start again. What's still a
+              // fallback in the HTML has its own retry.
+              break;
+            }
+
             // Rerender the whole list, but this time, we'll force fallbacks
             // to stay in place.
             // Reset the effect flags before doing the second pass since that's now invalid.
             // The rows are kept, except for what has to show its fallback.
             workInProgress.subtreeFlags = NoFlags;
             trackSuspenseListReveal(renderState, true);
-            if (getIsHydrating()) {
-              resetChildFibers(workInProgress, renderLanes);
-            } else {
-              continueWithRows(workInProgress);
-            }
+            continueWithRows(workInProgress);
 
             // Set up the Suspense List Context to force suspense and
             // immediately rerender the children.
             pushSuspenseListContext(workInProgress, true);
-            if (getIsHydrating()) {
-              // Re-apply the tree context since we popped it in the beginning of this function.
-              hydration.repushTreeContext(
-                workInProgress,
-                renderState.treeForkCount,
-              );
-            }
             // Don't bubble properties in this case.
             return workInProgress.child;
           }

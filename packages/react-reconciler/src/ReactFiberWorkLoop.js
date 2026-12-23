@@ -1242,6 +1242,12 @@ function recoverFromConcurrentError(
   // The error may have been caused by a data race, so render everything again.
   discardUncommittedRenders(root);
 
+  if (enableSuspenseThrottleConfig) {
+    // Boundaries that this left for later still have to wait. Otherwise nothing could be
+    // shown yet, and it would render again right away, until the last one is due.
+    root.pendingRevealThrottleCutoff = workInProgressRootRevealThrottleCutoff;
+  }
+
   const wasRootDehydrated = supportsHydration && isRootDehydrated(root);
   if (wasRootDehydrated) {
     // The shell failed to hydrate. Set a flag to force a client rendering

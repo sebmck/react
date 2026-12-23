@@ -1793,6 +1793,12 @@ export function continueWithRows(suspenseList: Fiber): void {
   }
 }
 
+// If a list goes through its rows again, what's in this Activity was on the page already.
+// Rendering it again would add it once more, because its HTML has been claimed.
+function didJustHydrate(fiber: Fiber): boolean {
+  return fiber.tag === ActivityComponent && isDehydrated(fiber.alternate);
+}
+
 // Boundaries inside of other ones don't depend on the list.
 function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
   if (fiber.tag === SuspenseComponent || fiber.tag === SuspenseListComponent) {
@@ -1808,9 +1814,7 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
     markParentsIncomplete(fiber, visited);
     return;
   }
-  if (fiber.tag === ActivityComponent && isDehydrated(fiber.alternate)) {
-    // It just hydrated, so what's in it was on the page already. Starting again would add
-    // it once more, because the HTML has been claimed.
+  if (didJustHydrate(fiber)) {
     return;
   }
   let child = fiber.child;
@@ -1953,6 +1957,7 @@ export function getResumedWorkStatus(
     changes.below <= since &&
     // What's left in a boundary that hydrated are others, which come after the commit.
     (didHydrateBefore(resumed, workInProgress) ||
+      didJustHydrate(workInProgress) ||
       !forgetRetries(workInProgress, renderLanes))
   ) {
     return AlreadyComplete;
