@@ -458,11 +458,7 @@ function listenToSelection(container: EventTarget): void {
   const ownerDocument: any = getDocument(container);
   if (ownerDocument !== null && !ownerDocument[selectionListeningMarker]) {
     ownerDocument[selectionListeningMarker] = true;
-    ownerDocument.addEventListener(
-      'selectionchange',
-      onSelectionChange,
-      false,
-    );
+    ownerDocument.addEventListener('selectionchange', onSelectionChange, false);
     listenToRestoredFields(ownerDocument);
   }
 }
