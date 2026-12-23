@@ -2142,24 +2142,6 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
   }
 }
 
-// What a render worked on can be removed before it continues. Then it would never have
-// looked at the nodes around it.
-function hasNothingLeftToDo(
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-): boolean {
-  const current = workInProgress.alternate;
-  return (
-    current !== null &&
-    workInProgress.child !== current.child &&
-    !includesSomeLane(current.lanes | current.childLanes, renderLanes) &&
-    workInProgress.pendingProps === current.memoizedProps &&
-    workInProgress.memoizedState === current.memoizedState &&
-    workInProgress.ref === current.ref &&
-    !hasChangedProvider()
-  );
-}
-
 // A SuspenseList tells what's in its rows to try again. What is complete did that
 // already before the pause, so the lanes would stay after the commit, and render and
 // commit once more for nothing. Returns whether something still needs them.
@@ -2264,10 +2246,6 @@ export function getResumedWorkStatus(
       collectChildrenToReuse(workInProgress);
     }
     renderedAt.set(workInProgress, lastChange);
-    return RenderFromCurrent;
-  }
-  if (hasNothingLeftToDo(workInProgress, renderLanes)) {
-    // It bails out, and drops what it had.
     return RenderFromCurrent;
   }
   if (
