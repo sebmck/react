@@ -293,7 +293,7 @@ function createUnconnectedWork(current: Fiber, pendingProps: any): Fiber {
     renderId: currentRenderId,
   };
   addDevelopmentFields(workInProgress);
-  markFiberOwner(current, workInProgress);
+  markFiberOwner(current);
   if (enableProfilerTimer) {
     // The actual times aren't reset. They add up over several passes.
     workInProgress.selfBaseDuration = current.selfBaseDuration;

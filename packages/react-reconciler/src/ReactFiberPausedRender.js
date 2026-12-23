@@ -334,15 +334,11 @@ function getNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
   return changes;
 }
 
-export function markFiberOwner(current: Fiber, workInProgress: Fiber): void {
+export function markFiberOwner(current: Fiber): void {
   current.renderId = PermanentFiberId;
-  workInProgress.renderId = currentRenderId;
   // It's about to be overwritten.
   if (childrenToReuse.size !== 0) {
     childrenToReuse.delete(current);
-  }
-  if (keptFibers.size !== 0) {
-    keptFibers.delete(workInProgress);
   }
 }
 
