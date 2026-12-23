@@ -2252,7 +2252,6 @@ function updateSuspenseComponent(
         current,
         workInProgress,
         nextPrimaryChildren,
-        renderLanes,
       );
       workInProgress.memoizedState = null;
       return primaryChildFragment;
@@ -2335,11 +2334,8 @@ function updateSuspensePrimaryChildren(
   current: Fiber,
   workInProgress: Fiber,
   primaryChildren: $FlowFixMe,
-  renderLanes: Lanes,
 ) {
   const currentPrimaryChildFragment: Fiber = current.child as any;
-  const currentFallbackChildFragment: Fiber | null =
-    currentPrimaryChildFragment.sibling;
 
   const primaryChildFragment = updateWorkInProgressOffscreenFiber(
     currentPrimaryChildFragment,
@@ -2350,16 +2346,6 @@ function updateSuspensePrimaryChildren(
   );
   primaryChildFragment.return = workInProgress;
   primaryChildFragment.sibling = null;
-  if (currentFallbackChildFragment !== null) {
-    // Delete the fallback child fragment
-    const deletions = workInProgress.deletions;
-    if (deletions === null) {
-      workInProgress.deletions = [currentFallbackChildFragment];
-      workInProgress.flags |= ChildDeletion;
-    } else {
-      deletions.push(currentFallbackChildFragment);
-    }
-  }
 
   workInProgress.child = primaryChildFragment;
   return primaryChildFragment;

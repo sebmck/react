@@ -576,10 +576,14 @@ function collectMounts(
   // The others are permanent fibers, because this render didn't get to them.
   while (child !== null && child.renderId === currentRenderId) {
     if (child.alternate === null) {
-      if (mounted === null) {
-        mounted = [];
+      // A child that threw or was skipped has no work to resume. In
+      // particular, a boundary can suspend before any sibling has begun.
+      if ((child.mode & NotStartedMode) === NoMode) {
+        if (mounted === null) {
+          mounted = [];
+        }
+        mounted.push(child);
       }
-      mounted.push(child);
     } else if (
       // If it's complete, its flags say whether anything was placed in it.
       ((child.mode & IncompleteMode) !== NoMode ||
@@ -1434,7 +1438,7 @@ function continueWithMounts(
   const nodes: Array<Fiber> = [];
   // Up to the parent. What's around it has already begun.
   const top = mounted[0].return;
-  const visited: Set<Fiber | null> = new Set([top]);
+  let visited: Set<Fiber | null> | null = null;
   for (let i = 0; i < mounted.length; i++) {
     const child = mounted[i];
     // It could be the other fiber of the parent.
@@ -1474,6 +1478,9 @@ function continueWithMounts(
       (isBehindFallback && hasWorkBehindFallback(node))
     ) {
       node.mode |= NotStartedMode;
+      if (visited === null) {
+        visited = new Set([top]);
+      }
       markParentsIncomplete(node, visited);
     }
     let next = node.child;

@@ -816,6 +816,44 @@ describe('ReactResumingFallback', () => {
       expect(section.props.children.props.children).toMatch(/^same/);
     });
 
+    it('only schedules removal of the fallback when the retry succeeds', async () => {
+      function Fallback() {
+        React.useEffect(() => {
+          Scheduler.log('mount');
+          return () => Scheduler.log('unmount');
+        }, []);
+        return 'loading';
+      }
+      let update;
+      function App() {
+        const [value, setValue] = React.useState(0);
+        update = setValue;
+        return (
+          <React.Suspense fallback={<Fallback />}>
+            <Data name="data" />
+            <b>{value}</b>
+          </React.Suspense>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      assertLog(['mount']);
+      ReactNoop.flushSync(() => update(1));
+      expect(root).toMatchRenderedOutput('loading');
+      assertLog([]);
+      // No passive task for the fallback. The retry will be scheduled
+      // separately in a microtask.
+      expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+      await act(() => resolvers.data());
+      assertLog(['unmount']);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <i>data</i>
+          <b>1</b>
+        </>,
+      );
+    });
+
     it('keeps state in nested boundaries', async () => {
       const root = ReactNoop.createRoot();
       await act(() =>
@@ -836,6 +874,64 @@ describe('ReactResumingFallback', () => {
       expect(created).toBe(2);
       expect(root.getChildrenAsJSX().props.children.length).toBe(4);
     });
+
+    it.each(['first', 'second'])(
+      'uses the latest sibling after interrupting a nested retry, resolving %s first',
+      async first => {
+        const commits = [];
+        function Row({value}) {
+          Scheduler.log(value);
+          React.useLayoutEffect(() => {
+            commits.push(value);
+          }, [value]);
+          return <b>{value}</b>;
+        }
+        const inner = (
+          <React.Suspense fallback="inner">
+            <Data name="second" />
+          </React.Suspense>
+        );
+        let update;
+        function App() {
+          const [value, setValue] = React.useState('old');
+          update = setValue;
+          return (
+            <React.Suspense fallback="outer">
+              <Data name="first" />
+              {inner}
+              <Row value={value} />
+              <hr />
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        ReactNoop.flushSync(() => root.render(<App />));
+        expect(root).toMatchRenderedOutput('outer');
+        // Interrupt the prerender after both boundaries suspended, but
+        // before the row and its remaining siblings finished.
+        await waitFor(['old']);
+        await act(() => ReactNoop.flushSync(() => update('new')));
+        expect(Scheduler.unstable_clearLog()).toContain('new');
+        expect(commits).toEqual([]);
+        expect(root).toMatchRenderedOutput('outer');
+        await act(() => resolvers[first]());
+        if (first === 'second') {
+          expect(root).toMatchRenderedOutput('outer');
+          expect(commits).toEqual([]);
+        }
+        await act(() => resolvers[first === 'first' ? 'second' : 'first']());
+        Scheduler.unstable_clearLog();
+        expect(commits).toEqual(['new']);
+        expect(root).toMatchRenderedOutput(
+          <>
+            <i>first</i>
+            <i>second</i>
+            <b>new</b>
+            <hr />
+          </>,
+        );
+      },
+    );
 
     it('does not wait for data in a nested boundary that is there already', async () => {
       let resolve;

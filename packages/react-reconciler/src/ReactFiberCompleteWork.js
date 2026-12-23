@@ -1504,6 +1504,20 @@ function completeRareWork(
         if (nextDidTimeout) {
           const offscreenFiber: Fiber = workInProgress.child as any;
           offscreenFiber.flags |= Visibility;
+        } else if (current !== null && current.child !== null) {
+          // Only delete the fallback once the primary tree is complete.
+          // A failed retry would otherwise leave a ChildDeletion flag
+          // and schedule passive effects even though nothing was removed.
+          const fallback = current.child.sibling;
+          if (fallback !== null) {
+            const deletions = workInProgress.deletions;
+            if (deletions === null) {
+              workInProgress.deletions = [fallback];
+              workInProgress.flags |= ChildDeletion;
+            } else {
+              deletions.push(fallback);
+            }
+          }
         }
       }
       if (
