@@ -1151,12 +1151,15 @@ export function performWorkOnRoot(
             // Another update has suspended. If that's a transition, it has to
             // wait, and not show fallbacks only because it rendered together with
             // something urgent. So leave out everything that didn't error.
-            const didFixError = workInProgressRootConcurrentErrors === null;
+            const errorsTogether = workInProgressRootConcurrentErrors;
             const recoverableErrors = workInProgressRootRecoverableErrors;
             const interleavedLanes = workInProgressRootInterleavedUpdatedLanes;
             lanes = lanesThatJustErrored;
             exitStatus = recoverFromConcurrentError(root, lanes, lanes);
-            if (exitStatus === RootErrored && didFixError) {
+            if (
+              exitStatus === RootErrored &&
+              hasOtherErrors(workInProgressRootConcurrentErrors, errorsTogether)
+            ) {
               // It only works together with the others. A fallback is better than
               // an error that stays. So go back to what that rendered.
               lanes = errorRetryLanes;
@@ -1232,6 +1235,38 @@ export function performWorkOnRoot(
   } while (true);
 
   ensureRootIsScheduled(root);
+}
+
+// The nearest component around an error that's already on the page. New ones aren't the
+// same in the next render.
+function getMountedSource(error: CapturedValue<mixed>): Fiber | null {
+  let fiber = error.source;
+  while (fiber !== null && fiber.alternate === null) {
+    fiber = fiber.return;
+  }
+  return fiber === null ? null : getPermanentFiber(fiber);
+}
+
+// Whether an update has errors on its own that it didn't have together with others.
+function hasOtherErrors(
+  errorsAlone: Array<CapturedValue<mixed>> | null,
+  errorsTogether: Array<CapturedValue<mixed>> | null,
+): boolean {
+  if (errorsTogether === null) {
+    return true;
+  }
+  if (errorsAlone === null) {
+    return false;
+  }
+  const expected = errorsTogether.map(getMountedSource);
+  for (let i = 0; i < errorsAlone.length; i++) {
+    const index = expected.indexOf(getMountedSource(errorsAlone[i]));
+    if (index === -1) {
+      return true;
+    }
+    expected.splice(index, 1);
+  }
+  return false;
 }
 
 function recoverFromConcurrentError(
