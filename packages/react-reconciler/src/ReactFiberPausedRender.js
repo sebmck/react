@@ -1299,7 +1299,7 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
       node.actualDuration = -0;
       node.actualStartTime = -1.1;
     }
-    if (((node.flags | node.subtreeFlags) & StoreConsistency) !== NoFlags) {
+    if ((node.flags & StoreConsistency) !== NoFlags) {
       // The store can still change before this commits.
       current.didReadStore = true;
     }
@@ -1864,12 +1864,7 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
   workInProgress.subtreeFlags &=
-    getFirstUpdate(workInProgress) !== null
-      ? StaticMask |
-        Snapshot |
-        // See listUpdate.
-        (workInProgress.tag === OffscreenComponent ? StoreConsistency : NoFlags)
-      : NoFlags;
+    getFirstUpdate(workInProgress) !== null ? StaticMask | Snapshot : NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

@@ -1688,10 +1688,9 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
       // Found an inconsistent store.
       return false;
     }
-    if (((node.flags | node.subtreeFlags) & StoreConsistency) !== NoFlags) {
-      // What was updated without a fiber. Usually that isn't in subtreeFlags, because the
-      // children can still be what's on the page, with the values from before. An Offscreen
-      // only has a list if it also has a child of its own.
+    if ((node.flags & StoreConsistency) !== NoFlags) {
+      // What was updated without a fiber. That isn't in subtreeFlags, because the children
+      // can still be what's on the page, with the values from before.
       let update = getFirstUpdate(node);
       for (; update !== null; update = update.next) {
         const {fiber, flags, work} = update;
