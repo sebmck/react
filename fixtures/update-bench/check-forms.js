@@ -637,6 +637,32 @@ const checks = [
     false,
   ],
   [
+    'removedWhileComposing',
+    'is still in memory',
+    async page => {
+      await page.focus('#text');
+      await page.evaluate(() => {
+        const field = document.getElementById('text');
+        field.dispatchEvent(
+          new CompositionEvent('compositionstart', {bubbles: true})
+        );
+        // React waits with this until the text is composed.
+        window.changeText();
+        window.valueWhileComposing = field.value;
+        window.form = new WeakRef(field.form);
+        window.closeForm();
+        // React and the browser can still know what they changed last.
+        window.update();
+        window.update();
+      });
+      return [
+        await page.evaluate(() => window.valueWhileComposing),
+        await isFormInMemory(page),
+      ];
+    },
+    ['a', false],
+  ],
+  [
     'fieldNamedReset',
     '#38043',
     async page => {

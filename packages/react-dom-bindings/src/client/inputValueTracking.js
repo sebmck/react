@@ -100,9 +100,9 @@ export function track(
         event._reactField = this;
       }
       setValue(value);
-      if (this === composingField && this.value !== knownValue) {
+      if (isComposingIn(this) && this.value !== knownValue) {
         // This ends the composition, and Chromium doesn't have an event for that.
-        composingField = null;
+        forgetComposition();
       }
       set.call(this, value);
       // The browser may have changed it, for example because a number is too high.
@@ -188,17 +188,36 @@ export function wasChanged(node: any): boolean {
 // The field in which an input method composes text, for example Japanese, before it's
 // final. Writing to the field would end that, and the input method would then add what
 // it had so far once more.
-let composingField: any = null;
+// It can be removed without any event. So this must not keep it in memory, with everything that
+// was removed with it.
+let composingField: null | interface {deref(): any} = null;
+// React had another value for it meanwhile.
+let isUnwritten: boolean = false;
+
+function isComposingIn(node: any): boolean {
+  return composingField !== null && composingField.deref() === node;
+}
+
+function forgetComposition(): void {
+  const field = composingField !== null ? composingField.deref() : null;
+  composingField = null;
+  if (isUnwritten && field) {
+    restoreLater(field);
+  }
+  isUnwritten = false;
+}
 
 export function startComposition(node: any): void {
-  composingField = node;
+  forgetComposition();
+  composingField =
+    typeof WeakRef === 'function' ? new WeakRef(node) : {deref: () => node};
   // On the field itself, so that nothing can keep these events from getting here.
   node.addEventListener('compositionend', endComposition, {once: true});
   node.addEventListener('blur', endComposition, {once: true});
 }
 
 function endComposition(): void {
-  composingField = null;
+  forgetComposition();
   restoreUnwrittenFields();
 }
 
@@ -219,12 +238,13 @@ export function isChanging(
   // An app clears a field when it's done with the text, for example after it sent a
   // message. If that stayed in the field, it would be a part of the next one.
   const isCleared = hasNewValue && nextValue === '';
-  if (node === composingField) {
+  if (isComposingIn(node)) {
     if (node.getRootNode().activeElement !== node) {
       // Someone removed or moved it. Only Chromium has an event for that.
-      composingField = null;
+      forgetComposition();
     } else if (!isCleared) {
-      return restoreLater(node);
+      isUnwritten = true;
+      return true;
     }
   }
   if (hasMissedChange(node)) {
@@ -296,8 +316,8 @@ export function updateDefaultValue(
 
 // Before a form is reset, because that changes the values without the setter.
 export function resetTrackedValue(node: ElementWithValueTracker): void {
-  if (node === composingField && node.value !== node.defaultValue) {
-    composingField = null;
+  if (isComposingIn(node) && node.value !== node.defaultValue) {
+    forgetComposition();
   }
   const tracker = node._valueTracker;
   if (tracker) {

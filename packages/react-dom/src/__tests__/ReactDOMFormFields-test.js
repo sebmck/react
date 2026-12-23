@@ -2041,4 +2041,33 @@ describe('ReactDOMFormFields', () => {
       ]);
     });
   });
+
+  it('shows updates of a field that was gone while someone composed text in it', async () => {
+    const compose = (node, type) =>
+      node.dispatchEvent(new CompositionEvent(type, {bubbles: true}));
+    let setText;
+    function ComposedFields() {
+      const [text, _setText] = React.useState('a');
+      setText = _setText;
+      return (
+        <>
+          <input id="first" value={text} onChange={() => {}} />
+          <input id="second" defaultValue="c" />
+        </>
+      );
+    }
+    await act(() => root.render(<ComposedFields />));
+    const [first, second] = container.childNodes;
+    first.focus();
+    compose(first, 'compositionstart');
+    // In Firefox and Safari, there's no event for that.
+    first.remove();
+    second.focus();
+    compose(second, 'compositionstart');
+    compose(second, 'compositionend');
+    container.insertBefore(first, second);
+    first.focus();
+    await act(() => setText('b'));
+    expect(first.value).toBe('b');
+  });
 });

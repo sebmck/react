@@ -198,7 +198,34 @@ function FrameWithForm() {
   );
 }
 
+// In Firefox and Safari, a field that's removed while someone composes text gets no event.
+function RemovedWhileComposing() {
+  const [isOpen, setIsOpen] = useState(true);
+  const [text, setText] = useState('a');
+  const [count, setCount] = useState(0);
+  window.update = () => flushSync(() => setCount(it => it + 1));
+  window.changeText = () => flushSync(() => setText('b'));
+  window.closeForm = () => flushSync(() => setIsOpen(false));
+  return (
+    <>
+      {isOpen ? (
+        <form>
+          <input
+            id="text"
+            value={text}
+            onChange={event => setText(event.target.value)}
+          />
+        </form>
+      ) : null}
+      <p>
+        {text} {count}
+      </p>
+    </>
+  );
+}
+
 export const cases = {
+  removedWhileComposing: RemovedWhileComposing,
   removedForm: RemovedForm,
   frameWithForm: FrameWithForm,
   resetByAction() {
