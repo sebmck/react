@@ -1471,6 +1471,46 @@ export function beginChildrenAgain(work: Fiber, permanent: Fiber): void {
   work.child = permanent.child;
 }
 
+// Compares a child with its next element. The caller has made sure that it's the same one.
+function updateChild(
+  parent: Fiber,
+  child: Fiber,
+  nextChild: any,
+): DirectUpdateStatus {
+  let props: any;
+  let ref = null;
+  if (child.elementType !== null && child.tag !== Fragment) {
+    props = nextChild.props;
+    if (props.ref !== undefined) {
+      ref = props.ref;
+    }
+  } else {
+    props = getNextProps(child, nextChild);
+    ref = refOfNextProps;
+  }
+  if (parent === permanentOwner) {
+    childOfOwner = child;
+  }
+  if (child.alternate !== null) {
+    releaseUnusedWork(child, false);
+  }
+  const status =
+    __DEV__ && nextChild._debugInfo != null
+      ? needFiber(child, props, ref)
+      : updateNode(child, props, ref);
+  if (status !== HasFiber) {
+    if (child.alternate !== null) {
+      releaseUnusedWork(child, true);
+    }
+  } else if (__DEV__) {
+    newWork._debugInfo = nextChild._debugInfo;
+    if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
+      newWork._debugOwner = nextChild._owner;
+    }
+  }
+  return status;
+}
+
 // Compares all children. If one of them needs a fiber, the parent has one after this.
 function updateChildren(
   parent: Fiber,
@@ -1480,6 +1520,25 @@ function updateChildren(
   nextRef: any,
   earlyWork: Fiber | null,
 ): DirectUpdateStatus {
+  const onlyChild = parent.child;
+  if (
+    onlyChild !== null &&
+    onlyChild.sibling === null &&
+    onlyChild.index === 0 &&
+    typeof children === 'object' &&
+    children !== null &&
+    isSameElement(onlyChild, children) &&
+    !(__DEV__ && needsToRemountChild(parent))
+  ) {
+    // Most components return one element, also each row of a list. So this leaves out what's
+    // only needed for several children.
+    const onlyStatus = updateChild(parent, onlyChild, children);
+    if (onlyStatus === HasFiber) {
+      newWork.index = 0;
+      newWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
+    }
+    return onlyStatus;
+  }
   const nextChildren = unwrapTopLevelFragment(children);
   const isList = isArray(nextChildren);
   const count = isList ? nextChildren.length : 1;
@@ -1542,28 +1601,7 @@ function updateChildren(
       popParents(parent);
       hasPushedParents = false;
     }
-    let props: any;
-    let ref = null;
-    if (child.elementType !== null && child.tag !== Fragment) {
-      // It's the same element, or it wouldn't be here.
-      props = nextChild.props;
-      if (props.ref !== undefined) {
-        ref = props.ref;
-      }
-    } else {
-      props = getNextProps(child, nextChild);
-      ref = refOfNextProps;
-    }
-    if (parent === permanentOwner) {
-      childOfOwner = child;
-    }
-    if (child.alternate !== null) {
-      releaseUnusedWork(child, false);
-    }
-    const childStatus =
-      __DEV__ && nextChild._debugInfo != null
-        ? needFiber(child, props, ref)
-        : updateNode(child, props, ref);
+    const childStatus = updateChild(parent, child, nextChild);
     const hasMoved = matches !== null && child.index < lastIndex;
     if (!hasMoved) {
       lastIndex = child.index;
@@ -1571,18 +1609,9 @@ function updateChildren(
       return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
     }
     if (childStatus === HasFiber) {
-      if (__DEV__) {
-        newWork._debugInfo = nextChild._debugInfo;
-        if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
-          newWork._debugOwner = nextChild._owner;
-        }
-      }
       newWork.index = i;
       parentWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
     } else {
-      if (child.alternate !== null) {
-        releaseUnusedWork(child, true);
-      }
       if (childStatus === UpdatedDirectly) {
         status = UpdatedDirectly;
       }
