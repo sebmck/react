@@ -53,6 +53,7 @@
  *                     and data that doesn't load, effects, refs, and cleanups.
  *     inputs          Each hook with a value from each place that it can come from: own
  *                     state, props, contexts, stores, promises and others.
+ *     rare            What few apps use: the components in random-rare-components.js.
  *     deep            Components inside of up to 150 levels that stay the same: elements,
  *                     memo, classes, providers, boundaries, and others. Also updates in
  *                     the middle of a render, from effects, and with other priorities.
@@ -148,6 +149,7 @@ const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {STRICT, findBuilds} = require('./builds');
 const {createInputComponents} = require('./src/random-inputs');
+const {createRareComponents} = require('./src/random-rare-components');
 const {
   getRenderTime,
   watchTime,
@@ -193,6 +195,7 @@ const EXTRA_FEATURES = [
   'forms',
   'throws',
   'inputs',
+  'rare',
   'deep',
   'time',
   'roots',
@@ -254,6 +257,7 @@ function getComponentKinds(features) {
         feature === 'forms' ||
         feature === 'throws' ||
         feature === 'inputs' ||
+        feature === 'rare' ||
         feature === 'deep'
       ) {
         kinds.push(feature, feature);
@@ -1588,6 +1592,7 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     countsChanges: app.time === null,
   };
   const shared = createSharedComponents(React, tools);
+  const Rare = createRareComponents(React, ReactDOM, tools);
   const inputs = createInputComponents(React, tools);
 
   // None of these levels has anything to do for an update of what's inside.
@@ -1727,6 +1732,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(shared.AllKindsOfChildren, {node, id, value});
       case 'inputs':
         return createElement(inputs.Input, {node, id, value});
+      case 'rare':
+        return createElement(Rare, {node, id, value});
       case 'editable':
         return createElement(shared.EditableText, {node, id});
       case 'forms':
