@@ -2541,6 +2541,43 @@ describe('ReactDOMInput', () => {
     expect(node.value).toEqual('Test');
   });
 
+  it('tracks borrowed setters when a field changes enumerability', async () => {
+    const prototype = HTMLInputElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, 'value');
+    try {
+      await act(() => root.render(<input defaultValue="first" />));
+      const first = Object.getOwnPropertyDescriptor(
+        container.firstChild,
+        'value',
+      );
+      Object.defineProperty(prototype, 'value', {
+        ...original,
+        enumerable: !original.enumerable,
+      });
+      await act(() =>
+        root.render(
+          <>
+            <input defaultValue="first" />
+            <input defaultValue="second" />
+          </>,
+        ),
+      );
+      const second = Object.getOwnPropertyDescriptor(
+        container.lastChild,
+        'value',
+      );
+      expect(first.enumerable).toBe(original.enumerable);
+      expect(second.enumerable).toBe(!original.enumerable);
+      expect(second.get).toBe(original.get);
+      first.set.call(container.lastChild, 'changed');
+      expect(container.firstChild.value).toBe('first');
+      expect(container.lastChild.value).toBe('changed');
+      assertInputTrackingIsCurrent(container);
+    } finally {
+      Object.defineProperty(prototype, 'value', original);
+    }
+  });
+
   it('resets value of date/time input to fix bugs in iOS Safari', async () => {
     function strify(x) {
       return JSON.stringify(x, null, 2);

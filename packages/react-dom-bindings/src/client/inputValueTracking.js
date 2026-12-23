@@ -21,11 +21,27 @@ import {isSelectionChanged} from './ReactDOMSelect';
 type Setter = (value: any) => void;
 type ValueTracker = {
   setter: Setter,
+  [key: symbol]: string,
   getValue(): string,
   setValue(value: string | boolean): void,
 };
 interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
+}
+
+// The tracker is on the element, so keep its value out of JSON. The
+// methods can be shared without allocating two closures for each field.
+const trackedValue = Symbol();
+
+function getValue(this: ValueTracker): string {
+  return this[trackedValue];
+}
+
+function setValue(this: ValueTracker, value: any): void {
+  if (__DEV__) {
+    checkFormFieldValueStringCoercion(value);
+  }
+  this[trackedValue] = '' + value;
 }
 
 // A <textarea> also has a type, but it's always "textarea".
@@ -42,13 +58,23 @@ export function getTrackedValue(node: HTMLInputElement): string {
 // Sharing the accessor lets the engine use the same shape for all the fields
 // with this property. Other windows and custom elements can have their own
 // accessors. A script can also replace just one of the pair.
-const trackedSetters: WeakMap<Setter, {get: () => any, set: Setter}> =
-  new WeakMap();
+type TrackedDescriptor = {
+  get: () => any,
+  set: Setter,
+  enumerable: boolean | void,
+  configurable: boolean,
+};
+const trackedDescriptors: WeakMap<Setter, TrackedDescriptor> = new WeakMap();
 
-function getTrackedSetter(get: () => any, set: Setter): Setter {
-  const cached = trackedSetters.get(set);
+function getTrackedDescriptor(
+  get: () => any,
+  set: Setter,
+  enumerable: boolean | void,
+): TrackedDescriptor {
+  const cached = trackedDescriptors.get(set);
   if (cached && cached.get === get) {
-    return cached.set;
+    // Changing enumerability alone must not change which setter is tracked.
+    return cached.enumerable === enumerable ? cached : {...cached, enumerable};
   }
   function setTrackedValue(this: ElementWithValueTracker, value: any): void {
     const tracker = this._valueTracker;
@@ -81,8 +107,14 @@ function getTrackedSetter(get: () => any, set: Setter): Setter {
     // The browser may have changed it, for example because a number is too high.
     tracker.setValue(get.call(this));
   }
-  trackedSetters.set(set, {get, set: setTrackedValue});
-  return setTrackedValue;
+  const descriptor = {
+    get,
+    set: setTrackedValue,
+    configurable: true,
+    enumerable,
+  };
+  trackedDescriptors.set(set, descriptor);
+  return descriptor;
 }
 
 /**
@@ -112,30 +144,16 @@ export function track(
     return;
   }
   const {get, set} = descriptor;
-  let knownValue =
+  const knownValue =
     serverValue === null
       ? // eslint-disable-next-line react-internal/safe-string-coercion
         '' + (get.call(node) as any)
       : serverValue;
-  const setter = getTrackedSetter(get, set);
-  Object.defineProperty(node, valueField, {
-    configurable: true,
-    enumerable: descriptor.enumerable,
-    get,
-    set: setter,
-  });
-  node._valueTracker = {
-    setter,
-    getValue() {
-      return knownValue;
-    },
-    setValue(value: any) {
-      if (__DEV__) {
-        checkFormFieldValueStringCoercion(value);
-      }
-      knownValue = '' + value;
-    },
-  };
+  const tracked = getTrackedDescriptor(get, set, descriptor.enumerable);
+  Object.defineProperty(node, valueField, tracked);
+  const tracker: ValueTracker = {setter: tracked.set, getValue, setValue};
+  tracker[trackedValue] = knownValue;
+  node._valueTracker = tracker;
 }
 
 /**
