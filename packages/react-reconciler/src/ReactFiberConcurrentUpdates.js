@@ -76,7 +76,8 @@ function isStillWaiting({queue, update}: WaitingUpdate): boolean {
 // of it, a parent that has a lane says nothing about those above it, for example around
 // something that's hidden or suspended.
 //
-// With only a few updates, marking costs more than it saves.
+// With only a few updates, marking costs more than it saves. The same is true if each of them
+// has mostly parents of its own.
 const MAX_UPDATES_WITHOUT_MARKS = 8;
 let markedParents: Array<Fiber> = [];
 // Whether one of the updates was in a hidden tree. Then others may be too.
@@ -99,6 +100,7 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   firstWaitingUpdate = lastWaitingUpdate = null;
   let previousLane: Lane = NoLane;
   let updatesWithLane = 0;
+  let parentsOfFirst = 0;
   while (next !== null) {
     const waitingUpdate: WaitingUpdate = next;
     const {fiber, queue, update, lane} = waitingUpdate;
@@ -122,13 +124,20 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
           forgetMarkedParents();
         }
       }
-      updatesWithLane++;
-      markUpdateLaneFromFiberToRoot(
-        fiber,
-        update,
-        lane,
-        updatesWithLane > MAX_UPDATES_WITHOUT_MARKS ? waitingUpdate.root : null,
-      );
+      if (++updatesWithLane <= MAX_UPDATES_WITHOUT_MARKS) {
+        markUpdateLaneFromFiberToRoot(fiber, update, lane, null);
+        continue;
+      }
+      markUpdateLaneFromFiberToRoot(fiber, update, lane, waitingUpdate.root);
+      const updatesWithMarks = updatesWithLane - MAX_UPDATES_WITHOUT_MARKS;
+      if (updatesWithMarks === 1) {
+        parentsOfFirst = markedParents.length;
+      } else if (
+        markedParents.length * 2 >
+        parentsOfFirst * (updatesWithMarks + 2)
+      ) {
+        updatesWithLane = -Infinity;
+      }
     }
   }
   if (markedParents.length !== 0) {
