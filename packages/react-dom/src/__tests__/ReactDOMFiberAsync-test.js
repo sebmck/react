@@ -941,6 +941,68 @@ describe('ReactDOMFiberAsync', () => {
     await act(() => root.unmount());
   });
 
+  it('does not freeze if an urgent update in popstate only works with a transition that suspends', async () => {
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    let setPage;
+    let setCount;
+    let renderCount = 0;
+    function Page({name}) {
+      return name === 'B' ? React.use(promise) : name;
+    }
+    function Count({count, page}) {
+      if (++renderCount > 100) {
+        // Otherwise the test would never end.
+        return count;
+      }
+      if (count === 1 && page === 'A') {
+        throw new Error('Not without the next page');
+      }
+      return count;
+    }
+    function App() {
+      const [page, _setPage] = React.useState('A');
+      const [count, _setCount] = React.useState(0);
+      setPage = _setPage;
+      setCount = _setCount;
+      return (
+        <>
+          <Count count={count} page={page} />
+          <React.Suspense fallback="Loading">
+            <Page name={page} />
+          </React.Suspense>
+        </>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container, {
+      onRecoverableError() {},
+    });
+    await act(() => root.render(<App />));
+    expect(container.textContent).toBe('0A');
+
+    function onPopstate() {
+      React.startTransition(() => setPage('B'));
+      setCount(1);
+    }
+    window.addEventListener('popstate', onPopstate);
+    renderCount = 0;
+    await act(async () => {
+      const event = new Event('popstate');
+      window.event = event;
+      window.dispatchEvent(event);
+      await waitForMicrotasks();
+      window.event = undefined;
+    });
+    window.removeEventListener('popstate', onPopstate);
+    expect(renderCount).toBeLessThan(20);
+    // A fallback is better than an error that stays.
+    expect(container.textContent).toContain('Loading');
+
+    await act(() => resolve('B'));
+    expect(container.textContent).toBe('1B');
+    await act(() => root.unmount());
+  });
+
   it('does not throw if another task runs in the middle of React', async () => {
     // Firefox runs other tasks while alert() or the debugger is open.
     let isOpen = false;

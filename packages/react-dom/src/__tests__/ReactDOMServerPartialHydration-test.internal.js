@@ -4588,4 +4588,64 @@ describe('ReactDOMServerPartialHydration', () => {
       expect(paragraphs.map(p => p.style.display)).toEqual(['', 'flex']);
     },
   );
+
+  // @gate enableSuspenseList
+  it('hydrates boundaries in each other in a SuspenseList while another row waits', async () => {
+    let isServer = true;
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Data() {
+      if (isServer) {
+        throw new Error('Not on the server');
+      }
+      return React.use(data);
+    }
+    function Row({text}) {
+      return <b>{text}</b>;
+    }
+    const app = (
+      <React.SuspenseList revealOrder="forwards" tail="visible">
+        <Suspense key="data" fallback="Loading">
+          <Data />
+        </Suspense>
+        <Suspense key="A" fallback="Loading A">
+          <Row text="A" />
+          <Suspense fallback="Loading B">
+            <Row text="B" />
+            <Suspense fallback="Loading C">
+              <Row text="C" />
+            </Suspense>
+          </Suspense>
+        </Suspense>
+      </React.SuspenseList>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    const elements = Array.from(container.querySelectorAll('b'));
+    isServer = false;
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError(error) {
+        Scheduler.log(normalizeError(error.message));
+      },
+    });
+    // The only error is the one from the server.
+    const errors = [];
+    const flush = async () => {
+      for (let i = 0; i < 4; i++) {
+        await null;
+        Scheduler.unstable_flushAllWithoutAsserting();
+        errors.push(...Scheduler.unstable_clearLog());
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+      }
+    };
+    await flush();
+    resolve('Data');
+    await flush();
+    expect(errors.filter(message => /Hydration failed/.test(message))).toEqual(
+      [],
+    );
+    expect(container.textContent).toBe('DataABC');
+    expect(Array.from(container.querySelectorAll('b'))).toEqual(elements);
+  });
 });
