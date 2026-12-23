@@ -12,6 +12,9 @@
  *   callbacks and event handlers ran
  * - the errors that were reported
  *
+ * For each build alone, it also counts how often every effect, ref and class was mounted and
+ * cleaned up. In the end, when everything is unmounted, both have to be the same.
+ *
  * How to run it
  *
  *   yarn compare-apps <build a> <build b> [first seed] [last seed] [features]
@@ -2411,6 +2414,70 @@ function compareStep(a, b) {
   return null;
 }
 
+// What the apps log when something mounts, and when it's cleaned up. The first group is
+// what both have in common.
+const MOUNTS_AND_CLEANUPS = [
+  [/^(insertion|layout) effect (.*)$/, /^(insertion|layout) cleanup (.*)$/],
+  [/^(effect) (?!cleanup |of |event )(.*)$/, /^(effect) cleanup (.*)$/],
+  [
+    /^(ref) (?!cleanup )(\S+) (?!null$)\S+$/,
+    /^(ref) (?:cleanup )?(\S+)(?: null)?$/,
+  ],
+  [/^(own ref) (\S+) \S+ (?!null$)\S+$/, /^(own ref) (\S+) \S+ null$/],
+  [/^(did)Mount (\S+)$/, /^(will)Unmount (\S+) .*$/],
+  [/^(subscribe) (.*)$/, /^(unsubscribe) (.*)$/],
+  [/^(late) effect (.*)$/, /^(late) cleanup (.*)$/],
+  [/^(row theme) (?!cleanup )(.*)$/, /^(row theme) cleanup (.*)$/],
+  [/^(row) (?!cleanup |effect |theme )(.*) since .*$/, /^(row) cleanup (.*)$/],
+  [/^(long row) effect (?!cleanup )(.*)$/, /^(long row) effect cleanup (.*)$/],
+  [
+    /^(long row) (?!cleanup |effect )(.*) since .*$/,
+    /^(long row) cleanup (.*)$/,
+  ],
+  [/^(long class) mount (.*)$/, /^(long class) unmount (.*)$/],
+];
+
+// Everything is unmounted in the end. By then, each effect, ref and class that mounted has to
+// be cleaned up, exactly once. This looks at each version alone, so it also finds what's
+// wrong in both, and doesn't mind if they commit in another order.
+function findLostCleanups(run) {
+  const counts = new Map();
+  const problems = [];
+  run.steps.forEach((step, stepIndex) => {
+    for (const message of step.log) {
+      for (const [mount, cleanup] of MOUNTS_AND_CLEANUPS) {
+        const mounted = mount.exec(message);
+        const cleanedUp = mounted === null ? cleanup.exec(message) : null;
+        const match = mounted || cleanedUp;
+        if (match === null) {
+          continue;
+        }
+        const key = [
+          MOUNTS_AND_CLEANUPS.findIndex(pair => pair[0] === mount),
+          match[1].replace(/^(will|unsubscribe)$/, name =>
+            name === 'will' ? 'did' : 'subscribe'
+          ),
+          match[2],
+        ].join(' ');
+        const count = (counts.get(key) || 0) + (mounted !== null ? 1 : -1);
+        counts.set(key, count);
+        if (count < 0) {
+          problems.push(
+            `step ${stepIndex}: "${message}", but it's not mounted`
+          );
+        }
+        break;
+      }
+    }
+  });
+  counts.forEach((count, key) => {
+    if (count > 0) {
+      problems.push(`${key}: ${count} never cleaned up`);
+    }
+  });
+  return problems;
+}
+
 // Only finds the first one, because what's after it is often a result of it.
 function findDifference(runA, runB) {
   const stepCount = Math.max(runA.steps.length, runB.steps.length);
@@ -2594,8 +2661,10 @@ async function main() {
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];
+  const lostCleanups = [];
   const totals = {
     apps: 0,
+    lostInA: 0,
     steps: 0,
     interrupted: 0,
     timeCounts: new Map(),
@@ -2632,6 +2701,13 @@ async function main() {
     if (options.verbose) {
       printEveryStep(seed, runA, runB);
     }
+    if (findLostCleanups(runA).length > 0) {
+      totals.lostInA++;
+    }
+    const problems = findLostCleanups(runB);
+    if (problems.length > 0) {
+      lostCleanups.push({seed, problems});
+    }
     const difference = findDifference(runA, runB);
     if (difference !== null) {
       const decision = await findDecision(runB, decisions, seed, options);
@@ -2652,7 +2728,15 @@ async function main() {
         'Use SHOW=<number> to see them.'
     );
   }
-  process.exitCode = differences.length > 0 ? 1 : 0;
+  console.log(
+    '\napps where something was not cleaned up exactly once: ' +
+      `${totals.lostInA} in a, ${lostCleanups.length} in b`
+  );
+  lostCleanups.slice(0, options.maxShown).forEach(({seed, problems}) => {
+    console.log(`  Seed ${seed}`);
+    problems.slice(0, 10).forEach(problem => console.log(`    ${problem}`));
+  });
+  process.exitCode = differences.length > 0 || lostCleanups.length > 0 ? 1 : 0;
 }
 
 if (require.main === module) {
