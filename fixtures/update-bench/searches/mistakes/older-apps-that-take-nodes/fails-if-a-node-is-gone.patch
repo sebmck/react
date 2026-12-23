@@ -1,0 +1,13 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+index f39d019efa..a5560ed5ed 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+@@ -65,7 +65,7 @@ export function markChangedOutside(
+ ): void {
+   const instance = getInstanceFromNode(node);
+   const fiber = getHostParent(instance && instance.return);
+-  if (fiber !== null && (parent === null || node.parentNode !== parent)) {
++  if (!error && fiber !== null && parent === null) {
+     changedParents.set(fiber, error || changedParents.get(fiber));
+     setRepairPage(repairChangedParents);
+   } else if (error) {

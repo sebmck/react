@@ -3651,7 +3651,7 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
         unitOfWork.pendingProps,
         Component,
         context,
-        workInProgressRootRenderLanes,
+        entangledRenderLanes,
       );
       break;
     }
@@ -3667,7 +3667,7 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
         unitOfWork.pendingProps,
         Component,
         unitOfWork.ref,
-        workInProgressRootRenderLanes,
+        entangledRenderLanes,
       );
       break;
     }

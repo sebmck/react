@@ -52,6 +52,7 @@
   "exports": {
     ".": {
       "react-server": "./react-dom.react-server.js",
+      "node": "./index.js",
       "module": {
         "development": "./index.js",
         "require": {
@@ -65,6 +66,7 @@
     },
     "./client": {
       "react-server": "./client.react-server.js",
+      "node": "./client.js",
       "module": {
         "development": "./client.js",
         "require": {

@@ -212,6 +212,22 @@ function createPage(version, options) {
       };
     },
 
+    hydrateRoot(container, element) {
+      roots.push(
+        ReactDOMClient.hydrateRoot(
+          container,
+          options.isStrict
+            ? React.createElement(React.StrictMode, null, element)
+            : element,
+          {
+            onCaughtError: error => page.log(`caught ${error.message}`),
+            onUncaughtError: error => page.log(`uncaught ${error.message}`),
+            onRecoverableError: error => page.log(`recovered ${error.message}`),
+          }
+        )
+      );
+    },
+
     // Updates in one of the ways that an app has.
     update(priority, callback) {
       const key = `update ${updateCount++}`;

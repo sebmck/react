@@ -92,8 +92,9 @@
     ],
     "finishLanes": [
       "forgetChildrenWithWork",
+      "getQueuedLanes",
       "includesSomeLane",
-      "isUpdateQueued",
+      "intersectLanes",
       "removeLanes"
     ],
     "finishQueueingConcurrentUpdates": [
@@ -1057,7 +1058,6 @@
     "addLanesToNode",
     "addPendingUpdate",
     "addWaitingUpdate",
-    "appendChild",
     "basicStateReducer",
     "canBeDehydrated",
     "canPauseRender",
@@ -1120,6 +1120,7 @@
     "getOldestTransitionLane",
     "getOnlyLanes",
     "getOnlyUpdatedFiber",
+    "getQueuedLanes",
     "getWorkInProgressRoot",
     "getWorkInProgressRootRenderLanes",
     "hasChildToReuse",
@@ -1129,6 +1130,7 @@
     "holdRootLanes",
     "includesNonIdleWork",
     "includesTransitionLane",
+    "intersectLanes",
     "isAttributeNameSafe",
     "isAttributeValue",
     "isChangeEvent",
@@ -1141,7 +1143,6 @@
     "isSameContent",
     "isSubsetOfLanes",
     "isTransitionLane",
-    "isUpdateQueued",
     "joinRunningActions",
     "leaveContainer",
     "lowerEventPriority",

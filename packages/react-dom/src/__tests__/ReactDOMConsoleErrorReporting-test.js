@@ -60,6 +60,18 @@ describe('ReactDOMConsoleErrorReporting', () => {
     Scheduler.unstable_flushAll();
   }
 
+  it('describes an error whose message is not a text', async () => {
+    const Throws = () => {
+      // eslint-disable-next-line no-throw-literal
+      throw {message: {text: 'details'}, toString: () => 'broken'};
+    };
+    const root = ReactDOMClient.createRoot(container);
+    await fakeAct(() => root.render(<Throws />));
+    expect(windowOnError.mock.calls.map(([event]) => event.message)).toEqual([
+      'broken',
+    ]);
+  });
+
   describe('ReactDOMClient.createRoot', () => {
     it('logs errors during event handlers', async () => {
       function Foo() {

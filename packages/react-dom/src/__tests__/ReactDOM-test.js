@@ -341,6 +341,19 @@ describe('ReactDOM', () => {
     }
   });
 
+  it('finds the text of a component that only renders a text', async () => {
+    class Component extends React.Component {
+      render() {
+        return [null, 'text'];
+      }
+    }
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const ref = React.createRef();
+    await act(() => root.render(<Component ref={ref} />));
+    expect(findDOMNode(ref.current)).toBe(container.firstChild);
+  });
+
   it('should not crash calling findDOMNode inside a function component', async () => {
     class Component extends React.Component {
       render() {

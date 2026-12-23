@@ -6544,6 +6544,20 @@ body {
       );
     });
 
+    it('does not add a link if it is not known what it is for', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => {
+        root.render(<div>hello</div>);
+        ReactDOM.preload('foo', {as: ''});
+      });
+      assertConsoleErrorDev([
+        'ReactDOM.preload(): Expected two arguments, a non-empty `href` string and an ' +
+          '`options` object with an `as` property valid for a `<link rel="preload" as="..." />` tag. ' +
+          'The `as` option encountered was an empty string.',
+      ]);
+      expect(document.querySelector('link[rel=preload]')).toBe(null);
+    });
+
     it('warns if you do not pass in a valid href argument or options argument', async () => {
       function App() {
         ReactDOM.preload();

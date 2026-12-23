@@ -32,10 +32,6 @@ function exportsItselfAsDefault(entry) {
   return entry === 'react' || entry === 'react-dom/client';
 }
 
-function getProductionFile(entry) {
-  return `${entry.replace('/', '-')}.production.js`;
-}
-
 // All names that any channel exports, in development or production.
 function getNamesInSource(entry) {
   const [name, file] = entry.split('/');
@@ -82,11 +78,26 @@ function getExports(code) {
     .map(([local, exported = local]) => ({local, exported}));
 }
 
-// Makes a module its own default export. terser can't read the shorter
-// `export * as default`. With `export default self`, some bundlers would keep what
-// isn't used.
-function exportItselfAsDefault(file) {
-  return `import * as self from './${file}';\nexport { self as default };\n`;
+// Writes a module that has all of its exports as its default export, too. That takes three
+// files. If a module imports itself, Parcel loses the default export in some apps, and
+// Rollup 3 does if two import each other. terser can't read the shorter
+// `export * as default`. With `export default all`, some bundlers would keep what isn't
+// used. `yarn check-es-modules` has an app for each of these.
+function writeWithItselfAsDefault(file, code) {
+  const getFile = part => file.replace(/(\.production)?\.js$/, `.${part}$&`);
+  const exportsFile = getFile('exports');
+  const defaultFile = getFile('default');
+  fs.writeFileSync(exportsFile, code);
+  fs.writeFileSync(
+    defaultFile,
+    `import * as all from './${path.basename(exportsFile)}';\n` +
+      `export { all as default };\n`
+  );
+  fs.writeFileSync(
+    file,
+    `export * from './${path.basename(exportsFile)}';\n` +
+      `export { default } from './${path.basename(defaultFile)}';\n`
+  );
 }
 
 // Makes `import React from 'react'` work, and imports of names that this build
@@ -106,9 +117,7 @@ function addExports(code, entry) {
     'import $1 from $2;'
   );
 
-  if (exportsItselfAsDefault(entry)) {
-    code += exportItselfAsDefault(getProductionFile(entry));
-  } else {
+  if (!exportsItselfAsDefault(entry)) {
     const properties = own.map(({local, exported}) =>
       local === exported ? local : `${exported}: ${local}`
     );
@@ -124,10 +133,8 @@ function addExports(code, entry) {
 // Some bundlers don't have a mode, so they don't choose between development and
 // production in package.json. They replace process.env.NODE_ENV instead, and then
 // only include one of the two.
-function getEntryWithoutMode(productionFile, entry) {
+function getEntryWithoutMode(productionFile, code, entry) {
   const production = path.basename(productionFile);
-  const file = production.replace('.production.', '.');
-  const code = fs.readFileSync(productionFile, 'utf8');
   const names = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
     .flatMap(([block]) => getExports(block))
     .map(({exported}) => exported)
@@ -143,7 +150,7 @@ function getEntryWithoutMode(productionFile, entry) {
       )
       .join('') +
     (entry === 'react-dom/client'
-      ? exportItselfAsDefault(file)
+      ? ''
       : `var all = process.env.NODE_ENV === 'production' ` +
         `? production.default : development;\n` +
         `export { all as default };\n`)
@@ -236,10 +243,17 @@ async function checkWhatBundlersLeaveOut(productionFile, entry) {
 
 function writeESModuleEntries(productionFile, entry) {
   const file = path.basename(productionFile);
-  fs.writeFileSync(
-    productionFile.replace('.production.js', '.js'),
-    getEntryWithoutMode(productionFile, entry)
-  );
+  const code = fs.readFileSync(productionFile, 'utf8');
+  const fileWithoutMode = productionFile.replace('.production.js', '.js');
+  const codeWithoutMode = getEntryWithoutMode(productionFile, code, entry);
+  if (exportsItselfAsDefault(entry)) {
+    writeWithItselfAsDefault(productionFile, code);
+  }
+  if (entry === 'react-dom/client') {
+    writeWithItselfAsDefault(fileWithoutMode, codeWithoutMode);
+  } else {
+    fs.writeFileSync(fileWithoutMode, codeWithoutMode);
+  }
   const folder = path.join(path.dirname(productionFile), '../cjs');
   fs.mkdirSync(folder, {recursive: true});
   fs.writeFileSync(

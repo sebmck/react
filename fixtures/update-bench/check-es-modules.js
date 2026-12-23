@@ -30,31 +30,35 @@ const EXPECTED_UPDATE = '<p>app / state missing / memo ref</p>';
 
 const [buildFolder, otherFolder] = process.argv.slice(2);
 
-// Loads a package, or returns null if it isn't installed.
-async function load(name) {
+// Returns the folder of a package, or null if it isn't installed.
+function findPackage(name) {
   for (const folder of [__dirname, REPOSITORY, otherFolder]) {
-    if (folder === undefined) {
-      continue;
-    }
-    const manifestPath = path.join(
-      folder,
-      'node_modules',
-      name,
-      'package.json'
-    );
-    if (fs.existsSync(manifestPath)) {
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      const root = manifest.exports?.['.'] ?? manifest.main ?? 'index.js';
-      let file = root;
-      while (typeof file === 'object') {
-        file = file[0] ?? file.import ?? file.default ?? file.require;
+    if (folder !== undefined) {
+      const location = path.join(folder, 'node_modules', name);
+      if (fs.existsSync(path.join(location, 'package.json'))) {
+        return fs.realpathSync(location);
       }
-      const url = pathToFileURL(path.join(path.dirname(manifestPath), file));
-      const loaded = await import(url);
-      return loaded.default?.[name] ?? loaded.default ?? loaded;
     }
   }
   return null;
+}
+
+// Loads a package, or returns null if it isn't installed.
+async function load(name) {
+  const location = findPackage(name);
+  if (location === null || name === 'parcel') {
+    // Parcel is only used with its command.
+    return location;
+  }
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(location, 'package.json'), 'utf8')
+  );
+  let file = manifest.exports?.['.'] ?? manifest.main ?? 'index.js';
+  while (typeof file === 'object') {
+    file = file[0] ?? file.import ?? file.default ?? file.require;
+  }
+  const loaded = await import(pathToFileURL(path.join(location, file)));
+  return loaded.default?.[name] ?? loaded.default ?? loaded;
 }
 
 function defineMode(mode) {
@@ -62,6 +66,24 @@ function defineMode(mode) {
 }
 
 const requireFromRepository = createRequire(path.join(REPOSITORY, '_.js'));
+
+// It only looks at the exports in package.json if an app asks for it. Without that, it gets
+// the CommonJS files.
+function buildWithParcel(location, folder, file, mode, outFolder) {
+  fs.writeFileSync(
+    path.join(folder, 'package.json'),
+    '{"@parcel/resolver-default": {"packageExports": true}}'
+  );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(location, 'lib/bin.js'),
+      ...['build', path.join(folder, file), '--dist-dir', outFolder],
+      ...['--no-cache', '--no-autoinstall'],
+    ],
+    {cwd: folder, stdio: 'pipe', env: {...process.env, NODE_ENV: mode}}
+  );
+}
 
 const bundlers = {
   async esbuild(esbuild, folder, mode, outFolder) {
@@ -145,6 +167,13 @@ const bundlers = {
       },
     });
   },
+  parcel(location, folder, mode, outFolder) {
+    buildWithParcel(location, folder, `app.${mode}.js`, mode, outFolder);
+    fs.renameSync(
+      path.join(outFolder, `app.${mode}.js`),
+      path.join(outFolder, 'app.js')
+    );
+  },
 };
 
 // These add a polyfill for `process` wherever they find the name. webpack also stops, if
@@ -210,12 +239,15 @@ async function prepareApp(folder) {
   for (const name of ['react', 'react-dom']) {
     for (const format of ['cjs', 'esm']) {
       const files = path.join(modules, name, format);
-      for (const file of fs.existsSync(files) ? fs.readdirSync(files) : []) {
+      const names = fs.existsSync(files) ? fs.readdirSync(files) : [];
+      for (const file of names) {
         if (
           /^(react|react-dom-client)\.(development|production)\.js$/.test(file)
         ) {
+          // An ES module can have its code in another file.
+          const code = file.replace('.production.', '.exports.production.');
           fs.appendFileSync(
-            path.join(files, file),
+            path.join(files, names.includes(code) ? code : file),
             `\n(globalThis.loadedReactFiles ||= []).push('${format}/${file}');\n`
           );
         }
@@ -348,6 +380,95 @@ function checkNode(folder) {
   }
 }
 
+// It loads some packages with Node, and others with Vite, and those have to get the same
+// file. Vitest 3 with Vite 5 asks for ES modules like for a browser.
+function checkVitest(folder) {
+  const location = findPackage('vitest');
+  if (location === null) {
+    return false;
+  }
+  fs.writeFileSync(
+    path.join(folder, 'react.test.mjs'),
+    "import * as imported from 'react'; import 'react-dom/client';" +
+      "import {createRequire} from 'module'; import {writeFileSync} from 'fs';" +
+      "const required = createRequire(import.meta.url)('react');" +
+      "test('react', () => writeFileSync('vitest.json', JSON.stringify({" +
+      'loaded: loadedReactFiles, isSame: imported.useState === required.useState})));'
+  );
+  for (const mode of MODES) {
+    fs.rmSync(path.join(folder, 'vitest.json'), {force: true});
+    let result = {loaded: [], isSame: false};
+    try {
+      execFileSync(
+        process.execPath,
+        [path.join(location, 'vitest.mjs'), 'run', '--globals', '--root=.'],
+        {cwd: folder, stdio: 'pipe', env: {...process.env, NODE_ENV: mode}}
+      );
+      result = JSON.parse(
+        fs.readFileSync(path.join(folder, 'vitest.json'), 'utf8')
+      );
+    } catch (error) {
+      console.log(String(error.stdout ?? error));
+    }
+    report(`vitest ${mode}`, {
+      loaded: result.loaded,
+      problems:
+        result.isSame && result.loaded.length === 2
+          ? []
+          : ['More than one copy.'],
+    });
+  }
+  return true;
+}
+
+// Parcel can lose a default export that's a module, but only in some apps, so the one above
+// isn't enough. In each of these, that happened with a way in which we exported it.
+const APPS_FOR_PARCEL = {
+  'default import': "import React from 'react'; run(React.useState);",
+  'default import of the client':
+    "import ReactDOM from 'react-dom/client'; run(ReactDOM.createRoot);",
+  'library with both imports':
+    "import * as React from 'react'; import {getUseState, All} from 'both-imports';" +
+    'run(React.useState && getUseState() && All.useState);',
+};
+
+function checkParcel(folder) {
+  const location = findPackage('parcel');
+  if (location === null) {
+    return;
+  }
+  const library = path.join(folder, 'node_modules/both-imports');
+  fs.mkdirSync(library, {recursive: true});
+  fs.writeFileSync(path.join(library, 'package.json'), '{"type": "module"}');
+  fs.writeFileSync(
+    path.join(library, 'index.js'),
+    "import * as All from 'react'; import React, {useState} from 'react';" +
+      'export {All}; export const getUseState = () => React.useState && useState;'
+  );
+  for (const [name, code] of Object.entries(APPS_FOR_PARCEL)) {
+    const problems = [];
+    const outFolder = path.join(folder, 'out/parcel-small');
+    fs.writeFileSync(
+      path.join(folder, 'small.js'),
+      `const run = found => console.log(typeof found);\n${code}`
+    );
+    try {
+      buildWithParcel(location, folder, 'small.js', 'production', outFolder);
+      const output = execFileSync(
+        process.execPath,
+        [path.join(outFolder, 'small.js')],
+        {encoding: 'utf8', stdio: 'pipe'}
+      );
+      if (output.trim() !== 'function') {
+        problems.push(`It found ${output.trim()}.`);
+      }
+    } catch (error) {
+      problems.push(/^\w*Error: .*/m.exec(error.stderr)?.[0] ?? String(error));
+    }
+    report(`parcel, ${name}`, {problems, loaded: []});
+  }
+}
+
 async function main() {
   if (buildFolder === undefined) {
     console.error('Usage: yarn check-es-modules <build> [other node_modules]');
@@ -361,13 +482,18 @@ async function main() {
   try {
     await prepareApp(folder);
     checkNode(folder);
+    if (!checkVitest(folder)) {
+      skipped.push('vitest');
+    }
+    checkParcel(folder);
     for (const [name, bundle] of Object.entries(bundlers)) {
       const bundler = await load(name);
       if (bundler === null) {
         skipped.push(name);
         continue;
       }
-      for (const mode of MODES) {
+      // With the other mode, `parcel build` still takes the files for production.
+      for (const mode of name === 'parcel' ? ['production'] : MODES) {
         const outFolder = path.join(folder, 'out', `${name}-${mode}`);
         process.env.NODE_ENV = mode;
         let result;

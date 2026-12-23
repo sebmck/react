@@ -457,6 +457,7 @@ Everything that an app could notice when it changes from React today to this bra
 | Here | React today | What to do |
 | --- | --- | --- |
 | `import React from 'react'` is read-only in production, so that bundlers can leave out what an app doesn't use | It can be changed | [Use `require('react')`, or turn the ES modules off](#-es-modules) |
+| A bundler in production mode always gets React for production, also if `NODE_ENV` is `development`, for example with webpack's `mode: 'production'` | It gets development | Use the bundler's development mode |
 | Names that no stable version of React ever had, like `useMutableSource`, stop the build | They're `undefined` | Remove the import, or tell us |
 | Production builds of `react-dom/client` have short names for about 150 fields that only React uses, such as `memoizedProps` of a fiber. That's 1.4 KB less for every app. Nothing in React's documentation mentions them, but tools like react-scan, bippy and Playwright's `_react` selectors read some | They have their long names | Use those tools with a development build. The 8 fields that react-three-fiber and react-konva need keep their names. If something you need stopped working, tell us which field |
 | The React DevTools extension from the store doesn't work, and very old browsers aren't supported | Both work | [Install the extension of the release](#-use-it-in-your-app) |
@@ -591,7 +592,7 @@ So it helps small apps the most, and does nearly nothing for one that uses all o
 - **What it costs:** the packages are larger on disk, `react` by 64 KB and `react-dom` by 644 KB. And in production, a tool that replaces one of React's functions with `require('react')` isn't noticed by code that imports React.
 - **`import React from 'react'` can't be changed in production.** `React.createElement = …` throws an error, and Vite 8 already stops the build. Because of that, bundlers know what an app uses of `React`, and leave out the rest. That saves 2.2 to 2.4 KB with Vite 7 and 8. webpack already did that, but gets 0.8 KB larger if a library uses `require('react')`. esbuild doesn't remove anything there, and Rolldown without Vite only if you add `production` to its `resolve.conditionNames`. Without that, both get 0.6 KB larger.
   - Development and `require('react')` stay as they are, so why-did-you-render and `@axe-core/react` still work.
-  - Vite 5 is an exception: if an app imports React, `require('react')` gets the same module there, so it can't be changed in production either. Vite 6 and later are fine.
+  - Vite 5 is an exception: if an app imports React, `require('react')` gets the same module there, so it can't be changed in production either. Vite 6 and later are fine. We found no package that does this among those that the 32 libraries we test have installed.
   - If a tool assigns to `React` in production, update it, let it use `require('react')`, or turn the ES modules off, see below. `React.hasOwnProperty(…)` doesn't work either, because a module isn't an ordinary object. `Object.hasOwn(React, …)` does.
   - `@preact/signals-react` 2 doesn't build with Vite 8.3 or newer anymore. Version 3 does. Its automatic mode doesn't support React 19 either way.
 

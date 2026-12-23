@@ -119,6 +119,12 @@
  *   aren't in the same order, and what's waiting can be different too. So look
  *   at each difference before you call it a bug.
  *
+ *   PAUSES=40 does the first part of that: an app that's different runs 40 more times
+ *   with each version, and all its renders stop at other places. If the first version
+ *   then does what the second one did, it doesn't count as different. That the second one
+ *   can also do what the first one did proves nothing, because every bug that needs a
+ *   pause looks like that.
+ *
  *   How often components render is only counted, not compared, because a version
  *   can be meant to render less.
  *
@@ -150,7 +156,13 @@ const {
   pickDelay,
   SKIPPED_BY_NEXT,
 } = require('./src/random-time');
-const {createClock, loadDecisions} = require('./src/compare-runs');
+const {
+  OTHER_PAUSES,
+  isOnlyTiming,
+  workUntil,
+  createClock,
+  loadDecisions,
+} = require('./src/compare-runs');
 const {installViewTransitions} = require('./src/stand-in-view-transitions');
 const {
   createSharedComponents,
@@ -2036,7 +2048,7 @@ async function interruptTransition(session, pickIds, update) {
   const componentCount = 1 + random(14);
   // It counts what was logged since the last time this was cleared.
   Scheduler.unstable_clearLog();
-  Scheduler.unstable_flushNumberOfYields(componentCount);
+  workUntil(Scheduler, session.movePause(componentCount));
   if (
     Scheduler.unstable_hasPendingWork() &&
     app.renderCount > renderCountBefore
@@ -2059,7 +2071,7 @@ async function interruptTransition(session, pickIds, update) {
     await waitForMicrotasks();
     // It counts what was logged since the last time this was cleared.
     Scheduler.unstable_clearLog();
-    Scheduler.unstable_flushNumberOfYields(nextComponentCount);
+    workUntil(Scheduler, session.movePause(nextComponentCount));
     const nextUrgentIds = pickIds(1);
     ReactDOM.flushSync(() => update(nextUrgentIds));
     description +=
@@ -2120,7 +2132,7 @@ async function doSeveralThings(session, pickIds, update) {
     await waitForMicrotasks(6);
     const renderCountBefore = app.renderCount;
     Scheduler.unstable_clearLog();
-    Scheduler.unstable_flushNumberOfYields(componentCount);
+    workUntil(Scheduler, session.movePause(componentCount));
     if (
       Scheduler.unstable_hasPendingWork() &&
       app.renderCount > renderCountBefore
@@ -2285,7 +2297,13 @@ async function runSteps(session, trees) {
 }
 
 // Makes up the app of this seed, and runs it with one version.
-async function runApp(version, seed, options) {
+async function runApp(
+  version,
+  seed,
+  options,
+  // Returns after how many components a render stops instead.
+  movePause = componentCount => componentCount
+) {
   const {window} = new JSDOM(
     '<!doctype html><body><div id="root"></div><div id="portal"></div></body>',
     {pretendToBeVisual: true}
@@ -2329,6 +2347,7 @@ async function runApp(version, seed, options) {
     // The steps continue with the random numbers that come after the app's.
     random,
     options,
+    movePause,
     app: {...createAppState(), time},
     reportedErrors,
     interruptedCount: 0,
@@ -2564,6 +2583,9 @@ function printSummary(totals, differences) {
   console.log(
     `apps that were the same: ${totals.apps - differences.length - explainedCount}`
   );
+  if (OTHER_PAUSES > 0) {
+    console.log(`  of these, only with other pauses: ${totals.onlyPauses}`);
+  }
   for (const [decision, seeds] of explained) {
     console.log(`  different because of "${decision}": ${seeds.join(', ')}`);
   }
@@ -2673,6 +2695,7 @@ async function main() {
     rendersB: 0,
     inspected: 0,
     explained: new Map(),
+    onlyPauses: 0,
   };
 
   for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
@@ -2711,7 +2734,25 @@ async function main() {
     const difference = findDifference(runA, runB);
     if (difference !== null) {
       const decision = await findDecision(runB, decisions, seed, options);
-      if (decision === null) {
+      if (
+        decision === null &&
+        OTHER_PAUSES > 0 &&
+        (await isOnlyTiming(
+          seed,
+          {a: runA, b: runB},
+          difference,
+          (name, movePause) =>
+            runApp(
+              name === 'a' ? versionA : versionB,
+              seed,
+              options,
+              movePause
+            ),
+          compareStep
+        ))
+      ) {
+        totals.onlyPauses++;
+      } else if (decision === null) {
         differences.push({seed, ...difference});
       } else {
         const seeds = totals.explained.get(decision) || [];

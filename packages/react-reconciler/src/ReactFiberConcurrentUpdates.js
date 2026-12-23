@@ -138,8 +138,8 @@ export function getOnlyUpdatedFiber(
 }
 
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
-  if (queuedFibers.size !== 0) {
-    queuedFibers.clear();
+  if (queuedLanes.size !== 0) {
+    queuedLanes.clear();
   }
   lastQueued = null;
   let next = firstWaitingUpdate;
@@ -191,27 +191,28 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   }
 }
 
-// The fibers of the updates up to the last one that was looked at, so that looking for one
-// doesn't go through all of them each time. Usually there are none.
-const queuedFibers: Set<Fiber> = new Set();
+// The lanes of each fiber's updates up to the last one that was looked at, so that looking
+// for one doesn't go through all of them each time. Usually there are none.
+const queuedLanes: Map<Fiber, Lanes> = new Map();
 let lastQueued: WaitingUpdate | null = null;
 
-// Whether an update of this node waits to be added to its queue.
-export function isUpdateQueued(fiber: Fiber): boolean {
-  return firstWaitingUpdate !== null && isInQueue(fiber);
+// The lanes of this node's updates that wait to be added to its queue.
+export function getQueuedLanes(fiber: Fiber): Lanes {
+  return firstWaitingUpdate === null ? NoLanes : findQueuedLanes(fiber);
 }
 
 /** @noinline */
-function isInQueue(fiber: Fiber): boolean {
+function findQueuedLanes(fiber: Fiber): Lanes {
   let next = lastQueued === null ? firstWaitingUpdate : lastQueued.next;
   while (next !== null) {
     if (isStillWaiting(next)) {
-      queuedFibers.add(next.fiber);
+      const lanes = queuedLanes.get(next.fiber) || NoLanes;
+      queuedLanes.set(next.fiber, mergeLanes(lanes, next.lane));
     }
     lastQueued = next;
     next = next.next;
   }
-  return queuedFibers.has(fiber);
+  return queuedLanes.get(fiber) || NoLanes;
 }
 
 // The lanes of the updates of this root that are waiting to be added to their

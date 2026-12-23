@@ -17,7 +17,13 @@
 const fs = require('fs');
 const path = require('path');
 const {chromium} = require('playwright');
-const {findBuilds, bundleWithBuild, getMedian, saveRuns} = require('./builds');
+const {
+  findBuilds,
+  bundleWithBuild,
+  getMedian,
+  saveRuns,
+  getFileWithCode,
+} = require('./builds');
 const {startCounters, findRendererProcess, JS_FLAGS} = require('./counters');
 
 const APPS = ['realistic', 'react-admin', 'antd', 'tldraw'];
@@ -57,8 +63,11 @@ const countRenders = {
   name: 'count-renders',
   setup(bundler) {
     bundler.onLoad(
-      {filter: /react-dom-client\.production\.js$/},
+      {filter: /react-dom-client(\.exports)?\.production\.js$/},
       async ({path: file}) => {
+        if (getFileWithCode(file) !== file) {
+          return undefined;
+        }
         const source = await fs.promises.readFile(file, 'utf8');
         let calls = 0;
         const contents = source.replace(
