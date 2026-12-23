@@ -29,7 +29,7 @@ function join(code, maxAddedCharacters = Infinity) {
 }
 
 function run(code) {
-  return new Function(`
+  return new Function(`'use strict';
     const events = [];
     const log = value => {
       if (events.length > 2000) throw new Error('Too long');
@@ -42,17 +42,24 @@ function run(code) {
     // Calls and loops use this up, so that each program ends.
     let fuel = 400;
     const isOn = () => fuel-- > 0;
+    const holder = {
+      extra: 1,
+      who() {
+        return this === undefined ? 'nobody' : this === holder ? 'holder' : 'other';
+      },
+    };
     ${code}
     const results = [];
     for (const [a, b] of [[0, 1], [3, 0], [-2, 5]]) {
       try {
         fuel = 400;
+        holder.extra = 1;
         results.push(main(a, b));
       } catch (error) {
         results.push('threw ' + error.message);
       }
     }
-    return JSON.stringify([results, events, state, other, fuel]);
+    return JSON.stringify([results, events, state, other, fuel, holder]);
   `)();
 }
 
@@ -148,6 +155,48 @@ function read(rest) {
   const lanes = rest * 2;
   const value = {rest, lanes, state};
   return value.rest + value.lanes + value.state + other;
+}`);
+  });
+
+  it('finds a variable of the module behind several others with its name', () => {
+    expectSameResult(`
+function main(a, b) {
+  const state = 10;
+  {
+    const state = 20;
+    {
+      const state = 30;
+      const result = read();
+      log(result + state);
+    }
+    log(state);
+  }
+  return state;
+}
+function read() {
+  if (state > 99) return 0;
+  return state;
+}`);
+  });
+
+  it('only uses the value of what a function returns', () => {
+    expectSameResult(`
+function main(a, b) {
+  log(getMethod()());
+  log(getMethod()\`\`);
+  log(delete getMethod());
+  log(typeof holder.who);
+  getText(a);
+  return (getMissing().value, 1);
+}
+function getMethod() {
+  return holder.who;
+}
+function getText(value) {
+  return \`\${log(value)}\`;
+}
+function getMissing() {
+  return holder.missing?.nested;
 }`);
   });
 
@@ -255,10 +304,20 @@ function createProgram(seed) {
   const pick = list => list[next(list.length)];
   const count = 3 + next(4);
   const functions = [];
+  // These only return a property, so what's around a call could mean the property itself.
+  const getters = Array.from({length: count}, (_, index) =>
+    index > 0 && next(5) === 0 ? pick(['who', 'extra']) : null
+  );
   for (let index = 0; index < count; index++) {
+    if (getters[index] !== null) {
+      functions.push(
+        `function f${index}(${pick(['', 'a'])}) { return holder.${getters[index]}; }`
+      );
+      continue;
+    }
     let labels = 0;
     // Few names, so that many of them are the same.
-    const names = ['a', 'b', 'c', 'd', 'e'];
+    const names = ['a', 'b', 'c', 'd', 'e', 'other', 'state'];
     const params = index === 0 ? ['a', 'b'] : names.slice(0, next(4));
     const isPlain = next(10) > 0;
     const parameters = params.map(name =>
@@ -282,7 +341,20 @@ function createProgram(seed) {
               `(isOn() ? f${1 + next(count - 1)}(${list}) : 0)`
             : `log(${inner()})`;
       };
-      switch (next(17)) {
+      switch (next(20)) {
+        case 17:
+          return `\`${'$'}{${inner()}}\``;
+        case 18:
+        case 19: {
+          const getter = getters.findIndex(
+            (it, i) => i > index && it !== null && next(2) === 0
+          );
+          return getter === -1
+            ? simple()
+            : getters[getter] === 'who'
+              ? pick([`f${getter}()()`, `f${getter}()\`\``])
+              : pick([`delete f${getter}()`, `(f${getter}() + 1)`]);
+        }
         case 14:
           return `(${inner()}, ${inner()})`;
         case 15:
@@ -348,7 +420,7 @@ function createProgram(seed) {
                 visible.filter(it => it !== name),
                 0
               );
-              if (isUsed) {
+              if (isUsed || new RegExp(`\\b${name}\\b`).test(init)) {
                 return `log(${v()});`;
               }
               own.push(name);

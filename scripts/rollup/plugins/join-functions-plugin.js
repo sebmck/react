@@ -227,6 +227,16 @@ function replaceReturnsInside(node, createResult, createBreak) {
   return node;
 }
 
+// Whether what's around a call would do something else with `a.b` than with its value:
+// `a.b()` has `a` as `this`, and `delete a.b` removes it.
+function dependsOnReference({node, parent}) {
+  return (
+    parent.callee === node ||
+    parent.tag === node ||
+    t.isUnaryExpression(parent, {operator: 'delete'})
+  );
+}
+
 class FunctionJoiner {
   constructor(code) {
     this.ast = parseSync(code, {...BABEL_OPTIONS, sourceType: 'module'});
@@ -284,6 +294,9 @@ class FunctionJoiner {
             : null;
         }
         case 'UnaryExpression':
+          if (parent.operator === 'delete') {
+            return null;
+          }
           break;
         case 'BinaryExpression':
           if (key === 'right') {
@@ -358,9 +371,11 @@ class FunctionJoiner {
       },
     });
     for (const name of Array.from(names)) {
-      const binding = call.scope.getBinding(name);
-      if (binding !== undefined && !binding.scope.path.isProgram()) {
+      // Several scopes around the call can have one.
+      let binding = call.scope.getBinding(name);
+      while (binding !== undefined && !binding.scope.path.isProgram()) {
         binding.scope.rename(name, this.createName(name));
+        binding = call.scope.getBinding(name);
       }
     }
   }
@@ -441,7 +456,12 @@ class FunctionJoiner {
     }
     // Before anything else, because this only finds what's still in its place.
     this.renameVariablesAround(call);
-    if (body.length === 1 && t.isReturnStatement(body[0]) && body[0].argument) {
+    if (
+      body.length === 1 &&
+      t.isReturnStatement(body[0]) &&
+      body[0].argument &&
+      !dependsOnReference(call)
+    ) {
       const {declarations, statements} = this.copyFunction(name, call);
       if (declarations.length === 0) {
         call.replaceWith(statements[0].argument);
@@ -502,9 +522,11 @@ class FunctionJoiner {
         statements,
         value => {
           if (isIgnored) {
-            return value === null || t.isIdentifier(value) || t.isLiteral(value)
-              ? []
-              : [t.expressionStatement(value)];
+            const doesNothing =
+              value === null ||
+              t.isIdentifier(value) ||
+              (t.isLiteral(value) && !t.isTemplateLiteral(value));
+            return doesNothing ? [] : [t.expressionStatement(value)];
           }
           return [
             createAssignment(result, value ?? createIdentifier('undefined')),
