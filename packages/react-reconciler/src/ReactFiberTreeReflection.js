@@ -189,15 +189,6 @@ function findCurrentHostFiberWithNoPortalsImpl(node: Fiber): Fiber | null {
   return null;
 }
 
-export function isFiberSuspenseAndTimedOut(fiber: Fiber): boolean {
-  const memoizedState = fiber.memoizedState;
-  return (
-    fiber.tag === SuspenseComponent &&
-    memoizedState !== null &&
-    memoizedState.dehydrated === null
-  );
-}
-
 export function doesFiberContain(
   parentFiber: Fiber,
   childFiber: Fiber,
