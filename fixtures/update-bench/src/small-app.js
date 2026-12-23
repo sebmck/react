@@ -494,7 +494,11 @@ const CASES = {
   },
   'remove a root with Suspense and add it again': {
     App: () => null,
-    update(value) {
+    // React forgets a removed root in a microtask, and an app always gets there. Without
+    // waiting for it, each step looks through all roots of its batch, and that was half of
+    // what this measured.
+    isAsync: true,
+    async update(value) {
       root.unmount();
       root = createAppRoot();
       flushSync(() =>
