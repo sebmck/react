@@ -111,33 +111,14 @@ function getCommonParent(a: Fiber, b: Fiber): Fiber | null {
   return node === null || node.return === null ? null : getPermanentFiber(node);
 }
 
-// Returns the closest one that contains everything that was updated in this root. If that's
-// one component, it's the component itself.
-export function getOnlyUpdatedFiber(
+// Adds the updates of this root to their queues. Returns the closest one that contains all of
+// them, and `otherWork` if it isn't null. If that's one component, it's the component itself.
+export function finishQueueingConcurrentUpdates(
   root: FiberRoot,
-  // If all other work is in here.
   otherWork: Fiber | null,
 ): Fiber | null {
   let updatedFiber: Fiber | null = otherWork;
-  let next = firstWaitingUpdate;
-  while (next !== null) {
-    if ((next.root === null || next.root === root) && isStillWaiting(next)) {
-      const {fiber} = next;
-      if (updatedFiber === null) {
-        updatedFiber = fiber;
-      } else if (updatedFiber !== fiber) {
-        updatedFiber = getCommonParent(updatedFiber, fiber);
-        if (updatedFiber === null) {
-          return null;
-        }
-      }
-    }
-    next = next.next;
-  }
-  return updatedFiber;
-}
-
-export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
+  let isFirst = otherWork === null;
   if (queuedLanes.size !== 0) {
     queuedLanes.clear();
   }
@@ -158,6 +139,12 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
     }
     if (!isStillWaiting(waitingUpdate)) {
       continue;
+    }
+    if (isFirst) {
+      updatedFiber = fiber;
+      isFirst = false;
+    } else if (updatedFiber !== null && updatedFiber !== fiber) {
+      updatedFiber = getCommonParent(updatedFiber, fiber);
     }
     if (queue !== null && update !== null) {
       addPendingUpdate(queue, update);
@@ -189,6 +176,7 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   if (markedParents.length !== 0) {
     forgetMarkedParents();
   }
+  return updatedFiber;
 }
 
 // The lanes of each fiber's updates up to the last one that was looked at, so that looking

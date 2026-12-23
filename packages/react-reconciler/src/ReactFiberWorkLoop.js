@@ -303,7 +303,6 @@ import {
 import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
-  getOnlyUpdatedFiber,
   markDeferredLaneFromFiberToRoot,
   isHiddenBoundary,
   getConcurrentlyUpdatedLanesForRoot,
@@ -2307,7 +2306,7 @@ export function performOnlyUpdate(root: FiberRoot): boolean {
   ) {
     return false;
   }
-  const fiber = getOnlyUpdatedFiber(root, otherWork);
+  const fiber = finishQueueingConcurrentUpdates(root, otherWork);
   return (
     fiber !== null &&
     fiber !== current &&
@@ -2406,7 +2405,6 @@ function performUpdateOfComponent(
 ): boolean {
   const current = root.current;
   const isTransition = includesTransitionLane(lanes);
-  finishQueueingConcurrentUpdates(root);
   if (
     // Queueing the update found this out, so that others don't search for it.
     getLanesWithHiddenUpdates(root, lanes) !== NoLanes &&
@@ -2902,7 +2900,7 @@ function prepareFreshStack(
     entangledLanes;
 
   if (!isAfterOnlyUpdate) {
-    finishQueueingConcurrentUpdates(root);
+    finishQueueingConcurrentUpdates(root, null);
   }
   // Otherwise that happened before the component rendered. What it updated since then is
   // for the next render.
@@ -4845,7 +4843,7 @@ function flushMutationEffects(): void {
   //
   // If the render does not commit, the updates stay in the queue until the
   // next render starts.
-  finishQueueingConcurrentUpdates(root);
+  finishQueueingConcurrentUpdates(root, null);
 }
 
 function cleanUpIndicatorIfDone(root: FiberRoot): void {
