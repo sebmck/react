@@ -382,32 +382,109 @@ describe('ReactDOMEarlyRender', () => {
     },
   );
 
-  it('updates a generator that reads a context and was added later', async () => {
-    const Theme = React.createContext('light');
-    function* getItems() {
-      yield <b key="1">{React.use(Theme)}</b>;
-    }
-    let setIsOpen;
-    const Holder = () => {
-      const [isOpen, _setIsOpen] = React.useState(false);
-      setIsOpen = _setIsOpen;
-      return <section>{isOpen ? <ul>{getItems()}</ul> : null}</section>;
-    };
-    const holder = <Holder />;
-    await mount(theme => <Theme value={theme}>{holder}</Theme>, 'light');
-    await act(() => React.startTransition(() => setIsOpen(true)));
-    assertConsoleErrorDev([
-      'Using Iterators as children is unsupported and will likely yield ' +
-        'unexpected results because enumerating a generator mutates it. ' +
-        'You may convert it to an array with `Array.from()` or the ' +
-        '`[...spread]` operator before rendering. You can also use an ' +
-        'Iterable that can iterate multiple times over the same items.' +
-        '\n    in ul (at **)\n    in Holder (at **)',
-    ]);
-    expect(container.textContent).toBe('light');
-    await act(() => setApp('dark'));
-    expect(container.textContent).toBe('dark');
-  });
+  // It can only be read once, so its component has to create another one.
+  it.each(['an element', 'a fragment', 'a nested element', 'a provider'])(
+    'updates a generator that reads a context and was added later to %s',
+    async place => {
+      const Theme = React.createContext('light');
+      const Language = React.createContext('en');
+      function* getItems() {
+        yield <b key="1">{React.use(Theme)}</b>;
+        yield <i key="2" />;
+      }
+      const After = () => {
+        Scheduler.log('after');
+        return <em>{React.useContext(Language)}</em>;
+      };
+      let didWarn = false;
+      async function test(readsOther, hasAfter, isMemo, waits) {
+        let resolve;
+        const promise = new Promise(r => (resolve = r));
+        const Data = ({isOpen}) => {
+          Scheduler.log('data');
+          return <s>{isOpen && waits !== 'no' ? React.use(promise) : ''}</s>;
+        };
+        let setIsOpen;
+        const Holder = () => {
+          const [isOpen, _setIsOpen] = React.useState(false);
+          setIsOpen = _setIsOpen;
+          const title = readsOther ? React.useContext(Language) : 'none';
+          Scheduler.log('holder');
+          let content = null;
+          if (isOpen) {
+            const items = getItems();
+            content =
+              place === 'an element' ? (
+                <ul>{items}</ul>
+              ) : place === 'a fragment' ? (
+                <React.Fragment key="1">{items}</React.Fragment>
+              ) : place === 'a nested element' ? (
+                <div>
+                  <p />
+                  <ul>{items}</ul>
+                </div>
+              ) : (
+                <Language value="de">{items}</Language>
+              );
+          }
+          return (
+            <section title={title}>
+              {content}
+              {hasAfter ? <After /> : null}
+              {waits === 'no' ? null : <Data isOpen={isOpen} />}
+            </section>
+          );
+        };
+        const Content = isMemo ? React.memo(Holder) : Holder;
+        const page = (
+          <React.Suspense fallback="loading">
+            <Content />
+          </React.Suspense>
+        );
+        await mount(theme => <Theme value={theme}>{page}</Theme>, 'light');
+        Scheduler.unstable_clearLog();
+
+        React.startTransition(() => setIsOpen(true));
+        if (waits === 'after a pause') {
+          await waitFor(['holder']);
+        }
+        await act(() => {});
+        Scheduler.unstable_clearLog();
+        if (!didWarn) {
+          didWarn = true;
+          assertConsoleErrorDev([
+            'Using Iterators as children is unsupported and will likely yield ' +
+              'unexpected results because enumerating a generator mutates it. ' +
+              'You may convert it to an array with `Array.from()` or the ' +
+              '`[...spread]` operator before rendering. You can also use an ' +
+              'Iterable that can iterate multiple times over the same items.' +
+              (place === 'an element' || place === 'a nested element'
+                ? '\n    in ul (at **)'
+                : '') +
+              '\n    in Holder (at **)',
+          ]);
+        }
+        await act(() => resolve('data'));
+        Scheduler.unstable_clearLog();
+        const texts = [container.querySelector('b').textContent];
+        await act(() => setApp('dark'));
+        Scheduler.unstable_clearLog();
+        texts.push(container.querySelector('b').textContent);
+        await act(() => root.render(null));
+        return texts.join();
+      }
+
+      const wrong = [];
+      for (let i = 0; i < 24; i++) {
+        const waits = ['no', 'for data', 'after a pause'][i >> 3];
+        const texts = await test(!!(i & 1), !!(i & 2), !!(i & 4), waits);
+        if (texts !== 'light,dark') {
+          wrong.push(`${i}, waits ${waits}: ${texts}`);
+        }
+      }
+      expect(wrong).toEqual([]);
+    },
+  );
 
   it('renders a memo component once if something in it needs a fiber', async () => {
     // Every other update is ignored.
