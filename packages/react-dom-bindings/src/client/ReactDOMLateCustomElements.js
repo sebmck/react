@@ -10,29 +10,20 @@
 import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
 
+import type {WeakNodeList} from './WeakNodeList';
+import {
+  addToWeakNodeList,
+  createWeakNodeList,
+  forEachInWeakNodeList,
+} from './WeakNodeList';
 import {registrationNames} from '../events/EventRegistry';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
-
-type WaitingElements = {
-  // These don't keep an element in memory that was removed.
-  refs: Array<WeakRef<Element>>,
-  // How many there can be before looking for ones that are gone.
-  limit: number,
-};
 
 // The elements of each window that wait for the definition of their tag.
 const waitingElements: WeakMap<
   any,
-  Map<string, WaitingElements>,
+  Map<string, WeakNodeList<Element>>,
 > = new WeakMap();
-
-function getElement(ref: WeakRef<Element>): null | Element {
-  const element = ref.deref();
-  // An element loses its props once it's removed.
-  return element !== undefined && getFiberCurrentPropsFromNode(element) !== null
-    ? element
-    : null;
-}
 
 // React sets the properties of a custom element, but it can only know them once the
 // element is defined. If that happens later, this sets them then.
@@ -40,7 +31,7 @@ export function waitForDefinition(element: Element): void {
   const win = element.ownerDocument.defaultView;
   const registry: any = win ? (win as any).customElements : null;
   const tag = element.localName;
-  if (!registry || typeof WeakRef !== 'function' || registry.get(tag)) {
+  if (!registry || registry.get(tag)) {
     return;
   }
   let waitingByTag = waitingElements.get(registry);
@@ -49,15 +40,15 @@ export function waitForDefinition(element: Element): void {
   }
   let waiting = waitingByTag.get(tag);
   if (waiting === undefined) {
-    const newWaiting: WaitingElements = {refs: [], limit: 100};
+    const newWaiting: WeakNodeList<Element> = createWeakNodeList();
     waiting = newWaiting;
     const newWaitingByTag = waitingByTag;
     newWaitingByTag.set(tag, newWaiting);
     registry.whenDefined(tag).then(() => {
       newWaitingByTag.delete(tag);
-      newWaiting.refs.forEach(ref => {
-        const lateElement = getElement(ref);
-        if (lateElement !== null) {
+      forEachInWeakNodeList(newWaiting, lateElement => {
+        // An element loses its props once it's removed.
+        if (getFiberCurrentPropsFromNode(lateElement) !== null) {
           try {
             // It's only defined already if it's on the page.
             registry.upgrade(lateElement);
@@ -69,13 +60,8 @@ export function waitForDefinition(element: Element): void {
       });
     }, noop);
   }
-  const {refs} = waiting;
-  refs.push(new WeakRef(element));
-  if (refs.length > waiting.limit) {
-    // Many apps have tags like this that are never defined.
-    waiting.refs = refs.filter(ref => getElement(ref) !== null);
-    waiting.limit = Math.max(100, waiting.refs.length * 2);
-  }
+  // Many apps have tags that are never defined, so this can become a long list.
+  addToWeakNodeList(waiting, element);
 }
 
 function setLateProperties(element: any): void {

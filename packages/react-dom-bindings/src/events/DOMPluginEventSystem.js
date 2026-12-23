@@ -26,6 +26,12 @@ import {
   HostText,
 } from 'react-reconciler/src/ReactWorkTags';
 
+import type {WeakNodeList} from '../client/WeakNodeList';
+import {
+  addToWeakNodeList,
+  createWeakNodeList,
+  forEachInWeakNodeList,
+} from '../client/WeakNodeList';
 import {getClosestInstanceFromNode} from '../client/ReactDOMComponentTree';
 import {DOCUMENT_NODE} from '../client/HTMLNodeType';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
@@ -389,14 +395,10 @@ export function listenToNativeEvent(
 const randomKey = Math.random().toString(36).slice(2);
 const listeningMarker = '_reactListening' + randomKey;
 // A document can also be a root, and then it needs both kinds of listeners.
-const selectionListeningMarker = '_reactListeningToSelection' + randomKey;
-const mouseListeningMarker = '_reactListeningToMouse' + randomKey;
+const documentListeningMarker = '_reactListeningToDocument' + randomKey;
 
-// All containers of roots and portals, to add listeners to them later. These don't keep a
-// container in memory that was removed.
-let containers: Array<WeakRef<EventTarget>> = [];
-// How many there can be before looking for ones that are gone.
-let containerLimit = 100;
+// All containers of roots and portals, to add listeners to them later.
+export const containers: WeakNodeList<EventTarget> = createWeakNodeList();
 // Whether any element has a prop like onMouseEnter.
 let needsMouseOutsideOfRoots = false;
 
@@ -406,15 +408,8 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
     allNativeEvents.forEach(domEventName =>
       listenAtRoot(domEventName, rootContainerElement),
     );
-    listenToSelection(rootContainerElement);
-    listenToMouseOutsideOfRoots(rootContainerElement);
-    if (typeof WeakRef === 'function') {
-      containers.push(new WeakRef(rootContainerElement));
-      if (containers.length > containerLimit) {
-        containers = containers.filter(ref => ref.deref() !== undefined);
-        containerLimit = Math.max(100, containers.length * 2);
-      }
-    }
+    listenToDocument(rootContainerElement);
+    addToWeakNodeList(containers, rootContainerElement);
   }
 }
 
@@ -429,28 +424,19 @@ export function listenToLateEvent(
     // A container can have moved to another document in the meantime, such as a popup.
     if (!needsMouseOutsideOfRoots) {
       needsMouseOutsideOfRoots = true;
-      forEachContainer(listenToMouseOutsideOfRoots);
+      forEachInWeakNodeList(containers, listenToDocument);
     }
-    listenToMouseOutsideOfRoots(domElement);
+    listenToDocument(domElement);
   } else if (typeof domEventName === 'string') {
     // Other elements with this prop don't have to look for anything.
     registrationNames[registrationName] = true;
     if (!allNativeEvents.has(domEventName)) {
       allNativeEvents.add(domEventName);
-      forEachContainer(container => listenAtRoot(domEventName, container));
+      forEachInWeakNodeList(containers, container =>
+        listenAtRoot(domEventName, container),
+      );
     }
   }
-}
-
-export function forEachContainer(
-  callback: (container: EventTarget) => void,
-): void {
-  containers.forEach(ref => {
-    const container = ref.deref();
-    if (container !== undefined) {
-      callback(container);
-    }
-  });
 }
 
 function listenAtRoot(domEventName: DOMEventName, container: EventTarget) {
@@ -460,18 +446,20 @@ function listenAtRoot(domEventName: DOMEventName, container: EventTarget) {
   listenToNativeEvent(domEventName, true, container);
 }
 
-function getDocument(container: any): null | Document {
-  return container.nodeType === DOCUMENT_NODE
-    ? container
-    : container.ownerDocument;
-}
-
-// This event doesn't bubble and needs to be on the document.
-function listenToSelection(container: EventTarget): void {
-  const ownerDocument: any = getDocument(container);
-  if (ownerDocument !== null && !ownerDocument[selectionListeningMarker]) {
-    ownerDocument[selectionListeningMarker] = true;
+// Some events have to be on the document.
+function listenToDocument(container: any): void {
+  const ownerDocument: any =
+    container.nodeType === DOCUMENT_NODE ? container : container.ownerDocument;
+  if (ownerDocument !== null && !ownerDocument[documentListeningMarker]) {
+    ownerDocument[documentListeningMarker] = true;
+    // This one doesn't bubble.
     ownerDocument.addEventListener('selectionchange', onSelectionChange, false);
+    // If an element under the mouse was removed, the mouse can go out of all roots without an
+    // event in one of them. Elements that can be entered or left need to know. WebKit paints
+    // the whole page again when it gets a listener for pointers, so this one comes with those
+    // of the root, and not once such an element is there.
+    ownerDocument.addEventListener('mouseover', onMouseOverDocument);
+    ownerDocument.addEventListener('pointerover', onMouseOverDocument);
     listenToRestoredFields(ownerDocument);
   }
 }
@@ -482,19 +470,6 @@ function listenToSelection(container: EventTarget): void {
 function onSelectionChange(nativeEvent: AnyNativeEvent): void {
   if (SelectEventPlugin.isTracking()) {
     onBubbledEvent(nativeEvent);
-  }
-}
-
-// If an element under the mouse was removed, the mouse can go out of all roots without an
-// event in one of them. Elements that can be entered or left need to know. WebKit paints the
-// whole page again when it gets a listener for pointers, so this one comes with those of the
-// root, and not once such an element is there.
-function listenToMouseOutsideOfRoots(container: EventTarget): void {
-  const ownerDocument: any = getDocument(container);
-  if (ownerDocument !== null && !ownerDocument[mouseListeningMarker]) {
-    ownerDocument[mouseListeningMarker] = true;
-    ownerDocument.addEventListener('mouseover', onMouseOverDocument);
-    ownerDocument.addEventListener('pointerover', onMouseOverDocument);
   }
 }
 

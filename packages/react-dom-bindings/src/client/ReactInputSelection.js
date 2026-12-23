@@ -176,8 +176,12 @@ export function getSelection(elem) {
 /** @noinline */
 export function setSelection(input, selection) {
   if ('selectionStart' in input) {
-    input.selectionStart = selection.start;
-    input.selectionEnd = Math.min(selection.end, input.value.length);
+    // Without the direction, Shift and an arrow key would move the wrong end after this.
+    input.setSelectionRange(
+      selection.start,
+      selection.end,
+      input.selectionDirection,
+    );
   } else {
     const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
     if (input.contains(anchorNode) && input.contains(focusNode)) {

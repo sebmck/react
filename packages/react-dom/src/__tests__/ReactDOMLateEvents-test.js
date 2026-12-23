@@ -330,4 +330,30 @@ describe('ReactDOMLateEvents', () => {
     await over(popup.body, null);
     expect(log).toEqual(['leave b']);
   });
+
+  it('calls onSelect for a field in a portal that moved to a popup', async () => {
+    const popup = append('iframe').contentDocument;
+    const portal = append();
+    const App = ({children}) => ReactDOM.createPortal(children, portal);
+    const root = await render(<App />);
+    popup.body.appendChild(portal);
+    await act(() =>
+      root.render(
+        <App>
+          <input
+            defaultValue="text"
+            onMouseEnter={() => {}}
+            onSelect={listen('select')}
+          />
+        </App>,
+      ),
+    );
+    const field = portal.firstChild;
+    field.focus();
+    field.setSelectionRange(1, 3);
+    log = [];
+    // Nothing else happens if someone selects with the menu of a phone.
+    popup.dispatchEvent(new popup.defaultView.Event('selectionchange'));
+    expect(log).toEqual(['select']);
+  });
 });

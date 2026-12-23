@@ -170,12 +170,7 @@ function hasOtherChoice(
     // Or it was removed.
     return !parent;
   };
-  return (
-    !Array.from(known).some(wasAdded) &&
-    Array.from(node.options).some(
-      option => option.selected !== known.has(option) && !wasAdded(option),
-    )
-  );
+  return !Array.from(known).some(wasAdded) && hasOtherSelection(node, wasAdded);
 }
 
 let optionObserver: any = null;
@@ -297,10 +292,15 @@ export function hydrateSelect(
   }
 }
 
-function hasOtherSelection(node: HTMLSelectElement): boolean {
+function hasOtherSelection(
+  node: HTMLSelectElement,
+  isIgnored?: (option: HTMLOptionElement) => boolean,
+): boolean {
   const known: any = knownOptions.get(node);
   return Array.from(node.options).some(
-    option => option.selected !== known.has(option),
+    option =>
+      option.selected !== known.has(option) &&
+      !(isIgnored && isIgnored(option)),
   );
 }
 

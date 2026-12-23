@@ -1822,7 +1822,7 @@ describe('ReactDOMEventListener', () => {
     await render(undefined);
     popup.body.append(portalContainer);
     await render(() => {});
-    expect(types).toEqual(['mouseover', 'pointerover']);
+    expect(types).toEqual(['selectionchange', 'mouseover', 'pointerover']);
   });
 
   it('listens to the mouse on the document together with the root, and only once', async () => {

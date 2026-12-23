@@ -38,7 +38,8 @@ import {canUseDOM} from 'shared/ExecutionEnvironment';
 
 import {NoFlags, PortalStatic} from 'react-reconciler/src/ReactFiberFlags';
 
-import {forEachContainer} from '../events/DOMPluginEventSystem';
+import {containers} from '../events/DOMPluginEventSystem';
+import {forEachInWeakNodeList} from './WeakNodeList';
 import {setEnabled} from '../events/ReactDOMEventListener';
 import {TEXT_NODE} from './HTMLNodeType';
 import {getInstanceFromNode, isOwnedInstance} from './ReactDOMComponentTree';
@@ -223,7 +224,7 @@ function getHostContainers(): Map<Element, Map<Fiber, boolean>> {
   const found: Map<Element, Map<Fiber, boolean>> = new Map();
   hostContainers = found;
   if (hasPortals) {
-    forEachContainer(target => {
+    forEachInWeakNodeList(containers, target => {
       const root = getInstanceFromNode(target as any);
       if (root !== null && root.tag === HostRoot) {
         collectHostContainers(getCurrentFiber(root), false, found);

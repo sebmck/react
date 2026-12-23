@@ -87,9 +87,9 @@ function registerSimpleEvent(
 function registerLateEvents(
   EventCtor: $FlowFixMe,
   prefix: string,
-  suffixes: Array<string>,
+  suffixes: string,
 ): void {
-  suffixes.forEach(suffix => {
+  suffixes.split(' ').forEach(suffix => {
     const reactName = 'on' + prefix + suffix;
     const type: DOMEventName = (prefix + suffix).toLowerCase() as any;
     const captureName = registerTwoPhaseEvent(reactName, type);
@@ -229,49 +229,37 @@ export function registerSimpleEvents(): void {
   registerSimpleEvent(SyntheticFocusEvent, 'focusout', 'onBlur', 'blur');
   // A change of the theme can start thousands of these at once, and most apps don't
   // listen to them.
-  registerLateEvents(SyntheticAnimationEvent, 'Animation', [
-    'Cancel',
-    'End',
-    'Iteration',
-    'Start',
-  ]);
-  registerLateEvents(SyntheticTransitionEvent, 'Transition', [
-    'Cancel',
-    'End',
-    'Run',
-    'Start',
-  ]);
+  registerLateEvents(
+    SyntheticAnimationEvent,
+    'Animation',
+    'Cancel End Iteration Start',
+  );
+  registerLateEvents(
+    SyntheticTransitionEvent,
+    'Transition',
+    'Cancel End Run Start',
+  );
 
-  setEventPriorities(DiscreteEventPriority, true, [
-    'dblclick',
-    // Used by polyfills:
-    'change',
-    'textInput', // Intentionally camelCase
-    'compositionstart',
-    'compositionend',
-  ]);
-  setEventPriorities(DiscreteEventPriority, false, [
-    'focusin',
-    'focusout',
-    // Used by polyfills:
-    'selectionchange',
-    'compositionupdate',
-    // Not used by React but could be by user code:
-    'afterblur',
-    'beforeblur',
-    'beforeinput',
-    'blur',
-    'focus',
-    'hashchange',
-    'popstate',
-    'select',
-    'selectstart',
-  ]);
-  setEventPriorities(ContinuousEventPriority, false, [
-    // Not used by React but could be by user code:
-    'mouseenter',
-    'mouseleave',
-    'pointerenter',
-    'pointerleave',
-  ]);
+  // Besides `dblclick`, these are used by polyfills. The one in camelCase is intentional.
+  setEventPriorities(
+    DiscreteEventPriority,
+    true,
+    'dblclick change textInput compositionstart compositionend'.split(' '),
+  );
+  // The first line has `onFocus`, `onBlur` and events for polyfills. React doesn't use the
+  // others, but user code could.
+  setEventPriorities(
+    DiscreteEventPriority,
+    false,
+    (
+      'focusin focusout selectionchange compositionupdate ' +
+      'afterblur beforeblur beforeinput blur focus hashchange popstate select selectstart'
+    ).split(' '),
+  );
+  // Not used by React but could be by user code:
+  setEventPriorities(
+    ContinuousEventPriority,
+    false,
+    'mouseenter mouseleave pointerenter pointerleave'.split(' '),
+  );
 }

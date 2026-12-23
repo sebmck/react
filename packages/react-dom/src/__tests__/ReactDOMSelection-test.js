@@ -43,7 +43,7 @@ describe('ReactDOMSelection', () => {
       await render(['a', 'b']);
       const input = shadowRoot.querySelector('#a');
       input.focus();
-      input.setSelectionRange(1, 3);
+      input.setSelectionRange(1, 3, 'backward');
       // Moving a focused element blurs it in browsers. This isn't the case in jsdom.
       const insertBefore = Node.prototype.insertBefore;
       Node.prototype.insertBefore = function (node, before) {
@@ -70,6 +70,7 @@ describe('ReactDOMSelection', () => {
       expect(shadowRoot.querySelector('#a')).toBe(input);
       expect(shadowRoot.activeElement).toBe(input);
       expect([input.selectionStart, input.selectionEnd]).toEqual([1, 3]);
+      expect(input.selectionDirection).toBe('backward');
     }
 
     ['open', 'closed'].forEach(mode => {
