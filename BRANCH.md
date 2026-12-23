@@ -401,7 +401,7 @@ Everything that an app could notice when it changes from React today to this bra
 | An `<output>` with more than a text in it keeps its content when its form is reset. For that, it has an empty `form` attribute for a moment | Firefox and Safari replace the content with its text, and React can throw later | Nothing |
 | If someone types the same text again after a form was reset, `onChange` runs | It's lost | Nothing |
 | The `action` of a form in a portal, for example in a dialog, runs even if a form around the portal calls `preventDefault()` in its `onSubmit`. That one is still called | The action never runs, and what someone submitted [is lost](https://github.com/sebmck/react/issues/9) | If an outer form should stop the action, call `preventDefault()` in the inner form |
-| A field with `autoFocus` in a `<dialog>` or popover, or a dialog that has it itself, gets the `autofocus` attribute. So it's focused each time the dialog opens | React focuses it once, when it mounts. If the dialog is closed then, nothing happens |
+| A field with `autoFocus` in a `<dialog>` or popover, or a dialog that has it itself, gets the `autofocus` attribute. So it's focused each time the dialog opens | React focuses it once, when it mounts. If the dialog is closed then, nothing happens | Nothing. If a field shouldn't be focused each time, leave out `autoFocus` and call `focus()` yourself |
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
 | `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
 
