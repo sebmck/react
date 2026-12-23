@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberClassComponent.js b/packages/react-reconciler/src/ReactFiberClassComponent.js
+index 28097097b0..d719484243 100644
+--- a/packages/react-reconciler/src/ReactFiberClassComponent.js
++++ b/packages/react-reconciler/src/ReactFiberClassComponent.js
+@@ -875,7 +875,7 @@ function updateClassInstance(
+   }
+ 
+   const shouldUpdate =
+-    checkHasForceUpdateAfterProcessing() ||
++    false ||
+     checkShouldComponentUpdate(
+       workInProgress,
+       ctor,
