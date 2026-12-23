@@ -581,6 +581,9 @@ function collectMounts(
       }
       mounted.push(child);
     } else if (
+      // If it's complete, its flags say whether anything was placed in it.
+      ((child.mode & IncompleteMode) !== NoMode ||
+        (child.subtreeFlags & Placement) !== NoFlags) &&
       // Its content is kept on its own.
       !isShowingFallback(child) &&
       // It decides what its rows show.
@@ -1364,12 +1367,14 @@ export function reuseMountedChildren(
       ? boundary
       : returnFiber;
   const parent = workParent.alternate || workParent;
-  let permanentParent = getPermanentFiber(returnFiber);
-  if (boundary !== null && boundary.tag === SuspenseComponent) {
-    permanentParent = getPermanentFiber(boundary);
-    continueBehindFallback(permanentParent);
+  const isContent = boundary !== null && boundary.tag === SuspenseComponent;
+  if (isContent) {
+    continueBehindFallback(getPermanentFiber(boundary as any));
   }
   if (mountsBehindFallback.size !== 0) {
+    const permanentParent = getPermanentFiber(
+      isContent ? (boundary as any) : returnFiber,
+    );
     const mounted = mountsBehindFallback.get(permanentParent);
     if (mounted !== undefined) {
       mountsBehindFallback.delete(permanentParent);
