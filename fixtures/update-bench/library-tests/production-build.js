@@ -81,7 +81,12 @@ function makeProductionBuild(build, target, shouldUseModules) {
     path.join(__dirname, 'production-act.js'),
     'utf8'
   );
-  for (const name of fs.readdirSync(target)) {
+  for (const entry of fs.readdirSync(target, {withFileTypes: true})) {
+    if (!entry.isDirectory()) {
+      // Such as the one that says which commit it is.
+      continue;
+    }
+    const {name} = entry;
     const folder = path.join(target, name);
     if (
       shouldUseModules &&
@@ -92,11 +97,11 @@ function makeProductionBuild(build, target, shouldUseModules) {
       throw new Error(`Where are the ES modules of ${name} in ${build}?`);
     }
     for (const file of fs.readdirSync(folder)) {
-      const entry = path.join(folder, file);
+      const entryFile = path.join(folder, file);
       if (!file.endsWith('.js')) {
         continue;
       }
-      const code = fs.readFileSync(entry, 'utf8');
+      const code = fs.readFileSync(entryFile, 'utf8');
       if (!CHOICE.test(code)) {
         continue;
       }
@@ -120,7 +125,7 @@ function makeProductionBuild(build, target, shouldUseModules) {
           "'use strict';\n\nconst testing = require('./cjs/testing.js');\n"
         );
       }
-      fs.writeFileSync(entry, edited);
+      fs.writeFileSync(entryFile, edited);
     }
     const files = path.join(folder, 'cjs');
     if (fs.existsSync(files)) {

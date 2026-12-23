@@ -458,7 +458,7 @@ module.exports = {
             'The first fallback of a page takes longer, because 133 functions compile for' +
             ' it instead of 60. It failed 35 of 35 times, and 21 of 36 with React today.',
           'useSuspenseQuery `refetch` works with startTransition to allow React to show stale UI until finished suspending':
-            'Probably the same. It failed 3 of 3 times with release 20.',
+            'A race that React today loses as often: 6 of 36 times, and 6 of 37.',
         },
         command:
           'node --expose-gc --experimental-import-meta-resolve --no-warnings' +
