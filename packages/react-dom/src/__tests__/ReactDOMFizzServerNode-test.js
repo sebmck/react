@@ -1440,4 +1440,220 @@ describe('ReactDOMFizzServerNode', () => {
       expect(isCompleted).toBe(true);
     });
   });
+
+  describe('details that a page shows', () => {
+    // Renders until it's done, or until onWaiting stops it.
+    async function render(element, onWaiting) {
+      const {writable, completed, output} = getTestWritable();
+      const errors = [];
+      const {pipe, abort} = ReactDOMFizzServer.renderToPipeableStream(element, {
+        onError(error) {
+          errors.push(error);
+        },
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      pipe(writable);
+      if (onWaiting) {
+        await new Promise(resolve => setImmediate(resolve));
+        await onWaiting(abort, output);
+      }
+      await completed;
+      return {html: output.result, errors};
+    }
+
+    function createWait() {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      return {promise, resolve};
+    }
+
+    it('only sends the function for boundaries that failed once', async () => {
+      const {promise, resolve} = createWait();
+      function Fails() {
+        React.use(promise);
+        throw theError;
+      }
+      const {html, errors} = await render(
+        <main>
+          <Suspense fallback="First">
+            <Fails />
+          </Suspense>
+          <Suspense fallback="Second">
+            <Fails />
+          </Suspense>
+        </main>,
+        () => resolve(),
+      );
+      expect(errors).toEqual([theError, theError]);
+      expect(html.split('$RX=function').length - 1).toBe(1);
+      expect(html).toContain('$RX("B:0"');
+      expect(html).toContain('$RX("B:1"');
+    });
+
+    it('restores the context after a provider in a boundary that failed', async () => {
+      const Theme = React.createContext('light');
+      const {promise, resolve} = createWait();
+      function Reader() {
+        const theme = React.useContext(Theme);
+        React.use(promise);
+        return 'Theme: ' + theme;
+      }
+      const {html, errors} = await render(
+        <main>
+          <Suspense fallback="Fallback">
+            <Theme value="dark">
+              <Throw />
+            </Theme>
+          </Suspense>
+          <Suspense fallback="Loading">
+            <Reader />
+          </Suspense>
+        </main>,
+        () => resolve(),
+      );
+      expect(errors).toEqual([theError]);
+      expect(html).toContain('Theme: light');
+      expect(html).not.toContain('Theme: dark');
+    });
+
+    it('reports undefined if a promise was rejected with that', async () => {
+      const {errors} = await render(
+        <Suspense fallback="Fallback">
+          <Uses />
+        </Suspense>,
+      );
+      function Uses() {
+        return React.use(rejected);
+      }
+      expect(errors).toEqual([undefined]);
+    });
+    const rejected = {status: 'rejected', reason: undefined, then() {}};
+
+    it('writes the HTML that an app sets for a title and a style', async () => {
+      const {html} = await render(
+        <svg>
+          <title dangerouslySetInnerHTML={{__html: 'a &amp; b'}} />
+          <style dangerouslySetInnerHTML={{__html: 'a > b {}'}} />
+        </svg>,
+      );
+      expect(html).toBe(
+        '<svg><title>a &amp; b</title><style>a > b {}</style></svg>',
+      );
+    });
+
+    it('writes a style that comes with a stylesheet of the same precedence', async () => {
+      const {html} = await render(
+        <html>
+          <body>
+            <link rel="stylesheet" href="/a.css" precedence="default" />
+            <style href="b" precedence="default">
+              {'p {}'}
+            </style>
+          </body>
+        </html>,
+      );
+      expect(html).toContain('href="/a.css"');
+      expect(html).toContain('>p {}</style>');
+    });
+
+    it('writes all of a text that only fits partly into what is sent next', async () => {
+      const texts = [];
+      for (let i = 10; i < 50; i++) {
+        texts.push(String(i).repeat(150));
+      }
+      const {html} = await render(
+        <main>
+          {texts.map(text => (
+            // Each is written by itself.
+            <Suspense key={text} fallback="Loading">
+              {text}
+            </Suspense>
+          ))}
+        </main>,
+      );
+      expect(html).toBe(
+        `<main>${texts.map(text => `<!--$-->${text}<!--/$-->`).join('')}</main>`,
+      );
+    });
+
+    it('uses the state that replaced another one before the first render', async () => {
+      class Legacy extends React.Component {
+        state = {name: 'first'};
+        UNSAFE_componentWillMount() {
+          // This is what create-react-class calls for replaceState.
+          this.updater.enqueueReplaceState(this, {name: 'second'});
+        }
+        render() {
+          return this.state.name;
+        }
+      }
+      expect((await render(<Legacy />)).html).toBe('second');
+    });
+
+    it('writes the target of a button', async () => {
+      const {html} = await render(<button formTarget="_blank">Open</button>);
+      expect(html).toBe('<button formTarget="_blank">Open</button>');
+    });
+
+    it('can replay a button with an action in a form without one', async () => {
+      const {html} = await render(
+        <form action="/save">
+          <button formAction={() => {}}>Save</button>
+        </form>,
+      );
+      // This keeps what's submitted until the page has hydrated.
+      expect(html).toContain('addEventListener("submit"');
+    });
+
+    it('does not preload an image that is in its own address', async () => {
+      const {html} = await render(
+        <main>
+          <img src="data:image/png;base64,a" />
+          <img src="DATA:image/png;base64,b" />
+          <img src="/c.png" />
+        </main>,
+      );
+      expect(html.match(/<link rel="preload"[^>]*>/g)).toEqual([
+        '<link rel="preload" as="image" href="/c.png"/>',
+      ]);
+    });
+
+    // @gate enableSuspenseList
+    it('does not wait for a boundary inside of an earlier row', async () => {
+      const {SuspenseList} = React;
+      const rows = createWait();
+      const nested = createWait();
+      function Wait({promise, children}) {
+        React.use(promise);
+        return children;
+      }
+      let before;
+      const {html} = await render(
+        <main>
+          <SuspenseList revealOrder="forwards" tail="visible">
+            <Suspense fallback="First loads">
+              <Wait promise={rows.promise}>First</Wait>
+              <Suspense fallback="Nested loads">
+                <Wait promise={nested.promise}>Nested</Wait>
+              </Suspense>
+            </Suspense>
+            <Suspense fallback="Second loads">
+              <Wait promise={rows.promise}>Second</Wait>
+            </Suspense>
+          </SuspenseList>
+        </main>,
+        async (abort, output) => {
+          rows.resolve();
+          await new Promise(resolve => setImmediate(resolve));
+          await new Promise(resolve => setImmediate(resolve));
+          before = output.result;
+          nested.resolve();
+        },
+      );
+      expect(before).toContain('$RC("B:0"');
+      expect(before).toContain('$RC("B:1"');
+      expect(before).not.toContain('Nested<');
+      expect(html).toContain('Nested<');
+    });
+  });
 });
