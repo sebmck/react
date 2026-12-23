@@ -94,6 +94,7 @@ import {
   HasEffect as HookHasEffect,
   Layout as HookLayout,
   Passive as HookPassive,
+  Store as HookStore,
   Insertion as HookInsertion,
 } from './ReactHookEffectTags';
 import {
@@ -1459,11 +1460,24 @@ function useSyncExternalStore<T>(
   }
   const inst: StoreSnapshot<T> = hook.queue;
 
-  // Schedule an effect to subscribe to the store.
-  pushPassiveEffect(
-    subscribeToStore.bind(null, getPermanentFiber(fiber), inst, subscribe),
-    [subscribe],
-  );
+  // Schedule an effect to subscribe to the store. Usually that's the same as before. Many
+  // components can read a store, so this doesn't create it again then.
+  const nextCurrentHook = currentHook !== null ? currentHook.next : null;
+  const previousEffect: Effect | null =
+    nextCurrentHook !== null ? (nextCurrentHook.memoizedState as any) : null;
+  if (
+    previousEffect !== null &&
+    previousEffect.deps !== null &&
+    previousEffect.deps !== undefined &&
+    previousEffect.deps[0] === subscribe
+  ) {
+    pushPassiveEffect(previousEffect.create, previousEffect.deps);
+  } else {
+    pushPassiveEffect(
+      subscribeToStore.bind(null, getPermanentFiber(fiber), inst, subscribe),
+      [subscribe],
+    );
+  }
 
   // Whenever getSnapshot or subscribe changes, we need to check in the
   // commit phase if there was an interleaved mutation. In concurrent mode
@@ -1485,17 +1499,16 @@ function useSyncExternalStore<T>(
   // re-render this component (or rendered before the mutation), nothing
   // would ever detect them. When nothing changed, the effect is pushed
   // without the HasEffect tag so a regular commit skips it.
+  //
+  // Many components can read a store. So this has what was rendered in the fields of the
+  // effect, instead of a function that has it.
   pushSimpleEffect(
-    storeChanged ? HookHasEffect | HookPassive : HookPassive,
-    createEffectInstance(),
-    updateStoreInstance.bind(
-      null,
-      getPermanentFiber(fiber),
-      inst,
-      nextSnapshot,
-      getSnapshot,
-    ),
-    null,
+    storeChanged
+      ? HookHasEffect | HookPassive | HookStore
+      : HookPassive | HookStore,
+    inst as any,
+    getSnapshot as any,
+    nextSnapshot as any,
   );
 
   if (storeChanged) {
@@ -1547,15 +1560,11 @@ function pushStoreConsistencyCheck<T>(
   }
 }
 
-function updateStoreInstance<T>(
-  fiber: Fiber,
-  inst: StoreSnapshot<T>,
-  nextSnapshot: T,
-  getSnapshot: () => T,
-): void {
+export function updateStoreInstance(finishedWork: Fiber, effect: Effect): void {
+  const inst: StoreSnapshot<mixed> = effect.inst as any;
   // These are updated in the passive phase
-  inst.value = nextSnapshot;
-  inst.getSnapshot = getSnapshot;
+  inst.value = effect.deps;
+  inst.getSnapshot = effect.create;
 
   // Something may have been mutated in between render and commit. This could
   // have been in an event that fired before the passive effects, or it could
@@ -1566,7 +1575,7 @@ function updateStoreInstance<T>(
     // Force a re-render.
     // We intentionally don't log update times and stacks here because this
     // was not an external trigger but rather an internal one.
-    forceStoreRerender(fiber);
+    forceStoreRerender(getPermanentFiber(finishedWork));
   }
 }
 
