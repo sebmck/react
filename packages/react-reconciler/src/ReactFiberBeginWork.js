@@ -175,7 +175,11 @@ import {
 } from './ReactFiberConfig';
 import type {SuspenseInstance} from './ReactFiberConfig';
 import {shouldError, shouldSuspend} from './ReactFiberReconciler';
-import {compareMemo, markDehydratedBoundary} from './ReactFiberPausedRender';
+import {
+  compareMemo,
+  markDehydratedBoundary,
+  markWithoutData,
+} from './ReactFiberPausedRender';
 import {
   canRenderPartialChildren,
   markViewTransitionInParents,
@@ -2721,6 +2725,7 @@ export function updateDehydratedBoundary(
             // Only commit without the content of the server if that's the last resort. If
             // it's pending, the page shows a fallback anyway.
             renderDidSuspendDelayIfPossible();
+            markWithoutData(workInProgress);
           }
         }
       } else if (isPending) {

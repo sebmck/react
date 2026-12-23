@@ -866,6 +866,48 @@ describe('ReactDOMResumingHydration', () => {
     expect(container.querySelector('b')).toBe(text);
   });
 
+  it('keeps what someone typed if a transition renders before the data to hydrate is there', async () => {
+    const data = new Map();
+    function load(name) {
+      if (!data.has(name)) {
+        data.set(name, Promise.resolve(name));
+      }
+      return data.get(name);
+    }
+    let setValue;
+    function Field({value}) {
+      // So there's another render, which continues with what the transition rendered.
+      React.useDeferredValue(value, 'first');
+      React.use(load('field ' + value));
+      return <input />;
+    }
+    function Text({value}) {
+      return <p>{React.use(load('text ' + value))}</p>;
+    }
+    function App() {
+      const [value, _setValue] = React.useState(0);
+      setValue = _setValue;
+      return (
+        <React.Suspense fallback="loading">
+          <Field value={value} />
+          <Text value={value} />
+        </React.Suspense>
+      );
+    }
+    container.innerHTML = '<!--$--><input><p>text 0</p><!--/$-->';
+    const field = container.querySelector('input');
+    field.value = 'typed';
+    React.startTransition(() => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    await waitForPaint([]);
+    React.startTransition(() => setValue(1));
+    await waitForAll([]);
+    expect(container.textContent).toBe('text 1');
+    expect(container.querySelector('input')).toBe(field);
+    expect(field.value).toBe('typed');
+  });
+
   it('hydrates a boundary that a transition could not finish before', async () => {
     let resolve;
     let setPage;

@@ -181,6 +181,9 @@ export type PausedRender = {
   // one changed since, all of it hydrates again, because nothing in it can be used for
   // another place in the HTML.
   hydratedBoundaries: Set<Fiber>,
+  // Boundaries that render on the client because their data wasn't there to hydrate them.
+  // It can be there now, so they begin again, and don't replace what's on the page.
+  boundariesWithoutData: Set<Fiber>,
   // Contexts that another tree changed since, and whether external stores were
   // read. Those can have changed without a change to the nodes that read them.
   changedContexts: Set<ReactContext<any>>,
@@ -415,6 +418,7 @@ function createCollections(render: PausedRender): void {
     render.boundaries = new Map();
     render.boundariesToRestart = new Set();
     render.hydratedBoundaries = new Set();
+    render.boundariesWithoutData = new Set();
     render.changedContexts = new Set();
     render.mountsWithHooks = new WeakSet();
     render.memoCaches = new WeakMap();
@@ -763,7 +767,8 @@ export function pauseRender(
     return;
   }
   createCollections(paused);
-  const {deletions, boundaries, boundariesToRestart} = paused;
+  const {deletions, boundaries, boundariesToRestart, boundariesWithoutData} =
+    paused;
   if (next !== null) {
     markRestNotStarted(next, null);
   }
@@ -818,7 +823,11 @@ export function pauseRender(
   );
   boundariesToRestart.forEach(boundary => {
     const permanent = boundary.alternate;
-    if (permanent !== null && isDehydrated(permanent)) {
+    if (
+      permanent !== null &&
+      isDehydrated(permanent) &&
+      !boundariesWithoutData.has(boundary)
+    ) {
       const state = boundary.memoizedState;
       // Whether it hydrated its fallback, and didn't give up on the HTML.
       const didHydrateFallback =
@@ -838,6 +847,7 @@ export function pauseRender(
     markParentsIncomplete(boundary, visited);
   });
   boundariesToRestart.clear();
+  boundariesWithoutData.clear();
   deletions.forEach((deletionsOfFiber, fiber) => {
     fiber.deletions = deletionsOfFiber;
   });
@@ -1117,6 +1127,10 @@ export function markDehydratedBoundary(
     forgetRecoverableErrors(hydrationErrors);
     current.memoizedState.hydrationErrors = null;
   }
+}
+
+export function markWithoutData(boundary: Fiber): void {
+  getAttempt().boundariesWithoutData.add(boundary);
 }
 
 function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {
