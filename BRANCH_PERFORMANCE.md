@@ -30,10 +30,10 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 
 | Question | Where we are | What speaks against it |
 | --- | --- | --- |
-| **Is it faster?** | Small updates and long lists mostly are: in Chrome, 37 of 53 small cases are faster and 3 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
+| **Is it faster?** | Small updates and long lists mostly are: in Chrome's engine, 42 of 53 small cases are faster and 6 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 59% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome, 4 of 8 apps are clearly faster and none clearly slower. Two of its steps in a social network take 6% longer |
 
 ## How the numbers stay honest
 
@@ -48,28 +48,41 @@ We've had graphs that left out what's slower, and numbers from old versions next
 7. **Someone else looks for what's missing.** For each release, an agent that didn't write the code searches random apps for slower cases, and reads the claims against the data.
 8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
 
-**Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have all 53 small cases, and the ordinary app has a table for each browser. Long lists are missing there. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+**Where we are:** not there yet. The newest release came out on December 23 at 10:38, and only 6 of the 150 numbers in our graphs are from it yet. The others are from the release before or older. The graphs for each browser have all 53 small cases, and the ordinary app has a table for each browser. Long lists are missing there. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
 
 ## Speedometer 3
 
-Others made this benchmark, and browsers are compared with it. It has nine apps that use React. This is release a225940c1c against React 19.3.1 in Chrome's engine, on a server, after 11 of 16 rounds, so it isn't final:
+Others made this benchmark, and browsers are compared with it. It has nine apps that use React. This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React 19.3.1 in Chrome's engine, on a server, with 8 rounds of 10 iterations. Half of the apps are clearly faster, and none is clearly slower:
 
-| App | Compared with React today | React today with itself |
-| --- | --- | --- |
-| TodoMVC with react-redux 7 | 🔴 12.1% slower (6.9 to 17.5) | 2.9% |
-| The same in a large page | 🔴 9.0% slower (3.8 to 14.4) | 5.9% |
-| A chat room | ⚪ 7.4% slower (-1.1 to 16.6) | 0.9% |
-| A social network | ⚪ 0.9% slower (-2.9 to 4.8) | 2.9% |
-| Stormbox | ⚪ 1.6% faster (-1.3 to 4.3) | 3.3% |
-| A news site with Next.js | ⚪ 1.7% faster (-2.0 to 5.3) | 1.8% |
-| TodoMVC with React in a large page | ⚪ 3.1% faster (-0.8 to 6.8) | 3.9% |
-| TodoMVC with React | 🟢 4.8% faster (1.2 to 8.2) | 1.5% |
-| **All of them** | **⚪ 2.1% slower (-0.5 to 4.8)** | **2.8%** |
+| App | React today | This branch | Difference in time | React today with itself |
+| --- | --- | --- | --- | --- |
+| TodoMVC with react-redux 7 in a large page | 54.3 ms | 49.6 ms | 🟢 8.7% less (4.2 to 12.9) | 0.0% |
+| TodoMVC with react-redux 7 | 50.5 ms | 46.8 ms | 🟢 7.3% less (1.5 to 12.8) | 1.8% |
+| TodoMVC with React | 49.2 ms | 46.4 ms | 🟢 5.6% less (0.3 to 10.6) | 0.4% |
+| Stormbox | 1,614 ms | 1,564 ms | 🟢 3.2% less (0.4 to 5.9) | 1.7% |
+| TodoMVC with React in a large page | 50.5 ms | 48.5 ms | ⚪ 4.2% less (-1.0 to 9.1) | 3.2% |
+| A chat room | 340 ms | 331 ms | ⚪ 2.7% less (-7.3 to 11.8) | 1.5% |
+| A news site with Next.js | 191 ms | 189 ms | ⚪ 1.2% less (-2.1 to 4.4) | 1.0% |
+| A social network | 1,180 ms | 1,172 ms | ⚪ 0.7% less (-1.2 to 2.5) | 0.1% |
+| **All of them** | **173 ms** | **166 ms** | **🟢 4.2% less (1.3 to 7.0)** | **0.9%** |
 
-- **So there's no clear difference overall,** and react-redux is slower. Release 67155952b4 has a fix for that: completing 100 to-dos was 7% faster than with React today with it, and 9% slower without. Speedometer itself is being run again with the newer releases.
+**Some steps inside of the apps are slower.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
+
+| Step | React today | This branch | Difference in time |
+| --- | --- | --- | --- |
+| Social network: load more comments | 71.0 ms | 74.9 ms | 🔴 5.5% more (1.4 to 9.7) |
+| Social network: type a comment | 52.4 ms | 55.5 ms | 🔴 6.0% more (1.9 to 10.3) |
+| Stormbox: the frame after changing the theme | 3.3 ms | 4.4 ms | 🔴 37% more (10 to 71), and React today differs from itself by 10% |
+| TodoMVC in a large page: add 100 to-dos, only what runs at once | 3.9 ms | 4.4 ms | 🔴 12.7% more |
+| TodoMVC: the same | 4.2 ms | 4.5 ms | 🔴 7.1% more |
+
+The other two are frames in the social network, after refreshing its feed and opening a dialog. They take 0.1 and 0.3 ms longer.
+
+- **react-redux was slower before:** with release a225940c1c, its two apps took 12 and 9% longer than with React today.
+- **You can't compare the score with others.** It's 6.07 here, and 5.81 with React today, but only the apps with React ran, without a window, while other measurements ran on the server's other cores.
 - **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn't run with React today either.
-- **What we changed in the apps:** the start files of three of them, because React 19 needs `createRoot`. It's the same for both.
-- **What's still missing:** Firefox, Safari and the other rounds.
+- **What we changed in the apps:** the start files of two of them, because React 19 needs `createRoot`. It's the same for both.
+- **What's still missing:** Firefox and Safari's engine, which are running, and the newest release.
 
 ## How much our tests reach
 
@@ -377,15 +390,17 @@ Most of what's slower above takes microseconds, so we also measured four apps: r
 
 ## In each browser
 
-This has all 53 of our small cases in three browsers, the slowest first: updates, clicks, keys, dialogs, rows, `Suspense` and `Activity`. They ran on a Mac with [release 2379473430](https://github.com/sebmck/react/releases/tag/one-update-path-2379473430). For many of them, the runs overlap too much to be sure:
+This has all 53 of our small cases in three browsers, the slowest first: updates, clicks, keys, dialogs, rows, `Suspense` and `Activity`. They ran on a Mac with [release 63677c336f](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f). For many of them, the runs overlap too much to be sure:
 
 | | Slower | Faster | Similar or unclear |
 | --- | --- | --- | --- |
-| Google Chrome 159 | 🔴 3 | 🟢 37 | 13 |
-| WebKit 27.2, Safari's engine | 🔴 2 | 🟢 13 | 38 |
-| Firefox 159 | 🔴 9 | 🟢 24 | 20 |
+| Chromium 161, Chrome's engine | 🔴 6 | 🟢 42 | 5 |
+| WebKit 27.2, Safari's engine | 🔴 2 | 🟢 19 | 32 |
+| Firefox 159 | 🔴 7 | 🟢 34 | 12 |
 
-**The first updates of a row next to content that waits are the largest loss.** They take 1.35x as long in Chrome and 1.43x in Firefox. **Firefox has the most losses:** 40 nested components, 4,000 rows with their own comparison, `Suspense` and a click in 200 rows take about 1.2x as long there. Rows with their own comparison took 1.5x in release a225940c1c.
+**The first updates of a row next to content that waits are still the largest loss in Chrome's engine.** They take 1.4x as long there, and 1.3x in Firefox. **Firefox has the most losses:** hiding and showing an `Activity` takes 1.4x as long there, `Suspense` with new data 1.3x, and 40 nested components 1.2x. A click in a page with 200 rows and 4,000 rows with their own comparison were 1.2x before. Now the click's runs overlap, and the rows take 1.09x.
+
+WebKit's clock only counts in half microseconds here, so its smallest numbers are rough: 1.0 against 0.5 µs shows as 2x.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
@@ -927,7 +942,7 @@ The numbers in this file are from this machine. Times from another one can't be 
 | Memory | 48 GB |
 | System | macOS 26.7.3, on AC power, without low power mode |
 | Node | 26.15.1 |
-| Browser | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window. The numbers for each browser are from Google Chrome 159, Firefox 159 and WebKit 27.2 |
+| Browser | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window. The small cases for each browser are from the same Chromium, Firefox 159 and WebKit 27.2. The ordinary app's are from Google Chrome 159 |
 
 Every time in [Status](BRANCH.md#-status) can be repeated: `yarn updates` has the updates, reversing, mounting and removing, `yarn interruptions` opening and switching pages, `yarn lists` filling a list, and `yarn hydration` hydrating.
 
