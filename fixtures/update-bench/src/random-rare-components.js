@@ -103,7 +103,64 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
-  const kinds = [ForwardsRef, HasProfiler, FragmentWithRef];
+  function defineCustomElement() {
+    const {customElements, HTMLElement} = globalThis.window;
+    if (customElements && !customElements.get('x-item')) {
+      customElements.define(
+        'x-item',
+        class extends HTMLElement {
+          set items(items) {
+            // Before that, React is still rendering, and could start over.
+            if (this.isConnected) {
+              log(`items ${items === null ? null : items.length}`);
+            }
+            this.currentItems = items;
+          }
+          get items() {
+            return this.currentItems ?? null;
+          }
+        }
+      );
+    }
+  }
+
+  // React sets a property if the element has one with this name, and an attribute otherwise.
+  function CustomElements({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const ref = React.useRef(null);
+    React.useLayoutEffect(() => {
+      const {CustomEvent} = globalThis.window;
+      // React today only listens after an update, if the element is from a server.
+      if (state > 1 || !tools.isHydrated) {
+        ref.current.dispatchEvent(new CustomEvent('thing', {bubbles: true}));
+      }
+    }, [state]);
+    if (tools.isServer !== true) {
+      defineCustomElement();
+    }
+    return createElement(
+      // Nobody defines the other one.
+      node.variant === 2 ? 'x-unknown' : 'x-item',
+      {
+        ...getPathProps(id),
+        ref,
+        className: 'c' + (state % 2),
+        name: state % 4 === 3 ? null : 'n' + state,
+        active: state % 3 === 0,
+        items: tools.isHydrated
+          ? undefined
+          : state % 3 === 2
+            ? null
+            : Array(state % 3),
+        onthing: state % 4 === 2 ? null : () => log(`thing ${id} ${state}`),
+      },
+      state,
+      renderChildren(node, id, value)
+    );
+  }
+
+  const kinds = [ForwardsRef, HasProfiler, FragmentWithRef, CustomElements];
 
   return function Rare(props) {
     return createElement(kinds[props.node.id % kinds.length], props);
