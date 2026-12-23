@@ -367,4 +367,65 @@ describe('ReactDOMKeyedListFuzz', () => {
       [],
     );
   });
+
+  // In a list with more than 32 children, a commit remembers where it was. That's only right
+  // until it ends, so these change the same places in several commits in a row.
+  ['elements', 'components', 'two lists'].forEach(kind => {
+    it(`finds the right places in long lists in each commit (${kind})`, async () => {
+      let nextId = 0;
+      const create = () => nextId++;
+      const Row = ({id}) => {
+        React.useEffect(() => {}, []);
+        return <li>{id}</li>;
+      };
+      const setters = [];
+      const List = ({index, ids}) => {
+        const [current, setIds] = React.useState(ids);
+        setters[index] = setIds;
+        return (
+          <ul>
+            {current.map(id =>
+              kind === 'components' ? (
+                <Row key={id} id={id} />
+              ) : (
+                <li key={id}>{id}</li>
+              ),
+            )}
+          </ul>
+        );
+      };
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const random = createRandom(seed);
+        const lists = Array.from({length: kind === 'two lists' ? 2 : 1}, () =>
+          Array.from({length: 33 + random(30)}, create),
+        );
+        const root = ReactDOMClient.createRoot(container);
+        await act(() =>
+          root.render(
+            lists.map((ids, i) => <List key={i} index={i} ids={ids} />),
+          ),
+        );
+        for (let i = 0; i < 8; i++) {
+          lists.forEach((ids, index) => {
+            const next = ids.slice();
+            for (let j = random(4); j >= 0; j--) {
+              const at = Math.min(next.length, 26 + random(16));
+              const added = Array.from({length: random(5)}, create);
+              next.splice(at, random(3), ...added);
+            }
+            lists[index] = next;
+          });
+          ReactDOM.flushSync(() =>
+            lists.forEach((ids, index) => setters[index](ids)),
+          );
+          expect(
+            Array.from(container.children, list =>
+              Array.from(list.children, item => +item.textContent),
+            ),
+          ).toEqual(lists);
+        }
+        await act(() => root.unmount());
+      }
+    });
+  });
 });
