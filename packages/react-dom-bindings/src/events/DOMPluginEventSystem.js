@@ -117,15 +117,21 @@ function extractEvents(
   // that might cause other unknown side-effects that we
   // can't foresee right now.
   if (shouldProcessPolyfillPlugins) {
-    EnterLeaveEventPlugin.extractEvents(
-      dispatchQueue,
-      domEventName,
-      targetInst,
-      nativeEvent,
-      nativeEventTarget,
-      eventSystemFlags,
-      targetContainer,
-    );
+    switch (domEventName) {
+      case 'mouseover':
+      case 'mouseout':
+      case 'pointerover':
+      case 'pointerout':
+        EnterLeaveEventPlugin.extractEvents(
+          dispatchQueue,
+          domEventName,
+          targetInst,
+          nativeEvent,
+          nativeEventTarget,
+          eventSystemFlags,
+          targetContainer,
+        );
+    }
     ChangeEventPlugin.extractEvents(
       dispatchQueue,
       domEventName,
@@ -155,15 +161,17 @@ function extractEvents(
     );
   }
   // This one also has to know what was prevented in the capture phase.
-  FormActionEventPlugin.extractEvents(
-    dispatchQueue,
-    domEventName,
-    targetInst,
-    nativeEvent,
-    nativeEventTarget,
-    eventSystemFlags,
-    targetContainer,
-  );
+  if (domEventName === 'submit') {
+    FormActionEventPlugin.extractEvents(
+      dispatchQueue,
+      domEventName,
+      targetInst,
+      nativeEvent,
+      nativeEventTarget,
+      eventSystemFlags,
+      targetContainer,
+    );
+  }
   if (enableScrollEndPolyfill) {
     ScrollEndEventPlugin.extractEvents(
       dispatchQueue,
@@ -458,11 +466,7 @@ function listenToSelection(container: EventTarget): void {
   const ownerDocument: any = getDocument(container);
   if (ownerDocument !== null && !ownerDocument[selectionListeningMarker]) {
     ownerDocument[selectionListeningMarker] = true;
-    ownerDocument.addEventListener(
-      'selectionchange',
-      onSelectionChange,
-      false,
-    );
+    ownerDocument.addEventListener('selectionchange', onSelectionChange, false);
     listenToRestoredFields(ownerDocument);
   }
 }
