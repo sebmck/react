@@ -1,15 +1,20 @@
 diff --git a/packages/react-reconciler/src/ReactFiberPlainElements.js b/packages/react-reconciler/src/ReactFiberPlainElements.js
-index d05a925ad6..2644c7e3fd 100644
+index c79bd2a34a..86fddbd8c3 100644
 --- a/packages/react-reconciler/src/ReactFiberPlainElements.js
 +++ b/packages/react-reconciler/src/ReactFiberPlainElements.js
-@@ -678,7 +678,9 @@ export function comparePlainChildren(
+@@ -777,6 +777,15 @@ export function comparePlainChildren(
    }
-   const {nodes} = content;
-   nextPlainContent = content;
--  prevItems = content.items;
-+  prevItems = isArray(fiber.memoizedProps.children)
-+    ? fiber.memoizedProps.children
-+    : content.items;
+   prevContent = content;
    prevItem = 0;
-   listedItems = [];
-   plainNodeCount = nodes.length;
++  const prevChildren = fiber.memoizedProps.children;
++  if (isArray(prevChildren)) {
++    for (let i = 0, item = 1; item < content.length; i++) {
++      if (typeof content[item] === 'object' && prevChildren[i]?.$$typeof) {
++        content[item] = prevChildren[i];
++      }
++      item = skipChild(content, item, false);
++    }
++  }
+   nextContent = content.slice();
+   // Without siblings, a text is a property of the element around it, and not a node.
+   let status = isText(nextChildren)

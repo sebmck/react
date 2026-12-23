@@ -1,18 +1,13 @@
 diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
-index 5fde4b63a3..48052dfc99 100644
+index a1c7118619..56887a4d15 100644
 --- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
 +++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
-@@ -1206,12 +1206,7 @@ function isSameContent(prevChildren: any, nextChildren: any): boolean {
+@@ -1219,6 +1219,8 @@ function isSameContent(
+ ): boolean {
    if (prevChildren !== nextChildren) {
      return false;
++  } else {
++    return true;
    }
--  const children = unwrapTopLevelFragment(nextChildren);
--  return (
--    typeof children !== 'object' ||
--    children === null ||
--    children.$$typeof !== undefined
--  );
-+  return true;
- }
- 
- function updateChildrenOfProps(
+   const children: any = unwrapTopLevelFragment(nextChildren);
+   return isArray(children)
