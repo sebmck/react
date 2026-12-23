@@ -24,6 +24,8 @@
 //                      those, for example for warnings, so these fail with React today too.
 //   --modules          The same with the ES modules that bundlers such as Vite take. React
 //                      today has none, so this compares with its other production files.
+//   LOGS=/tmp/logs     Where the logs go, so that two of these don't share them. Without
+//                      this, they're in the folder of the libraries.
 //   CORES=32           How many cores it can use. Without this, all of them.
 //
 // If a test fails, its file runs two more times, and it only counts if it fails each
@@ -49,6 +51,7 @@ const OLDEST_REACT = {
 };
 
 const folder = path.resolve(process.env.LIBRARIES || 'libraries');
+const logs = path.resolve(process.env.LOGS || path.join(folder, 'logs'));
 const cores = Number(process.env.CORES || os.availableParallelism());
 
 function findTools() {
@@ -84,7 +87,7 @@ function runInSandbox(library, run, command, {suiteCores = 4, ...env}) {
   for (const file of ['jest-reporter.js', 'pages-server.js']) {
     fs.copyFileSync(path.join(HERE, file), path.join(runFolder, 'tmp', file));
   }
-  const log = fs.openSync(path.join(folder, 'logs', `${run}.txt`), 'w');
+  const log = fs.openSync(path.join(logs, `${run}.txt`), 'w');
   return new Promise(resolve => {
     const child = spawn(path.join(HERE, 'sandbox.sh'), [], {
       stdio: ['ignore', log, log],
@@ -192,7 +195,7 @@ async function install(name) {
     const succeeded = await runInSandbox(name, run, command, options);
     removeFolder(getRunFolder(run));
     if (!succeeded) {
-      console.log(`${name}: ${step} failed, see ${folder}/logs/${run}.txt`);
+      console.log(`${name}: ${step} failed, see ${logs}/${run}.txt`);
       return false;
     }
   }
@@ -263,6 +266,8 @@ async function runSuite(
   today
 ) {
   const different = Object.values(suite.different || {}).flat();
+  const reasons = (isProduction && today !== undefined && suite.known) || {};
+  const known = new Map();
   const isKnown = (id, test) =>
     today !== undefined &&
     (today.failed.includes(id) ||
@@ -298,7 +303,16 @@ async function runSuite(
     });
     const tests = readReport(run, reactVersion);
     removeFolder(getRunFolder(run));
-    const failed = getFailed(tests).filter(([id, test]) => !isKnown(id, test));
+    const failed = getFailed(tests).filter(([id, test]) => {
+      if (isKnown(id, test)) {
+        return false;
+      }
+      if (Object.hasOwn(reasons, test.name)) {
+        known.set(id, reasons[test.name]);
+        return false;
+      }
+      return true;
+    });
     if (attempt === 1) {
       all = tests;
       failures = new Map(failed);
@@ -319,7 +333,7 @@ async function runSuite(
       .join(' ');
   }
   const flaky = [...failedFirst].filter(id => !failures.has(id));
-  return {tests: all.size, failures, flaky};
+  return {tests: all.size, failures, flaky, known};
 }
 
 // Starts the ones that use the most cores first, as long as there are enough.
@@ -390,7 +404,8 @@ async function main() {
     }
   }
   tools = findTools();
-  for (const name of ['sources', 'homes', 'runs', 'logs', 'copies']) {
+  fs.mkdirSync(logs, {recursive: true});
+  for (const name of ['sources', 'homes', 'runs', 'copies']) {
     fs.mkdirSync(path.join(folder, name), {recursive: true});
   }
 
@@ -450,13 +465,15 @@ async function main() {
     let count = 0;
     let known = 0;
     let suites = 0;
-    await runAll(jobs, ({name}, {tests, failures, flaky, error}) => {
+    let knownProblems = 0;
+    await runAll(jobs, ({name}, result) => {
+      const {tests, failures, flaky, error} = result;
       if (error) {
         throw error;
       }
       suites++;
       count += tests;
-      const log = path.join(folder, `logs/${getLogName(name)}-failures.txt`);
+      const log = path.join(logs, `${getLogName(name)}-failures.txt`);
       fs.writeFileSync(
         log,
         [...failures].map(([id, test]) => `${id}\n${test.message}\n`).join('\n')
@@ -471,13 +488,17 @@ async function main() {
         console.log(`\n${name}: ${flaky.length} only failed at first`);
         flaky.forEach(id => console.log(`  ${id}`));
       }
+      for (const [id, reason] of result.known) {
+        knownProblems++;
+        console.log(`\nKNOWN ${name}: ${id}\n    ${reason}`);
+      }
       const expected = today[name]?.tests || 0;
       known += today[name]?.failed.length || 0;
       if (tests === 0 || tests < expected) {
         hasFailed = true;
         console.log(
           `\n${name}: only ${tests} of ${expected} tests ran.` +
-            ` See ${folder}/logs/${getLogName(name)}-1.txt`
+            ` See ${logs}/${getLogName(name)}-1.txt`
         );
       }
       if (failures.size > 0) {
@@ -505,6 +526,7 @@ async function main() {
     } else {
       console.log(
         `\n${count} tests in ${suites} suites, ${known} of them fail with React today.` +
+          (knownProblems > 0 ? ` KNOWN: ${knownProblems}.` : '') +
           (hasFailed ? '' : ' Nothing new failed.')
       );
     }
