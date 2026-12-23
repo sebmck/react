@@ -1,0 +1,85 @@
+diff --git a/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js b/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js
+index 96431e9fe1..9d46f09476 100644
+--- a/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js
++++ b/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js
+@@ -14,6 +14,11 @@ import type {DispatchQueue} from '../DOMPluginEventSystem';
+ import type {EventSystemFlags} from '../EventSystemFlags';
+ import type {ReactSyntheticEvent} from '../ReactSyntheticEventType';
+ 
++import {
++  enqueueStateRestore,
++  restoreStateIfNeeded,
++} from '../ReactDOMControlledComponent';
++import {getFiberCurrentPropsFromNode} from '../../client/ReactDOMComponentTree';
+ import {canUseDOM} from 'shared/ExecutionEnvironment';
+ 
+ import {registerTwoPhaseEvent} from '../EventRegistry';
+@@ -432,6 +437,54 @@ function extractBeforeInputEvent(
+  * allowing us to share composition fallback code for both `beforeInput` and
+  * `composition` event types.
+  */
++// While someone writes with an input method, such as for Japanese, the text isn't final, and
++// writing to the field would end that. So this waits until it's done.
++const composingFields: Set<any> = new Set();
++
++function waitForComposition(node: any): void {
++  if (composingFields.has(node)) {
++    return;
++  }
++  const property: any = Object.getOwnPropertyDescriptor(node, 'value');
++  if (!property || !property.set) {
++    // Not one of React's fields.
++    return;
++  }
++  composingFields.add(node);
++  let hasToRestore = false;
++  Object.defineProperty(node, 'value', {
++    ...property,
++    configurable: true,
++    set(value) {
++      // An app clears a field when it's done with the text. These are still the props from
++      // before this update.
++      const props = getFiberCurrentPropsFromNode(node);
++      const isCleared = value === '' && props !== null && props.value !== '';
++      if (isCleared) {
++        hasToRestore = false;
++        finish();
++        node.value = value;
++      } else if (node.getRootNode().activeElement === node) {
++        hasToRestore = true;
++      } else {
++        property.set.call(this, value);
++      }
++    },
++  });
++  const finish = () => {
++    composingFields.delete(node);
++    node.removeEventListener('compositionend', finish);
++    node.removeEventListener('blur', finish);
++    Object.defineProperty(node, 'value', property);
++    if (hasToRestore) {
++      enqueueStateRestore(node);
++      restoreStateIfNeeded();
++    }
++  };
++  node.addEventListener('compositionend', finish);
++  node.addEventListener('blur', finish);
++}
++
+ function extractEvents(
+   dispatchQueue: DispatchQueue,
+   domEventName: DOMEventName,
+@@ -441,6 +494,13 @@ function extractEvents(
+   eventSystemFlags: EventSystemFlags,
+   targetContainer: EventTarget,
+ ): void {
++  if (
++    domEventName === 'compositionstart' &&
++    targetInst !== null &&
++    targetInst.stateNode === nativeEventTarget
++  ) {
++    waitForComposition(nativeEventTarget);
++  }
+   extractCompositionEvent(
+     dispatchQueue,
+     domEventName,

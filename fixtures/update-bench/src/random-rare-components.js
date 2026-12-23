@@ -256,9 +256,15 @@ function createRareComponents(React, ReactDOM, tools) {
     const state = useCounter(id);
     const [text, setText] = React.useState('');
     const logEvent = event => log(`${event.type} ${id} ${event.data}`);
+    const field = React.useRef(null);
+    React.useLayoutEffect(() => {
+      // Whether React wrote it to the field.
+      log(`text ${id} ${text} ${field.current.value}`);
+    }, [id, text]);
     return createElement(node.variant === 2 ? 'textarea' : 'input', {
       ...getPathProps(id),
       'data-composed': '',
+      ref: field,
       title: state,
       value: text,
       onChange(event) {
@@ -268,7 +274,13 @@ function createRareComponents(React, ReactDOM, tools) {
         setText(node.variant === 1 ? value.toUpperCase() : value);
       },
       onCompositionStart: logEvent,
-      onCompositionUpdate: logEvent,
+      onCompositionUpdate(event) {
+        logEvent(event);
+        if (node.passesValue && event.data === 'かn') {
+          // Like an app that's done with the text, for example because it sent a message.
+          setText('');
+        }
+      },
       onCompositionEnd: logEvent,
       onBeforeInput: event => log(`before input ${id} ${event.data}`),
     });
@@ -291,7 +303,7 @@ function createRareComponents(React, ReactDOM, tools) {
 }
 
 // Types a text with an IME, or stops in the middle. Returns null if there's no field for it.
-function pickCompositionStep({random, window}) {
+function pickCompositionStep({random, window, ReactDOM}) {
   const fields = window.document.querySelectorAll('[data-composed]');
   if (fields.length === 0) {
     return null;
@@ -305,10 +317,13 @@ function pickCompositionStep({random, window}) {
   return {
     description: `compose ${texts[count - 1]} in field ${index}`,
     run() {
+      // Each event is a task of its own in a browser, so React is done with one before the next.
+      const dispatchEvent = event => {
+        field.dispatchEvent(event);
+        ReactDOM.flushSync(() => {});
+      };
       const dispatch = (type, data) =>
-        field.dispatchEvent(
-          new window.CompositionEvent(type, {bubbles: true, data})
-        );
+        dispatchEvent(new window.CompositionEvent(type, {bubbles: true, data}));
       const prototype = Object.getPrototypeOf(field);
       const {set} = Object.getOwnPropertyDescriptor(prototype, 'value');
       // React only waits for the text in the field that has the focus.
@@ -317,7 +332,7 @@ function pickCompositionStep({random, window}) {
       const write = text => {
         // Like the browser, so that React doesn't notice who did it.
         set.call(field, before + text);
-        field.dispatchEvent(
+        dispatchEvent(
           new window.InputEvent('input', {
             bubbles: true,
             data: text,
