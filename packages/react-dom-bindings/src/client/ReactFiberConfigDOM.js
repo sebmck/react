@@ -4040,7 +4040,9 @@ export function getEndOfLoadingHTML(
     return null;
   }
   const navigation: any = performance.getEntriesByType('navigation')[0];
-  if (!navigation || navigation.domInteractive !== 0) {
+  // It's 0 until the parser is done. In rare cases, Firefox says 1 for every time that it
+  // doesn't know yet, also while the page loads. No real page is that fast.
+  if (!navigation || navigation.domInteractive > 1) {
     return null;
   }
   while (end.lastChild) {

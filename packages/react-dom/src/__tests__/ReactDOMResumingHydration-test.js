@@ -916,6 +916,8 @@ describe('ReactDOMResumingHydration', () => {
 
   describe('while the page is still loading', () => {
     let isLoading;
+    let unknownTime;
+    let responseStart;
     let now;
     let errors;
     let parent;
@@ -926,6 +928,8 @@ describe('ReactDOMResumingHydration', () => {
       isLoading = true;
       now = 0;
       errors = [];
+      unknownTime = 0;
+      responseStart = 20;
       options = {
         onRecoverableError(error) {
           errors.push(error.message);
@@ -938,7 +942,14 @@ describe('ReactDOMResumingHydration', () => {
       Object.defineProperty(performance, 'getEntriesByType', {
         configurable: true,
         value: type =>
-          type === 'navigation' ? [{domInteractive: isLoading ? 0 : 1}] : [],
+          type === 'navigation'
+            ? [
+                {
+                  responseStart,
+                  domInteractive: isLoading ? unknownTime : 30,
+                },
+              ]
+            : [],
       });
       Object.defineProperty(performance, 'now', {
         configurable: true,
@@ -997,73 +1008,90 @@ describe('ReactDOMResumingHydration', () => {
       await hydrateWhatHasArrived(expectedLog);
     }
 
-    it('waits for HTML that has not arrived yet', async () => {
-      const log = [];
-      function Title({name}) {
-        React.useLayoutEffect(() => {
-          log.push(name);
-        });
-        return <h1>Title</h1>;
-      }
-      const page = (
-        <main>
-          <header>
-            <Title name="header" />
-          </header>
-          <React.Suspense fallback="Loading">
-            <section>
-              <Title name="content" />
-            </section>
-          </React.Suspense>
-          <footer>
-            {'first '}
-            <b>second</b>
-          </footer>
-        </main>
-      );
-      const html = '<div>' + ReactDOMServer.renderToString(page) + '</div><hr>';
-      const count = parse(html).length;
-      for (let i = 1; i <= count; i++) {
-        for (let isTransition = 0; isTransition < 2; isTransition++) {
-          isLoading = true;
-          // Each of these is another page.
-          wait(2000);
-          log.length = 0;
-          parent.textContent = '';
-          const steps = parse(html);
-          steps.splice(0, i).forEach(step => step());
-          const nodes = new Set();
-          const collect = () =>
-            parent.querySelectorAll('*').forEach(node => nodes.add(node));
-          collect();
-          let root;
-          const hydrate = () => {
-            root = ReactDOMClient.hydrateRoot(parent.firstChild, page, options);
-          };
-          if (isTransition) {
-            React.startTransition(hydrate);
-          } else {
-            hydrate();
-          }
-          await waitForAll([]);
-          while (steps.length > 0) {
-            steps.shift()();
-            collect();
-            if (steps.length % 2 === 0) {
-              await hydrateWhatHasArrived();
-            }
-          }
-          await finishLoading();
-          expect(errors).toEqual([]);
-          expect(log).toEqual(['header', 'content']);
-          expect(parent.innerHTML).toBe(html);
-          parent
-            .querySelectorAll('*')
-            .forEach(node => expect(nodes.has(node)).toBe(true));
-          await act(() => root.unmount());
+    // In rare cases, Firefox says 1 for times that it doesn't know yet. The response can also
+    // begin at 1, for example from the cache, or at 0 if Firefox hides exact times.
+    it.each([
+      [0, 20],
+      [1, 20],
+      [1, 1],
+      [1, 0],
+    ])(
+      'waits for HTML that has not arrived yet, if the page says that it was interactive at %s and began at %s',
+      async (time, start) => {
+        unknownTime = time;
+        responseStart = start;
+        const log = [];
+        function Title({name}) {
+          React.useLayoutEffect(() => {
+            log.push(name);
+          });
+          return <h1>Title</h1>;
         }
-      }
-    });
+        const page = (
+          <main>
+            <header>
+              <Title name="header" />
+            </header>
+            <React.Suspense fallback="Loading">
+              <section>
+                <Title name="content" />
+              </section>
+            </React.Suspense>
+            <footer>
+              {'first '}
+              <b>second</b>
+            </footer>
+          </main>
+        );
+        const html =
+          '<div>' + ReactDOMServer.renderToString(page) + '</div><hr>';
+        const count = parse(html).length;
+        for (let i = 1; i <= count; i++) {
+          for (let isTransition = 0; isTransition < 2; isTransition++) {
+            isLoading = true;
+            // Each of these is another page.
+            wait(2000);
+            log.length = 0;
+            parent.textContent = '';
+            const steps = parse(html);
+            steps.splice(0, i).forEach(step => step());
+            const nodes = new Set();
+            const collect = () =>
+              parent.querySelectorAll('*').forEach(node => nodes.add(node));
+            collect();
+            let root;
+            const hydrate = () => {
+              root = ReactDOMClient.hydrateRoot(
+                parent.firstChild,
+                page,
+                options,
+              );
+            };
+            if (isTransition) {
+              React.startTransition(hydrate);
+            } else {
+              hydrate();
+            }
+            await waitForAll([]);
+            while (steps.length > 0) {
+              steps.shift()();
+              collect();
+              if (steps.length % 2 === 0) {
+                await hydrateWhatHasArrived();
+              }
+            }
+            await finishLoading();
+            expect(errors).toEqual([]);
+            expect(log).toEqual(['header', 'content']);
+            expect(parent.innerHTML).toBe(html);
+            parent
+              .querySelectorAll('*')
+              .forEach(node => expect(nodes.has(node)).toBe(true));
+            await act(() => root.unmount());
+          }
+        }
+      },
+    );
 
     it('starts over if the HTML arrives in the middle of a render', async () => {
       function First() {
