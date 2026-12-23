@@ -889,6 +889,107 @@ describe('ReactDOMServerHydration', () => {
     },
   );
 
+  // Password managers and other extensions often add them after everything else.
+  it.each([
+    ['an element', '<div><p>a</p>', '</div>', () => <p>a</p>],
+    ['an empty element', '<div>', '</div>', () => null],
+    [
+      'a boundary',
+      '<div><!--$--><p>a</p>',
+      '<!--/$--></div>',
+      () => (
+        <React.Suspense fallback="b">
+          <p>a</p>
+        </React.Suspense>
+      ),
+    ],
+  ])(
+    'skips past extra hidden inputs at the end of %s',
+    async (place, start, end, render) => {
+      const content = render();
+      const hidden = '<input type="hidden" name="x" value="X">';
+      async function hydrate(html) {
+        const container = document.createElement('div');
+        container.innerHTML = html;
+        const element = container.firstChild;
+        const errors = [];
+        const root = await act(() =>
+          ReactDOMClient.hydrateRoot(container, <div>{content}</div>, {
+            onRecoverableError: error => errors.push(error.message),
+          }),
+        );
+        const isKept =
+          container.firstChild === element && container.innerHTML === html;
+        // An update still finds its place.
+        await act(() =>
+          root.render(
+            <div>
+              {content}
+              <b>c</b>
+            </div>,
+          ),
+        );
+        expect(container.querySelector('b').textContent).toBe('c');
+        return {errors: errors.length, isKept};
+      }
+      expect(await hydrate(start + hidden + end)).toEqual({
+        errors: 0,
+        isKept: true,
+      });
+      expect(await hydrate(start + hidden + hidden + end)).toEqual({
+        errors: 0,
+        isKept: true,
+      });
+
+      // Anything else that's left still doesn't match, also next to one.
+      const mismatch = {errors: 1, isKept: false};
+      expect(await hydrate(start + '<i></i>' + end)).toEqual(mismatch);
+      expect(await hydrate(start + hidden + '<i></i>' + end)).toEqual(mismatch);
+      expect(await hydrate(start + '<i></i>' + hidden + end)).toEqual(mismatch);
+    },
+  );
+
+  it.each([
+    ['in the middle', '<p>a</p><p>b</p>', ''],
+    ['at the end', '<p>a</p><p>b</p>', 'end'],
+    [
+      'in the middle, with an extra one',
+      '<p>a</p><input type="hidden" name="x"><p>b</p>',
+      '',
+    ],
+    [
+      'at the end, with an extra one',
+      '<p>a</p><p>b</p><input type="hidden" name="x">',
+      'end',
+    ],
+  ])(
+    'reports a hidden input that is missing in the HTML %s',
+    async (name, html, place) => {
+      const container = document.createElement('div');
+      container.innerHTML = '<div>' + html + '</div>';
+      const field = <input type="hidden" name="b" defaultValue="B" />;
+      const errors = [];
+      await act(() =>
+        ReactDOMClient.hydrateRoot(
+          container,
+          <div>
+            <p>a</p>
+            {place === 'end' ? null : field}
+            <p>b</p>
+            {place === 'end' ? field : null}
+          </div>,
+          {onRecoverableError: error => errors.push(error.message)},
+        ),
+      );
+      expect(errors.length).toBe(1);
+      if (__DEV__) {
+        expect(errors[0]).toMatch(/\+ +<input type="hidden" name="b"/);
+      }
+      expect(container.querySelector('[name=b]').value).toBe('B');
+      expect(container.querySelector('[name=x]')).toBe(null);
+    },
+  );
+
   it('allows rendering extra hidden inputs immediately before a text instance', async () => {
     const element = document.createElement('div');
     element.innerHTML =

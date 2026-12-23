@@ -844,9 +844,6 @@ describe('ReactDOMFizzForm', () => {
 
     // Anything else that's left still doesn't match.
     expect((await getHydrationErrors(<p />)).length).toBe(1);
-    expect(
-      (await getHydrationErrors(<input type="hidden" name="token" />)).length,
-    ).toBe(1);
   });
 
   // https://github.com/react/react/issues/37837

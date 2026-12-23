@@ -4439,19 +4439,13 @@ export function shouldDeleteUnhydratedTailInstances(
   if (parentType === 'form' || parentType === 'button') {
     return false;
   }
-  // The server adds the fields of a Server Action after an <input> that submits
-  // it, so they can be at the end of any parent.
+  // Servers, password managers and browser extensions add hidden inputs. We skip past them
+  // everywhere, so they can also be at the end.
   let instance: null | HydratableInstance = tailInstance;
-  while (instance !== null) {
-    if (
-      !isHiddenInput(instance) ||
-      !(instance as any).name.startsWith('$ACTION_')
-    ) {
-      return true;
-    }
+  while (instance !== null && isHiddenInput(instance)) {
     instance = getNextHydratableSibling(instance);
   }
-  return false;
+  return instance !== null;
 }
 
 // -------------------

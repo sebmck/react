@@ -454,6 +454,7 @@ Everything that an app could notice when it changes from React today to this bra
 | --- | --- | --- |
 | If a server waits for the whole page, with `onAllReady` or `allReady`, its HTML is complete and in order. Prerendered pages stay as they are, because they can be continued | Large parts are hidden until a script moves them | Nothing |
 | Custom elements get their properties when a page hydrates, and when they're defined after React rendered them | They only get them once something changes | Nothing |
+| Hidden inputs that aren't from React, for example from a password manager, are skipped everywhere when a page hydrates | At the end of an element, except in a form or button, the content up to the closest `Suspense` boundary [renders again](https://react.dev/errors/418), or all of the root. Directly in the root, React can take one for the visible input after it | Nothing. If the browser doesn't render a hidden input of your app that's in the HTML, it stays without an error, as it does in the middle of an element today |
 | A `<link>`, `<title>` or `<meta>` that belongs into the head moves there when the page hydrates | It stays where it is | Nothing |
 | If someone clicks a boundary that still waits for data, and a transition changes it after that, it hydrates in one go when the data arrives, before the updates that wait. That way, it keeps what's on the page, also what someone typed | It can pause | Nothing |
 | A `<title>` with several parts shows them joined | It warns, and the title is empty | Nothing |
