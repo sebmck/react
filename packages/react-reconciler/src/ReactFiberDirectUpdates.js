@@ -62,7 +62,7 @@ import {
   resolveClassComponentProps,
   setInstanceWithChangedProps,
 } from './ReactFiberClassComponent';
-import {NoLanes, includesSomeLane} from './ReactFiberLane';
+import {NoLane, NoLanes, includesSomeLane} from './ReactFiberLane';
 import {
   replaceHostContainer,
   restoreHostContainer,
@@ -83,6 +83,7 @@ import {
 import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {shouldSuspend} from './ReactFiberReconciler';
 import {
+  peekDeferredLane,
   canPauseRender,
   markSkippedUpdateLanes,
   shouldPauseRender,
@@ -556,7 +557,11 @@ function createOnlyAdded(): Flags | null {
 export function giveOnlyUpdates(workInProgressRoot: Fiber): boolean {
   const component: Fiber = comparedComponent as any;
   comparedComponent = null;
-  if (comparedStatus > UpdatedDirectly) {
+  if (
+    comparedStatus > UpdatedDirectly ||
+    // Only the commit without the root adds this lane to the parents.
+    peekDeferredLane() !== NoLane
+  ) {
     keepEarlyRenders(firstUpdate);
     expectFibersUpTo(component, ownerOfList);
     return false;
@@ -1055,7 +1060,11 @@ function updateComponent(
   nodesUntilCheck = NODES_PER_CHECK;
   const render = getEarlyRender(work);
   const children = render !== null ? render.children : work.deletions;
-  const status = needsFiberAfterRender(work, render)
+  const status = needsFiberAfterRender(
+    work,
+    render,
+    comparedComponent !== null ? peekDeferredLane() : NoLane,
+  )
     ? NeedsFiber
     : children === DidBailOut
       ? updateInside(fiber, false)

@@ -9,10 +9,11 @@
 
 import type {Thenable} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
-import type {Lanes} from './ReactFiberLane';
+import type {Lane, Lanes} from './ReactFiberLane';
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import {
+  mergeLanes,
   getLanesForFiber,
   NoLanes,
   includesSomeLane,
@@ -176,6 +177,14 @@ export function getEarlyRender(work: Fiber): EarlyRender | null {
   // It has a list of direct updates once it began.
   const render = work.stateNode;
   return (work.flags & DirectUpdate) === NoFlags ? render : null;
+}
+
+// What's left to do in it.
+export function getLanesOfRender(
+  work: Fiber,
+  render: EarlyRender | null,
+): Lanes {
+  return render !== null ? render.lanes : work.lanes;
 }
 
 function getRenderedLanes(work: Fiber, render: EarlyRender | null): Lanes {
@@ -681,14 +690,19 @@ export function needsFiberAfterRender(
   work: Fiber,
   // Null if what it returned is still in the fiber.
   render: EarlyRender | null,
+  // The lane of a deferred render that the commit adds to what's around it.
+  laneToLeave: Lane,
 ): boolean {
   const permanent: Fiber = work.alternate as any;
   return (
     (render !== null && render.failure !== null) ||
     // It scheduled a deferred render. What's around it has to know about that.
     removeLanes(
-      render !== null ? render.lanes : work.lanes,
-      removeLanes(permanent.lanes, getRenderedLanes(work, render)),
+      getLanesOfRender(work, render),
+      mergeLanes(
+        removeLanes(permanent.lanes, getRenderedLanes(work, render)),
+        laneToLeave,
+      ),
     ) !== NoLanes ||
     needsFiberForEffects(work)
   );

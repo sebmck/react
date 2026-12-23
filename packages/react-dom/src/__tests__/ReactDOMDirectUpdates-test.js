@@ -5309,6 +5309,81 @@ describe('ReactDOMDirectUpdates', () => {
     });
   });
 
+  it('defers a value without a fiber for the update', async () => {
+    const setters = {};
+    const Shown = React.memo(function Shown({name, value}) {
+      Scheduler.log(`${name} ${value}`);
+      return <b id={name}>{value}</b>;
+    });
+    function Field({name}) {
+      const [value, setValue] = React.useState('');
+      setters[name] = setValue;
+      return (
+        <p>
+          <i id={`${name}-now`}>{value}</i>
+          <Shown name={name} value={React.useDeferredValue(value)} />
+        </p>
+      );
+    }
+    // The second one gets its value from what's updated.
+    function Inside({value}) {
+      return <Shown name="inside" value={React.useDeferredValue(value)} />;
+    }
+    function Outside() {
+      const [value, setValue] = React.useState('');
+      setters.outside = setValue;
+      return (
+        <section>
+          <div>
+            <Inside value={value} />
+          </div>
+        </section>
+      );
+    }
+    await render(
+      <main>
+        <Field name="first" />
+        <Field name="second" />
+        <Outside />
+      </main>,
+    );
+    Scheduler.unstable_clearLog();
+    const text = id => document.getElementById(id).textContent;
+
+    const parent = container.firstChild;
+    expect(
+      await needsFiber(parent, () =>
+        ReactDOM.flushSync(() => setters.first('a')),
+      ),
+    ).toBe(false);
+    expect([text('first-now'), text('first')]).toEqual(['a', '']);
+    // The next ones come while that's still to do.
+    ReactDOM.flushSync(() => setters.second('b'));
+    ReactDOM.flushSync(() => setters.outside('c'));
+    ReactDOM.flushSync(() => setters.first('d'));
+    expect([text('first-now'), text('second-now')]).toEqual(['d', 'b']);
+    expect([text('first'), text('second'), text('inside')]).toEqual([
+      '',
+      '',
+      '',
+    ]);
+    await waitForAll(['first d', 'second b', 'inside c']);
+    expect([text('first'), text('second'), text('inside')]).toEqual([
+      'd',
+      'b',
+      'c',
+    ]);
+
+    // Also if nothing else is updated.
+    ReactDOM.flushSync(() => setters.outside('e'));
+    expect(text('inside')).toBe('c');
+    await waitForAll(['inside e']);
+    expect(text('inside')).toBe('e');
+    // The same value again has nothing to defer.
+    ReactDOM.flushSync(() => setters.outside('e'));
+    await waitForAll([]);
+  });
+
   it('only puts small integers in the lanes of fibers', async () => {
     let list = null;
     const seen = [];

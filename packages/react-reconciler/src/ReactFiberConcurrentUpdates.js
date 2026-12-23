@@ -323,6 +323,14 @@ function isInHiddenTree(fiber: Fiber): boolean {
   return false;
 }
 
+// A component that has no fiber scheduled a deferred render.
+export function markDeferredLaneFromFiberToRoot(
+  fiber: Fiber,
+  lane: Lane,
+): void {
+  markUpdateLaneFromFiberToRoot(fiber, null, lane, null);
+}
+
 // With the root that the update is for, this stops at a parent that was marked already.
 function markUpdateLaneFromFiberToRoot(
   updatedFiber: Fiber,

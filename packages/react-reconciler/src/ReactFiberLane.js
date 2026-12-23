@@ -1420,6 +1420,7 @@ export function markOnlyLanesFinished(
   root: FiberRoot,
   lanes: Lanes,
   remainingLanes: Lanes,
+  spawnedLane: Lane,
 ): void {
   if (
     remainingLanes !== NoLanes ||
@@ -1431,7 +1432,7 @@ export function markOnlyLanesFinished(
       lanes,
       lanes,
       remainingLanes,
-      NoLane,
+      spawnedLane,
       NoLanes,
       NoLanes,
     );

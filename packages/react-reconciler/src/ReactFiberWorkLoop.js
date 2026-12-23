@@ -293,6 +293,7 @@ import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
   getOnlyUpdatedFiber,
+  markDeferredLaneFromFiberToRoot,
   isHiddenBoundary,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
@@ -479,7 +480,9 @@ import {
   flagsOfOnlyUpdates,
 } from './ReactFiberDirectUpdates';
 import {
+  getEarlyRender,
   getEarlyRenderedWork,
+  getLanesOfRender,
   isEarlyRenderedType,
   takeEarlyRender,
 } from './ReactFiberEarlyRender';
@@ -2366,6 +2369,7 @@ function deferHiddenUpdate(
     root,
     lanes,
     node.lanes | node.childLanes | getConcurrentlyUpdatedLanesForRoot(root),
+    NoLane,
   );
   ensureRootIsScheduled(root);
   return true;
@@ -2489,12 +2493,33 @@ function performUpdateOfComponent(
   if (!hasPassiveEffects && (flags & Placement) !== NoFlags) {
     detachRemovedTrees();
   }
+  // The lane of useDeferredValue. Its component is in the list, but the parents don't know.
+  const deferredLane = workInProgressDeferredLane;
+  if (deferredLane !== NoLane) {
+    for (
+      let update: ListedUpdate | null = updates;
+      update !== null;
+      update = update.next
+    ) {
+      const {fiber: updated, work} = update;
+      if (
+        work !== null &&
+        includesSomeLane(
+          getLanesOfRender(work, getEarlyRender(work)),
+          deferredLane,
+        )
+      ) {
+        markDeferredLaneFromFiberToRoot(updated, deferredLane);
+      }
+    }
+  }
   markOnlyLanesFinished(
     root,
     lanes,
     current.lanes |
       current.childLanes |
       getConcurrentlyUpdatedLanesForRoot(root),
+    deferredLane,
   );
   cleanUpIndicatorIfDone(root);
   if (hasAllWork && (current.lanes | current.childLanes) !== NoLanes) {
