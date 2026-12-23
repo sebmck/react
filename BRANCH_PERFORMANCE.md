@@ -27,7 +27,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | Question | Where we are | What speaks against it |
 | --- | --- | --- |
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.5x as long](BRANCH.md#known-gaps) |
-| **Does the larger bundle matter?** | We don't know yet. React is 13 to 21% larger, which is 2 to 3% of [a real app](#real-apps). We're measuring from which click on someone is better off, on fast and slow connections | On a slow connection, [a small page shows a bit later](BRANCH.md#known-gaps) |
+| **Does the larger bundle matter?** | We don't know yet. React is 14 to 22% larger, which is 2 to 3% of [a real app](#real-apps). We're measuring from which click on someone is better off, on fast and slow connections | On a slow connection, [a small page shows a bit later](BRANCH.md#known-gaps) |
 | **Do we measure enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones | Most of it is only measured in Chrome so far. Real Safari and phones aren't measured at all |
 | **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. Speedometer, js-framework-benchmark and JetStream, which others made, come next |
 
@@ -398,13 +398,13 @@ Measured on [`7364769`](https://github.com/sebmck/react/commit/736476934b) and [
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 83.3 KB | 🔴 21% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 77.9 KB | 🔴 13% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 83.7 KB | 🔴 22% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.3 KB | 🔴 14% larger |
 | Memory of an ordinary page. After 200 updates | 2.55 MB | 2.69 MB | 🔴 6% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.7 MB | 🟢 27% less |
 | Memory after an update. 10,000 rows | 21.1 MB | 9.2 MB | 🟢 2.3x less |
 
-Measured on [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
+Measured on [`d83f6d0`](https://github.com/sebmck/react/commit/d83f6d0fae) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
 
 </details>
 
