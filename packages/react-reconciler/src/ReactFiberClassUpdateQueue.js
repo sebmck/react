@@ -278,7 +278,7 @@ function getStateFromUpdate<State>(
   return prevState;
 }
 
-export function processUpdateQueue<State>(
+export function processUpdateQueue(
   workInProgress: Fiber,
   props: any,
   instance: any,
@@ -288,56 +288,65 @@ export function processUpdateQueue<State>(
   hasForceUpdate = false;
 
   // This is always non-null on a ClassComponent or HostRoot
-  let updateQueue: ClassUpdateQueue<State> = workInProgress.updateQueue as any;
-  const current = workInProgress.alternate;
-
+  const {queue} = workInProgress.updateQueue as any;
   if (__DEV__) {
-    currentlyProcessingQueue = updateQueue.queue;
+    currentlyProcessingQueue = queue;
   }
-
-  if (hasUpdates(updateQueue)) {
-    // Until something writes to it, it can be the same one as that of the current fiber.
-    cloneUpdateQueue(current, workInProgress);
-    updateQueue = workInProgress.updateQueue as any;
-    workInProgress.lanes = NoLanes;
-    do {
-      workInProgress.memoizedState = applyUpdates<State, ClassUpdate>(
-        workInProgress,
-        updateQueue,
-        current !== null ? (current.updateQueue as any) : null,
-        (prevState, update) => {
-          const callback = update.callback;
-          // If an earlier render already showed this update, its callback was called.
-          if (callback !== null && laneOfAppliedUpdate !== NoLane) {
-            workInProgress.flags |= Callback;
-            if (includesSomeLane(laneOfAppliedUpdate, OffscreenLane)) {
-              workInProgress.flags |= Visibility;
-            }
-            if (updateQueue.callbacks === null) {
-              updateQueue.callbacks = [callback];
-            } else {
-              updateQueue.callbacks.push(callback);
-            }
-          }
-          return getStateFromUpdate(
-            workInProgress,
-            update,
-            prevState,
-            props,
-            instance,
-          );
-        },
-        renderLanes,
-        // The reducer above does that.
-        false,
-      );
-      // An update function may have scheduled another update.
-    } while (updateQueue.queue.pending !== null);
+  if (hasUpdates(workInProgress.updateQueue as any)) {
+    applyUpdatesOfClass(workInProgress, props, instance, renderLanes);
   }
-
   if (__DEV__) {
     currentlyProcessingQueue = null;
   }
+}
+
+// This is on its own because V8 creates an object for what the function in here uses, also
+// if it never gets there.
+/** @noinline */
+function applyUpdatesOfClass(
+  workInProgress: Fiber,
+  props: any,
+  instance: any,
+  renderLanes: Lanes,
+): void {
+  const current = workInProgress.alternate;
+  // Until something writes to it, it can be the same one as that of the current fiber.
+  cloneUpdateQueue(current, workInProgress);
+  const updateQueue: ClassUpdateQueue<any> = workInProgress.updateQueue as any;
+  workInProgress.lanes = NoLanes;
+  do {
+    workInProgress.memoizedState = applyUpdates<any, ClassUpdate>(
+      workInProgress,
+      updateQueue,
+      current !== null ? (current.updateQueue as any) : null,
+      (prevState, update) => {
+        const callback = update.callback;
+        // If an earlier render already showed this update, its callback was called.
+        if (callback !== null && laneOfAppliedUpdate !== NoLane) {
+          workInProgress.flags |= Callback;
+          if (includesSomeLane(laneOfAppliedUpdate, OffscreenLane)) {
+            workInProgress.flags |= Visibility;
+          }
+          if (updateQueue.callbacks === null) {
+            updateQueue.callbacks = [callback];
+          } else {
+            updateQueue.callbacks.push(callback);
+          }
+        }
+        return getStateFromUpdate(
+          workInProgress,
+          update,
+          prevState,
+          props,
+          instance,
+        );
+      },
+      renderLanes,
+      // The reducer above does that.
+      false,
+    );
+    // An update function may have scheduled another update.
+  } while (updateQueue.queue.pending !== null);
 }
 
 function callCallbacks(
