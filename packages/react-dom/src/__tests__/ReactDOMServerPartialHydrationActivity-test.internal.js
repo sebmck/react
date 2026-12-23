@@ -3173,4 +3173,58 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
       expect(container.textContent).toBe('BAC');
     },
   );
+
+  // @gate enableSuspenseList
+  it('hydrates a SuspenseList with a fallback from the server in the same render as an error', async () => {
+    let isServer = true;
+    class ErrorBoundary extends React.Component {
+      state = {hasError: false};
+      static getDerivedStateFromError() {
+        return {hasError: true};
+      }
+      render() {
+        return this.state.hasError ? 'Error' : this.props.children;
+      }
+    }
+    function Throws() {
+      throw new Error('Always');
+    }
+    function Child() {
+      if (isServer) {
+        throw new Error('Only on the server');
+      }
+      return <b>A</b>;
+    }
+    const app = (
+      <React.SuspenseList revealOrder="forwards">
+        <Suspense key="error" fallback="Loading">
+          <ErrorBoundary>
+            <Throws />
+          </ErrorBoundary>
+        </Suspense>
+        <Suspense key="list" fallback="Loading">
+          <React.SuspenseList revealOrder="together">
+            <Suspense key="A" fallback="Loading">
+              <Child />
+            </Suspense>
+            <b key="B">B</b>
+          </React.SuspenseList>
+        </Suspense>
+      </React.SuspenseList>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    isServer = false;
+    // This used to never return.
+    ReactDOMClient.hydrateRoot(container, app, {
+      onRecoverableError() {},
+      onCaughtError() {},
+    });
+    for (let i = 0; i < 4; i++) {
+      await waitForAll([]);
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+    }
+    expect(container.textContent).toBe('ErrorAB');
+  });
 });
