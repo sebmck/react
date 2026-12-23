@@ -29,7 +29,7 @@ const ORDERS = ['forwards', 'forwards', 'backwards', 'together', 'independent'];
 
 module.exports = {
   description: 'data that is requested later, and fallbacks that show longer',
-  count: 700,
+  count: 1500,
   async run(page, random) {
     const {React} = page;
     const {createElement: h, Suspense} = React;

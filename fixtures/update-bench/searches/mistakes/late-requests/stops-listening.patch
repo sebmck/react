@@ -1,0 +1,21 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index b2c560fd0e..88021f2111 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -1537,15 +1537,9 @@ function continueWithMounts(
+     }
+     let mustRetry = false;
+     if (hasSuspended(node)) {
+-      const waiting: Array<Fiber> = [];
+-      mustRetry = !wouldSuspendAgain(node, top, waiting);
++      mustRetry = isShowingFallback(node) && !isStillWaiting(node, top);
+       if (mustRetry) {
+         node.updateQueue = null;
+-      } else {
+-        // This render still has to know when they're ready.
+-        waiting.forEach(boundary => trackKeptBoundary(root, boundary));
+-        // If it's paused, they can be ready when it continues.
+-        current.boundariesToRestart.add(node);
+       }
+     }
+     if (

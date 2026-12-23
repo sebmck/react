@@ -340,6 +340,7 @@ function createPage(version, options) {
       }
       // `renderUntil` would never end if a task that's too late is left.
       await page.tasks();
+      await page.comeToRest();
     },
 
     step(description) {

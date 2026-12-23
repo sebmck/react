@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberLane.js b/packages/react-reconciler/src/ReactFiberLane.js
+index 3408b07622..f1ba915153 100644
+--- a/packages/react-reconciler/src/ReactFiberLane.js
++++ b/packages/react-reconciler/src/ReactFiberLane.js
+@@ -1435,7 +1435,6 @@ export function markRootFinished(
+   // Neither a retry of other boundaries nor a render for a deferred value unblocks the ones
+   // that still wait for data. They can still render, but only to prerender.
+   const isWaitUnchanged =
+-    (finishedLanes & ~TransitionDeferredLanes) === NoLanes ||
+     (includesOnlyRetries(finishedLanes) && suspendedRetryLanes !== NoLanes);
+   const waitingRetryLanes = isWaitUnchanged
+     ? root.suspendedLanes & ~root.pingedLanes & remainingLanes & RetryLanes
