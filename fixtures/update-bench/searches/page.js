@@ -49,6 +49,8 @@ function createPage(version, options) {
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,
     HTMLIFrameElement: window.HTMLIFrameElement,
+    HTMLFormElement: window.HTMLFormElement,
+    FormData: window.FormData,
     Node: window.Node,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
