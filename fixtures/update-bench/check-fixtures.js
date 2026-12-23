@@ -166,6 +166,7 @@ async function bundle(fixture, name, build, mode, options) {
       loader: {'.js': 'jsx'},
       logLevel: 'silent',
       external: fixture.external,
+      nodePaths: process.env.NODE_PATH?.split(path.delimiter),
       alias: {
         react: path.join(build.root, 'react'),
         'react-dom': path.join(build.root, 'react-dom'),

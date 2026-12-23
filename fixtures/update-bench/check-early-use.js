@@ -214,6 +214,7 @@ async function act(page, action) {
 
 // The browser needed so long that React may not have waited for the rest of the HTML.
 const TOO_SLOW = new Error('It was too slow.');
+const NOT_FINISHED = 'it took longer than a minute';
 
 async function usePage({page, url, plan, kind, isReference, send}) {
   await page.addInitScript(installLog);
@@ -550,7 +551,7 @@ async function main() {
         return await Promise.race([
           running,
           wait(60000).then(() => {
-            throw new Error('it took longer than a minute');
+            throw new Error(NOT_FINISHED);
           }),
         ]);
       } catch (error) {
@@ -577,10 +578,13 @@ async function main() {
       const work = async () => {
         while (seed <= last) {
           const current = seed++;
-          const runs = await Promise.all([
-            run(kind, current, 0),
-            run(kind, current, 1),
-          ]);
+          const runBoth = () =>
+            Promise.all([run(kind, current, 0), run(kind, current, 1)]);
+          let runs = await runBoth();
+          if (runs.some(([step]) => step.error?.includes(NOT_FINISHED))) {
+            // On a busy machine, that happens now and then. A page that hangs does it again.
+            runs = await runBoth();
+          }
           if (runs.some(([step]) => step.error?.includes(TOO_SLOW.message))) {
             slowCount++;
             continue;

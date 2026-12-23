@@ -49,6 +49,7 @@
     "check-loading": "node check-loading.js",
     "check-old-states": "node check-old-states.js",
     "check-early-use": "node check-early-use.js",
+    "check-error-messages": "node check-error-messages.js",
     "check-view-transitions": "node check-view-transitions.js",
     "check-devtools": "node check-devtools.js",
     "compare-hydration": "node compare-hydration.js",

@@ -182,6 +182,28 @@ function readServer(output, {expected}) {
   };
 }
 
+// check-early-use.js prints what's wrong in each build. How fast the browser is decides what
+// happens in a race, so it can also go wrong in React today.
+function readMistakesOfBoth(output) {
+  const mistakes = [
+    ...output.matchAll(/^ +(\d+)x (?:(React today|the build): )?(.*)$/gm),
+  ];
+  let alsoToday = 0;
+  const failures = mistakes.flatMap(([, times, build, text]) => {
+    if (build === 'React today') {
+      return [];
+    }
+    const today =
+      build === undefined
+        ? undefined
+        : mistakes.find(it => it[2] === 'React today' && it[3] === text);
+    const inBoth = Math.min(Number(times), Number(today?.[1] ?? 0));
+    alsoToday += inBoth;
+    return Array(Number(times) - inBoth).fill(text);
+  });
+  return {alsoToday, failures};
+}
+
 // Tables with a row for each case. The last column is ours. What was different can be below.
 const readRows = (row, isRight) => output => {
   const rows = [...output.matchAll(row)];
@@ -500,7 +522,7 @@ const CHECKS = [
         args: [today.stable, build.stable],
         env: {SERVER: today.stable},
         cores: 2,
-        expected: 17,
+        expected: require('./check-browsers').checks.length,
       },
     ],
     read: readRows(/^\w+ +(?:same|different|WRONG).*$/gm, it =>
@@ -616,9 +638,7 @@ const CHECKS = [
         : {
             cases: Number(pages[1]),
             onPurpose: 0,
-            failures: [
-              ...output.matchAll(/^ +(\d+)x (?!React today)(.*)$/gm),
-            ].flatMap(([, times, text]) => Array(Number(times)).fill(text)),
+            ...readMistakesOfBoth(output),
           };
     },
   },
@@ -776,7 +796,9 @@ const CHECKS = [
       split(1, 1000, 50, (from, to) => ({
         script: 'compare-server.js',
         args: [today.experimental, build.experimental, from, to],
-        env: {NODE_OPTIONS: '--max-old-space-size=8000'},
+        // Without this, the script also makes each app that differs smaller, which takes long.
+        // The table only needs the counts.
+        env: {NODE_OPTIONS: '--max-old-space-size=8000', REDUCE: '0'},
         cores: 1,
       })),
     read: readServer,
@@ -880,7 +902,17 @@ const CHECKS = [
     file: 'esm',
     against: TODAY,
     unit: 'errors',
-    missing: 'Nobody has checked this',
+    blind:
+      'The page behind the link. For an error that only we have, it is empty until React has it too',
+    getJobs: ({today, build}) => [
+      {
+        script: 'check-error-messages.js',
+        args: [today.stable, build.complete],
+        env: {},
+        cores: 1,
+      },
+    ],
+    read: readRows(/^.*: (?:right|WRONG)$/gm, it => /: right$/.test(it)),
   },
   // ---------------------------------------------------------------------------
   {
