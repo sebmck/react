@@ -487,28 +487,28 @@ const CHECKS = [
     getJobs: ({build: builds}) => [
       {
         script: 'search.js',
-        args: [builds.stable, builds[name]],
+        args: [builds.stableCommonJS, builds[name]],
         env: {JOBS: 8, SHOW: 1000, SERVER: builds.stable},
         cores: 8,
         expected: countSearchedApps(),
       },
       {
         script: 'compare-apps.js',
-        args: [builds.stable, builds[name], 1, 300, FEATURES],
+        args: [builds.stableCommonJS, builds[name], 1, 300, FEATURES],
         env: {SHOW: 1000},
         cores: 1,
         expected: 300,
       },
       {
         script: 'compare-apps.js',
-        args: [builds.stable, builds[name], 301, 600, 'all'],
+        args: [builds.stableCommonJS, builds[name], 301, 600, 'all'],
         env: {SHOW: 1000},
         cores: 1,
         expected: 300,
       },
       {
         script: 'compare-hydration.js',
-        args: [builds.stable, builds[name], 1, 100],
+        args: [builds.stableCommonJS, builds[name], 1, 100],
         env: {SHOW: 1000},
         cores: 1,
         expected: 100,

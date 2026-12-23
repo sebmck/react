@@ -159,14 +159,23 @@ async function build(folder, commit, env) {
   return folder;
 }
 
-// A copy of a build with the ES modules in the place of the CommonJS files. Most scripts load
-// React in Node, and would never see what apps get. This finds and joins the files like the
-// bundler of an app, so it doesn't have to know which ones there are.
-function useFilesOfApps(folder, name, minify) {
+// Makes a copy of a build in which every import gets one file: the CommonJS file, or in its place
+// the code of the ES module that an app gets. Without that, our scripts take the ES modules of
+// both builds, and there's nothing to compare.
+function useFilesOfApps(folder, name) {
   const copy = `${folder}-${name}`;
   fs.rmSync(copy, {recursive: true, force: true});
   fs.cpSync(folder, copy, {recursive: true});
   for (const [request, file] of IMPORTS_OF_APPS) {
+    const [packageName, ...rest] = request.split('/');
+    const manifestFile = path.join(copy, packageName, 'package.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    manifest.exports[['.', ...rest].join('/')] =
+      './' + path.relative(packageName, file);
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+    if (name === 'cjs') {
+      continue;
+    }
     const entry = resolveInBuild({root: folder}, request, [
       'module',
       'production',
@@ -184,7 +193,7 @@ function useFilesOfApps(folder, name, minify) {
       platform: 'neutral',
       define: {'process.env.NODE_ENV': '"production"'},
       banner: {js: '"use strict";'},
-      minify,
+      minify: name === 'minified',
       logLevel: 'error',
     });
   }
@@ -207,9 +216,10 @@ async function createBuilds(folder, commit) {
     experimental,
     development,
     complete,
-    stableESM: useFilesOfApps(stable, 'esm', false),
-    stableMinified: useFilesOfApps(stable, 'minified', true),
-    experimentalESM: useFilesOfApps(experimental, 'esm', false),
+    stableCommonJS: useFilesOfApps(stable, 'cjs'),
+    stableESM: useFilesOfApps(stable, 'esm'),
+    stableMinified: useFilesOfApps(stable, 'minified'),
+    experimentalESM: useFilesOfApps(experimental, 'esm'),
   };
 }
 
