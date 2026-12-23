@@ -75,7 +75,6 @@ import {
   Snapshot,
   StaticMask,
   StoreConsistency,
-  RemovedDirectly,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
@@ -837,6 +836,26 @@ function forgetComparisons(): void {
     comparison.nextProps = comparison.next = null;
     comparison = next;
   }
+}
+
+// The same as startRender if nothing is paused or kept, and the lane doesn't animate.
+export function startOnlyUpdate(root: FiberRoot, lanes: Lanes): void {
+  forgetComparisons();
+  currentRenderId = ++lastRenderId;
+  changeOfInstances = ++lastChange;
+  currentRootRenderLanes = lanes;
+  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
+  mayAnimateMoves = isCurrentRenderDeferred = false;
+  currentRoot = root;
+  uncommittedRenderIdBefore = lastUncommittedRenderId;
+  lastUncommittedRenderId = currentRenderId;
+  // A render that was given up can have left something.
+  forgetAttempt();
+}
+
+export function finishOnlyUpdate(): void {
+  currentRoot = null;
+  lastUncommittedRenderId = uncommittedRenderIdBefore;
 }
 
 // Called when a render starts. If it continues a paused one, returns that.
@@ -2064,7 +2083,7 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
   workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot | RemovedDirectly
+    ? StaticMask | Snapshot
     : NoFlags;
   while (child !== null) {
     keptFibers.add(child);

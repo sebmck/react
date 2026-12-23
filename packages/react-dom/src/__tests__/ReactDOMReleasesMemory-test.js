@@ -152,6 +152,53 @@ describe('ReactDOMReleasesMemory', () => {
     expect(rows.map(value => isReachable(value))).toEqual([true, false, false]);
   });
 
+  [false, true].forEach(hasEffect => {
+    const name = hasEffect ? 'something with an effect' : 'an element';
+    it(`releases ${name} each time a component hides it`, async () => {
+      let show;
+      const log = [];
+      const Content = ({value}) => {
+        React.useEffect(() => {
+          log.push('effect ' + value);
+          return () => log.push('cleanup ' + value);
+        }, [value]);
+        return <b>{value}</b>;
+      };
+      const App = () => {
+        const [shown, setShown] = React.useState(0);
+        show = setShown;
+        return (
+          <div>
+            {shown > 0 && (
+              <section title={shown}>
+                {hasEffect ? <Content value={shown} /> : <b>{shown}</b>}
+              </section>
+            )}
+          </div>
+        );
+      };
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      for (let i = 1; i < 4; i++) {
+        await act(() => show(i));
+        const section = container.querySelector('section');
+        const fiber =
+          section[
+            Object.keys(section).find(key => key.startsWith('__reactFiber'))
+          ];
+        const props = getFieldName(fiber, 'memoizedProps');
+        expect(fiber[props].title).toBe(i);
+        log.length = 0;
+        await act(() => show(0));
+        expect(container.innerHTML).toBe('<div></div>');
+        expect(log).toEqual(hasEffect ? ['cleanup ' + i] : []);
+        // React lets go of it, also if the root has nothing to commit after that.
+        expect(fiber.child).toBe(null);
+        expect(fiber[props]).toBe(null);
+      }
+    });
+  });
+
   it('releases what an unmounted component had created (#30727)', async () => {
     let setShown;
     let created;
@@ -594,6 +641,38 @@ describe('ReactDOMReleasesMemory', () => {
     expect(memoRenders).toBe(1);
     expect(getProps(container.querySelector('em'))).toBe(memoProps);
     expect(getProps(container.querySelector('s'))).toBe(sameProps);
+  });
+
+  // In development, something still has the first two.
+  // @gate !__DEV__
+  it('releases the previous state right after only one component updated', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    let setState;
+    const App = () => {
+      const [state, _setState] = React.useState(null);
+      setState = _setState;
+      return <b>{state && state.text}</b>;
+    };
+    const root = ReactDOMClient.createRoot(container);
+    ReactDOM.flushSync(() => root.render(<App />));
+    const states = [];
+    for (let i = 0; i < 3; i++) {
+      const state = {text: 'text ' + i};
+      states.push(new WeakRef(state));
+      ReactDOM.flushSync(() => setState(state));
+      expect(container.textContent).toBe('text ' + i);
+    }
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(states.map(ref => ref.deref() !== undefined)).toEqual([
+      false,
+      false,
+      true,
+    ]);
   });
 
   it('releases what mounted next to something that suspended once the boundary is gone', async () => {

@@ -27,33 +27,29 @@ function isSameOriginFrame(iframe) {
 }
 
 function getActiveElementDeep(containerInfo) {
-  let win =
-    containerInfo != null &&
-    containerInfo.ownerDocument != null &&
-    containerInfo.ownerDocument.defaultView != null
-      ? containerInfo.ownerDocument.defaultView
-      : window;
-  // If the iframe of the container was removed, its window has no document in jsdom.
-  const doc = win.document || document;
-  let element = getActiveElement(doc);
-  const {body} = doc;
+  const ownerDocument = containerInfo != null && containerInfo.ownerDocument;
+  const currentDocument =
+    ownerDocument && ownerDocument.defaultView != null
+      ? ownerDocument
+      : document;
+  let element = getActiveElement(currentDocument);
+  const {body} = currentDocument;
   // There's no body while an app that renders the whole document replaces it.
   if (element === body && (body === null || body.shadowRoot === null)) {
     return body;
   }
   // If something in a shadow root has the focus, everything outside only sees the element
   // that has the shadow root. A closed one can only be found from the inside.
-  const root = containerInfo != null ? containerInfo.getRootNode() : null;
-  if (root !== null && root.host && root.activeElement) {
+  const root = ownerDocument ? containerInfo.getRootNode() : currentDocument;
+  if (root !== currentDocument && root.host && root.activeElement) {
     element = root.activeElement;
   }
   while (element) {
-    if (element instanceof win.HTMLIFrameElement) {
+    if (getNodeName(element) === 'iframe') {
       if (!isSameOriginFrame(element)) {
         break;
       }
-      win = element.contentWindow;
-      element = getActiveElement(win.document);
+      element = getActiveElement(element.contentWindow.document);
     } else if (element.shadowRoot && element.shadowRoot.activeElement) {
       element = element.shadowRoot.activeElement;
     } else {
@@ -204,4 +200,64 @@ function limitOffset(node, offset) {
     offset,
     node.nodeType === TEXT_NODE ? node.length : node.childNodes.length,
   );
+}
+
+// The container of the current commit, until something in it could have moved the focus.
+let containerOfFocus = null;
+let didLookForEditor = false;
+let selectionInformation = null;
+
+export function waitForFocusChange(containerInfo) {
+  containerOfFocus = containerInfo;
+  didLookForEditor = false;
+}
+
+export function rememberFocus() {
+  if (containerOfFocus !== null) {
+    selectionInformation = getSelectionInformation(containerOfFocus);
+    containerOfFocus = null;
+  }
+}
+
+export function restoreFocus(containerInfo) {
+  containerOfFocus = null;
+  if (selectionInformation !== null) {
+    const information = selectionInformation;
+    selectionInformation = null;
+    restoreSelection(information, containerInfo);
+  }
+}
+
+// Setting the value of a field moves its caret, and an editor loses the selection in a text
+// that changes. If one of them moves after that, it's too late to remember it. Without a
+// field, this is for a text.
+export function rememberFocusOfEditor(field) {
+  if (containerOfFocus === null || (!field && didLookForEditor)) {
+    return;
+  }
+  didLookForEditor = true;
+  const ownerDocument = containerOfFocus.ownerDocument || containerOfFocus;
+  const element = ownerDocument.activeElement;
+  if (
+    element === null ||
+    (element === ownerDocument.body && element.contentEditable !== 'true')
+  ) {
+    return;
+  }
+  if (element === field) {
+    rememberFocus();
+    return;
+  }
+  switch (getNodeName(element)) {
+    case 'input':
+    case 'textarea':
+    case 'select':
+    case 'button':
+    case 'a':
+      // Their selection isn't in a text, and only lost when they change.
+      return;
+    default:
+      // It can also have a shadow root or be an iframe, with the editor in it.
+      rememberFocus();
+  }
 }

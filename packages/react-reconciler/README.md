@@ -169,6 +169,10 @@ This method lets you store some information before React starts making changes t
 
 Even if you don't want to do anything here, you need to return `null` from it.
 
+#### `prepareForCallback()`
+
+This method is optional. It's called during a commit, each time before React runs code of the app, such as the cleanup of an effect or of a ref. The DOM renderer only looks for the text selection once it's called or something moves, because most commits don't need it.
+
 #### `resetAfterCommit(containerInfo)`
 
 This method is called right after React has performed the tree mutations. You can use it to restore something you've stored in `prepareForCommit` — for example, text selection.

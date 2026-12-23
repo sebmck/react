@@ -91,6 +91,22 @@ function forgetMarkedParents(): void {
   didFindHiddenTree = false;
 }
 
+// If only one node of this root was updated, this returns it.
+export function getOnlyUpdatedFiber(root: FiberRoot): Fiber | null {
+  let updatedFiber: Fiber | null = null;
+  let next = firstWaitingUpdate;
+  while (next !== null) {
+    if ((next.root === null || next.root === root) && isStillWaiting(next)) {
+      if (updatedFiber !== null && updatedFiber !== next.fiber) {
+        return null;
+      }
+      updatedFiber = next.fiber;
+    }
+    next = next.next;
+  }
+  return updatedFiber;
+}
+
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   if (queuedFibers.size !== 0) {
     queuedFibers.clear();

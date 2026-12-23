@@ -82,6 +82,14 @@ function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   push(contextStackCursor, nextRootContext, fiber);
 }
 
+// For a render that starts below the root. What's inside of the root can be on the stack
+// already, so this doesn't use the stack.
+function setRootHostContainer(container: Container | null): void {
+  rootInstanceStackCursor.current = container;
+  contextStackCursor.current =
+    container !== null ? getRootHostContext(container) : null;
+}
+
 function popHostContainer(fiber: Fiber) {
   pop(contextStackCursor, fiber);
   pop(contextFiberStackCursor, fiber);
@@ -104,7 +112,11 @@ function pushHostContext(fiber: Fiber): void {
     // and forms cannot be nested. If we did support nested providers, then
     // we would need to push a context value even for host fibers that
     // haven't been upgraded yet.
-    const transitionStatus: TransitionStatus = stateHook.memoizedState;
+    //
+    // After an async action, the state is a promise. The form only finishes if that did too.
+    const state = stateHook.memoizedState;
+    const transitionStatus: TransitionStatus =
+      typeof state.then === 'function' ? state.value : state;
     // $FlowFixMe[constant-condition]
     if (isPrimaryRenderer) {
       HostTransitionContext._currentValue = transitionStatus;
@@ -160,6 +172,7 @@ function popHostContext(fiber: Fiber): void {
 }
 
 export {
+  setRootHostContainer,
   getHostContext,
   getCurrentRootHostContainer,
   getRootHostContainer,
