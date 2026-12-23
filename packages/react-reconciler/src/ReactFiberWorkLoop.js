@@ -288,7 +288,10 @@ import {
   startGestureAnimations,
 } from './ReactFiberApplyGesture';
 import {enqueueUpdate} from './ReactFiberClassUpdateQueue';
-import {resetContextDependencies} from './ReactFiberNewContext';
+import {
+  resetContextDependencies,
+  popProvidersInside,
+} from './ReactFiberNewContext';
 import {
   forgetRenderedComponent,
   resetHooksAfterThrow,
@@ -2846,6 +2849,7 @@ function prepareFreshStack(
     pauseUncommittedRenders(root);
   }
   resetWorkInProgressStack();
+  popProvidersInside(null);
   const entangledLanes = getEntangledLanes(root, lanes);
   const resumed = isAfterOnlyUpdate
     ? null

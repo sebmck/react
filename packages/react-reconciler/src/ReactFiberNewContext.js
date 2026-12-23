@@ -13,12 +13,10 @@ import type {
   ContextDependency,
   Dependencies,
 } from './ReactInternalTypes';
-import type {StackCursor} from './ReactFiberStack';
 import type {Lanes} from './ReactFiberLane';
 import type {Hook} from './ReactFiberHooks';
 
 import {isPrimaryRenderer, HostTransitionContext} from './ReactFiberConfig';
-import {createCursor, push, pop} from './ReactFiberStack';
 import {
   ContextProvider,
   DehydratedFragment,
@@ -47,16 +45,18 @@ import {
 import is from 'shared/objectIs';
 import {getHostTransitionProvider} from './ReactFiberHostContext';
 
-const valueCursor: StackCursor<mixed> = createCursor(null);
+// What a provider on the stack replaced in its context.
+type ProvidedValue = {
+  provider: Fiber,
+  valueAbove: any,
+  // Only in development.
+  rendererAbove: Object | null | void,
+  outer: ProvidedValue | null,
+};
 
-let rendererCursorDEV: StackCursor<Object | null>;
-if (__DEV__) {
-  rendererCursorDEV = createCursor(null);
-}
-let renderer2CursorDEV: StackCursor<Object | null>;
-if (__DEV__) {
-  renderer2CursorDEV = createCursor(null);
-}
+// Of the closest provider. This isn't on the stack for cursors since pushing something there is
+// a call. If there's no room for one, a provider must be either on the stack or not.
+export let closestProvidedValue: ProvidedValue | null = null;
 
 let rendererSigil;
 if (__DEV__) {
@@ -158,17 +158,15 @@ export function pushProvider<T>(
     changedContexts.push(context);
     changedProviders.push(providerFiber);
   }
+  let rendererAbove;
   // $FlowFixMe[constant-condition]
   if (isPrimaryRenderer) {
-    push(valueCursor, context._currentValue, providerFiber);
-
     if (__DEV__) {
-      push(rendererCursorDEV, context._currentRenderer, providerFiber);
-
+      rendererAbove = context._currentRenderer;
       if (
-        context._currentRenderer !== undefined &&
-        context._currentRenderer !== null &&
-        context._currentRenderer !== rendererSigil
+        rendererAbove !== undefined &&
+        rendererAbove !== null &&
+        rendererAbove !== rendererSigil
       ) {
         console.error(
           'Detected multiple renderers concurrently rendering the ' +
@@ -177,17 +175,20 @@ export function pushProvider<T>(
       }
       context._currentRenderer = rendererSigil;
     }
+    closestProvidedValue = {
+      provider: providerFiber,
+      valueAbove: context._currentValue,
+      rendererAbove,
+      outer: closestProvidedValue,
+    };
     context._currentValue = props.value;
   } else {
-    push(valueCursor, context._currentValue2, providerFiber);
-
     if (__DEV__) {
-      push(renderer2CursorDEV, context._currentRenderer2, providerFiber);
-
+      rendererAbove = context._currentRenderer2;
       if (
-        context._currentRenderer2 !== undefined &&
-        context._currentRenderer2 !== null &&
-        context._currentRenderer2 !== rendererSigil
+        rendererAbove !== undefined &&
+        rendererAbove !== null &&
+        rendererAbove !== rendererSigil
       ) {
         console.error(
           'Detected multiple renderers concurrently rendering the ' +
@@ -196,6 +197,12 @@ export function pushProvider<T>(
       }
       context._currentRenderer2 = rendererSigil;
     }
+    closestProvidedValue = {
+      provider: providerFiber,
+      valueAbove: context._currentValue2,
+      rendererAbove,
+      outer: closestProvidedValue,
+    };
     context._currentValue2 = props.value;
   }
 }
@@ -208,26 +215,34 @@ export function popProvider(
     changedContexts.pop();
     changedProviders.pop();
   }
-  const currentValue = valueCursor.current;
-
+  const provided = closestProvidedValue;
+  if (provided === null || provided.provider !== providerFiber) {
+    // There was no room to push it.
+    return;
+  }
   // $FlowFixMe[constant-condition]
   if (isPrimaryRenderer) {
-    context._currentValue = currentValue;
+    context._currentValue = provided.valueAbove;
     if (__DEV__) {
-      const currentRenderer = rendererCursorDEV.current;
-      pop(rendererCursorDEV, providerFiber);
-      context._currentRenderer = currentRenderer;
+      context._currentRenderer = provided.rendererAbove as any;
     }
   } else {
-    context._currentValue2 = currentValue;
+    context._currentValue2 = provided.valueAbove;
     if (__DEV__) {
-      const currentRenderer2 = renderer2CursorDEV.current;
-      pop(renderer2CursorDEV, providerFiber);
-      context._currentRenderer2 = currentRenderer2;
+      context._currentRenderer2 = provided.rendererAbove as any;
     }
   }
+  closestProvidedValue = provided.outer;
+}
 
-  pop(valueCursor, providerFiber);
+// Takes off all providers that were pushed since this one was the closest. After an error, only
+// this list knows which those are. If there's no room for that, this throws, and a caller goes
+// on with it.
+export function popProvidersInside(outer: ProvidedValue | null): void {
+  while (closestProvidedValue !== outer && closestProvidedValue !== null) {
+    const provider: Fiber = closestProvidedValue.provider;
+    popProvider(provider.type, provider);
+  }
 }
 
 export function scheduleContextWorkOnParentPath(

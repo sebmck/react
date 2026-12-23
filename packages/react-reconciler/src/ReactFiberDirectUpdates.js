@@ -85,9 +85,11 @@ import {
 } from './ReactFiberPermanentFiber';
 import {
   checkIfContextChanged,
+  closestProvidedValue,
   mayReadContext,
   hasSameValue,
   popProvider,
+  popProvidersInside,
   pushProvider,
 } from './ReactFiberNewContext';
 import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
@@ -498,11 +500,12 @@ export function compareOnlyComponent(
   canRenderNow = true;
   comparedComponent = updated;
   comparedStatus = NeedsFiber;
-  let entered = providers === null ? 0 : providers.length;
   try {
     // From the outside to the inside.
-    while (entered > 0) {
-      enterUnchanged((providers as any)[--entered]);
+    if (providers !== null) {
+      for (let i = providers.length - 1; i >= 0; i--) {
+        enterUnchanged(providers[i]);
+      }
     }
     // Like updateUnchanged, which is only called in one place so that it's compiled with it.
     const status = compareUnchanged(updated);
@@ -511,11 +514,7 @@ export function compareOnlyComponent(
     // The value of a provider around it throws now. It throws again when it renders from the
     // root, so that the right boundary handles it.
   }
-  if (providers !== null) {
-    for (let i = entered; i < providers.length; i++) {
-      leaveUnchanged(providers[i]);
-    }
-  }
+  popProvidersInside(null);
   portalDepth = 0;
   return true;
 }
@@ -572,6 +571,8 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
   if (!didContextChange && !includesSomeLane(parent.childLanes, renderLanes)) {
     return status;
   }
+  const providedAbove = closestProvidedValue;
+  const portalDepthAbove = portalDepth;
   let node: Fiber = parent;
   let rows = didContextChange ? null : getChildrenWithWork(node);
   let child: Fiber | null = rows === null ? node.child : rows[0];
@@ -617,13 +618,11 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
   } finally {
     // If something needs a fiber, or there was an error.
     while (node !== parent) {
-      leaveUnchanged(node);
       parentsOfFailed.add(node);
       node = node.return as any;
     }
-    if (isUnchanged) {
-      leaveUnchanged(parent);
-    }
+    portalDepth = portalDepthAbove;
+    popProvidersInside(providedAbove);
   }
 }
 
@@ -709,6 +708,9 @@ function compareNode(
     return prevProps !== nextProps ? AlwaysNeedsFiber : NeedsFiber;
   }
   const depth = comparedDepth++;
+  const providedAbove = closestProvidedValue;
+  const didContextChangeAbove = didContextChange;
+  const portalDepthAbove = portalDepth;
   let status: DirectUpdateStatus = NeedsFiber;
   try {
     status =
@@ -718,7 +720,10 @@ function compareNode(
   } catch {
     // A prop can throw when it's read, or the comparison of a memo component, or something
     // that it adds can't be created. That happens again when this one has a fiber, so that
-    // the right boundary handles it.
+    // the right boundary handles it. The stack can also be full, at any place in there.
+    didContextChange = didContextChangeAbove;
+    portalDepth = portalDepthAbove;
+    popProvidersInside(providedAbove);
   }
   comparedDepth = depth;
   if (status === AlwaysNeedsFiber) {
@@ -1192,14 +1197,11 @@ function updateProvider(
   const didContextChangeAbove = didContextChange;
   didContextChange =
     didContextChangeAbove || !hasSameValue(prevProps, nextProps);
-  let status: DirectUpdateStatus = NeedsFiber;
-  try {
-    pushProvider(fiber, context, nextProps);
-    status = updateChildrenOfProps(fiber, prevProps, nextProps);
-  } finally {
-    popProvider(context, fiber);
-    didContextChange = didContextChangeAbove;
-  }
+  // If something in here throws, compareNode takes it off again.
+  pushProvider(fiber, context, nextProps);
+  const status = updateChildrenOfProps(fiber, prevProps, nextProps);
+  popProvider(context, fiber);
+  didContextChange = didContextChangeAbove;
   return pushUpdate(status, fiber, nextProps, null, null);
 }
 

@@ -2407,6 +2407,103 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  // If the stack is full, any call can throw, also in the middle of taking off a provider. How
+  // much room there is depends on the machine. So here, reading or setting the value of the
+  // context throws like that, once in every other update, and each time at the next place.
+  it('takes off every provider if there was no room for a call', async () => {
+    const Context = React.createContext('none');
+    let value = Context._currentValue;
+    let uses = 0;
+    let failingUse = 0;
+    const noRoom = new RangeError('Maximum call stack size exceeded');
+    const use = () => {
+      if (++uses === failingUse) {
+        throw noRoom;
+      }
+    };
+    Object.defineProperty(Context, '_currentValue', {
+      get() {
+        use();
+        return value;
+      },
+      set(nextValue) {
+        use();
+        value = nextValue;
+      },
+    });
+    const Reader = ({expected}) => {
+      const actual = React.use(Context);
+      return <i title={expected}>{actual}</i>;
+    };
+    let setCount;
+    const App = () => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <main>
+          <Context value={'a' + count}>
+            <Reader expected={'a' + count} />
+            <div>
+              <Context value={'b' + count}>
+                <Reader expected={'b' + count} />
+                <Context value={'c' + count}>
+                  <Reader expected={'c' + count} />
+                </Context>
+                <Reader expected={'b' + count} />
+              </Context>
+            </div>
+            <Reader expected={'a' + count} />
+            <Context key={count} value={'new' + count}>
+              <Reader expected={'new' + count} />
+            </Context>
+          </Context>
+          <Reader expected="none" />
+        </main>
+      );
+    };
+    const otherContainer = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(otherContainer);
+    const expectRightValues = async count => {
+      const readers = Array.from(container.querySelectorAll('i'));
+      expect(readers.map(reader => reader.textContent)).toEqual(
+        readers.map(reader => reader.title),
+      );
+      expect(readers.map(reader => reader.title)).toEqual(
+        ['a', 'b', 'c', 'b', 'a', 'new']
+          .map(name => name + count)
+          .concat('none'),
+      );
+      expect(value).toBe('none');
+      await act(() => otherRoot.render(<Reader key={count} expected="none" />));
+      expect(otherContainer.textContent).toBe('none');
+    };
+    // With the performance tracks, development renders once more after comparing. If there's no
+    // room in there, React renders again, and reports it.
+    const recoveredErrors = [];
+    await act(() => root.unmount());
+    root = ReactDOMClient.createRoot(container, {
+      onRecoverableError: error => recoveredErrors.push(error.cause),
+    });
+    await act(() => root.render(<App />));
+    let count = 0;
+    do {
+      uses = 0;
+      failingUse++;
+      await act(() => setCount(++count));
+      const didFail = uses >= failingUse;
+      const nextFailingUse = failingUse;
+      failingUse = 0;
+      await expectRightValues(count);
+      await act(() => setCount(++count));
+      await expectRightValues(count);
+      failingUse = didFail ? nextFailingUse : 0;
+    } while (failingUse > 0);
+    // Each of the four is at least read, set, and set back.
+    expect(count).toBeGreaterThan(2 * 12);
+    expect(recoveredErrors.filter(error => error !== noRoom)).toEqual([]);
+    await act(() => otherRoot.unmount());
+  });
+
   // Comparing stops after 200 nodes, and continues with an empty stack. Every level has two.
   it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
     const Context = React.createContext(0);
