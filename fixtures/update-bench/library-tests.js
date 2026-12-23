@@ -30,7 +30,7 @@
 //   BEFORE=/tmp/logs   The LOGS of a run with another build. Tests that take much longer now run
 //                      again with both builds in turns, and it prints those that are slower
 //                      each time. A slow test passes until it reaches its time limit, so
-//                      nothing else notices it.
+//                      nothing else notices it. Neither build can be made with FAST=1.
 //   CORES=32           How many cores it can use. Without this, all of them.
 //
 // If a test fails, its file runs two more times, and it only counts if it fails each
@@ -40,6 +40,7 @@ const {execFileSync, spawn, spawnSync} = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {FAST_BUILD_MARKER} = require('./build');
 const libraries = require('./library-tests/libraries');
 const {findSlowerTests, isSlower} = require('./library-tests/slower-tests');
 const {makeProductionBuild} = require('./library-tests/production-build');
@@ -289,21 +290,40 @@ function getPatterns(tests) {
     .join(' ');
 }
 
-// How long the tests of a suite took in the run that BEFORE says, and its build.
-function readRunBefore(logName) {
+function readFileOfRunBefore(name) {
+  return JSON.parse(
+    fs.readFileSync(path.resolve(process.env.BEFORE, name), 'utf8')
+  );
+}
+
+// The build of the run that BEFORE says. It has to be made like this one, or the times say more
+// about the bundler than about React.
+function findBuildBefore(build) {
   if (!process.env.BEFORE) {
     return null;
   }
-  const read = name =>
-    JSON.parse(fs.readFileSync(path.resolve(process.env.BEFORE, name), 'utf8'));
-  const {folder: build} = read('build.json');
-  if (!fs.existsSync(build)) {
-    throw new Error(`BEFORE needs its build too, and ${build} isn't there.`);
+  const {folder: buildBefore} = readFileOfRunBefore('build.json');
+  if (!fs.existsSync(buildBefore)) {
+    throw new Error(
+      `BEFORE needs its build too, and ${buildBefore} isn't there.`
+    );
   }
-  return fs.existsSync(
-    path.resolve(process.env.BEFORE, `${logName}-times.json`)
-  )
-    ? {build, times: read(`${logName}-times.json`)}
+  for (const folder of [buildBefore, build]) {
+    if (fs.existsSync(path.join(folder, FAST_BUILD_MARKER))) {
+      throw new Error(
+        `${folder} was built with FAST=1. That isn't what we ship, so its times` +
+          " can't be compared. Run it without BEFORE, or build it without FAST."
+      );
+    }
+  }
+  return buildBefore;
+}
+
+// How long the tests of a suite took in the run that BEFORE says, and its build.
+function readRunBefore(build, logName) {
+  const name = `${logName}-times.json`;
+  return build !== null && fs.existsSync(path.resolve(process.env.BEFORE, name))
+    ? {build, times: readFileOfRunBefore(name)}
     : null;
 }
 
@@ -511,6 +531,7 @@ async function main() {
       process.exit(2);
     }
   }
+  const buildBefore = build === undefined ? null : findBuildBefore(build);
   tools = findTools();
   fs.mkdirSync(logs, {recursive: true});
   for (const name of ['sources', 'homes', 'runs', 'copies']) {
@@ -573,7 +594,9 @@ async function main() {
                 name,
                 logName: getLogName(name),
                 isProduction,
-                before: isProduction ? null : readRunBefore(getLogName(name)),
+                before: isProduction
+                  ? null
+                  : readRunBefore(buildBefore, getLogName(name)),
               },
               testedBuild,
               known || {failed: [], tests: 0}
