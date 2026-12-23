@@ -2283,6 +2283,39 @@ describe('ReactDOMDirectUpdates', () => {
     expect(log).toEqual([0, 'detach', 1]);
   });
 
+  it('only detaches the ref of a moving row when the ref changes', async () => {
+    const log = [];
+    const logRef = name => node => {
+      log.push((node === null ? 'detach ' : 'attach ') + name);
+    };
+    const first = logRef('first');
+    const second = logRef('second');
+
+    async function renderRows(order, ref) {
+      const rows = order.split('').map(id => (
+        <li key={id} title={order} ref={id === 'a' ? ref : null}>
+          {id}
+        </li>
+      ));
+      // Commit the reordered list synchronously.
+      await act(() => ReactDOM.flushSync(() => root.render(<ul>{rows}</ul>)));
+      const list = container.firstChild;
+      expect(list.textContent).toBe(order);
+      const row = list.children[order.indexOf('a')];
+      expect(row.title).toBe(order);
+      return row;
+    }
+
+    const row = await renderRows('abc', first);
+    expect(await renderRows('bacd', second)).toBe(row);
+    expect(log).toEqual(['attach first', 'detach first', 'attach second']);
+    log.length = 0;
+    expect(await renderRows('cdab', second)).toBe(row);
+    expect(log).toEqual([]);
+    expect(await renderRows('bac', null)).toBe(row);
+    expect(log).toEqual(['detach second']);
+  });
+
   it('continues a paused render after an element that it changes was updated', async () => {
     let setA;
     let setB;
