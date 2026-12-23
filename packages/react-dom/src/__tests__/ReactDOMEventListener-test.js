@@ -80,6 +80,98 @@ describe('ReactDOMEventListener', () => {
       await act(() => root.unmount());
     });
 
+    it('uses a pointer handler added during capture before the event bubbles', async () => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const log = [];
+      function App({listener}) {
+        function capture() {
+          log.push('capture');
+          if (!listener) {
+            ReactDOM.flushSync(() =>
+              root.render(<App listener={() => log.push('bubble')} />),
+            );
+          }
+        }
+        return (
+          <section onPointerDownCapture={capture} onPointerDown={listener}>
+            <button />
+          </section>
+        );
+      }
+      await act(() => root.render(<App />));
+      container.addEventListener('pointerdown', () => log.push('native'));
+      const button = container.querySelector('button');
+      await act(() => {
+        button.dispatchEvent(new MouseEvent('pointerdown', {bubbles: true}));
+      });
+      expect(log).toEqual(['capture', 'bubble', 'native']);
+      await act(() => root.unmount());
+    });
+
+    it('keeps pointer events enabled when hydrating a server-rendered target', async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const log = [];
+      const app = (
+        <div onPointerMove={() => log.push('move')}>
+          <button onPointerDown={() => log.push('down')}>Press</button>
+        </div>
+      );
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      const button = container.firstChild.firstChild;
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, app);
+        button.dispatchEvent(new MouseEvent('pointermove', {bubbles: true}));
+        expect(log).toEqual([]);
+        button.dispatchEvent(new MouseEvent('pointerdown', {bubbles: true}));
+      });
+      button.dispatchEvent(new MouseEvent('pointermove', {bubbles: true}));
+      expect(container.firstChild.firstChild).toBe(button);
+      expect(log).toEqual(['down', 'move']);
+      await act(() => root.unmount());
+      container.remove();
+    });
+
+    it.each([
+      ['pointermove', 'onPointerMove'],
+      ['mousemove', 'onMouseMove'],
+      ['touchmove', 'onTouchMove'],
+      ['wheel', 'onWheel'],
+    ])('starts listening for %s after hydration', async (type, name) => {
+      const container = document.createElement('div');
+      const log = [];
+      const app = (
+        <div>
+          <button />
+        </div>
+      );
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, app);
+      });
+      const target = container.querySelector('button');
+      const fire = () => target.dispatchEvent(new Event(type, {bubbles: true}));
+      fire();
+      expect(log).toEqual([]);
+      const handlers = {
+        [name + 'Capture']: () => log.push('capture'),
+        [name]: () => log.push('bubble'),
+      };
+      await act(() =>
+        root.render(
+          <div {...handlers}>
+            <button />
+          </div>,
+        ),
+      );
+      fire();
+      expect(log).toEqual(['capture', 'bubble']);
+      await act(() => root.unmount());
+    });
+
     it('should propagate events one level down', async () => {
       const mouseOut = jest.fn();
       const onMouseOut = event => mouseOut(event.currentTarget);

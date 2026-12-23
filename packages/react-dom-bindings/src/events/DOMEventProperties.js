@@ -86,6 +86,18 @@ function registerSimpleEvent(
   const captureName = registerTwoPhaseEvent(reactName);
   simpleEvents.set(domEventName, {reactName, captureName, type, EventCtor});
   allNativeEvents.add(domEventName);
+  // These events have no other plugin that needs to observe bubbling.
+  // Leave the native listener in place so later handlers keep their order.
+  switch (domEventName) {
+    case 'pointermove':
+    case 'pointerdown':
+    case 'pointerup':
+    case 'pointercancel':
+    case 'mousemove':
+    case 'touchmove':
+    case 'wheel':
+      registrationNames[reactName] = domEventName;
+  }
   // The scrollend polyfill tracks these during capture even without a
   // capture listener. For other events the first capture prop enables
   // dispatch, through listenToLateEvent.
