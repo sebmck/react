@@ -528,10 +528,7 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
   }
   let flags = flagsOfUpdates;
   if (didAddDirectly) {
-    needsContainer = true;
-    enterContainer();
-    const added = createAddedInstances(firstUpdate, ownerOfList);
-    leaveContainer();
+    const added = createOnlyAdded();
     if (added === null || (added & needsRoot) !== NoFlags) {
       comparedStatus = NeedsFiber;
       return null;
@@ -542,6 +539,15 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
   const first = firstUpdate;
   comparedComponent = firstUpdate = lastUpdate = null;
   return first;
+}
+
+/** @noinline */
+function createOnlyAdded(): Flags | null {
+  needsContainer = true;
+  enterContainer();
+  const added = createAddedInstances(firstUpdate, ownerOfList);
+  leaveContainer();
+  return added;
 }
 
 // Otherwise the root needs a fiber, and this gives it what was found. Returns false if
@@ -1117,6 +1123,7 @@ function updateFragment(fiber: Fiber, nextChildren: any): DirectUpdateStatus {
 }
 
 // The components inside of it read the value while they render here.
+/** @noinline */
 function updateProvider(
   fiber: Fiber,
   prevProps: any,
@@ -1143,6 +1150,7 @@ function updateProvider(
 
 // Its props are its children. They're somewhere else on the page, so what's added in it
 // needs another container than everything else in this list.
+/** @noinline */
 function updatePortal(fiber: Fiber, nextChildren: any): DirectUpdateStatus {
   if (mayAnimateMoves) {
     // It isn't a part of the ViewTransition around it.
@@ -1169,6 +1177,7 @@ function showsContent(boundary: Fiber): boolean {
 
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
 // something does, it needs a fiber to show its fallback.
+/** @noinline */
 function updateBoundary(
   fiber: Fiber,
   prevProps: any,
@@ -1526,20 +1535,14 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
         // There was nothing in this place.
         existing = null;
       } else if (isList) {
-        const places = findPlaces(child);
-        if (
-          places === null ||
-          // Something else can change the list before this commits.
-          (canPauseRender() && willMove(places, nextChildren as any, i))
-        ) {
-          return NeedsFiber;
-        }
+        removed = removed === NONE ? [] : removed;
         reindexed = reindexed === NONE ? [parent as any] : reindexed;
-        const statusOfRest = updateRestOfChildren(
+        const statusOfRest = updateChildrenByPlace(
           parent,
-          places,
+          child,
           nextChildren as any,
           i,
+          removed,
           reindexed,
         );
         if (statusOfRest > UpdatedDirectly) {
@@ -1548,13 +1551,6 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
         if (statusOfRest === UpdatedDirectly) {
           status = UpdatedDirectly;
         }
-        const left = Array.from(places.values());
-        for (let k = 0; k < left.length; k++) {
-          if (!canRemoveDirectly(left[k], parent)) {
-            return NeedsFiber;
-          }
-        }
-        removed = removed.concat(left);
         child = null;
         break;
       } else {
@@ -1615,6 +1611,20 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
     removed.push(child);
     child = child.sibling;
   }
+  if (removed.length !== 0 || reindexed.length > 1) {
+    addChangesOfList(before, parent, removed, reindexed);
+    return UpdatedDirectly;
+  }
+  return status;
+}
+
+/** @noinline */
+function addChangesOfList(
+  before: ListedUpdate | null,
+  parent: Fiber,
+  removed: Array<Fiber>,
+  reindexed: Array<any>,
+): void {
   let previous = before;
   for (let i = 0; i < removed.length; i++) {
     previous = addUpdate(
@@ -1627,17 +1637,45 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
     );
   }
   if (reindexed.length > 1) {
-    previous = addUpdate(
-      previous,
-      reindexed[1],
-      Reindexed,
-      reindexed,
-      undefined,
-      null,
-    );
+    addUpdate(previous, reindexed[1], Reindexed, reindexed, undefined, null);
   }
-  if (previous !== before) {
-    return UpdatedDirectly;
+}
+
+// From the first child that isn't in its place, this finds the others by their place. It
+// adds to what's removed and what has another index.
+/** @noinline */
+function updateChildrenByPlace(
+  parent: Fiber,
+  firstChild: Fiber,
+  nextChildren: Array<any>,
+  firstIndex: number,
+  removed: Array<Fiber>,
+  reindexed: Array<any>,
+): DirectUpdateStatus {
+  const places = findPlaces(firstChild);
+  if (
+    places === null ||
+    // Something else can change the list before this commits.
+    (canPauseRender() && willMove(places, nextChildren, firstIndex))
+  ) {
+    return NeedsFiber;
+  }
+  const status = updateRestOfChildren(
+    parent,
+    places,
+    nextChildren,
+    firstIndex,
+    reindexed,
+  );
+  if (status > UpdatedDirectly) {
+    return status;
+  }
+  const left = Array.from(places.values());
+  for (let i = 0; i < left.length; i++) {
+    if (!canRemoveDirectly(left[i], parent)) {
+      return NeedsFiber;
+    }
+    removed.push(left[i]);
   }
   return status;
 }

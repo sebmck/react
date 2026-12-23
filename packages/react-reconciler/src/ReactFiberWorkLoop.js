@@ -2260,6 +2260,7 @@ export function performOnlyUpdate(root: FiberRoot): boolean {
   );
 }
 
+/** @noinline */
 function mayHaveToAnimateOrWait(root: FiberRoot): boolean {
   return (
     (root.current.mode & HasViewTransitionMode) !== NoMode ||
@@ -2274,14 +2275,13 @@ function mayHaveToAnimateOrWait(root: FiberRoot): boolean {
 // What's in a hidden Activity renders later. So if its only update is urgent, a render would
 // find nothing to do except for that. This does the same without one. Returns false if the
 // component isn't hidden.
+/** @noinline */
 function deferHiddenUpdate(
   root: FiberRoot,
   fiber: Fiber,
   lanes: Lanes,
 ): boolean {
   if (
-    // Queueing the update found this out, so that others don't search here.
-    getLanesWithHiddenUpdates(root, lanes) === NoLanes ||
     includesTransitionLane(lanes) ||
     // The hidden content remembers which of them it has to wait for.
     lanesOfRunningActions !== NoLanes ||
@@ -2343,7 +2343,11 @@ function performUpdateOfComponent(
   const current = root.current;
   const isTransition = includesTransitionLane(lanes);
   finishQueueingConcurrentUpdates(root);
-  if (deferHiddenUpdate(root, fiber, lanes)) {
+  if (
+    // Queueing the update found this out, so that others don't search for it.
+    getLanesWithHiddenUpdates(root, lanes) !== NoLanes &&
+    deferHiddenUpdate(root, fiber, lanes)
+  ) {
     return true;
   }
   if (__DEV__) {

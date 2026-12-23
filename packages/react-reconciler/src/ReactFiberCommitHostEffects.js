@@ -244,6 +244,20 @@ export function commitHostUpdate(
   }
 }
 
+/** @noinline */
+function addStaticFlags(
+  leaf: Fiber,
+  addedFlags: Flags,
+  permanentParent: Fiber | null,
+): void {
+  leaf.flags |= addedFlags;
+  let parent = leaf.return;
+  while (parent !== null && parent !== permanentParent) {
+    parent.subtreeFlags |= addedFlags;
+    parent = parent.return;
+  }
+}
+
 function commitDirectUpdate(
   leaf: Fiber,
   nextProps: any,
@@ -258,12 +272,7 @@ function commitDirectUpdate(
       ? getAddedStaticFlags(leaf, work, nextRef)
       : NoFlags;
   if (addedFlags !== NoFlags) {
-    leaf.flags |= addedFlags;
-    let parent = leaf.return;
-    while (parent !== null && parent !== permanentParent) {
-      parent.subtreeFlags |= addedFlags;
-      parent = parent.return;
-    }
+    addStaticFlags(leaf, addedFlags, permanentParent);
   }
   if (leaf.tag === HostText) {
     commitHostTextUpdate(leaf, nextProps, leaf.memoizedProps);
