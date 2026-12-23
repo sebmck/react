@@ -58,6 +58,29 @@ if (!__EXPERIMENTAL__) {
       expect(html).toBe('<div>' + ('hello '.repeat(200) + 'world') + '</div>');
     });
 
+    it('should write the content of Suspense boundaries, without scripts', async () => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      function Data() {
+        return React.use(data);
+      }
+      const promise = ReactMarkup.experimental_renderToHTML(
+        <div>
+          <React.Suspense fallback="Loading">
+            <Data />
+          </React.Suspense>
+          <React.Suspense defer={true} fallback="Loading">
+            <b>deferred</b>
+          </React.Suspense>
+        </div>,
+      );
+      for (let i = 0; i < 100; i++) {
+        await null;
+      }
+      resolve('data');
+      expect(await promise).toBe('<div>data<b>deferred</b></div>');
+    });
+
     it('should prefix html tags with a doctype', async () => {
       const html = await ReactMarkup.experimental_renderToHTML(
         <html>

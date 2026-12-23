@@ -490,7 +490,7 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
 }
 
 const syncLaneExpirationMs = 250;
-const transitionLaneExpirationMs = 5000;
+export const transitionLaneExpirationMs = 5000;
 
 function computeExpirationTime(lane: Lane, currentTime: number) {
   if (
@@ -612,6 +612,11 @@ export function includesNonIdleWork(lanes: Lanes): boolean {
 export function includesOnlyRetries(lanes: Lanes): boolean {
   return (lanes & RetryLanes) === lanes;
 }
+
+export function includesOnlyRetriesOrOffscreen(lanes: Lanes): boolean {
+  return (lanes & (RetryLanes | OffscreenLane)) === lanes;
+}
+
 export function includesOnlyNonUrgentLanes(lanes: Lanes): boolean {
   // TODO: Should hydration lanes be included here? This function is only
   // used in `updateDeferredValueImpl`.
@@ -1386,6 +1391,10 @@ export function markRootFinished(
   }
 
   root.expiredLanes &= remainingLanes;
+  if (!includesSomeLane(remainingLanes, HydrationLanes | OffscreenLane)) {
+    // All boundaries are hydrated, or wait for something.
+    root.hydrationInterruptedAt = NoTimestamp;
+  }
   root.replacedLanes &= remainingLanes;
 
   root.entangledLanes &= remainingLanes;

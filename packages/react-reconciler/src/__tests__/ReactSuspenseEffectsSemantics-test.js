@@ -2237,7 +2237,6 @@ describe('ReactSuspenseEffectsSemantics', () => {
         'Suspend:Async_2',
         // pre-warming
         'Text:Function render',
-        'AsyncText:Async_1 render',
         'Suspend:Async_2',
         'ClassText:Class render',
       ]);
@@ -2255,7 +2254,6 @@ describe('ReactSuspenseEffectsSemantics', () => {
       });
       assertLog([
         'Text:Function render',
-        'AsyncText:Async_1 render',
         'AsyncText:Async_2 render',
         'ClassText:Class render',
         'ClassText:Fallback componentWillUnmount',

@@ -82,6 +82,36 @@ if (!__EXPERIMENTAL__) {
       expect(html).toBe('<div>' + ('hello '.repeat(200) + 'world') + '</div>');
     });
 
+    it('should write the content of Suspense boundaries, without scripts', async () => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      async function Data() {
+        return await data;
+      }
+      const promise = ReactMarkup.experimental_renderToHTML(
+        // We can't use JSX because that's client-JSX in our tests.
+        React.createElement(
+          'div',
+          null,
+          React.createElement(
+            React.Suspense,
+            {fallback: 'Loading'},
+            React.createElement(Data),
+          ),
+          React.createElement(
+            React.Suspense,
+            {defer: true, fallback: 'Loading'},
+            React.createElement('b', null, 'deferred'),
+          ),
+        ),
+      );
+      for (let i = 0; i < 100; i++) {
+        await null;
+      }
+      resolve('data');
+      expect(await promise).toBe('<div>data<b>deferred</b></div>');
+    });
+
     it('should prefix html tags with a doctype', async () => {
       const html = await ReactMarkup.experimental_renderToHTML(
         React.createElement(

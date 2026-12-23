@@ -100,6 +100,41 @@ describe('ReactDOMSelection', () => {
     });
   });
 
+  // Browsers move the caret to the end when a field gets another value. The same for an
+  // element that can be edited is in check-forms, because jsdom doesn't know those.
+  it.each(['input', 'textarea'])(
+    'keeps the selection in an %s that changes and moves at once',
+    async type => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      let move;
+      // Its own component, because that can update before anything moves.
+      const Field = ({value}) =>
+        React.createElement(type, {value, onChange() {}});
+      function App() {
+        const [isMoved, setIsMoved] = React.useState(false);
+        move = () => setIsMoved(true);
+        const field = (
+          <Field key="field" value={isMoved ? 'abcde' : 'abcdef'} />
+        );
+        const line = <hr key="line" />;
+        return <div>{isMoved ? [line, field] : [field, line]}</div>;
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      const field = container.firstChild.firstChild;
+      field.focus();
+      field.setSelectionRange(1, 3);
+      await act(() => ReactDOM.flushSync(move));
+      expect(container.firstChild.lastChild).toBe(field);
+      expect(field.value).toBe('abcde');
+      expect(document.activeElement).toBe(field);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
+      await act(() => root.unmount());
+      container.remove();
+    },
+  );
+
   it('does not restore a selection in an iframe that was removed', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);

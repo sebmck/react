@@ -5955,6 +5955,96 @@ body {
     ]);
   });
 
+  // @gate enableSuspenseList
+  it.each([
+    ['forwards', undefined, false],
+    ['forwards', 'collapsed', false],
+    ['forwards', 'visible', false],
+    ['together', undefined, false],
+    ['forwards', undefined, true],
+    ['forwards', 'collapsed', true],
+    ['forwards', 'visible', true],
+  ])(
+    'shows the rows of a SuspenseList that need a stylesheet (revealOrder="%s", tail="%s", in another list: %s)',
+    async (revealOrder, tail, isNested) => {
+      const list = (
+        <SuspenseList key="list" revealOrder={revealOrder} tail={tail}>
+          <div key="A">
+            A
+            <link rel="stylesheet" href="A" precedence="default" />
+          </div>
+          <Suspense key="B" fallback="Loading B">
+            <div>B</div>
+            <link rel="stylesheet" href="B" precedence="default" />
+          </Suspense>
+          <div key="C">C</div>
+        </SuspenseList>
+      );
+      const root = ReactDOMClient.createRoot(container);
+      root.render(
+        isNested ? (
+          <SuspenseList revealOrder="together">
+            {list}
+            <div key="D">D</div>
+          </SuspenseList>
+        ) : (
+          list
+        ),
+      );
+      for (let i = 0; i < 4; i++) {
+        // It doesn't render again and again until they are there.
+        await waitForAll([]);
+        loadPreloads();
+        Scheduler.unstable_clearLog();
+        await waitForAll([]);
+        loadStylesheets();
+        Scheduler.unstable_clearLog();
+        // Content waits for a moment after its fallback was shown.
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+      }
+      await waitForAll([]);
+      expect(getMeaningfulChildren(container)).toEqual([
+        <div>A</div>,
+        <div>B</div>,
+        <div>C</div>,
+        ...(isNested ? [<div>D</div>] : []),
+      ]);
+    },
+  );
+
+  // @gate enableSuspenseList
+  it('shows a new row of a SuspenseList that needs a stylesheet, in content that is there already', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    root.render(
+      <Suspense fallback="Loading">
+        <SuspenseList revealOrder="forwards" tail="collapsed">
+          <Suspense key="A" fallback="Loading A">
+            <div>A</div>
+            <link rel="stylesheet" href="A" precedence="default" />
+          </Suspense>
+          <div key="B">
+            B
+            <link rel="stylesheet" href="B" precedence="default" />
+          </div>
+        </SuspenseList>
+      </Suspense>,
+    );
+    for (let i = 0; i < 4; i++) {
+      await waitForAll([]);
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await waitForAll([]);
+      loadPreloads();
+      loadStylesheets();
+      Scheduler.unstable_clearLog();
+    }
+    expect(getMeaningfulChildren(container)).toEqual([
+      <div>A</div>,
+      <div>B</div>,
+    ]);
+  });
+
   it('does not wait for stylesheets of completed fallbacks', async () => {
     function Unblock({value}) {
       resolveText(value);

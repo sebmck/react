@@ -316,4 +316,143 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       );
     },
   );
+
+  // @gate enableSuspenseList
+  it('shows CPU-bound trees in a SuspenseList with revealOrder="together"', async () => {
+    const root = ReactNoop.createRoot();
+    await act(() => {
+      root.render(
+        <React.SuspenseList revealOrder="together">
+          <b key="A">A</b>
+          <Suspense key="B" defer fallback="Loading B">
+            B
+          </Suspense>
+          <Suspense key="C" defer fallback="Loading C">
+            C
+          </Suspense>
+        </React.SuspenseList>,
+      );
+    });
+    expect(root).toMatchRenderedOutput(
+      <>
+        <b>A</b>
+        {'B'}
+        {'C'}
+      </>,
+    );
+  });
+
+  // @gate enableSuspenseList
+  it('shows CPU-bound trees that a list held back until another row was ready', async () => {
+    const {SuspenseList} = React;
+    const {waitForAll} = require('internal-test-utils');
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Data() {
+      Scheduler.unstable_advanceTime(700);
+      return React.use(data);
+    }
+    React.startTransition(() => {
+      ReactNoop.render(
+        <SuspenseList revealOrder="forwards" tail="visible">
+          <SuspenseList key="outer" revealOrder="forwards">
+            <SuspenseList key="inner" revealOrder="together">
+              <Suspense key="A" defer fallback="Loading A">
+                A
+              </Suspense>
+              <i key="B">B</i>
+            </SuspenseList>
+            <i key="C">C</i>
+          </SuspenseList>
+          <Suspense key="D" fallback="Loading D">
+            <Data />
+          </Suspense>
+          <b key="E">E</b>
+        </SuspenseList>,
+      );
+    });
+    const finish = async () => {
+      for (let i = 0; i < 4; i++) {
+        await waitForAll([]);
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+      }
+    };
+    await finish();
+    resolve('D');
+    await finish();
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        {'A'}
+        <i>B</i>
+        <i>C</i>
+        {'D'}
+        <b>E</b>
+      </>,
+    );
+  });
+
+  describe.each(['together', 'forwards', 'backwards'])(
+    'in a list inside a SuspenseList with revealOrder="%s"',
+    outerOrder => {
+      // @gate enableCPUSuspense && enableSuspenseList
+      it.each([undefined, 'hidden', 'collapsed', 'visible'])(
+        'shows CPU-bound trees after a row that waits (tail="%s")',
+        async tail => {
+          const {SuspenseList} = React;
+          let resolve;
+          const data = new Promise(r => (resolve = r));
+          function Data() {
+            return React.use(data);
+          }
+          function App({hasRows}) {
+            return (
+              <SuspenseList
+                revealOrder={outerOrder}
+                tail={outerOrder === 'together' ? undefined : 'visible'}>
+                <SuspenseList key="list" revealOrder="forwards" tail={tail}>
+                  {hasRows
+                    ? [
+                        <Suspense key="A" fallback="Loading A">
+                          <Data />
+                        </Suspense>,
+                        <Suspense key="B" defer fallback="Loading B">
+                          B
+                        </Suspense>,
+                      ]
+                    : []}
+                </SuspenseList>
+                <b key="C">C</b>
+              </SuspenseList>
+            );
+          }
+          const expected =
+            outerOrder === 'backwards' ? (
+              <>
+                <b>C</b>
+                {'A'}
+                {'B'}
+              </>
+            ) : (
+              <>
+                {'A'}
+                {'B'}
+                <b>C</b>
+              </>
+            );
+
+          const mounted = ReactNoop.createRoot();
+          const updated = ReactNoop.createRoot();
+          await act(() => {
+            mounted.render(<App hasRows={true} />);
+            updated.render(<App hasRows={false} />);
+          });
+          await act(() => updated.render(<App hasRows={true} />));
+          await act(() => resolve('A'));
+          expect(mounted).toMatchRenderedOutput(expected);
+          expect(updated).toMatchRenderedOutput(expected);
+        },
+      );
+    },
+  );
 });

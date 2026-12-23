@@ -73,6 +73,10 @@ function DialogContent(_: {}) {
             </a>
             .
           </p>
+          <p>
+            If your React is from a release of github.com/sebmck/react, install
+            the DevTools from the same release.
+          </p>
         </div>
       </div>
     </Fragment>

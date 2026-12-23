@@ -614,6 +614,62 @@ describe('useId', () => {
   });
 
   // @gate enableSuspenseList
+  it.each([
+    'independent',
+    'together',
+    'forwards',
+    'backwards',
+    'unstable_legacy-backwards',
+  ])(
+    'supports a SuspenseList next to something else (reveal order "%s")',
+    async revealOrder => {
+      function Row({text}) {
+        const id = useId();
+        return <span id={id}>{text + ' ' + id}</span>;
+      }
+      function App() {
+        const hasTail =
+          revealOrder !== 'independent' && revealOrder !== 'together';
+        return (
+          <div>
+            <SuspenseList
+              revealOrder={revealOrder}
+              tail={hasTail ? 'visible' : undefined}>
+              <Row key="A" text="A" />
+              <Suspense key="B" fallback="Loading B">
+                <Row text="B" />
+              </Suspense>
+              <Row key="C" text="C" />
+            </SuspenseList>
+            <Row text="D" />
+          </div>
+        );
+      }
+      await serverAct(async () => {
+        ReactDOMFizzServer.renderToPipeableStream(<App />).pipe(writable);
+      });
+      const rows = Array.from(container.querySelectorAll('span'));
+      const html = rows.map(row => row.outerHTML);
+      expect(rows.map(row => row.textContent[0]).join('')).toBe(
+        revealOrder === 'backwards' ? 'CBAD' : 'ABCD',
+      );
+      const errors = [];
+      await clientAct(async () => {
+        ReactDOMClient.hydrateRoot(container, <App />, {
+          onRecoverableError(error) {
+            errors.push(error.message);
+          },
+        });
+      });
+      // The text has the id, so this fails if it's another one on the client.
+      expect(errors).toEqual([]);
+      const rowsAfter = Array.from(container.querySelectorAll('span'));
+      expect(rowsAfter.map(row => row.outerHTML)).toEqual(html);
+      expect(rowsAfter.every((row, i) => row === rows[i])).toBe(true);
+    },
+  );
+
+  // @gate enableSuspenseList
   it('Supports SuspenseList (reveal order "backwards") with a single child in a list of many', async () => {
     function Baz({id, children}) {
       return <span id={id}>{children}</span>;
@@ -710,26 +766,21 @@ describe('useId', () => {
       </div>
     `);
 
-    // TODO: This is a bug with revealOrder="backwards" in that it hydrates in reverse.
-    await expect(async () => {
-      await clientAct(async () => {
-        ReactDOMClient.hydrateRoot(container, <Foo />);
-      });
-    }).rejects.toThrow(
-      `Hydration failed because the server rendered text didn't match the client. As a result this tree will be regenerated on the client.`,
-    );
+    await clientAct(async () => {
+      ReactDOMClient.hydrateRoot(container, <Foo />);
+    });
 
     expect(container).toMatchInlineSnapshot(`
       <div
         id="container"
       >
         <span
-          id="_r_1_"
+          id="_R_1_"
         >
           A
         </span>
         <span
-          id="_r_0_"
+          id="_R_2_"
         >
           B
         </span>
