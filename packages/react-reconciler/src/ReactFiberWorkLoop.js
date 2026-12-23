@@ -3551,6 +3551,12 @@ function workLoopConcurrentByScheduler() {
   }
 }
 
+// A component isn't called again if a paused render had finished it. But the boundary around it
+// may have begun again since, and doesn't know about a deferred value in there.
+function markKeptDeferredWork(finished: Fiber): void {
+  markDeferredWorkInBoundary(mergeLanes(finished.lanes, finished.childLanes));
+}
+
 // Returns false if this has to begin like in any other render. It's a function of its own
 // because browsers compile a function completely when it's called first, and a page that
 // opens has nothing to continue with.
@@ -3558,9 +3564,11 @@ function workLoopConcurrentByScheduler() {
 function continueResumedWork(unitOfWork: Fiber): boolean {
   switch (getResumedWorkStatus(unitOfWork, entangledRenderLanes)) {
     case AlreadyComplete:
+      markKeptDeferredWork(unitOfWork);
       completeResumedUnitOfWork(unitOfWork);
       return true;
     case ContinueWithChildren:
+      markKeptDeferredWork(unitOfWork);
       resetToOwnDuration(unitOfWork);
       pushResumedWork(unitOfWork, entangledRenderLanes);
       addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);

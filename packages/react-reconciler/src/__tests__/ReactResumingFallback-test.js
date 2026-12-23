@@ -124,6 +124,70 @@ describe('ReactResumingFallback', () => {
     });
   });
 
+  it('shows a deferred value if the retry for its boundary was paused', async () => {
+    const never = new Promise(() => {});
+    let resolve;
+    const data = new Promise(_resolve => (resolve = _resolve));
+    const Data = () => React.use(data);
+    const Never = () => {
+      Scheduler.log('Never');
+      return React.use(never);
+    };
+    function Preview() {
+      const text = React.useDeferredValue('full', 'preview');
+      Scheduler.log(text);
+      return <p>{text === 'preview' ? <Never /> : text}</p>;
+    }
+    let setCount;
+    function Counter() {
+      const [count, set] = React.useState(0);
+      setCount = set;
+      return count;
+    }
+    let setIsNew;
+    function Page() {
+      const [isNew, set] = React.useState(false);
+      setIsNew = set;
+      return (
+        <React.Suspense fallback="loading">
+          {isNew ? (
+            <div key="new">
+              <Data />
+              <Preview />
+            </div>
+          ) : null}
+        </React.Suspense>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Counter />
+          <Page />
+        </>,
+      ),
+    );
+    await act(async () => {
+      ReactNoop.flushSync(() => setIsNew(true));
+      expect(root).toMatchRenderedOutput('0loading');
+      // Before React could render what's next to it.
+      resolve('data');
+      await waitFor(['preview']);
+      ReactNoop.flushSync(() => setCount(1));
+      expect(root).toMatchRenderedOutput('1loading');
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <>
+        1
+        <div>
+          data<p>full</p>
+        </div>
+      </>,
+    );
+  });
+
   it('does not lose a deferred value if a context marked the component before', async () => {
     const Theme = React.createContext('light');
     const resolvers = {};
