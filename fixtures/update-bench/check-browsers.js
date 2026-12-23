@@ -366,6 +366,40 @@ const checks = [
       return results;
     },
   ],
+  [
+    'removedIframe',
+    async page => {
+      const results = [];
+      const read = async name => {
+        await settle(page, 250);
+        results.push([
+          name,
+          await readLog(page),
+          await page.evaluate(() => [
+            window.inside.body.textContent,
+            window.inside.querySelectorAll('input').length,
+            window.inside.querySelector('select')?.value,
+          ]),
+        ]);
+      };
+      await settle(page);
+      await page.frameLocator('#frame').locator('#input-b').click();
+      await page.evaluate(() => {
+        window.inside.activeElement.setSelectionRange(0, 1);
+      });
+      await update(page, 'insideKeys', ['b', 'a']);
+      await read('before');
+      await page.evaluate(() => frame.remove());
+      await read('removed');
+      await update(page, 'insideKeys', ['c', 'b', 'a']);
+      await read('update');
+      await update(page, 'insideKeysInTransition', ['a', 'c']);
+      await read('transition');
+      await page.evaluate(() => window.unmountInside());
+      await read('unmount');
+      return results;
+    },
+  ],
   ['stream', useStream, {isStream: true}],
 ];
 

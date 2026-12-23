@@ -33,8 +33,10 @@ function getActiveElementDeep(containerInfo) {
     containerInfo.ownerDocument.defaultView != null
       ? containerInfo.ownerDocument.defaultView
       : window;
-  let element = getActiveElement(win.document);
-  const {body} = win.document;
+  // If the iframe of the container was removed, its window has no document in jsdom.
+  const doc = win.document || document;
+  let element = getActiveElement(doc);
+  const {body} = doc;
   // There's no body while an app that renders the whole document replaces it.
   if (element === body && (body === null || body.shadowRoot === null)) {
     return body;
