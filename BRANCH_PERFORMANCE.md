@@ -698,6 +698,17 @@ Measured on [`7364769`](https://github.com/sebmck/react/commit/736476934b) and [
 
 Measured on [`6715595`](https://github.com/sebmck/react/commit/67155952b4) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
 
+**Objects that each action creates and throws away again,** in our realistic app, in KB. Most are garbage right after that. Release 23 creates less than the one before, because elements without fibers are gone. But React today still creates less, except for going to another page:
+
+| | React today | Release 22 | Release 23 | Compared to today |
+| --- | --- | --- | --- | --- |
+| Type in a field | 431 | 516 | 435 | ⚪ 1% more |
+| Tick a checkbox in a card | 11.2 | 16.2 | 18.3 | 🔴 63% more |
+| Tick all checkboxes | 67.1 | 94.2 | 79.6 | 🔴 19% more |
+| Change the theme | 134 | 160 | 158 | 🔴 18% more |
+| Open and close a dialog | 28.3 | 27.3 | 29.9 | 🔴 6% more |
+| Go to another page | 601 | 651 | 482 | 🟢 20% less |
+
 </details>
 
 <!-- /numbers -->

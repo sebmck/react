@@ -440,6 +440,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If data arrives, but nothing on the page changes yet, for example because other data is still missing, no view transition starts. So if only an effect moves something then, that isn't animated | A view transition runs with nothing to animate, or with what the effect moved. The page can't be clicked during that | Nothing, unless an effect moves something: do that with state in a transition instead |
 | An element that React removed still has the properties `__reactFiber$…` and `__reactProps$…`, but with `undefined` in them | They're deleted | Nothing. If a tool looks for them by name, it should check that there's something in them |
 | A `Profiler` only calls `onPostCommit` if something in it rendered, and the `startTime` of a render that continued is when it first began | It also calls it with a duration of 0 | Nothing |
+| If an update adds something that can't be created, like an element with an invalid name, inside of a new portal or `Suspense`, a few more components can render before the error shows | Fewer render before it | Nothing |
 | In a browser without `Reflect`, such as Safari 9, the stack of a class component has [its name, but not its file](https://github.com/sebmck/react/commit/13f4ff41c5) | It has the file too | Nothing |
 
 **Servers and custom elements**
@@ -555,6 +556,7 @@ Didn't work out:
 | Leave out view transitions in apps that never use them | 3.6 KB less in a small app, but 0.5 to 0.8 KB more in react-admin, antd and tldraw. Their libraries look for newer hooks in ways that bundlers can't follow, such as `{...React}`, so everything in `react` stays |
 | Replace the text of an element with other elements without a fiber | The first letter in a list that highlights matches took 17% more instructions. A transition can only add 200 elements that way, so most rows are probably compared twice |
 | Use fibers for the first update after a page opens, and update without them from then on | The first click gets 10% cheaper, and the click that switches costs twice as much as that saved, because the browser compiles the other functions then |
+| Update with fibers only while a page from a server still hydrates, so that an early click compiles less | It made opening 4.4% faster while elements could still go without fibers, but only 1.4% once each had one again, which is less than we can prove. A click while the page opens takes 50.1 ms instead of 51.6, but the next one 3.0 instead of 1.1, because the browser compiles the other functions then. The first three clicks take 0.5 ms longer together |
 | Reuse temporary fibers from a pool | 6.5 instead of 6.6 ms, and it keeps 0.4 MB |
 | Smaller permanent fibers | Each field saves 2% of the memory, but updates deep in the tree got 37% slower, because the two kinds had different shapes |
 | Start a render at the component that changed | The way down only takes about 10 µs in a normal app, and it would need another way to commit. But a small update takes less than that in total, so we're looking at it again |
@@ -842,6 +844,7 @@ We found these while working on this branch. Each one happens in React today, wi
 - An error in an action [only shows once all actions are done](https://github.com/sebmck/react/commit/7edf808765). If the action calls `start` after an `await`, its error [is lost](https://github.com/sebmck/react/commit/42a4cb1894).
 - If an urgent update fails while a transition waits for data, [fallbacks replace what's on the page](https://github.com/sebmck/react/commit/286ae06c74).
 - If two parts of a page start to wait for data shortly after each other, React [renders them over and over](https://github.com/sebmck/react/commit/66804d5937) until it arrives. The page looks done, but the processor stays busy. The same happens if a click waits for data and [also changes a deferred value](https://github.com/sebmck/react/commit/b86408eb6a).
+- If a component uses `useDeferredValue` with an initial value behind a fallback, and something else there throws a promise, React [renders it again and again](https://github.com/sebmck/react/commit/36472c01a5) until the data arrives.
 - If a component throws an object whose `then` throws when it's read, no error boundary shows, and the root never renders again.
 - If content waits for data while a form is sent, `useFormStatus` has `undefined` for `pending` in it once it appears, instead of `false`.
 - If the `value` of a context throws when it's read, other components can read a wrong value of their contexts after that, even one of React's own objects.
