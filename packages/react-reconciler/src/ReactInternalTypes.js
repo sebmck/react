@@ -247,6 +247,8 @@ type BaseFiberRootProperties = {
   pingedLanes: Lanes,
   warmLanes: Lanes,
   expiredLanes: Lanes,
+  // When something first interrupted the hydration of a boundary, so it had to start over.
+  hydrationInterruptedAt: number,
   // Transitions that a newer one has replaced while they were rendering.
   replacedLanes: Lanes,
   indicatorLanes: Lanes, // enableDefaultTransitionIndicator only

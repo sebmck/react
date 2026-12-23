@@ -490,7 +490,7 @@ export function getEntangledLanes(root: FiberRoot, renderLanes: Lanes): Lanes {
 }
 
 const syncLaneExpirationMs = 250;
-const transitionLaneExpirationMs = 5000;
+export const transitionLaneExpirationMs = 5000;
 
 function computeExpirationTime(lane: Lane, currentTime: number) {
   if (
@@ -1388,6 +1388,10 @@ export function markRootFinished(
   }
 
   root.expiredLanes &= remainingLanes;
+  if (!includesSomeLane(remainingLanes, HydrationLanes | OffscreenLane)) {
+    // All boundaries are hydrated, or wait for something.
+    root.hydrationInterruptedAt = NoTimestamp;
+  }
   root.replacedLanes &= remainingLanes;
 
   root.entangledLanes &= remainingLanes;
