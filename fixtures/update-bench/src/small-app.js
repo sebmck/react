@@ -196,6 +196,59 @@ const waitForCommit = update =>
     update();
   });
 
+// React works in messages too, so after a few of them it has nothing left to do.
+const waitUntilIdle = () =>
+  new Promise(resolve => {
+    const {port1, port2} = new MessageChannel();
+    let count = 0;
+    port1.onmessage = () => {
+      count++;
+      if (count === 4) {
+        port1.close();
+        resolve();
+      } else {
+        port2.postMessage(null);
+      }
+    };
+    port2.postMessage(null);
+  });
+
+// Data that takes a while, like all that comes from a server. React shows the fallback, and
+// may render more behind it, before the data is there.
+const createLateData = (getContent, warmUp) => ({
+  App: function App() {
+    const [state, setState] = useState(() => ({
+      value: 0,
+      promise: Promise.resolve(0),
+    }));
+    setValue = setState;
+    return <Suspense fallback={<i>Loading</i>}>{getContent(state)}</Suspense>;
+  },
+  async update(value) {
+    let resolve;
+    const promise = new Promise(callback => (resolve = callback));
+    flushSync(() => setValue({value, promise}));
+    skipWaiting();
+    await waitUntilIdle();
+    await waitForCommit(() => resolve(value));
+  },
+  empty: waitUntilIdle,
+  isAsync: true,
+  warmUp,
+  batch: 500,
+});
+
+const createLateContent = (count, warmUp) =>
+  createLateData(
+    ({value, promise}) => (
+      <main key={value}>
+        <Nested depth={count} value={value} />
+        <Data promise={promise} />
+      </main>
+    ),
+    warmUp
+  );
+
 const createSwap = count => {
   const ids = range(count, i => i);
   const orders = [ids, [count - 1, ...ids.slice(1, -1), 0]];
@@ -595,6 +648,18 @@ const CASES = {
         <Row index={1} value={0} />
       </Suspense>
     ),
+  'Suspense, new data arrives later': createLateData(
+    ({promise}) => <Data promise={promise} />,
+    10000
+  ),
+  'Suspense, 5 new components and their data arrives later': createLateContent(
+    5,
+    10000
+  ),
+  'Suspense, 40 new components and their data arrives later': createLateContent(
+    40,
+    5000
+  ),
   '10 components inside of each other': {
     App: forValue(value => <Nested depth={10} value={value} />),
   },
@@ -763,6 +828,8 @@ for (const name of [
         'a row updates next to a SuspenseList that waits, in a boundary that waits too',
       ]
     : []),
+  'Suspense, new data arrives later',
+  'Suspense, 5 new components and their data arrives later',
 ]) {
   CASES[`${name}, the first 500 times`] = createFirstTimes(CASES[name]);
 }
