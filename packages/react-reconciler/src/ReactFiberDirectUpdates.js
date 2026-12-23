@@ -62,7 +62,6 @@ import {
   renderEarly,
   lastFailure,
   childrenWithoutFiber,
-  componentWithoutFiber,
   createWorkWithChildren,
   forgetComponentWithoutFiber,
   lateReaders,
@@ -2075,9 +2074,7 @@ export function releaseComparedFibers(): void {
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
-  if (componentWithoutFiber !== undefined) {
-    forgetComponentWithoutFiber();
-  }
+  forgetComponentWithoutFiber();
   ownerOfList = childOfOwner = null as any;
   lastFailure.component = null;
   lastParent = null;

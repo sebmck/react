@@ -3438,7 +3438,7 @@ export function checkIfWorkInProgressReceivedUpdate(): boolean {
 
 // The same as what beginWork does before a component renders.
 export function prepareToRenderEarly(
-  current: Fiber | null,
+  current: Fiber,
   // It's null if the component renders without a fiber.
   workInProgress: Fiber | null,
   nextProps: any,
@@ -3447,10 +3447,9 @@ export function prepareToRenderEarly(
     workInProgress.lanes = NoLanes;
   }
   didReceiveUpdate =
-    current !== null &&
-    (current.memoizedProps !== nextProps ||
-      // Fast Refresh changed it.
-      (__DEV__ && current.type !== (workInProgress as any).type));
+    current.memoizedProps !== nextProps ||
+    // Fast Refresh changed it.
+    (__DEV__ && current.type !== (workInProgress as any).type);
 }
 
 function bailoutOnAlreadyFinishedWork(
