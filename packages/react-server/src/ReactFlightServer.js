@@ -2890,6 +2890,59 @@ let canEmitDebugInfo: boolean = false;
 // Used to power outlining heuristics.
 let serializedSize = 0;
 const MAX_ROW_SIZE = 3200;
+// What's after that gets rows of its own. For an element with only a bit of text, the row
+// would cost more than what's in it, so those can stay up to this size. But not once a
+// boundary began in the row: what's around the boundary waits for all of the row, and doesn't
+// need what's in there yet. A Client Component can have one that we don't know about.
+const MAX_ROW_SIZE_WITH_TINY_ELEMENTS = 32000;
+const MAX_TINY_ELEMENT_SIZE = 500;
+const MAX_TINY_ELEMENT_DEPTH = 6;
+let mayHaveBoundaryInRow = false;
+
+// The size of HTML that has only text and other HTML in it. Nothing in there can suspend, or
+// is an object that something else could refer to. Infinity if it's anything else, or larger.
+function getSizeIfTiny(node: mixed, depth: number): number {
+  // Everything counts, so that this always stops soon.
+  if (typeof node === 'string') {
+    return node.length + 1;
+  }
+  if (typeof node !== 'object' || node === null) {
+    return typeof node === 'function' || typeof node === 'symbol'
+      ? Infinity
+      : 1;
+  }
+  if (depth === MAX_TINY_ELEMENT_DEPTH) {
+    return Infinity;
+  }
+  if (isArray(node)) {
+    let size = 1;
+    for (let i = 0; i < node.length && size <= MAX_TINY_ELEMENT_SIZE; i++) {
+      size += getSizeIfTiny(node[i], depth + 1);
+    }
+    return size;
+  }
+  if (node.$$typeof !== REACT_ELEMENT_TYPE || typeof node.type !== 'string') {
+    return Infinity;
+  }
+  return getSizeOfPropsIfTiny(node.props as any, depth);
+}
+
+function getSizeOfPropsIfTiny(props: {[string]: mixed}, depth: number): number {
+  let size = 1;
+  for (const name in props) {
+    const value = props[name];
+    size +=
+      name === 'children'
+        ? getSizeIfTiny(value, depth + 1)
+        : typeof value === 'object' && value !== null
+          ? Infinity
+          : name.length + getSizeIfTiny(value, depth);
+    if (size > MAX_TINY_ELEMENT_SIZE) {
+      return Infinity;
+    }
+  }
+  return size;
+}
 
 // Bundler metadata repeats the same chunk URLs across every client reference of
 // a route, so strings in it at least this long get outlined and deduplicated
@@ -3121,6 +3174,12 @@ function renderElement(
       // inside the returned element's tree.
       outlineModelWithFormatContext(request, props.children, newFormatContext);
     }
+  } else if (
+    !mayHaveBoundaryInRow &&
+    // It's about what's in there, so a link with a bit of text doesn't matter.
+    getSizeOfPropsIfTiny(props, 0) > MAX_TINY_ELEMENT_SIZE
+  ) {
+    mayHaveBoundaryInRow = true;
   }
   // For anything else, try it on the client instead.
   // We don't know if the client will support it or not. This might error on the
@@ -4903,7 +4962,12 @@ function renderModelDestructive(
 
         const element: ReactElement = value as any;
 
-        if (serializedSize > MAX_ROW_SIZE) {
+        if (
+          serializedSize > MAX_ROW_SIZE &&
+          (mayHaveBoundaryInRow ||
+            serializedSize > MAX_ROW_SIZE_WITH_TINY_ELEMENTS ||
+            getSizeIfTiny(element, 0) > MAX_TINY_ELEMENT_SIZE)
+        ) {
           return deferTask(request, task);
         }
 
@@ -7862,6 +7926,7 @@ function retryTaskWithRequest(request: Request, task: Task): void {
 
   // We stash the outer parent size so we can restore it when we exit.
   const parentSerializedSize = serializedSize;
+  const parentMayHaveBoundaryInRow = mayHaveBoundaryInRow;
   // We don't reset the serialized size counter from reentry because that indicates that we
   // are outlining a model and we actually want to include that size into the parent since
   // it will still block the parent row. It only restores to zero at the top of the stack.
@@ -7984,6 +8049,7 @@ function retryTaskWithRequest(request: Request, task: Task): void {
       canEmitDebugInfo = prevCanEmitDebugInfo;
     }
     serializedSize = parentSerializedSize;
+    mayHaveBoundaryInRow = parentMayHaveBoundaryInRow;
   }
 }
 
@@ -8001,6 +8067,7 @@ function tryStreamTaskWithRequest(request: Request, task: Task): void {
     canEmitDebugInfo = false;
   }
   const parentSerializedSize = serializedSize;
+  const parentMayHaveBoundaryInRow = mayHaveBoundaryInRow;
   request.pendingChunks++;
   try {
     emitChunk(request, task, task.model, false);
@@ -8010,6 +8077,7 @@ function tryStreamTaskWithRequest(request: Request, task: Task): void {
     throw error;
   } finally {
     serializedSize = parentSerializedSize;
+    mayHaveBoundaryInRow = parentMayHaveBoundaryInRow;
     if (__DEV__) {
       canEmitDebugInfo = prevCanEmitDebugInfo;
     }

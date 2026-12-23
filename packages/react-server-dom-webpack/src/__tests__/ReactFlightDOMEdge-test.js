@@ -911,6 +911,129 @@ describe('ReactFlightDOMEdge', () => {
     expect(html).toBe(html2);
   });
 
+  // https://github.com/react/react/issues/35125
+  describe('elements with only a bit of text', () => {
+    async function renderRows(model) {
+      const stream = await serverAct(() =>
+        ReactServerDOMServer.renderToReadableStream(model),
+      );
+      const [forRows, forClient] = stream.tee();
+      const rows = (await readResult(forRows)).trim().split('\n');
+      const result = await ReactServerDOMClient.createFromReadableStream(
+        forClient,
+        {serverConsumerManifest: {moduleMap: null, moduleLoading: null}},
+      );
+      return {
+        // In development, there are others, like for stack traces.
+        rows: rows.filter(row => /^[0-9a-f]*:\["\$",/.test(row)),
+        html: await readResult(
+          await serverAct(() => ReactDOMServer.renderToReadableStream(result)),
+        ),
+        expected: await readResult(
+          await serverAct(() => ReactDOMServer.renderToReadableStream(model)),
+        ),
+      };
+    }
+
+    const createParagraphs = (count, section) =>
+      Array.from({length: count}, (_, i) => (
+        <p key={i} className="text">
+          {'Paragraph ' + i + ' of section ' + section}
+        </p>
+      ));
+
+    it('do not get a row for each of them', async () => {
+      const {rows, html, expected} = await renderRows(
+        <main>
+          {Array.from({length: 20}, (_, i) => (
+            <section key={i}>
+              <h2>{'Section ' + i}</h2>
+              {createParagraphs(100, i)}
+            </section>
+          ))}
+        </main>,
+      );
+      expect(html).toBe(expected);
+      expect(rows.length).toBeLessThan(30);
+      // No row blocks the page for long.
+      expect(Math.max(...rows.map(row => row.length))).toBeLessThan(60000);
+    });
+
+    it('do not hold back what is around a boundary', async () => {
+      const {rows, html, expected} = await renderRows(
+        <main>
+          {createParagraphs(100, 'above')}
+          <React.Suspense fallback="Loading">
+            <div id="boundary">{createParagraphs(200, 'inside')}</div>
+          </React.Suspense>
+          <footer>below</footer>
+        </main>,
+      );
+      expect(html).toBe(expected);
+      // What's around the boundary waits for this row.
+      const boundary = rows.find(row => row.includes('"boundary"'));
+      expect(boundary.length).toBeLessThan(10000);
+    });
+
+    it('do not hold back what is around a Client Component', async () => {
+      // It can have a boundary that the server doesn't know about.
+      const Card = clientExports(function Card({children}) {
+        return (
+          <React.Suspense fallback="Loading">
+            <div id="card">{children}</div>
+          </React.Suspense>
+        );
+      });
+      const stream = await serverAct(() =>
+        ReactServerDOMServer.renderToReadableStream(
+          <main>
+            <h1>above</h1>
+            <Card>{createParagraphs(200, 'inside')}</Card>
+            <footer>below</footer>
+          </main>,
+          webpackMap,
+        ),
+      );
+      const rows = (await readResult(stream)).trim().split('\n');
+      // What's around it waits for this row.
+      const row = rows.find(it => it.includes('Paragraph 0 '));
+      expect(row.length).toBeLessThan(10000);
+    });
+
+    it('can contain an array that contains itself', async () => {
+      const children = ['text'];
+      children.push(children);
+      const errors = [];
+      const stream = await serverAct(() =>
+        ReactServerDOMServer.renderToReadableStream(
+          <main>
+            {createParagraphs(100, 'above')}
+            <p>{children}</p>
+          </main>,
+          null,
+          {onError: error => void errors.push(error.message)},
+        ),
+      );
+      await readResult(stream);
+      expect(errors).toEqual([]);
+    });
+
+    it('can be used in several places', async () => {
+      const shared = <b title="shared">shared text</b>;
+      const {html, expected} = await renderRows(
+        <main>
+          {createParagraphs(100, 'first')}
+          <p>{shared}</p>
+          {createParagraphs(1000, 'second')}
+          <p>{shared}</p>
+          <div>{[shared, shared]}</div>
+        </main>,
+      );
+      expect(html).toBe(expected);
+      expect(html.split('shared text').length).toBe(5);
+    });
+  });
+
   it('regression: should not leak serialized size', async () => {
     const MAX_ROW_SIZE = 3200;
     // This test case is a bit convoluted and may no longer trigger the original bug.
