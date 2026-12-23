@@ -1,10 +1,10 @@
 diff --git a/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js b/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
-index 1a6099e5c7..6ac3723880 100644
+index 0ea6bd7e99..ef5209e090 100644
 --- a/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
 +++ b/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
-@@ -105,7 +105,7 @@ function isInside(inner: Fiber, outer: Fiber): boolean {
- 
+@@ -106,7 +106,7 @@ function isInside(inner: Fiber, outer: Fiber): boolean {
  // Returns the one that contains the other, or null.
+ /** @noinline */
  function getOuterFiber(a: Fiber, b: Fiber): Fiber | null {
 -  return isInside(b, a) ? a : isInside(a, b) ? b : null;
 +  return a;
