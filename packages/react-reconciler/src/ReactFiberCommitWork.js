@@ -287,8 +287,6 @@ let offscreenDirectParentIsHidden: boolean = false;
 // Used to track if a form needs to be reset at the end of the mutation phase.
 let needsFormReset = false;
 
-const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
-
 let nextEffect: Fiber | null = null;
 
 // Used for Profiling builds to track updaters.
@@ -1460,7 +1458,7 @@ function getRetryCache(finishedWork: Fiber) {
     case SuspenseListComponent: {
       let retryCache = finishedWork.stateNode;
       if (retryCache === null) {
-        retryCache = finishedWork.stateNode = new PossiblyWeakSet();
+        retryCache = finishedWork.stateNode = new WeakSet();
       }
       return retryCache;
     }
@@ -1469,7 +1467,7 @@ function getRetryCache(finishedWork: Fiber) {
       let retryCache: null | Set<Wakeable> | WeakSet<Wakeable> =
         instance._retryCache;
       if (retryCache === null) {
-        retryCache = instance._retryCache = new PossiblyWeakSet();
+        retryCache = instance._retryCache = new WeakSet();
       }
       return retryCache;
     }

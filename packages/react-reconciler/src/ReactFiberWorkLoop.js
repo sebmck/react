@@ -447,8 +447,6 @@ import {
   takeEarlyRender,
 } from './ReactFiberEarlyRender';
 
-const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
-
 type ExecutionContext = number;
 
 export const NoContext = /*             */ 0b000;
@@ -5053,7 +5051,7 @@ function addPingListener(
   let pingCache = root.pingCache;
   let threadIDs;
   if (pingCache === null) {
-    pingCache = root.pingCache = new PossiblyWeakMap();
+    pingCache = root.pingCache = new WeakMap();
     threadIDs = new Set<mixed>();
     pingCache.set(wakeable, threadIDs);
   } else {
@@ -5091,14 +5089,12 @@ export function attachContextPreservingListener(
   listener: () => void,
 ): void {
   if (
-    // Without native promises there's no context to preserve.
-    typeof Promise !== 'function' ||
     // Tests that use act expect the listener to run synchronously, inside the
     // act scope that settled the wakeable. They don't need the async context.
     // Checking actQueue first avoids the misconfigured-environment warning
     // that isConcurrentActEnvironment logs inside an act scope.
-    (__DEV__ &&
-      (ReactSharedInternals.actQueue !== null || isConcurrentActEnvironment()))
+    __DEV__ &&
+    (ReactSharedInternals.actQueue !== null || isConcurrentActEnvironment())
   ) {
     wakeable.then(listener, listener);
     return;

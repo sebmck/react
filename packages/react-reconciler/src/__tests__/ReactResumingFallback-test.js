@@ -519,5 +519,56 @@ describe('ReactResumingFallback', () => {
       expect(root).toMatchRenderedOutput(<i>data</i>);
       expect(log).toEqual(['mount']);
     });
+
+    // The first value is the same as outside of the provider, or another one.
+    it.each([
+      ['outside', 'urgent'],
+      ['outside', 'default'],
+      ['light', 'urgent'],
+      ['light', 'default'],
+    ])(
+      'reads the newest value of a provider that was kept too, first %s, in %s updates',
+      async (firstTheme, priority) => {
+        const Theme = React.createContext('outside');
+        const Themed = React.memo(() => <b>{React.useContext(Theme)}</b>);
+        const shared = <Themed />;
+        function App({theme}) {
+          return (
+            <React.Suspense fallback="loading">
+              <Theme value={theme}>
+                <Data name="data" />
+                <Themed />
+                <p>{shared}</p>
+              </Theme>
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        const render = theme =>
+          act(() => {
+            const update = () => root.render(<App theme={theme} />);
+            if (priority === 'urgent') {
+              ReactNoop.flushSync(update);
+            } else {
+              update();
+            }
+          });
+        await render(firstTheme);
+        await render('dark');
+        // It suspends again before it gets to what reads the theme.
+        await render('dark');
+        expect(root).toMatchRenderedOutput('loading');
+        await act(() => resolvers.data());
+        expect(root).toMatchRenderedOutput(
+          <>
+            <i>data</i>
+            <b>dark</b>
+            <p>
+              <b>dark</b>
+            </p>
+          </>,
+        );
+      },
+    );
   });
 });

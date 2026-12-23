@@ -72,6 +72,11 @@ function readTrace(file, processId) {
           what,
           name: event.name,
           type: event.args?.data?.type,
+          // How many elements it was about.
+          amount:
+            event.args?.elementCount ??
+            event.args?.beginData?.dirtyObjects ??
+            0,
         });
       }
     }
@@ -177,6 +182,32 @@ function readModules(script) {
 const isReact = file =>
   /\/(react|react-dom|scheduler)\/(cjs\/|esm\/|index|client|jsx)/.test(file) &&
   !/node_modules/.test(file);
+
+// Whether the code at an offset of a bundle is React's.
+function createOwnerFinder(script) {
+  const modules = readModules(script);
+  const starts = [0];
+  for (
+    let i = script.indexOf('\n');
+    i !== -1;
+    i = script.indexOf('\n', i + 1)
+  ) {
+    starts.push(i + 1);
+  }
+  return offset => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return isReact(modules[low + 1] ?? '');
+  };
+}
 
 const TIERS = {
   '*': 'TurboFan',
@@ -306,4 +337,4 @@ async function readSamples(folder, processId, callback) {
   return {marks, modules, events};
 }
 
-module.exports = {readSamples, readModules, isReact};
+module.exports = {readSamples, readModules, isReact, createOwnerFinder};
