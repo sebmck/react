@@ -29,6 +29,7 @@ import {
   needsFiberToAdd,
   isText,
 } from './ReactFiberDirectUpdates';
+import {commitHostPlacement} from './ReactFiberCommitHostEffects';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
 import {
   commitDirectDeletion,
@@ -45,7 +46,14 @@ import {
   shouldSetTextContent,
   supportsResources,
 } from './ReactFiberConfig';
-import {NoFlags, Ref, RefStatic, StaticMask, Update} from './ReactFiberFlags';
+import {
+  NoFlags,
+  Placement,
+  Ref,
+  RefStatic,
+  StaticMask,
+  Update,
+} from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
@@ -73,6 +81,7 @@ import {
   Fragment,
   FunctionComponent,
   HostComponent,
+  HostSingleton,
   HostText,
   MemoComponent,
   Mode,
@@ -139,7 +148,7 @@ export function getHostContextInside(
     return getHostContext();
   }
   const context = getHostContextInside(node.return, parentWithFiber);
-  return node.tag === HostComponent
+  return node.tag === HostComponent || node.tag === HostSingleton
     ? getChildHostContext(context, node.type)
     : context;
 }
@@ -426,7 +435,7 @@ export function createDirectly(
   parent: Fiber,
   nextChild: any,
   index: number,
-  parentWithFiber: Fiber,
+  hostContext: HostContext,
   renderLanes: Lanes,
   // Components have to wait if one before them does, so that they render in order.
   canRenderNow: boolean,
@@ -450,7 +459,6 @@ export function createDirectly(
   }
   fiber.return = parent;
   fiber.index = index;
-  const hostContext = getHostContextInside(parent, parentWithFiber);
   const container = getRootHostContainer();
   let didMount = false;
   mountedDepth = 0;
@@ -601,4 +609,62 @@ export function commitAdded(
   }
   setPreviousSibling(parent, added);
   commitDirectPlacement(added);
+}
+
+// It's in its new place in the permanent tree already.
+export function commitMoved(moved: Fiber): void {
+  commitHostPlacement(moved, true);
+  moved.flags &= ~Placement;
+}
+
+// Gives the children of a node their next index, and the ones that move their next place.
+// Their DOM nodes only move after what's in them changed. Until then they have a flag, so
+// that nothing is inserted before them.
+export function commitIndexes(changes: Array<any>): void {
+  let hasMoved = false;
+  for (let i = 1; i < changes.length; i += 2) {
+    changes[i].index = changes[i + 1];
+    hasMoved = hasMoved || changes[i + 1] < 0;
+  }
+  if (!hasMoved) {
+    return;
+  }
+  const parent: Fiber = changes[0];
+  previousSiblings.delete(parent);
+  let child = parent.child;
+  let before: Fiber | null = null;
+  while (child !== null) {
+    const next: Fiber | null = child.sibling;
+    if (child.index < 0) {
+      child.index = ~child.index;
+      child.flags |= Placement;
+    } else {
+      before = addAfter(before, child, parent);
+    }
+    child = next;
+  }
+  // They're in the order of their next index. At least one stayed, because the others
+  // move past it.
+  child = parent.child;
+  before = null;
+  for (let i = 1; i < changes.length; i += 2) {
+    if (changes[i + 1] < 0) {
+      while (child !== null && child.index < changes[i].index) {
+        before = child;
+        child = child.sibling;
+      }
+      before = addAfter(before, changes[i], parent);
+      before.sibling = child;
+    }
+  }
+}
+
+function addAfter(before: Fiber | null, child: Fiber, parent: Fiber): Fiber {
+  if (before === null) {
+    parent.child = child;
+  } else {
+    before.sibling = child;
+  }
+  child.sibling = null;
+  return child;
 }
