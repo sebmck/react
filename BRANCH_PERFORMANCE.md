@@ -581,20 +581,20 @@ Measured on [`e3aeae8`](https://github.com/sebmck/react/commit/e3aeae89e4) and [
 
 ## How far from the floor
 
-**Everything is well above what's needed, and the first click is the largest gap that someone can notice.** Two versions of React only show which one is faster, and not how much is left. So we wrote by hand the least that has to happen: call the app's own components once, and make exactly the same changes to the page, without React. We call that the floor.
+Two versions of React only show which one is faster, and not how much is left. So we wrote by hand the least that has to happen: call the app's own components once, and make exactly the same changes to the page, without React. We call that the floor.
 
 This is how much longer this branch takes than that, worst first. Each cell has the times by hand → this branch, and React today in parentheses:
 
 | | Chromium | Firefox | Safari's engine |
 | --- | --- | --- | --- |
-| 40 nested components, after many updates | 🔴 **13x**: 0.90 → 11.6 µs (⚪ 10.6) | 🔴 **13x**: 1.9 → 24.3 µs (🔴 18.9) | 🔴 **6x**: 1.5 → 9.5 µs (🔴 7.5) |
-| One element, its first 500 updates | 🔴 **7x**: 3.2 → 23.6 µs (⚪ 26.8) | 🔴 **5x**: 6.2 → 28.9 µs (🟢 37.8) | 🔴 **7x**: 4 → 28 µs (⚪ 38) |
-| First click while a page opens | 🔴 **3.8x**: 16.5 → 62.8 ms (🔴 53.7) | 🔴 **3.7x**: 31 → 117 ms (🔴 95) | 🔴 **4.8x**: 19 → 90 ms (⚪ 76) |
-| One element, after many updates | 🔴 **3.4x**: 0.60 → 2.1 µs (🟢 3.5) | 🔴 **3.9x**: 0.98 → 3.8 µs (🟢 5.3) | 🔴 **2x**: 1 → 2 µs (🟢 3) |
-| Create 1,000 rows, until React is done | 🔴 **2.0x**: 2.6 → 5.1 ms (🟢 6.1) | 🔴 **2.4x**: 6.8 → 16.1 ms (🟢 22.2) | 🔴 **1.6x**: 7 → 11 ms (🟢 13) |
-| Create 1,000 rows, until the page is laid out | 🔴 **1.1x**: 26.5 → 29.8 ms (⚪ 30.7) | 🔴 **1.3x**: 37.0 → 48.2 ms (🟢 53.5) | 🔴 **1.1x**: 58 → 65 ms (⚪ 64) |
+| 40 nested components, after many updates | 🔴 **11x**: 0.9 → 10.3 µs (🟢 10.8) | 🔴 **12x**: 1.89 → 22.6 µs (🔴 20.5) | 🔴 **6.3x**: 1.5 → 9.5 µs (🔴 8) |
+| One element, its first 500 updates | 🔴 **7.4x**: 2.6 → 19.3 µs (⚪ 21.5) | 🔴 **11x**: 2.95 → 33.2 µs (🟢 45.5) | 🔴 **5.0x**: 6 → 30 µs (🟢 44) |
+| First click while a page opens | 🔴 **3.8x**: 16.3 → 61.2 ms (🔴 51.2) | 🔴 **4.6x**: 26.4 → 121 ms (🔴 99.7) | 🔴 **4.7x**: 16.6 → 78.1 ms (⚪ 73.1) |
+| One element, after many updates | 🔴 **2.6x**: 0.6 → 1.55 µs (🟢 2.5) | 🔴 **3.6x**: 1.04 → 3.71 µs (🟢 4.82) | 🔴 **2.0x**: 1 → 2 µs (🟢 3) |
+| Create 1,000 rows, until React is done | 🔴 **1.8x**: 2.6 → 4.8 ms (🟢 6.2) | 🔴 **2.2x**: 7.08 → 15.7 ms (🟢 23) | 🔴 **1.8x**: 6 → 11 ms (⚪ 12) |
+| Create 1,000 rows, until the page is laid out | 🔴 **1.1x**: 25.3 → 28.7 ms (⚪ 29.2) | 🔴 **1.1x**: 39.9 → 44.6 ms (🟢 56.3) | 🔴 **1.1x**: 54 → 59 ms (⚪ 62) |
 
-The mark in front is about the floor. The one in the parentheses is about React today: 🟢 this branch is faster, 🔴 it's slower, and ⚪ is unclear. It only has a color if at least 12 of 15 rounds agree. For the first click in Chromium only 11 did, but four more runs with 21 rounds each show it too.
+The mark in front is about the floor. The one in the parentheses is about React today: 🟢 this branch is faster, 🔴 it's slower, and ⚪ is unclear, because fewer than 80% of the runs agree.
 
 This is what the time goes into, with the case that people notice most on top. "Slower" at the right is this branch against the floor, not against React today:
 
@@ -616,19 +616,44 @@ From adding the script to the page until the click has changed it, in Chromium a
 
 | | By hand | This branch | React today | |
 | --- | --- | --- | --- | --- |
-| Run code, React's and the app's | 5.3 ms | 26.2 ms | 24.0 ms | 🔴 +2.2 ms |
-| Wait for the script, which another thread reads | 7.7 ms | 26.2 ms | 25.0 ms | 🔴 +1.2 ms |
-| Compile functions when they're called | 3.5 ms | 20.8 ms | 16.0 ms | 🔴 +4.8 ms |
-| Collect garbage | 0 ms | 2.0 ms | 2.2 ms | ⚪ -0.2 ms |
-| Make code faster that runs often | 0.3 ms | 1.7 ms | 1.7 ms | ⚪ The same |
-| **All of it** | **17.1 ms** | **79.6 ms** | **70.1 ms** | **🔴 +9.5 ms** |
-| Functions that are compiled | 111 | 543 | 366 | 🔴 +177 |
+| Run code, React's and the app's | 4.2 ms | 24.8 ms | 20.6 ms | 🔴 +4.3 ms |
+| Wait for the script, which another thread reads | 6.2 ms | 24.0 ms | 20.0 ms | 🔴 +4.0 ms |
+| Compile functions when they're called | 3.0 ms | 19.7 ms | 14.5 ms | 🔴 +5.2 ms |
+| Collect garbage | 0.0 ms | 1.7 ms | 1.8 ms | ⚪ -0.1 ms |
+| Make code faster that runs often | 0.3 ms | 1.8 ms | 1.6 ms | ⚪ +0.1 ms |
+| **All of it** | **14.7 ms** | **74.7 ms** | **60.1 ms** | **🔴 +14.6 ms** |
+| Functions that are compiled | 111 | 557 | 367 | 🔴 +190 |
 
-Each line is a median of its own, so they don't add up exactly. Recording also makes everything slower, so these times are longer than in the table above.
+Each line is a median of its own, so they don't add up exactly. Recording also makes everything slower, so these times are longer than in the table above. **Compiling is about 35% of our extra time.** We call 190 more functions.
 
-- **Half of our extra time is compiling.** We call 177 more functions. The code in them is about as long as React today's, so it's their number that costs.
-- **What we tried:** putting functions into each other saved about 1 ms for 1.8 KB. Telling browsers which functions to compile early only moved the time to loading. Neither is in here.
-- **It isn't getting better yet.** The next two versions that we're working on compile 554 and 556 functions, and the click takes as long as before.
+**Which features those functions belong to,** with how many are compiled until the click is handled, and how long the browser needs for that:
+
+**These are the most that a feature costs here, and not what an app would save without it.** Where the older parts take less than in React today, the new ones do their work. With one of those gone, that work would come back.
+
+| | This branch | React today | |
+| --- | --- | --- | --- |
+| Updates without fibers | 48, 2.4 ms | – | 🔴 +2.4 ms |
+| Elements without fibers | 16, 0.6 ms | – | 🔴 +0.6 ms |
+| Hydration | 44, 1.4 ms | 19, 0.9 ms | 🔴 +0.5 ms |
+| Scheduling and the render loop | 65, 2.5 ms | 48, 2.2 ms | 🔴 +0.4 ms |
+| One tree instead of two | 12, 0.3 ms | – | 🔴 +0.3 ms |
+| Rendering components early | 8, 0.3 ms | – | 🔴 +0.3 ms |
+| Pausing a render and going on later | 9, 0.2 ms | – | 🔴 +0.2 ms |
+| Fields of forms | 15, 0.4 ms | 5, 0.2 ms | 🔴 +0.2 ms |
+| Entry points, elements and the rest | 36, 0.8 ms | 31, 0.6 ms | 🔴 +0.2 ms |
+| What the page changed itself | 5, 0.1 ms | – | 🔴 +0.1 ms |
+| Suspense, Activity and lazy | 17, 0.5 ms | 15, 0.5 ms | ⚪ About the same |
+| Context | 11, 0.2 ms | 7, 0.3 ms | 🟢 -0.1 ms |
+| Events | 37, 1.3 ms | 29, 1.4 ms | 🟢 -0.1 ms |
+| Comparing children | 10, 0.6 ms | 14, 0.8 ms | 🟢 -0.2 ms |
+| Properties and nodes of the page | 44, 1.4 ms | 27, 1.6 ms | 🟢 -0.2 ms |
+| Class components | 12, 0.5 ms | 10, 0.8 ms | 🟢 -0.2 ms |
+| Committing | 26, 1.4 ms | 18, 1.6 ms | 🟢 -0.3 ms |
+| Rendering | 39, 1.7 ms | 30, 2.0 ms | 🟢 -0.4 ms |
+| Hooks | 34, 0.9 ms | 44, 1.4 ms | 🟢 -0.5 ms |
+| **All of React** | 488, 17.6 ms | 297, 14.4 ms | 🔴 +3.2 ms |
+
+This only has what the browser says about each function. The work around that isn't in it, so it's less than in the table above. A function counts once, for the feature whose file it's in, also if others call it. What a feature costs to download isn't in here, and neither is reading the code of functions that never run.
 
 <details>
 <summary>The four cases as flame graphs, compared with React today</summary>
@@ -637,27 +662,27 @@ The first row is what kind of work it is, and the second which function it was f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-first-click-dark.png">
-  <img alt="Flame graph: the first click while a page opens. This branch takes 1.17 times as long as React today" src="branch-graphs/floor-first-click-light.png">
+  <img alt="Flame graph: The first click while a page opens, Chromium. This branch takes 1.19 times as long as React today" src="branch-graphs/floor-first-click-light.png">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-40-nested-firefox-dark.png">
-  <img alt="Flame graph: updating 40 nested components in Firefox. This branch takes 1.3 times as long as React today" src="branch-graphs/floor-40-nested-firefox-light.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-1000-rows-dark.png">
-  <img alt="Flame graph: creating 1,000 rows. About the same as with React today" src="branch-graphs/floor-1000-rows-light.png">
+  <img alt="Flame graph: Updating 40 nested components 1,000 times, Firefox. This branch takes 1.11 times as long as React today" src="branch-graphs/floor-40-nested-firefox-light.png">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-one-element-dark.png">
-  <img alt="Flame graph: changing one element. This branch is 1.7 times faster than React today" src="branch-graphs/floor-one-element-light.png">
+  <img alt="Flame graph: Changing one element 1,000 times, Chromium. This branch is 1.61 times as fast as React today" src="branch-graphs/floor-one-element-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-1000-rows-dark.png">
+  <img alt="Flame graph: Creating 1,000 rows, Chromium, with the layout. No clear difference to React today" src="branch-graphs/floor-1000-rows-light.png">
 </picture>
 
 </details>
 
-**How it's measured:** with commit [`0a64071`](https://github.com/sebmck/react/commit/0a64071c31), which is older than release 19, on Linux and not on the Mac that the other graphs are from. Each time is the median of 15 runs, and of 21 where the first click is split up. In the pictures, the length is that time, and how it's split comes from a profile. "Many updates" is after 40,000. Safari itself isn't measured, only its engine, and its clock only has whole milliseconds. [The README](fixtures/update-bench/README.md#how-far-it-is-from-the-floor) says how to repeat it.
+**How it's measured:** with release 21, commit [`2379473`](https://github.com/sebmck/react/commit/2379473430), on Linux and not on the Mac that the other graphs are from. Each time is the median of 15 runs, and of 30 for the first click. In the pictures, the length is that time, and how it's split comes from a profile. "Many updates" is after 40,000. Safari itself isn't measured, only its engine, and its clock only has whole milliseconds. `floor-report.js` writes this section, see [the README](fixtures/update-bench/README.md#how-far-it-is-from-the-floor).
 
 <!-- /floor -->
 
