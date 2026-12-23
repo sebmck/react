@@ -766,7 +766,6 @@ Everything that an app could notice when it changes from React today to this bra
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
 | While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
-| `autoFocus` works on every element that can have the focus, like in HTML. That's [going back](https://github.com/sebmck/react/issues/8) to how React does it | Only on buttons and fields | Don't rely on it. Use a ref to focus another element |
 | An `<output>` with more than a text in it keeps its content when its form is reset. For that, it has an empty `form` attribute for a moment | Firefox and Safari replace the content with its text, and React can throw later | Nothing |
 | If someone types the same text again after a form was reset, `onChange` runs | It's lost | Nothing |
 | The `action` of a form in a portal, for example in a dialog, runs even if a form around the portal calls `preventDefault()` in its `onSubmit`. That one is still called | The action never runs, and what someone submitted [is lost](https://github.com/sebmck/react/issues/9) | If an outer form should stop the action, call `preventDefault()` in the inner form |
@@ -1298,7 +1297,6 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#21801](https://github.com/react/react/issues/21801) | A checkbox or another field shows something other than its state after going back |
 | [#20065](https://github.com/react/react/issues/20065) | Text appears twice if the app changes a field while someone composes in it |
 | [#35446](https://github.com/react/react/issues/35446) | Events and properties of custom elements are lost when a page hydrates |
-| [#35656](https://github.com/react/react/issues/35656), [#26603](https://github.com/react/react/issues/26603) (closed) | `autoFocus` does nothing on a link |
 | [#37178](https://github.com/react/react/issues/37178) (closed) | A boundary never completes if the fallback of one inside of it still waits |
 | [#37078](https://github.com/react/react/issues/37078) (closed) | Content lands in the wrong place after a prerender is resumed |
 | [#37596](https://github.com/react/react/issues/37596) (closed) | Reading Server Components never ends if the stream is destroyed |
