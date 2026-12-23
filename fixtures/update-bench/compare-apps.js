@@ -1839,6 +1839,7 @@ function installGlobals(window, clock, reportError) {
       navigator: window.navigator,
       FormData: window.FormData,
       HTMLFormElement: window.HTMLFormElement,
+      Node: window.Node,
     }),
   };
   const previous = new Map();

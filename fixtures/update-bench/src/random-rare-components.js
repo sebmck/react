@@ -70,7 +70,40 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
-  const kinds = [ForwardsRef, HasProfiler];
+  // Without an element of its own, so what's in it changes while others are next to it.
+  function FragmentWithRef({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const fragment = React.useRef(null);
+    const callback = React.useCallback(
+      instance => {
+        log(`fragment ${id} ${instance === null ? 'null' : 'attached'}`);
+        fragment.current = instance;
+        // React today forgets elements that hydrate later (#38253).
+        if (instance !== null && !tools.isHydrated) {
+          instance.addEventListener('click', () => log(`in fragment ${id}`));
+        }
+      },
+      [id]
+    );
+    React.useLayoutEffect(() => {
+      const instance = fragment.current;
+      if (instance !== null) {
+        const {body} = globalThis.document;
+        const position = instance.compareDocumentPosition(body);
+        log(`fragment ${id} ${instance.getRootNode().nodeName} ${position}`);
+      }
+    });
+    return createElement(
+      React.Fragment,
+      {ref: state % 4 === 3 ? null : callback, key: state % 6 === 5 ? 1 : 0},
+      state % 3 === 1 ? createElement('q', {key: 'first'}, state) : null,
+      createElement('q', {key: 'own', ...getPathProps(id)}, state),
+      renderChildren(node, id, value)
+    );
+  }
+
+  const kinds = [ForwardsRef, HasProfiler, FragmentWithRef];
 
   return function Rare(props) {
     return createElement(kinds[props.node.id % kinds.length], props);

@@ -199,6 +199,7 @@ function installBrowser(window, clock, getTime, reportError) {
     PointerEvent: window.PointerEvent,
     FormData: window.FormData,
     HTMLFormElement: window.HTMLFormElement,
+    Node: window.Node,
     reportError,
   });
 }
