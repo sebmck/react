@@ -87,4 +87,72 @@ describe('ReactDOMRenderBehindFallback', () => {
       });
     });
   });
+
+  // When React goes on with the list, this row has finished, but only with its initial value. It
+  // still has a deferred render to do, although nothing in it has changed since.
+  // @gate enableSuspenseList
+  it('shows the real value of a row that was done before the others in its list', async () => {
+    const Scheduler = require('scheduler');
+    const Theme = React.createContext('light');
+    const resolvers = new Map();
+    const requests = new Map();
+    function load(name) {
+      if (!requests.has(name)) {
+        requests.set(
+          name,
+          new Promise(resolve => resolvers.set(name, resolve)),
+        );
+      }
+      return requests.get(name);
+    }
+    function Row({name, value, isWaiting}) {
+      React.useContext(Theme);
+      const shown = React.useDeferredValue(value, 'initial');
+      if (isWaiting) {
+        React.use(load(`${name} ${shown}`));
+      }
+      return `${name} ${shown} `;
+    }
+    function Waits() {
+      React.use(load('next to the list'));
+      return null;
+    }
+    const App = ({second, third}) => (
+      <React.Suspense fallback="Loading">
+        <React.unstable_SuspenseList revealOrder="together">
+          <React.Suspense fallback="Loading">
+            <Row name="first" value={0} isWaiting={true} />
+            <Row name="second" value={second} isWaiting={true} />
+          </React.Suspense>
+          <Row name="third" value={third} isWaiting={false} />
+        </React.unstable_SuspenseList>
+        <Waits />
+      </React.Suspense>
+    );
+    // Only what React has to do now. With act, it would never have to go on with something.
+    async function runTasks() {
+      for (let i = 0; i < 20; i++) {
+        await null;
+      }
+      Scheduler.unstable_flushAllWithoutAsserting();
+    }
+    ReactDOM.flushSync(() => root.render(<App second={0} third={0} />));
+    root.render(<App second={0} third={0} />);
+    await runTasks();
+    root.render(<App second={0} third={0} />);
+    await runTasks();
+    root.render(<App second={1} third={0} />);
+    await runTasks();
+    root.render(<App second={1} third={1} />);
+    // What arrives asks for more.
+    for (let i = 0; i < 4; i++) {
+      resolvers.forEach(resolve => resolve(null));
+      for (let j = 0; j < 4; j++) {
+        await runTasks();
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+      }
+    }
+    expect(container.textContent).toBe('first 0 second 1 third 1 ');
+  });
 });
