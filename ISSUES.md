@@ -166,33 +166,33 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
-| [#1159](https://github.com/react/react/issues/1159) | [most reports from Chrome, also on iPhones] Autofilled values don't reach the state if the browser fills them in without events, or before React is there. | 4 | 3 | Open |
+| [#1159](https://github.com/react/react/issues/1159) | [most reports from Chrome, also on iPhones] Autofilled values don't reach the state if the browser fills them in without events, or before React is there. | 4 | 3 | What the browser fills in before React is there reaches the state, also with React today. The rest needs a real browser profile and a phone: tests can't make a browser fill in a form |
 | [#36229](https://github.com/react/react/issues/36229) | Every input is written to again when its parent renders, also if none of its props changed. | 3 | 2 | Fixed in [`c333b66`](https://github.com/sebmck/react/commit/c333b66a57) |
 | [#24232](https://github.com/react/react/issues/24232) | renderToPipeableStream had less throughput than renderToString. | 3 | 2 | Open |
-| [#22692](https://github.com/react/react/issues/22692) | A context change in a layout effect right after hydration threw away the HTML of a boundary. | 3 | 2 | Open |
+| [#22692](https://github.com/react/react/issues/22692) | A context change in a layout effect right after hydration threw away the HTML of a boundary. | 3 | 2 | Real. If the code of a boundary isn't there yet, an urgent context change replaces its HTML with the fallback, also if nothing in it reads the context. We leave it like that: the old HTML could be wrong, and with `startTransition` it stays |
 | [#38106](https://github.com/react/react/issues/38106) | In development, the list of async operations on the server grows for as long as it runs. | 3 | 3 | Open |
 | [#29855](https://github.com/react/react/issues/29855) | In act(), use() together with useDeferredValue takes about five seconds if the input changes twice. | 3 | 3 | Open |
-| [#26886](https://github.com/react/react/issues/26886) | A promise rendered at the root crashes, or never resolves if the component created it in its own state. | 3 | 3 | Open |
-| [#21802](https://github.com/react/react/issues/21802) | After an error and a redirect, the old page stayed next to the new one, outside of React's control. | 3 | 3 | Open |
+| [#26886](https://github.com/react/react/issues/26886) | A promise rendered at the root crashes, or never resolves if the component created it in its own state. | 3 | 3 | The crash is gone, also with React today. A promise that a component creates in its own state still never resolves, because React doesn't keep the state of a component that suspends before it's on the page. We leave it like that |
+| [#21802](https://github.com/react/react/issues/21802) | After an error and a redirect, the old page stayed next to the new one, outside of React's control. | 3 | 3 | Can't be shown: right in six variants, also with React today. Its reporters needed Blitz for it |
 | [#21801](https://github.com/react/react/issues/21801) | If the browser restores a form, after going back or duplicating a tab, controlled checkboxes and radios don't match the state. | 3 | 3 | Fixed in [`83cfa3f`](https://github.com/sebmck/react/commit/83cfa3f62a) |
 | [#20065](https://github.com/react/react/issues/20065) | [Chrome with an input method, Windows and macOS] onCompositionEnd isn't called if the app changes the value while composing. | 3 | 3 | Fixed in [`db755c6`](https://github.com/sebmck/react/commit/db755c6db2) |
-| [#10109](https://github.com/react/react/issues/10109) | Moving the mouse from a disabled button to another element doesn't call onMouseEnter. | 3 | 3 | Open |
-| [#19419](https://github.com/react/react/issues/19419) | onMouseEnter isn't called if the mouse comes from a disabled button. | 3 | 4 | Open |
+| [#10109](https://github.com/react/react/issues/10109) | Moving the mouse from a disabled button to another element doesn't call onMouseEnter. | 3 | 3 | Can't be shown anymore, also with React today. Chromium, Firefox and WebKit send the mouse events of disabled buttons now |
+| [#19419](https://github.com/react/react/issues/19419) | onMouseEnter isn't called if the mouse comes from a disabled button. | 3 | 4 | Can't be shown anymore, see #10109 |
 | [#13956](https://github.com/react/react/issues/13956) | onMouseEnter isn't called for what's below an element that was removed. | 3 | 4 | Fixed in [`e63eebd`](https://github.com/sebmck/react/commit/e63eebdfb6) |
-| [#37697](https://github.com/react/react/issues/37697) | After writing a file in an async action, isPending stays true for about 17 seconds. | 2 | 2 | Open |
+| [#37697](https://github.com/react/react/issues/37697) | After writing a file in an async action, isPending stays true for about 17 seconds. | 2 | 2 | Open. It needs a real file dialog |
 | [#31566](https://github.com/react/react/issues/31566) | In one case, React doesn't start loading the siblings of a component that suspends with use(), but does if it throws the promise. | 2 | 2 | Open |
 | [#26069](https://github.com/react/react/issues/26069) | Removing a focused input keeps its component in memory. | 2 | 2 | Fixed by [the new design](BRANCH.md#-how-it-works) |
 | [#18502](https://github.com/react/react/issues/18502) | If the server selected another radio button, onChange does not fire and nothing warns. | 2 | 2 | Fixed in [`bbc0a1f`](https://github.com/sebmck/react/commit/bbc0a1fb5b) |
-| [#13212](https://github.com/react/react/issues/13212) | [Firefox only, IE and old Edge too] A controlled select can't be changed with the mouse if an event updates state. | 2 | 2 | Open |
-| [#12989](https://github.com/react/react/issues/12989) | [only needed for Safari on iPhones] React sets an empty onclick on every element with onClick. | 2 | 2 | Open |
+| [#13212](https://github.com/react/react/issues/13212) | [Firefox only, IE and old Edge too] A controlled select can't be changed with the mouse if an event updates state. | 2 | 2 | Can't be shown anymore, also with React today. With a real mouse in Firefox, each option can be chosen while mouse and focus events update the state, and the options too |
+| [#12989](https://github.com/react/react/issues/12989) | [only needed for Safari on iPhones] React sets an empty onclick on every element with onClick. | 2 | 2 | Open. Whether Safari on iPhones still needs it can only be seen on one |
 | [#28443](https://github.com/react/react/issues/28443) | "Should have a queue" was thrown in a React Native app while its code was edited. | 2 | 3 | Open |
-| [#24634](https://github.com/react/react/issues/24634) | If many siblings throw and something updates in between, React renders them again and again and never shows the error. | 2 | 3 | Open |
+| [#24634](https://github.com/react/react/issues/24634) | If many siblings throw and something updates in between, React renders them again and again and never shows the error. | 2 | 3 | Not shown. In our test, React stops at the first component that throws, also React today |
 | [#21349](https://github.com/react/react/issues/21349) | [Windows, Chrome with a Chinese input method] Typing a symbol calls onChange twice if the app changes the value in onChange. | 2 | 3 | Open |
 | [#18752](https://github.com/react/react/issues/18752) | onLoad of an iframe isn't called when moving it makes it load again. | 2 | 3 | Open |
 | [#16566](https://github.com/react/react/issues/16566) | [Chrome, not Firefox] onMouseEnter is missing if what was under the mouse is removed. | 2 | 3 | Fixed in [`e63eebd`](https://github.com/sebmck/react/commit/e63eebdfb6) |
 | [#12073](https://github.com/react/react/issues/12073) | Notes for React Native's new renderer: event handlers are updated while rendering, not in the commit. | 2 | 3 | Open |
 | [#6951](https://github.com/react/react/issues/6951) | [Firefox only] A controlled select with multiple needs two clicks if onFocus sets state. | 2 | 3 | Fixed in [`f788b6e`](https://github.com/sebmck/react/commit/f788b6eafa) |
-| [#15019](https://github.com/react/react/issues/15019) | The browser froze if React.lazy resolved to undefined. | 1 | 1 | Open |
+| [#15019](https://github.com/react/react/issues/15019) | The browser froze if React.lazy resolved to undefined. | 1 | 1 | Can't be shown anymore, also with React today. It loads once and throws one error |
 | [#22650](https://github.com/react/react/issues/22650) | An error in an effect cleanup during unmount of a test renderer root logs an internal React error. | 1 | 2 | Open |
 | [#18434](https://github.com/react/react/issues/18434) | A backwards SuspenseList without a tail waits for the rows at the top. | 1 | 2 | Open |
 | [#13876](https://github.com/react/react/issues/13876) | [Safari only, old Edge too] Changing defaultChecked also changes the checkbox. | 1 | 2 | Open |
