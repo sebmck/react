@@ -1691,7 +1691,7 @@ function completeRootWhenReady(
     // transaction, so it track state in its own module scope.
     // This will also track any newly added or appearing ViewTransition
     // components for the purposes of forming pairs.
-    if (mayHaveToWait || mayAnimateCommit(finishedWork, lanes)) {
+    if (mayHaveToWait || mayAnimateCommit(root, lanes)) {
       mayHaveToWait = true;
       accumulateSuspenseyCommit(finishedWork, lanes, suspendedState);
     }
@@ -4323,7 +4323,7 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
-  setCanAnimateCommit(mayAnimateCommit(finishedWork, lanes));
+  setCanAnimateCommit(mayAnimateCommit(root, lanes));
   // Read the Transition Types for this commit before the root releases its
   // finished lanes below.
   pendingTransitionTypes = canAnimateCommit

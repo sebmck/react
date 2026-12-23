@@ -711,6 +711,25 @@ function createOffscreenInstance(
   };
 }
 
+// Whether passive effects in here will be connected, if this is inside of a tree that's hidden.
+// That's also what a tree counts as while it renders to appear again. And if something
+// suspends, what's behind its fallback keeps the effects that it has.
+function willConnectPassiveEffects(fiber: Fiber): boolean {
+  let parent = fiber.return;
+  while (parent !== null) {
+    if (parent.tag === OffscreenComponent && parent.memoizedState !== null) {
+      const instance: OffscreenInstance = parent.stateNode;
+      return (
+        parent.return !== null &&
+        parent.return.tag === SuspenseComponent &&
+        (instance._visibility & OffscreenPassiveEffectsConnected) !== 0
+      );
+    }
+    parent = parent.return;
+  }
+  return true;
+}
+
 function updateOffscreenComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -730,7 +749,9 @@ function updateOffscreenComponent(
     // can't wait for the first passive effects of the tree, because nothing visits
     // it until it has some, and by then it's too late to tell an update from a tree
     // that appears.
-    const isConnected = nextProps.mode !== 'hidden' && !isCurrentTreeHidden();
+    const isConnected =
+      nextProps.mode !== 'hidden' &&
+      (!isCurrentTreeHidden() || willConnectPassiveEffects(workInProgress));
     workInProgress.stateNode = createOffscreenInstance(
       isConnected
         ? OffscreenVisible | OffscreenPassiveEffectsConnected

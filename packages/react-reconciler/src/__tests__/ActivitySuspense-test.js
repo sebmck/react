@@ -1868,4 +1868,72 @@ describe('Activity Suspense', () => {
       </>,
     );
   });
+
+  // While a boundary shows its content again, that still counts as hidden. What's new in there
+  // has no passive effects yet, so nothing visits it to connect them.
+  it.each(['Activity', 'Suspense'])(
+    'connects effects that mount in a new %s of content that appears again',
+    async type => {
+      let setState;
+      let setHasEffect;
+      const never = new Promise(() => {});
+      function Effect() {
+        useEffect(() => {
+          Scheduler.log('Mount');
+          return () => Scheduler.log('Unmount');
+        }, []);
+        return null;
+      }
+      function Late() {
+        const [hasEffect, _setHasEffect] = useState(false);
+        setHasEffect = _setHasEffect;
+        return <div>{hasEffect ? <Effect /> : null}</div>;
+      }
+      function Wait() {
+        return use(never);
+      }
+      function Inner() {
+        const [state, _setState] = useState('visible');
+        setState = _setState;
+        return type === 'Activity' ? (
+          <Activity mode={state}>
+            <Late />
+          </Activity>
+        ) : (
+          <Suspense fallback="Loading">
+            <Late />
+            {state === 'suspended' ? <Wait /> : null}
+          </Suspense>
+        );
+      }
+      function App({step}) {
+        return (
+          <Suspense fallback="Loading">
+            <div>{step === 2 ? <Inner /> : null}</div>
+            {step === 1 ? <Wait /> : null}
+          </Suspense>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App step={0} />));
+      await act(() => root.render(<App step={1} />));
+      await act(() => root.render(<App step={2} />));
+      await act(() => setHasEffect(true));
+      assertLog(['Mount']);
+
+      if (type === 'Activity') {
+        await act(() => setState('hidden'));
+        assertLog(['Unmount']);
+        await act(() => setState('visible'));
+        assertLog(['Mount']);
+      } else {
+        // Suspense keeps passive effects.
+        await act(() => setState('suspended'));
+        await act(() => setState('visible'));
+        assertLog([]);
+      }
+      await act(() => root.render(null));
+      assertLog(['Unmount']);
+    },
+  );
 });
