@@ -219,6 +219,7 @@ function main() {
         path.join(resultFolder, COMMIT_FILE),
         commit === undefined ? `${version} with changes` : version
       );
+      console.log(`Made a build of the ${CHANNEL} channel: ${resultFolder}`);
     }
   );
 }

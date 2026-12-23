@@ -60,6 +60,7 @@ const {
   findSmallest,
   describe,
 } = require('./src/compare-with-today');
+const {checkChannels} = require('./builds');
 const {checkLoadedFiles} = require('./src/loaded-files');
 
 const FOLDER = path.join(__dirname, 'searches');
@@ -252,6 +253,7 @@ function printWrong(results, shown) {
 
 async function compareBuilds(names, folders) {
   const start = Date.now();
+  checkChannels(folders);
   checkLoadedFiles(await loadVersions(folders));
   const all = await runSearches(names, folders, getDefaultCount);
   const shown = Number(process.env.SHOW || 2);

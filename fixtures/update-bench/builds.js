@@ -28,9 +28,35 @@ function findCommit(root) {
   );
 }
 
+// The version says it: experimental, or canary for what npm gets as the next stable one.
+function findChannel(root) {
+  const folder = path.join(root, 'react/cjs');
+  const file = fs
+    .readdirSync(folder)
+    .find(name => /^react\.(production|development)\.js$/.test(name));
+  const code = fs.readFileSync(path.join(folder, file), 'utf8');
+  return /["']\d+\.\d+\.\d+-experimental-/.test(code)
+    ? 'experimental'
+    : 'stable';
+}
+
+// The experimental channel has more code, so comparing it with a stable build shows
+// differences that aren't ours. MIXED_CHANNELS=1 is for who wants that.
+function checkChannels(folders) {
+  const channels = folders.map(findChannel);
+  if (new Set(channels).size > 1 && process.env.MIXED_CHANNELS !== '1') {
+    console.error(
+      'These builds are from different channels, so they cannot be compared:\n' +
+        folders.map((folder, i) => `  ${channels[i]}: ${folder}\n`).join('') +
+        'build.js makes a stable one with CHANNEL=stable. MIXED_CHANNELS=1 compares them anyway.'
+    );
+    process.exit(2);
+  }
+}
+
 // Each argument is a folder that has react, react-dom and scheduler in it.
 function findBuilds(folders, {allowFastBuilds = false} = {}) {
-  return folders.map(folder => {
+  const builds = folders.map(folder => {
     const given = path.resolve(folder);
     // Bundlers follow links in some imports. If the folder is a link, like /tmp on a
     // Mac, an app would get two copies of React.
@@ -47,8 +73,15 @@ function findBuilds(folders, {allowFastBuilds = false} = {}) {
       );
       process.exit(2);
     }
-    return {name: path.basename(given), root, commit: findCommit(root)};
+    return {
+      name: path.basename(given),
+      root,
+      commit: findCommit(root),
+      channel: findChannel(root),
+    };
   });
+  checkChannels(builds.map(({root}) => root));
+  return builds;
 }
 
 // Finds the file that a bundler gets for an import. It's not the same as in Node,
@@ -304,6 +337,7 @@ function saveRuns(label, builds, runs) {
 }
 
 module.exports = {
+  checkChannels,
   STRICT,
   UNCLEAR,
   addCopy,

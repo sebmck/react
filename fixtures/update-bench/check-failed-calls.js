@@ -23,6 +23,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const {checkChannels} = require('./builds');
 const {JSDOM, VirtualConsole} = require('jsdom');
 const {loadVersion, installGlobals} = require('./src/compare-runs');
 
@@ -362,6 +363,7 @@ async function main() {
 
   // An error that nobody catches is one of those that this is for.
   process.on('uncaughtException', () => {});
+  checkChannels(folders);
   const results = [];
   for (const folder of folders) {
     const name = path.basename(folder);

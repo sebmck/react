@@ -38,7 +38,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const esbuild = require('esbuild');
-const {findBuilds, launchBrowser} = require('./builds');
+const {checkChannels, findBuilds, launchBrowser} = require('./builds');
 const {
   findDifference,
   loadVersion,
@@ -235,6 +235,7 @@ const getBrowsers = () =>
   (process.env.BROWSERS || 'chromium,firefox,webkit').split(',');
 
 async function compareBuilds(folders) {
+  checkChannels(folders);
   const versions = [
     await loadBuild('a', folders[0]),
     await loadBuild('b', folders[1]),

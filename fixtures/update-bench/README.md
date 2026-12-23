@@ -20,7 +20,7 @@ yarn build-react /tmp/before main
 yarn build-react /tmp/after
 ```
 
-The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build with the runtime of Fast Refresh, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel.
+The first one builds a branch or commit, the second one your files as they are now. Both work in a temporary copy, so nothing in your checkout changes. `DEV=1` makes a development build with the runtime of Fast Refresh, and `SERVER=1` adds `react-dom/server`. `CHANNEL=stable` builds what npm has, instead of the experimental channel. The scripts only compare builds of the same channel.
 
 All builds remember each file that they compiled, in the temporary folder of the system. So with the files of an earlier build, only the changed ones are compiled again.
 
