@@ -136,9 +136,11 @@ function readSearches(output) {
         failures: fillUp(
           [
             ...readSeeds(output),
-            ...(output.match(
-              /^Seed \d+, build \w+, without comparing it:$/gm
-            ) ?? []),
+            ...[
+              ...output.matchAll(
+                /^(Seed \d+, build \w+, without comparing it):\n((?: .*\n)*)/gm
+              ),
+            ].map(([, title, details]) => describeFailure(title, details)),
           ],
           lines.reduce(
             (sum, [, , , different, wrong]) =>

@@ -163,6 +163,29 @@ for (const [title, failures, expected, isComplete = true] of [
   console.log('ok   failures without a fingerprint are always new');
 }
 
+// The same for what a search finds without comparing anything.
+{
+  const getSearch = message =>
+    getResult(
+      'searches-last',
+      'moves: 50 apps, 0 different, 1 wrong. x\n\n' +
+        `Seed 7, build b, without comparing it:\n${message}\nTook 1 seconds.\n`,
+      1,
+      FIFTY
+    );
+  const WRONG = '  Step 3: one value is shown as 0 and as 1\n';
+  const known = getSearch(WRONG);
+  accepted['searches-last'] = {[known.failures[0]]: 'It is known'};
+  check('a search finds something known', known, 'explained');
+  for (const [title, message] of [
+    ['something else', WRONG.replace('as 1', 'as 2')],
+    ['one more thing', WRONG + '  Step 4: it never ends\n'],
+    ['more than it prints', WRONG + '  (3 more lines)\n'],
+  ]) {
+    check(`a search finds ${title} in that app`, getSearch(message), 'failed');
+  }
+}
+
 // 2. The exit code.
 check(
   'an explained difference, but an effect was never cleaned up',

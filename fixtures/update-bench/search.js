@@ -212,9 +212,14 @@ function getDefaultCount(name) {
 function printWrong(results, shown) {
   for (const {seed, version, wrong} of results.slice(0, shown)) {
     console.log(`\nSeed ${seed}, build ${version}, without comparing it:`);
-    wrong.slice(0, 5).forEach(({step, message}) => {
+    // The scorecard asks for all of it, so that it can tell if it's still the same.
+    const maxLines = Number(process.env.DIFF_LINES || 5);
+    wrong.slice(0, maxLines).forEach(({step, message}) => {
       console.log(`  Step ${step}: ${message}`);
     });
+    if (wrong.length > maxLines) {
+      console.log(`  (${wrong.length - maxLines} more lines)`);
+    }
   }
   if (results.length > shown) {
     console.log(`\n${results.length - shown} more are wrong.`);
