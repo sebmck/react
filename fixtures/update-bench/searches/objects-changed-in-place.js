@@ -7,8 +7,13 @@
 module.exports = {
   description:
     'objects that are changed in place, and elements in several places',
+  canAppFail: true,
   count: 1500,
   async run(page, random) {
+    if (page.isDevelopment) {
+      // React freezes them there, so nobody can change them.
+      return;
+    }
     const {React, ReactDOM} = page;
     const h = React.createElement;
     const pick = list => list[random(list.length)];

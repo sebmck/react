@@ -8,6 +8,8 @@ const {runPortals} = require('./portals');
 
 module.exports = {
   description: 'portals whose content is also changed by something else',
+  canAppFail: true,
+  isChangedOutside: true,
   count: 1500,
   run: (page, random) => runPortals(page, random, true),
 };

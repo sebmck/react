@@ -345,6 +345,7 @@ async function runPortals(page, random, isChangedOutside) {
 
 module.exports = {
   description: 'the document, namespace and place of what is in portals',
+  canAppFail: true,
   count: 1500,
   run: (page, random) => runPortals(page, random, false),
   runPortals,

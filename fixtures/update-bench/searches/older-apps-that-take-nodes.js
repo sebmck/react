@@ -7,6 +7,8 @@ const {runOlderApp} = require('./older-apps');
 
 module.exports = {
   description: 'older apps in which other code takes away what React created',
+  canAppFail: true,
+  isChangedOutside: true,
   count: 1000,
   run: (page, random) => runOlderApp(page, random, true),
 };

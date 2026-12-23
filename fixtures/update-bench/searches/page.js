@@ -4,6 +4,8 @@
 // what the page looks like after each step, and what was called until then.
 
 const {JSDOM} = require('jsdom');
+const errorCodes = require('../../../scripts/error-codes/codes.json');
+const {checkTree} = require('../src/check-tree');
 const {createClock, installGlobals} = require('../src/compare-runs');
 const {changeValue, findMissing, getSetters} = require('../src/final-check');
 
@@ -86,6 +88,9 @@ function createPage(version, options) {
     HTMLIFrameElement: window.HTMLIFrameElement,
     HTMLFormElement: window.HTMLFormElement,
     FormData: window.FormData,
+    getComputedStyle: window.getComputedStyle,
+    // jsdom doesn't have it, and React gives names to view transitions with it.
+    CSS: {escape: name => name},
     Node: window.Node,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
@@ -149,6 +154,7 @@ function createPage(version, options) {
   let effectCount = 0;
   let pauseCount = 0;
   let updateCount = 0;
+  let checkCount = 0;
   // What `rendered` has logged. Another version can call components more or less often.
   let renders = [];
   // How much was called before each commit was done, except for its passive effects.
@@ -176,6 +182,9 @@ function createPage(version, options) {
 
     // Something of the app was called.
     log(name) {
+      if (isOwnError(name, options.canAppFail)) {
+        page.fail(`React failed: ${name}`);
+      }
       // An app can go on forever, for example if two components always update each other.
       if (calls.length < 1000) {
         calls.push(name);
@@ -382,6 +391,17 @@ function createPage(version, options) {
       await page.comeToRest();
     },
 
+    // Each step does this already.
+    checkTrees() {
+      for (const container of [document, ...containers]) {
+        const messages = checkTree(container, options.isChangedOutside);
+        if (messages !== null) {
+          checkCount++;
+          messages.forEach(message => page.fail(`React's tree: ${message}`));
+        }
+      }
+    },
+
     step(description) {
       for (const container of containers) {
         if (!container.isConnected) {
@@ -389,6 +409,7 @@ function createPage(version, options) {
           document.documentElement.append(container);
         }
       }
+      page.checkTrees();
       const missing = [document, ...containers].flatMap(findMissing);
       if (missing.length > 0) {
         page.fail(`React forgot something in its tree: ${missing[0]}`);
@@ -414,6 +435,7 @@ function createPage(version, options) {
   return {
     page,
     keys,
+    getCheckCount: () => checkCount,
     // The page can look right although React's tree isn't. Then something of this is missing.
     async checkEverything() {
       const finish = async description => {
@@ -498,10 +520,14 @@ function createPage(version, options) {
 
 // Runs a random app of a search. Returns its steps, and what's wrong without comparing it.
 async function runApp(search, version, random, options) {
-  const {page, keys, checkEverything, unmount, restoreGlobals} = createPage(
-    version,
-    options
-  );
+  const {page, keys, checkEverything, unmount, restoreGlobals, getCheckCount} =
+    createPage(version, {
+      ...options,
+      // Code of the app reads what isn't there, or jsdom doesn't have something.
+      canAppFail: search.canAppFail,
+      // Something else moves or removes what React made, so the page isn't like its tree.
+      isChangedOutside: search.isChangedOutside,
+    });
   try {
     await search.run(page, random);
     await checkEverything();
@@ -514,9 +540,23 @@ async function runApp(search, version, random, options) {
   return {
     steps: page.steps,
     wrong: page.wrong,
+    checkCount: getCheckCount(),
     keys,
     exportNames: Object.keys(page.React),
   };
+}
+
+// React has messages for mistakes of the app, and for its own. Production builds only have the
+// number of one. Code of it that fails has none, but looks like code of an app that does.
+function isOwnError(message, canAppFail) {
+  const [, code] = /Minified React error #(\d+)/.exec(message) ?? [];
+  return (
+    /bug in React/.test(code === undefined ? message : errorCodes[code]) ||
+    (!canAppFail &&
+      /Cannot (read|set) propert|is not a function|is not iterable/.test(
+        message
+      ))
+  );
 }
 
 module.exports = {runApp};

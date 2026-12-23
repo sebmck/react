@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPermanentTree.js b/packages/react-reconciler/src/ReactFiberPermanentTree.js
+index 088bdbcf2e..9e58559057 100644
+--- a/packages/react-reconciler/src/ReactFiberPermanentTree.js
++++ b/packages/react-reconciler/src/ReactFiberPermanentTree.js
+@@ -234,7 +234,6 @@ function settleChildren(
+     if (childPermanent !== null) {
+       kept = childPermanent;
+       settle(child, childPermanent, depth);
+-      kept.index = child.index;
+     }
+     kept.return = permanent;
+     if (previous === null) {

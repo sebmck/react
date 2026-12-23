@@ -13,6 +13,7 @@ const NEVER = 99;
 
 module.exports = {
   description: 'portals and hidden texts on translated pages',
+  isChangedOutside: true,
   count: 600,
   async run(page, random) {
     const {React, ReactDOM, document} = page;
@@ -172,6 +173,7 @@ module.exports = {
           promises.forEach(({resolve}) => resolve());
         }
         await page.settle();
+        page.checkTrees();
         pages.push(read());
         if (isTranslatedAfter) {
           translateAll();

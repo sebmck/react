@@ -29,30 +29,30 @@ function createRandom(seed) {
 
 // Puts one build into a single script. Running that gives a fresh copy of React,
 // so each app starts without anything from the one before.
-async function loadVersion(name, folder, isDevelopment = false) {
+async function loadVersion(name, givenFolder, isDevelopment = false) {
+  // The real one, because that's what esbuild says for each file.
+  const folder = fs.realpathSync(givenFolder);
   const result = await esbuild.build({
     stdin: {
-      contents: `// Each commit calls this last, except for passive effects.
+      contents: `import * as React from 'react';
+      import * as ReactDOM from 'react-dom';
+      import * as ReactDOMClient from 'react-dom/client';
       const Scheduler = require('scheduler');
+      // Each commit calls this last, except for passive effects.
       const {unstable_requestPaint: requestPaint} = Scheduler;
       Scheduler.unstable_requestPaint = () => {
         globalThis.onReactCommit?.();
         requestPaint();
       };
-      module.exports = {
-        React: require('react'),
-        ReactDOM: require('react-dom'),
-        ReactDOMClient: require('react-dom/client'),
-        Scheduler: require('scheduler'),
-      };`,
+      export {React, ReactDOM, ReactDOMClient, Scheduler};`,
       resolveDir: folder,
     },
-    // React DOM requires these too, and has to get the same ones.
-    alias: {
-      react: path.join(folder, 'react'),
-      'react-dom': path.join(folder, 'react-dom'),
-      scheduler: path.join(folder, 'scheduler/unstable_mock.js'),
-    },
+    // Like in node_modules, so that this gets the files that apps get with a bundler. That's
+    // ES modules, and CommonJS for React today.
+    nodePaths: [folder],
+    conditions: ['module', isDevelopment ? 'development' : 'production'],
+    // React DOM requires this too, and has to get the same one.
+    alias: {scheduler: path.join(folder, 'scheduler/unstable_mock.js')},
     define: {
       'process.env.NODE_ENV': isDevelopment ? '"development"' : '"production"',
     },
@@ -62,7 +62,17 @@ async function loadVersion(name, folder, isDevelopment = false) {
     format: 'iife',
     globalName: 'version',
   });
-  const code = result.outputFiles[0].text + '\nreturn version;';
+  // Another React could be in a node_modules above the build.
+  for (const input in result.metafile.inputs) {
+    if (
+      input !== '<stdin>' &&
+      !path.resolve(input).startsWith(folder + path.sep)
+    ) {
+      throw new Error(`${input} isn't in ${folder}, but it was loaded.`);
+    }
+  }
+  // Apps always run ES modules in strict mode.
+  const code = `'use strict';\n${result.outputFiles[0].text}\nreturn version;`;
   return {
     name,
     folder,

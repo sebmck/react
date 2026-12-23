@@ -52,6 +52,7 @@ const canStayTheSame = [
 
 module.exports = {
   description: 'arrays of children that are changed in place',
+  canAppFail: true,
   count: 1500,
   async run(page, random) {
     const {React, ReactDOM, document} = page;
