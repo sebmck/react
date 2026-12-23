@@ -403,29 +403,44 @@ function addToTreeDuration(
   }
 }
 
-// By parent, the child that's before the last one that was added or removed. They're in
-// order, so a long list isn't searched from the start each time. What's inside of its
-// children is added and removed in between. In a short list, searching is faster.
+// The child before the last one that was added or removed, and its parent. They're in order,
+// so a list isn't searched from the start each time.
+let lastParent: Fiber | null = null;
+let lastBefore: Fiber | null = null;
+// The same for the other parents, because what's inside of the children is added and removed
+// in between. In a short list, searching is faster.
 const previousChildren: Map<Fiber, Fiber> = new Map();
 const LONG_LIST = 8;
 
 function getChildBefore(parent: Fiber, index: number): Fiber | null {
-  let before = null;
-  if (index > LONG_LIST) {
-    const previous = previousChildren.get(parent);
-    if (previous !== undefined && previous.index < index) {
-      before = previous;
+  if (parent !== lastParent) {
+    if (
+      lastParent !== null &&
+      lastBefore !== null &&
+      lastBefore.index >= LONG_LIST
+    ) {
+      previousChildren.set(lastParent, lastBefore);
     }
+    lastParent = parent;
+    lastBefore =
+      index > LONG_LIST ? previousChildren.get(parent) || null : null;
   }
+  let before =
+    lastBefore !== null && lastBefore.index < index ? lastBefore : null;
   let child = before !== null ? before.sibling : parent.child;
   while (child !== null && child.index < index) {
     before = child;
     child = child.sibling;
   }
-  if (before !== null && index > LONG_LIST) {
-    previousChildren.set(parent, before);
-  }
+  lastBefore = before;
   return before;
+}
+
+function forgetPreviousChildren(): void {
+  lastParent = lastBefore = null;
+  if (previousChildren.size !== 0) {
+    previousChildren.clear();
+  }
 }
 
 function commitRemoved(removed: Fiber, finishedWork: Fiber): void {
@@ -491,6 +506,9 @@ function commitOrder(order: Array<any>): void {
     previous = child;
   }
   (previous as any).sibling = null;
+  if (lastParent === parent) {
+    lastParent = lastBefore = null;
+  }
   previousChildren.delete(parent);
 }
 
@@ -556,8 +574,8 @@ export function commitDirectUpdates(
     update = update.next;
   }
   // What was just added has no list, and comes here too.
-  if (first !== null && update === null && previousChildren.size !== 0) {
-    previousChildren.clear();
+  if (first !== null && update === null) {
+    forgetPreviousChildren();
   }
   return update;
 }
@@ -826,6 +844,7 @@ function getInsertionPoint(finishedWork: Fiber): ?Instance {
 
 // Called when everything is inserted. Some may be left if an effect threw.
 export function resetInsertionPoints(): void {
+  forgetPreviousChildren();
   if (nextInsertions.length !== 0) {
     nextInsertions.length = 0;
   }

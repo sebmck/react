@@ -194,18 +194,17 @@ export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
   }
   let count = 0;
   for (const name in nextProps) {
-    if (
-      name !== 'children' &&
-      name !== 'ref' &&
-      hasOwnProperty.call(nextProps, name)
-    ) {
-      if (
-        !is(prevProps[name], nextProps[name]) ||
-        !hasOwnProperty.call(prevProps, name)
-      ) {
+    if (name !== 'children' && name !== 'ref') {
+      // Whether it's its own only matters if it's the same, so this comes first.
+      if (!is(prevProps[name], nextProps[name])) {
         return false;
       }
-      count++;
+      if (hasOwnProperty.call(nextProps, name)) {
+        if (!hasOwnProperty.call(prevProps, name)) {
+          return false;
+        }
+        count++;
+      }
     }
   }
   for (const name in prevProps) {
@@ -1217,9 +1216,11 @@ function matchChildren(
     }
     return [];
   }
-  const existing: Map<string | number, Fiber> = new Map();
+  // Before the first children, there's nothing to find either.
+  const existing: Map<string | number, Fiber> | null =
+    firstChild !== null ? new Map() : null;
   let child = firstChild;
-  while (child !== null) {
+  while (existing !== null && child !== null) {
     if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
       return null;
     }
@@ -1248,8 +1249,9 @@ function matchChildren(
     if (!hasNoNode(nextChild)) {
       const key = isText(nextChild) ? null : nextChild.key;
       const place = getPlace(key, i);
-      const previous = existing.get(place);
+      const previous = existing !== null ? existing.get(place) : undefined;
       if (
+        existing !== null &&
         previous !== undefined &&
         isSameNode(previous, nextChild) &&
         // Unlike an element, a text is only the same if nothing was before it.
@@ -1290,7 +1292,8 @@ function matchChildren(
     matches.push(match);
   }
   // It has the order of the previous children.
-  const removed = Array.from(existing.values());
+  const removed: Array<Fiber> =
+    existing !== null ? Array.from(existing.values()) : [];
   for (let i = 0; i < removed.length; i++) {
     const {lanes, childLanes} = removed[i];
     if ((lanes | childLanes) !== NoLanes) {
