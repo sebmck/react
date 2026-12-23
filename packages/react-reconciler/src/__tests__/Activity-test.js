@@ -11,6 +11,7 @@ let useMemo;
 let startTransition;
 let waitForPaint;
 let waitFor;
+let waitForAll;
 let assertLog;
 let assertConsoleErrorDev;
 let Suspense;
@@ -35,6 +36,7 @@ describe('Activity', () => {
     const InternalTestUtils = require('internal-test-utils');
     waitForPaint = InternalTestUtils.waitForPaint;
     waitFor = InternalTestUtils.waitFor;
+    waitForAll = InternalTestUtils.waitForAll;
     assertLog = InternalTestUtils.assertLog;
     assertConsoleErrorDev = InternalTestUtils.assertConsoleErrorDev;
   });
@@ -1663,5 +1665,61 @@ describe('Activity', () => {
     assertLog(['mount B']);
     await act(() => root.render(null));
     assertLog(['unmount A', 'unmount B']);
+  });
+
+  // While the boundary waits, the hidden counter can still have the old number, see
+  // "Differences from React today" in BRANCH.md. Nobody may ever see that.
+  it('shows an update of hidden content at once when it is shown, although something next to it waits', async () => {
+    let setMode;
+    let setCount;
+    let setPromise;
+    function Counter() {
+      const [count, set] = useState(0);
+      setCount = set;
+      return <span>{count}</span>;
+    }
+    function Data({promise}) {
+      return <b>{promise === null ? 'data' : React.use(promise)}</b>;
+    }
+    function App() {
+      const [mode, _setMode] = useState('visible');
+      const [promise, _setPromise] = useState(null);
+      setMode = _setMode;
+      setPromise = _setPromise;
+      return (
+        <>
+          <Activity mode={mode}>
+            <Counter />
+          </Activity>
+          <Suspense fallback="Loading">
+            <Data promise={promise} />
+          </Suspense>
+        </>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <span>0</span>
+        <b>data</b>
+      </>,
+    );
+
+    ReactNoop.flushSync(() => setPromise(new Promise(() => {})));
+    await waitForAll([]);
+    startTransition(() => setMode('hidden'));
+    await waitForAll([]);
+    startTransition(() => setCount(1));
+    await waitForAll([]);
+
+    ReactNoop.flushSync(() => setMode('visible'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <span>1</span>
+        <b hidden={true}>data</b>
+        Loading
+      </>,
+    );
   });
 });
