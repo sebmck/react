@@ -444,6 +444,8 @@ Most of what's slower above takes microseconds, so we also measured four apps: r
 
 ### In each browser
 
+**These graphs leave out what's slower.** They only have 9 cases, all with long lists or thousands of components, which is what this branch is best at. The small updates, clicks and keys that [take up to 1.5x as long in Firefox](#known-gaps) aren't in them, and the numbers are from an older version. We're measuring everything from the graphs above in all three browsers, and this gets replaced.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
   <img alt="This branch compared to React today in Google Chrome, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
