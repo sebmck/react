@@ -695,6 +695,7 @@ function shouldPauseComparing(): boolean {
   return false;
 }
 
+/** @noinline */
 function updateElement(
   fiber: Fiber,
   prevProps: any,
@@ -896,6 +897,7 @@ function updateMemo(
 }
 
 // The components inside of it read the value while they render here.
+/** @noinline */
 function updateProvider(
   fiber: Fiber,
   prevProps: any,
@@ -931,6 +933,7 @@ function showsContent(boundary: Fiber): boolean {
 
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
 // something may, it has a fiber to show its fallback.
+/** @noinline */
 function updateBoundary(
   fiber: Fiber,
   prevProps: any,
@@ -1182,6 +1185,7 @@ const MAX_ADDED_AT_ONCE = 20;
 // that are new. What's removed goes in the list before anything in the others
 // does, and after that, what has another index now. Returns null if something can only
 // be added, removed or moved with a fiber.
+/** @noinline */
 function matchChildren(
   parent: Fiber,
   nextChildren: Array<any>,
@@ -1408,6 +1412,7 @@ function getContextToAdd(parent: Fiber): HostContext | null {
 
 // Creates a new child, and adds it to the page when this commits. Returns false if that
 // failed, or has to wait. Then it's created again with a fiber around it.
+/** @noinline */
 function addChild(parent: Fiber, nextChild: any, index: number): boolean {
   // It waits if one of the children before it needs a fiber.
   if (!canRenderNow || shouldPauseRender()) {
