@@ -1126,4 +1126,48 @@ describe('ReactDOMServerHydration', () => {
     );
     expect(loadedAgain).toEqual([['failed', 'http://localhost/a.png']]);
   });
+
+  it('#25038: removes the HTML if the app renders nothing', async () => {
+    const App = ({isEmpty}) => (isEmpty ? null : <p>new</p>);
+    async function hydrate(html, element = <App isEmpty={true} />) {
+      const container = document.createElement('div');
+      container.innerHTML = html;
+      const errors = [];
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, element, {
+          onRecoverableError: error => errors.push(error.message),
+        });
+      });
+      return {container, errors, root};
+    }
+    const {container, errors, root} = await hydrate('<p>old</p>');
+    expect(container.innerHTML).toBe('');
+    expect(errors.length).toBe(1);
+    // The second one is for builds.
+    expect(errors[0]).toMatch(/didn't match the client|error #418/);
+    await act(() => root.render(<App isEmpty={false} />));
+    expect(container.innerHTML).toBe('<p>new</p>');
+
+    // Text, and a boundary.
+    const contents = ['old', '<!--$--><p>old</p><!--/$-->'];
+    for (let i = 0; i < contents.length; i++) {
+      const removed = await hydrate(contents[i]);
+      expect(removed.container.innerHTML).toBe('');
+      expect(removed.errors.length).toBe(1);
+    }
+
+    // Nothing in these could have come from the app.
+    const others = ['', '\n  ', '<script></script>'];
+    for (let i = 0; i < others.length; i++) {
+      const kept = await hydrate(others[i]);
+      expect(kept.container.innerHTML).toBe(others[i]);
+      expect(kept.errors).toEqual([]);
+    }
+
+    // If something hydrated, what comes after it stays, as before.
+    const result = await hydrate('<p>new</p><i>other</i>', <App />);
+    expect(result.container.innerHTML).toBe('<p>new</p><i>other</i>');
+    expect(result.errors).toEqual([]);
+  });
 });

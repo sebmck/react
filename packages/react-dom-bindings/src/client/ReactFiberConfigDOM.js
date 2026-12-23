@@ -4401,6 +4401,37 @@ export function flushHydrationEvents(): void {
 }
 
 /** @noinline */
+// Whether a container has content from the server, and nothing in it was hydrated. In the
+// document and its <body>, that can be from someone else.
+export function isUnhydratedContainer(
+  container: Container,
+  instance: HydratableInstance,
+): boolean {
+  if (
+    container.nodeType !== ELEMENT_NODE ||
+    /^(HTML|HEAD|BODY)$/.test(container.nodeName) ||
+    instance !== getFirstHydratableChildWithinContainer(container)
+  ) {
+    return false;
+  }
+  let node: null | HydratableInstance = instance;
+  while (node !== null) {
+    const nodeType = node.nodeType;
+    if (
+      nodeType === ELEMENT_NODE
+        ? // These don't show anything, and React also adds some of them.
+          !/^(SCRIPT|STYLE|LINK|META|TITLE|TEMPLATE)$/i.test(node.nodeName)
+        : nodeType === TEXT_NODE
+          ? (node as any).data.trim() !== ''
+          : isHydrationBoundaryStart(node)
+    ) {
+      return true;
+    }
+    node = getNextHydratableSibling(node);
+  }
+  return false;
+}
+
 export function shouldDeleteUnhydratedTailInstances(
   parentType: mixed,
   tailInstance: HydratableInstance,

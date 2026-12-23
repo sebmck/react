@@ -255,6 +255,7 @@ export const hideDehydratedBoundary = $$$config.hideDehydratedBoundary;
 export const unhideDehydratedBoundary = $$$config.unhideDehydratedBoundary;
 export const shouldDeleteUnhydratedTailInstances =
   $$$config.shouldDeleteUnhydratedTailInstances;
+export const isUnhydratedContainer = $$$config.isUnhydratedContainer;
 export const diffHydratedPropsForDevWarnings =
   $$$config.diffHydratedPropsForDevWarnings;
 export const diffHydratedTextForDevWarnings =

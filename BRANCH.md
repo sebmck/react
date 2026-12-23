@@ -458,6 +458,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If an object without a prototype is passed to a Server Function, it throws. Editors like Tiptap make such objects | With temporary references, which Next.js always uses, the server gets something that it can't read, and saving it loses the data without an error | Copy it first, for example with `{...object}` |
 | If a property of a custom element has no setter, such as `form` in many of them, React sets the attribute | It throws, and the page is gone if there's no error boundary | Nothing |
 | If an image failed before React was there, and it has `onError`, React loads it once more, so that `onError` runs | `onError` never runs, and the broken image stays | Nothing. If the server doesn't have it, it gets one more request |
+| If the server sent HTML and the app renders nothing in the browser, the HTML is removed, and `onRecoverableError` gets the mismatch. Not if the root is the document or its `<body>` | The HTML stays for good, but nothing in it works, and there's no error. What the app shows later comes after it, so the page is there twice | If the app shows nothing at first, for example while it checks who's signed in, render the same on the server |
 
 **Builds**
 

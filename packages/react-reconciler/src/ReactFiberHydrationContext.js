@@ -61,6 +61,7 @@ import {
   getNextHydratableInstanceAfterActivityInstance,
   getNextHydratableInstanceAfterSuspenseInstance,
   shouldDeleteUnhydratedTailInstances,
+  isUnhydratedContainer,
   resolveSingletonInstance,
   canHydrateInstance,
   canHydrateTextInstance,
@@ -77,7 +78,7 @@ import {
   getSuspendedTreeContext,
   restoreSuspendedTreeContext,
 } from './ReactFiberTreeContext';
-import {queueRecoverableErrors} from './ReactFiberWorkLoop';
+import {queueRecoverableErrors, renderDidError} from './ReactFiberWorkLoop';
 import {getRootHostContainer, getHostContext} from './ReactFiberHostContext';
 import {describeDiff} from './ReactFiberHydrationDiffs';
 import {runWithFiberInDEV} from './ReactCurrentFiber';
@@ -354,7 +355,11 @@ function suspendIfHTMLIsLoading(fiber: Fiber, fromText: boolean): void {
 
 function throwOnHydrationMismatch(fiber: Fiber, fromText: boolean = false) {
   suspendIfHTMLIsLoading(fiber, fromText);
+  queueHydrationMismatch(fiber, fromText);
+  throw HydrationMismatchException;
+}
 
+function queueHydrationMismatch(fiber: Fiber, fromText: boolean): void {
   let diff = '';
   if (__DEV__) {
     // Consume the diff root for this mismatch.
@@ -381,7 +386,6 @@ function throwOnHydrationMismatch(fiber: Fiber, fromText: boolean = false) {
       diff,
   );
   queueHydrationError(createCapturedValueAtFiber(error, fiber));
-  throw HydrationMismatchException;
 }
 
 function claimHydratableSingleton(fiber: Fiber): void {
@@ -652,6 +656,20 @@ function popHydrationParent(fiber: Fiber): boolean {
   }
 
   const tag = fiber.tag;
+
+  if (tag === HostRoot) {
+    const nextInstance = nextHydratableInstance;
+    if (
+      nextInstance !== null &&
+      isUnhydratedContainer(fiber.stateNode.containerInfo, nextInstance)
+    ) {
+      // The app rendered nothing. The HTML would stay, but nothing in it works. There's
+      // nothing above this that could catch an error, so the root begins again after this.
+      warnIfUnhydratedTailNodes(fiber);
+      queueHydrationMismatch(fiber, false);
+      renderDidError();
+    }
+  }
 
   if (supportsSingletons) {
     // With float we never clear the Root, or Singleton instances. We also do not clear Instances

@@ -252,7 +252,7 @@ module.exports = function (initModules) {
 
     // This gives us the resulting text content.
     const hydratedTextContent =
-      container.lastChild && container.lastChild.textContent;
+      (container.lastChild && container.lastChild.textContent) || '';
 
     // Next we render the element into a clean DOM node client side.
     let cleanContainer;

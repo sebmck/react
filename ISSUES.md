@@ -233,7 +233,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#34142](https://github.com/react/react/issues/34142) | Temporal objects cannot be passed to Client Components. | 3 | 2 | Open |
 | [#33341](https://github.com/react/react/issues/33341) | \<title>{name} \| Page\</title> gives an empty title, and on the client there's not even a warning. | 3 | 2 | Fixed in [`57bcdce`](https://github.com/sebmck/react/commit/57bcdce389) |
 | [#32251](https://github.com/react/react/issues/32251) | aria-disabled={true} on a custom element becomes an empty attribute, which doesn't mean true to screen readers. | 3 | 2 | Open |
-| [#25038](https://github.com/react/react/issues/25038) | If the root renders nothing but the server sent HTML, the HTML stays without an error. | 3 | 2 | Open |
+| [#25038](https://github.com/react/react/issues/25038) | If the root renders nothing but the server sent HTML, the HTML stays without an error. | 3 | 2 | Fixed |
 | [#24740](https://github.com/react/react/issues/24740) | hidden="until-found" is turned into a plain hidden attribute, so browser search can't find the content. | 3 | 2 | Open |
 | [#13651](https://github.com/react/react/issues/13651) | A number input keeps showing "01" if the state is the number 1. | 3 | 2 | Open |
 | [#13499](https://github.com/react/react/issues/13499) | Typing only "e" in a number input doesn't call onChange, and a controlled one shows it anyway. | 3 | 2 | Open |

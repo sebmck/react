@@ -60,6 +60,7 @@ export const clearSuspenseBoundaryFromContainer = shim;
 export const hideDehydratedBoundary = shim;
 export const unhideDehydratedBoundary = shim;
 export const shouldDeleteUnhydratedTailInstances = shim;
+export const isUnhydratedContainer = shim;
 export const diffHydratedPropsForDevWarnings = shim;
 export const diffHydratedTextForDevWarnings = shim;
 export const describeHydratableInstanceForDevWarnings = shim;
