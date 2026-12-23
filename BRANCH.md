@@ -611,9 +611,9 @@ Nothing should be slower than in React today, so this comes before everything el
 | --- | --- |
 | The first 500 small updates | 🔨 We compared every function that one update runs with a [tiny React](#-experiments). About a third of what ours does is for nothing, like asking whether something is paused, or setting up contexts for children that nobody visits. A prototype asks once at the start whether anything special is going on. With it, the first 500 updates with `flushSync` take 8 to 20% fewer instructions than in React today, instead of 13 to 24% more. It isn't correct in every case yet, and has no times |
 | Rows with their own comparison | 🧪 The fix makes them faster than today, and is being tested |
-| `Activity` and `Suspense` | 🔨 `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 33%. For `Suspense`, still 17% slower, we try to leave out a render that nobody needs |
+| `Activity` and `Suspense` | 🔨 `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 33%. For `Suspense`, we [leave out a render that nobody needs](https://github.com/sebmck/react/issues/15). After a warm-up it takes half the instructions of React today then, but the first 10 times still take 42% more. It isn't timed or merged yet |
 | Swap or move one of a few rows | 🔨 Moving rows without fibers works. Swapping two of 3 takes 11.2 µs instead of 11.8, and React today takes 10.6. With 100 rows it's 36 µs, and React today takes 44. Those have 8 µs of the benchmark itself in them |
-| `useTransition` and `startTransition` | 🔨 Each transition does the work for view transitions, even if the app has none. We're trying to leave that out |
+| `useTransition` and `startTransition` | 🧪 Each transition did the work for view transitions, even if the app has none. Without that, they take 7 to 8% fewer instructions than today after a warm-up, but still 14 to 20% more the first 500 times. It isn't timed yet, and waits for the smaller core |
 | A store or an own state in 10,000 components | 🔨 Being looked at. They're 8 to 9% slower |
 | Go to another page, and back | 🧪 The [smaller core](#in-progress) takes back two thirds of it. But a component that's added in a transition takes 57% more steps with it, so that has to be fixed first |
 | Lists in Firefox | ⚪ Between 6% faster and 6% slower in the newest timing. Using objects again between updates would help there, but makes Chrome slower |
@@ -742,7 +742,7 @@ Everything that an app could notice when it changes from React today to this bra
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
 | While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
-| `autoFocus` works on every element that can have the focus, like in HTML. The page can scroll to it | Only on buttons and fields | Remove `autoFocus` where you don't want it. A library that passes it on and handles it itself can get confused: React Aria's Picker doesn't give the focus back to its button. [We may take this back](https://github.com/sebmck/react/issues/8) |
+| `autoFocus` works on every element that can have the focus, like in HTML. That's [going back](https://github.com/sebmck/react/issues/8) to how React does it | Only on buttons and fields | Don't rely on it. Use a ref to focus another element |
 | An `<output>` with more than a text in it keeps its content when its form is reset. For that, it has an empty `form` attribute for a moment | Firefox and Safari replace the content with its text, and React can throw later | Nothing |
 | If someone types the same text again after a form was reset, `onChange` runs | It's lost | Nothing |
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
@@ -795,6 +795,9 @@ Don't change these without asking. If one changes, update it here.
 | Very old browsers aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. From reading the code, it needs at least Chrome 51, Edge 16, Firefox 49 or Safari 10.1, but we haven't tried those. React dropped Internet Explorer with version 18, but still has the code |
 | Everything that's only for Meta goes | This branch isn't built for their site and apps. The builds on npm don't change, and what everyone uses for React Native stays |
 | The old React Compiler and `eslint-plugin-react-hooks` aren't part of this repository | The new compiler [has its own](https://github.com/react/compiler). The plugin needs its source, and oxlint has the same rules built in |
+| React [leaves out the second render behind a `Suspense` fallback](https://github.com/sebmck/react/issues/15) if it can't start anything new | It's work that has no use. Tests that count renders get one less for each time something suspends |
+| `autoFocus` [only works on buttons and form fields](https://github.com/sebmck/react/issues/8), like in React today | On every element, it broke React Aria's Picker, and other libraries may pass it on too |
+| A transition that takes more than 5 seconds [is finished in one go](https://github.com/sebmck/react/issues/11), like in React today | It's rare, and the fix costs every app 0.24 KB |
 | Production builds [get short names](https://github.com/sebmck/react/issues/14) for internal fields, except 8 | Every app gets 1.4 KB smaller. Tools that read fibers in production break, but not react-three-fiber |
 | The action of a form in a portal [runs even if an outer form prevents its own](https://github.com/sebmck/react/issues/9) | What someone submitted is lost otherwise, without an error |
 | The fallback from the server [stays until the content is ready](https://github.com/sebmck/react/issues/10) | Spinners and skeletons start over otherwise |
