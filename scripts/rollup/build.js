@@ -499,6 +499,9 @@ function getPlugins(
           trailingComma: 'none',
           bracketSpacing: true,
         }),
+      // Prettier would remove the parentheses.
+      isBundleOfESModules(bundle, bundleType) &&
+        require('./plugins/start-functions-plugin').compileStartFunctionsEarly(),
       isBundleOfESModules(bundle, bundleType) && {
         name: 'exports-of-es-modules',
         renderChunk(source) {
