@@ -111,6 +111,33 @@ function getKind(problem) {
   );
 }
 
+function isInUnusedFallback(nodes, error, log) {
+  return nodes.some(
+    ({children, fallback}) =>
+      isInUnusedFallback(children, error, log) ||
+      (fallback &&
+        (isInUnusedFallback(fallback, error, log) ||
+          (hasNode(fallback, error) && !hasError(children, log))))
+  );
+}
+
+function hasNode(nodes, error) {
+  let result = false;
+  forEachNode(nodes, ({id}) => {
+    result = result || error === `error: ${id}`;
+  });
+  return result;
+}
+
+// A boundary in there shows its own fallback for an error.
+function hasError(nodes, log) {
+  return nodes.some(
+    ({id, kind, children}) =>
+      log.includes(`error: ${id}`) ||
+      (kind !== 'suspense' && hasError(children, log))
+  );
+}
+
 // Builds can do the same work in one step more or less. Then the parts of the page arrive
 // in another way, and it depends on that what an abort still reaches. So this compares the
 // finished pages, and only which callbacks ran.
@@ -118,7 +145,7 @@ function getKind(problem) {
 // Two builds of almost the same code do everything at the same time. With EXACT=1, all that
 // was sent has to be the same too, also if it was aborted: the HTML, the headers, and the
 // order of the callbacks.
-function findDifference(a, b) {
+function findDifference(a, b, tree) {
   if (process.env.EXACT === '1') {
     const exact = {
       HTML: ({run}) => run.partialHTML,
@@ -136,9 +163,18 @@ function findDifference(a, b) {
   if ([a, b].some(({run}) => run.wasCanceled || run.wasAborted)) {
     return null;
   }
+  // Once the content of a boundary is done, nobody sees its fallback anymore, and React
+  // doesn't render it to its end. React today sometimes does, and reports the errors in it.
+  const isUnseen = line =>
+    !b.run.log.includes(line) &&
+    isInUnusedFallback(tree.children, line, b.run.log);
   const texts = {
     page: result => String(result.finishedPage),
-    callbacks: result => [...result.run.log].sort().join('\n'),
+    callbacks: result =>
+      result.run.log
+        .filter(line => !isUnseen(line))
+        .sort()
+        .join('\n'),
   };
   for (const name in texts) {
     const [textA, textB] = [a, b].map(texts[name]);

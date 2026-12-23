@@ -389,7 +389,11 @@ async function main() {
         // Hooks fail after a nested render in React today.
         !hasKind(testCase.trees[i], 'nestedRender')
       ) {
-        const difference = findDifference(resultsA[i], resultsB[i]);
+        const difference = findDifference(
+          resultsA[i],
+          resultsB[i],
+          testCase.trees[i]
+        );
         if (difference !== null) {
           differences++;
           if (differences <= maxShown) {

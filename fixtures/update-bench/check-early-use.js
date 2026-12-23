@@ -581,8 +581,14 @@ async function main() {
           const runBoth = () =>
             Promise.all([run(kind, current, 0), run(kind, current, 1)]);
           let runs = await runBoth();
-          if (runs.some(([step]) => step.error?.includes(NOT_FINISHED))) {
-            // On a busy machine, that happens now and then. A page that hangs does it again.
+          // WebKit sometimes hangs when the mouse moves on a page that still loads, with any build.
+          // If React hangs, it does each time.
+          for (
+            let tries = 1;
+            tries < 5 &&
+            runs.some(([step]) => step.error?.includes(NOT_FINISHED));
+            tries++
+          ) {
             runs = await runBoth();
           }
           if (runs.some(([step]) => step.error?.includes(TOO_SLOW.message))) {
