@@ -1061,12 +1061,14 @@ This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-pat
 | Change a row in a portal. Like in a dialog | 1.40 µs | 0.80 µs | 🟢 75% faster |
 | Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 455 µs | 260 µs | 🟢 75% faster |
 | Change the selection in a page with 100 rows. Nothing in it listens | 0.35 µs | 0.15 µs | 🟢 2.3x faster |
-| Move the mouse in a page with 20 rows. With a handler | 15.3 µs | 5.45 µs | 🟢 2.8x faster |
-| Move the mouse in a page with 200 rows. With a handler | 17.1 µs | 5.85 µs | 🟢 2.9x faster |
+| Move the mouse in a page with 20 rows. Only React’s own part of it | 15.3 µs | 5.45 µs | 🟢 2.8x faster |
+| Move the mouse in a page with 200 rows. Only React’s own part of it | 17.1 µs | 5.85 µs | 🟢 2.9x faster |
 | An error in a transition. That was interrupted | 114 µs | 31.2 µs | 🟢 3.7x faster |
 | Change an unread context. Above 100 rows | 2.55 µs | 0.60 µs | 🟢 4.3x faster |
 
 This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
+
+**Moving the mouse takes much more than React's part.** The two rows above leave out what the browser needs, and a script sends the events. With a real mouse and the browser's work, each new element under it takes 105 to 132 µs in Chromium with release 26, and 153 to 161 with React today. So that's 1.2 to 1.5 times as fast, not 2.8. In Firefox, it's 171 to 205 instead of 216 to 225. If a script sends the events there and every element has `onMouseEnter`, release 26 is about 20% slower than React today. That's from 15 rounds in Chromium and 9 in Firefox on our server. We don't have numbers for Safari's engine yet.
 
 **An ordinary app on a slow processor: until people see it**
 
