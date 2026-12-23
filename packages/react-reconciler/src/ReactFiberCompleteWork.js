@@ -843,7 +843,7 @@ function bubbleDurationsOfPartialChildren(
       if (change === 1) {
         actualDuration += permanent.actualDuration as any;
         treeBaseDuration += duration;
-      } else {
+      } else if (change === 2) {
         treeBaseDuration -= duration;
       }
     }

@@ -1837,14 +1837,18 @@ export function forEachDirectUpdate(
     fiber: Fiber,
     nextProps: any,
     work: Fiber | null,
-    // Whether it was added or removed. Then the props are its parent instead.
-    change: 1 | 2 | null,
+    // Whether it was added (1) or removed (2), or if it's one of several children that have
+    // another order now (3). Then the props are its parent instead.
+    change: 1 | 2 | 3 | null,
   ) => void,
 ): void {
   let update = getFirstUpdate(finishedWork);
   for (; update !== null; update = update.next) {
     const {fiber, flags} = update;
     if ((flags & (IndexChange | Move)) !== NoFlags) {
+      if ((flags & IndexChange) !== NoFlags && (flags & Move) !== NoFlags) {
+        callback(fiber, fiber.return, null, 3);
+      }
       continue;
     }
     const change =
