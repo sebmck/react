@@ -271,7 +271,6 @@
     ],
     "createFiberFromTypeAndProps": [
       "createFiber",
-      "getHostContext",
       "isHostHoistableType",
       "isHostSingletonType"
     ],
@@ -738,7 +737,6 @@
       "pop"
     ],
     "prepareForCommit": [
-      "isEnabled",
       "setEnabled",
       "startCheckingTexts",
       "waitForFocusChange"
