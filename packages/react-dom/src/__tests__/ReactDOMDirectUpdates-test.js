@@ -4832,7 +4832,7 @@ describe('ReactDOMDirectUpdates', () => {
     expect(fibers).toBe(0);
   });
 
-  describe('removes something with a boundary in it', () => {
+  describe('removes something with a boundary or a portal in it', () => {
     let log;
     const Effects = ({name}) => {
       React.useInsertionEffect(() => () => log.push(`insertion ${name}`), []);
@@ -4921,6 +4921,38 @@ describe('ReactDOMDirectUpdates', () => {
       });
     });
 
+    it('a portal', async () => {
+      const outside = document.createElement('div');
+      const App = ({isOpen}) => (
+        <main>
+          <p>{String(isOpen)}</p>
+          {isOpen ? (
+            <section>
+              {ReactDOM.createPortal(
+                <div>
+                  <Effects name="a" />
+                  {ReactDOM.createPortal(<u>inner</u>, outside)}
+                </div>,
+                outside,
+              )}
+            </section>
+          ) : null}
+        </main>
+      );
+      await render(<App isOpen={true} />);
+      expect(outside.textContent).toBe('inner');
+      expect(outside.childNodes.length).toBe(2);
+      log = [];
+      expect(
+        await needsFiber(container.firstChild, () =>
+          render(<App isOpen={false} />),
+        ),
+      ).toBe(false);
+      expect(outside.innerHTML).toBe('');
+      expect(container.innerHTML).toBe('<main><p>false</p></main>');
+      expect(log).toEqual(['insertion a', 'layout a', 'ref a', 'effect a']);
+    });
+
     it('that waits, or that waited before', async () => {
       const first = createData();
       const App = ({isOpen, data}) => (
@@ -4962,7 +4994,7 @@ describe('ReactDOMDirectUpdates', () => {
     });
   });
 
-  describe('adds something with a boundary in it', () => {
+  describe('adds something with a boundary or a portal in it', () => {
     let log;
     let outside;
 
@@ -5013,6 +5045,40 @@ describe('ReactDOMDirectUpdates', () => {
           </React.Suspense>
         </React.Suspense>
       ),
+      'a portal': () => (
+        <>
+          <Effects name="a" />
+          {ReactDOM.createPortal(
+            <div>
+              <Effects name="b" />
+              <u>text</u>
+            </div>,
+            outside,
+          )}
+          <Effects name="c" />
+        </>
+      ),
+      'a portal with several children': () =>
+        ReactDOM.createPortal(
+          [<Effects key="a" name="a" />, 'text', <Effects key="b" name="b" />],
+          outside,
+        ),
+      'two portals with the same container': () => (
+        <>
+          {ReactDOM.createPortal(<Effects name="a" />, outside)}
+          {ReactDOM.createPortal(<Effects name="b" />, outside)}
+        </>
+      ),
+      'a portal in a boundary in a portal': () =>
+        ReactDOM.createPortal(
+          <div>
+            <React.Suspense fallback="waiting">
+              {ReactDOM.createPortal(<Effects name="a" />, outside)}
+              <Effects name="b" />
+            </React.Suspense>
+          </div>,
+          outside,
+        ),
     };
     Object.keys(parts).forEach(name => {
       it(`${name}, like when the page opens`, async () => {
@@ -5037,6 +5103,57 @@ describe('ReactDOMDirectUpdates', () => {
         expect(container.innerHTML).toBe('<main><p>false</p></main>');
         expect(outside.innerHTML).toBe('');
       });
+    });
+
+    it('a portal whose events and focus work', async () => {
+      const clicks = [];
+      const App = ({isOpen}) => (
+        <Toggle isOpen={isOpen}>
+          <div onClick={() => clicks.push('parent')}>
+            {ReactDOM.createPortal(
+              <form>
+                <input autoFocus={true} />
+                <button type="button" onClick={() => clicks.push('button')} />
+                <svg>
+                  <a />
+                </svg>
+              </form>,
+              outside,
+            )}
+          </div>
+        </Toggle>
+      );
+      await render(<App isOpen={false} />);
+      await render(<App isOpen={true} />);
+      expect(document.activeElement).toBe(outside.querySelector('input'));
+      expect(outside.querySelector('a').namespaceURI).toBe(
+        'http://www.w3.org/2000/svg',
+      );
+      await act(() => outside.querySelector('button').click());
+      expect(clicks).toEqual(['button', 'parent']);
+    });
+
+    it('a portal into something that it renders itself, and one in SVG', async () => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      const App = () => {
+        const [node, setNode] = React.useState(null);
+        return (
+          <main>
+            <p ref={setNode} />
+            {node !== null
+              ? ReactDOM.createPortal(<Effects name="a" />, node)
+              : null}
+            {node !== null ? ReactDOM.createPortal(<a>b</a>, svg) : null}
+            <b />
+          </main>
+        );
+      };
+      await render(<App />);
+      expect(container.innerHTML).toBe('<main><p><i>a</i></p><b></b></main>');
+      expect(svg.firstChild.namespaceURI).toBe(svg.namespaceURI);
+      await act(() => root.unmount());
+      expect(svg.childNodes.length).toBe(0);
+      root = ReactDOMClient.createRoot(container);
     });
 
     // @gate enableCPUSuspense

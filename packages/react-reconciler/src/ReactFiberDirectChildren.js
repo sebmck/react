@@ -15,7 +15,7 @@ import type {Flags} from './ReactFiberFlags';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
 
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
-import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
+import {REACT_ELEMENT_TYPE, REACT_PORTAL_TYPE} from 'shared/ReactSymbols';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 
@@ -37,6 +37,7 @@ import {
 import {
   createFiberFromElement,
   createFiberFromOffscreen,
+  createFiberFromPortal,
   createFiberFromText,
 } from './ReactFiber';
 import {
@@ -51,6 +52,7 @@ import {
   getChildHostContext,
   isHostHoistableType,
   maySuspendCommit,
+  preparePortalMount,
   shouldSetTextContent,
   supportsResources,
 } from './ReactFiberConfig';
@@ -59,6 +61,7 @@ import {
   NoFlags,
   PassiveStatic,
   Placement,
+  PortalStatic,
   Ref,
   RefStatic,
   StaticMask,
@@ -128,6 +131,7 @@ export function canRemoveTree(fiber: Fiber): boolean {
     case ForwardRef:
     case ClassComponent:
       break;
+    case HostPortal:
     case SuspenseComponent:
     case OffscreenComponent:
       if (
@@ -135,7 +139,7 @@ export function canRemoveTree(fiber: Fiber): boolean {
         // two pauses, and would need fibers in the end.
         canPauseRender() ||
         // It shows its fallback, or it's hidden.
-        fiber.memoizedState !== null
+        (fiber.tag !== HostPortal && fiber.memoizedState !== null)
       ) {
         return false;
       }
@@ -350,6 +354,32 @@ function mountRareNode(
   }
   const props = fiber.pendingProps;
   switch (fiber.tag) {
+    case HostPortal: {
+      const outside = replaceHostContainer(fiber);
+      try {
+        if (
+          !mountChildren(
+            fiber,
+            props,
+            getHostContext(),
+            getRootHostContainer(),
+            renderLanes,
+          )
+        ) {
+          return false;
+        }
+      } finally {
+        restoreHostContainer(outside);
+      }
+      // They aren't added together with what's around the portal.
+      let child = fiber.child;
+      while (child !== null) {
+        child.flags |= Placement;
+        child = child.sibling;
+      }
+      fiber.flags = PortalStatic;
+      return true;
+    }
     case SuspenseComponent: {
       if (!startsWithContent(fiber)) {
         return false;
@@ -405,6 +435,17 @@ function createInstancesOfChildren(
   fiber.subtreeFlags = subtreeFlags;
 }
 
+/** @noinline */
+function createInstancesInPortal(portal: Fiber): void {
+  const outside = replaceHostContainer(portal);
+  try {
+    createInstancesOfChildren(portal, getHostContext(), getRootHostContainer());
+  } finally {
+    restoreHostContainer(outside);
+  }
+  preparePortalMount(portal.stateNode.containerInfo);
+}
+
 function createInstances(
   fiber: Fiber,
   hostContext: HostContext,
@@ -417,6 +458,10 @@ function createInstances(
       hostContext,
       fiber,
     );
+    return;
+  }
+  if (fiber.tag === HostPortal) {
+    createInstancesInPortal(fiber);
     return;
   }
   const isElement = fiber.tag === HostComponent;
@@ -545,6 +590,8 @@ export function createDirectly(
       createFiberFromElement(nextChild, parent.mode, NoLanes);
     const ref = nextChild.props.ref;
     fiber.ref = ref !== undefined ? ref : null;
+  } else if (nextChild.$$typeof === REACT_PORTAL_TYPE) {
+    fiber = createFiberFromPortal(nextChild, parent.mode, NoLanes);
   } else {
     return null;
   }
