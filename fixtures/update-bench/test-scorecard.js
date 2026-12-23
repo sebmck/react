@@ -106,8 +106,9 @@ check(
 );
 
 // What the last release does too, with the scripts of now, isn't new.
-for (const [title, failures, expected] of [
+for (const [title, failures, expected, isComplete = true] of [
   ['the same one', result => result.failures, '0 of them new'],
+  ['nothing, but it was cut short', () => [], 'at most 1 of them new', false],
   ['nothing', () => [], '1 of them new'],
   [
     'the same app in another way',
@@ -123,7 +124,7 @@ for (const [title, failures, expected] of [
 ]) {
   const body = DIFFERENCE.replace('<p>2</p>', '<p>3</p>');
   const result = getResult('apps-today', getApps(49, 1, body), 1, FIFTY);
-  result.last = {commit: COMMIT, failures: failures(result)};
+  result.last = {commit: COMMIT, failures: failures(result), isComplete};
   check(`the last release has ${title}`, result, 'failed');
   const {text} = createTable(
     [findCheck('apps-today')],
@@ -134,7 +135,11 @@ for (const [title, failures, expected] of [
 {
   // Nobody knows which ones these are, so they could be others.
   const result = getResult('apps-today', getApps(48, 2), 1, FIFTY);
-  result.last = {commit: COMMIT, failures: result.failures};
+  result.last = {
+    commit: COMMIT,
+    failures: result.failures,
+    isComplete: true,
+  };
   const {text} = createTable(
     [findCheck('apps-today')],
     new Map([['apps-today', [result]]])

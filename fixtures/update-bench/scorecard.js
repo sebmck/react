@@ -14,7 +14,8 @@
 //   --last     The release before. Without it, what compares with that one is missing. If
 //              something differs from React today, this also runs that part again with the
 //              release before, so that the table can say what's new. Its old results can't,
-//              because the scripts may have changed since then.
+//              because the scripts may have changed since then. The scripts only print the first
+//              difference of an app, so a new one that comes after an old one isn't seen.
 //   --only     Only these, for example `--only browsers forms`.
 //   --table    Only print the table again.
 //   CORES=32   How many cores it can use. The default is half of them.
@@ -368,7 +369,7 @@ async function addFailuresOfLast(check, browser, builds, resultFolder) {
   const file = path.join(resultFolder, `${name}.json`);
   const result = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (
-    result.last?.commit === builds.last.commit ||
+    (result.last?.commit === builds.last.commit && result.last.isComplete) ||
     getOpenFailures(result).length === 0
   ) {
     return;
@@ -388,6 +389,7 @@ async function addFailuresOfLast(check, browser, builds, resultFolder) {
   result.last = {
     commit: builds.last.commit,
     failures: results.flatMap(job => job?.failures ?? []),
+    isComplete: results.every(job => job === null || job.isComplete),
   };
   writeResult(file, result);
   console.log(`${describe(result)} ${name}`);
@@ -459,6 +461,11 @@ function hashInputs(check, today, lastCommit) {
   return hash.digest('hex').slice(0, 16);
 }
 
+// Results from before `--last` ran anything again don't say which command had which failure.
+const isFromThisVersion = (result, check, today, lastCommit) =>
+  result.failuresOfJobs !== undefined &&
+  result.inputs === hashInputs(check, today, lastCommit);
+
 // -----------------------------------------------------------------------------
 // The table
 // -----------------------------------------------------------------------------
@@ -494,7 +501,9 @@ function describe(result) {
       ? `${format(open)} of ${format(result.cases)} failed` +
         (result.last === undefined
           ? ''
-          : `, ${format(countNewFailures(result))} of them new since the last release`) +
+          : result.last.isComplete
+            ? `, ${format(countNewFailures(result))} of them new since the last release`
+            : `, at most ${format(countNewFailures(result))} of them new, because the last release didn’t finish`) +
         (result.isComplete ? '' : ', and it didn’t finish')
       : !result.isComplete
         ? `Not finished: ${format(result.cases)} of ${format(result.expected)}`
@@ -710,8 +719,12 @@ async function main() {
         }
         if (
           !fs.existsSync(file) ||
-          JSON.parse(fs.readFileSync(file, 'utf8')).inputs !==
-            hashInputs(check, today, lastCommit)
+          !isFromThisVersion(
+            JSON.parse(fs.readFileSync(file, 'utf8')),
+            check,
+            today,
+            lastCommit
+          )
         ) {
           // An old result must not stay if this one doesn't finish.
           fs.rmSync(file, {force: true});
@@ -738,7 +751,7 @@ async function main() {
       // Other scripts can add results that this knows nothing about.
       return (
         check?.getJobs === undefined ||
-        result.inputs === hashInputs(check, today, lastCommit)
+        isFromThisVersion(result, check, today, lastCommit)
       );
     })
   );
