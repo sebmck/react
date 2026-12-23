@@ -1345,6 +1345,26 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
+  // Otherwise Safari on iOS has no click for them that gets to the root.
+  it('keeps clicks on elements that are not interactive when they hydrate', async () => {
+    const container = document.createElement('div');
+    const App = () => (
+      <>
+        <div onClick={() => {}} />
+        <p />
+      </>
+    );
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    const [clickable, other] = container.children;
+    expect(clickable.onclick).toBe(null);
+    await act(() => {
+      ReactDOMClient.hydrateRoot(container, <App />);
+    });
+    expect(container.firstChild).toBe(clickable);
+    expect(clickable.onclick).toEqual(expect.any(Function));
+    expect(other.onclick).toBe(null);
+  });
+
   // Regression test.
   it('should subscribe to scroll during hydration', async () => {
     const container = document.createElement('div');
