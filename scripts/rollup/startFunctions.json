@@ -43,6 +43,7 @@
     "compareOnlyComponent": [
       "canGoInside",
       "compareUnchanged",
+      "getPermanentFiber",
       "leaveContainer",
       "markSkippedUpdateLanes",
       "startDirectUpdates"
@@ -261,7 +262,7 @@
       "shouldPauseRender"
     ],
     "renderFunctionComponent": [
-      "prepareHooksToReadContext",
+      "prepareToReadContext",
       "renderWithHooks"
     ],
     "renderWithHooks": [
@@ -895,9 +896,6 @@
       "getComponentUpdateQueue"
     ],
     "readContext": [
-      "readContextOfHooks"
-    ],
-    "readContextOfHooks": [
       "readContextForConsumer"
     ],
     "rememberFocus": [
@@ -1145,15 +1143,14 @@
     "popDispatcher",
     "precacheFiberNode",
     "prepareForCommit",
-    "prepareHooksToReadContext",
     "prepareToCommitHoistables",
+    "prepareToReadContext",
     "prepareToRenderEarly",
     "processDispatchQueueItemsInOrder",
     "pushAdded",
     "pushAsyncDispatcher",
     "pushDispatcher",
     "pushMoved",
-    "readContextOfHooks",
     "releaseComparedFibers",
     "releaseLanes",
     "releasePlainNodes",
