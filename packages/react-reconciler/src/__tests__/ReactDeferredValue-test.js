@@ -1750,4 +1750,39 @@ describe('ReactDeferredValue', () => {
       </>,
     );
   });
+
+  // The nested boundary only gets that far on its own because it tries its final value again
+  // itself. The outer one can't show its final value yet.
+  it('shows a nested final value while the one around it waits', async () => {
+    let setNested;
+    function DeferredText({name, value}) {
+      const text = useDeferredValue(
+        `Final ${name} ${value}`,
+        `Initial ${name}`,
+      );
+      readText(text);
+      return text + ' ';
+    }
+    function App() {
+      const [value, _setNested] = useState(1);
+      setNested = _setNested;
+      return (
+        <Suspense fallback="Loading">
+          <DeferredText name="A" value={1} />
+          <Suspense fallback="Loading B">
+            <DeferredText name="B" value={value} />
+          </Suspense>
+        </Suspense>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await actWithoutLog(() => root.render(<App />));
+    await actWithoutLog(() => resolveText('Initial A'));
+    await actWithoutLog(() => startTransition(() => setNested(2)));
+    expect(root).toMatchRenderedOutput('Initial A Loading B');
+    await actWithoutLog(() => resolveText('Final B 2'));
+    expect(root).toMatchRenderedOutput('Initial A Final B 2 ');
+    await actWithoutLog(() => resolveText('Final A 1'));
+    expect(root).toMatchRenderedOutput('Final A 1 Final B 2 ');
+  });
 });
