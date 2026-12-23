@@ -11010,4 +11010,39 @@ background-color: green;
       'd1',
     ]);
   });
+
+  it('does not move links that work in the body while hydrating', async () => {
+    const rels = [
+      'preload',
+      'modulepreload',
+      'preconnect',
+      'prefetch',
+      'dns-prefetch',
+    ];
+    const App = () => (
+      <div>
+        {rels.map(rel => (
+          <link key={rel} rel={rel} href="/file" as="image" />
+        ))}
+        <link rel="canonical" href="/canonical" />
+        content
+      </div>
+    );
+    // Without a head, the server sends them first.
+    container.innerHTML =
+      rels.map(rel => `<link rel="${rel}" href="/file" as="image"/>`).join('') +
+      '<link rel="canonical" href="/canonical"/><div>content</div>';
+    const links = Array.from(container.querySelectorAll('link'));
+
+    const root = ReactDOMClient.hydrateRoot(container, <App />);
+    await waitForAll([]);
+    // A canonical link only counts in the head.
+    expect(
+      links.map(link => [link.rel, link.parentNode === container]),
+    ).toEqual([...rels.map(rel => [rel, true]), ['canonical', false]]);
+    expect(links.at(-1).parentNode).toBe(document.head);
+
+    root.unmount();
+    expect(links.some(link => link.isConnected)).toBe(false);
+  });
 });

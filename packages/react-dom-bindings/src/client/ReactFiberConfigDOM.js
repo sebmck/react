@@ -5780,6 +5780,9 @@ function insertStylesheet(
   indexStyleTag(index, instance);
 }
 
+// These links do the same in the body, and Chromium loads what one preloads again if it moves.
+const WORKS_IN_BODY = /^(pre(load|connect|fetch)|modulepreload|dns-prefetch)$/;
+
 type KeyedTagCache = Map<string, Array<Element>>;
 type DocumentTagCaches = Map<Document, KeyedTagCache>;
 let tagCaches: null | DocumentTagCaches = null;
@@ -5848,7 +5851,9 @@ export function hydrateHoistable(
     );
     if (index !== -1) {
       instance = nodes.splice(index, 1)[0];
-      moveIntoHead(ownerDocument, instance);
+      if (type !== 'link' || !WORKS_IN_BODY.test(props.rel)) {
+        moveIntoHead(ownerDocument, instance);
+      }
     } else {
       instance = ownerDocument.createElement(type);
       setInitialProperties(instance, type, props);
