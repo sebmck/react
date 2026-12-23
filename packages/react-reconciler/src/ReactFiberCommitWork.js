@@ -1544,7 +1544,7 @@ export function commitDirectPlacement(added: Fiber): void {
 }
 
 // Commits what changed below the root if the root has no fiber for it.
-export function commitOnlyMutations(
+function commitOnlyMutationsOfRoot(
   root: FiberRoot,
   updates: ListedUpdate,
   flags: Flags,
@@ -1568,6 +1568,24 @@ export function commitOnlyMutations(
     forgetPreviousSiblings();
     inProgressLanes = null;
     inProgressRoot = null;
+  }
+}
+
+export function commitOnlyMutations(
+  root: FiberRoot,
+  updates: ListedUpdate,
+  flags: Flags,
+  committedLanes: Lanes,
+): void {
+  if (enableDefaultTransitionIndicator) {
+    pushRootMutationContext();
+  }
+  commitOnlyMutationsOfRoot(root, updates, flags, committedLanes);
+  if (enableDefaultTransitionIndicator) {
+    popMutationContext(false);
+    if (rootMutationContext && includesLoadingIndicatorLanes(committedLanes)) {
+      markIndicatorHandled(root);
+    }
   }
 }
 
