@@ -108,6 +108,58 @@ describe('ReactDOMHydratedFallback', () => {
     expect(container.innerHTML).toContain('<b>content</b>');
   });
 
+  it('leaves no comments of the server behind if the content failed there', async () => {
+    const getElement = ids => (
+      <ul>
+        {ids.map(id => (
+          <Suspense key={id} fallback={<li>loading {id}</li>}>
+            <Content />
+          </Suspense>
+        ))}
+      </ul>
+    );
+    renderOnServer(getElement(['a', 'b']));
+    const [a, b] = container.querySelectorAll('li');
+
+    let root;
+    await act(() => {
+      root = hydrate(getElement(['a', 'b']));
+    });
+    assertLog(['error of the server', 'error of the server']);
+    await act(() => root.render(getElement(['b', 'a'])));
+    expect(container.querySelectorAll('li').length).toBe(2);
+    expect(container.firstChild.firstElementChild).toBe(b);
+    expect(container.firstChild.lastElementChild).toBe(a);
+
+    await showContent();
+    expect(container.innerHTML).toBe('<ul><b>content</b><b>content</b></ul>');
+  });
+
+  it('keeps the fallback if the HTML ends before the boundary does', async () => {
+    const element = (
+      <ul>
+        <Suspense fallback={<li>loading</li>}>
+          <Content />
+        </Suspense>
+      </ul>
+    );
+    renderOnServer(element);
+    const list = container.firstChild;
+    // For example because the connection broke.
+    expect(list.lastChild.data).toBe('/$');
+    list.lastChild.remove();
+    const fallback = container.querySelector('li');
+
+    await act(() => hydrate(element));
+    assertLog(['error of the server']);
+    expect(container.innerHTML).toBe('<ul><li>loading</li></ul>');
+    expect(container.querySelector('li')).toBe(fallback);
+
+    await showContent();
+    assertLog([]);
+    expect(container.innerHTML).toBe('<ul><b>content</b></ul>');
+  });
+
   it.each(['Suspense', 'Activity'])(
     'reports the error of the server once if there is another %s in the content',
     async kind => {

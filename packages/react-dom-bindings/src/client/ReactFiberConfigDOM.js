@@ -4378,11 +4378,22 @@ export function commitHydratedActivityInstance(
 export function commitHydratedSuspenseInstance(
   suspenseInstance: SuspenseInstance,
 ): void {
-  const template = getServerErrorTemplate(suspenseInstance);
-  if (template !== null) {
-    template.remove();
+  if (isSuspenseInstanceFallback(suspenseInstance)) {
+    // Only the fallback hydrated. The content that replaces it later doesn't come from the
+    // server, so nothing would ever remove the comments around it.
+    const template = getServerErrorTemplate(suspenseInstance);
+    if (template !== null) {
+      template.remove();
+    }
+    const nodes = getNodesOfHydrationBoundary(suspenseInstance);
+    const last: any = nodes[nodes.length - 1];
+    // If the HTML was cut off, the last one can be the fallback itself.
+    if (isHydrationBoundaryEnd(last)) {
+      last.remove();
+    }
+    (suspenseInstance as any).remove();
   }
-  // The comment stays in the page, but isn't a dehydrated boundary anymore. If it
+  // Otherwise, the comment stays in the page, but isn't a dehydrated boundary anymore. If it
   // still looked like one, events after it would wait for it.
   detachDeletedInstance(suspenseInstance as any);
   // Retry if any event replaying was blocked on this.
