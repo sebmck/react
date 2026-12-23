@@ -16,6 +16,7 @@ let Scheduler;
 let act;
 let assertLog;
 let waitFor;
+let waitForAll;
 
 describe('ReactResumingFallback', () => {
   beforeEach(() => {
@@ -23,7 +24,7 @@ describe('ReactResumingFallback', () => {
     React = require('react');
     ReactNoop = require('react-noop-renderer');
     Scheduler = require('scheduler');
-    ({act, assertLog, waitFor} = require('internal-test-utils'));
+    ({act, assertLog, waitFor, waitForAll} = require('internal-test-utils'));
   });
 
   it('checks a store again that something behind a fallback has read', async () => {
@@ -66,6 +67,59 @@ describe('ReactResumingFallback', () => {
     });
     Scheduler.unstable_clearLog();
     expect(seen).toEqual([1]);
+  });
+
+  // @gate enableSuspenseThrottleConfig
+  it('updates a hidden Activity right away if a retry in it had to wait', async () => {
+    const never = new Promise(() => {});
+    let setIsWaiting;
+    let setMode;
+    let setCount;
+    function Data({isWaiting}) {
+      return isWaiting ? React.use(never) : 'data';
+    }
+    function Page() {
+      const [isWaiting, _setIsWaiting] = React.useState(false);
+      const [count, _setCount] = React.useState(0);
+      setIsWaiting = _setIsWaiting;
+      setCount = _setCount;
+      return (
+        <>
+          <i>{count}</i>
+          <React.Suspense fallback="loading">
+            <b>
+              <Data isWaiting={isWaiting} />
+            </b>
+          </React.Suspense>
+        </>
+      );
+    }
+    function App() {
+      const [mode, _setMode] = React.useState('visible');
+      setMode = _setMode;
+      return (
+        <React.Activity mode={mode}>
+          <Page />
+        </React.Activity>
+      );
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    jest.advanceTimersByTime(1000);
+    Scheduler.unstable_advanceTime(1000);
+
+    // From here on, no time passes. The retry finishes, but only commits once the
+    // fallback was there for a while.
+    ReactNoop.flushSync(() => setIsWaiting(true));
+    await waitForAll([]);
+    // Now there's nothing to wait for anymore.
+    ReactNoop.flushSync(() => setMode('hidden'));
+    await waitForAll([]);
+    setCount(1);
+    await waitForAll([]);
+    expect(root.getChildrenAsJSX().props.children[0]).toEqual(
+      <i hidden={true}>1</i>,
+    );
   });
 
   it('shows what mounted in an element that was created again before it suspended', async () => {
@@ -437,7 +491,6 @@ describe('ReactResumingFallback', () => {
     // React waits a bit before it commits another fallback. Fast requests are done
     // before that.
     it('keeps what mounted if the data arrives early', async () => {
-      const {waitForAll} = require('internal-test-utils');
       function Row({name}) {
         Scheduler.log(name);
         return <b>{name}</b>;

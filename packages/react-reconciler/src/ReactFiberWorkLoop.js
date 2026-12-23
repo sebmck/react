@@ -156,6 +156,9 @@ import {
   ForceClientRender,
   BeforeMutationMask,
   MutationMask,
+  Update,
+  Ref,
+  DirectUpdate,
   LayoutMask,
   PassiveMask,
   Placement,
@@ -452,6 +455,7 @@ import {
   markThrew,
   markUnwound,
   pauseRender,
+  keepFinishedRetry,
   releasePausedRendersOnCommit,
   startRender,
   startOnlyUpdate,
@@ -2193,8 +2197,26 @@ function pauseUncommittedRenders(root: FiberRoot): void {
   const finished = root.finishedRender;
   if (finished !== null) {
     root.finishedRender = null;
-    pauseRender(root, finished, null);
+    if (
+      includesOnlyRetries(finished.lanes) &&
+      // A deferred value in there would only get its next value once this commits.
+      finished.deferredLane === NoLane &&
+      !changesWhatShows(finished.root)
+    ) {
+      // Everything that it rendered is behind a fallback. The next retry finds it there.
+      keepFinishedRetry(finished);
+    } else {
+      pauseRender(root, finished, null);
+    }
   }
+}
+
+function changesWhatShows(finishedWork: Fiber): boolean {
+  return (
+    ((finishedWork.flags | finishedWork.subtreeFlags) &
+      (MutationMask & ~(DirectUpdate | Update | Ref))) !==
+    NoFlags
+  );
 }
 
 function cancelSuspendedCommit(root: FiberRoot): void {

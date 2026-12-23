@@ -745,6 +745,16 @@ export function pauseRender(
   }
 }
 
+// Called instead of pauseRender for a retry that shows nothing.
+export function keepFinishedRetry(finished: PausedRender): void {
+  if (!finished.mustStartOver) {
+    keepBehindFallbacks(
+      finished,
+      isDeferredRender(finished.lanes, finished.entangledLanes),
+    );
+  }
+}
+
 export function discardPausedRenders(root: FiberRoot): void {
   root.pausedRenders = null;
   root.changedNodes = null;
