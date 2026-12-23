@@ -254,6 +254,55 @@ describe('ReactUse', () => {
     expect(root).toMatchRenderedOutput('ABC');
   });
 
+  it('listens to a promise of another attempt, so that nobody has to handle its error', async () => {
+    const first = Promise.resolve('A');
+    const second = {then: jest.fn()};
+    let attempts = 0;
+    function Async() {
+      return <Text text={use(attempts++ === 0 ? first : second)} />;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => {
+      startTransition(() => {
+        root.render(
+          <Suspense fallback={<Text text="Loading..." />}>
+            <Async />
+          </Suspense>,
+        );
+      });
+    });
+    assertConsoleErrorDev([
+      'A component was suspended by an uncached promise. Creating ' +
+        'promises inside a Client Component or hook is not yet ' +
+        'supported, except via a Suspense-compatible library or framework.\n' +
+        '    in Async (at **)',
+    ]);
+    assertLog(['A']);
+    expect(attempts).toBe(2);
+    expect(second.then).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not suspend if a promise is done as soon as someone listens to it', async () => {
+    // Like those of Server Components, which only read their data then.
+    const lazy = {
+      status: 'pending',
+      then() {
+        this.status = 'fulfilled';
+        this.value = 'A';
+      },
+    };
+    let attempts = 0;
+    function Async() {
+      attempts++;
+      return <Text text={use(lazy)} />;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<Async />));
+    assertLog(['A']);
+    expect(attempts).toBe(1);
+    expect(root).toMatchRenderedOutput('A');
+  });
+
   it("using a promise that's not cached between attempts", async () => {
     function Async() {
       const text =

@@ -1433,6 +1433,51 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(getHTML()).toBe('');
   });
 
+  it('tells DevTools about an update in a hidden Activity before it renders', async () => {
+    const previousHook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const onCommitFiberRoot = jest.fn();
+    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject: () => 1,
+      onCommitFiberRoot,
+      onCommitFiberUnmount() {},
+    };
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactDOM = require('react-dom');
+      ReactDOMClient = require('react-dom/client');
+      act = require('internal-test-utils').act;
+      root = ReactDOMClient.createRoot(container);
+      let setText;
+      const Text = () => {
+        const [text, _setText] = React.useState(0);
+        setText = _setText;
+        return <b>{text}</b>;
+      };
+      await act(() =>
+        root.render(
+          <React.Activity mode="hidden">
+            <Text />
+          </React.Activity>,
+        ),
+      );
+      onCommitFiberRoot.mockClear();
+      await act(() => {
+        ReactDOM.flushSync(() => setText(1));
+        expect(onCommitFiberRoot).toHaveBeenCalledTimes(1);
+        expect(container.textContent).toBe('0');
+      });
+      expect(container.textContent).toBe('1');
+    } finally {
+      if (previousHook === undefined) {
+        delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+      } else {
+        global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
+      }
+    }
+  });
+
   describe('in a hidden Activity', () => {
     let setMode;
     let setVisible;
