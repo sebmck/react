@@ -56,7 +56,7 @@ Compared to React today:
 3. **The first time.** Opening a page and going to another one have to be at least as fast as today, not only after a warm-up.
 4. **Size.** Simplify the rest of React's source, and get real apps [as small as today](#-es-modules), not only small ones.
 5. **A compiler.** [A port of React Compiler](https://github.com/sebmck/react-compiler) splits JSX into what never changes and its values, so React only compares the values. React stays fast without it.
-6. **React's own bugs.** 141 of its [open issues](ISSUES.md) are fixed here so far. None is left that affects many people or badly, and that can be fixed without changing how React behaves.
+6. **React's own bugs.** 145 of its [open issues](ISSUES.md) are fixed here so far. None is left that affects many people or badly, and that can be fixed without changing how React behaves.
 7. **Faster repo tooling.** Tests, builds and checks that take seconds, so that all of this goes faster.
 
 [Experiments](#-experiments) has the questions we've looked into, with the answers we have.
