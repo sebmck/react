@@ -46,7 +46,7 @@ async function inParallel(jobs, run) {
   await Promise.all(Array.from({length: count}, work));
 }
 
-async function withPage({script, css}, flags, callback) {
+async function withPage({script, css, html = ''}, flags, callback) {
   const browser = await chromium.launch({
     args: flags === '' ? [] : [`--js-flags=${flags}`],
   });
@@ -58,7 +58,7 @@ async function withPage({script, css}, flags, callback) {
       route.fulfill(
         route.request().url().endsWith('/app.js')
           ? {contentType: 'text/javascript', body: script}
-          : {contentType: 'text/html', body: '<!doctype html><body>'}
+          : {contentType: 'text/html', body: `<!doctype html><body>${html}`}
       )
     );
     await page.goto('http://app.test/');
@@ -152,12 +152,25 @@ async function startPerf(kind, args) {
   };
 }
 
+const runAllPhases = (page, action) =>
+  forEachPhase(page, action, async (phase, times, run) => {
+    await page.evaluate(name => performance.mark(`phase:${name}`), phase);
+    await run();
+  });
+
 // Instructions, cycles and cache misses by where they happen, and what the browser did.
-async function recordSamples(app, action, folder) {
+// `runPhases` marks the phases itself, for a page that isn't one of the apps.
+async function recordSamples(
+  app,
+  action,
+  folder,
+  runPhases = runAllPhases,
+  every = process.env.PERIOD || '2000003'
+) {
   fs.rmSync(folder, {recursive: true, force: true});
   fs.mkdirSync(folder, {recursive: true});
   fs.writeFileSync(`${folder}/app.js`, app.script);
-  const flags = `--perf-prof --perf-basic-prof --interpreted-frames-native-stack --perf-prof-path=${folder}`;
+  const flags = `--expose-gc --perf-prof --perf-basic-prof --interpreted-frames-native-stack --perf-prof-path=${folder}`;
   return withPage(app, flags, async (page, processId, browser) => {
     await browser.startTracing(page, {
       path: `${folder}/trace.json`,
@@ -171,7 +184,6 @@ async function recordSamples(app, action, folder) {
     });
     // The kernel leaves samples out if there are more than it allows in a second, which
     // is in kernel.perf_event_max_sample_rate, and that's not the same for all code.
-    const every = process.env.PERIOD || '2000003';
     const perf = await startPerf('record', [
       ...['-g', '-k', 'CLOCK_MONOTONIC', '-m', '1024'],
       ...[
@@ -182,10 +194,7 @@ async function recordSamples(app, action, folder) {
       ],
       ...['-p', String(processId), '-o', `${folder}/perf.data`],
     ]);
-    await forEachPhase(page, action, async (phase, times, run) => {
-      await page.evaluate(name => performance.mark(`phase:${name}`), phase);
-      await run();
-    });
+    await runPhases(page, action);
     await page.evaluate(() => performance.mark('phase:end'));
     await browser.stopTracing();
     await perf.stop();

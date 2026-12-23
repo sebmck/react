@@ -48,6 +48,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn list-operations /tmp/before /tmp/after` | Creating, adding, replacing, swapping, reversing, removing and clearing up to 10,000 rows, until React is done and until the page is laid out. `--only 'swap 2 of 1,000 rows'` runs some of them, and `ROUNDS=5` more rounds than 3. |
 | `PACKAGES=/tmp/packages node library-apps.js /tmp/before /tmp/after` | How many components render, how much is allocated and how many instructions it takes to use apps made with react-admin (MUI), antd and tldraw, and a realistic one of our own. It also checks that the pages are the same. The packages aren't a part of this repository. The top of [library-apps.js](library-apps.js) says which ones to install in another folder, and `PACKAGES` is that folder. `--only realistic` needs none. `METRIC` is `renders`, `kilobytes` or `instructions`, for only one of them. Instructions are counted from the first action in a new browser on: the first 80 added up, and what one takes after 320, because V8 isn't done before that. It runs until each build stays within 1% of itself, and says so if it doesn't. `--only tldraw/theme` counts a single action. |
 | `node small-updates.js /tmp/before /tmp/after` | How long one element takes to change, in its first 500 updates, which is what people have, and once V8 is done with it. Nothing between those is comparable. `JSON=/tmp/runs.json` saves each run. |
+| `node floor.js /tmp/before /tmp/after by-hand` | What React spends its time on in four benchmarks, next to the least that's needed: [How far it is from the floor](#how-far-it-is-from-the-floor). |
 | `PACKAGES=/tmp/packages node profile-apps/metrics.js /tmp/before /tmp/after` | Everything that matters about what someone does in those apps: [All metrics of an action](#all-metrics-of-an-action). |
 | `PACKAGES=/tmp/packages node profile-apps/batch.js /tmp/before /tmp/after` | Which functions, and what V8 and the browser do, changed most: [What a batch changed](#what-a-batch-changed). |
 | `yarn memory /tmp/before /tmp/after` | How much memory React needs: for a list of 10,000 rows, and for an app that someone uses for a while, see [src/memory-app.js](src/memory-app.js). It shows what stays after collecting garbage, how much each update allocates, and how many elements exist. `--only table feed` runs the scenarios with that in their name, and `ROUNDS=9` more rounds than 5. The page from the server needs a build with `SERVER=1`. |
@@ -87,6 +88,24 @@ Each takes the folders of the builds. The first is what the others are compared 
 `BROWSER=firefox` or `BROWSER=webkit` in front of a benchmark, `compare-apps-in-browser`, `check-browsers` or `check-forms` uses that browser, after `yarn playwright install firefox webkit`. For Google Chrome, download `chrome-headless-shell` from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/), and use `BROWSER=chrome CHROME=/path/to/chrome-headless-shell`. Those that need Chromium's protocol, like `memory` and `development`, don't run in Firefox and WebKit.
 
 `JSON=/tmp/result.json` in front of a benchmark also saves every run, for a graph for example.
+
+## How far it is from the floor
+
+Two versions of React only say which one is faster, and not how much is left. [by-hand](by-hand) is the least that any implementation needs: it calls the same components once, and changes the page without React. It looks like a build, so these run it like one, and compare what's on the page:
+
+```sh
+yarn small /tmp/before /tmp/after by-hand --only 'one element, flushSync' '40 components inside'
+yarn list-operations /tmp/before /tmp/after by-hand --only 'create 1,000 rows'
+yarn scenarios /tmp/before /tmp/after by-hand --only first-click
+```
+
+It has nothing for the other benchmarks. `floor.js` says what the difference is spent on, with the same phases for each version. It needs Linux and `perf`, and its cycles are only for comparing shares, because recording makes compiling slower.
+
+```sh
+COMMITS=<before>,<after> node floor.js /tmp/before /tmp/after by-hand --only 'first click'
+```
+
+No version of React gets all the way there. V8 can optimize a loop that only ever calls one component more than one that has to work for all of them, so the floor of nested components is lower than it could be in practice.
 
 ## All metrics of an action
 

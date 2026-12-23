@@ -812,7 +812,7 @@ async function repeat(callback, isAsync, from, times) {
 
 // Returns the durations of a step, and of the same without React, in ms. Also the page, to
 // compare it with other builds.
-window.measureCase = async name => {
+window.measureCase = async (name, moreBatches) => {
   const options = CASES[name];
   const {
     App,
@@ -847,9 +847,12 @@ window.measureCase = async name => {
     await measure(update, batch);
   }
   const durations = [];
-  for (let i = 0; i < batches; i++) {
+  // floor.js looks at what happens between these two.
+  performance.mark('phase:measured');
+  for (let i = 0; i < (moreBatches ?? batches); i++) {
     durations.push(await measure(update, batch));
   }
+  performance.mark('phase:after');
   const before = getPage(options);
   await repeat(update, isAsync, step++, 1);
   const page = getPage(options);

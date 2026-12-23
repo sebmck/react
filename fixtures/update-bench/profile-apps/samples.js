@@ -217,7 +217,7 @@ const TIERS = {
 };
 
 // JS:*name file:line:column, or only :line:column.
-function describeCode(entry, modules) {
+function describeCode(entry, modules, scriptName) {
   if (entry.description !== undefined) {
     return entry.description;
   }
@@ -232,7 +232,7 @@ function describeCode(entry, modules) {
     const file = modules[Number(match[4])] ?? '';
     result = {
       // Playwright has its own functions in the page.
-      kind: !match[3].endsWith('app.js')
+      kind: !match[3].endsWith(scriptName)
         ? 'harness'
         : isReact(file)
           ? 'React'
@@ -250,8 +250,9 @@ function describeCode(entry, modules) {
 }
 
 // Calls back with {phase, what, frames, time} for each sample of the main thread, and
-// with only a thread for the others. `frames` start at the innermost.
-async function readSamples(folder, processId, callback) {
+// with only a thread for the others. `frames` start at the innermost. V8 has no name for a
+// script that another one put into the page.
+async function readSamples(folder, processId, callback, scriptName = 'app.js') {
   const {main, marks, events} = readTrace(`${folder}/trace.json`, processId);
   const find = createFinder(readCode(folder, processId));
   const modules = readModules(fs.readFileSync(`${folder}/app.js`, 'utf8'));
@@ -304,7 +305,7 @@ async function readSamples(folder, processId, callback) {
       if (entry === null) {
         isNative ||= i === 0;
       } else {
-        frames.push(describeCode(entry, modules));
+        frames.push(describeCode(entry, modules, scriptName));
       }
     }
     const isHandled = events.length > 0 && event !== undefined;
