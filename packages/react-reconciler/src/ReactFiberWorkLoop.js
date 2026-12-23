@@ -425,6 +425,7 @@ import {
   scheduleSkippedTasks,
   requestTransitionLane,
   peekTransitionLane,
+  flushWorkDuring,
 } from './ReactFiberRootScheduler';
 import {logUncaughtError} from './ReactFiberErrorLogger';
 import {
@@ -4982,7 +4983,7 @@ function flushSpawnedWork(): void {
   // Eagerly flush any event replaying that we unblocked within this commit.
   // This ensures that those are observed before we render any new changes.
   if ((hydration as any) !== null) {
-    hydration.flushHydrationEvents();
+    flushWorkDuring(hydration.flushHydrationEvents);
   }
 
   // If layout work was scheduled, flush it now.
