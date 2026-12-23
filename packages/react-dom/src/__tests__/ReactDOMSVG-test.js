@@ -238,4 +238,34 @@ describe('ReactDOMSVG', () => {
     expect(div.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
     expect(div.tagName).toBe('DIV');
   });
+
+  it('hyphenates a name the same way each time that it is used', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const html =
+      '<svg><path stroke-width="1" clip-path="a" xlink:href="b"></path>' +
+      '<path stroke-width="2" clip-path="c" xlink:href="d"></path></svg>';
+    const element = (
+      <svg>
+        <path strokeWidth="1" clipPath="a" xlinkHref="b" />
+        <path strokeWidth="2" clipPath="c" xlinkHref="d" />
+      </svg>
+    );
+    await act(() => root.render(element));
+    expect(container.innerHTML).toBe(html);
+    expect(ReactDOMServer.renderToStaticMarkup(element)).toBe(html);
+
+    await act(() =>
+      root.render(
+        <svg>
+          <path strokeWidth="3" xlinkHref="b" />
+          <path clipPath="e" />
+        </svg>,
+      ),
+    );
+    expect(container.innerHTML).toBe(
+      '<svg><path stroke-width="3" xlink:href="b"></path>' +
+        '<path clip-path="e"></path></svg>',
+    );
+  });
 });

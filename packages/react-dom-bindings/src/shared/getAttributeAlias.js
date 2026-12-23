@@ -39,10 +39,18 @@ const aliases: Map<string, string> = new Map([
   'wordSpacing writingMode xHeight'
 )
   .split(' ')
-  .forEach(name => {
-    aliases.set(name, hyphenateStyleName(name));
-  });
+  // Most apps use few of these, so they're hyphenated when they're first needed.
+  .forEach(name => aliases.set(name, ''));
 
 export default function getAttributeAlias(name: string): string {
-  return aliases.get(name) || name;
+  const alias = aliases.get(name);
+  if (alias === undefined) {
+    return name;
+  }
+  if (alias !== '') {
+    return alias;
+  }
+  const hyphenated = hyphenateStyleName(name);
+  aliases.set(name, hyphenated);
+  return hyphenated;
 }
