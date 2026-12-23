@@ -120,12 +120,6 @@ function areAllPlain(children: any): boolean {
   return true;
 }
 
-// Whether there are only elements in it that don't need a fiber, so that it's created quickly.
-export function isPlainNode(child: any): boolean {
-  plainNodeCount = 0;
-  return areAllPlain(child);
-}
-
 // Whether the children of a new element don't need fibers.
 export function hasPlainChildren(type: any, props: any): boolean {
   plainNodeCount = 0;

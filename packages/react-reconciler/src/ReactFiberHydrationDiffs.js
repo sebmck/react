@@ -13,6 +13,7 @@ import {
   getFirstChildInFinishedTree,
   getSiblingInFinishedTree,
 } from './ReactFiberPermanentFiber';
+import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {
   HostComponent,
   HostHoistable,
@@ -604,7 +605,20 @@ function describeNode(node: HydrationDiffNode, indent: number): string {
   // Compute children
   let childContent = '';
   // The render may only have the children that changed.
-  let childFiber = getFirstChildInFinishedTree(node.fiber);
+  const removedChildren: Set<Fiber> = new Set();
+  forEachDirectUpdate(node.fiber, (child, _, __, change) => {
+    if (change === 2) {
+      removedChildren.add(child);
+    }
+  });
+  const skipRemoved = (child: Fiber | null) => {
+    let next = child;
+    while (next !== null && removedChildren.has(next)) {
+      next = getSiblingInFinishedTree(next, node.fiber);
+    }
+    return next;
+  };
+  let childFiber = skipRemoved(getFirstChildInFinishedTree(node.fiber));
   let diffIdx = 0;
   while (childFiber && diffIdx < node.children.length) {
     const childNode = node.children[diffIdx];
@@ -616,7 +630,7 @@ function describeNode(node: HydrationDiffNode, indent: number): string {
       // This is an unrelated previous sibling.
       childContent += describeSiblingFiber(childFiber, indent);
     }
-    childFiber = getSiblingInFinishedTree(childFiber, node.fiber);
+    childFiber = skipRemoved(getSiblingInFinishedTree(childFiber, node.fiber));
   }
 
   if (childFiber && node.children.length > 0) {

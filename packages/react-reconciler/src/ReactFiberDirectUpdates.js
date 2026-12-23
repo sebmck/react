@@ -108,7 +108,6 @@ import {
   PlainNeedsOwnFiber,
   PlainUpdated,
   comparePlainChildren,
-  isPlainNode,
   nextPlainNodes,
   releasePlainNodes,
 } from './ReactFiberPlainElements';
@@ -1252,7 +1251,7 @@ function matchChildren(
         (canPauseRender() &&
           (++addedCount > MAX_ADDED_AT_ONCE ||
             !supportsElementsWithoutFibers ||
-            !(isPlainNode(nextChild) || isInElement(parent)))) ||
+            !isInElement(parent))) ||
         // It can be the same as this one once it's loaded.
         (previous !== undefined &&
           (isLazyType(previous.elementType) ||
