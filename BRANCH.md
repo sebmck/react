@@ -309,7 +309,7 @@ Nothing should be slower than in React today, so this comes before everything el
   | `startTransition` | 8.05 µs | 6.60 µs | 🟢 18% faster |
   | Move the mouse in a page with 20 rows | 10.57 µs | 7.58 µs | 🟢 28% faster |
 
-  Most of these get better with a change that's being tested: on the same Mac, the 4,000 rows then take as long as with React today. 40 components inside of each other still take about 20% longer. We don't know why, because they need about as many instructions as with React today, and nearly all of it is optimized.
+  Some of these get better with what's being tested: on the same Mac, the 4,000 rows then take 18% longer, and `startTransition` is faster. One more change brought them to 7%, but it made other things slower in Chrome, so it's not going in. 40 components inside of each other still take about 25% longer. We don't know why, because they need about as many instructions as with React today, and nearly all of it is optimized.
 
 - **A page that a transition shows inside of an element can lose its first few milliseconds of work,** for example with a router that puts pages into a `<main>`. That only happens if something interrupts it before it paused for the first time. From then on, it keeps what's finished. React today always starts over. With 60 rows and someone typing every 4 ms, we lost 7 rows in 1 of 27 runs. [We tried to keep those too](#-lessons-and-dead-ends), but then typing waits longer.
 - **Without `memo`, an interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [What we tried against that](#-lessons-and-dead-ends) had worse problems.
@@ -540,6 +540,7 @@ Didn't work out:
 | One object for what a component rendered and its entry in the list, instead of two | 4% less garbage for 4,000 rows, but Chromium takes 2 to 3% more instructions, and Firefox gains nothing |
 | One entry in the list for each row, instead of one each for `memo`, the component and its element | An update of 4,000 rows creates 590 KB instead of 920, and Firefox needs 13% fewer instructions. But on a Mac it took as long as before, for 0.33 KB |
 | Render all function components with one shared fiber, and only keep what the commit needs, because Firefox needs long for new objects | 4 to 5% fewer instructions in Firefox, but 3 to 4% more in Chromium. Reusing the entries of the list as well made it 32 to 40% more there |
+| The same again, but only for components without state, effects or context | 4,000 rows took 5% less time in Chrome and 9% less in Firefox. But in Chrome, 40 components in each other took 7 to 16% longer, and the first click and opening a page about 10%. It cost 0.57 KB |
 | Have a compiler say which components don't need to run when a page hydrates | In a large app, that's true for 1 to 5% of its 2,138 components. Most use a hook, a handler or something that isn't known |
 | Order functions in the bundle so that similar ones are next to each other | 1.4% smaller with gzip, but only 0.3% with Brotli, and React today gains the same |
 | Skip the bookkeeping of server rendering if nothing suspends | No difference that could be measured |
