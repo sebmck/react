@@ -852,6 +852,7 @@ export function commitUninsertedPlacement(finishedWork: Fiber): void {
   }
 }
 
+/** @noinline */
 export function commitHostPlacement(finishedWork: Fiber) {
   try {
     if (__DEV__) {
