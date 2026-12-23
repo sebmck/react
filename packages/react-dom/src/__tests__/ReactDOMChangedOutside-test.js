@@ -335,6 +335,28 @@ describe('ReactDOMChangedOutside', () => {
     expect(container.innerHTML).toBe(html.replace('one', 'two'));
   });
 
+  it('repairs a translated text before layout effects read it', async () => {
+    let setCount;
+    const texts = [];
+    function Counter() {
+      const [count, set] = React.useState(0);
+      setCount = set;
+      React.useLayoutEffect(() => {
+        texts.push(getText());
+      }, [count]);
+      return (
+        <p>
+          one{count}X{count}
+        </p>
+      );
+    }
+    await render(<Counter />);
+    translators.Chrome(container);
+    ReactDOM.flushSync(() => setCount(50));
+    expect(getText()).toBe('one50X50');
+    expect(texts).toEqual(['one0X0', 'one50X50']);
+  });
+
   it('leaves an element alone whose content something else replaced', async () => {
     const App = ({progress}) => <div>Loading {progress}%</div>;
     await render(<App progress={1} />);

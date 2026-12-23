@@ -68,6 +68,7 @@ import {
   NormalPriority as NormalSchedulerPriority,
 } from './Scheduler';
 import {
+  supportsUserTiming,
   logBlockingStart,
   logGestureStart,
   logTransitionStart,
@@ -96,6 +97,7 @@ import {
 import {
   resetAfterCommit,
   prepareForCommit,
+  supportsPersistence,
   scheduleTimeout,
   cancelTimeout,
   noTimeout,
@@ -120,6 +122,7 @@ import {
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
 import {isRootDehydrated} from './ReactFiberShellHydration';
 import {
+  resetHydrationState,
   getIsHydrating,
   popHydrationStateOnInterruptedWork,
   hydration,
@@ -146,6 +149,8 @@ import {
   HostSingleton,
 } from './ReactWorkTags';
 import {
+  Callback,
+  Passive,
   NoFlags,
   Incomplete,
   StoreConsistency,
@@ -196,6 +201,8 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
+  getOnlyBlockingLane,
+  markOnlyLaneFinished,
   getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
@@ -227,7 +234,7 @@ import {
   beginWork,
   replayFunctionComponent,
   pushResumedWork,
-  updateRootForOneComponent,
+  updateRootForOnlyComponent,
 } from './ReactFiberBeginWork';
 import {completeWork} from './ReactFiberCompleteWork';
 import {unwindWork, unwindInterruptedWork} from './ReactFiberUnwindWork';
@@ -242,6 +249,9 @@ import {
   commitAfterMutationEffects,
   commitLayoutEffects,
   commitMutationEffects,
+  commitDirectLayoutEffects,
+  commitOnlyMutations,
+  commitOnlyPassiveEffects,
   commitPassiveMountEffects,
   commitPassiveUnmountEffects,
   disappearLayoutEffectsForDEVValidation,
@@ -276,6 +286,7 @@ import {
 import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
+  getOnlyUpdatedFiber,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 
@@ -400,6 +411,7 @@ import {
 } from './ReactChildFiber';
 import {
   ensureRootIsScheduled,
+  ensureRootIsUnscheduled,
   flushSyncWorkOnAllRoots,
   scheduleSkippedTasks,
   requestTransitionLane,
@@ -437,13 +449,21 @@ import {
   pauseRender,
   releasePausedRendersOnCommit,
   startRender,
+  startOnlyUpdate,
+  finishOnlyUpdate,
   keepMemoCache,
   rendersWithKeptHooks,
 } from './ReactFiberPausedRender';
+import type {ListedUpdate} from './ReactFiberDirectUpdates';
+import {commitDirectEffectEvents} from './ReactFiberCommitHostEffects';
 import {
   Added,
+  compareOnlyComponent,
   discardDirectUpdates,
   getFirstUpdate,
+  releaseComparedFibers,
+  takeOnlyUpdates,
+  flagsOfOnlyUpdates,
 } from './ReactFiberDirectUpdates';
 import {
   getEarlyRenderedWork,
@@ -607,6 +627,8 @@ const PENDING_GESTURE_ANIMATION_PHASE = 7;
 let pendingEffectsStatus: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 = 0;
 let pendingEffectsRoot: FiberRoot = null as any;
 let pendingFinishedWork: Fiber = null as any;
+// The same if the root had no fiber, see performOnlyUpdate.
+let pendingOnlyUpdates: ListedUpdate | null = null;
 let pendingEffectsLanes: Lanes = NoLanes;
 let pendingEffectsRenderEndTime: number = -0; // Profiling-only
 let pendingRecoverableErrors: null | Array<CapturedValue<mixed>> = null;
@@ -2095,11 +2117,195 @@ function cancelSuspendedCommit(root: FiberRoot): void {
   }
 }
 
+// Elements point to the fiber that created them, and it has the previous state.
+function releasePreviousStateInDEV(updates: ListedUpdate): void {
+  for (
+    let update: ListedUpdate | null = updates;
+    update !== null;
+    update = update.next
+  ) {
+    const {work} = update;
+    if (work !== null) {
+      work.memoizedState = work.updateQueue = null;
+    }
+  }
+}
+
+// The root whose only updated component rendered already, but that needs a fiber.
+let rootAfterOnlyUpdate: FiberRoot | null = null;
+
+// If one component was updated and nothing else is going on, this renders it, and if only
+// attributes and texts change, it commits them as well. There's no fiber for the root then,
+// and none of what a render and a commit prepare for everything else. Returns false if the
+// caller has to find out what to do.
+export function performOnlyUpdate(root: FiberRoot): boolean {
+  const lane = getOnlyBlockingLane(root);
+  if (
+    lane === NoLane ||
+    root.pausedRenders !== null ||
+    root.finishedRender !== null ||
+    root.cancelPendingCommit !== null ||
+    root.timeoutHandle !== noTimeout ||
+    executionContext !== NoContext ||
+    workInProgressRoot !== null ||
+    rootAboutToCommit !== null ||
+    pendingEffectsStatus !== NO_PENDING_EFFECTS ||
+    pendingViewTransition !== null ||
+    supportsPersistence
+  ) {
+    return false;
+  }
+  settlePermanentTree();
+  const current = root.current;
+  if (
+    current.memoizedState.isDehydrated ||
+    includesSomeLane(current.lanes | current.childLanes, lane)
+  ) {
+    return false;
+  }
+  const fiber = getOnlyUpdatedFiber(root);
+  return (
+    fiber !== null &&
+    isEarlyRenderedType(fiber) &&
+    performUpdateOfComponent(root, lane, fiber)
+  );
+}
+
+// This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
+function performUpdateOfComponent(
+  root: FiberRoot,
+  lane: Lane,
+  fiber: Fiber,
+): boolean {
+  const current = root.current;
+  finishQueueingConcurrentUpdates(root);
+  if (__DEV__) {
+    resetOwnerStackLimit();
+    ReactStrictModeWarnings.discardPendingWarnings();
+  }
+  executionContext = RenderContext;
+  const previousDispatcher = pushDispatcher(root.containerInfo);
+  const previousAsyncDispatcher = pushAsyncDispatcher();
+  startOnlyUpdate(root, lane);
+  workInProgressRoot = root;
+  workInProgressRootRenderLanes =
+    entangledRenderLanes =
+    workInProgressRootEntangledRenderLanes =
+      lane;
+  workInProgressRootSkippedLanes = workInProgressRootRenderPhaseUpdatedLanes =
+    NoLanes;
+  workInProgressDeferredLane = NoLane;
+  isRenderingConcurrently = false;
+  resetHydrationState();
+  const didCompare = compareOnlyComponent(fiber, current, lane);
+  popDispatcher(previousDispatcher);
+  popAsyncDispatcher(previousAsyncDispatcher);
+  workInProgressRoot = null;
+  workInProgressRootRenderLanes = NoLanes;
+  executionContext = NoContext;
+  if (!didCompare) {
+    finishOnlyUpdate();
+    return false;
+  }
+  // DevTools and the tracks in the Performance panel read what changed from the root. So in
+  // development, the component renders and is compared like in production, but in a browser
+  // the root commits it. React's own tests commit it like in production.
+  const updates =
+    isDevToolsPresent ||
+    (enableComponentPerformanceTrack &&
+      supportsUserTiming &&
+      (current.mode & ProfileMode) !== NoMode)
+      ? null
+      : takeOnlyUpdates();
+  if (updates === null) {
+    rootAfterOnlyUpdate = root;
+    performWorkOnRoot(root, lane, true, false);
+    return true;
+  }
+
+  root.callbackNode = null;
+  root.callbackPriority = NoLane;
+  const flags = flagsOfOnlyUpdates;
+  const hasPassiveEffects = (flags & Passive) !== NoFlags;
+  if (hasPassiveEffects) {
+    schedulePassiveEffects();
+  }
+  const previousTransition = ReactSharedInternals.T;
+  const previousPriority = getCurrentUpdatePriority();
+  ReactSharedInternals.T = null;
+  setCurrentUpdatePriority(DiscreteEventPriority);
+  if (__DEV__) {
+    flushRenderPhaseStrictModeWarningsInDEV();
+    if (hasPotentialUseWarnings()) {
+      clearUseWarningsOfRoot(root);
+    }
+  }
+  executionContext = CommitContext;
+  prepareForCommit(root.containerInfo);
+  const hasLayoutEffects = (flags & Callback) !== NoFlags;
+  if (hasLayoutEffects) {
+    commitDirectEffectEvents(updates);
+  }
+  commitOnlyMutations(root, updates, flags, lane);
+  resetAfterCommit(root.containerInfo);
+  // Layout effects can read the texts that this puts right.
+  const recoverableErrors = repairPage !== null ? repairPage(null) : null;
+  if (hasLayoutEffects) {
+    commitDirectLayoutEffects(root, lane, updates, Infinity);
+  }
+  executionContext = NoContext;
+  setCurrentUpdatePriority(previousPriority);
+  ReactSharedInternals.T = previousTransition;
+  finishOnlyUpdate();
+  releaseComparedFibers();
+  markOnlyLaneFinished(
+    root,
+    lane,
+    current.lanes |
+      current.childLanes |
+      getConcurrentlyUpdatedLanesForRoot(root),
+  );
+  requestPaint();
+  reportRecoverableErrors(root, recoverableErrors);
+  if (root.pendingLanes === NoLanes) {
+    legacyErrorBoundariesThatAlreadyFailed = null;
+  } else {
+    pingLanesWhenActionsFinish(root);
+  }
+  if (hasPassiveEffects) {
+    pendingEffectsStatus = PENDING_PASSIVE_PHASE;
+    pendingEffectsRoot = root;
+    pendingEffectsLanes = lane;
+    pendingOnlyUpdates = updates;
+    if (lane === SyncLane) {
+      flushPassiveEffects();
+    }
+  } else if (__DEV__) {
+    nestedPassiveUpdateCount = 0;
+    rootWithPassiveNestedUpdates = null;
+    releasePreviousStateInDEV(updates);
+  }
+  if (root.pendingLanes !== NoLanes) {
+    ensureRootIsScheduled(root);
+  } else {
+    ensureRootIsUnscheduled();
+  }
+  if (__DEV__) {
+    onCommitRootTestSelector();
+  }
+  countNestedUpdates(root, lane);
+  flushSyncWorkOnAllRoots();
+  return true;
+}
+
 function prepareFreshStack(
   root: FiberRoot,
   lanes: Lanes,
   isSync?: boolean,
 ): Fiber {
+  // Then it began already, and has rendered a component.
+  const isAfterOnlyUpdate = rootAfterOnlyUpdate !== null;
+  rootAfterOnlyUpdate = null;
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
     // effects of another one still run.
@@ -2345,7 +2551,9 @@ function prepareFreshStack(
   pauseUncommittedRenders(root);
   resetWorkInProgressStack();
   const entangledLanes = getEntangledLanes(root, lanes);
-  const resumed = startRender(root, lanes, entangledLanes);
+  const resumed = isAfterOnlyUpdate
+    ? null
+    : startRender(root, lanes, entangledLanes);
   workInProgressRoot = root;
   const rootWorkInProgress: Fiber =
     resumed !== null ? resumed.root : createWorkInProgress(root.current, null);
@@ -2371,12 +2579,15 @@ function prepareFreshStack(
   workInProgressRootIsPrerendering = checkIfRootIsPrerendering(root, lanes);
   workInProgressRootDidAttachPingListener = false;
   workInProgressRootExitStatus = RootInProgress;
-  workInProgressRootSkippedLanes =
-    resumed !== null ? resumed.skippedLanes : NoLanes;
   workInProgressRootInterleavedUpdatedLanes = NoLanes;
-  workInProgressRootRenderPhaseUpdatedLanes = NoLanes;
+  if (!isAfterOnlyUpdate) {
+    workInProgressRootSkippedLanes =
+      resumed !== null ? resumed.skippedLanes : NoLanes;
+    workInProgressRootRenderPhaseUpdatedLanes = NoLanes;
+    workInProgressDeferredLane =
+      resumed !== null ? resumed.deferredLane : NoLane;
+  }
   workInProgressRootPingedLanes = NoLanes;
-  workInProgressDeferredLane = resumed !== null ? resumed.deferredLane : NoLane;
   workInProgressSuspendedRetryLanes = NoLanes;
   workInProgressRootConcurrentErrors = null;
   workInProgressRootRecoverableErrors = null;
@@ -2391,28 +2602,28 @@ function prepareFreshStack(
   entangledRenderLanes = workInProgressRootEntangledRenderLanes =
     entangledLanes;
 
-  const current = root.current;
-  // Usually there's only one component with an update.
-  const hadOtherWork = includesSomeLane(
-    current.lanes | current.childLanes,
-    entangledLanes,
-  );
-  const updatedFiber = finishQueueingConcurrentUpdates(root);
+  if (!isAfterOnlyUpdate) {
+    finishQueueingConcurrentUpdates(root);
+  }
+  // Otherwise that happened before the component rendered. What it updated since then is
+  // for the next render.
   isRenderingConcurrently = isSync !== true;
   if (
-    isSync === true &&
-    updatedFiber !== null &&
-    !hadOtherWork &&
-    root.pausedRenders === null &&
-    resumed === null &&
-    isEarlyRenderedType(updatedFiber) &&
-    updateRootForOneComponent(updatedFiber, rootWorkInProgress, entangledLanes)
+    isAfterOnlyUpdate &&
+    updateRootForOnlyComponent(rootWorkInProgress, entangledLanes)
   ) {
-    workInProgress = null;
-    workInProgressRootExitStatus = RootCompleted;
+    if (
+      enableProfilerTimer &&
+      (rootWorkInProgress.mode & ProfileMode) !== NoMode
+    ) {
+      completeUnitOfWork(rootWorkInProgress);
+    } else {
+      workInProgress = null;
+      workInProgressRootExitStatus = RootCompleted;
+    }
   }
 
-  if (__DEV__) {
+  if (__DEV__ && !isAfterOnlyUpdate) {
     resetOwnerStackLimit();
 
     ReactStrictModeWarnings.discardPendingWarnings();
@@ -3929,18 +4140,7 @@ function commitRoot(
       // So we can clear these now to allow a new callback to be scheduled.
       root.callbackNode = null;
       root.callbackPriority = NoLane;
-      scheduleCallback(NormalSchedulerPriority, () => {
-        if (enableProfilerTimer && enableComponentPerformanceTrack) {
-          // Track the currently executing event if there is one so we can ignore this
-          // event when logging events.
-          trackSchedulerEvent();
-        }
-        if (pendingDelayedCommitReason === IMMEDIATE_COMMIT) {
-          pendingDelayedCommitReason = DELAYED_PASSIVE_COMMIT;
-        }
-        flushPassiveEffects();
-        return null;
-      });
+      schedulePassiveEffects();
     }
   } else {
     // If we don't have passive effects, we're not going to need to perform more work
@@ -4325,6 +4525,72 @@ function runViewTransitionEvents(
   }
 }
 
+function reportRecoverableErrors(
+  root: FiberRoot,
+  recoverableErrors: Array<CapturedValue<mixed>> | null,
+): void {
+  if (recoverableErrors !== null) {
+    const prevTransition = ReactSharedInternals.T;
+    const previousUpdateLanePriority = getCurrentUpdatePriority();
+    setCurrentUpdatePriority(DiscreteEventPriority);
+    ReactSharedInternals.T = null;
+    try {
+      // There were errors during this render, but recovered from them without
+      // needing to surface it to the UI. We log them here.
+      const onRecoverableError = root.onRecoverableError;
+      for (let i = 0; i < recoverableErrors.length; i++) {
+        const recoverableError = recoverableErrors[i];
+        const errorInfo = makeErrorInfo(recoverableError.stack);
+        if (__DEV__) {
+          runWithFiberInDEV(
+            recoverableError.source,
+            onRecoverableError,
+            recoverableError.value,
+            errorInfo,
+          );
+        } else {
+          onRecoverableError(recoverableError.value, errorInfo);
+        }
+      }
+    } finally {
+      ReactSharedInternals.T = prevTransition;
+      setCurrentUpdatePriority(previousUpdateLanePriority);
+    }
+  }
+}
+
+function countNestedUpdates(root: FiberRoot, lanes: Lanes): void {
+  // Read this again, since a passive effect might have updated it
+  const remainingLanes = root.pendingLanes;
+
+  // Check if this render scheduled a cascading synchronous update. This is a
+  // heurstic to detect infinite update loops. We are intentionally excluding
+  // hydration lanes in this check, because render triggered by selective
+  // hydration is conceptually not an update.
+  if (
+    // Was the finished render the result of an update (not hydration)?
+    includesSomeLane(lanes, UpdateLanes) &&
+    // Did it schedule a sync update?
+    includesSomeLane(remainingLanes, SyncUpdateLanes)
+  ) {
+    if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
+      markNestedUpdateScheduled();
+    }
+
+    // Count the number of times the root synchronously re-renders without
+    // finishing. If there are too many, it indicates an infinite update loop.
+    if (root === rootWithNestedUpdates) {
+      nestedUpdateCount++;
+    } else {
+      nestedUpdateCount = 0;
+      rootWithNestedUpdates = root;
+    }
+  } else {
+    nestedUpdateCount = 0;
+    rootWithNestedUpdates = null;
+  }
+}
+
 function flushSpawnedWork(): void {
   if (
     pendingEffectsStatus !== PENDING_SPAWNED_WORK &&
@@ -4390,7 +4656,7 @@ function flushSpawnedWork(): void {
   }
 
   // Read this again, since an effect might have updated it
-  let remainingLanes = root.pendingLanes;
+  const remainingLanes = root.pendingLanes;
 
   // Check if there's remaining work on this root
   // TODO: This is part of the `componentDidCatch` implementation. Its purpose
@@ -4427,34 +4693,7 @@ function flushSpawnedWork(): void {
     onCommitRootTestSelector();
   }
 
-  if (recoverableErrors !== null) {
-    const prevTransition = ReactSharedInternals.T;
-    const previousUpdateLanePriority = getCurrentUpdatePriority();
-    setCurrentUpdatePriority(DiscreteEventPriority);
-    ReactSharedInternals.T = null;
-    try {
-      // There were errors during this render, but recovered from them without
-      // needing to surface it to the UI. We log them here.
-      const onRecoverableError = root.onRecoverableError;
-      for (let i = 0; i < recoverableErrors.length; i++) {
-        const recoverableError = recoverableErrors[i];
-        const errorInfo = makeErrorInfo(recoverableError.stack);
-        if (__DEV__) {
-          runWithFiberInDEV(
-            recoverableError.source,
-            onRecoverableError,
-            recoverableError.value,
-            errorInfo,
-          );
-        } else {
-          onRecoverableError(recoverableError.value, errorInfo);
-        }
-      }
-    } finally {
-      ReactSharedInternals.T = prevTransition;
-      setCurrentUpdatePriority(previousUpdateLanePriority);
-    }
-  }
+  reportRecoverableErrors(root, recoverableErrors);
 
   // We should now be after the startViewTransition's .ready call which is late enough
   // to start animating any pseudo-elements. We do this before flushing any passive
@@ -4478,35 +4717,7 @@ function flushSpawnedWork(): void {
   // additional work on this root is scheduled.
   ensureRootIsScheduled(root);
 
-  // Read this again, since a passive effect might have updated it
-  remainingLanes = root.pendingLanes;
-
-  // Check if this render scheduled a cascading synchronous update. This is a
-  // heurstic to detect infinite update loops. We are intentionally excluding
-  // hydration lanes in this check, because render triggered by selective
-  // hydration is conceptually not an update.
-  if (
-    // Was the finished render the result of an update (not hydration)?
-    includesSomeLane(lanes, UpdateLanes) &&
-    // Did it schedule a sync update?
-    includesSomeLane(remainingLanes, SyncUpdateLanes)
-  ) {
-    if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
-      markNestedUpdateScheduled();
-    }
-
-    // Count the number of times the root synchronously re-renders without
-    // finishing. If there are too many, it indicates an infinite update loop.
-    if (root === rootWithNestedUpdates) {
-      nestedUpdateCount++;
-    } else {
-      nestedUpdateCount = 0;
-      rootWithNestedUpdates = root;
-    }
-  } else {
-    nestedUpdateCount = 0;
-    rootWithNestedUpdates = null;
-  }
+  countNestedUpdates(root, lanes);
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     if (!rootDidHavePassiveEffects) {
@@ -4753,6 +4964,21 @@ export function flushPendingEffects(): boolean {
   return flushPassiveEffects();
 }
 
+function schedulePassiveEffects(): void {
+  scheduleCallback(NormalSchedulerPriority, () => {
+    if (enableProfilerTimer && enableComponentPerformanceTrack) {
+      // Track the currently executing event if there is one so we can ignore this
+      // event when logging events.
+      trackSchedulerEvent();
+    }
+    if (pendingDelayedCommitReason === IMMEDIATE_COMMIT) {
+      pendingDelayedCommitReason = DELAYED_PASSIVE_COMMIT;
+    }
+    flushPassiveEffects();
+    return null;
+  });
+}
+
 function flushPassiveEffects(): boolean {
   if (pendingEffectsStatus !== PENDING_PASSIVE_PHASE) {
     return false;
@@ -4832,20 +5058,31 @@ function flushPassiveEffectsImpl() {
   const prevExecutionContext = executionContext;
   executionContext |= CommitContext;
 
-  commitPassiveUnmountEffects(root.current);
-  commitPassiveMountEffects(
-    root,
-    root.current,
-    lanes,
-    pendingEffectsRenderEndTime,
-  );
+  const updates = pendingOnlyUpdates;
+  if (updates !== null) {
+    pendingOnlyUpdates = null;
+    commitOnlyPassiveEffects(root, updates, lanes);
+  } else {
+    commitPassiveUnmountEffects(root.current);
+    commitPassiveMountEffects(
+      root,
+      root.current,
+      lanes,
+      pendingEffectsRenderEndTime,
+    );
+  }
 
   if (enableSchedulingProfiler) {
     markPassiveEffectsStopped();
   }
 
   if (__DEV__) {
-    commitDoubleInvokeEffectsInDEV(root);
+    if (updates !== null) {
+      // Nothing that has to run its effects twice is added without the root.
+      releasePreviousStateInDEV(updates);
+    } else {
+      commitDoubleInvokeEffectsInDEV(root);
+    }
   }
 
   executionContext = prevExecutionContext;

@@ -12,6 +12,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
 import type {Flags} from './ReactFiberFlags';
+import type {ListedUpdate} from './ReactFiberDirectUpdates';
 
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
@@ -26,7 +27,6 @@ import {
   Added,
   canAddElement,
   needsFiberToAdd,
-  forEachDirectUpdate,
   isText,
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
@@ -46,13 +46,10 @@ import {
   supportsResources,
 } from './ReactFiberConfig';
 import {
-  Callback,
   NoFlags,
-  Passive,
   Ref,
   RefStatic,
   StaticMask,
-  StoreConsistency,
   Update,
 } from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
@@ -359,16 +356,22 @@ function createInstances(
 
 // Called when everything in a list is known. Returns false if some of it couldn't be
 // created. The parents of that need a fiber then, see needsFiberToAdd.
-export function createAddedInstances(workInProgress: Fiber): boolean {
-  const parentWithFiber: Fiber = workInProgress.alternate as any;
+// Returns the flags of what was added, or null if something threw.
+export function createAddedInstances(
+  first: ListedUpdate | null,
+  parentWithFiber: Fiber,
+): Flags | null {
   const container = getRootHostContainer();
   let previousParent: Fiber | null = null;
   let hostContext: HostContext = null as any;
   let didCreateAll = true;
-  forEachDirectUpdate(workInProgress, (added, parent, work, change) => {
-    if (change !== Added) {
-      return;
+  let flags = NoFlags;
+  for (let update = first; update !== null; update = update.next) {
+    if (update.change !== Added) {
+      continue;
     }
+    const added = update.fiber;
+    const parent: Fiber = update.props;
     if (parent !== previousParent) {
       previousParent = parent;
       hostContext = getHostContextInside(parent, parentWithFiber);
@@ -390,15 +393,9 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
       needsFiberToAdd.add(parent);
       didCreateAll = false;
     }
-    // It runs its effects between those of its siblings.
-    const flags = getFlagsOfTree(added);
-    if ((flags & (Update | Ref)) !== NoFlags) {
-      workInProgress.flags |= Callback;
-    }
-    workInProgress.flags |= flags & (Passive | StoreConsistency);
-    workInProgress.subtreeFlags |= flags & StaticMask;
-  });
-  return didCreateAll;
+    flags |= getFlagsOfTree(added);
+  }
+  return didCreateAll ? flags : null;
 }
 
 function mountChildren(

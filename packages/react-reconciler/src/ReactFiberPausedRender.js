@@ -837,6 +837,26 @@ function forgetComparisons(): void {
   }
 }
 
+// The same as startRender if nothing is paused or kept, and the lane doesn't animate.
+export function startOnlyUpdate(root: FiberRoot, lanes: Lanes): void {
+  forgetComparisons();
+  currentRenderId = ++lastRenderId;
+  changeOfInstances = ++lastChange;
+  currentRootRenderLanes = lanes;
+  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
+  mayAnimateMoves = isCurrentRenderDeferred = false;
+  currentRoot = root;
+  uncommittedRenderIdBefore = lastUncommittedRenderId;
+  lastUncommittedRenderId = currentRenderId;
+  // A render that was given up can have left something.
+  forgetAttempt();
+}
+
+export function finishOnlyUpdate(): void {
+  currentRoot = null;
+  lastUncommittedRenderId = uncommittedRenderIdBefore;
+}
+
 // Called when a render starts. If it continues a paused one, returns that.
 export function startRender(
   root: FiberRoot,

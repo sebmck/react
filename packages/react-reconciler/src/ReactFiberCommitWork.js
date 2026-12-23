@@ -240,6 +240,7 @@ import {
   Removed,
   forEachDirectUpdate,
   getFirstUpdate,
+  flagsOfOnlyUpdates,
 } from './ReactFiberDirectUpdates';
 import {getPlainNodes} from './ReactFiberPlainElements';
 import {getFlagsOfTree} from './ReactFiberDirectChildren';
@@ -1539,6 +1540,45 @@ export function commitDirectPlacement(added: Fiber): void {
   );
 }
 
+// Commits what changed below the root if the root has no fiber for it.
+export function commitOnlyMutations(
+  root: FiberRoot,
+  updates: ListedUpdate,
+  flags: Flags,
+  committedLanes: Lanes,
+): void {
+  if ((flags & Placement) === NoFlags) {
+    commitDirectUpdates(root.current, updates, Infinity, false);
+    return;
+  }
+  inProgressLanes = committedLanes;
+  inProgressRoot = root;
+  if (supportsResources) {
+    prepareToCommitHoistables();
+    currentHoistableContainer = root.containerInfo;
+  }
+  try {
+    commitDirectUpdates(root.current, updates, Infinity, false);
+  } finally {
+    currentHoistableContainer = null as any;
+    resetInsertionPoints();
+    inProgressLanes = null;
+    inProgressRoot = null;
+  }
+}
+
+export function commitOnlyPassiveEffects(
+  root: FiberRoot,
+  updates: ListedUpdate,
+  committedLanes: Lanes,
+): void {
+  commitDirectPassiveUnmountEffects(updates, Infinity);
+  // Otherwise something was only removed. Nothing else renders before this.
+  if ((flagsOfOnlyUpdates & Passive) !== NoFlags) {
+    commitDirectPassiveMountEffects(root, committedLanes, updates, Infinity);
+  }
+}
+
 export function commitMutationEffects(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -1576,7 +1616,9 @@ function recursivelyTraverseMutationEffects(
     }
   }
 
-  commitDirectEffectEvents(parentFiber);
+  if ((parentFiber.flags & Callback) !== NoFlags) {
+    commitDirectEffectEvents(getFirstUpdate(parentFiber));
+  }
   // The ones before a child have to happen before it, like for all siblings.
   let update =
     (parentFiber.flags & DirectUpdate) !== NoFlags
@@ -2588,7 +2630,7 @@ function commitLayoutEffectsOfUpdate(leaf: Fiber, previous: Fiber): void {
 
 // Attaches the refs and runs the layout effects of everything in the list that comes
 // before a child.
-function commitDirectLayoutEffects(
+export function commitDirectLayoutEffects(
   root: FiberRoot,
   lanes: Lanes,
   first: ListedUpdate | null,

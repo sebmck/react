@@ -54,6 +54,7 @@ import {
   hasPendingCommitEffects,
   isWorkLoopSuspendedOnData,
   performWorkOnRoot,
+  performOnlyUpdate,
 } from './ReactFiberWorkLoop';
 import {
   ImmediatePriority as ImmediateSchedulerPriority,
@@ -116,6 +117,9 @@ let mightHavePendingSyncWork: boolean = false;
 
 let isFlushingWork: boolean = false;
 
+// Whether a root was scheduled since performOnlyUpdate started. It can be another one.
+let didScheduleRoot: boolean = false;
+
 let didScheduleBeforePaint: boolean = false;
 
 // Whether a task did nothing because it ran in the middle of a render or commit.
@@ -156,7 +160,14 @@ export function ensureRootIsScheduled(root: FiberRoot): void {
   // we process the schedule. If it's false, then we can quickly exit flushSync
   // without consulting the schedule.
   mightHavePendingSyncWork = true;
+  didScheduleRoot = true;
 
+  ensureScheduleIsScheduled();
+}
+
+// If a root has nothing left to do, only the schedule can take it out. If it stayed, roots
+// would render in another order later. This also schedules tasks again that were skipped.
+export function ensureRootIsUnscheduled(): void {
   ensureScheduleIsScheduled();
 }
 
@@ -203,7 +214,16 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
     didPerformSomeWork = false;
     let root = firstScheduledRoot;
     while (root !== null) {
-      if (syncTransitionLanes !== NoLanes) {
+      didScheduleRoot = false;
+      if (
+        syncTransitionLanes === NoLanes &&
+        includesSyncLane(root.pendingLanes) &&
+        // Not to mount a root, because V8 would compile it for nothing.
+        root.current.child !== null &&
+        performOnlyUpdate(root)
+      ) {
+        didPerformSomeWork = didPerformSomeWork || didScheduleRoot;
+      } else if (syncTransitionLanes !== NoLanes) {
         const nextLanes = getNextLanesToFlushSync(root, syncTransitionLanes);
         if (nextLanes !== NoLanes) {
           // This root has pending sync work. Flush it now.
@@ -613,36 +633,38 @@ function performWorkOnRootViaSchedulerTask(
     }
   }
 
-  // Determine the next lanes to work on, using the fields stored on the root.
-  // TODO: We already called getNextLanes when we scheduled the callback; we
-  // should be able to avoid calling it again by stashing the result on the
-  // root object. However, because we always schedule the callback during
-  // a microtask (scheduleTaskForRootDuringMicrotask), it's possible that
-  // an update was scheduled earlier during this same browser task (and
-  // therefore before the microtasks have run). That's because Scheduler batches
-  // together multiple callbacks into a single browser macrotask, without
-  // yielding to microtasks in between. We should probably change this to align
-  // with the postTask behavior (and literally use postTask when
-  // it's available).
-  const workInProgressRoot = getWorkInProgressRoot();
-  const workInProgressRootRenderLanes = getWorkInProgressRootRenderLanes();
-  const rootHasPendingCommit =
-    root.cancelPendingCommit !== null || root.timeoutHandle !== noTimeout;
-  const lanes = getNextLanes(
-    root,
-    root === workInProgressRoot ? workInProgressRootRenderLanes : NoLanes,
-    rootHasPendingCommit,
-  );
-  if (lanes === NoLanes) {
-    // No more work on this root.
-    return null;
-  }
+  if (root.current.child === null || !performOnlyUpdate(root)) {
+    // Determine the next lanes to work on, using the fields stored on the root.
+    // TODO: We already called getNextLanes when we scheduled the callback; we
+    // should be able to avoid calling it again by stashing the result on the
+    // root object. However, because we always schedule the callback during
+    // a microtask (scheduleTaskForRootDuringMicrotask), it's possible that
+    // an update was scheduled earlier during this same browser task (and
+    // therefore before the microtasks have run). That's because Scheduler batches
+    // together multiple callbacks into a single browser macrotask, without
+    // yielding to microtasks in between. We should probably change this to align
+    // with the postTask behavior (and literally use postTask when
+    // it's available).
+    const workInProgressRoot = getWorkInProgressRoot();
+    const workInProgressRootRenderLanes = getWorkInProgressRootRenderLanes();
+    const rootHasPendingCommit =
+      root.cancelPendingCommit !== null || root.timeoutHandle !== noTimeout;
+    const lanes = getNextLanes(
+      root,
+      root === workInProgressRoot ? workInProgressRootRenderLanes : NoLanes,
+      rootHasPendingCommit,
+    );
+    if (lanes === NoLanes) {
+      // No more work on this root.
+      return null;
+    }
 
-  // Enter the work loop.
-  // TODO: We only check `didTimeout` defensively, to account for a Scheduler
-  // bug we're still investigating. Once the bug in Scheduler is fixed,
-  // we can remove this, since we track expiration ourselves.
-  performWorkOnRoot(root, lanes, didTimeout, false);
+    // Enter the work loop.
+    // TODO: We only check `didTimeout` defensively, to account for a Scheduler
+    // bug we're still investigating. Once the bug in Scheduler is fixed,
+    // we can remove this, since we track expiration ourselves.
+    performWorkOnRoot(root, lanes, didTimeout, false);
+  }
 
   // The work loop yielded, but there may or may not be work left at the current
   // priority. Need to determine whether we need to schedule a continuation.

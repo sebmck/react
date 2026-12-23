@@ -1363,6 +1363,44 @@ export function markRootGestureFinished(root: FiberRoot) {
   }
 }
 
+// If an update can't pause, and it's the only one of its kind, this returns its lane.
+// Others can wait, like a transition.
+export function getOnlyBlockingLane(root: FiberRoot): Lane {
+  const {pendingLanes} = root;
+  const lane = pendingLanes & -pendingLanes;
+  return (lane === SyncLane ||
+    lane === InputContinuousLane ||
+    lane === DefaultLane) &&
+    (pendingLanes & SyncUpdateLanes) === lane &&
+    ((root.suspendedLanes | root.expiredLanes | root.entangledLanes) & lane) ===
+      NoLanes
+    ? lane
+    : NoLane;
+}
+
+export function markOnlyLaneFinished(
+  root: FiberRoot,
+  lane: Lane,
+  remainingLanes: Lanes,
+): void {
+  if (remainingLanes !== NoLanes) {
+    markRootFinished(
+      root,
+      lane,
+      lane,
+      remainingLanes,
+      NoLane,
+      NoLanes,
+      NoLanes,
+    );
+    return;
+  }
+  const index = pickArbitraryLaneIndex(lane);
+  releaseLane(index);
+  root.pendingLanes = NoLanes;
+  root.expirationTimes[index] = NoTimestamp;
+}
+
 export function markRootFinished(
   root: FiberRoot,
   finishedLanes: Lanes,

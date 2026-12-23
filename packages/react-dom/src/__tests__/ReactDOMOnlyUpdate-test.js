@@ -1,0 +1,696 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ * @emails react-core
+ * @jest-environment jsdom
+ */
+
+'use strict';
+
+let React;
+let ReactDOM;
+let ReactDOMClient;
+let act;
+let container;
+let root;
+let log;
+let commitsOfRoot;
+
+// If one component updates and nothing else is going on, React doesn't go through the root.
+describe('ReactDOMOnlyUpdate', () => {
+  beforeEach(() => {
+    jest.resetModules();
+    React = require('react');
+    ReactDOM = require('react-dom');
+    ReactDOMClient = require('react-dom/client');
+    act = require('internal-test-utils').act;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = ReactDOMClient.createRoot(container);
+    log = [];
+  });
+
+  afterEach(() => {
+    document.body.removeChild(container);
+  });
+
+  async function mount(element) {
+    await act(() => root.render(<main>{element}</main>));
+    log = [];
+    commitsOfRoot = 0;
+    const internalRoot = root._internalRoot;
+    let current = internalRoot.current;
+    Object.defineProperty(internalRoot, 'current', {
+      get: () => current,
+      set(fiber) {
+        current = fiber;
+        commitsOfRoot++;
+      },
+    });
+  }
+
+  function getHTML() {
+    return container.firstChild.innerHTML;
+  }
+
+  function expectNoCommitOfRoot() {
+    expect(commitsOfRoot).toBe(0);
+  }
+
+  let setState;
+  function Updated({render}) {
+    const [state, set] = React.useState(0);
+    setState = set;
+    log.push('render ' + state);
+    return render(state);
+  }
+
+  it('does not commit the root for attributes and texts', async () => {
+    const Child = ({value}) => {
+      log.push('child ' + value);
+      return <b>{value} times</b>;
+    };
+    await mount(
+      <Updated
+        render={state => (
+          <p title={state}>
+            <i>{state}</i>
+            <Child value={state} />
+          </p>
+        )}
+      />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(getHTML()).toBe('<p title="1"><i>1</i><b>1 times</b></p>');
+    expect(log).toEqual(['render 1', 'child 1']);
+
+    // In a timer or a promise.
+    log = [];
+    await act(() => setState(2));
+    expect(getHTML()).toBe('<p title="2"><i>2</i><b>2 times</b></p>');
+    expect(log).toEqual(['render 2', 'child 2']);
+    expectNoCommitOfRoot();
+
+    // The root can still update.
+    await act(() => root.render(<main>new</main>));
+    expect(getHTML()).toBe('new');
+  });
+
+  it('does not commit the root for setState in an event', async () => {
+    await mount(
+      <Updated
+        render={state => (
+          <button onClick={() => setState(state + 1)}>{state}</button>
+        )}
+      />,
+    );
+    for (let i = 1; i < 4; i++) {
+      await act(() => container.querySelector('button').click());
+      expect(getHTML()).toBe(`<button>${i}</button>`);
+      expect(log).toEqual(['render ' + i]);
+      log = [];
+    }
+    expectNoCommitOfRoot();
+  });
+
+  it('does not commit the root for layout effects and refs', async () => {
+    let setOther;
+    function Other() {
+      const [value, set] = React.useState(0);
+      setOther = set;
+      return value;
+    }
+    function WithLayoutEffect({value}) {
+      React.useInsertionEffect(() => {
+        log.push('insertion ' + value);
+      }, [value]);
+      React.useLayoutEffect(() => {
+        log.push('layout ' + value + container.querySelector('i').title);
+        if (value === 1) {
+          setOther(1);
+        }
+        return () => log.push('layout cleanup ' + value);
+      }, [value]);
+      return (
+        <i
+          title={value}
+          ref={() => {
+            log.push('ref ' + value);
+            return () => log.push('ref cleanup ' + value);
+          }}
+        />
+      );
+    }
+    await mount(
+      <>
+        <Updated render={state => <WithLayoutEffect value={state} />} />
+        <Other />
+      </>,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(getHTML()).toBe('<i title="1"></i>1');
+    expect(log).toEqual([
+      'render 1',
+      'ref cleanup 0',
+      'insertion 1',
+      'layout cleanup 0',
+      'ref 1',
+      'layout 11',
+    ]);
+    expectNoCommitOfRoot();
+  });
+
+  it('does not commit the root while a transition waits for its turn', async () => {
+    let setPage;
+    function Page() {
+      const [page, set] = React.useState(0);
+      setPage = set;
+      return <b>{page}</b>;
+    }
+    await mount(
+      <>
+        <Page />
+        <Updated render={state => <i>{state}</i>} />
+      </>,
+    );
+    await act(() => {
+      React.startTransition(() => setPage(1));
+      for (let i = 1; i < 4; i++) {
+        ReactDOM.flushSync(() => setState(i));
+        expect(getHTML()).toBe(`<b>0</b><i>${i}</i>`);
+        if (i === 1) {
+          // The first one also adds the transition to the queue of its component.
+          commitsOfRoot = 0;
+        }
+      }
+      expectNoCommitOfRoot();
+    });
+    expect(getHTML()).toBe('<b>1</b><i>3</i>');
+  });
+
+  it('shows the contexts around the component', async () => {
+    const Theme = React.createContext('default');
+    const Reader = () => <b>{React.useContext(Theme)}</b>;
+    await mount(
+      <Theme value="outer">
+        <Theme value="inner">
+          <Updated
+            render={state => (
+              <p title={React.useContext(Theme) + state}>
+                <Reader key={state} />
+              </p>
+            )}
+          />
+        </Theme>
+      </Theme>,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(getHTML()).toBe('<p title="inner1"><b>inner</b></p>');
+  });
+
+  // These need more than a new attribute, but the component rendered already then.
+  const Other = ({value}) => {
+    log.push('other ' + value);
+    return <i>{value}</i>;
+  };
+  function WithEffects({value}) {
+    log.push('with effects ' + value);
+    React.useLayoutEffect(() => {
+      log.push('layout ' + value);
+      return () => log.push('layout cleanup ' + value);
+    }, [value]);
+    React.useEffect(() => {
+      log.push('effect ' + value);
+      return () => log.push('cleanup ' + value);
+    }, [value]);
+    return <i>{value}</i>;
+  }
+
+  it('renders once if elements come and go', async () => {
+    await mount(
+      <Updated
+        render={state => (
+          <p>
+            {state === 1 ? <b>added</b> : null}
+            {state === 2 ? <Other value={state} /> : null}
+            {state}
+          </p>
+        )}
+      />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(getHTML()).toBe('<p><b>added</b>1</p>');
+    expect(log).toEqual(['render 1']);
+    log = [];
+    ReactDOM.flushSync(() => setState(2));
+    expect(getHTML()).toBe('<p><i>2</i>2</p>');
+    expect(log).toEqual(['render 2', 'other 2']);
+  });
+
+  it('renders once if a component becomes another one', async () => {
+    await mount(
+      <Updated
+        render={state => (state === 0 ? <b>0</b> : <Other value={state} />)}
+      />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(getHTML()).toBe('<i>1</i>');
+    expect(log).toEqual(['render 1', 'other 1']);
+  });
+
+  it('does not commit the root for effects that run again', async () => {
+    let setOther;
+    function Reader() {
+      const [value, set] = React.useState(0);
+      setOther = set;
+      log.push('other ' + value);
+      return <b>{value}</b>;
+    }
+    await mount(
+      <>
+        <Updated render={state => <WithEffects value={state} />} />
+        <Reader />
+      </>,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    // After a synchronous update, they have run already.
+    expect(log).toEqual([
+      'render 1',
+      'with effects 1',
+      'layout cleanup 0',
+      'layout 1',
+      'cleanup 0',
+      'effect 1',
+    ]);
+    log = [];
+    await act(() => setState(2));
+    expect(log).toEqual([
+      'render 2',
+      'with effects 2',
+      'layout cleanup 1',
+      'layout 2',
+      'cleanup 1',
+      'effect 2',
+    ]);
+    // They run before the next update renders.
+    log = [];
+    await act(() => {
+      React.startTransition(() => {});
+      setState(3);
+    });
+    ReactDOM.flushSync(() => setOther(1));
+    expect(log.indexOf('effect 3')).toBeLessThan(log.indexOf('other 1'));
+    expect(getHTML()).toBe('<i>3</i><b>1</b>');
+    expectNoCommitOfRoot();
+  });
+
+  it('runs the effects of a StrictMode that comes twice in development', async () => {
+    await mount(
+      <Updated
+        render={state => (
+          <p>
+            {state === 0 ? null : (
+              <React.StrictMode>
+                <WithEffects value={state} />
+              </React.StrictMode>
+            )}
+          </p>
+        )}
+      />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(log.filter(entry => /^(layout|effect|cleanup)/.test(entry))).toEqual(
+      __DEV__
+        ? [
+            'layout 1',
+            'effect 1',
+            'layout cleanup 1',
+            'cleanup 1',
+            'layout 1',
+            'effect 1',
+          ]
+        : ['layout 1', 'effect 1'],
+    );
+    // But not again when something else updates.
+    log = [];
+    ReactDOM.flushSync(() => setState(1));
+    ReactDOM.flushSync(() => setState(2));
+    expect(log.filter(entry => /^(layout|effect|cleanup)/.test(entry))).toEqual(
+      ['layout cleanup 1', 'layout 2', 'cleanup 1', 'effect 2'],
+    );
+  });
+
+  it('only commits the root if children move, not if they come and go', async () => {
+    const orders = [[1, 2, 3], [2], [4, 2, 5], [], [1, 2], [2, 1]];
+    await mount(
+      <Updated
+        render={state => (
+          <ul>
+            {orders[state].map(id => (
+              <li key={id}>
+                <WithEffects value={id} />
+              </li>
+            ))}
+          </ul>
+        )}
+      />,
+    );
+    const getItem = id =>
+      Array.from(container.querySelectorAll('li')).find(
+        item => item.textContent === String(id),
+      );
+    for (let i = 1; i < orders.length; i++) {
+      const before = getItem(2);
+      const mounted = orders[i - 1];
+      log = [];
+      await act(() => setState(i));
+      expect(getHTML()).toBe(
+        `<ul>${orders[i].map(id => `<li><i>${id}</i></li>`).join('')}</ul>`,
+      );
+      if (before && orders[i].includes(2)) {
+        expect(getItem(2)).toBe(before);
+      }
+      const added = orders[i].filter(id => !mounted.includes(id));
+      const removed = mounted.filter(id => !orders[i].includes(id));
+      expect(log.filter(entry => entry.startsWith('effect'))).toEqual(
+        added.map(id => 'effect ' + id),
+      );
+      expect(log.filter(entry => entry.startsWith('cleanup'))).toEqual(
+        removed.map(id => 'cleanup ' + id),
+      );
+      if (i < orders.length - 1) {
+        expectNoCommitOfRoot();
+      }
+    }
+  });
+
+  it('does not commit the root for a store', async () => {
+    let value = 0;
+    const listeners = new Set();
+    function Store() {
+      return (
+        <i>
+          {React.useSyncExternalStore(
+            listener => {
+              listeners.add(listener);
+              return () => listeners.delete(listener);
+            },
+            () => value,
+          )}
+        </i>
+      );
+    }
+    await mount(<Store />);
+    for (let i = 1; i < 4; i++) {
+      value = i;
+      ReactDOM.flushSync(() => listeners.forEach(listener => listener()));
+      expect(getHTML()).toBe(`<i>${i}</i>`);
+      expect(listeners.size).toBe(1);
+    }
+    expectNoCommitOfRoot();
+  });
+
+  it('renders once if there are effects and refs', async () => {
+    await mount(
+      <Updated
+        render={state => (
+          <p
+            ref={() => {
+              log.push('ref ' + state);
+              return () => log.push('ref cleanup ' + state);
+            }}>
+            <WithEffects value={state} />
+          </p>
+        )}
+      />,
+    );
+    await act(() => setState(1));
+    expect(getHTML()).toBe('<p><i>1</i></p>');
+    expect(log).toEqual([
+      'render 1',
+      'with effects 1',
+      'layout cleanup 0',
+      'ref cleanup 0',
+      'layout 1',
+      'ref 1',
+      'cleanup 0',
+      'effect 1',
+    ]);
+  });
+
+  it('keeps an update that a component makes while another one renders', async () => {
+    let setOther;
+    function Sibling() {
+      const [value, set] = React.useState(0);
+      setOther = set;
+      log.push('sibling ' + value);
+      return <b>{value}</b>;
+    }
+    await mount(
+      <>
+        <Updated
+          render={state => {
+            if (!__DEV__ && state === 1) {
+              setOther(1);
+            }
+            return <i>{state}</i>;
+          }}
+        />
+        <Sibling />
+      </>,
+    );
+    await act(() => setState(1));
+    if (!__DEV__) {
+      expect(getHTML()).toBe('<i>1</i><b>1</b>');
+      expect(log).toEqual(['render 1', 'sibling 1']);
+    }
+  });
+
+  it('keeps an update that a component makes while it renders, if the root has to commit', async () => {
+    let setOther;
+    function Sibling() {
+      const [value, set] = React.useState(0);
+      setOther = set;
+      log.push('sibling ' + value);
+      return <b>{value}</b>;
+    }
+    class WithSnapshot extends React.Component {
+      getSnapshotBeforeUpdate() {
+        return null;
+      }
+      componentDidUpdate() {}
+      render() {
+        return <i>{this.props.value}</i>;
+      }
+    }
+    await mount(
+      <>
+        <Updated
+          render={state => {
+            if (!__DEV__ && state > 0) {
+              setOther(state);
+            }
+            return <WithSnapshot value={state} />;
+          }}
+        />
+        <p>
+          <Sibling />
+        </p>
+      </>,
+    );
+    for (let i = 1; i < 3; i++) {
+      log = [];
+      if (i === 1) {
+        await act(() => setState(i));
+      } else {
+        await act(() => ReactDOM.flushSync(() => setState(i)));
+      }
+      if (!__DEV__) {
+        expect(getHTML()).toBe(`<i>${i}</i><p><b>${i}</b></p>`);
+        expect(log).toEqual(['render ' + i, 'sibling ' + i]);
+      }
+    }
+  });
+
+  it('keeps an update that an attribute makes', async () => {
+    class Changed extends HTMLElement {
+      static observedAttributes = ['value'];
+      attributeChangedCallback() {
+        if (this.getAttribute('value') === '1') {
+          setState(2);
+        }
+      }
+    }
+    customElements.define('only-update-changed', Changed);
+    await mount(
+      <Updated render={state => <only-update-changed value={state} />} />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(getHTML()).toBe(
+      '<only-update-changed value="2"></only-update-changed>',
+    );
+    expect(log).toEqual(['render 1', 'render 2']);
+  });
+
+  it('shows the fallback and the error of a boundary', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error
+          ? this.state.error.message
+          : this.props.children;
+      }
+    }
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    await mount(
+      <Boundary>
+        <React.Suspense fallback="Loading">
+          <Updated
+            render={state => {
+              if (state === 1) {
+                React.use(promise);
+              } else if (state === 2) {
+                throw Error('Oops');
+              }
+              return <i>{state}</i>;
+            }}
+          />
+        </React.Suspense>
+      </Boundary>,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(container.textContent).toBe('0Loading');
+    await act(() => resolve());
+    expect(getHTML()).toBe('<i style="">1</i>');
+    ReactDOM.flushSync(() => setState(2));
+    expect(getHTML()).toBe('Oops');
+  });
+
+  it('updates a root that came before, if a layout effect of the next one updates it', async () => {
+    let setFirst;
+    let setSecond;
+    const First = () => {
+      const [value, set] = React.useState(0);
+      setFirst = set;
+      return <i>{value}</i>;
+    };
+    const Second = () => {
+      const [value, set] = React.useState(0);
+      setSecond = set;
+      React.useLayoutEffect(() => {
+        if (value === 1) {
+          setFirst(2);
+        }
+      }, [value]);
+      return <i>{value}</i>;
+    };
+    const containers = [First, Second].map(() => document.createElement('div'));
+    await act(() => ReactDOMClient.createRoot(containers[0]).render(<First />));
+    await act(() =>
+      ReactDOMClient.createRoot(containers[1]).render(<Second />),
+    );
+    let text;
+    await act(() => {
+      ReactDOM.flushSync(() => {
+        setFirst(1);
+        setSecond(1);
+      });
+      text = containers[0].textContent + containers[1].textContent;
+    });
+    expect(text).toBe('21');
+  });
+
+  it('commits an update of a layout effect before the next task', async () => {
+    const Scheduler = require('scheduler');
+    const Component = () => {
+      const [value, set] = React.useState(0);
+      setState = set;
+      React.useLayoutEffect(() => {
+        if (value === 1) {
+          set(2);
+        }
+      }, [value]);
+      return <i>{value}</i>;
+    };
+    await mount(<Component />);
+    await act(async () => {
+      setState(1);
+      await null;
+      Scheduler.unstable_scheduleCallback(
+        Scheduler.unstable_NormalPriority,
+        () => log.push(container.textContent),
+      );
+      Scheduler.unstable_flushAllWithoutAsserting();
+    });
+    expect(log).toEqual(['2']);
+  });
+
+  it('ignores an update of a component that an error removed', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error === null ? this.props.children : 'caught';
+      }
+    }
+    const Thrower = ({value}) => {
+      if (value === 1) {
+        throw new Error('no');
+      }
+      return null;
+    };
+    let setRemoved;
+    function Removed() {
+      const [value, set] = React.useState(0);
+      setRemoved = set;
+      log.push('removed ' + value);
+      return <i>{value}</i>;
+    }
+    await mount(
+      <Updated
+        render={state => (
+          <div title={state}>
+            <Boundary>
+              <Removed />
+              <Thrower value={state} />
+            </Boundary>
+          </div>
+        )}
+      />,
+    );
+    await act(() => setState(1));
+    expect(getHTML()).toBe('<div title="1">caught</div>');
+    log = [];
+    await act(() => setRemoved(1));
+    await act(() => React.startTransition(() => setRemoved(2)));
+    expect(getHTML()).toBe('<div title="1">caught</div>');
+    expect(log).toEqual([]);
+  });
+
+  it('ignores an update of a component that was removed', async () => {
+    let setRemoved;
+    const Removed = () => {
+      const [value, set] = React.useState(0);
+      setRemoved = set;
+      log.push('removed ' + value);
+      return value;
+    };
+    await mount(
+      <Updated render={state => (state === 0 ? <Removed /> : null)} />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    log = [];
+    ReactDOM.flushSync(() => setRemoved(1));
+    expect(log).toEqual([]);
+    expect(getHTML()).toBe('');
+  });
+});

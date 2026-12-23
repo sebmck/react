@@ -166,7 +166,7 @@ import {
 import {
   discardDirectUpdates,
   markStructureChanged,
-  updateOnlyComponent,
+  giveOnlyUpdates,
 } from './ReactFiberDirectUpdates';
 import {needsFiberForEffects, takeEarlyRender} from './ReactFiberEarlyRender';
 import type {EarlyRender} from './ReactFiberEarlyRender';
@@ -1803,31 +1803,26 @@ function pushHostRootContext(workInProgress: Fiber) {
   pushHostContainer(workInProgress, root.containerInfo);
 }
 
-// Begins and completes the root at once if all there is to do is to update one component.
-// Otherwise it returns false, and the root begins like always.
-export function updateRootForOneComponent(
-  updated: Fiber,
+// Only one component below the root was updated, and it has rendered. See
+// compareOnlyComponent. Returns whether the root doesn't have to begin anymore.
+export function updateRootForOnlyComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): boolean {
   const current: Fiber = workInProgress.alternate as any;
-  if (
-    current.memoizedState.isDehydrated ||
-    !canRenderPartialChildren(current, renderLanes) ||
-    (enableProfilerTimer && (current.mode & ProfileMode) !== NoMode)
-  ) {
-    return false;
-  }
   pushHostRootContext(workInProgress);
-  resetHydrationState();
-  const isDone = updateOnlyComponent(updated, workInProgress, renderLanes);
-  popHostContainer(workInProgress);
+  const isDone = giveOnlyUpdates(workInProgress);
   if (isDone) {
     markSkippedUpdateLanes(workInProgress.lanes);
     workInProgress.memoizedProps = workInProgress.pendingProps;
+    if (enableProfilerTimer && (current.mode & ProfileMode) !== NoMode) {
+      // It completes like others, to get its durations.
+      return true;
+    }
     workInProgress.childLanes = removeLanes(current.childLanes, renderLanes);
     workInProgress.subtreeFlags |= current.subtreeFlags & StaticMask;
   }
+  popHostContainer(workInProgress);
   return isDone;
 }
 
