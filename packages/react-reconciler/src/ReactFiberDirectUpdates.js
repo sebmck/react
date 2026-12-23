@@ -48,7 +48,7 @@ import {
   canRenderEarly,
   connectEarlyWork,
   disconnectEarlyWork,
-  getEarlyChildren,
+  getEarlyRender,
   getEarlyRenderedProps,
   isEarlyRenderedType,
   keepMounts,
@@ -1049,8 +1049,9 @@ function updateComponent(
   // That was only asked before it rendered. So it isn't given up again right after that for
   // the few elements that most components return.
   nodesUntilCheck = NODES_PER_CHECK;
-  const children = getEarlyChildren(work);
-  const status = needsFiberAfterRender(work)
+  const render = getEarlyRender(work);
+  const children = render !== null ? render.children : work.deletions;
+  const status = needsFiberAfterRender(work, render)
     ? NeedsFiber
     : children === DidBailOut
       ? updateInside(fiber, false)
@@ -1065,6 +1066,10 @@ function updateComponent(
     work.dependencies = fiber.dependencies;
   }
   disconnectEarlyWork(fiber, work);
+  if (render !== null) {
+    // It isn't one of those that need a fiber after all.
+    render.isKept = false;
+  }
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 

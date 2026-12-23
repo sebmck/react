@@ -174,12 +174,6 @@ export function getEarlyRender(work: Fiber): EarlyRender | null {
   return (work.flags & DirectUpdate) === NoFlags ? render : null;
 }
 
-// What a component returned that isn't a part of the tree yet.
-export function getEarlyChildren(work: Fiber): any {
-  const render = getEarlyRender(work);
-  return render !== null ? render.children : work.deletions;
-}
-
 function getRenderedLanes(work: Fiber, render: EarlyRender | null): Lanes {
   return render !== null ? render.renderedLanes : work.childLanes;
 }
@@ -617,11 +611,6 @@ export function connectEarlyWork(permanent: Fiber, work: Fiber): void {
 
 // Called when what it rendered goes in the list.
 export function disconnectEarlyWork(permanent: Fiber, work: Fiber): void {
-  const render = getEarlyRender(work);
-  if (render !== null) {
-    // It isn't one of those that need a fiber after all.
-    render.isKept = false;
-  }
   const previousWork = permanent.alternate;
   if (previousWork === work) {
     permanent.alternate = null;
@@ -680,9 +669,12 @@ export function needsFiberForEffects(work: Fiber): boolean {
 }
 
 // Whether there's more to do than to move its state.
-export function needsFiberAfterRender(work: Fiber): boolean {
+export function needsFiberAfterRender(
+  work: Fiber,
+  // Null if what it returned is still in the fiber.
+  render: EarlyRender | null,
+): boolean {
   const permanent: Fiber = work.alternate as any;
-  const render = getEarlyRender(work);
   return (
     (render !== null && render.failure !== null) ||
     // It scheduled a deferred render. What's around it has to know about that.
