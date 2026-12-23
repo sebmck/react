@@ -41,6 +41,7 @@ import {
   forEachDirectUpdate,
   hasDirectUpdates,
   takeOutdatedUpdates,
+  Removed,
   Updated,
 } from './ReactFiberDirectUpdates';
 import {isFallbackForced} from './ReactFiberSuspenseContext';
@@ -1563,6 +1564,9 @@ function findOutdatedChildren(
       // Something in it may have an update that this render hasn't seen. What's in the
       // list keeps its lanes until this commits, so it can also be only that.
       includesSomeLane(child.lanes | child.childLanes, renderLanes) ||
+      // Whether something can be removed without a fiber, and what has to be cleaned up
+      // then, was decided by what was in it. An effect may have mounted in there since.
+      (change === Removed && readNodeChanges(root, fiber).below > since) ||
       (change === Updated &&
         fiber.tag === ContextProvider &&
         readNodeChanges(root, fiber).below > since &&
