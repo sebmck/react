@@ -20,6 +20,8 @@ import {didCurrentEventScheduleTransition} from 'react-reconciler/src/ReactFiber
 import sanitizeURL from 'react-dom-bindings/src/shared/sanitizeURL';
 import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 
+import {HostPortal} from 'react-reconciler/src/ReactWorkTags';
+import {IS_CAPTURE_PHASE} from '../EventSystemFlags';
 import {SyntheticEvent} from '../SyntheticEvent';
 
 function coerceFormActionProp(
@@ -89,6 +91,53 @@ function createPendingStatus(
   return pendingStatus;
 }
 
+// Whether something prevented the event that counts for the action. Without a portal,
+// that's what the browser says.
+function isActionPrevented(nativeEvent: any): boolean {
+  const isPrevented = nativeEvent._reactIsActionPrevented;
+  return isPrevented === undefined ? nativeEvent.defaultPrevented : isPrevented;
+}
+
+// In React, a form in a portal is inside of the elements around the portal, but not in the
+// page. An outer form that calls preventDefault() only means its own submissions. So
+// the action ignores that, unless something in the portal prevents the event too.
+function ignorePreventedOutsideOfPortal(
+  dispatchQueue: DispatchQueue,
+  formInst: Fiber,
+  nativeEvent: any,
+): void {
+  let parent: null | Fiber = formInst;
+  while (parent !== null && parent.tag !== HostPortal) {
+    parent = parent.return;
+  }
+  const outside: Set<null | Fiber> = new Set();
+  while (parent !== null) {
+    outside.add(parent);
+    parent = parent.return;
+  }
+  dispatchQueue.forEach(({listeners}) =>
+    listeners.forEach(dispatchListener => {
+      const listener = dispatchListener.listener;
+      if (outside.has(dispatchListener.instance)) {
+        dispatchListener.listener = event => {
+          const wasPrevented = isActionPrevented(nativeEvent);
+          try {
+            listener(event);
+          } finally {
+            if (!wasPrevented && nativeEvent.defaultPrevented) {
+              nativeEvent._reactIsActionPrevented = false;
+              // The browser doesn't tell if it's called again.
+              nativeEvent.preventDefault = () => {
+                nativeEvent._reactIsActionPrevented = true;
+              };
+            }
+          }
+        };
+      }
+    }),
+  );
+}
+
 /**
  * This plugin invokes action functions on forms, inputs and buttons if
  * the form doesn't prevent default.
@@ -135,6 +184,13 @@ function extractEvents(
     }
   }
 
+  if (typeof action === 'function') {
+    ignorePreventedOutsideOfPortal(dispatchQueue, formInst, nativeEvent);
+  }
+  if (eventSystemFlags & IS_CAPTURE_PHASE) {
+    return;
+  }
+
   const event = new SyntheticEvent(
     'action',
     'action',
@@ -144,7 +200,7 @@ function extractEvents(
   );
 
   function submitForm() {
-    if (nativeEvent.defaultPrevented) {
+    if (isActionPrevented(nativeEvent)) {
       // An earlier event prevented form submission. If a transition update was
       // also scheduled, we should trigger a pending form status — even if
       // no action function was provided.

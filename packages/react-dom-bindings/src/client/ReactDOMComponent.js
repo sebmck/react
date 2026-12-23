@@ -266,6 +266,12 @@ function isExpectedViewTransitionName(htmlElement: HTMLElement): boolean {
   }
 }
 
+// We hid the HTML of a boundary while one around it showed its fallback. That changed how
+// the style attribute is written, so it can't be compared anymore, also if it's shown again.
+function wasHiddenBeforeHydration(domElement: any): boolean {
+  return domElement._stashedDisplay !== undefined;
+}
+
 function warnForExtraAttributes(
   domElement: Element,
   attributeNames: Set<string>,
@@ -274,7 +280,10 @@ function warnForExtraAttributes(
   if (__DEV__) {
     attributeNames.forEach(function (attributeName) {
       if (attributeName === 'style') {
-        if (domElement.getAttribute(attributeName) === '') {
+        if (
+          domElement.getAttribute(attributeName) === '' ||
+          wasHiddenBeforeHydration(domElement)
+        ) {
           // Skip empty style. It's fine.
           return;
         }
@@ -1320,6 +1329,9 @@ function diffHydratedStyles(
           'using JSX.',
       );
     }
+    return;
+  }
+  if (wasHiddenBeforeHydration(domElement)) {
     return;
   }
   // First we compare the string form and see if it's equivalent.
@@ -2603,16 +2615,24 @@ export function diffHydratedProperties(
   return serverDifferences;
 }
 
+// The text in the HTML, also if we hid it because a boundary around it shows its fallback.
+function getServerText(textNode: any): string {
+  return textNode._stashedText !== undefined
+    ? textNode._stashedText
+    : textNode.nodeValue;
+}
+
 export function hydrateText(
   textNode: Text,
   text: string,
   parentProps: null | Object,
 ): boolean {
-  const isDifferent = textNode.nodeValue !== text;
+  const serverText = getServerText(textNode);
+  const isDifferent = serverText !== text;
   if (
     isDifferent &&
     (parentProps === null || parentProps.suppressHydrationWarning !== true) &&
-    !checkForUnmatchedText(textNode.nodeValue, text)
+    !checkForUnmatchedText(serverText, text)
   ) {
     return false;
   }
@@ -2620,17 +2640,16 @@ export function hydrateText(
 }
 
 export function diffHydratedText(textNode: Text, text: string): null | string {
-  if (textNode.nodeValue === text) {
+  const serverText = getServerText(textNode);
+  if (serverText === text) {
     return null;
   }
   const normalizedClientText = normalizeMarkupForTextOrAttribute(text);
-  const normalizedServerText = normalizeMarkupForTextOrAttribute(
-    textNode.nodeValue,
-  );
+  const normalizedServerText = normalizeMarkupForTextOrAttribute(serverText);
   if (normalizedServerText === normalizedClientText) {
     return null;
   }
-  return textNode.nodeValue;
+  return serverText;
 }
 
 // Outputs that aren't part of their form during a reset, and their form attribute.

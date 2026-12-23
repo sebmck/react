@@ -632,6 +632,16 @@ async function checkHydration(version, tree, page, root, counts, problems) {
   for (const error of errors) {
     problems.push(`hydration: ${error}`);
   }
+  // In production, React doesn't say if a prop is different than in the HTML.
+  for (const node of document.querySelectorAll('[id^="_R_"]')) {
+    const key = Object.keys(node).find(it => it.startsWith('__reactProps$'));
+    if (key !== undefined && node[key].id !== node.id) {
+      problems.push(
+        `useId is ${node[key].id} on the client, but ${node.id} in the HTML`
+      );
+      break;
+    }
+  }
   const {page: clientPage, errors: clientErrors} = await renderOnClient(
     version,
     tree,

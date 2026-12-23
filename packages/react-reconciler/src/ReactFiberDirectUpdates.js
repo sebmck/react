@@ -62,6 +62,7 @@ import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {getChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
   checkIfContextChanged,
+  mayReadContext,
   popProvider,
   pushProvider,
 } from './ReactFiberNewContext';
@@ -73,6 +74,7 @@ import {
   shouldPauseRender,
 } from './ReactFiberWorkLoop';
 import {
+  compareMemo,
   currentRenderId,
   hasViewTransitions,
   isPausedRenderId,
@@ -285,8 +287,6 @@ export function rendersNothing(children: mixed): boolean {
 // fiber. Otherwise, a component has to wait, so that they render in order.
 let renderLanes: Lanes = NoLanes;
 let canRenderNow = true;
-// Whether the parent already found out that the props of its child are different.
-let didCompareProps = false;
 // Whether a context above has a different value than before.
 let didContextChange = false;
 // The permanent fiber of the one that gets the list, and its child that's compared now.
@@ -332,7 +332,7 @@ function updateUnchanged(fiber: Fiber): DirectUpdateStatus {
 }
 
 function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
-  if (!didContextChange && !hasWork(fiber)) {
+  if (!hasWork(fiber) && !(didContextChange && mayReadContext(fiber))) {
     return Unchanged;
   }
   if (fiber.alternate !== null) {
@@ -862,18 +862,23 @@ function updateMemo(
     return AlwaysNeedsFiber;
   }
   const compare = fiber.type.compare;
-  if (compare !== null && !didCompareProps) {
-    // It's called when the parent compares its children, or when it begins. Not both.
+  let areEqual;
+  if (compare === null) {
+    areEqual = shallowEqual(component.memoizedProps, nextProps);
+  } else if (canRenderNow) {
+    try {
+      areEqual = compareMemo(fiber, compare, nextProps);
+    } catch {
+      // It throws again when it begins, so that it's the one that failed.
+      return NeedsFiber;
+    }
+  } else {
+    // Like a component, it's called in the order of the tree.
     return NeedsFiber;
   }
-  if (
-    compare === null &&
-    fiber.ref === nextRef &&
-    shallowEqual(component.memoizedProps, nextProps)
-  ) {
+  if (areEqual && fiber.ref === nextRef) {
     return updateInside(fiber, false);
   }
-  didCompareProps = false;
   // If it finished before a pause, that's what these have to be the same as.
   const finishedProps = getEarlyRenderedProps(component);
   if (finishedProps !== null && shallowEqual(finishedProps, nextProps)) {
@@ -1513,11 +1518,9 @@ export function updateDirectly(
   nextProps: any,
   nextRef: any,
   isBeforeFibers: boolean,
-  areDifferent: boolean,
 ): boolean {
   childOfOwner = child;
   canRenderNow = isBeforeFibers;
-  didCompareProps = areDifferent;
   const previous = lastUpdate;
   const prevFlags = flagsOfUpdates;
   const prevStaticFlags = staticFlagsOfUpdates;

@@ -122,7 +122,8 @@ export function pushOffscreenSuspenseHandler(fiber: Fiber): void {
   pushHandler(
     fiber,
     fiber,
-    forcedFallbackStackCursor.current,
+    // A list around it doesn't decide about what's hidden.
+    false,
     // Replaces enclosing held storage so hidden Activity writes stay isolated.
     (fiber.memoizedState as OffscreenState).laneStorage,
   );

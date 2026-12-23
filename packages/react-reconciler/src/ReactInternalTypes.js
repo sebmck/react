@@ -36,6 +36,7 @@ import type {StateUpdate} from './ReactFiberStateQueue';
 import type {ComponentStackNode} from 'react-server/src/ReactFizzComponentStack';
 import type {ThenableState} from './ReactFiberThenable';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
+import type {DevToolsNode} from './ReactFiberDevToolsReader';
 import type {NodeChanges, PausedRender} from './ReactFiberPausedRender';
 
 // Unwind Circular: moved from ReactFiberHooks.old
@@ -205,6 +206,9 @@ export type Fiber = {
 
   // Used to verify that the order of hooks does not change between renders.
   _debugHookTypes?: Array<HookType> | null,
+
+  // What DevTools get instead of it. Only a permanent fiber has one.
+  _debugNode?: DevToolsNode | null,
 };
 
 type BaseFiberRootProperties = {
@@ -247,6 +251,8 @@ type BaseFiberRootProperties = {
   pingedLanes: Lanes,
   warmLanes: Lanes,
   expiredLanes: Lanes,
+  // When something first interrupted the hydration of a boundary, so it had to start over.
+  hydrationInterruptedAt: number,
   // Transitions that a newer one has replaced while they were rendering.
   replacedLanes: Lanes,
   indicatorLanes: Lanes, // enableDefaultTransitionIndicator only

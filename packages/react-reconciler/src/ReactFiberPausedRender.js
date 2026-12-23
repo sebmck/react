@@ -157,11 +157,15 @@ export type PausedRender = {
   deletions: Map<Fiber, Array<Fiber>>,
   // Suspense boundaries that switched to their fallback, as they were before.
   boundaries: Map<Fiber, SuspenseBoundaryCheckpoint>,
-  // Boundaries that have to begin again. Those that weren't hydrated, because
+  // Boundaries that have to begin again. Those that aren't hydrated yet, because
   // what was decided about them, like whether to give up on hydrating, may be
   // different now. Those that suspended, but can't go back to a checkpoint. And those
   // that handled an error, because it may be gone, or has to be reported again.
   boundariesToRestart: Set<Fiber>,
+  // Permanent fibers of boundaries that finished hydrating before a pause. If something in
+  // one changed since, all of it hydrates again, because nothing in it can be used for
+  // another place in the HTML.
+  hydratedBoundaries: Set<Fiber>,
   // Contexts that another tree changed since, and whether external stores were
   // read. Those can have changed without a change to the nodes that read them.
   changedContexts: Set<ReactContext<any>>,
@@ -257,11 +261,9 @@ function canContinueInside(fiber: Fiber): boolean {
     case Profiler:
       return true;
     case ActivityComponent:
-      // Not dehydrated.
-      return fiber.memoizedState === null;
     case SuspenseComponent:
     case OffscreenComponent: {
-      // Showing its primary children, and did so before.
+      // Showing its primary children, and did so before. It may have just hydrated.
       const current = fiber.alternate;
       return (
         fiber.memoizedState === null &&
@@ -304,6 +306,7 @@ function createCollections(render: PausedRender): void {
     render.deletions = new Map();
     render.boundaries = new Map();
     render.boundariesToRestart = new Set();
+    render.hydratedBoundaries = new Set();
     render.changedContexts = new Set();
     render.behindFallback = new Map();
     render.mountsWithHooks = new WeakSet();
@@ -532,7 +535,7 @@ function markNotStarted(firstSibling: Fiber | null): void {
   }
 }
 
-function isDehydrated(boundary: Fiber | null): boolean {
+export function isDehydrated(boundary: Fiber | null): boolean {
   return (
     boundary !== null &&
     boundary.memoizedState !== null &&
@@ -657,6 +660,15 @@ export function pauseRender(
     isDeferredRender(paused.lanes, paused.entangledLanes),
   );
   boundariesToRestart.forEach(boundary => {
+    const permanent = boundary.alternate;
+    if (
+      permanent !== null &&
+      isDehydrated(permanent) &&
+      boundary.memoizedState === null
+    ) {
+      paused.hydratedBoundaries.add(permanent);
+      return;
+    }
     boundary.mode |= NotStartedMode;
     markParentsIncomplete(boundary, visited);
   });
@@ -717,12 +729,74 @@ function forgetAttempt(): void {
   forgetKeptEarlyRenders();
 }
 
+// The last time that a memo component called its own comparison. It stays on the permanent
+// fiber, which has no other use for its stateNode, so that updates don't create one each.
+type MemoComparison = {
+  compare: (any, any) => boolean,
+  // null once another render started, because these may be from one that was given up.
+  nextProps: any,
+  areEqual: boolean,
+  next: MemoComparison | null,
+};
+
+// Those of the current render.
+let lastComparison: MemoComparison | null = null;
+
+// The children can be compared again if one of them needs something else, and when they
+// begin. An app can see how often its comparison is called, so that's once per render.
+export function compareMemo(
+  permanent: Fiber,
+  // While someone edits the app, the permanent fiber can have an older one.
+  compare: (any, any) => boolean,
+  nextProps: any,
+): boolean {
+  let last: MemoComparison | null = permanent.stateNode;
+  if (
+    last !== null &&
+    last.nextProps === nextProps &&
+    last.compare === compare
+  ) {
+    return last.areEqual;
+  }
+  // Those have default props.
+  const prevProps = (permanent.child as any as Fiber).memoizedProps;
+  const areEqual = !!compare(prevProps, nextProps);
+  if (last === null) {
+    last = {
+      compare,
+      nextProps: null,
+      areEqual,
+      next: null,
+    } as MemoComparison;
+    permanent.stateNode = last;
+  }
+  if (last.nextProps === null) {
+    last.next = lastComparison;
+    lastComparison = last;
+  }
+  last.compare = compare;
+  last.nextProps = nextProps;
+  last.areEqual = areEqual;
+  return areEqual;
+}
+
+function forgetComparisons(): void {
+  let comparison = lastComparison;
+  lastComparison = null;
+  while (comparison !== null) {
+    const next: MemoComparison | null = comparison.next;
+    comparison.nextProps = comparison.next = null;
+    comparison = next;
+  }
+}
+
 // Called when a render starts. If it continues a paused one, returns that.
 export function startRender(
   root: FiberRoot,
   lanes: Lanes,
   entangledLanes: Lanes,
 ): PausedRender | null {
+  forgetComparisons();
   currentRenderId = ++lastRenderId;
   changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;
@@ -812,8 +886,29 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
 }
 
 // Called when a boundary that isn't hydrated yet begins.
-export function markDehydratedBoundary(workInProgress: Fiber): void {
-  getAttempt().boundariesToRestart.add(workInProgress);
+export function markDehydratedBoundary(
+  current: Fiber,
+  workInProgress: Fiber,
+): void {
+  const {boundariesToRestart, hydratedBoundaries} = getAttempt();
+  boundariesToRestart.add(workInProgress);
+  hydratedBoundaries.delete(current);
+  // It may not go wrong again.
+  current.memoizedState.hydrationErrors = null;
+}
+
+function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {
+  return (
+    boundary.alternate !== null &&
+    resumed.hydratedBoundaries.has(boundary.alternate)
+  );
+}
+
+export function getBoundariesHydratedBeforePause(): Set<Fiber> | null {
+  // Without a pause, there may be no collections, see getAttemptToKeep.
+  return attempt !== null && attempt.hydratedBoundaries !== undefined
+    ? attempt.hydratedBoundaries
+    : null;
 }
 
 // Called when a component reads from an external store.
@@ -941,6 +1036,7 @@ function collectChildrenToReuse(
   if (
     child === null ||
     child.renderId !== workInProgress.renderId ||
+    didHydrateBefore(resumed, workInProgress) ||
     // They're already in an instance that is going to be replaced.
     (hasUnmountedInstance(workInProgress) &&
       !canMoveInitialChildren(workInProgress.type))
@@ -1637,6 +1733,11 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
     markParentsIncomplete(fiber, visited);
     return;
   }
+  if (fiber.tag === ActivityComponent && isDehydrated(fiber.alternate)) {
+    // It just hydrated, so what's in it was on the page already. Starting again would add
+    // it once more, because the HTML has been claimed.
+    return;
+  }
   let child = fiber.child;
   while (child !== null && child.renderId === fiber.renderId) {
     markBoundariesToHide(child, visited);
@@ -1775,7 +1876,9 @@ export function getResumedWorkStatus(
   if (
     !isIncomplete &&
     changes.below <= since &&
-    !forgetRetries(workInProgress, renderLanes)
+    // What's left in a boundary that hydrated are others, which come after the commit.
+    (didHydrateBefore(resumed, workInProgress) ||
+      !forgetRetries(workInProgress, renderLanes))
   ) {
     return AlreadyComplete;
   }

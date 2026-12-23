@@ -15,7 +15,11 @@ import type {Lane} from './ReactFiberLane';
 import type {TreeContext} from './ReactFiberTreeContext';
 import type {CapturedValue} from './ReactCapturedValue';
 
-import {SuspenseComponent, SuspenseListComponent} from './ReactWorkTags';
+import {
+  OffscreenComponent,
+  SuspenseComponent,
+  SuspenseListComponent,
+} from './ReactWorkTags';
 import {NoFlags, DidCapture} from './ReactFiberFlags';
 import {getParentOfChildren} from './ReactFiberPermanentFiber';
 import {
@@ -61,6 +65,8 @@ export type SuspenseListRenderState = {
   tailMode: SuspenseListTailMode,
   // Keep track of total number of forks during multiple passes
   treeForkCount: number,
+  // enableSuspenseThrottleConfig only. What the render would show outside of this list.
+  revealTimesBefore?: [number, number],
 };
 
 export type RetryQueue = Set<Wakeable>;
@@ -91,7 +97,11 @@ export function findFirstSuspended(row: Fiber): null | Fiber {
       if (didSuspend) {
         return node;
       }
-    } else if (node.child !== null) {
+    } else if (
+      node.child !== null &&
+      // Nobody sees what's in a hidden Activity, so a list doesn't wait for it.
+      (node.tag !== OffscreenComponent || node.memoizedState === null)
+    ) {
       const child = node.child;
       const parent = getParentOfChildren(node);
       if (parent === node) {
@@ -117,4 +127,38 @@ export function findFirstSuspended(row: Fiber): null | Fiber {
     node = node.sibling;
   }
   return null;
+}
+
+// If anything is suspended in the rows that a SuspenseList has shown before, or in any row
+// of one with revealOrder="together", it goes through them again. A list in such a row then
+// leaves out its new rows, or shows their fallbacks. So a retry has to finish what's new in
+// that list: if it left something for later, the next retry would start again, forever.
+export function canBeLeftOut(boundaryOrList: Fiber): boolean {
+  let isInList = boundaryOrList.tag === SuspenseListComponent;
+  if (!isInList && boundaryOrList.alternate !== null) {
+    // It's on the page already, so it stays.
+    return false;
+  }
+  let parent = boundaryOrList.return;
+  while (parent !== null) {
+    if (
+      parent.tag === SuspenseComponent ||
+      (parent.tag === OffscreenComponent && parent.memoizedState !== null)
+    ) {
+      // A list only looks at this boundary, not at what's in it. And not at what's hidden.
+      return false;
+    }
+    if (parent.tag === SuspenseListComponent) {
+      const renderState: null | SuspenseListRenderState = parent.memoizedState;
+      // With revealOrder="independent", it's as if there was no list.
+      if (renderState !== null) {
+        if (isInList && renderState.rendering === null) {
+          return true;
+        }
+        isInList = true;
+      }
+    }
+    parent = parent.return;
+  }
+  return false;
 }

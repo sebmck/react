@@ -32,6 +32,35 @@ describe('ReactHooksInspection', () => {
     ReactDebugTools = require('react-debug-tools');
   });
 
+  it('should name hooks of React if a minifier renamed their functions', () => {
+    const internals =
+      React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    // What useState and useMemo look like then.
+    function Ed(initialState) {
+      return internals.H.useState(initialState);
+    }
+    function export_useMemo(create, deps) {
+      return internals.H.useMemo(create, deps);
+    }
+    function useCustom() {
+      return Ed('inner')[0];
+    }
+    function Foo() {
+      Ed('outer');
+      export_useMemo(() => 'memo', []);
+      return useCustom();
+    }
+    const getNames = tree =>
+      tree.map(({name, value, subHooks}) =>
+        subHooks.length > 0 ? [name, getNames(subHooks)] : [name, value],
+      );
+    expect(getNames(ReactDebugTools.inspectHooks(Foo, {}))).toEqual([
+      ['State', 'outer'],
+      ['Memo', 'memo'],
+      ['Custom', [['State', 'inner']]],
+    ]);
+  });
+
   it('should inspect a simple useState hook', () => {
     function Foo(props) {
       const [state] = React.useState('hello world');

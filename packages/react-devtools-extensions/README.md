@@ -26,6 +26,10 @@ To build dependencies from source, run the following command from the root of th
 ```sh
 yarn build-for-devtools
 ```
+This needs Java. Without it, run this instead:
+```sh
+NODE_OPTIONS="--require $PWD/fixtures/update-bench/closure-without-java.js" yarn build-for-devtools
+```
 #### Download from CI
 To use the latest build from CI, run the following commands starting from the root of the repository:
 ```sh
@@ -47,3 +51,10 @@ yarn run test:firefox # Test Firefox extension
 yarn build:edge # => packages/react-devtools-extensions/edge/build
 yarn run test:edge # Test Edge extension
 ```
+
+If you installed the dependencies with aube or pnpm, `yarn build:chrome` can't find `cross-env`. This does the same:
+```sh
+NODE_ENV=production node ./chrome/build
+```
+
+To use it in your own Chrome, open `chrome://extensions`, turn off the React Developer Tools from the store, turn on "Developer mode", and load `chrome/build/unpacked` with "Load unpacked".
