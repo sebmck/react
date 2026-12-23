@@ -343,6 +343,29 @@ describe('ReactDOMOnlyUpdate', () => {
     );
   });
 
+  it('updates it if an effect before had an update too', async () => {
+    await mount(
+      <Updated
+        render={state => {
+          const [last, setLast] = React.useState(0);
+          React.useEffect(() => setLast(state), [state]);
+          return (
+            <p>
+              {last} {state}
+            </p>
+          );
+        }}
+      />,
+    );
+    for (let i = 1; i < 4; i++) {
+      ReactDOM.flushSync(() => setState(i));
+      expect(getHTML()).toBe(`<p>${i - 1} ${i}</p>`);
+    }
+    await act(() => {});
+    expect(getHTML()).toBe('<p>3 3</p>');
+    expectNoCommitOfRoot();
+  });
+
   [
     // The place that the last commit remembered was removed in between.
     [

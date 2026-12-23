@@ -202,8 +202,8 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
-  getOnlyBlockingLane,
-  markOnlyLaneFinished,
+  getOnlyBlockingLanes,
+  markOnlyLanesFinished,
   getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
@@ -2141,9 +2141,9 @@ let rootAfterOnlyUpdate: FiberRoot | null = null;
 // and none of what a render and a commit prepare for everything else. Returns false if the
 // caller has to find out what to do.
 export function performOnlyUpdate(root: FiberRoot): boolean {
-  const lane = getOnlyBlockingLane(root);
+  const lanes = getOnlyBlockingLanes(root);
   if (
-    lane === NoLane ||
+    lanes === NoLanes ||
     root.pausedRenders !== null ||
     root.finishedRender !== null ||
     root.cancelPendingCommit !== null ||
@@ -2161,7 +2161,7 @@ export function performOnlyUpdate(root: FiberRoot): boolean {
   const current = root.current;
   if (
     current.memoizedState.isDehydrated ||
-    includesSomeLane(current.lanes | current.childLanes, lane)
+    includesSomeLane(current.lanes | current.childLanes, lanes)
   ) {
     return false;
   }
@@ -2169,14 +2169,14 @@ export function performOnlyUpdate(root: FiberRoot): boolean {
   return (
     fiber !== null &&
     isEarlyRenderedType(fiber) &&
-    performUpdateOfComponent(root, lane, fiber)
+    performUpdateOfComponent(root, lanes, fiber)
   );
 }
 
 // This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
 function performUpdateOfComponent(
   root: FiberRoot,
-  lane: Lane,
+  lanes: Lanes,
   fiber: Fiber,
 ): boolean {
   const current = root.current;
@@ -2188,18 +2188,18 @@ function performUpdateOfComponent(
   executionContext = RenderContext;
   const previousDispatcher = pushDispatcher(root.containerInfo);
   const previousAsyncDispatcher = pushAsyncDispatcher();
-  startOnlyUpdate(root, lane);
+  startOnlyUpdate(root, lanes);
   workInProgressRoot = root;
   workInProgressRootRenderLanes =
     entangledRenderLanes =
     workInProgressRootEntangledRenderLanes =
-      lane;
+      lanes;
   workInProgressRootSkippedLanes = workInProgressRootRenderPhaseUpdatedLanes =
     NoLanes;
   workInProgressDeferredLane = NoLane;
   isRenderingConcurrently = false;
   resetHydrationState();
-  const didCompare = compareOnlyComponent(fiber, current, lane);
+  const didCompare = compareOnlyComponent(fiber, current, lanes);
   popDispatcher(previousDispatcher);
   popAsyncDispatcher(previousAsyncDispatcher);
   workInProgressRoot = null;
@@ -2221,7 +2221,7 @@ function performUpdateOfComponent(
       : takeOnlyUpdates();
   if (updates === null) {
     rootAfterOnlyUpdate = root;
-    performWorkOnRoot(root, lane, true, false);
+    performWorkOnRoot(root, lanes, true, false);
     return true;
   }
 
@@ -2248,12 +2248,12 @@ function performUpdateOfComponent(
   if (hasLayoutEffects) {
     commitDirectEffectEvents(updates);
   }
-  commitOnlyMutations(root, updates, flags, lane);
+  commitOnlyMutations(root, updates, flags, lanes);
   resetAfterCommit(root.containerInfo);
   // Layout effects can read the texts that this puts right.
   const recoverableErrors = repairPage !== null ? repairPage(null) : null;
   if (hasLayoutEffects) {
-    commitDirectLayoutEffects(root, lane, updates, Infinity);
+    commitDirectLayoutEffects(root, lanes, updates, Infinity);
   }
   executionContext = NoContext;
   setCurrentUpdatePriority(previousPriority);
@@ -2263,9 +2263,9 @@ function performUpdateOfComponent(
   if (!hasPassiveEffects && (flags & Placement) !== NoFlags) {
     detachRemovedTrees();
   }
-  markOnlyLaneFinished(
+  markOnlyLanesFinished(
     root,
-    lane,
+    lanes,
     current.lanes |
       current.childLanes |
       getConcurrentlyUpdatedLanesForRoot(root),
@@ -2280,9 +2280,9 @@ function performUpdateOfComponent(
   if (hasPassiveEffects) {
     pendingEffectsStatus = PENDING_PASSIVE_PHASE;
     pendingEffectsRoot = root;
-    pendingEffectsLanes = lane;
+    pendingEffectsLanes = lanes;
     pendingOnlyUpdates = updates;
-    if (lane === SyncLane) {
+    if (includesSyncLane(lanes)) {
       flushPassiveEffects();
     }
   } else if (__DEV__) {
@@ -2298,7 +2298,7 @@ function performUpdateOfComponent(
   if (__DEV__) {
     onCommitRootTestSelector();
   }
-  countNestedUpdates(root, lane);
+  countNestedUpdates(root, lanes);
   flushSyncWorkOnAllRoots();
   return true;
 }
