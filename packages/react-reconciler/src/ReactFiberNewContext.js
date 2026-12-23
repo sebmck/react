@@ -592,11 +592,8 @@ export function readContext<T>(context: ReactContext<T>): T {
   return readContextForConsumer(currentlyRenderingFiber, context);
 }
 
-// Reads a context that is used as a child.
-export function readContextDuringReconciliation<T>(
-  consumer: Fiber,
-  context: ReactContext<T>,
-): T {
+// Called before something that's read again whenever this fiber begins can read a context.
+export function readContextsFor(consumer: Fiber): void {
   const current = consumer.alternate;
   if (current !== null && consumer.dependencies === current.dependencies) {
     // Nothing has read a context for it in this render. These are the previous ones.
@@ -605,6 +602,14 @@ export function readContextDuringReconciliation<T>(
   // If the consumer is a component, then it can have read contexts already. Don't
   // rely on what is rendering, because other components may have rendered since.
   continueToReadContext(consumer);
+}
+
+// Reads a context that is used as a child.
+export function readContextDuringReconciliation<T>(
+  consumer: Fiber,
+  context: ReactContext<T>,
+): T {
+  readContextsFor(consumer);
   return readContextForConsumer(consumer, context);
 }
 

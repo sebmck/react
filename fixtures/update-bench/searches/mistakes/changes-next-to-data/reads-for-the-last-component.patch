@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactChildFiber.js b/packages/react-reconciler/src/ReactChildFiber.js
+index c364b37429..0d112a36c6 100644
+--- a/packages/react-reconciler/src/ReactChildFiber.js
++++ b/packages/react-reconciler/src/ReactChildFiber.js
+@@ -554,8 +554,6 @@ function readChildrenOfIterator(
+   }
+   // Without a fiber in this render, it's in a list, and has usually rendered last.
+   if (consumer !== null && consumer.renderId === returnFiber.renderId) {
+-    forgetRenderedComponent();
+-    readContextsFor(consumer);
+   }
+   const children: Array<mixed> = [];
+   let step = iterator.next();

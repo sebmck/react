@@ -30,6 +30,15 @@ module.exports = {
       function Uses({id, isOn}) {
         return isOn ? reads(id)(React.use(SomeContext)) : h('b', {key: 'b'});
       },
+      function Iterates({id, isOn}) {
+        // React goes through this when it compares the children of the element.
+        const items = {
+          *[Symbol.iterator]() {
+            yield isOn ? reads(id)(React.use(SomeContext)) : h('b', {key: 'b'});
+          },
+        };
+        return h('p', null, h(Other), h('span', null, items));
+      },
       function Consumes({id, isOn}) {
         return isOn ? h(SomeContext.Consumer, null, reads(id)) : null;
       },
@@ -53,6 +62,7 @@ module.exports = {
         return h('u', {ref: isOn ? ref : null});
       },
     ];
+    const Other = () => h('s');
     function AddedReader({id}) {
       return reads(id)(React.useContext(SomeContext));
     }

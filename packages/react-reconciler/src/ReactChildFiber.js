@@ -95,6 +95,7 @@ import {
 } from './ReactFiberDirectUpdates';
 import {
   getEarlyRenderedWork,
+  isEarlyRenderedType,
   releaseWork,
   mountedEarly,
   takeMount,
@@ -121,7 +122,11 @@ import {
   resolveLazy,
   isLazyType,
 } from './ReactFiberThenable';
-import {readContextDuringReconciliation} from './ReactFiberNewContext';
+import {forgetRenderedComponent} from './ReactFiberHooks';
+import {
+  readContextDuringReconciliation,
+  readContextsFor,
+} from './ReactFiberNewContext';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 
@@ -530,9 +535,27 @@ const childrenOfIterators: WeakMap<
   Array<mixed>,
 > = new WeakMap();
 
-function readChildrenOfIterator(iterator: ?Iterator<mixed>): Array<mixed> {
+function readChildrenOfIterator(
+  returnFiber: Fiber,
+  iterator: ?Iterator<mixed>,
+  // Then it takes another render of the component to read it again.
+  isReadOnce: boolean,
+): Array<mixed> {
   if (iterator == null) {
     throw new Error('An iterable object provided no iterator.');
+  }
+  // It can read contexts. The component that rendered last can be another one than the one
+  // around it, because a render that goes on doesn't call that again.
+  let consumer: Fiber | null = returnFiber;
+  if (isReadOnce) {
+    while (consumer !== null && !isEarlyRenderedType(consumer)) {
+      consumer = consumer.return;
+    }
+  }
+  // Without a fiber in this render, it's in a list, and has usually rendered last.
+  if (consumer !== null && consumer.renderId === returnFiber.renderId) {
+    forgetRenderedComponent();
+    readContextsFor(consumer);
   }
   const children: Array<mixed> = [];
   let step = iterator.next();
@@ -1045,8 +1068,9 @@ function reconcileChildrenIteratable(
     }
   }
 
-  const items = readChildrenOfIterator(newChildren);
-  if (newChildren === newChildrenIterable) {
+  const isReadOnce = newChildren === newChildrenIterable;
+  const items = readChildrenOfIterator(returnFiber, newChildren, isReadOnce);
+  if (isReadOnce) {
     childrenOfIterators.set(newChildrenIterable, items);
   }
   return reconcileChildrenArray(returnFiber, currentFirstChild, items, lanes);
@@ -1103,7 +1127,11 @@ function reconcileChildrenAsyncIteratable(
   return reconcileChildrenArray(
     returnFiber,
     currentFirstChild,
-    readChildrenOfIterator(iterator),
+    readChildrenOfIterator(
+      returnFiber,
+      iterator,
+      (newChildren as any) === newChildrenIterable,
+    ),
     lanes,
   );
 }

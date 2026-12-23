@@ -328,6 +328,87 @@ describe('ReactDOMEarlyRender', () => {
     });
   });
 
+  // React only goes through it when it compares the children of the element around it, and
+  // another component can have rendered in the meantime.
+  it.each(['next to a component', 'after data arrived', 'after a pause'])(
+    'updates an iterable that reads a context, %s',
+    async when => {
+      const Theme = React.createContext('light');
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      const Other = () => {
+        Scheduler.log('other');
+        return <i />;
+      };
+      const Data = ({value}) => <i>{value === 1 ? React.use(promise) : ''}</i>;
+      const Themed = ({value}) => {
+        const items = {
+          *[Symbol.iterator]() {
+            yield <b key="1">{value === 1 ? React.use(Theme) : ''}</b>;
+          },
+        };
+        return (
+          <div>
+            {when === 'after data arrived' ? <Data value={value} /> : <Other />}
+            <p>{items}</p>
+          </div>
+        );
+      };
+      let setValue;
+      const Page = () => {
+        const [value, _setValue] = React.useState(0);
+        setValue = _setValue;
+        return <Themed value={value} />;
+      };
+      const page = <Page />;
+      await mount(theme => <Theme value={theme}>{page}</Theme>, 'light');
+      Scheduler.unstable_clearLog();
+
+      if (when === 'after a pause') {
+        React.startTransition(() => setValue(1));
+        await waitFor(['other']);
+        await waitForAll([]);
+      } else {
+        await act(() => React.startTransition(() => setValue(1)));
+        Scheduler.unstable_clearLog();
+        await act(() => resolve('data'));
+      }
+      Scheduler.unstable_clearLog();
+      expect(container.querySelector('b').textContent).toBe('light');
+      await act(() => setApp('dark'));
+      expect(container.querySelector('b').textContent).toBe('dark');
+      // Nothing else reads it.
+      assertLog([]);
+    },
+  );
+
+  it('updates a generator that reads a context and was added later', async () => {
+    const Theme = React.createContext('light');
+    function* getItems() {
+      yield <b key="1">{React.use(Theme)}</b>;
+    }
+    let setIsOpen;
+    const Holder = () => {
+      const [isOpen, _setIsOpen] = React.useState(false);
+      setIsOpen = _setIsOpen;
+      return <section>{isOpen ? <ul>{getItems()}</ul> : null}</section>;
+    };
+    const holder = <Holder />;
+    await mount(theme => <Theme value={theme}>{holder}</Theme>, 'light');
+    await act(() => React.startTransition(() => setIsOpen(true)));
+    assertConsoleErrorDev([
+      'Using Iterators as children is unsupported and will likely yield ' +
+        'unexpected results because enumerating a generator mutates it. ' +
+        'You may convert it to an array with `Array.from()` or the ' +
+        '`[...spread]` operator before rendering. You can also use an ' +
+        'Iterable that can iterate multiple times over the same items.' +
+        '\n    in ul (at **)\n    in Holder (at **)',
+    ]);
+    expect(container.textContent).toBe('light');
+    await act(() => setApp('dark'));
+    expect(container.textContent).toBe('dark');
+  });
+
   it('renders a memo component once if something in it needs a fiber', async () => {
     // Every other update is ignored.
     const compare = (prev, next) => next.value % 2 === 1;
