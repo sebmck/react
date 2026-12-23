@@ -872,6 +872,11 @@ function getIsHydrating(): boolean {
   return isHydrating;
 }
 
+export function forgetHydrationErrors(): void {
+  hydrationErrors = null;
+  hydrationDiffRootDEV = null;
+}
+
 export function queueHydrationError(error: CapturedValue<mixed>): void {
   if (hydrationErrors === null) {
     hydrationErrors = [error];

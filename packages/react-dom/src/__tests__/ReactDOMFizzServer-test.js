@@ -3414,10 +3414,6 @@ describe('ReactDOMFizzServer', () => {
     },
   );
 
-  // Disabled because of a WWW late mutations regression.
-  // We may want to re-enable this if we figure out why.
-
-  // @gate FIXME
   it('does not recreate the fallback if server errors and hydration suspends', async () => {
     let isClient = false;
 
@@ -3467,8 +3463,14 @@ describe('ReactDOMFizzServer', () => {
         }
       },
     });
-    // This should not report any errors yet.
-    await waitForAll([]);
+    // The fallback hydrates. What failed on the server is reported now.
+    await waitForAll([
+      'onRecoverableError: ' +
+        (__DEV__
+          ? 'Switched to client rendering because the server rendering errored:\n\nOops.'
+          : 'The server could not finish this Suspense boundary, likely due to an error during server rendering. ' +
+            'Switched to client rendering.'),
+    ]);
     expect(getVisibleChildren(container)).toEqual(
       <div>
         <p>Loading...</p>
@@ -3486,12 +3488,8 @@ describe('ReactDOMFizzServer', () => {
     await act(() => {
       resolveText('Yay!');
     });
-    await waitForAll([
-      'Yay!',
-      'onRecoverableError: The server could not finish this Suspense boundary, ' +
-        'likely due to an error during server rendering. ' +
-        'Switched to client rendering.',
-    ]);
+    await waitForAll(['Yay!']);
+    jest.runAllTimers();
     expect(getVisibleChildren(container)).toEqual(
       <div>
         <span>Yay!</span>
@@ -3499,10 +3497,6 @@ describe('ReactDOMFizzServer', () => {
     );
   });
 
-  // Disabled because of a WWW late mutations regression.
-  // We may want to re-enable this if we figure out why.
-
-  // @gate FIXME
   it(
     'does not recreate the fallback if server errors and hydration suspends ' +
       'and root receives a transition',
@@ -3555,8 +3549,14 @@ describe('ReactDOMFizzServer', () => {
           }
         },
       });
-      // This should not report any errors yet.
-      await waitForAll([]);
+      // The fallback hydrates. What failed on the server is reported now.
+      await waitForAll([
+        'onRecoverableError: ' +
+          (__DEV__
+            ? 'Switched to client rendering because the server rendering errored:\n\nOops.'
+            : 'The server could not finish this Suspense boundary, likely due to an error during server rendering. ' +
+              'Switched to client rendering.'),
+      ]);
       expect(getVisibleChildren(container)).toEqual(
         <div>
           <p>Loading...</p>
@@ -3583,13 +3583,9 @@ describe('ReactDOMFizzServer', () => {
       await act(() => {
         resolveText('Yay!');
       });
-      await waitForAll([
-        'Yay! (red)',
-        'onRecoverableError: The server could not finish this Suspense boundary, ' +
-          'likely due to an error during server rendering. ' +
-          'Switched to client rendering.',
-        'Yay! (blue)',
-      ]);
+      await waitForAll(['Yay! (blue)']);
+      // Retries wait a moment, so that not every one is painted.
+      jest.runAllTimers();
       expect(getVisibleChildren(container)).toEqual(
         <div>
           <span>Yay! (blue)</span>
@@ -3598,12 +3594,8 @@ describe('ReactDOMFizzServer', () => {
     },
   );
 
-  // Disabled because of a WWW late mutations regression.
-  // We may want to re-enable this if we figure out why.
-
-  // @gate FIXME
   it(
-    'recreates the fallback if server errors and hydration suspends but ' +
+    'updates the fallback in place if server errors and hydration suspends but ' +
       'client receives new props',
     async () => {
       let isClient = false;
@@ -3662,8 +3654,14 @@ describe('ReactDOMFizzServer', () => {
           },
         },
       );
-      // This should not report any errors yet.
-      await waitForAll([]);
+      // The fallback hydrates. What failed on the server is reported now.
+      await waitForAll([
+        'onRecoverableError: ' +
+          (__DEV__
+            ? 'Switched to client rendering because the server rendering errored:\n\nOops.'
+            : 'The server could not finish this Suspense boundary, likely due to an error during server rendering. ' +
+              'Switched to client rendering.'),
+      ]);
       expect(getVisibleChildren(container)).toEqual(
         <div>
           <p>Loading...</p>
@@ -3677,30 +3675,26 @@ describe('ReactDOMFizzServer', () => {
       const clientFallback1 = container.getElementsByTagName('p')[0];
       expect(serverFallback).toBe(clientFallback1);
 
-      // However, an update may have changed the fallback props. In that case we have to
-      // actually force it to re-render on the client and throw away the server one.
+      // An update may have changed the fallback props. The fallback has hydrated, so
+      // it's like every other update.
       root.render(<App fallbackText="More loading..." />);
       await waitForAll([]);
       jest.runAllTimers();
-      assertLog([
-        'onRecoverableError: The server could not finish this Suspense boundary, ' +
-          'likely due to an error during server rendering. ' +
-          'Switched to client rendering.',
-      ]);
+      assertLog([]);
       expect(getVisibleChildren(container)).toEqual(
         <div>
           <p>More loading...</p>
         </div>,
       );
-      // This should be a clean render without reusing DOM.
       const clientFallback2 = container.getElementsByTagName('p')[0];
-      expect(clientFallback2).not.toBe(clientFallback1);
+      expect(clientFallback2).toBe(clientFallback1);
 
       // Verify we can still do a clean content render after.
       await act(() => {
         resolveText('Yay!');
       });
       await waitForAll(['Yay!']);
+      jest.runAllTimers();
       expect(getVisibleChildren(container)).toEqual(
         <div>
           <span>Yay!</span>

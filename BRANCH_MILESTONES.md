@@ -4,6 +4,7 @@ When [this branch](BRANCH.md) got somewhere, latest first, in Central Time. [BRA
 
 ## December 23
 
+- **Dec 23, 02:52:** A fallback from the server [stays until the content is ready](https://github.com/sebmck/react/commit/17223a731d), so its animations don't start again. A page [doesn't render without end anymore](https://github.com/sebmck/react/commit/fe63579607) while a boundary and its fallback wait. And apps with a plugin for Node's `process` [build again](https://github.com/sebmck/react/commit/5242c7c61f).
 - **Dec 23, 01:39:** Components in each other [update about as fast as with React today](https://github.com/sebmck/react/commit/d83f6d0fae). 40 of them took 10% longer, and now it's 2%. Rows of a portal [stay in the right order](https://github.com/sebmck/react/commit/5ccb317023), and components that never got on the page [don't run their effects anymore](https://github.com/sebmck/react/commit/6e57b93e1c).
 - **Dec 23, 01:21:** Nineteenth release: [a225940](https://github.com/sebmck/react/releases/tag/one-update-path-a225940c1c). Please update, because in older ones, [rows of a list could stay in the wrong order](https://github.com/sebmck/react/commit/a225940c1c) if they moved while a transition was paused, and in the last two, the page could freeze.
 

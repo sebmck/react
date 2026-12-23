@@ -15,6 +15,7 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {RetryQueue} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
+import {forgetRecoverableErrors} from './ReactFiberWorkLoop';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
@@ -702,13 +703,21 @@ export function pauseRender(
   );
   boundariesToRestart.forEach(boundary => {
     const permanent = boundary.alternate;
-    if (
-      permanent !== null &&
-      isDehydrated(permanent) &&
-      boundary.memoizedState === null
-    ) {
-      paused.hydratedBoundaries.add(permanent);
-      return;
+    if (permanent !== null && isDehydrated(permanent)) {
+      const state = boundary.memoizedState;
+      // Whether it hydrated its fallback, and didn't give up on the HTML.
+      const didHydrateFallback =
+        state !== null &&
+        state.dehydrated === null &&
+        boundary.deletions === null;
+      if (didHydrateFallback) {
+        // When its content suspended, it still wanted to replace the HTML.
+        deletions.delete(boundary);
+      }
+      if (state === null || didHydrateFallback) {
+        paused.hydratedBoundaries.add(permanent);
+        return;
+      }
     }
     boundary.mode |= NotStartedMode;
     markParentsIncomplete(boundary, visited);
@@ -974,7 +983,11 @@ export function markDehydratedBoundary(
   boundariesToRestart.add(workInProgress);
   hydratedBoundaries.delete(current);
   // It may not go wrong again.
-  current.memoizedState.hydrationErrors = null;
+  const {hydrationErrors} = current.memoizedState;
+  if (hydrationErrors) {
+    forgetRecoverableErrors(hydrationErrors);
+    current.memoizedState.hydrationErrors = null;
+  }
 }
 
 function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {
@@ -1174,6 +1187,16 @@ function collectChildrenToReuse(
   }
 }
 
+// One that updates has the same instance as what's on the page. If it's rendered in between,
+// that gets the props and the state from there, so it has to render again.
+function isNewPureComponent(child: Fiber): boolean {
+  return (
+    child.tag === ClassComponent &&
+    child.alternate === null &&
+    child.type.prototype.isPureReactComponent === true
+  );
+}
+
 function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   if (child.ref !== nextRef) {
     return false;
@@ -1183,7 +1206,9 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
     finishedProps === nextProps ||
     // A memo component's own comparison may ignore a prop that has changed since, and it
     // only knows about props that are on the page.
-    ((child.tag === SimpleMemoComponent || child.tag === MemoComponent) &&
+    ((child.tag === SimpleMemoComponent ||
+      child.tag === MemoComponent ||
+      isNewPureComponent(child)) &&
       shallowEqual(finishedProps, nextProps))
   );
 }

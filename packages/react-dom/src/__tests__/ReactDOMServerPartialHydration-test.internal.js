@@ -25,6 +25,7 @@ let IdleEventPriority;
 let waitForAll;
 let waitFor;
 let waitForPaint;
+let waitForMicrotasks;
 let assertLog;
 let assertConsoleErrorDev;
 
@@ -120,6 +121,7 @@ describe('ReactDOMServerPartialHydration', () => {
     waitForAll = InternalTestUtils.waitForAll;
     assertLog = InternalTestUtils.assertLog;
     waitForPaint = InternalTestUtils.waitForPaint;
+    waitForMicrotasks = InternalTestUtils.waitForMicrotasks;
     waitFor = InternalTestUtils.waitFor;
     assertConsoleErrorDev = InternalTestUtils.assertConsoleErrorDev;
 
@@ -4648,4 +4650,136 @@ describe('ReactDOMServerPartialHydration', () => {
     expect(container.textContent).toBe('DataABC');
     expect(Array.from(container.querySelectorAll('b'))).toEqual(elements);
   });
+
+  // Each update tried to hydrate the boundary in a lane of its own, and made the other one
+  // start over.
+  it.each(['Suspense', 'Activity'])(
+    'comes to rest if two updates wait for a %s boundary that waits for data',
+    async kind => {
+      const ReactDOM = require('react-dom');
+      let isClient = false;
+      const promises = new Map();
+      const resolvers = [];
+      function wait(name) {
+        if (!isClient) {
+          return;
+        }
+        if (!promises.has(name)) {
+          promises.set(name, new Promise(resolve => resolvers.push(resolve)));
+        }
+        use(promises.get(name));
+      }
+      const Theme = React.createContext('light');
+      function Content() {
+        const theme = React.useContext(Theme);
+        wait('content');
+        return <p>{theme}</p>;
+      }
+      function Fallback() {
+        wait('fallback');
+        return 'Loading';
+      }
+      const boundary = (
+        <Suspense fallback={<Fallback />}>
+          {kind === 'Suspense' ? (
+            <Content />
+          ) : (
+            <Activity>
+              <Content />
+            </Activity>
+          )}
+        </Suspense>
+      );
+      let setTheme;
+      function App() {
+        const [theme, set] = React.useState('light');
+        setTheme = set;
+        return <Theme value={theme}>{boundary}</Theme>;
+      }
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      isClient = true;
+      ReactDOMClient.hydrateRoot(container, <App />);
+      await waitForAll([]);
+
+      React.startTransition(() => setTheme('dark'));
+      ReactDOM.flushSync(() => setTheme('blue'));
+      let tasks = 0;
+      // React schedules its tasks in microtasks.
+      await waitForMicrotasks();
+      while (Scheduler.unstable_hasPendingWork() && tasks < 100) {
+        Scheduler.unstable_flushUntilNextPaint();
+        await waitForMicrotasks();
+        tasks++;
+      }
+      expect(tasks).toBeLessThan(10);
+
+      while (resolvers.length > 0) {
+        await act(() => resolvers.splice(0).forEach(resolve => resolve()));
+      }
+      expect(container.querySelector('p').textContent).toBe('blue');
+      document.body.removeChild(container);
+    },
+  );
+
+  it.each(['Suspense', 'Activity'])(
+    'keeps the content of a %s boundary if its data arrives while an update waits for it',
+    async kind => {
+      const ReactDOM = require('react-dom');
+      let isClient = false;
+      const resolvers = [];
+      const content = new Promise(resolve => resolvers.push(resolve));
+      const fallback = new Promise(resolve => resolvers.push(resolve));
+      const Theme = React.createContext('light');
+      function Content() {
+        const theme = React.useContext(Theme);
+        if (isClient) {
+          use(content);
+        }
+        return <p>{theme}</p>;
+      }
+      function Fallback() {
+        if (isClient) {
+          use(fallback);
+        }
+        return 'Loading';
+      }
+      const boundary = (
+        <Suspense fallback={<Fallback />}>
+          {kind === 'Suspense' ? (
+            <Content />
+          ) : (
+            <Activity>
+              <Content />
+            </Activity>
+          )}
+        </Suspense>
+      );
+      let setTheme;
+      function App() {
+        const [theme, set] = React.useState('light');
+        setTheme = set;
+        return <Theme value={theme}>{boundary}</Theme>;
+      }
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const paragraph = container.querySelector('p');
+      isClient = true;
+      ReactDOMClient.hydrateRoot(container, <App />);
+      await waitForAll([]);
+
+      ReactDOM.flushSync(() => setTheme('blue'));
+      await waitForAll([]);
+      expect(paragraph.textContent).toBe('light');
+
+      await act(() => resolvers.forEach(resolve => resolve()));
+      expect(container.querySelector('p')).toBe(paragraph);
+      expect(paragraph.textContent).toBe('blue');
+      document.body.removeChild(container);
+    },
+  );
 });

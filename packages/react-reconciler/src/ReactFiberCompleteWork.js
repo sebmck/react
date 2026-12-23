@@ -129,7 +129,11 @@ import {
 } from './ReactFiberSuspenseContext';
 import {isCurrentTreeHidden, popHiddenContext} from './ReactFiberHiddenContext';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
-import {findFirstSuspended, canBeLeftOut} from './ReactFiberSuspenseComponent';
+import {
+  canBeLeftOut,
+  findFirstSuspended,
+  isHydratingFallback,
+} from './ReactFiberSuspenseComponent';
 import {popProvider} from './ReactFiberNewContext';
 import {
   prepareToHydrateBoundary,
@@ -972,10 +976,12 @@ export function completeDehydratedBoundary(
   if (nextState === null || nextState.dehydrated === null) {
     // It rendered on the client. If that's because something was wrong, report the errors
     // once this commits. They're also in the state, so that a profiler finds them.
-    const hydrationErrors = upgradeHydrationErrorsToRecoverable();
     if (current !== null && current.memoizedState !== null) {
-      current.memoizedState.hydrationErrors = hydrationErrors;
+      current.memoizedState.hydrationErrors =
+        upgradeHydrationErrorsToRecoverable();
     }
+    // Otherwise, it mounts on the client. If there are errors, they're from the boundary
+    // around it, which can still suspend and begin again.
     return true;
   }
 
@@ -986,6 +992,21 @@ export function completeDehydratedBoundary(
     // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
     // state since we're now exiting out of it. popHydrationState doesn't do that for us.
     resetHydrationState();
+    if (isHydratingFallback(workInProgress)) {
+      // Its content has to wait, but the server's fallback is hydrated. From now on, it's
+      // like every other boundary that shows its fallback.
+      workInProgress.memoizedState = {
+        ...nextState,
+        dehydrated: null,
+        treeContext: null,
+        hydrationErrors: null,
+        laneStorage: null,
+      };
+      current.memoizedState.hydrationErrors =
+        upgradeHydrationErrorsToRecoverable();
+      workInProgress.flags |= Update;
+      return true;
+    }
     if ((workInProgress.flags & DidCapture) === NoFlags) {
       // This boundary did not suspend so it's now hydrated and unsuspended.
       workInProgress.memoizedState = null;
@@ -1735,8 +1756,9 @@ function completeWork(
 
               // If this was a forced client render, there may have been
               // recoverable errors during first hydration attempt. If so, add
-              // them to a queue so we can log them in the commit phase.
-              if ((hydration as any) !== null) {
+              // them to a queue so we can log them in the commit phase. In a
+              // client root, there can only be some of another one.
+              if ((hydration as any) !== null && prevState.isDehydrated) {
                 hydration.upgradeHydrationErrorsToRecoverable();
               }
             }

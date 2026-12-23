@@ -30,6 +30,7 @@
     "devtools-updates": "node devtools-updates.js",
     "check-browsers": "node check-browsers.js",
     "check-forms": "node check-forms.js",
+    "check-fallbacks": "node check-fallbacks.js",
     "find-slow": "node find-slow.js",
     "scenarios": "node scenarios.js",
     "compare-apps": "node compare-apps.js",

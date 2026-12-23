@@ -5,6 +5,10 @@
 //
 //   node check-es-modules.js <build> [folder that has other bundlers in node_modules]
 //
+// It also builds the app with plugins that give Node's `process` to all files with that
+// name in them. Many apps have one for an old library. They shouldn't find it in React.
+// The other folder can have `rollup-plugin-polyfill-node` and `vite-plugin-node-polyfills`.
+//
 // The build needs the development and the production files. Bundlers that aren't
 // installed are skipped, and listed at the end.
 
@@ -103,7 +107,7 @@ const bundlers = {
     });
     await bundle.write({dir: outFolder, entryFileNames: 'app.js'});
   },
-  webpack(webpack, folder, mode, outFolder) {
+  webpack(webpack, folder, mode, outFolder, plugins = []) {
     return new Promise((resolve, reject) => {
       webpack(
         {
@@ -111,6 +115,7 @@ const bundlers = {
           entry: path.join(folder, `app.${mode}.js`),
           output: {path: outFolder, filename: 'app.js', publicPath: '/'},
           devtool: false,
+          plugins,
           performance: {hints: false},
         },
         (error, stats) => {
@@ -123,12 +128,13 @@ const bundlers = {
       );
     });
   },
-  async vite(vite, folder, mode, outFolder) {
+  async vite(vite, folder, mode, outFolder, plugins = []) {
     await vite.build({
       root: folder,
       mode,
       configFile: false,
       logLevel: 'error',
+      plugins,
       define: defineMode(mode),
       build: {
         outDir: outFolder,
@@ -141,6 +147,51 @@ const bundlers = {
   },
 };
 
+// These add a polyfill for `process` wherever they find the name. webpack also stops, if
+// it finds it in an ES module.
+const polyfills = [
+  {
+    bundler: 'webpack',
+    plugin: 'process',
+    create: () => ({
+      apply(compiler) {
+        const {ProvidePlugin} = compiler.webpack;
+        new ProvidePlugin({process: 'process/browser'}).apply(compiler);
+      },
+    }),
+  },
+  {
+    bundler: 'rollup',
+    plugin: 'rollup-plugin-polyfill-node',
+    // Without this, it only looks at the packages of the current folder.
+    create: polyfill => polyfill({include: null}),
+  },
+  {
+    bundler: 'vite',
+    plugin: 'rollup-plugin-polyfill-node',
+    create: polyfill => ({
+      name: 'polyfills',
+      config: () => ({
+        build: {rollupOptions: {plugins: [polyfill({include: null})]}},
+      }),
+    }),
+  },
+  {
+    bundler: 'vite',
+    plugin: 'vite-plugin-node-polyfills',
+    create: ({nodePolyfills}) => nodePolyfills(),
+  },
+];
+
+function hasPolyfill(outFolder) {
+  return fs
+    .readdirSync(outFolder, {recursive: true})
+    .filter(file => file.endsWith('.js'))
+    .some(file =>
+      fs.readFileSync(path.join(outFolder, file), 'utf8').includes('nextTick')
+    );
+}
+
 // Makes a folder with the app, its libraries and a build of React that says which
 // of its files run.
 async function prepareApp(folder) {
@@ -151,6 +202,11 @@ async function prepareApp(folder) {
       recursive: true,
     });
   }
+  fs.cpSync(
+    path.dirname(requireFromRepository.resolve('process/package.json')),
+    path.join(modules, 'process'),
+    {recursive: true, dereference: true}
+  );
   for (const name of ['react', 'react-dom']) {
     for (const format of ['cjs', 'esm']) {
       const files = path.join(modules, name, format);
@@ -173,7 +229,12 @@ async function prepareApp(folder) {
     for (const mode of MODES) {
       const {code} = await esbuild.transform(
         source.replace('./lazy.jsx', `./lazy.${mode}.js`),
-        {loader: 'jsx', jsx: 'automatic', jsxDev: mode === 'development'}
+        {
+          loader: 'jsx',
+          jsx: 'automatic',
+          jsxDev: mode === 'development',
+          define: defineMode(mode),
+        }
       );
       fs.writeFileSync(path.join(folder, `${file}.${mode}.js`), code);
     }
@@ -232,7 +293,7 @@ function report(name, {problems, loaded}) {
   const passed = problems.length === 0;
   failures += passed ? 0 : 1;
   console.log(
-    `${passed ? 'ok  ' : 'FAIL'} ${name.padEnd(28)}${loaded.join(', ')}`
+    `${passed ? 'ok  ' : 'FAIL'} ${name.padEnd(48)}${loaded.join(', ')}`
   );
   for (const problem of new Set(problems)) {
     console.log(`       ${problem.slice(0, 200)}`);
@@ -341,6 +402,34 @@ async function main() {
         report('vite server', await findProblems(browser, url));
         await server.close();
       }
+    }
+    for (const {bundler: name, plugin, create} of polyfills) {
+      const bundler = await load(name);
+      const polyfill = plugin === 'process' ? plugin : await load(plugin);
+      if (bundler === null || polyfill === null) {
+        skipped.push(`${name} with ${plugin}`);
+        continue;
+      }
+      const outFolder = path.join(folder, 'out', `${name}-${plugin}`);
+      process.env.NODE_ENV = 'production';
+      let result;
+      try {
+        await bundlers[name](bundler, folder, 'production', outFolder, [
+          create(polyfill),
+        ]);
+        result = await findProblems(
+          browser,
+          'http://app/',
+          serveFolder(outFolder)
+        );
+        // Vite 8 also replaces process.env.NODE_ENV in scheduler, which has no ES module.
+        if (name !== 'vite' && hasPolyfill(outFolder)) {
+          result.problems.push('The plugin found `process` in React.');
+        }
+      } catch (error) {
+        result = {problems: [String(error)], loaded: []};
+      }
+      report(`${name} production with ${plugin}`, result);
     }
   } finally {
     await browser.close();

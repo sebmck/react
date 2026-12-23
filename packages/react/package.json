@@ -28,7 +28,10 @@
       "react-server": "./react.react-server.js",
       "module": {
         "development": "./index.js",
-        "require": "./cjs/react.bundler.js",
+        "require": {
+          "production": "./cjs/react.bundler.production.js",
+          "default": "./cjs/react.bundler.js"
+        },
         "production": "./esm/react.production.js",
         "default": "./esm/react.js"
       },
@@ -39,7 +42,10 @@
       "react-server": "./jsx-runtime.react-server.js",
       "module": {
         "development": "./jsx-runtime.js",
-        "require": "./cjs/react-jsx-runtime.bundler.js",
+        "require": {
+          "production": "./cjs/react-jsx-runtime.bundler.production.js",
+          "default": "./cjs/react-jsx-runtime.bundler.js"
+        },
         "production": "./esm/react-jsx-runtime.production.js",
         "default": "./esm/react-jsx-runtime.js"
       },
@@ -53,7 +59,10 @@
       "react-server": "./compiler-runtime.react-server.js",
       "module": {
         "development": "./compiler-runtime.js",
-        "require": "./cjs/react-compiler-runtime.bundler.js",
+        "require": {
+          "production": "./cjs/react-compiler-runtime.bundler.production.js",
+          "default": "./cjs/react-compiler-runtime.bundler.js"
+        },
         "production": "./esm/react-compiler-runtime.production.js",
         "default": "./esm/react-compiler-runtime.js"
       },

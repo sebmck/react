@@ -37,12 +37,15 @@ const reportGlobalError: (error: mixed) => void =
             return;
           }
         } else if (
-          typeof process === 'object' &&
+          // Many apps have a plugin that adds a package to every file with the name
+          // `process` in it. It doesn't look for this.
+          typeof globalThis === 'object' &&
+          typeof globalThis.process === 'object' &&
           // $FlowFixMe[method-unbinding]
-          typeof process.emit === 'function'
+          typeof globalThis.process.emit === 'function'
         ) {
           // Node Polyfill
-          process.emit('uncaughtException', error);
+          globalThis.process.emit('uncaughtException', error);
           return;
         }
         console['error'](error);

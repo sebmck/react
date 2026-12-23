@@ -1,0 +1,36 @@
+diff --git a/packages/react-reconciler/src/ReactFiberBeginWork.js b/packages/react-reconciler/src/ReactFiberBeginWork.js
+index 190d80de4d..268702e249 100644
+--- a/packages/react-reconciler/src/ReactFiberBeginWork.js
++++ b/packages/react-reconciler/src/ReactFiberBeginWork.js
+@@ -148,6 +148,7 @@ import {
+   includesSomeLane,
+   includesOnlyRetries,
+   laneToLanes,
++  higherPriorityLane,
+   removeLanes,
+   mergeLanes,
+   intersectLanes,
+@@ -1137,7 +1138,10 @@ function updateDehydratedActivityComponent(
+         );
+         if (
+           attemptHydrationAtLane !== NoLane &&
+-          attemptHydrationAtLane !== activityState.retryLane
++          (includesSomeLane(current.lanes, attemptHydrationAtLane) ||
++            (attemptHydrationAtLane !== activityState.retryLane &&
++              higherPriorityLane(attemptHydrationAtLane, activityState.retryLane) ===
++                attemptHydrationAtLane))
+         ) {
+           // Intentionally mutating since this render will get interrupted. This
+           // is one of the very rare times where we mutate the current tree
+@@ -2955,7 +2959,10 @@ function updateDehydratedSuspenseComponent(
+         );
+         if (
+           attemptHydrationAtLane !== NoLane &&
+-          attemptHydrationAtLane !== suspenseState.retryLane
++          (includesSomeLane(current.lanes, attemptHydrationAtLane) ||
++            (attemptHydrationAtLane !== suspenseState.retryLane &&
++              higherPriorityLane(attemptHydrationAtLane, suspenseState.retryLane) ===
++                attemptHydrationAtLane))
+         ) {
+           // Intentionally mutating since this render will get interrupted. This
+           // is one of the very rare times where we mutate the current tree
