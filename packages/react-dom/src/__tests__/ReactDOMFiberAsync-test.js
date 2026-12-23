@@ -941,6 +941,67 @@ describe('ReactDOMFiberAsync', () => {
     await act(() => root.unmount());
   });
 
+  it('shows an urgent update in popstate if a transition suspends anywhere', async () => {
+    function Page({name, promise}) {
+      return name === 'B' ? React.use(promise) : name;
+    }
+    function Deferred({value}) {
+      return '(' + React.useDeferredValue(value) + ')';
+    }
+    async function navigate(hasBoundary, isDeferred) {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      let setPage;
+      let setCount;
+      function App() {
+        const [page, _setPage] = React.useState('A');
+        const [count, _setCount] = React.useState(0);
+        setPage = _setPage;
+        setCount = _setCount;
+        const content = <Page name={page} promise={promise} />;
+        return (
+          <>
+            {count}
+            {isDeferred ? <Deferred value={count} /> : null}
+            {hasBoundary ? (
+              <React.Suspense fallback="Loading">{content}</React.Suspense>
+            ) : (
+              content
+            )}
+          </>
+        );
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      const log = [container.textContent];
+      function onPopstate() {
+        React.startTransition(() => setPage('B'));
+        setCount(1);
+      }
+      window.addEventListener('popstate', onPopstate);
+      await act(async () => {
+        const event = new Event('popstate');
+        window.event = event;
+        window.dispatchEvent(event);
+        await waitForMicrotasks();
+        window.event = undefined;
+        log.push(container.textContent);
+      });
+      window.removeEventListener('popstate', onPopstate);
+      log.push(container.textContent);
+      await act(() => resolve('B'));
+      log.push(container.textContent);
+      await act(() => root.unmount());
+      return log;
+    }
+
+    expect(await navigate(true, false)).toEqual(['0A', '1A', '1A', '1B']);
+    expect(await navigate(false, false)).toEqual(['0A', '1A', '1A', '1B']);
+    const withDeferredValue = ['0(0)A', '1(0)A', '1(1)A', '1(1)B'];
+    expect(await navigate(true, true)).toEqual(withDeferredValue);
+    expect(await navigate(false, true)).toEqual(withDeferredValue);
+  });
+
   it('does not freeze if an urgent update in popstate only works with a transition that suspends', async () => {
     let resolve;
     const promise = new Promise(r => (resolve = r));
