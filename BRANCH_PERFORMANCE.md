@@ -6,6 +6,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 
 - [The short answers](#the-short-answers)
 - [How the numbers stay honest](#how-the-numbers-stay-honest)
+- [Speedometer 3](#speedometer-3)
 - [How much our tests reach](#how-much-our-tests-reach)
 - [What’s slower](#whats-slower)
 - [What’s faster](#whats-faster)
@@ -30,7 +31,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.5x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | We don't know yet. React is 14 to 22% larger, which is 2 to 3% of [a real app](#real-apps). We're measuring from which click on someone is better off, on fast and slow connections | On a slow connection, [a small page shows a bit later](BRANCH.md#known-gaps) |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. Most of it is only measured in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. Speedometer, js-framework-benchmark and JetStream, which others made, come next |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
 
 ## How the numbers stay honest
 
@@ -46,6 +47,27 @@ We've had graphs that left out what's slower, and numbers from old versions next
 8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
 
 **Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have 9 cases. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+
+## Speedometer 3
+
+Others made this benchmark, and browsers are compared with it. It has nine apps that use React. This is release a225940c1c against React 19.3.1 in Chrome's engine, on a server, after 11 of 16 rounds, so it isn't final:
+
+| App | Compared with React today | React today with itself |
+| --- | --- | --- |
+| TodoMVC with react-redux 7 | 🔴 12.1% slower (6.9 to 17.5) | 2.9% |
+| The same in a large page | 🔴 9.0% slower (3.8 to 14.4) | 5.9% |
+| A chat room | ⚪ 7.4% slower (-1.1 to 16.6) | 0.9% |
+| A social network | ⚪ 0.9% slower (-2.9 to 4.8) | 2.9% |
+| Stormbox | ⚪ 1.6% faster (-1.3 to 4.3) | 3.3% |
+| A news site with Next.js | ⚪ 1.7% faster (-2.0 to 5.3) | 1.8% |
+| TodoMVC with React in a large page | ⚪ 3.1% faster (-0.8 to 6.8) | 3.9% |
+| TodoMVC with React | 🟢 4.8% faster (1.2 to 8.2) | 1.5% |
+| **All of them** | **⚪ 2.1% slower (-0.5 to 4.8)** | **2.8%** |
+
+- **So there's no clear difference overall,** and react-redux is slower. [What we do about it](BRANCH.md#known-gaps).
+- **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn't run with React today either.
+- **What we changed in the apps:** the start files of three of them, because React 19 needs `createRoot`. It's the same for both.
+- **What's still missing:** Firefox, Safari and the other rounds.
 
 ## How much our tests reach
 
