@@ -43,6 +43,6 @@ const aliases: Map<string, string> = new Map([
     aliases.set(name, hyphenateStyleName(name));
   });
 
-export default function (name: string): string {
+export default function getAttributeAlias(name: string): string {
   return aliases.get(name) || name;
 }
