@@ -2,6 +2,10 @@
 
 When [this branch](BRANCH.md) got somewhere, latest first, in Central Time. [BRANCH.md](BRANCH.md#-milestones) shows the newest ten, and [Status](BRANCH.md#-status) has the current numbers. The numbers here are from when each one happened, so later changes may have made them better or worse.
 
+## December 23
+
+- **Dec 23, 01:21:** Nineteenth release: [a225940](https://github.com/sebmck/react/releases/tag/one-update-path-a225940c1c). Please update, because in older ones, [rows of a list could stay in the wrong order](https://github.com/sebmck/react/commit/a225940c1c) if they moved while a transition was paused, and in the last two, the page could freeze.
+
 ## December 22
 
 - **Dec 22, 23:57:** Eighteenth release: [3e6c119](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69). Most small updates take 5 to 19% less time the first 500 times, and pages come to rest while a deferred value waits.

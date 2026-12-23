@@ -86,8 +86,6 @@ One small thing changes, again and again, after a warm-up. [The benchmark](fixtu
 
 What someone waits for in an app with pages, forms, a table, a feed and a dialog, on a slow processor. Most of that is the browser’s own work, so nearly everything looks the same.
 
-**With Vite 8, opening a page and the first click are probably slower than this says.** These apps are bundled with esbuild, and React is in the page as text instead of in a file of its own. Neither is what a new Vite app does, and esbuild favors us: the browser reads all of React today's file twice with it, and only once with Vite 8's bundler. In a first count on a busy server, the browser spent about 33 ms on reading and compiling with ours until the first click was done, and 25 with React today. With webpack it was 35 and 38. We're measuring again with Vite 8's bundler and webpack, and with files.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
   <img alt="An ordinary app on a slow processor: until people see it" src="branch-graphs/app-seen-light.png">
@@ -258,7 +256,7 @@ Measured on [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
 | Open and close a dialog over rows. 1,000 rows | 330 µs | 220 µs | 🟢 50% faster |
 | Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 315 µs | 185 µs | 🟢 70% faster |
 | Add or remove a row. 10 rows | 2.00 µs | 1.15 µs | 🟢 74% faster |
-| Add or remove a row in a portal. 10 rows | 0.95 µs | 0.50 µs | 🟢 1.9x faster |
+| Change a row in a portal. Like in a dialog | 0.95 µs | 0.50 µs | 🟢 1.9x faster |
 | Change the selection in a page with 100 rows. Nothing in it listens | 0.20 µs | 0.10 µs | 🟢 2.0x faster |
 | Move the mouse in a page with 20 rows. With a handler | 10.2 µs | 4.20 µs | 🟢 2.4x faster |
 | Move the mouse in a page with 200 rows. With a handler | 10.4 µs | 4.10 µs | 🟢 2.5x faster |
