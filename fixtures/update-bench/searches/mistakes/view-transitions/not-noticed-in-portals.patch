@@ -1,0 +1,18 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPermanentTree.js b/packages/react-reconciler/src/ReactFiberPermanentTree.js
+index 20ccdd376c..b9361011ac 100644
+--- a/packages/react-reconciler/src/ReactFiberPermanentTree.js
++++ b/packages/react-reconciler/src/ReactFiberPermanentTree.js
+@@ -125,7 +125,12 @@ function isDirectlyInViewTransition(fiber: Fiber): boolean {
+ /** @noinline */
+ export function markViewTransitionInParents(viewTransition: Fiber): void {
+   let parent = viewTransition.return;
+-  while (parent !== null && (parent.mode & HasViewTransitionMode) === NoMode) {
++  while (
++    parent !== null &&
++    parent.tag !== 4 /* HostPortal */ &&
++    parent.tag !== 22 /* OffscreenComponent */ &&
++    (parent.mode & HasViewTransitionMode) === NoMode
++  ) {
+     parent.mode |= HasViewTransitionMode;
+     if (parent.alternate !== null) {
+       parent.alternate.mode |= HasViewTransitionMode;

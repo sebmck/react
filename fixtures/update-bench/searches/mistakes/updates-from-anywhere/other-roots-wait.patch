@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 63911033fb..8050a45508 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -881,7 +881,7 @@ export function scheduleUpdateOnFiber(
+ 
+   if (
+     (executionContext & RenderContext) !== NoContext &&
+-    root !== workInProgressRoot
++    false
+   ) {
+     // Another root is rendering right now, and its contexts are on the stack. So
+     // don't reset that. The commit can't go on either way.

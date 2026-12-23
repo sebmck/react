@@ -1,0 +1,248 @@
+'use strict';
+
+// What each search gets: a page with a fresh copy of one version of React. It writes down
+// what the page looks like after each step, and what was called until then.
+
+const {JSDOM} = require('jsdom');
+const {createClock, installGlobals} = require('../src/compare-runs');
+
+const nextTask = () => new Promise(resolve => setImmediate(resolve));
+
+let window = null;
+
+// Without what React writes to hide something, because that makes the lines long.
+function getHTML(node) {
+  return node.innerHTML
+    .replace(/ style="display: none;"/g, ' hidden')
+    .replace(/ style=""/g, '');
+}
+
+function getFocus(document) {
+  const element = document.activeElement;
+  if (element === null || element === document.body) {
+    return [];
+  }
+  return [
+    `focus: ${element.outerHTML.slice(0, 100)} ` +
+      `${element.value} ${element.selectionStart} to ${element.selectionEnd}`,
+  ];
+}
+
+function createPage(version, options) {
+  if (window === null) {
+    ({window} = new JSDOM('<!doctype html><head></head><body></body>', {
+      pretendToBeVisual: true,
+    }));
+  }
+  const {document} = window;
+  document.head.innerHTML = document.body.innerHTML = '';
+
+  let Scheduler = null;
+  const clock = createClock(() =>
+    Scheduler === null ? 0 : Scheduler.unstable_now()
+  );
+  const errors = [];
+  let calls = [];
+  const restoreGlobals = installGlobals({
+    window,
+    document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    HTMLIFrameElement: window.HTMLIFrameElement,
+    Node: window.Node,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    reportError: error => errors.push(`reported: ${error && error.message}`),
+    // Development warns about some of these apps, and that's not what they are for.
+    console: {...console, error() {}, warn() {}},
+  });
+  const react = version.createReact();
+  const {React, ReactDOM, ReactDOMClient} = react;
+  Scheduler = react.Scheduler;
+
+  const containers = [];
+  const roots = [];
+  const steps = [];
+  const wrong = [];
+  const promises = new Map();
+  const activeEffects = new Map();
+  let effectCount = 0;
+
+  const page = {
+    React,
+    ReactDOM,
+    Scheduler,
+    document,
+    steps,
+    wrong,
+    isDevelopment: options.isDevelopment,
+
+    // Something of the app was called.
+    log(name) {
+      // An app can go on forever, for example if two components always update each other.
+      if (calls.length < 1000) {
+        calls.push(name);
+      }
+    },
+
+    // An effect or a ref that has to be cleaned up. Returns the function for that.
+    effect(name) {
+      page.log(name);
+      const number = ++effectCount;
+      activeEffects.set(number, name);
+      return () => {
+        page.log(`clean up ${name}`);
+        if (!activeEffects.delete(number)) {
+          page.fail(`cleaned up twice: ${name}`);
+        }
+      };
+    },
+
+    // For searches that know what the page has to look like.
+    fail(message) {
+      wrong.push({step: steps.length, message});
+    },
+
+    createContainer() {
+      const container = document.createElement('div');
+      document.body.append(container);
+      containers.push(container);
+      return container;
+    },
+
+    createRoot(container = page.createContainer(), rootOptions) {
+      const root = ReactDOMClient.createRoot(container, {
+        ...rootOptions,
+        onCaughtError: error => page.log(`caught ${error.message}`),
+        onUncaughtError: error => page.log(`uncaught ${error.message}`),
+        onRecoverableError: error => page.log(`recovered ${error.message}`),
+      });
+      roots.push(root);
+      return {
+        container,
+        unmount: () => root.unmount(),
+        render: element =>
+          root.render(
+            options.isStrict
+              ? React.createElement(React.StrictMode, null, element)
+              : element
+          ),
+      };
+    },
+
+    // Updates in one of the ways that an app has.
+    update(priority, callback) {
+      try {
+        if (priority === 'urgent') {
+          ReactDOM.flushSync(callback);
+        } else if (priority === 'transition') {
+          React.startTransition(callback);
+        } else {
+          callback();
+        }
+      } catch (error) {
+        page.log(`thrown ${error.message}`);
+      }
+    },
+
+    // The same promise for the same name. `resolve` is for one of them, or for all, and then
+    // also for stylesheets. A transition that adds one waits for it before it commits.
+    load(name) {
+      let entry = promises.get(name);
+      if (entry === undefined) {
+        entry = {};
+        entry.promise = new Promise(resolve => (entry.resolve = resolve));
+        promises.set(name, entry);
+      }
+      return entry.promise;
+    },
+    resolve(index) {
+      const entries = Array.from(promises.values());
+      if (index === undefined) {
+        entries.forEach(entry => entry.resolve());
+        document
+          .querySelectorAll('link[rel=stylesheet]')
+          .forEach(link => link.dispatchEvent(new window.Event('load')));
+      } else if (entries.length > 0) {
+        entries[index % entries.length].resolve();
+      }
+    },
+
+    // What React does in microtasks, but none of its tasks.
+    microtasks: nextTask,
+
+    // A component that calls this can be where a render pauses, see `renderUntil`.
+    rendered(name) {
+      page.log(name);
+      Scheduler.log(name);
+    },
+    async renderUntil(count) {
+      await nextTask();
+      Scheduler.unstable_clearLog();
+      Scheduler.unstable_flushNumberOfYields(count);
+      Scheduler.unstable_clearLog();
+    },
+
+    async tasks() {
+      await nextTask();
+      Scheduler.unstable_flushAllWithoutAsserting();
+      Scheduler.unstable_clearLog();
+    },
+
+    letTimePass(milliseconds) {
+      Scheduler.unstable_advanceTime(milliseconds);
+      clock.runDueTimers();
+    },
+
+    // Until there's nothing left to do.
+    async settle() {
+      for (let i = 0; i < 4; i++) {
+        await page.tasks();
+        if (clock.hasTimers()) {
+          page.letTimePass(1000);
+        }
+      }
+      // `renderUntil` would never end if a task that's too late is left.
+      await page.tasks();
+    },
+
+    step(description) {
+      steps.push({
+        description,
+        html: [document.head, ...containers].map(getHTML).join('\n'),
+        elements: [],
+        inputs: getFocus(document),
+        errors: errors.splice(0),
+        log: calls,
+      });
+      calls = [];
+    },
+  };
+
+  return {
+    page,
+    async unmount() {
+      page.update('urgent', () => roots.forEach(root => root.unmount()));
+      await page.settle();
+      page.step('unmount everything');
+      activeEffects.forEach(name => page.fail(`never cleaned up: ${name}`));
+    },
+    restoreGlobals,
+  };
+}
+
+// Runs a random app of a search. Returns its steps, and what's wrong without comparing it.
+async function runApp(search, version, random, options) {
+  const {page, unmount, restoreGlobals} = createPage(version, options);
+  try {
+    await search.run(page, random);
+    await unmount();
+  } catch (error) {
+    page.fail(`The search itself failed: ${error.stack}`);
+  } finally {
+    restoreGlobals();
+  }
+  return {steps: page.steps, wrong: page.wrong};
+}
+
+module.exports = {runApp};

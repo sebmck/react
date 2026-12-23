@@ -1,0 +1,17 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitHostEffects.js b/packages/react-reconciler/src/ReactFiberCommitHostEffects.js
+index 0b22e71e0f..fcef9d6e3e 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitHostEffects.js
++++ b/packages/react-reconciler/src/ReactFiberCommitHostEffects.js
+@@ -642,10 +642,8 @@ function getHostSibling(fiber: Fiber): ?Instance {
+       parent = node;
+       node = child;
+     }
+-    if (!(node.flags & Placement)) {
+-      before = node.stateNode;
+-      break;
+-    }
++    before = node.stateNode;
++    break;
+   }
+   if (empty !== null && empty.length > 1) {
+     const targets: Map<Fiber, Instance | null> =

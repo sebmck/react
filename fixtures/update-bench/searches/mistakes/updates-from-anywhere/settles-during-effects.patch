@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 63911033fb..74f5d722bc 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -2086,7 +2086,7 @@ function cancelSuspendedCommit(root: FiberRoot): void {
+ }
+ 
+ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
+-  if (lanes !== NoLanes) {
++  if (true) {
+     // Without lanes this only resets the root, and that can happen while the
+     // effects of another one still run.
+     settlePermanentTree();
