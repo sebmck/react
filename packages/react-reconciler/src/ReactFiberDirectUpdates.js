@@ -970,6 +970,25 @@ function comparesOnlyProps(Component: any, instance: any): boolean {
   );
 }
 
+// In development, each element that a component creates gets an Error, for the stack of its
+// owner. In Chrome that takes longer the deeper the stack is. Comparing calls itself for each
+// level of the page, so a component far below gets a fiber: then it renders in the work loop.
+// Tests also run without this, so that development and production take the same way there.
+const MAX_LEVELS_IN_DEVELOPMENT = 1;
+
+function isDeep(fiber: Fiber): boolean {
+  let levels = 0;
+  let node = fiber.return;
+  while (node !== null && node !== ownerOfList) {
+    levels++;
+    if (levels > MAX_LEVELS_IN_DEVELOPMENT) {
+      return true;
+    }
+    node = node.return;
+  }
+  return false;
+}
+
 function updateComponent(
   fiber: Fiber,
   prevProps: any,
@@ -995,6 +1014,9 @@ function updateComponent(
   if (isUnchanged && !hasOwnWork(fiber)) {
     markSkippedUpdateLanes(fiber.lanes);
     return updateInside(fiber, false);
+  }
+  if (__DEV__ && __FLAT__ && isDeep(fiber)) {
+    return NeedsFiber;
   }
   if (
     // Otherwise something before it may suspend. Then it has to begin like the others, so
@@ -1840,7 +1862,9 @@ function getPositionInside(parent: Fiber): HostPosition {
 function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
   if (
     // It's attached and runs its effects twice there.
-    (__DEV__ && (parent.mode & StrictEffectsMode) !== NoMode) ||
+    (__DEV__ &&
+      ((parent.mode & StrictEffectsMode) !== NoMode ||
+        (__FLAT__ && isDeep(parent)))) ||
     (!isText(nextChild) &&
       nextChild.$$typeof !== REACT_PORTAL_TYPE &&
       (nextChild.$$typeof !== REACT_ELEMENT_TYPE ||

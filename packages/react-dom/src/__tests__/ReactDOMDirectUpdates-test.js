@@ -29,6 +29,8 @@ describe('ReactDOMDirectUpdates', () => {
 
   beforeEach(() => {
     jest.resetModules();
+    // Otherwise components far below get fibers in development, see isDeep.
+    global.__FLAT__ = false;
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');

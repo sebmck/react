@@ -2588,10 +2588,10 @@ describe('ReactDOMEarlyRender', () => {
       };
       await mount(
         title => (
-          <p>
+          <>
             <Component title={title} />
             <Memoized title={title} />
-          </p>
+          </>
         ),
         'a',
       );
@@ -2602,12 +2602,9 @@ describe('ReactDOMEarlyRender', () => {
         ['Component', 'a', 'b', 'a', 'a'],
         ['i', 'A', 'B', null, null],
         ['Memoized', 'a', 'b', ['A', ['a']], ['B', ['b']]],
-        ['p', undefined, undefined, null, null],
         ['App', undefined, undefined, 'a', 'b'],
       ]);
-      expect(container.innerHTML).toBe(
-        '<p><b title="b">a</b><i title="B"></i></p>',
-      );
+      expect(container.innerHTML).toBe('<b title="b">a</b><i title="B"></i>');
     } finally {
       if (previousHook === undefined) {
         delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
@@ -2649,22 +2646,17 @@ describe('ReactDOMEarlyRender', () => {
         }
       }
       await mount(
-        changed => (
-          <ul>
-            {['a', 'b', 'c'].map(text => (
-              <Row key={text} text={text === changed ? 'changed' : text} />
-            ))}
-          </ul>
-        ),
+        changed =>
+          ['a', 'b', 'c'].map(text => (
+            <Row key={text} text={text === changed ? 'changed' : text} />
+          )),
         null,
       );
       // Each row that's in here had a fiber and an entry in the list, so a long list has
       // a lot of garbage in each update.
       await act(() => setApp('b'));
-      expect(updated).toEqual(['li', 'Row', 'ul', 'App']);
-      expect(container.innerHTML).toBe(
-        '<ul><li>a</li><li>changed</li><li>c</li></ul>',
-      );
+      expect(updated).toEqual(['li', 'Row', 'App']);
+      expect(container.innerHTML).toBe('<li>a</li><li>changed</li><li>c</li>');
     } finally {
       if (previousHook === undefined) {
         delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
@@ -3304,6 +3296,41 @@ describe('ReactDOMEarlyRender', () => {
     other.remove();
   });
 
+  it('leaves the error of a constructor of a custom element to the browser', async () => {
+    let calls = 0;
+    customElements.define(
+      'throws-in-constructor',
+      class extends HTMLElement {
+        constructor() {
+          super();
+          if (calls++ === 0) {
+            throw new Error('Oops');
+          }
+        }
+      },
+    );
+    const onRecoverableError = jest.fn();
+    const render = isOpen => <p>{isOpen ? <throws-in-constructor /> : null}</p>;
+    // React never hears of it, also not when a page mounts. The browser reports it, and
+    // `act` throws that.
+    for (let isMount = 0; isMount < 2; isMount++) {
+      calls = 0;
+      container = document.createElement('div');
+      root = ReactDOMClient.createRoot(container, {onRecoverableError});
+      if (isMount === 1) {
+        await expect(mount(render, true)).rejects.toThrow('Oops');
+      } else {
+        await mount(render, false);
+        await expect(act(() => setApp(true))).rejects.toThrow('Oops');
+      }
+      expect(calls).toBe(1);
+      expect(container.innerHTML).toBe(
+        '<p><throws-in-constructor></throws-in-constructor></p>',
+      );
+    }
+    expect(onRecoverableError).not.toHaveBeenCalled();
+  });
+
   [1, 9].forEach(times => {
     it(`reports the error of a custom element that throws ${times === 1 ? 'once' : 'each time'}`, async () => {
       let calls = 0;
@@ -3394,6 +3421,93 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.innerHTML).toBe('failed');
     // React tries again without pausing before it reports the error.
     assertLog(['A', 'B', 'C', 'A', 'B']);
+  });
+
+  // In development, React creates an Error for each element. In Chrome, that takes longer the
+  // more calls there are around it.
+  it('renders a component far below with as few calls around it as at the top', async () => {
+    let calls;
+    function Child({value}) {
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = Infinity;
+      calls = new Error().stack.split('\n').length;
+      Error.stackTraceLimit = limit;
+      return <b>{value}</b>;
+    }
+    const kinds = {
+      updated: value => <Child value={value} />,
+      added: value => (value === 0 ? null : <Child value={value} />),
+    };
+    for (const kind in kinds) {
+      const counts = [];
+      for (let levels = 10; levels <= 40; levels *= 2) {
+        await mount(value => {
+          let content = kinds[kind](value);
+          for (let i = 0; i < levels; i++) {
+            content = <div title={value}>{content}</div>;
+          }
+          return <main key={kind + levels}>{content}</main>;
+        }, 0);
+        await act(() => setApp(1));
+        counts.push(calls);
+      }
+      if (__DEV__ && __FLAT__) {
+        expect(counts).toEqual([counts[0], counts[0], counts[0]]);
+      } else {
+        expect(counts[2]).toBeGreaterThan(counts[0]);
+      }
+    }
+  });
+
+  // An element remembers its owner in development. If that's the fiber of only one render, it
+  // keeps the props and state from then in memory.
+  it('has the same owner for elements from different renders', async () => {
+    const owners = new Set();
+    function getOwner(node) {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      return node[key]._debugOwner;
+    }
+    const Row = React.memo(({index}) => <b>{index}</b>);
+    function List({count}) {
+      return (
+        <ul>
+          {Array.from({length: count}, (_, index) => (
+            <li key={index}>
+              {index}
+              <Row index={index} />
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    await mount(
+      count => (
+        <div title={count}>
+          <section title={count}>
+            <List count={count} />
+          </section>
+        </div>
+      ),
+      1,
+    );
+    for (let count = 2; count < 8; count++) {
+      await act(() => {
+        if (count % 2 === 0) {
+          setApp(count);
+        } else {
+          React.startTransition(() => setApp(count));
+        }
+      });
+    }
+    container
+      .querySelectorAll('ul > li')
+      .forEach(node => owners.add(getOwner(node)));
+    expect(container.textContent).toBe('00112233445566');
+    if (__DEV__) {
+      expect(owners.size).toBe(1);
+    }
   });
 
   it('does not render a component again because it got an update while it rendered', async () => {
