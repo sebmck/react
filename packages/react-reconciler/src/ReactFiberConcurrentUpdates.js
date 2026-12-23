@@ -284,7 +284,7 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
   return root;
 }
 
-function isHiddenBoundary(fiber: Fiber): boolean {
+export function isHiddenBoundary(fiber: Fiber): boolean {
   // The instance may be null if the Offscreen parent was unmounted. Usually
   // the parent wouldn't be reachable in that case because we disconnect
   // fibers from the tree when they are deleted. However, there's a weird
