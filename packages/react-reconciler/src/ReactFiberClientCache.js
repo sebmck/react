@@ -14,10 +14,10 @@
 // copied into own lanes, and into held storage only when no holder already had
 // an entry (to avoid leaking entries between unrelated holders).
 
-import type {CacheCall} from './ReactInternalTypes';
+import type {CacheCall, LaneStorage} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {HeldLaneStorage} from './ReactFiberLaneStorage';
-import type {CacheNode, CacheRoot} from 'shared/ReactCacheNode';
+import type {CacheNode} from 'shared/ReactCacheNode';
 
 import {disableClientCache} from 'shared/ReactFeatureFlags';
 import {canUseDOM} from 'shared/ExecutionEnvironment';
@@ -52,9 +52,9 @@ function findCacheEntryInLanes(
   while (remaining !== NoLanes) {
     const index = pickArbitraryLaneIndex(remaining);
     remaining &= ~(1 << index);
-    const storage = peekLaneStorage(index);
-    if (storage !== null) {
-      const entry = findCacheEntry(storage, fn, args);
+    const held = peekLaneStorage(index);
+    if (held !== null && held.storage.cache !== null) {
+      const entry = findCacheEntry(held.storage.cache, fn, args);
       if (entry !== undefined) {
         return entry;
       }
@@ -69,9 +69,12 @@ function findCacheEntryInHeld(
   args: Args,
 ): CacheNode | void {
   for (let node = held; node !== null; node = node.next) {
-    const entry = findCacheEntry(node.storage, fn, args);
-    if (entry !== undefined) {
-      return entry;
+    const cache = node.storage.cache;
+    if (cache !== null) {
+      const entry = findCacheEntry(cache, fn, args);
+      if (entry !== undefined) {
+        return entry;
+      }
     }
   }
   return undefined;
@@ -111,13 +114,17 @@ function lookupCacheEntry(
 }
 
 function storeCacheEntryIfAbsent(
-  storage: CacheRoot,
+  storage: LaneStorage,
   fn: Function,
   args: Args,
   didThrow: boolean,
   value: mixed,
 ): void {
-  const node = getCacheNode(storage, fn, args);
+  let cache = storage.cache;
+  if (cache === null) {
+    cache = storage.cache = new WeakMap();
+  }
+  const node = getCacheNode(cache, fn, args);
   if (node.s === UNTERMINATED) {
     if (didThrow) {
       cacheError(node, value);
@@ -139,7 +146,8 @@ function storeCacheEntry(
   while (remaining !== NoLanes) {
     const index = pickArbitraryLaneIndex(remaining);
     remaining &= ~(1 << index);
-    storeCacheEntryIfAbsent(getLaneStorage(index), fn, args, didThrow, value);
+    const heldLane = getLaneStorage(index);
+    storeCacheEntryIfAbsent(heldLane.storage, fn, args, didThrow, value);
   }
   for (let node = held; node !== null; node = node.next) {
     storeCacheEntryIfAbsent(node.storage, fn, args, didThrow, value);

@@ -7,7 +7,8 @@
  * @flow
  */
 
-import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
+import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {HeldLaneStorage} from './ReactFiberLaneStorage';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Thenable} from 'shared/ReactTypes';
 import type {StateUpdate} from './ReactFiberStateQueue';
@@ -935,7 +936,7 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
 export type LaneInstance = {
   lane: Lane,
   holds: number,
-  storage: LaneStorage | null,
+  storage: HeldLaneStorage | null,
   // The queues that have received an update in this lane, and the transitions of
   // the actions that started in it.
   queues: WeakSet<interface {}> | Set<interface {}> | null,
@@ -1275,16 +1276,16 @@ export function getLanesWithStorage(): Lanes {
   return lanesWithStorage;
 }
 
-export function peekLaneStorage(index: number): LaneStorage | null {
+export function peekLaneStorage(index: number): HeldLaneStorage | null {
   const lane = laneInstances[index];
   return lane === null ? null : lane.storage;
 }
 
-export function getLaneStorage(index: number): LaneStorage {
+export function getLaneStorage(index: number): HeldLaneStorage {
   // The caller already holds this lane.
   const lane: LaneInstance = laneInstances[index] as any;
   if (lane.storage === null) {
-    lane.storage = new WeakMap();
+    lane.storage = {storage: {cache: null}, next: null};
     lanesWithStorage |= 1 << index;
   }
   return lane.storage;

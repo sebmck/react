@@ -19,6 +19,7 @@ import type {
   ReactDebugInfo,
   ReactKey,
 } from 'shared/ReactTypes';
+import type {CacheRoot} from 'shared/ReactCacheNode';
 import type {Ledger} from 'react-server/src/ReactFlightLedgers';
 import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
@@ -394,8 +395,8 @@ export type Dispatcher = {
   ) => [Awaited<S>, (P) => void, boolean],
 };
 
-// WeakMap storage keyed by consumer-owned objects or functions.
-export type LaneStorage = WeakMap<Object, any>;
+// Boundaries can share this slot before the first call to cache().
+export type LaneStorage = {cache: CacheRoot | null};
 
 export type CacheCall = (fn: Function, args: $ReadOnlyArray<mixed>) => mixed;
 

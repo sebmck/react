@@ -165,8 +165,8 @@ export function getHeldLaneStorageInRender(): HeldLaneStorage | null {
   return heldStorageCursor.current;
 }
 
-// Eagerly allocates own lanes' storage so sibling boundaries share the same
-// WeakMap even if nothing was written before they suspended.
+// Sibling boundaries share a slot even if nothing was cached before they
+// suspended. With no outer storage they can also share the list itself.
 export function getLaneStorageOfPosition(): HeldLaneStorage | null {
   if (disableClientCache) {
     return null;
@@ -176,7 +176,8 @@ export function getLaneStorageOfPosition(): HeldLaneStorage | null {
   while (remaining !== NoLanes) {
     const index = pickArbitraryLaneIndex(remaining);
     remaining &= ~(1 << index);
-    list = {storage: getLaneStorage(index), next: list};
+    const held = getLaneStorage(index);
+    list = list === null ? held : {storage: held.storage, next: list};
   }
   return list;
 }
@@ -191,5 +192,5 @@ export function getHiddenLaneStorage(
   if (state !== null && state.laneStorage !== null) {
     return state.laneStorage;
   }
-  return {storage: new WeakMap(), next: null};
+  return {storage: {cache: null}, next: null};
 }
