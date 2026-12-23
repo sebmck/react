@@ -1136,6 +1136,21 @@ After a change, run new seeds, not only those that passed before. To trust a ran
 
 ## 📏 Benchmarking
 
+### How the numbers stay honest
+
+We've had graphs that left out what's slower, and numbers from old versions next to new ones. Remembering to fix that doesn't work, so these are the rules, and a script will check them for each release. It's being written, and until then we check by hand.
+
+1. **Every case that we measure is in the graphs.** Nobody picks them. A case without a result shows as "not measured", and one that's left out needs a reason in this guide.
+2. **Every case runs in every browser that can run it,** and in each graph the slowest comes first.
+3. **Numbers belong to a release.** For each release, everything is measured again with exactly the files that people download. Older numbers count as missing.
+4. **A slow case that someone finds is added before it's fixed,** and it stays after that. So the list grows, and a fix can't make a case disappear.
+5. **When we change how we measure,** we show the old and the new way next to each other once, and say what got worse.
+6. **A result counts if it's larger than the noise.** The same build runs twice, and we say how far it's from itself. A gain in instructions is only called faster once it shows in time.
+7. **Someone else looks for what's missing.** For each release, an agent that didn't write the code searches random apps for slower cases, and reads the claims against the data.
+8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
+
+**Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have 9 cases. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+
 Also in `fixtures/update-bench`:
 
 ```sh
