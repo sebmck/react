@@ -441,6 +441,9 @@ function setProp(
         }
         if (tag === 'script') {
           setScriptText(domElement, text);
+        } else if (prevValue == null && tag !== 'body') {
+          // There's no text yet that could change.
+          domElement.textContent = text;
         } else if (tag !== 'body') {
           setTextContent(domElement, text);
         }
@@ -522,6 +525,9 @@ function setProp(
         if (__DEV__ && value != null && typeof value !== 'function') {
           warnForInvalidEventListener(key, value);
         }
+        if (!isCustom) {
+          propsWithoutRules.set(key, '');
+        }
         return;
       }
       if (isCustom && !registrationNames.hasOwnProperty(key)) {
@@ -558,6 +564,13 @@ function setProp(
   // To avoid marking things as host mutations we do early returns above.
   trackHostMutation();
 }
+
+// Props that need nothing special on any built-in element. If the value is a text, it's
+// for the attribute with this name. Without a name, it's a handler, and React listens to
+// that event at the root. This fills up while setProp and setBuiltInProp find them.
+const propsWithoutRules: Map<string, string> = new Map([
+  ['className', 'class'],
+]);
 
 // Sets a prop that only exists on built-in elements.
 function setBuiltInProp(
@@ -937,8 +950,14 @@ function setBuiltInProp(
         }
       }
       break;
+    case 'popover':
+      // It also has events.
+      break;
     default:
       attributeName = getAttributeAlias(key);
+      if (isAttributeNameSafe(attributeName)) {
+        propsWithoutRules.set(key, attributeName);
+      }
   }
   setValueForAttribute(domElement, attributeName, value);
   trackHostMutation();
@@ -1065,6 +1084,23 @@ function setChangedProps(
       (isCustom || nextProp != null || lastProp != null) &&
       nextProps.hasOwnProperty(propKey)
     ) {
+      if (
+        !isCustom &&
+        (typeof nextProp === 'string' || typeof nextProp === 'function')
+      ) {
+        const attributeName = propsWithoutRules.get(propKey);
+        if (attributeName !== undefined) {
+          if (attributeName === '') {
+            if (typeof nextProp === 'function') {
+              continue;
+            }
+          } else if (typeof nextProp === 'string') {
+            domElement.setAttribute(attributeName, nextProp);
+            trackHostMutation();
+            continue;
+          }
+        }
+      }
       setProp(
         domElement,
         tag,
