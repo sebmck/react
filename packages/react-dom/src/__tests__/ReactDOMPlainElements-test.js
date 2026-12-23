@@ -342,19 +342,19 @@ describe('ReactDOMPlainElements', () => {
   });
 
   it('only keeps fibers of the last elements that had events', async () => {
-    // The nodes of each element that has a list of fibers, for each map of lists.
+    // Each element that has a list of fibers, for each map of lists.
     const maps = [];
     const NativeWeakMap = global.WeakMap;
     global.WeakMap = class extends NativeWeakMap {
-      set(nodes, list) {
-        if (Array.isArray(nodes) && list[getFieldName(list, 'fibers')]) {
+      set(owner, list) {
+        if (list && list[getFieldName(list, 'fibers')]) {
           if (!this.parents) {
             this.parents = new Set();
             maps.push(this);
           }
-          this.parents.add(nodes[0].parentNode);
+          this.parents.add(owner);
         }
-        return super.set(nodes, list);
+        return super.set(owner, list);
       }
     };
     try {
@@ -743,6 +743,43 @@ describe('ReactDOMPlainElements', () => {
       expect(container.querySelector('b')).toBe(b);
       expectNoNewFibers();
     }
+  });
+
+  it('compares other rows only once after one got a new element', async () => {
+    const {jsx} = require('react/jsx-runtime');
+    const {waitForAll} = require('internal-test-utils');
+    let reads = 0;
+    const App = ({title, isAdded}) => (
+      <ul>
+        {Array.from({length: 300}, (_, i) => (
+          <li key={i}>
+            {jsx('b', {
+              children: 'text',
+              get title() {
+                reads++;
+                return title;
+              },
+            })}
+            {isAdded && i === 0 ? <i>new</i> : null}
+          </li>
+        ))}
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    const update = async (title, isAdded) => {
+      reads = 0;
+      // Only a render that can pause limits what it adds at once, and it can't in act().
+      React.startTransition(() =>
+        root.render(<App title={title} isAdded={isAdded} />),
+      );
+      await waitForAll([]);
+      return reads;
+    };
+    await update('a', false);
+    const expectedReads = await update('b', false);
+    await update('c', true);
+    expect(await update('d', true)).toBe(expectedReads);
+    expect(container.querySelectorAll('[title="d"]').length).toBe(300);
   });
 
   it('changes between an element and a text that is the only child', async () => {

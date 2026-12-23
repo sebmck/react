@@ -966,7 +966,7 @@ function updateChangedElement(
     // It's a property of the element. In other renderers, it's a child. A <textarea>
     // or <noscript> never has other children, also if they aren't text.
     status = prevChildren !== nextChildren ? UpdatedDirectly : Unchanged;
-  } else if (!isSameContent(prevChildren, nextChildren)) {
+  } else if (!isSameContent(fiber, prevChildren, nextChildren)) {
     let plainStatus;
     try {
       plainStatus = comparePlainChildren(
@@ -1273,16 +1273,45 @@ function updateBoundary(
 
 // An app can change an array, or something else that it iterates, after it rendered. So
 // what's in it is compared even if it's the same one.
-function isSameContent(prevChildren: any, nextChildren: any): boolean {
+function isSameContent(
+  parent: Fiber,
+  prevChildren: any,
+  nextChildren: any,
+): boolean {
   if (prevChildren !== nextChildren) {
     return false;
   }
-  const children = unwrapTopLevelFragment(nextChildren);
-  return (
-    typeof children !== 'object' ||
-    children === null ||
-    children.$$typeof !== undefined
-  );
+  const children: any = unwrapTopLevelFragment(nextChildren);
+  return isArray(children)
+    ? hasSameChildren(parent, children)
+    : rendersNothing(children) ||
+        typeof children !== 'object' ||
+        children.$$typeof !== undefined;
+}
+
+// Usually, nobody changed it. That's a lot faster to find out than to compare each child.
+function hasSameChildren(parent: Fiber, children: Array<any>): boolean {
+  if (getPlainContent(parent) !== null) {
+    return false;
+  }
+  let child = parent.child;
+  for (let i = 0; i < children.length; i++) {
+    const element = children[i];
+    if (rendersNothing(element)) {
+      continue;
+    }
+    if (
+      child === null ||
+      child.index !== i ||
+      element.props !== child.memoizedProps ||
+      element.type !== child.elementType ||
+      element.key !== child.key
+    ) {
+      return false;
+    }
+    child = child.sibling;
+  }
+  return child === null;
 }
 
 function updateChildrenOfProps(
@@ -1290,7 +1319,7 @@ function updateChildrenOfProps(
   prevProps: any,
   nextProps: any,
 ): DirectUpdateStatus {
-  return isSameContent(prevProps.children, nextProps.children)
+  return isSameContent(parent, prevProps.children, nextProps.children)
     ? updateInsideChanged(parent)
     : updateChildren(parent, nextProps.children);
 }
