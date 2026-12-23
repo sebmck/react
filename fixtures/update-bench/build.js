@@ -15,6 +15,8 @@
 //   COMPLETE=1       Make both, with everything that an app or its tests could use, for
 //                    library-tests.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
+//   LONG_NAMES=1     Don't shorten the names of internal fields. That's for
+//                    scripts/rollup/choose-short-field-names.js.
 //   FAST=1           Takes seconds, for scripts that check behavior, such as
 //                    compare-apps.js. It leaves out Closure and uses another bundler,
 //                    so it isn't what we ship, and benchmarks refuse it.

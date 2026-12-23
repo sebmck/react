@@ -808,6 +808,7 @@ Everything that an app could notice when it changes from React today to this bra
 | --- | --- | --- |
 | `import React from 'react'` is read-only in production, so that bundlers can leave out what an app doesn't use | It can be changed | [Use `require('react')`, or turn the ES modules off](#-es-modules) |
 | Names that no stable version of React ever had, like `useMutableSource`, stop the build | They're `undefined` | Remove the import, or tell us |
+| Production builds of `react-dom/client` have short names for about 150 fields that only React uses, such as `memoizedProps` of a fiber. That's 1.4 KB less for every app. Nothing in React's documentation mentions them, but tools like react-scan, bippy and Playwright's `_react` selectors read some | They have their long names | Use those tools with a development build. The 8 fields that react-three-fiber and react-konva need keep their names. If something you need stopped working, tell us which field |
 | The React DevTools extension doesn't work, and very old browsers aren't supported | Both work | [Build DevTools from this branch](#-use-it-in-your-app) |
 
 ## 📌 Decisions
