@@ -821,8 +821,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: Fragment. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'Fragment' : 'Symbol(react.fragment)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -850,8 +851,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: Portal. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'Portal' : 'Symbol(react.portal)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -876,8 +878,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: Profiler. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'Profiler' : 'Symbol(react.profiler)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -902,8 +905,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: StrictMode. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'StrictMode' : 'Symbol(react.strict_mode)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -928,8 +932,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: Suspense. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'Suspense' : 'Symbol(react.suspense)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -982,8 +987,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: Context.Consumer. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'Context.Consumer' : 'Symbol(react.consumer)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -1009,8 +1015,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: SuspenseList. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'SuspenseList' : 'Symbol(react.suspense_list)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -1035,8 +1042,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: ViewTransition. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'ViewTransition' : 'Symbol(react.view_transition)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -1061,8 +1069,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: Activity. ' +
-        'Lazy element type must resolve to a class or function.',
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? 'Activity' : 'Symbol(react.activity)'
+      }. ` + 'Lazy element type must resolve to a class or function.',
     );
   });
 
@@ -1089,7 +1098,9 @@ describe('ReactLazy', () => {
       </Suspense>,
     );
     await waitForThrow(
-      'Element type is invalid. Received a promise that resolves to: [object Object]. ' +
+      `Element type is invalid. Received a promise that resolves to: ${
+        __DEV__ ? '[object Object]' : 'Symbol(react.lazy)'
+      }. ` +
         'Lazy element type must resolve to a class or function.' +
         (__DEV__
           ? ' Did you wrap a component in React.lazy() more than once?'
