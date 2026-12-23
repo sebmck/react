@@ -479,6 +479,11 @@ function propagateParentContextChanges(
   return true;
 }
 
+export function readCurrentValue<T>(context: ReactContext<T>): T {
+  // $FlowFixMe[constant-condition]
+  return isPrimaryRenderer ? context._currentValue : context._currentValue2;
+}
+
 export function checkIfContextChanged(
   currentDependencies: Dependencies,
 ): boolean {
@@ -489,13 +494,8 @@ export function checkIfContextChanged(
   // that's a much hotter path, so I think this is an appropriate trade off.
   let dependency = currentDependencies.firstContext;
   while (dependency !== null) {
-    const context = dependency.context;
-    // $FlowFixMe[constant-condition]
-    const newValue = isPrimaryRenderer
-      ? context._currentValue
-      : context._currentValue2;
     const oldValue = dependency.memoizedValue;
-    if (!is(newValue, oldValue)) {
+    if (!is(readCurrentValue(dependency.context), oldValue)) {
       return true;
     }
     dependency = dependency.next;

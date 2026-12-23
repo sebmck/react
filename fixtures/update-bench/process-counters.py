@@ -8,6 +8,7 @@ something. On Linux, it starts at 0 with the first question about a process.
 Linux needs `perf`, and `sudo` for it without a password, because reading the
 counters is only for administrators there.
 """
+import json
 import os
 import select
 import shutil
@@ -17,21 +18,32 @@ import tempfile
 import threading
 
 INTERVAL_MS = 50
+# Only on a Mac: also the time, cycles and energy, as JSON.
+IS_EVERYTHING = sys.argv[1:] == ['all']
 
 
 def create_mac_reader():
     import ctypes
 
     library = ctypes.CDLL('/usr/lib/libSystem.dylib')
-    rusage_info_v4 = 4
-    # struct rusage_info_v4 in <sys/resource.h>: a UUID, and then 64-bit numbers.
-    buffer = (ctypes.c_uint64 * 64)()
-    instructions = 2 + 29
+    rusage_info_v6 = 6
+    # struct rusage_info_v6 in <sys/resource.h>: a UUID, and then 64-bit numbers.
+    buffer = (ctypes.c_uint64 * 80)()
+    timebase = (ctypes.c_uint32 * 2)()
+    library.mach_timebase_info(timebase)
 
     def read(process_id):
-        if library.proc_pid_rusage(process_id, rusage_info_v4, buffer) != 0:
+        if library.proc_pid_rusage(process_id, rusage_info_v6, buffer) != 0:
             sys.exit(f'There is no process {process_id}.')
-        return buffer[instructions]
+        if not IS_EVERYTHING:
+            return buffer[31]
+        return json.dumps({
+            # In the program and in the system.
+            'nanoseconds': (buffer[2] + buffer[3]) * timebase[0] / timebase[1],
+            'instructions': buffer[31],
+            'cycles': buffer[32],
+            'nanojoules': buffer[42],
+        })
 
     return read
 
