@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 243cbc094c..cba1dc9974 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -1567,7 +1567,6 @@ export function commitSuspended(
+   boundary.flags |= ContextStatic;
+   (update.next as any).fiber.flags |= ContextStatic;
+   content.stateNode._visibility &= ~OffscreenVisible;
+-  disappearContent(content);
+   hideOrUnhideAllChildren(content, true, false);
+   if (enableSuspenseThrottleConfig) {
+     markBoundaryFallback(content.stateNode);

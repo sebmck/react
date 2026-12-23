@@ -31,6 +31,7 @@
     "check-browsers": "node check-browsers.js",
     "check-forms": "node check-forms.js",
     "check-fallbacks": "node check-fallbacks.js",
+    "check-small-cases": "node check-small-cases.js",
     "find-slow": "node find-slow.js",
     "scenarios": "node scenarios.js",
     "compare-apps": "node compare-apps.js",
