@@ -12,6 +12,9 @@
 //                             something that may change, such as how often a component
 //                             renders. With a space at the end, it's the start of the names.
 //   cores                     How many processes a suite uses, if it isn't 4.
+//   production                Runs before the suites with --production, for libraries that
+//                             have their own copy of React's renderer. The files are back
+//                             afterwards.
 //
 // today.json has the tests that already fail with React today.
 
@@ -313,6 +316,12 @@ module.exports = {
     install: YARN,
     // It has its own copy of react-reconciler, with changes.
     build: 'preconstruct dev && vite build',
+    production:
+      `sed -i 's/process.env.NODE_ENV/"production"/g'` +
+      ' packages/fiber/react-reconciler/index.js &&' +
+      " sed -i 's/ queueMicrotask(callback)/" +
+      ' (globalThis as any)[Symbol.for("react.production-act")].queueMicrotask(callback)/\'' +
+      ' packages/fiber/src/core/reconciler.tsx',
     suites: {'react-three-fiber': {command: `jest ${JEST}`}},
   },
   'react-pdf': {
@@ -321,6 +330,9 @@ module.exports = {
     commit: '3d0e2dad461f4896e40794932ebcd39e60da24b7',
     install: YARN,
     build: 'lerna run build',
+    production:
+      `sed -i 's/process.env.NODE_ENV/"production"/g'` +
+      ' packages/reconciler/lib/reconciler-*.js',
     suites: {
       'react-pdf': {folder: 'packages/renderer', command: VITEST},
     },
