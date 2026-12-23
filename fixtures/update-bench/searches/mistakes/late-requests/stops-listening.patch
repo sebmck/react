@@ -1,23 +1,13 @@
 diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
-index fe93e8b485..c38f09b3fe 100644
+index a671a85ce4..0632af9c74 100644
 --- a/packages/react-reconciler/src/ReactFiberPausedRender.js
 +++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
-@@ -1581,17 +1581,9 @@ function continueWithMounts(
+@@ -1689,7 +1689,7 @@ function continueWithMounts(
+       // The store can still change before this commits.
+       current.didReadStore = true;
      }
-     let mustRetry = false;
-     if (hasSuspended(node) && !isHeldBackByList(node)) {
--      const waiting: Array<Fiber> = [];
--      mustRetry = !wouldSuspendAgain(node, top, waiting);
-+      mustRetry = isShowingFallback(node) && !isStillWaiting(node, top);
-       if (mustRetry) {
-         node.updateQueue = null;
--      } else {
--        // This render still has to know when they're ready.
--        for (let i = 0; i < waiting.length; i++) {
--          trackKeptBoundary(root, waiting[i]);
--        }
--        // If it's paused, they can be ready when it continues.
--        current.boundariesToRestart.add(node);
-       }
-     }
-     if (
+-    const isWaiting = hasSuspended(node);
++    const isWaiting = false;
+     if (isWaiting) {
+       // It may get further now, or its data is there. Rendering it finds out, and requests what
+       // comes next. What had finished in it is kept.

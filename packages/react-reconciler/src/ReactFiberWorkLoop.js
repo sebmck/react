@@ -15,7 +15,6 @@ import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
   BoundaryReveal,
-  RetryQueue,
   SuspenseListRenderState,
   SuspenseState,
 } from './ReactFiberSuspenseComponent';
@@ -482,7 +481,6 @@ import {
   finishOnlyUpdate,
   keepMemoCache,
   rendersWithKeptHooks,
-  rememberSuspended,
   markRestNotStarted,
 } from './ReactFiberPausedRender';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
@@ -3894,7 +3892,6 @@ function throwAndUnwindWorkLoop(
       // This is a prerender. Don't skip the siblings.
       skipSiblings = false;
     }
-    rememberSuspended(unitOfWork, getSuspenseHandler(), skipSiblings);
 
     unwindUnitOfWork(unitOfWork, skipSiblings);
   } else {
@@ -5648,16 +5645,6 @@ export function captureCommitPhaseError(
       error,
     );
   }
-}
-
-// Called for a boundary that a render uses again while it still shows its fallback. If it
-// began again, it would suspend and do the same.
-export function trackKeptBoundary(root: FiberRoot, boundary: Fiber): void {
-  const retryQueue: RetryQueue = boundary.updateQueue as any;
-  retryQueue.forEach(wakeable =>
-    attachPingListener(root, wakeable, workInProgressRootRenderLanes),
-  );
-  renderDidSuspend();
 }
 
 export function attachPingListener(
