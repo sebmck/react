@@ -31,33 +31,34 @@ const RENDERERS = [
 ];
 
 // Bundlers such as Vite take the ES modules, which our build processes further. Tests can't
-// load those everywhere, so this turns their imports and exports into the ones of CommonJS,
-// and puts them where the other production files are. The rest of the code stays as it is.
+// load those everywhere, so this turns them into CommonJS, and puts them where the other
+// production files are. An entry can have its code in other files, so it's bundled with
+// those. Everything stays in there, and other packages stay outside.
 function useModules(folder) {
-  const {transformSync} = require('esbuild');
+  const {buildSync} = require('esbuild');
   const modules = path.join(folder, 'esm');
   if (!fs.existsSync(modules)) {
     return;
   }
   for (const file of fs.readdirSync(modules)) {
-    if (!file.endsWith('.production.js')) {
+    const original = path.join(folder, 'cjs', file);
+    if (!file.endsWith('.production.js') || !fs.existsSync(original)) {
       continue;
     }
-    const {code} = transformSync(
-      fs.readFileSync(path.join(modules, file), 'utf8'),
-      {format: 'cjs'}
-    );
-    const original = path.join(folder, 'cjs', file);
     const names = new Set(
       [
         ...fs.readFileSync(original, 'utf8').matchAll(/^exports\.(\w+) =/gm),
       ].map(([, name]) => name)
     );
-    // The module imports itself, for its default export.
-    fs.writeFileSync(
-      path.join(folder, 'cjs/module.' + file),
-      code.replaceAll(`"./${file}"`, `"./module.${file}"`)
-    );
+    buildSync({
+      entryPoints: [path.join(modules, file)],
+      outfile: path.join(folder, 'cjs/module.' + file),
+      bundle: true,
+      format: 'cjs',
+      treeShaking: false,
+      external: ['react', 'react-dom', 'scheduler'],
+      logLevel: 'error',
+    });
     // Node.js finds the names that a CommonJS file exports by reading its code.
     fs.writeFileSync(
       original,
