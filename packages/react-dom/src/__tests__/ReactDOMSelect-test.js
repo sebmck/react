@@ -2154,6 +2154,71 @@ describe('ReactDOMSelect', () => {
       await expectAfter(['c', 'b'], 'b');
     });
 
+    it('starts to look for new options once, when it gets a value', async () => {
+      const observe = jest.spyOn(MutationObserver.prototype, 'observe');
+      try {
+        let setOptions;
+        const Options = () => {
+          const [options, _setOptions] = React.useState(['a', 'b']);
+          setOptions = _setOptions;
+          return options.map(option => <option key={option}>{option}</option>);
+        };
+        const render = value =>
+          act(() =>
+            root.render(
+              <select value={value} onChange={onChange}>
+                <Options />
+              </select>,
+            ),
+          );
+        await render(undefined);
+        const select = container.querySelector('select');
+        const getCount = () =>
+          observe.mock.calls.filter(([node]) => node === select).length;
+        expect(getCount()).toBe(0);
+        await render('b');
+        await render('a');
+        await render('c');
+        expect(getCount()).toBe(1);
+        expect(select.value).toBe('a');
+        await act(() => setOptions(['a', 'b', 'c']));
+        expect(select.value).toBe('c');
+      } finally {
+        observe.mockRestore();
+      }
+    });
+
+    it('never deselects a dropdown before it selects another option', async () => {
+      const render = value =>
+        act(() =>
+          root.render(
+            <select value={value} onChange={onChange}>
+              <option>a</option>
+              <option>b</option>
+              <option>c</option>
+            </select>,
+          ),
+        );
+      await render('b');
+      const writes = [];
+      const {prototype} = HTMLOptionElement;
+      const selected = Object.getOwnPropertyDescriptor(prototype, 'selected');
+      Object.defineProperty(prototype, 'selected', {
+        ...selected,
+        set(value) {
+          writes.push(this.value + ' ' + value);
+          selected.set.call(this, value);
+        },
+      });
+      try {
+        await render('c');
+      } finally {
+        Object.defineProperty(prototype, 'selected', selected);
+      }
+      expect(container.querySelector('select').value).toBe('c');
+      expect(writes).toEqual(['c true']);
+    });
+
     it('does not throw if a text changes and is removed right after', async () => {
       const errors = [];
       const onError = event => {

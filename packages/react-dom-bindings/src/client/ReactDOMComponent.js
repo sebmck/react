@@ -475,6 +475,25 @@ function setProp(
       setValueForStyles(domElement, value, prevValue);
       return;
     }
+    case 'onClick':
+    case 'onMouseEnter':
+    case 'onMouseLeave':
+    case 'onPointerEnter':
+    case 'onPointerLeave':
+    case 'onScroll':
+    case 'onScrollEnd': {
+      if (value != null) {
+        if (__DEV__ && typeof value !== 'function') {
+          warnForInvalidEventListener(key, value);
+        }
+        // It listens already if there was a handler before. Most handlers are new
+        // in every render.
+        if (prevValue == null) {
+          listenForEventProp(domElement, key);
+        }
+      }
+      return;
+    }
     case 'suppressContentEditableWarning':
     case 'suppressHydrationWarning':
     case 'innerHTML':
@@ -489,6 +508,13 @@ function setProp(
       listenToNonDelegatedEvent('toggle', domElement);
     // Fallthrough
     default: {
+      if (key[0] === 'o' && registrationNames[key] === true) {
+        // React listens to it already.
+        if (__DEV__ && value != null && typeof value !== 'function') {
+          warnForInvalidEventListener(key, value);
+        }
+        return;
+      }
       if (isCustom && !registrationNames.hasOwnProperty(key)) {
         setValueForPropertyOnCustomComponent(domElement, key, value);
         // We track mutations inside this call.
@@ -508,10 +534,8 @@ function setProp(
           ) {
             warnForInvalidEventListener(key, value);
           }
-          // It listens already if there was a handler before. Most handlers are new
-          // in every render.
           if (prevValue == null) {
-            listenForEventProp(domElement, key);
+            listenToLateEvent(key, domElement);
           }
         }
         // Updating events doesn't affect the visuals.
@@ -2436,9 +2460,23 @@ export function hydrateProperties(
     listenToNonDelegatedEvent('toggle', domElement);
   }
 
+  if (props.onClick != null) {
+    listenForEventProp(domElement, 'onClick');
+  }
+  if (props.onScroll != null) {
+    listenForEventProp(domElement, 'onScroll');
+  }
+  if (props.onScrollEnd != null) {
+    listenForEventProp(domElement, 'onScrollEnd');
+  }
   for (const propKey in props) {
-    if (propKey[0] === 'o' && propKey[1] === 'n' && props[propKey] != null) {
-      listenForEventProp(domElement, propKey);
+    if (
+      propKey[0] === 'o' &&
+      propKey[1] === 'n' &&
+      registrationNames[propKey] !== true &&
+      props[propKey] != null
+    ) {
+      listenToLateEvent(propKey, domElement);
     }
   }
 
