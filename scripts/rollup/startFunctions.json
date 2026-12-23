@@ -602,9 +602,6 @@
       "isHostContainer",
       "trackHostMutation"
     ],
-    "isAttributeNameSafe": [
-      "hasOwn"
-    ],
     "isPlainElement": [
       "isOptimisticKey"
     ],
@@ -891,7 +888,7 @@
       "markRootUpdated"
     ],
     "setBuiltInProp": [
-      "getAttributeAlias_default",
+      "getAttributeAlias",
       "setValueForAttribute",
       "trackHostMutation"
     ],
@@ -900,8 +897,9 @@
       "setProp"
     ],
     "setInitialProperties": [
+      "isCustomElement",
       "listenToNonDelegatedEventsOfTag",
-      "setChangedProps"
+      "setProp"
     ],
     "setProp": [
       "rememberFocusOfEditor",
@@ -1084,6 +1082,7 @@
     "forgetChildrenWithWork",
     "forgetComparisons",
     "forgetKeptEarlyRenders",
+    "getAttributeAlias",
     "getCurrentFiber",
     "hasChildToReuse",
     "markRootUpdated",
