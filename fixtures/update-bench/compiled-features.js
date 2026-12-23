@@ -6,14 +6,19 @@
 //   COMMITS=<before>,<after> node compiled-features.js <before> <after>
 //
 //   ROUNDS=9              Each one is a new browser. The times are medians.
-//   SCENARIO=hydrate      Or open, or first-click, which it is otherwise.
+//   SCENARIO=hydrate      Or open, or first-click, which it is otherwise. Or only what comes after
+//                         a small page mounted: after-mount-update, after-mount-click or
+//                         after-mount-dialog.
+//   ROWS=10               How many components the small page has, and that after-mount-update
+//                         updates at once.
 //   PARTS=<file>          The files of all functions, from PARTS=<file> PRINT_PARTS=1. For a
 //                         machine without the commits.
 //   JSON=<file>           Also write down each function.
 //
 // The page is the one of scenarios.js, bundled with Rolldown, but with the names of the
 // functions. V8 writes down what it compiles. `checked` is what it reads while the script
-// loads, on another thread, also for functions that never run.
+// loads, on another thread, also for functions that never run. The last line is how many bytes V8
+// makes of what it compiles, because a large function takes longer than a small one.
 
 const {execFileSync} = require('child_process');
 const fs = require('fs');
@@ -26,6 +31,8 @@ const {readModules, isReact} = require('./profile-apps/samples');
 
 const ROUNDS = Number(process.env.ROUNDS || 9);
 const SCENARIO = process.env.SCENARIO || 'first-click';
+const IS_AFTER_MOUNT = SCENARIO.startsWith('after-mount-');
+const ROWS = Number(process.env.ROWS || 10);
 
 // The first one that fits. Each has the names of files, and of functions that are in a file
 // with other things.
@@ -129,7 +136,7 @@ function getFeature(name, files) {
 }
 
 async function getServerHTML(builds) {
-  if (SCENARIO === 'open') {
+  if (SCENARIO === 'open' || IS_AFTER_MOUNT) {
     return '';
   }
   const build = builds.find(({root}) =>
@@ -165,7 +172,7 @@ async function recordLog(script, html) {
   fs.rmSync(log, {force: true});
   const browser = await chromium.launch({
     args: [
-      `--js-flags=--expose-gc --log-function-events --no-logfile-per-isolate --logfile=${log}`,
+      `--js-flags=--expose-gc --log-function-events --log-code --no-logfile-per-isolate --logfile=${log}`,
       '--disable-frame-rate-limit',
       '--disable-gpu-vsync',
     ],
@@ -183,35 +190,44 @@ async function recordLog(script, html) {
       )
     );
     await page.goto('http://app.test/');
-    await page.evaluate(async name => {
-      const mark = what =>
-        // eslint-disable-next-line no-eval
-        (0, eval)(`(function PHASE_${what}() {})()`);
-      await (await fetch('/app.js')).text();
-      await new Promise(resolve => setTimeout(resolve, 200));
-      const isDone = {
-        'first-click': () => document.querySelector('.card .details'),
-        open: () => document.querySelector('main .content > *'),
-        hydrate: () => false,
-      }[name];
-      const observer = new MutationObserver(() => {
-        if (isDone()) {
-          observer.disconnect();
-          mark('END');
+    await page.evaluate(
+      async ([name, rows]) => {
+        const mark = what =>
+          // eslint-disable-next-line no-eval
+          (0, eval)(`(function PHASE_${what}() {})()`);
+        await (await fetch('/app.js')).text();
+        await new Promise(resolve => setTimeout(resolve, 200));
+        const isDone = {
+          'first-click': () => document.querySelector('.card .details'),
+          open: () => document.querySelector('main .content > *'),
+          hydrate: () => false,
+        }[name];
+        const observer = new MutationObserver(() => {
+          if (isDone()) {
+            observer.disconnect();
+            mark('END');
+          }
+        });
+        observer.observe(document, {subtree: true, childList: true});
+        const element = document.createElement('script');
+        element.type = 'module';
+        element.src = '/app.js';
+        const hasLoaded = new Promise(resolve => (element.onload = resolve));
+        if (rows !== null) {
+          document.head.append(element);
+          await hasLoaded;
+          await window.runFirstTime(name, rows, mark);
+          return;
         }
-      });
-      observer.observe(document, {subtree: true, childList: true});
-      const element = document.createElement('script');
-      element.type = 'module';
-      element.src = '/app.js';
-      const hasLoaded = new Promise(resolve => (element.onload = resolve));
-      mark('START');
-      const start = performance.now();
-      document.head.append(element);
-      await hasLoaded;
-      await window.runScenario(name, start);
-      mark('END');
-    }, SCENARIO);
+        mark('START');
+        const start = performance.now();
+        document.head.append(element);
+        await hasLoaded;
+        await window.runScenario(name, start);
+        mark('END');
+      },
+      [SCENARIO, IS_AFTER_MOUNT ? ROWS : null]
+    );
   } finally {
     await browser.close();
   }
@@ -289,6 +305,22 @@ function readLog(lines, script, files) {
   return sorted;
 }
 
+// Those of the page, and not of the marks in the log.
+function getBytes(lines) {
+  let bytes = 0;
+  for (const line of lines) {
+    const parts = line.split(',');
+    if (
+      parts[0] === 'code-creation' &&
+      parts.at(-1).trim() === '~' &&
+      line.includes('/app.js:')
+    ) {
+      bytes += Number(parts[5]);
+    }
+  }
+  return bytes;
+}
+
 async function main() {
   const builds = findBuilds(process.argv.slice(2));
   const parts =
@@ -302,18 +334,19 @@ async function main() {
   const html = await getServerHTML(builds);
   const scripts = [];
   for (const build of builds) {
-    const {text} = await bundleApp(build, 'src/scenarios-app.js', {
-      minify: false,
-    });
+    const app = IS_AFTER_MOUNT ? 'first-times-app' : 'scenarios-app';
+    const {text} = await bundleApp(build, `src/${app}.js`, {minify: false});
     scripts.push(nameFiles(text));
   }
   const runs = builds.map(() => []);
+  const bytes = builds.map(() => []);
   const functions = [];
   for (let round = 0; round < ROUNDS; round++) {
     for (const i of builds.keys()) {
       const lines = await recordLog(scripts[i], html);
       const all = readLog(lines, scripts[i], parts[i]);
       functions[i] = all;
+      bytes[i].push(getBytes(lines));
       const features = {};
       for (const it of all) {
         const sum = (features[it.feature] ??= {
@@ -380,11 +413,15 @@ async function main() {
       )
     )
   );
+  console.log(
+    'Bytes that V8 makes of these'.padEnd(78) +
+      bytes.map(all => String(getMedian(all)).padStart(8).padEnd(24)).join('')
+  );
   if (process.env.JSON !== undefined) {
     fs.writeFileSync(
       process.env.JSON,
       JSON.stringify(
-        {builds: builds.map(({name}) => name), result, functions},
+        {builds: builds.map(({name}) => name), result, bytes, functions},
         null,
         1
       )
