@@ -244,6 +244,30 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
+  // Text that's written with an IME, such as Japanese. `pickCompositionStep` types into it.
+  function ComposedText({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const [text, setText] = React.useState('');
+    const logEvent = event => log(`${event.type} ${id} ${event.data}`);
+    return createElement(node.variant === 2 ? 'textarea' : 'input', {
+      ...getPathProps(id),
+      'data-composed': '',
+      title: state,
+      value: text,
+      onChange(event) {
+        const {value} = event.target;
+        log(`change ${id} ${value}`);
+        // Some apps change what someone types.
+        setText(node.variant === 1 ? value.toUpperCase() : value);
+      },
+      onCompositionStart: logEvent,
+      onCompositionUpdate: logEvent,
+      onCompositionEnd: logEvent,
+      onBeforeInput: event => log(`before input ${id} ${event.data}`),
+    });
+  }
+
   const kinds = [
     ForwardsRef,
     HasProfiler,
@@ -252,6 +276,7 @@ function createRareComponents(React, ReactDOM, tools) {
     Styled,
     Preloads,
     HasDebugValue,
+    ComposedText,
   ];
 
   return function Rare(props) {
@@ -259,4 +284,46 @@ function createRareComponents(React, ReactDOM, tools) {
   };
 }
 
-module.exports = {createRareComponents};
+// Types a text with an IME, or stops in the middle. Returns null if there's no field for it.
+function pickCompositionStep({random, window}) {
+  const fields = window.document.querySelectorAll('[data-composed]');
+  if (fields.length === 0) {
+    return null;
+  }
+  const index = random(fields.length);
+  const field = fields[index];
+  const isStopped = random(4) === 0;
+  return {
+    description: `compose a text in field ${index}${isStopped ? ', stop' : ''}`,
+    run() {
+      const dispatch = (type, data) =>
+        field.dispatchEvent(
+          new window.CompositionEvent(type, {bubbles: true, data})
+        );
+      const prototype = Object.getPrototypeOf(field);
+      const {set} = Object.getOwnPropertyDescriptor(prototype, 'value');
+      const before = field.value;
+      const write = text => {
+        // Like the browser, so that React doesn't notice who did it.
+        set.call(field, before + text);
+        field.dispatchEvent(
+          new window.InputEvent('input', {
+            bubbles: true,
+            data: text,
+            isComposing: true,
+          })
+        );
+      };
+      dispatch('compositionstart', '');
+      for (const text of ['k', 'か', 'かn', '感']) {
+        dispatch('compositionupdate', text);
+        write(text);
+      }
+      if (!isStopped) {
+        dispatch('compositionend', '感');
+      }
+    },
+  };
+}
+
+module.exports = {createRareComponents, pickCompositionStep};

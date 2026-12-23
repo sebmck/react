@@ -149,7 +149,10 @@ const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {STRICT, findBuilds} = require('./builds');
 const {createInputComponents} = require('./src/random-inputs');
-const {createRareComponents} = require('./src/random-rare-components');
+const {
+  createRareComponents,
+  pickCompositionStep,
+} = require('./src/random-rare-components');
 const {
   getRenderTime,
   watchTime,
@@ -1986,6 +1989,13 @@ function doRandomStep(session) {
     const step = pickFormStep(session, window.document);
     if (step !== null) {
       return doFormStep(session, step, pickIds, update);
+    }
+  }
+  if (session.options.features.includes('rare') && random(8) === 0) {
+    const step = pickCompositionStep(session);
+    if (step !== null) {
+      step.run();
+      return finishStep(session, step.description);
     }
   }
   if (app.time !== null && random(4) > 0) {
