@@ -33,7 +33,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | **Is it faster?** | Small updates and long lists mostly are: in Chrome's engine, 42 of 53 small cases are faster and 6 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 59% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome, 4 of 8 apps are clearly faster and none clearly slower. Two of its steps in a social network take 6% longer |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome and 9% less in Firefox. 4 and 7 of its 8 apps are clearly faster, and none is clearly slower. Two of its steps in a social network take 6% longer |
 
 ## How the numbers stay honest
 
@@ -66,7 +66,23 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 | A social network | 1,180 ms | 1,172 ms | ⚪ 0.7% less (-1.2 to 2.5) | 0.1% |
 | **All of them** | **173 ms** | **166 ms** | **🟢 4.2% less (1.3 to 7.0)** | **0.9%** |
 
-**Some steps inside of the apps are slower.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
+**In Firefox, it's more: 9% less time overall.** Seven of the eight apps are clearly faster, and none is slower:
+
+| App | React today | This branch | Difference in time | React today with itself |
+| --- | --- | --- | --- | --- |
+| TodoMVC with react-redux 7 | 88.4 ms | 75.8 ms | 🟢 14.3% less (12.0 to 16.5) | 0.0% |
+| TodoMVC with react-redux 7 in a large page | 96.2 ms | 85.8 ms | 🟢 10.9% less (6.0 to 15.6) | 1.6% |
+| A social network | 1,718 ms | 1,538 ms | 🟢 10.5% less (6.4 to 14.5) | 0.4% |
+| Stormbox | 2,465 ms | 2,225 ms | 🟢 9.7% less (6.5 to 12.8) | 0.0% |
+| TodoMVC with React in a large page | 86.9 ms | 78.5 ms | 🟢 9.6% less (5.7 to 13.3) | 0.5% |
+| TodoMVC with React | 79.6 ms | 72.2 ms | 🟢 9.3% less (5.2 to 13.2) | 2.9% |
+| A news site with Next.js | 295 ms | 279 ms | 🟢 5.7% less (2.1 to 9.2) | 0.8% |
+| A chat room | 406 ms | 399 ms | ⚪ 1.8% less (-1.7 to 5.3) | 0.7% |
+| **All of them** | **271 ms** | **246 ms** | **🟢 9.0% less (6.4 to 11.6)** | **0.7%** |
+
+Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in the chat room, by 4.4% (0.6 to 8.2), which can be chance.
+
+**In Chrome's engine, some steps inside of the apps are slower.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
 
 | Step | React today | This branch | Difference in time |
 | --- | --- | --- | --- |
@@ -79,10 +95,10 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 The other two are frames in the social network, after refreshing its feed and opening a dialog. They take 0.1 and 0.3 ms longer.
 
 - **react-redux was slower before:** with release a225940c1c, its two apps took 12 and 9% longer than with React today.
-- **You can't compare the score with others.** It's 6.07 here, and 5.81 with React today, but only the apps with React ran, without a window, while other measurements ran on the server's other cores.
+- **You can't compare the score with others.** It's 6.07 in Chrome's engine and 4.08 in Firefox, and 5.81 and 3.71 with React today, but only the apps with React ran, without a window, while other measurements ran on the server's other cores.
 - **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn't run with React today either.
 - **What we changed in the apps:** the start files of two of them, because React 19 needs `createRoot`. It's the same for both.
-- **What's still missing:** Firefox and Safari's engine, which are running, and the newest release.
+- **What's still missing:** Safari's engine and the newest release, which are running.
 
 ## How much our tests reach
 
@@ -294,22 +310,25 @@ One small thing changes, again and again, after a warm-up. [The benchmark](fixtu
 
 ## An ordinary app
 
-What someone waits for in an app with pages, forms, a table, a feed and a dialog. The page is slowed down 6 times, and it’s [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f), bundled like with Vite 8.
+What someone waits for in an app with pages, forms, a table, a feed and a dialog. The page is slowed down 6 times, and it’s [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), bundled like with Vite 8.
 
 **The first click while a page opens and going to another page are slower than with React today.** The browser has more of our code to compile, and that happens the first time that something is used. This is until React is done, with the release before next to it:
 
 | From React today to this branch | Slowed down 6 times | Full speed | The release before |
 | --- | --- | --- | --- |
-| First click while a page opens | 🔴 81.3 → 91.3 ms | 🔴 18.8 → 21.0 ms | 23% and 17% slower |
-| Go to another page | ⚪ 36.5 → 41.2 ms | 🔴 5.1 → 5.6 ms | 21% and 16% slower |
-| Open a page | ⚪ 92.6 → 96.0 ms | ⚪ 20.6 → 21.2 ms | 10% and 11% slower |
-| Open a page from a server | ⚪ 85.0 → 87.9 ms | 🔴 18.2 → 20.0 ms | 9% and 16% slower |
-| Go back | ⚪ 25.0 → 24.6 ms | ⚪ 3.6 → 3.7 ms | 15% and 8% slower |
-| Sort a table of 1,000 rows | 🟢 83.5 → 76.4 ms | ⚪ 14.0 → 12.5 ms | 9% and 15% faster |
-| Check a box in a table of 1,000 rows | 🟢 5.4 → 4.2 ms | 🟢 0.9 → 0.7 ms | 22% and 20% faster |
-| Keep typing while a page opens, until it’s open | 🟢 5,142 → 303 ms | 🟢 49.0 → 40.1 ms | 19 times and 14% faster |
+| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms | 12% and 12% slower |
+| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms | 13% and 11% slower |
+| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms | 17% and 14% slower |
+| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms | 3% and 10% slower |
+| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms | 4% and 3% slower |
+| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms | 4% and 11% slower |
+| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms | 6% and 10% slower |
+| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms | 1% faster and 3% slower |
+| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms | 8% and 11% faster |
+| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms | 23% and 20% faster |
+| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms | 17 times faster and 18% faster |
 
-🔴 and 🟢 are only there if the difference is larger than the noise, and ⚪ is unclear or about the same. Each is the median of 9 runs in Chrome on a Mac that also did other things, so compare the two versions and not these times with others. In the last row, React today starts over with each key.
+🔴 and 🟢 are only there if the difference is larger than the noise, and ⚪ is unclear or about the same. Each is the median of 9 runs in Chrome on a Mac that also did other things, so compare the two versions and not these times with others. In the last row, React today starts over with each key. How much longer going to another page takes [depends on the computer](BRANCH.md#known-gaps).
 
 With webpack, we only have an older release: with a225940c1c, the first click took 10 to 11% longer until React was done.
 
@@ -361,9 +380,40 @@ Thousands of rows or components, after a warm-up. That’s where this branch sta
 
 ## Real apps
 
-Most of what's slower above takes microseconds, so we also measured four apps: react-admin, antd, tldraw and [our own](fixtures/update-bench/src/realistic-app.js), with 14 actions like opening a page, typing and changing the theme. That was with [`dff0c46`](https://github.com/sebmck/react/commit/dff0c46727), on a fast Mac.
+Most of what's slower above takes microseconds, so we also measure seven whole apps: react-admin, antd, tldraw, Excalidraw, MUI's data grid with 1,000 orders, a long document in an editor made with Lexical, and [our own](fixtures/update-bench/src/realistic-app.js). They do 33 actions like typing, checking boxes and changing the theme. This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) in Chrome's engine on a server, with 21 rounds, bundled like with Vite 8.
 
-**No action takes clearly longer or shorter than with React today,** from the click or key to the next paint, neither the first two times nor later. react-admin only ran half as often as it should, so its times are unclear, and two actions in tldraw have none. On a [slow processor](#an-ordinary-app), going to another page does take longer. These are the clear differences that people don't see directly:
+**Most real apps are faster, but the first time that something happens, some are slower.** This is all actions of an app together, without opening it. The first number is until React is done, and the second until people see it. Less is faster:
+
+| | The first time | The first time, slowed down 6 times | Later | Later, slowed down 6 times |
+| --- | --- | --- | --- | --- |
+| Lexical | 🟢 -9% and -7% | 🟢 -6% and -3% | 🟢 -5% and -13% | 🟢 -8% and -8% |
+| tldraw | 🟢 -1% and -3% | 🟢 -5% and -5% | 🟢 -3% and -11% | 🟢 -7% and -7% |
+| antd | 🟢 -1% and -5% | 🟢 -2% and -5% | 🟢 -5% and -7% | 🟢 -4% and -5% |
+| react-admin | 🟢 -2% and -4% | 🟢 -2% and -1% | 🔴 +1% and +4% | 🟢 -2% and -1% |
+| MUI's data grid | 🔴 0% and +4% | 🔴 +4% and +1% | 🟢 -2% and -3% | ⚪ +1% and 0% |
+| Excalidraw | 🔴 +1% and +3% | 🔴 +5% and +4% | ⚪ +2% and -1% | 🔴 +1% and +1% |
+| Our own | ⚪ +8% and -11% | 🔴 +6% and +3% | 🟢 -4% and -4% | 🔴 0% and +2% |
+
+The colors only say which way both numbers go, not whether they're larger than the noise. Of the 292 numbers for single actions, 54 are clearly faster and 16 clearly slower. About 7 each would look like that by chance. These are the largest on both sides:
+
+| Action | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Lexical: make a text bold, later | 2.65 ms | 2.24 ms | 🟢 16% less |
+| Our own: change the theme, later | 9.2 ms | 7.8 ms | 🟢 15% less |
+| antd: change the theme, the first time, until it's seen | 227 ms | 197 ms | 🟢 13% less |
+| tldraw: change the theme, later | 16.3 ms | 14.2 ms | 🟢 13% less |
+| Data grid: next page and back, later, until it's seen | 53.6 ms | 47.8 ms | 🟢 11% less |
+| react-admin: type, later, until it's seen | 7.4 ms | 9.2 ms | 🔴 24% more |
+| Excalidraw: change the theme, the first time, slowed down, until it's seen | 192 ms | 227 ms | 🔴 18% more |
+| Our own: change the theme, the first time, slowed down | 51.0 ms | 59.4 ms | 🔴 17% more |
+| Our own: go to another page, the first time | 11.6 ms | 13.1 ms | 🔴 13% more |
+| Data grid: select a cell, the first time, until it's seen | 20.8 ms | 22.9 ms | 🔴 10% more |
+| tldraw: open it, until it's seen | 371 ms | 392 ms | 🔴 6% more |
+
+- **Why the first time is slower:** the browser has to compile and optimize more of our functions, because we update in two ways. For the first cell in the data grid, it optimizes 19 of them instead of 11. The components run equally often.
+- **Typing in react-admin** isn't more work for React. Single frames come 4 to 7 ms late, at the 8th or 9th letter, because Chrome's graphics process is busy. That happens with React today just as well.
+
+**Memory and battery** are from an older release, [`dff0c46`](https://github.com/sebmck/react/commit/dff0c46727), and only for four of the apps:
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
@@ -404,7 +454,7 @@ WebKit's clock only counts in half microseconds here, so its smallest numbers ar
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
-  <img alt="This branch compared to React today in Google Chrome, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
+  <img alt="This branch compared to React today in Chrome’s engine, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
 </picture>
 
 ### The ordinary app in each browser
