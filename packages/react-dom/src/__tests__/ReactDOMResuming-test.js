@@ -237,6 +237,98 @@ describe('ReactDOMResuming', () => {
     expect(container.innerHTML).toBe('<p>xy</p>');
   });
 
+  // What the transition shows in the app.
+  const getSections = ({Row, value}) => [
+    <section key={1}>
+      <Row text="A" value={value} />
+      <Row text="B" value={value} />
+    </section>,
+    <section key={2}>
+      <Row text="C" value={value} />
+      <Row text="D" value={value} />
+      <Row text="E" value={value} />
+    </section>,
+  ];
+  const pages = {
+    'a page that replaces another one': (page, Row, Page) =>
+      page === 1 ? <Page /> : <i>old</i>,
+    'a page that is added': (page, Row, Page) => page === 1 && <Page />,
+    'a page of elements': (page, Row) =>
+      page === 1 && <article>{getSections({Row, value: 0})}</article>,
+    'a page with memo': (page, Row, Page, MemoPage) =>
+      page === 1 ? <MemoPage /> : null,
+    'a page of a router': (page, Row, Page, MemoPage, Router) => (
+      <Router index={page} />
+    ),
+  };
+
+  async function interruptPage(page, isClass, yields) {
+    const FunctionRow = React.memo(({text, value}) => {
+      const [clicks] = useState(0);
+      Scheduler.log(text);
+      return <button>{text + value + clicks}</button>;
+    });
+    class ClassRow extends React.PureComponent {
+      state = {clicks: 0};
+      render() {
+        const {text, value} = this.props;
+        Scheduler.log(text);
+        return <button>{text + value + this.state.clicks}</button>;
+      }
+    }
+    const Row = isClass ? ClassRow : FunctionRow;
+    const Page = () => <article>{getSections({Row, value: 0})}</article>;
+    const MemoPage = React.memo(Page);
+    const Router = ({index}) => (index === 1 ? <Page /> : <i>old</i>);
+    let setApp;
+    const App = () => {
+      const [state, _setApp] = useState({input: '', page: 0});
+      setApp = next => _setApp(app => ({...app, ...next}));
+      return (
+        <>
+          <p>{state.input}</p>
+          {pages[page](state.page, Row, Page, MemoPage, Router)}
+        </>
+      );
+    };
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    Scheduler.unstable_clearLog();
+    const log = [];
+    const takeLog = () => log.push(...Scheduler.unstable_clearLog());
+    const renderUntil = async text => {
+      await null;
+      while (!log.includes(text) && Scheduler.unstable_hasPendingWork()) {
+        Scheduler.unstable_flushNumberOfYields(yields);
+        takeLog();
+      }
+    };
+    await act(async () => {
+      startTransition(() => setApp({page: 1}));
+      await renderUntil('C');
+      ReactDOM.flushSync(() => setApp({input: 'x'}));
+      await renderUntil('D');
+      ReactDOM.flushSync(() => setApp({input: 'xy'}));
+      await renderUntil('E');
+    });
+    takeLog();
+    expect(container.querySelector('p').textContent).toBe('xy');
+    expect(container.querySelectorAll('button').length).toBe(5);
+    await act(() => root.unmount());
+    return log.join('');
+  }
+
+  Object.keys(pages).forEach(page => {
+    [false, true].forEach(isClass => {
+      it(`keeps finished ${isClass ? 'classes' : 'functions'} of ${page}`, async () => {
+        // Nothing in it renders twice, however far it got before it was interrupted.
+        for (let yields = 1; yields < 4; yields++) {
+          expect(await interruptPage(page, isClass, yields)).toBe('ABCDE');
+        }
+      });
+    });
+  });
+
   it('selects the right option if the default changed during a pause', async () => {
     const Choice = React.memo(function Choice({value}) {
       return <option value={value}>{value}</option>;

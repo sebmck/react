@@ -1174,6 +1174,16 @@ function collectChildrenToReuse(
   }
 }
 
+// One that updates has the same instance as what's on the page. If it's rendered in between,
+// that gets the props and the state from there, so it has to render again.
+function isNewPureComponent(child: Fiber): boolean {
+  return (
+    child.tag === ClassComponent &&
+    child.alternate === null &&
+    child.type.prototype.isPureReactComponent === true
+  );
+}
+
 function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   if (child.ref !== nextRef) {
     return false;
@@ -1183,7 +1193,9 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
     finishedProps === nextProps ||
     // A memo component's own comparison may ignore a prop that has changed since, and it
     // only knows about props that are on the page.
-    ((child.tag === SimpleMemoComponent || child.tag === MemoComponent) &&
+    ((child.tag === SimpleMemoComponent ||
+      child.tag === MemoComponent ||
+      isNewPureComponent(child)) &&
       shallowEqual(finishedProps, nextProps))
   );
 }
