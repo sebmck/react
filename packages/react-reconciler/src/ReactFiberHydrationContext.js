@@ -663,8 +663,8 @@ function popHydrationParent(fiber: Fiber): boolean {
 
   const tag = fiber.tag;
 
+  const nextInstance = nextHydratableInstance;
   if (tag === HostRoot) {
-    const nextInstance = nextHydratableInstance;
     if (
       nextInstance !== null &&
       isUnhydratedContainer(fiber.stateNode.containerInfo, nextInstance)
@@ -675,47 +675,15 @@ function popHydrationParent(fiber: Fiber): boolean {
       queueHydrationMismatch(fiber, false);
       renderDidError();
     }
-  }
-
-  if (supportsSingletons) {
-    // With float we never clear the Root, or Singleton instances. We also do not clear Instances
-    // that have singleton text content
-    if (
-      tag !== HostRoot &&
-      tag !== HostSingleton &&
-      !(
-        tag === HostComponent &&
-        shouldSetTextContent(fiber.type, fiber.memoizedProps)
-      )
-    ) {
-      const nextInstance = nextHydratableInstance;
-      if (
-        nextInstance &&
-        shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)
-      ) {
-        warnIfUnhydratedTailNodes(fiber);
-        throwOnHydrationMismatch(fiber);
-      }
-    }
-  } else {
-    // If we have any remaining hydratable nodes, we need to delete them now.
-    // We only do this deeper than head and body since they tend to have random
-    // other nodes in them. We also ignore components with pure text content in
-    // side of them. We also don't delete anything inside the root container.
-    if (
-      tag !== HostRoot &&
-      (tag !== HostComponent ||
-        !shouldSetTextContent(fiber.type, fiber.memoizedProps))
-    ) {
-      const nextInstance = nextHydratableInstance;
-      if (
-        nextInstance &&
-        shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)
-      ) {
-        warnIfUnhydratedTailNodes(fiber);
-        throwOnHydrationMismatch(fiber);
-      }
-    }
+  } else if (
+    // Singletons can contain extra nodes. Direct text and plain children
+    // have already consumed the entire contents of their parent.
+    nextInstance &&
+    !(supportsSingletons && tag === HostSingleton) &&
+    shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)
+  ) {
+    warnIfUnhydratedTailNodes(fiber);
+    throwOnHydrationMismatch(fiber);
   }
   popToNextHostParent(fiber);
   if (tag === SuspenseComponent || tag === ActivityComponent) {
