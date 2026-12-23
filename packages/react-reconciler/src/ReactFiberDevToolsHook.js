@@ -11,6 +11,7 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {ReactNodeList, Wakeable} from 'shared/ReactTypes';
 import type {EventPriority} from './ReactEventPriorities';
+import type {DevToolsNode} from './ReactFiberDevToolsReader';
 // import type {DevToolsProfilingHooks} from 'react-devtools-shared/src/backend/types';
 // TODO: This import doesn't work because the DevTools depend on the DOM version of React
 // and to properly type check against DOM React we can't also type check again non-DOM
@@ -44,10 +45,60 @@ let injectedHook = null;
 let injectedProfilingHooks: DevToolsProfilingHooks | null = null;
 let hasLoggedError = false;
 
+// DevTools that know the API of ReactFiberDevToolsReader return this from connect().
+type DevToolsListener = {
+  onSchedule: (root: DevToolsNode, children: ReactNodeList) => void,
+  onCommit: (
+    root: DevToolsNode,
+    priority: number | void,
+    didError: boolean,
+  ) => void,
+  // After the passive effects.
+  onEffects: (
+    root: DevToolsNode,
+    effectDuration: number | void,
+    passiveEffectDuration: number | void,
+  ) => void,
+  setStrictMode: (isStrictMode: boolean) => void,
+};
+
+// Calls the listener instead of a hook that expects fibers.
+function createHookForListener(
+  {onSchedule, onCommit, onEffects, setStrictMode}: DevToolsListener,
+  getRootNode: (root: FiberRoot) => DevToolsNode,
+): Object {
+  return {
+    onScheduleFiberRoot(_: mixed, root: FiberRoot, children: ReactNodeList) {
+      onSchedule(getRootNode(root), children);
+    },
+    onCommitFiberRoot(
+      _: mixed,
+      root: FiberRoot,
+      priority: number | void,
+      didError: boolean,
+    ) {
+      onCommit(getRootNode(root), priority, didError);
+    },
+    onPostCommitFiberRoot(_: mixed, root: FiberRoot) {
+      onEffects(
+        getRootNode(root),
+        root.effectDuration,
+        root.passiveEffectDuration,
+      );
+    },
+    setStrictMode(_: mixed, isStrictMode: boolean) {
+      setStrictMode(isStrictMode);
+    },
+  };
+}
+
 export const isDevToolsPresent =
   typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ !== 'undefined';
 
-export function injectInternals(internals: Object): boolean {
+export function injectInternals(
+  internals: Object,
+  createRenderer: (() => Object) | null,
+): boolean {
   if (typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ === 'undefined') {
     // No DevTools
     return false;
@@ -71,6 +122,21 @@ export function injectInternals(internals: Object): boolean {
     return true;
   }
   try {
+    if (
+      __DEV__ &&
+      createRenderer !== null &&
+      typeof hook.connect === 'function'
+    ) {
+      const {getRootNode, ...renderer} = createRenderer();
+      const listener: ?DevToolsListener = hook.connect(renderer);
+      if (listener != null) {
+        injectedHook = createHookForListener(listener, getRootNode);
+        return true;
+      }
+      // They only know another version. They say so once it's injected, and Fast Refresh
+      // needs that too.
+    }
+
     rendererID = hook.inject(internals);
 
     // We have successfully injected, so now it is safe to set up hooks.

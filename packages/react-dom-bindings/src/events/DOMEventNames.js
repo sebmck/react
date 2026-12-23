@@ -65,7 +65,7 @@ export type DOMEventName =
   | 'mouseenter'
   | 'mouseleave'
   | 'mousemove'
-  // Not a real one, see listenAtRoot.
+  // Not a real one, see listenToMouseOutsideOfRoots.
   | 'mouseoutside'
   | 'mouseout'
   | 'mouseover'

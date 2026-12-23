@@ -73,7 +73,7 @@ module.exports = {
   plugins: [
     new MiniCssExtractPlugin(),
     new Webpack.ProvidePlugin({
-      process: 'process/browser',
+      process: require.resolve('process/browser'),
     }),
     new Webpack.DefinePlugin({
       __DEV__,

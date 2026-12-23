@@ -62,11 +62,9 @@ export function describeDebugInfoFrame(
 }
 
 let reentry = false;
-let componentFrameCache;
-if (__DEV__) {
-  const PossiblyWeakMap = typeof WeakMap === 'function' ? WeakMap : Map;
-  componentFrameCache = new PossiblyWeakMap<Function, string>();
-}
+// Finding a frame makes the component throw, which is slow. Each error needs those of all
+// components around it, and many errors come from the same ones.
+const componentFrameCache: WeakMap<Function, string> = new WeakMap();
 
 /**
  * Leverages native browser/VM stack frames to get proper details (e.g.
@@ -88,11 +86,9 @@ export function describeNativeComponentFrame(
     return '';
   }
 
-  if (__DEV__) {
-    const frame = componentFrameCache.get(fn);
-    if (frame !== undefined) {
-      return frame;
-    }
+  const cachedFrame = componentFrameCache.get(fn);
+  if (cachedFrame !== undefined) {
+    return cachedFrame;
   }
 
   reentry = true;
@@ -137,49 +133,14 @@ export function describeNativeComponentFrame(
                 throw Error();
               },
             });
-            if (typeof Reflect === 'object' && Reflect.construct) {
-              // We construct a different control for this case to include any extra
-              // frames added by the construct call.
-              try {
-                Reflect.construct(Fake, []);
-              } catch (x) {
-                control = x;
-              }
-              Reflect.construct(fn, [], Fake);
-            } else {
-              try {
-                Fake.call();
-              } catch (x) {
-                control = x;
-              }
-
-              let prototypeModified = false;
-              let prevProps;
-              try {
-                prevProps = Object.getOwnPropertyDescriptor(
-                  fn.prototype,
-                  'props',
-                );
-                Object.defineProperty(fn.prototype, 'props', {
-                  configurable: true,
-                  set() {
-                    throw Error();
-                  },
-                });
-                prototypeModified = true;
-
-                // eslint-disable-next-line no-new
-                new fn();
-              } finally {
-                if (prototypeModified) {
-                  if (prevProps !== undefined) {
-                    Object.defineProperty(fn.prototype, 'props', prevProps);
-                  } else {
-                    delete fn.prototype.props;
-                  }
-                }
-              }
+            // We construct a different control for this case to include any extra
+            // frames added by the construct call.
+            try {
+              Reflect.construct(Fake, []);
+            } catch (x) {
+              control = x;
             }
+            Reflect.construct(fn, [], Fake);
           } else {
             try {
               throw Error();
@@ -291,10 +252,8 @@ export function describeNativeComponentFrame(
                   frame = frame.replace('<anonymous>', fn.displayName);
                 }
 
-                if (__DEV__) {
-                  if (typeof fn === 'function') {
-                    componentFrameCache.set(fn, frame);
-                  }
+                if (typeof fn === 'function') {
+                  componentFrameCache.set(fn, frame);
                 }
                 // Return the line we found.
                 return frame;
@@ -316,10 +275,8 @@ export function describeNativeComponentFrame(
   // Fallback to just using the name if we couldn't make it throw.
   const name = fn ? fn.displayName || fn.name : '';
   const syntheticFrame = name ? describeBuiltInComponentFrame(name) : '';
-  if (__DEV__) {
-    if (typeof fn === 'function') {
-      componentFrameCache.set(fn, syntheticFrame);
-    }
+  if (typeof fn === 'function') {
+    componentFrameCache.set(fn, syntheticFrame);
   }
   return syntheticFrame;
 }

@@ -1703,6 +1703,36 @@ describe('ReactHooksInspectionIntegration', () => {
 
       expect(tree.length).toEqual(3);
     });
+
+    it('reads the cache of a component without changing it', async () => {
+      const sentinel = Symbol.for('react.memo_cache_sentinel');
+      const cached = [];
+      function Foo() {
+        const $ = useMemoCache(1);
+        cached.push($[0] === sentinel ? null : $[0]);
+        if ($[0] === sentinel) {
+          $[0] = {};
+        }
+        return null;
+      }
+
+      let renderer;
+      await act(() => {
+        renderer = ReactTestRenderer.create(<Foo />, {
+          unstable_isConcurrent: true,
+        });
+      });
+      const childFiber = renderer.root.findByType(Foo)._currentFiber();
+      const {memoCache} = childFiber.updateQueue;
+      const value = memoCache.data[0][0];
+      cached.length = 0;
+      ReactDebugTools.inspectHooksOfFiber(childFiber);
+      ReactDebugTools.inspectHooksOfFiber(childFiber);
+
+      expect(cached).toEqual([value, value]);
+      expect(cached[0]).toBe(value);
+      expect(memoCache.data).toEqual([[value]]);
+    });
   });
 
   describe('useDebugValue', () => {

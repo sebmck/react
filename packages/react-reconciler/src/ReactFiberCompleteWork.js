@@ -76,6 +76,7 @@ import {
   Snapshot,
   ChildDeletion,
   StaticMask,
+  ContextStatic,
   ForceClientRender,
   MaySuspendCommit,
   ScheduleRetry,
@@ -1745,6 +1746,9 @@ function completeWork(
     }
     case ActivityComponent: {
       const nextState: null | ActivityState = workInProgress.memoizedState;
+      if (nextState !== null) {
+        workInProgress.flags |= ContextStatic;
+      }
 
       if (
         (hydration as any) !== null &&
@@ -1788,6 +1792,9 @@ function completeWork(
     }
     case SuspenseComponent: {
       const nextState: null | SuspenseState = workInProgress.memoizedState;
+      if (nextState !== null) {
+        workInProgress.flags |= ContextStatic;
+      }
 
       // Special path for dehydrated boundaries. We may eventually move this
       // to its own fiber type so that we can add other kinds of hydration
@@ -1919,6 +1926,10 @@ function completeWork(
       popHiddenContext(workInProgress);
       const nextState: OffscreenState | null = workInProgress.memoizedState;
       const nextIsHidden = nextState !== null;
+      if (nextIsHidden) {
+        // Its parent only knows what's in here after that has rendered.
+        workInProgress.flags |= ContextStatic;
+      }
 
       // Schedule a Visibility effect if the visibility has changed
       if (current !== null) {

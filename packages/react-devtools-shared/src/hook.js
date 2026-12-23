@@ -26,6 +26,9 @@ import {
   ANSI_STYLE_DIMMING_TEMPLATE,
   ANSI_STYLE_DIMMING_TEMPLATE_WITH_COMPONENT_STACK,
 } from 'react-devtools-shared/src/constants';
+import type {NodeRenderer, TreeOfFibers} from './backend/fiber/connectRenderer';
+
+import {connectToHook, readTreeOfFibers} from './backend/fiber/connectRenderer';
 import attachRenderer from './attachRenderer';
 import formatConsoleArguments from 'react-devtools-shared/src/backend/utils/formatConsoleArguments';
 import formatWithStyles from 'react-devtools-shared/src/backend/utils/formatWithStyles';
@@ -207,8 +210,26 @@ export function installHook(
   // TODO: isProfiling should be stateful, and we should update it once profiling is finished
   const isProfiling = shouldStartProfilingNow;
   let uidCounter = 0;
-  function inject(renderer: ReactRenderer): number {
+  // Production builds of React with one permanent fiber per node.
+  const productionTrees: Map<RendererID, TreeOfFibers> = new Map();
+
+  // React calls this instead of inject() if it can describe its tree, so that we never see
+  // its fibers.
+  function connect(nodeRenderer: NodeRenderer): any {
+    return connectToHook(hook, nodeRenderer);
+  }
+
+  function inject(internals: ReactRenderer): number {
     const id = ++uidCounter;
+    let renderer = internals;
+    const productionTree =
+      // A development build should have called connect(). It didn't if it's another version
+      // of that, so it can't be read either.
+      internals.bundleType === 0 ? readTreeOfFibers(internals) : null;
+    if (productionTree !== null) {
+      productionTrees.set(id, productionTree);
+      renderer = productionTree.renderer;
+    }
     renderers.set(id, renderer);
 
     const reactBuildType: ReactBuildType = hasDetectedBadDCE
@@ -291,9 +312,14 @@ export function installHook(
 
   function onCommitFiberRoot(
     rendererID: RendererID,
-    root: any,
+    committedRoot: any,
     priorityLevel: void | number,
   ) {
+    const productionTree = productionTrees.get(rendererID);
+    const root =
+      productionTree !== undefined
+        ? productionTree.commit(committedRoot)
+        : committedRoot;
     const mountedRoots = hook.getFiberRoots(rendererID);
     const current = root.current;
     const isKnownRoot = mountedRoots.has(root);
@@ -312,7 +338,12 @@ export function installHook(
     }
   }
 
-  function onPostCommitFiberRoot(rendererID: RendererID, root: any) {
+  function onPostCommitFiberRoot(rendererID: RendererID, committedRoot: any) {
+    const productionTree = productionTrees.get(rendererID);
+    const root =
+      productionTree !== undefined
+        ? productionTree.finishCommit(committedRoot)
+        : committedRoot;
     const rendererInterface = rendererInterfaces.get(rendererID);
     if (rendererInterface != null) {
       rendererInterface.handlePostCommitFiberRoot(root);
@@ -611,6 +642,7 @@ export function installHook(
     emit,
     getFiberRoots,
     inject,
+    connect,
     on,
     off,
     sub,
