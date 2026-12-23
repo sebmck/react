@@ -917,8 +917,6 @@ type LaneGroup = {
   runningActions: number,
 };
 
-const PossiblyWeakSet = typeof WeakSet === 'function' ? WeakSet : Set;
-
 const laneInstances: LaneMap<LaneInstance | null> = createLaneMap(null);
 // The last one that wasn't needed anymore. Nothing but its lane was set, so the next lane
 // uses it again. Otherwise each update would create one.
@@ -1154,7 +1152,7 @@ export function addLaneToQueue(
   const instance = laneInstances[laneToIndex(lane)];
   if (instance !== null) {
     if (instance.queues === null) {
-      instance.queues = new PossiblyWeakSet();
+      instance.queues = new WeakSet();
     }
     instance.queues.add(queue);
   }
