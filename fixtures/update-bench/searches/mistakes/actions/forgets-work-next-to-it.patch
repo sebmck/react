@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js b/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
+index 1a6099e5c7..6ac3723880 100644
+--- a/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
+@@ -105,7 +105,7 @@ function isInside(inner: Fiber, outer: Fiber): boolean {
+ 
+ // Returns the one that contains the other, or null.
+ function getOuterFiber(a: Fiber, b: Fiber): Fiber | null {
+-  return isInside(b, a) ? a : isInside(a, b) ? b : null;
++  return a;
+ }
+ 
+ // If only one node of this root was updated, this returns it.

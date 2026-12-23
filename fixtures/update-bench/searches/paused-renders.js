@@ -153,12 +153,19 @@ module.exports = {
       h(i === 2 ? ClassLeaf : Leaf, {id: 900 + i, context: i % 2, value: 9})
     );
 
+    const toggleIds = [];
+    const waitingIds = [];
     let nextId = 0;
     const createParts = depth =>
       Array.from({length: 1 + random(4)}, () => createPart(depth + 1));
 
     // Returns a function that renders this part of the app with a state.
     function createPart(depth) {
+      const key = `part ${nextId}`;
+      const render = createRandomPart(depth);
+      return page.has(key) ? render : () => null;
+    }
+    function createRandomPart(depth) {
       const id = nextId++;
       const key = `part ${id}`;
       const index = random(STATE_SIZE);
@@ -171,6 +178,9 @@ module.exports = {
         case 1:
         case 2: {
           const waits = canWait && random(5) === 0;
+          if (waits) {
+            waitingIds.push(id);
+          }
           const throws = canThrow && random(5) === 0;
           const isClass = !waits && !throws && random(6) === 0;
           const leafKey = random(3) === 0 ? key : undefined;
@@ -257,6 +267,7 @@ module.exports = {
         default: {
           const render = createPart(depth + 1);
           const layout = random(4);
+          toggleIds.push(id);
           return state => h(Toggle, {key, id, layout, state, render});
         }
       }
@@ -310,7 +321,9 @@ module.exports = {
       } else if (kind < 11) {
         // Sorted, because they're in the order in which their effects ran. That can be
         // different in two builds, and then the same number would choose another one.
-        const ids = Array.from(toggles.keys()).sort((a, b) => a - b);
+        const ids = page.isForToday
+          ? toggleIds
+          : Array.from(toggles.keys()).sort((a, b) => a - b);
         for (let j = 0; j < 2 && ids.length > 0; j++) {
           const id = ids[random(ids.length)];
           page.update(random(4) > 0 ? 'urgent' : 'transition', () =>
@@ -321,11 +334,17 @@ module.exports = {
         storeValue++;
         page.update('urgent', () => listeners.forEach(listener => listener()));
       } else {
-        page.resolve(random(1000));
+        if (page.isForToday) {
+          const id = waitingIds[random(Math.max(1, waitingIds.length))];
+          page.resolveName(`${id} ${random(valueCount)}`);
+        } else {
+          page.resolve(random(1000));
+        }
       }
       if (random(6) > 0) {
         await page.renderUntil(1 + random(9));
       }
+      page.step(`${i} left, kind ${kind}`);
     }
     await settle();
     page.step('everything finished');

@@ -14,7 +14,8 @@ let window = null;
 function getHTML(node) {
   return node.innerHTML
     .replace(/ style="display: none;"/g, ' hidden')
-    .replace(/ style=""/g, '');
+    .replace(/ style=""/g, '')
+    .replace(/ action="javascript:[^"]*"/g, '');
 }
 
 function getFocus(document) {
@@ -26,6 +27,32 @@ function getFocus(document) {
     `focus: ${element.outerHTML.slice(0, 100)} ` +
       `${element.value} ${element.selectionStart} to ${element.selectionEnd}`,
   ];
+}
+
+const isPassiveEffect = call => /^(clean up )?effect /.test(call);
+
+// The effects of each commit, and its passive effects, which run after it. Without what was
+// rendered, and without commits that had no effects, because those can be different.
+function splitIntoCommits(calls, renders, commits) {
+  const rendered = new Set(renders);
+  const committed = new Set(commits);
+  const parts = [[]];
+  calls.forEach((call, i) => {
+    const part = parts.at(-1);
+    if (
+      committed.has(i) ||
+      // Those of the last commit are done, so this is the next one.
+      (part.length > 0 &&
+        isPassiveEffect(part.at(-1)) &&
+        !isPassiveEffect(call))
+    ) {
+      parts.push([]);
+    }
+    if (!rendered.has(i)) {
+      parts.at(-1).push(call);
+    }
+  });
+  return parts.filter(part => part.length > 0).map(part => part.join(' | '));
 }
 
 function createPage(version, options) {
@@ -47,6 +74,7 @@ function createPage(version, options) {
   const errors = [];
   let calls = [];
   const restoreGlobals = installGlobals({
+    onReactCommit: () => commits.push(calls.length),
     window,
     document,
     navigator: window.navigator,
@@ -62,7 +90,14 @@ function createPage(version, options) {
     console: {...console, error() {}, warn() {}},
   });
   const react = version.createReact();
-  const {React, ReactDOM, ReactDOMClient} = react;
+  const {ReactDOM, ReactDOMClient} = react;
+  let {React} = react;
+  if (options.exportNames !== undefined) {
+    // Some features are in only one of the versions.
+    React = Object.fromEntries(
+      options.exportNames.map(name => [name, react.React[name]])
+    );
+  }
   Scheduler = react.Scheduler;
 
   const containers = [];
@@ -72,6 +107,13 @@ function createPage(version, options) {
   const promises = new Map();
   const activeEffects = new Map();
   let effectCount = 0;
+  let pauseCount = 0;
+  let updateCount = 0;
+  // What `rendered` has logged. Another version can call components more or less often.
+  let renders = [];
+  // How much was called before each commit was done, except for its passive effects.
+  let commits = [];
+  const keys = new Set();
 
   const page = {
     React,
@@ -81,6 +123,16 @@ function createPage(version, options) {
     steps,
     wrong,
     isDevelopment: options.isDevelopment,
+
+    // Whether this is compared with React today. Then nothing may depend on how far a
+    // version is, like picking from what's mounted.
+    isForToday: options.pauses !== undefined,
+
+    // Parts of an app can be left out, to find the smallest one that's different.
+    has(key) {
+      keys.add(key);
+      return !options.without?.has(key);
+    },
 
     // Something of the app was called.
     log(name) {
@@ -159,6 +211,13 @@ function createPage(version, options) {
 
     // Updates in one of the ways that an app has.
     update(priority, callback) {
+      const key = `update ${updateCount++}`;
+      if (!page.has(key)) {
+        return;
+      }
+      if (options.pauses !== undefined) {
+        page.rendered(`[${priority} ${key}]`);
+      }
       try {
         if (priority === 'urgent') {
           ReactDOM.flushSync(callback);
@@ -183,6 +242,11 @@ function createPage(version, options) {
       }
       return entry.promise;
     },
+    // Also if nothing asked for it yet, so that it's the same in each version.
+    resolveName(name) {
+      page.load(name);
+      promises.get(name).resolve();
+    },
     resolve(index) {
       const entries = Array.from(promises.values());
       if (index === undefined) {
@@ -200,13 +264,25 @@ function createPage(version, options) {
 
     // A component that calls this can be where a render pauses, see `renderUntil`.
     rendered(name) {
+      renders.push(calls.length);
       page.log(name);
       Scheduler.log(name);
     },
     async renderUntil(count) {
       await nextTask();
       Scheduler.unstable_clearLog();
-      Scheduler.unstable_flushNumberOfYields(count);
+      const pause = options.neverPauses
+        ? Infinity
+        : (options.pauses?.[pauseCount++] ?? count);
+      if (pause === Infinity) {
+        Scheduler.unstable_flushAllWithoutAsserting();
+      } else if (pause > 0) {
+        Scheduler.unstable_flushNumberOfYields(Math.floor(pause));
+        if (pause % 1 !== 0) {
+          // And until it commits.
+          Scheduler.unstable_flushUntilNextPaint();
+        }
+      }
       Scheduler.unstable_clearLog();
     },
 
@@ -242,6 +318,9 @@ function createPage(version, options) {
       }
       steps.push({
         description,
+        pauseCount,
+        renders,
+        commits: splitIntoCommits(calls, renders, commits),
         html: [document.head, ...containers].map(getHTML).join('\n'),
         elements: [],
         inputs: getFocus(document),
@@ -249,11 +328,14 @@ function createPage(version, options) {
         log: calls,
       });
       calls = [];
+      renders = [];
+      commits = [];
     },
   };
 
   return {
     page,
+    keys,
     async unmount() {
       page.update('urgent', () => roots.forEach(root => root.unmount()));
       await page.settle();
@@ -266,7 +348,7 @@ function createPage(version, options) {
 
 // Runs a random app of a search. Returns its steps, and what's wrong without comparing it.
 async function runApp(search, version, random, options) {
-  const {page, unmount, restoreGlobals} = createPage(version, options);
+  const {page, keys, unmount, restoreGlobals} = createPage(version, options);
   try {
     await search.run(page, random);
     await unmount();
@@ -275,7 +357,12 @@ async function runApp(search, version, random, options) {
   } finally {
     restoreGlobals();
   }
-  return {steps: page.steps, wrong: page.wrong};
+  return {
+    steps: page.steps,
+    wrong: page.wrong,
+    keys,
+    exportNames: Object.keys(page.React),
+  };
 }
 
 module.exports = {runApp};

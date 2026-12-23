@@ -2,14 +2,17 @@
 
 // Searches for updates that behave differently in two builds of React. Each search makes
 // random apps of one kind that broke before, and compares each step: the page, the focus,
-// what was called in which order, and errors. Some also know what's right by themselves.
+// what was called in which order, what was in the same commit, and errors. Some also know
+// what's right by themselves.
 //
 //   node search.js <build a> <build b> [searches]   About a minute for all of them.
 //   node search.js --mistakes [searches]            Checks the searches, see below.
+//   node search.js --today <React today> <build> [searches]   See below.
 //
 //   SEED=812         Only this app, or the first of COUNT.
 //   COUNT=5000       How many apps for each search.
 //   DEV=1            Development builds. STRICT=1 also puts StrictMode around each app.
+//   PAUSE=0          Renders never pause. Then each commit has to be the same too.
 //   SHOW=10          Print the first 10 differences of each search, instead of 2.
 //   JOBS=4           How many run at the same time. The default is one for each processor.
 //
@@ -17,8 +20,15 @@
 //
 // Every fourth app renders the whole document, with <html>, if it has a root of its own.
 //
-// The builds can be those that FAST=1 makes. Don't use React today as the first one if you
-// only want to know about bugs: some differences are on purpose, see Decisions in BRANCH.md.
+// The builds can be those that FAST=1 makes.
+//
+// `--today` is for comparing with React today, which finds bugs that all of our versions
+// have. Where a render pauses is different there. So this only reports an app if React today
+// can't pause in any way that gives the same pages, effects and errors. Then it makes the app
+// as small as it can. It gives up on some apps after MAX_RUNS=1000, which says nothing about
+// them. Build React today with what's different on purpose, which takes a few minutes:
+//
+//   PATCHES=$(ls decisions/*.patch | paste -sd, -) node build.js /tmp/today <its commit>
 //
 // To add a search, put a file in searches/. It exports a description, how many apps take
 // about 30 seconds, and `run`, which gets a page and random numbers, see searches/page.js.
@@ -38,6 +48,11 @@ const {
   findDifference,
   printDifferences,
 } = require('./src/compare-runs');
+const {
+  compareApp,
+  findSmallest,
+  describe,
+} = require('./src/compare-with-today');
 
 const FOLDER = path.join(__dirname, 'searches');
 const MISTAKES = path.join(FOLDER, 'mistakes');
@@ -45,6 +60,7 @@ const IS_DEVELOPMENT = process.env.DEV === '1';
 const options = {
   isDevelopment: IS_DEVELOPMENT,
   isStrict: process.env.STRICT === '1',
+  neverPauses: process.env.PAUSE === '0',
 };
 
 const allNames = fs
@@ -53,7 +69,7 @@ const allNames = fs
   .map(file => path.basename(file, '.js'));
 
 // Runs a part of the apps of one search, in a process of its own.
-async function runPart({name, folders, seeds}) {
+async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   // It needs jsdom, which only the processes that run apps have to load.
   const {runApp} = require('./searches/page');
   const search = require(path.join(FOLDER, name));
@@ -61,6 +77,28 @@ async function runPart({name, folders, seeds}) {
     folders.map((folder, i) => loadVersion('ab'[i], folder, IS_DEVELOPMENT))
   );
   const results = [];
+  if (isForToday) {
+    for (const seed of seeds) {
+      process.send({seed, version: b.name});
+      const app = {
+        runApp,
+        search,
+        seed,
+        today: a,
+        version: b,
+        options: {...options, isDocument: seed % 4 === 0},
+      };
+      if (isShrinking) {
+        const smallest = await findSmallest(app);
+        results.push(smallest === null ? null : describe(smallest));
+      } else {
+        const maxRuns = Number(process.env.MAX_RUNS || 1000);
+        const {kind, renders} = await compareApp({...app, maxRuns});
+        results.push({seed, kind, renders});
+      }
+    }
+    return results;
+  }
   const run = (version, seed) => {
     process.send({seed, version: version.name});
     return runApp(search, version, createRandom(seed), {
@@ -86,6 +124,8 @@ async function runPart({name, folders, seeds}) {
 
 // A bug can also be that React never stops. Most apps take a few milliseconds.
 const MAX_SECONDS_WITHOUT_END = 60;
+// It runs each app many times.
+const MAX_SECONDS_FOR_TODAY = 600;
 
 function runInProcess(part) {
   return new Promise((resolve, reject) => {
@@ -97,11 +137,15 @@ function runInProcess(part) {
         resolve(message);
         return;
       }
-      timer = setTimeout(() => {
-        child.kill('SIGKILL');
-        // The apps after it are left out.
-        resolve([{...message, wrong: [{step: 0, message: 'It never ends'}]}]);
-      }, MAX_SECONDS_WITHOUT_END * 1000);
+      timer = setTimeout(
+        () => {
+          child.kill('SIGKILL');
+          // The apps after it are left out.
+          resolve([{...message, wrong: [{step: 0, message: 'It never ends'}]}]);
+        },
+        (part.isForToday ? MAX_SECONDS_FOR_TODAY : MAX_SECONDS_WITHOUT_END) *
+          1000
+      );
     });
     child.once('exit', code => {
       clearTimeout(timer);
@@ -188,6 +232,64 @@ async function compareBuilds(names, folders) {
   process.exitCode = hasFailed ? 1 : 0;
 }
 
+async function compareWithToday(names, folders) {
+  const start = Date.now();
+  const firstSeed = Number(process.env.SEED || 1);
+  const shown = Number(process.env.SHOW || 2);
+  // Some take much longer than others.
+  const parts = names.flatMap(name =>
+    Array.from({length: Math.ceil(getDefaultCount(name) / 10)}, (_, i) => ({
+      name,
+      folders,
+      isForToday: true,
+      seeds: Array.from(
+        {length: Math.min(10, getDefaultCount(name) - i * 10)},
+        (__, j) => firstSeed + i * 10 + j
+      ),
+    }))
+  );
+  const all = await runParts(parts);
+  let hasFailed = false;
+  for (const name of names) {
+    const results = all.filter((_, i) => parts[i].name === name).flat();
+    const withKind = kind => results.filter(result => result.kind === kind);
+    const sum = key =>
+      results.reduce((total, {renders}) => total + (renders?.[key] ?? 0), 0);
+    // Those that never ended have no kind.
+    const different = results.filter(
+      ({kind}) => kind === 'different' || kind === undefined
+    );
+    hasFailed ||= different.length > 0;
+    console.log(
+      `${name}: ${results.length} apps, ${withKind('same').length} the same, ` +
+        `${withKind('pauses').length} if today pauses elsewhere, ` +
+        `${withKind('unknown').length} unknown, ${different.length} different. ` +
+        `Components rendered: ${sum('today')} today, ${sum('version')} now.`
+    );
+    if (different.length > 0) {
+      console.log(`  Seeds: ${different.map(({seed}) => seed).join(', ')}`);
+    }
+    const seeds = different.slice(0, shown).map(({seed}) => seed);
+    const smallest = await runParts(
+      seeds.map(seed => ({
+        name,
+        folders,
+        isForToday: true,
+        isShrinking: true,
+        seeds: [seed],
+      }))
+    );
+    smallest.forEach(([description], i) => {
+      console.log(`\nSeed ${seeds[i]}, as small as it gets:`);
+      console.log(
+        typeof description === 'string' ? description : '  It takes too long.'
+      );
+    });
+  }
+  console.log(`\nTook ${Math.round((Date.now() - start) / 1000)} seconds.`);
+  process.exitCode = hasFailed ? 1 : 0;
+}
+
 function build(folder, patch) {
   execFileSync(
     process.execPath,
@@ -270,12 +372,15 @@ if (process.argv[2] === '--part') {
   const args = process.argv.slice(2);
   if (args[0] === '--mistakes') {
     checkMistakes(getNames(args.slice(1)));
-  } else if (args.length < 2) {
-    console.error('Usage: yarn search <build a> <build b> [searches]');
+  } else if (args.filter(arg => arg !== '--today').length < 2) {
+    console.error(
+      'Usage: yarn search [--today] <build a> <build b> [searches]'
+    );
     process.exit(2);
   } else {
-    const [a, b, ...names] = args;
-    compareBuilds(
+    const isForToday = args[0] === '--today';
+    const [a, b, ...names] = isForToday ? args.slice(1) : args;
+    (isForToday ? compareWithToday : compareBuilds)(
       getNames(names),
       [a, b].map(folder => path.resolve(folder))
     );
