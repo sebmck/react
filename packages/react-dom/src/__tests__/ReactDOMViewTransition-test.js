@@ -317,6 +317,67 @@ describe('ReactDOMViewTransition', () => {
       await act(() => root.unmount());
     });
 
+    it('does not schedule anything for a root that has none', async () => {
+      const {waitForPaint} = require('internal-test-utils');
+      let setText;
+      function App() {
+        const [text, _setText] = React.useState('a');
+        setText = _setText;
+        return <p title={text}>text</p>;
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      startTransition(() => setText('b'));
+      await waitForPaint([]);
+      expect(container.firstChild.title).toBe('b');
+      // Its passive phase has nothing to do, so the commit doesn't add a task for that.
+      expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+    });
+
+    it('waits for the view transition of another root', async () => {
+      const {waitForAll} = require('internal-test-utils');
+      let finish;
+      document.startViewTransition = ({update}) => {
+        update();
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise(resolve => (finish = resolve)),
+          skipTransition() {},
+        };
+      };
+      const otherContainer = document.createElement('div');
+      document.body.appendChild(otherContainer);
+      const root = ReactDOMClient.createRoot(container);
+      const otherRoot = ReactDOMClient.createRoot(otherContainer);
+      await act(() => {
+        root.render(null);
+        otherRoot.render(<p>a</p>);
+      });
+      await act(() =>
+        startTransition(() =>
+          root.render(
+            <ViewTransition>
+              <p>Shown</p>
+            </ViewTransition>,
+          ),
+        ),
+      );
+      expect(container.textContent).toBe('Shown');
+      // It has no ViewTransition itself, but what it changes may be in the picture.
+      // This isn't in act, because that doesn't wait.
+      startTransition(() => otherRoot.render(<p>b</p>));
+      await waitForAll([]);
+      expect(otherContainer.textContent).toBe('a');
+      finish();
+      await waitForAll([]);
+      expect(otherContainer.textContent).toBe('b');
+      await act(() => {
+        root.unmount();
+        otherRoot.unmount();
+      });
+      document.body.removeChild(otherContainer);
+    });
+
     it('fires onEnter when a ViewTransition mounts', async () => {
       const onEnter = jest.fn();
       const startViewTransitionSpy = jest.fn(document.startViewTransition);

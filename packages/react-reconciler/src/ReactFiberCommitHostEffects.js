@@ -162,20 +162,26 @@ export function commitHostMount(finishedWork: Fiber) {
 // Finishes everything that was hydrated, children first. Refs and effects can expect that
 // an element is complete, so this happens before all of them. It includes trees that are
 // hidden or just appear, because this is the only commit that knows what was hydrated.
-export function commitHostHydratedInstances(finishedWork: Fiber) {
-  if ((finishedWork.subtreeFlags & Hydrating) !== NoFlags) {
-    let child = finishedWork.child;
-    while (child !== null) {
-      commitHostHydratedInstances(child);
-      child = child.sibling;
+//
+// The mutation phase would visit all of their parents only for this flag. So it's gone
+// afterwards, except for what else has it, which this returns. The root always keeps it,
+// because the end of the commit has to agree with the start about whether anything mutates.
+export function commitHostHydratedInstances(parent: Fiber): Flags {
+  let remainingFlags: Flags = NoFlags;
+  let child = parent.child;
+  while (child !== null) {
+    if ((child.subtreeFlags & Hydrating) !== NoFlags) {
+      child.subtreeFlags =
+        (child.subtreeFlags & ~Hydrating) | commitHostHydratedInstances(child);
     }
+    if (child.tag === HostComponent && (child.flags & Hydrating) !== NoFlags) {
+      commitHostHydratedInstance(child);
+      child.flags &= ~Hydrating;
+    }
+    remainingFlags |= (child.flags | child.subtreeFlags) & Hydrating;
+    child = child.sibling;
   }
-  if (
-    finishedWork.tag === HostComponent &&
-    (finishedWork.flags & Hydrating) !== NoFlags
-  ) {
-    commitHostHydratedInstance(finishedWork);
-  }
+  return remainingFlags;
 }
 
 function commitHostHydratedInstance(finishedWork: Fiber) {

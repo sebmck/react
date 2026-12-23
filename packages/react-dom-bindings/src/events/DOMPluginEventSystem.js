@@ -458,8 +458,17 @@ function listenToSelection(container: EventTarget): void {
   const ownerDocument: any = getDocument(container);
   if (ownerDocument !== null && !ownerDocument[selectionListeningMarker]) {
     ownerDocument[selectionListeningMarker] = true;
-    listenToNativeEvent('selectionchange', false, ownerDocument);
+    ownerDocument.addEventListener('selectionchange', onSelectionChange, false);
     listenToRestoredFields(ownerDocument);
+  }
+}
+
+// Chromium also dispatches this for each new field that gets a value. While nothing has the
+// focus, no handler can be for it. This way, a page with fields doesn't need all of the
+// event system to open.
+function onSelectionChange(nativeEvent: AnyNativeEvent): void {
+  if (SelectEventPlugin.isTracking()) {
+    onBubbledEvent(nativeEvent);
   }
 }
 

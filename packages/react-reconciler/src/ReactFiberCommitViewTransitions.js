@@ -10,6 +10,7 @@
 import type {ViewTransitionProps} from 'shared/ReactTypes';
 import type {Instance, InstanceMeasurement, Props} from './ReactFiberConfig';
 import type {Fiber} from './ReactInternalTypes';
+import type {Lanes} from './ReactFiberLane';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 
 import {
@@ -17,6 +18,8 @@ import {
   OffscreenComponent,
   ViewTransitionComponent,
 } from './ReactWorkTags';
+import {includesOnlyViewTransitionEligibleLanes} from './ReactFiberLane';
+import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 import {
   NoFlags,
   Update,
@@ -52,6 +55,21 @@ import {
 // These aren't on the screen, or won't be after the commit.
 function isHiddenOffscreen(fiber: Fiber): boolean {
   return fiber.tag === OffscreenComponent && fiber.memoizedState !== null;
+}
+
+// Whether this commit can run a view transition. Most apps have no ViewTransition. Then
+// nothing has to look for them, and a commit in a transition is like every other one.
+export let canAnimateCommit: boolean = false;
+
+export function mayAnimateCommit(finishedWork: Fiber, lanes: Lanes): boolean {
+  return (
+    (finishedWork.mode & HasViewTransitionMode) !== NoMode &&
+    includesOnlyViewTransitionEligibleLanes(lanes)
+  );
+}
+
+export function setCanAnimateCommit(canAnimate: boolean): void {
+  canAnimateCommit = canAnimate;
 }
 
 export let shouldStartViewTransition: boolean = false;

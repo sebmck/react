@@ -218,7 +218,9 @@ function flushSyncWorkAcrossRoots_impl(lanesToForceSync: Lanes | Lane) {
     while (root !== null) {
       didScheduleRoot = false;
       if (
-        syncTransitionLanes === NoLanes &&
+        // Another update in that lane would be rendered together with this one.
+        (syncTransitionLanes === NoLanes ||
+          syncTransitionLanes === DefaultLane) &&
         includesSyncLane(root.pendingLanes) &&
         // Not to mount a root, because V8 would compile it for nothing.
         root.current.child !== null &&

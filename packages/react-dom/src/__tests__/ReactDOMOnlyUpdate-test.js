@@ -14,6 +14,7 @@ let React;
 let ReactDOM;
 let ReactDOMClient;
 let act;
+let getFieldName;
 let container;
 let root;
 let log;
@@ -26,7 +27,7 @@ describe('ReactDOMOnlyUpdate', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    act = require('internal-test-utils').act;
+    ({act, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -58,6 +59,11 @@ describe('ReactDOMOnlyUpdate', () => {
 
   function getHTML() {
     return container.firstChild.innerHTML;
+  }
+
+  function expectNothingPending() {
+    const internalRoot = root._internalRoot;
+    expect(internalRoot[getFieldName(internalRoot, 'pendingLanes')]).toBe(0);
   }
 
   function expectNoCommitOfRoot() {
@@ -193,6 +199,141 @@ describe('ReactDOMOnlyUpdate', () => {
       expectNoCommitOfRoot();
     });
     expect(getHTML()).toBe('<b>1</b><i>3</i>');
+  });
+
+  it('does not commit the root for a transition', async () => {
+    await mount(<Updated render={state => <p title={state}>text</p>} />);
+    for (let i = 1; i < 4; i++) {
+      await act(() => React.startTransition(() => setState(i)));
+      expect(getHTML()).toBe(`<p title="${i}">text</p>`);
+    }
+    expect(log).toEqual(['render 1', 'render 2', 'render 3']);
+    expectNoCommitOfRoot();
+  });
+
+  it('does not let a newer transition overtake an older one', async () => {
+    const Scheduler = require('scheduler');
+    const {assertLog, waitForAll} = require('internal-test-utils');
+    const {flushSync} = require('react-dom');
+    let setChild;
+    const Child = React.memo(() => {
+      const [value, setValue] = React.useState(0);
+      setChild = setValue;
+      Scheduler.log('child ' + value);
+      return value;
+    });
+    await mount(
+      <Updated
+        render={state => {
+          Scheduler.log('parent ' + state);
+          return (
+            <p title={state}>
+              <Child />
+            </p>
+          );
+        }}
+      />,
+    );
+    assertLog(['parent 0', 'child 0']);
+    // Transitions take the next lane each time, and then begin with the first one again. So
+    // the newer one can have the lower lane. There's an even number of them, and each round
+    // takes two. So this one makes sure that a round has the last and the first.
+    await act(() => React.startTransition(() => setState(0.5)));
+    assertLog(['parent 0.5']);
+    for (let i = 1; i <= 20; i++) {
+      React.startTransition(() => setState(i));
+      await null;
+      await null;
+      // After this, the update of the parent isn't in the queue of new ones anymore.
+      flushSync(() => setChild(-i));
+      assertLog(['child ' + -i]);
+      React.startTransition(() => setChild(i));
+      await waitForAll(['parent ' + i, 'child ' + i]);
+      expect(getHTML()).toBe(`<p title="${i}">${i}</p>`);
+    }
+  });
+
+  it('does not commit the root for a transition that shows that it is pending', async () => {
+    let update;
+    function Pending() {
+      const [value, setValue] = React.useState(0);
+      const [isPending, start] = React.useTransition();
+      update = next => start(() => setValue(next));
+      log.push(value + (isPending ? ' pending' : ''));
+      return <p title={isPending ? 'pending' : 'done'}>{value}</p>;
+    }
+    await mount(<Pending />);
+    for (let i = 1; i < 4; i++) {
+      log = [];
+      await act(() => update(i));
+      expect(log).toEqual([i - 1 + ' pending', String(i)]);
+      expect(getHTML()).toBe(`<p title="done">${i}</p>`);
+    }
+    expectNoCommitOfRoot();
+  });
+
+  it('keeps the transition of one root apart from that of another', async () => {
+    const other = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(other);
+    const updates = [];
+    function Pending({index}) {
+      const [value, setValue] = React.useState(0);
+      const [isPending, start] = React.useTransition();
+      updates[index] = next => start(() => setValue(next));
+      return <p>{value + (isPending ? ' pending' : '')}</p>;
+    }
+    await mount(<Pending index={0} />);
+    await act(() => otherRoot.render(<Pending index={1} />));
+    for (let i = 1; i < 4; i++) {
+      await act(() => {
+        updates[0](i);
+        updates[1](i * 2);
+      });
+      expect(getHTML()).toBe(`<p>${i}</p>`);
+      expect(other.innerHTML).toBe(`<p>${i * 2}</p>`);
+    }
+    await act(() => otherRoot.unmount());
+  });
+
+  it('keeps what is on the page if a transition suspends', async () => {
+    let resolve;
+    const promise = new Promise(it => (resolve = it));
+    const Data = () => <b>{React.use(promise)}</b>;
+    await mount(
+      <React.Suspense fallback="loading">
+        <Updated render={state => (state === 0 ? <i>old</i> : <Data />)} />
+      </React.Suspense>,
+    );
+    await act(() => React.startTransition(() => setState(1)));
+    expect(getHTML()).toBe('<i>old</i>');
+    await act(() => resolve('new'));
+    expect(getHTML()).toBe('<b>new</b>');
+  });
+
+  it('can pause a transition in the component', async () => {
+    const Scheduler = require('scheduler');
+    const {assertLog, waitFor, waitForAll} = require('internal-test-utils');
+    const Child = ({value, name}) => {
+      Scheduler.log(name + value);
+      return value;
+    };
+    await mount(
+      <Updated
+        render={state => (
+          <>
+            <Child name="a" value={state} />
+            <Child name="b" value={state} />
+          </>
+        )}
+      />,
+    );
+    assertLog(['a0', 'b0']);
+    React.startTransition(() => setState(1));
+    await waitFor(['a1']);
+    expect(getHTML()).toBe('00');
+    await waitForAll(['b1']);
+    expect(getHTML()).toBe('11');
+    expect(log).toEqual(['render 1']);
   });
 
   it('shows the contexts around the component', async () => {
@@ -1244,6 +1385,31 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(log).toEqual([]);
   });
 
+  it('only schedules a task for effects that did not run in the commit', async () => {
+    const Scheduler = require('scheduler');
+    await mount(
+      <Updated
+        render={state => {
+          React.useEffect(() => {
+            log.push('effect ' + state);
+          }, [state]);
+          return <i>{state}</i>;
+        }}
+      />,
+    );
+    await act(() => {
+      ReactDOM.flushSync(() => setState(1));
+      expect(log).toEqual(['render 1', 'effect 1']);
+      expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+    });
+    log = [];
+    await act(() => setState(2));
+    expect(log).toEqual(['render 2', 'effect 2']);
+    if (!__DEV__) {
+      expectNoCommitOfRoot();
+    }
+  });
+
   it('ignores an update of a component that was removed', async () => {
     let setRemoved;
     const Removed = () => {
@@ -1260,5 +1426,175 @@ describe('ReactDOMOnlyUpdate', () => {
     ReactDOM.flushSync(() => setRemoved(1));
     expect(log).toEqual([]);
     expect(getHTML()).toBe('');
+  });
+
+  describe('in a hidden Activity', () => {
+    let setMode;
+    let setVisible;
+    function App({children}) {
+      const [mode, _setMode] = React.useState('hidden');
+      const [visible, _setVisible] = React.useState(0);
+      setMode = _setMode;
+      setVisible = _setVisible;
+      return (
+        <>
+          <b>{visible}</b>
+          <React.Activity mode={mode}>
+            <section>{children}</section>
+          </React.Activity>
+        </>
+      );
+    }
+    const Text = () => <Updated render={state => <i>{state}</i>} />;
+    const getText = () => container.querySelector('i').textContent;
+
+    it('puts off an urgent update without rendering twice', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => setState(1));
+        expect(getText()).toBe('0');
+        expect(log).toEqual([]);
+        ReactDOM.flushSync(() => setState(2));
+        expect(getText()).toBe('0');
+        if (!__DEV__) {
+          expect(commitsOfRoot).toBe(0);
+        }
+      });
+      expect(log).toEqual(['render 2']);
+      expect(getText()).toBe('2');
+      expectNothingPending();
+    });
+
+    it('puts off updates of two priorities together', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        setState(state => state + 1);
+        ReactDOM.flushSync(() => setState(state => state * 10));
+        expect(log).toEqual([]);
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('10');
+      });
+      expect(getText()).toBe('10');
+      expectNothingPending();
+    });
+
+    it('has the update if it is shown before that rendered', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => setState(1));
+        ReactDOM.flushSync(() => setVisible(1));
+        expect(getHTML()).toContain('<b>1</b>');
+        expect(getText()).toBe('0');
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('1');
+        expect(container.querySelector('section').style.display).toBe('');
+      });
+      expect(getText()).toBe('1');
+      expectNothingPending();
+    });
+
+    it('puts off an update in an Activity inside of another one', async () => {
+      await mount(
+        <App>
+          <React.Activity mode="hidden">
+            <Text />
+          </React.Activity>
+        </App>,
+      );
+      await act(() => ReactDOM.flushSync(() => setState(1)));
+      expect(getText()).toBe('1');
+      await act(() => {
+        ReactDOM.flushSync(() => setState(2));
+        // Only the outer one is shown.
+        ReactDOM.flushSync(() => setMode('visible'));
+      });
+      expect(getText()).toBe('2');
+      expectNothingPending();
+    });
+
+    it('still renders what is behind a fallback right away', async () => {
+      const promise = new Promise(() => {});
+      await mount(
+        <React.Suspense fallback={<u>Loading</u>}>
+          <Updated
+            render={state => <i>{state === 1 ? React.use(promise) : state}</i>}
+          />
+        </React.Suspense>,
+      );
+      await act(() => ReactDOM.flushSync(() => setState(1)));
+      expect(getHTML()).toContain('Loading');
+      await act(() => {
+        ReactDOM.flushSync(() => setState(2));
+        expect(getText()).toBe('2');
+        expect(getHTML()).not.toContain('Loading');
+      });
+      expectNothingPending();
+    });
+
+    it('renders a visible component that updates together with a hidden one', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => {
+          setVisible(1);
+          setState(1);
+        });
+        expect(getHTML()).toContain('<b>1</b>');
+        expect(getText()).toBe('0');
+      });
+      expect(getText()).toBe('1');
+      expectNothingPending();
+    });
+
+    it('keeps a transition that waits in the same Activity', async () => {
+      let setSibling;
+      const Sibling = () => {
+        const [value, set] = React.useState(0);
+        setSibling = set;
+        return <u>{value}</u>;
+      };
+      await mount(
+        <App>
+          <Text />
+          <Sibling />
+        </App>,
+      );
+      await act(() => {
+        React.startTransition(() => {
+          setSibling(1);
+          setState(state => state + 10);
+        });
+        ReactDOM.flushSync(() => setState(state => state + 1));
+        expect(getText()).toBe('0');
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('1');
+        expect(container.querySelector('u').textContent).toBe('0');
+      });
+      expect(getText()).toBe('11');
+      expect(container.querySelector('u').textContent).toBe('1');
+      expectNothingPending();
+    });
+
+    it('has the update if an Activity in a hidden one is shown first', async () => {
+      let setInnerMode;
+      const Inner = () => {
+        const [mode, set] = React.useState('hidden');
+        setInnerMode = set;
+        return (
+          <React.Activity mode={mode}>
+            <Text />
+          </React.Activity>
+        );
+      };
+      await mount(<App>{<Inner />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => setState(1));
+        ReactDOM.flushSync(() => setInnerMode('visible'));
+        expect(getText()).toBe('0');
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('1');
+      });
+      expect(getText()).toBe('1');
+      expectNothingPending();
+    });
   });
 });

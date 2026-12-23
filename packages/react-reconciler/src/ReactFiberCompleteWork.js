@@ -145,6 +145,7 @@ import {
   renderHasNotSuspendedYet,
   getRenderTargetTime,
   shouldRemainOnPreviousScreen,
+  getPendingLanes,
   markSpawnedRetryLane,
   trackSuspenseBoundaryRetry,
   trackSuspenseListReveal,
@@ -634,7 +635,7 @@ function scheduleRetryEffect(
       // I also suspect that we need some further consolidation of offscreen
       // and retry lanes.
       workInProgress.tag !== OffscreenComponent
-        ? claimNextRetryLane()
+        ? claimNextRetryLane(getPendingLanes())
         : OffscreenLane;
     workInProgress.lanes = mergeLanes(workInProgress.lanes, retryLane);
 

@@ -798,13 +798,24 @@ function claimNextTransitionDeferredLane(): Lane {
   return lane;
 }
 
-export function claimNextRetryLane(): Lane {
+export function claimNextRetryLane(pendingLanes: Lanes): Lane {
+  if ((pendingLanes & RetryLanes) !== RetryLanes) {
+    // In a lane that's already waiting, React couldn't tell that this boundary waits too.
+    // Then it wouldn't prerender what comes after the part that suspended.
+    while ((nextRetryLane & pendingLanes) !== NoLanes) {
+      moveToNextRetryLane();
+    }
+  }
   const lane = nextRetryLane;
+  moveToNextRetryLane();
+  return lane;
+}
+
+function moveToNextRetryLane(): void {
   nextRetryLane <<= 1;
   if ((nextRetryLane & RetryLanes) === NoLanes) {
     nextRetryLane = RetryLane1;
   }
-  return lane;
 }
 
 export function getHighestPriorityLane(lanes: Lanes): Lane {
@@ -1360,15 +1371,21 @@ export function markRootGestureFinished(root: FiberRoot) {
   }
 }
 
-// If the next updates can't pause, this returns their lanes. They all render together.
-// Others can wait, like a transition.
-export function getOnlyBlockingLanes(root: FiberRoot): Lanes {
+// If the next updates can't pause, this returns their lanes. They all render together. Others
+// can wait, like a transition. A transition has to be the only one, and its action has to be
+// done.
+export function getOnlyLanes(root: FiberRoot): Lanes {
   const {pendingLanes} = root;
-  const lanes = pendingLanes & SyncUpdateLanes;
-  return (getHighestPriorityLane(pendingLanes) & lanes) !== NoLanes &&
-    ((root.suspendedLanes | root.expiredLanes | root.entangledLanes) &
-      lanes) ===
-      NoLanes
+  const nextLane = getHighestPriorityLane(pendingLanes);
+  const lanes =
+    (nextLane & SyncUpdateLanes) !== NoLanes
+      ? pendingLanes & SyncUpdateLanes
+      : pendingLanes === nextLane
+        ? nextLane & TransitionLanes & ~lanesOfRunningActions
+        : NoLanes;
+  return ((root.suspendedLanes | root.expiredLanes | root.entangledLanes) &
+    lanes) ===
+    NoLanes
     ? lanes
     : NoLanes;
 }
@@ -1378,7 +1395,11 @@ export function markOnlyLanesFinished(
   lanes: Lanes,
   remainingLanes: Lanes,
 ): void {
-  if (remainingLanes !== NoLanes || getHighestPriorityLane(lanes) !== lanes) {
+  if (
+    remainingLanes !== NoLanes ||
+    getHighestPriorityLane(lanes) !== lanes ||
+    (enableDefaultTransitionIndicator && includesTransitionLane(lanes))
+  ) {
     markRootFinished(
       root,
       lanes,

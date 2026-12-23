@@ -128,6 +128,7 @@ import {
   hydration,
 } from './ReactFiberHydrationContext';
 import {
+  HasViewTransitionMode,
   NoMode,
   ProfileMode,
   StrictLegacyMode,
@@ -201,11 +202,13 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
-  getOnlyBlockingLanes,
+  getOnlyLanes,
   markOnlyLanesFinished,
   getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
+  getLanesWithHiddenUpdates,
+  getLanesWithStorage,
   addFiberToLanesMap,
   movePendingFibersToMemoized,
   includesSomeLane,
@@ -260,8 +263,13 @@ import {
   disconnectPassiveEffect,
   accumulateSuspenseyCommit,
 } from './ReactFiberCommitWork';
-import {resetShouldStartViewTransition} from './ReactFiberCommitViewTransitions';
-import {shouldStartViewTransition} from './ReactFiberCommitViewTransitions';
+import {
+  canAnimateCommit,
+  mayAnimateCommit,
+  resetShouldStartViewTransition,
+  setCanAnimateCommit,
+  shouldStartViewTransition,
+} from './ReactFiberCommitViewTransitions';
 import {
   insertDestinationClones,
   applyDepartureTransitions,
@@ -287,6 +295,7 @@ import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
   getOnlyUpdatedFiber,
+  isHiddenBoundary,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 
@@ -645,6 +654,7 @@ let pendingViewTransitionEvents: Array<
   (types: Array<string>) => void | (() => void),
 > | null = null;
 let pendingTransitionTypes: null | TransitionTypes = null;
+let lanesHeldByCommit: Lanes = NoLanes;
 let pendingSuspendedCommitReason: SuspendedCommitReason = null; // Profiling-only
 let pendingDelayedCommitReason: DelayedCommitReason = IMMEDIATE_COMMIT; // Profiling-only
 let pendingSuspendedViewTransitionReason: null | string = null; // Profiling-only
@@ -1670,7 +1680,8 @@ function completeRootWhenReady(
     (subtreeFlags & BothVisibilityAndMaySuspendCommit) ===
       BothVisibilityAndMaySuspendCommit;
   let suspendedState: null | SuspendedState = null;
-  if (isViewTransitionEligible || maySuspendCommit || isGestureTransition) {
+  let mayHaveToWait = maySuspendCommit || isGestureTransition;
+  if (isViewTransitionEligible || mayHaveToWait) {
     // Before committing, ask the renderer whether the host tree is ready.
     // If it's not, we'll wait until it notifies us.
     suspendedState = startSuspendingCommit();
@@ -1680,7 +1691,10 @@ function completeRootWhenReady(
     // transaction, so it track state in its own module scope.
     // This will also track any newly added or appearing ViewTransition
     // components for the purposes of forming pairs.
-    accumulateSuspenseyCommit(finishedWork, lanes, suspendedState);
+    if (mayHaveToWait || mayAnimateCommit(finishedWork, lanes)) {
+      mayHaveToWait = true;
+      accumulateSuspenseyCommit(finishedWork, lanes, suspendedState);
+    }
     if (
       isViewTransitionEligible ||
       (isGestureTransition &&
@@ -1690,9 +1704,17 @@ function completeRootWhenReady(
         // on the gesture committing later on in completeRoot.
         root.pendingGestures.running === null)
     ) {
-      // Wait for any pending View Transition (including gestures) to finish.
-      suspendOnActiveViewTransition(suspendedState, root.containerInfo);
+      // Wait for any pending View Transition (including gestures) to finish. It can also be
+      // one of another root. Renderers of others may not say whether there is one.
+      if (
+        suspendOnActiveViewTransition(suspendedState, root.containerInfo) !==
+        false
+      ) {
+        mayHaveToWait = true;
+      }
     }
+  }
+  if (suspendedState !== null && mayHaveToWait) {
     // For timeouts we use the previous fallback commit for retries and
     // the start time of the transition for transitions. This offset
     // represents the time already passed.
@@ -1839,7 +1861,9 @@ function pingLanesWhenActionsFinish(root: FiberRoot): void {
 
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
-  pingLanesWhenActionsFinish(root);
+  if (lanesOfRunningActions !== NoLanes) {
+    pingLanesWhenActionsFinish(root);
+  }
 }
 
 function markRootPinged(root: FiberRoot, pingedLanes: Lanes) {
@@ -2091,12 +2115,14 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
   // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
-  if (hydration !== null) {
+  if (hydration !== null && resumedRender !== null) {
     hydration.queueErrorsBeforePause();
   }
   root.finishedRender =
     // After an error, all of it renders again.
-    workInProgressRootConcurrentErrors === null
+    workInProgressRootConcurrentErrors === null &&
+    // Most updates are. This saves compiling the function when a page opens.
+    !includesBlockingLane(workInProgressRootEntangledRenderLanes)
       ? getPausableRender(root, lanes)
       : null;
 }
@@ -2133,6 +2159,7 @@ export function discardUncommittedRenders(root: FiberRoot): void {
 // Called before a root starts to render. This interrupts the render in progress,
 // no matter which root that's for. A finished one is only replaced by another
 // render of the same root.
+/** @noinline */
 function pauseUncommittedRenders(root: FiberRoot): void {
   const interruptedRoot = workInProgressRoot;
   if (interruptedRoot !== null && workInProgress !== null) {
@@ -2182,13 +2209,17 @@ function releasePreviousStateInDEV(updates: ListedUpdate): void {
 
 // The root whose only updated component rendered already, but that needs a fiber.
 let rootAfterOnlyUpdate: FiberRoot | null = null;
+// After such an update, the component that has all other work of its root, or something in
+// it does. For example a transition that starts with an update that shows it's pending.
+let componentWithOtherWork: Fiber | null = null;
+let rootWithOtherWork: FiberRoot | null = null;
 
 // If one component was updated and nothing else is going on, this renders it, and if only
 // attributes and texts change, it commits them as well. There's no fiber for the root then,
 // and none of what a render and a commit prepare for everything else. Returns false if the
 // caller has to find out what to do.
 export function performOnlyUpdate(root: FiberRoot): boolean {
-  const lanes = getOnlyBlockingLanes(root);
+  const lanes = getOnlyLanes(root);
   if (
     lanes === NoLanes ||
     root.pausedRenders !== null ||
@@ -2206,18 +2237,100 @@ export function performOnlyUpdate(root: FiberRoot): boolean {
   }
   settlePermanentTree();
   const current = root.current;
+  const otherWork = rootWithOtherWork === root ? componentWithOtherWork : null;
+  rootWithOtherWork = componentWithOtherWork = null;
+  const previousLanes = current.lanes | current.childLanes;
   if (
     current.memoizedState.isDehydrated ||
-    includesSomeLane(current.lanes | current.childLanes, lanes)
+    (otherWork === null && includesSomeLane(previousLanes, lanes))
   ) {
     return false;
   }
-  const fiber = getOnlyUpdatedFiber(root);
+  const fiber = getOnlyUpdatedFiber(root, otherWork);
   return (
     fiber !== null &&
     isEarlyRenderedType(fiber) &&
-    performUpdateOfComponent(root, lanes, fiber)
+    !(includesTransitionLane(lanes) && mayHaveToAnimateOrWait(root)) &&
+    performUpdateOfComponent(
+      root,
+      lanes,
+      fiber,
+      previousLanes === NoLanes || otherWork !== null,
+    )
   );
+}
+
+function mayHaveToAnimateOrWait(root: FiberRoot): boolean {
+  return (
+    (root.current.mode & HasViewTransitionMode) !== NoMode ||
+    // It can also be one of another root.
+    suspendOnActiveViewTransition(
+      startSuspendingCommit(),
+      root.containerInfo,
+    ) !== false
+  );
+}
+
+// What's in a hidden Activity renders later. So if its only update is urgent, a render would
+// find nothing to do except for that. This does the same without one. Returns false if the
+// component isn't hidden.
+function deferHiddenUpdate(
+  root: FiberRoot,
+  fiber: Fiber,
+  lanes: Lanes,
+): boolean {
+  if (
+    // Queueing the update found this out, so that others don't search here.
+    getLanesWithHiddenUpdates(root, lanes) === NoLanes ||
+    includesTransitionLane(lanes) ||
+    // The hidden content remembers which of them it has to wait for.
+    lanesOfRunningActions !== NoLanes ||
+    isDevToolsPresent
+  ) {
+    return false;
+  }
+  let hidden: Fiber | null = null;
+  let node: Fiber = fiber;
+  while (node.return !== null) {
+    node = node.return;
+    if (node.alternate !== null) {
+      return false;
+    }
+    if (node.tag === OffscreenComponent && isHiddenBoundary(node)) {
+      // The outer one decides when all of it renders.
+      hidden = node;
+    }
+  }
+  if (
+    hidden === null ||
+    node !== root.current ||
+    (hidden.return as any).tag !== ActivityComponent ||
+    hidden.memoizedState === null
+  ) {
+    return false;
+  }
+  hidden.memoizedState = {
+    ...hidden.memoizedState,
+    baseLanes: mergeLanes(hidden.memoizedState.baseLanes, lanes),
+  };
+  hidden.lanes = OffscreenLane;
+  node = hidden;
+  while (true) {
+    node.childLanes = removeLanes(node.childLanes, lanes) | OffscreenLane;
+    if (node.return === null) {
+      break;
+    }
+    node = node.return;
+  }
+  root.callbackNode = null;
+  root.callbackPriority = NoLane;
+  markOnlyLanesFinished(
+    root,
+    lanes,
+    node.lanes | node.childLanes | getConcurrentlyUpdatedLanesForRoot(root),
+  );
+  ensureRootIsScheduled(root);
+  return true;
 }
 
 // This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
@@ -2225,9 +2338,14 @@ function performUpdateOfComponent(
   root: FiberRoot,
   lanes: Lanes,
   fiber: Fiber,
+  hasAllWork: boolean,
 ): boolean {
   const current = root.current;
+  const isTransition = includesTransitionLane(lanes);
   finishQueueingConcurrentUpdates(root);
+  if (deferHiddenUpdate(root, fiber, lanes)) {
+    return true;
+  }
   if (__DEV__) {
     resetOwnerStackLimit();
     ReactStrictModeWarnings.discardPendingWarnings();
@@ -2244,7 +2362,11 @@ function performUpdateOfComponent(
   workInProgressRootSkippedLanes = workInProgressRootRenderPhaseUpdatedLanes =
     NoLanes;
   workInProgressDeferredLane = NoLane;
-  isRenderingConcurrently = isEagerAttempt = false;
+  isRenderingConcurrently = isTransition;
+  isEagerAttempt = false;
+  if (isTransition) {
+    resetRenderTimer();
+  }
   resetHydrationState();
   const didCompare = compareOnlyComponent(fiber, current, lanes);
   // Otherwise the last component stays in memory, with its previous state.
@@ -2267,18 +2389,20 @@ function performUpdateOfComponent(
       supportsUserTiming &&
       (current.mode & ProfileMode) !== NoMode)
       ? null
-      : takeOnlyUpdates();
+      : takeOnlyUpdates(isTransition);
   if (updates === null) {
     rootAfterOnlyUpdate = root;
-    performWorkOnRoot(root, lanes, true, false);
+    performWorkOnRoot(root, lanes, !isTransition, false);
     return true;
   }
 
   root.callbackNode = null;
   root.callbackPriority = NoLane;
+  setCanAnimateCommit(false);
   const flags = flagsOfOnlyUpdates;
   const hasPassiveEffects = (flags & Passive) !== NoFlags;
-  if (hasPassiveEffects) {
+  if (hasPassiveEffects && !includesSyncLane(lanes)) {
+    // Otherwise they run at the end of this commit.
     schedulePassiveEffects();
   }
   const previousTransition = ReactSharedInternals.T;
@@ -2319,6 +2443,11 @@ function performUpdateOfComponent(
       current.childLanes |
       getConcurrentlyUpdatedLanesForRoot(root),
   );
+  cleanUpIndicatorIfDone(root);
+  if (hasAllWork && (current.lanes | current.childLanes) !== NoLanes) {
+    componentWithOtherWork = fiber;
+    rootWithOtherWork = root;
+  }
   requestPaint();
   reportRecoverableErrors(root, recoverableErrors);
   if (root.pendingLanes === NoLanes) {
@@ -2359,7 +2488,7 @@ function prepareFreshStack(
 ): Fiber {
   // Then it began already, and has rendered a component.
   const isAfterOnlyUpdate = rootAfterOnlyUpdate !== null;
-  rootAfterOnlyUpdate = null;
+  rootAfterOnlyUpdate = rootWithOtherWork = componentWithOtherWork = null;
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
     // effects of another one still run.
@@ -2602,7 +2731,9 @@ function prepareFreshStack(
   if (workInProgressRoot === root) {
     markReplacedLanes(root, workInProgressRootRenderLanes, lanes);
   }
-  pauseUncommittedRenders(root);
+  if (workInProgress !== null || root.finishedRender !== null) {
+    pauseUncommittedRenders(root);
+  }
   resetWorkInProgressStack();
   const entangledLanes = getEntangledLanes(root, lanes);
   const resumed = isAfterOnlyUpdate
@@ -3344,33 +3475,42 @@ function workLoopConcurrentByScheduler() {
   }
 }
 
+// Returns false if this has to begin like in any other render. It's a function of its own
+// because browsers compile a function completely when it's called first, and a page that
+// opens has nothing to continue with.
+/** @noinline */
+function continueResumedWork(unitOfWork: Fiber): boolean {
+  switch (getResumedWorkStatus(unitOfWork, entangledRenderLanes)) {
+    case AlreadyComplete:
+      completeResumedUnitOfWork(unitOfWork);
+      return true;
+    case ContinueWithChildren:
+      resetToOwnDuration(unitOfWork);
+      pushResumedWork(unitOfWork, entangledRenderLanes);
+      addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);
+      if (
+        unitOfWork.child !== null &&
+        // Otherwise it shares its children with the permanent fiber.
+        unitOfWork.child.renderId === unitOfWork.renderId
+      ) {
+        workInProgress = unitOfWork.child;
+      } else {
+        completeUnitOfWork(unitOfWork);
+      }
+      return true;
+    case RenderFromCurrent:
+      beginAgain(unitOfWork);
+      markBoundaryBelowChangedProvider(unitOfWork);
+      break;
+    default:
+      break;
+  }
+  return false;
+}
+
 function performUnitOfWork(unitOfWork: Fiber): void {
-  if (resumedRender !== null) {
-    switch (getResumedWorkStatus(unitOfWork, entangledRenderLanes)) {
-      case AlreadyComplete:
-        completeResumedUnitOfWork(unitOfWork);
-        return;
-      case ContinueWithChildren:
-        resetToOwnDuration(unitOfWork);
-        pushResumedWork(unitOfWork, entangledRenderLanes);
-        addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);
-        if (
-          unitOfWork.child !== null &&
-          // Otherwise it shares its children with the permanent fiber.
-          unitOfWork.child.renderId === unitOfWork.renderId
-        ) {
-          workInProgress = unitOfWork.child;
-        } else {
-          completeUnitOfWork(unitOfWork);
-        }
-        return;
-      case RenderFromCurrent:
-        beginAgain(unitOfWork);
-        markBoundaryBelowChangedProvider(unitOfWork);
-        break;
-      default:
-        break;
-    }
+  if (resumedRender !== null && continueResumedWork(unitOfWork)) {
+    return;
   }
 
   // The current, flushed, state of this fiber is the alternate. Ideally
@@ -3651,6 +3791,13 @@ function throwAndUnwindWorkLoop(
     // this particular path is how that would be implemented.
     completeUnitOfWork(unitOfWork);
   }
+}
+
+// Of the root that renders now.
+export function getPendingLanes(): Lanes {
+  return workInProgressRoot === null
+    ? NoLanes
+    : workInProgressRoot.pendingLanes;
 }
 
 export function markSpawnedRetryLane(lane: Lane): void {
@@ -4119,7 +4266,9 @@ function commitRoot(
   if (__DEV__ && hasPotentialUseWarnings()) {
     clearUseWarningsOfRoot(root);
   }
-  trackChangesOfCommit(root, finishedWork);
+  if (root.pausedRenders !== null) {
+    trackChangesOfCommit(root, finishedWork, root.pausedRenders);
+  }
 
   // Check which lanes no longer have any work scheduled on them, and mark
   // those as finished.
@@ -4142,15 +4291,18 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  setCanAnimateCommit(mayAnimateCommit(finishedWork, lanes));
   // Read the Transition Types for this commit before the root releases its
   // finished lanes below.
-  const transitionTypes = getTransitionTypesOfLanes(
-    mergeLanes(lanes, entangledLanes),
-  );
+  pendingTransitionTypes = canAnimateCommit
+    ? getTransitionTypesOfLanes(mergeLanes(lanes, entangledLanes))
+    : null;
 
   // The root releases its finished lanes below. Hold them through layout,
-  // which a View Transition may defer until after the current task.
-  holdLanes(lanes);
+  // which a View Transition may defer until after the current task. That's only for
+  // what is stored for them.
+  lanesHeldByCommit = lanes & getLanesWithStorage();
+  holdLanes(lanesHeldByCommit);
   markRootFinished(
     root,
     lanes,
@@ -4160,7 +4312,9 @@ function commitRoot(
     updatedLanes,
     suspendedRetryLanes,
   );
-  pingLanesWhenActionsFinish(root);
+  if (lanesOfRunningActions !== NoLanes) {
+    pingLanesWhenActionsFinish(root);
+  }
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
@@ -4170,15 +4324,10 @@ function commitRoot(
   // might get scheduled in the commit phase. (See #16714.)
   // TODO: Delete all other places that schedule the passive effect callback
   // They're redundant.
-  let passiveSubtreeMask;
+  const passiveSubtreeMask = canAnimateCommit
+    ? PassiveTransitionMask
+    : PassiveMask;
   pendingViewTransitionEvents = null;
-  if (includesOnlyViewTransitionEligibleLanes(lanes)) {
-    pendingTransitionTypes = transitionTypes;
-    passiveSubtreeMask = PassiveTransitionMask;
-  } else {
-    pendingTransitionTypes = null;
-    passiveSubtreeMask = PassiveMask;
-  }
   if (
     // If this subtree rendered with profiling this commit, we need to visit it to log it.
     (enableProfilerTimer &&
@@ -4459,31 +4608,7 @@ function flushMutationEffects(): void {
   finishQueueingConcurrentUpdates(root);
 }
 
-function flushLayoutEffects(): void {
-  if (pendingEffectsStatus !== PENDING_LAYOUT_PHASE) {
-    return;
-  }
-  pendingEffectsStatus = NO_PENDING_EFFECTS;
-
-  if (enableProfilerTimer && enableComponentPerformanceTrack) {
-    const suspendedViewTransitionReason = pendingSuspendedViewTransitionReason;
-    if (suspendedViewTransitionReason !== null) {
-      // We suspended in the middle of the commit for the view transition.
-      // We'll start a new commit track now.
-      recordCommitTime();
-      logSuspendedViewTransitionPhase(
-        commitEndTime, // The start is the end of the first commit part.
-        commitStartTime, // The end is the start of the second commit part.
-        suspendedViewTransitionReason,
-        animatingTask,
-      );
-    }
-  }
-
-  const root = pendingEffectsRoot;
-  const finishedWork = pendingFinishedWork;
-  const lanes = pendingEffectsLanes;
-
+function cleanUpIndicatorIfDone(root: FiberRoot): void {
   if (enableDefaultTransitionIndicator) {
     const cleanUpIndicator = root.pendingIndicator;
     if (cleanUpIndicator !== null && root.indicatorLanes === NoLanes) {
@@ -4510,6 +4635,34 @@ function flushLayoutEffects(): void {
       }
     }
   }
+}
+
+function flushLayoutEffects(): void {
+  if (pendingEffectsStatus !== PENDING_LAYOUT_PHASE) {
+    return;
+  }
+  pendingEffectsStatus = NO_PENDING_EFFECTS;
+
+  if (enableProfilerTimer && enableComponentPerformanceTrack) {
+    const suspendedViewTransitionReason = pendingSuspendedViewTransitionReason;
+    if (suspendedViewTransitionReason !== null) {
+      // We suspended in the middle of the commit for the view transition.
+      // We'll start a new commit track now.
+      recordCommitTime();
+      logSuspendedViewTransitionPhase(
+        commitEndTime, // The start is the end of the first commit part.
+        commitStartTime, // The end is the start of the second commit part.
+        suspendedViewTransitionReason,
+        animatingTask,
+      );
+    }
+  }
+
+  const root = pendingEffectsRoot;
+  const finishedWork = pendingFinishedWork;
+  const lanes = pendingEffectsLanes;
+
+  cleanUpIndicatorIfDone(root);
 
   const subtreeHasLayoutEffects =
     (finishedWork.subtreeFlags & LayoutMask) !== NoFlags;
@@ -4555,7 +4708,7 @@ function flushLayoutEffects(): void {
     );
   }
 
-  releaseLanes(lanes);
+  releaseLanes(lanesHeldByCommit);
 
   pendingEffectsStatus = PENDING_AFTER_MUTATION_PHASE;
 }
@@ -4688,7 +4841,7 @@ function flushSpawnedWork(): void {
   const lanes = pendingEffectsLanes;
   const recoverableErrors = pendingRecoverableErrors;
 
-  const passiveSubtreeMask = includesOnlyViewTransitionEligibleLanes(lanes)
+  const passiveSubtreeMask = canAnimateCommit
     ? PassiveTransitionMask
     : PassiveMask;
   const rootDidHavePassiveEffects = // If this subtree rendered with profiling this commit, we need to visit it to log it.
@@ -4748,7 +4901,9 @@ function flushSpawnedWork(): void {
     onCommitRootTestSelector();
   }
 
-  reportRecoverableErrors(root, recoverableErrors);
+  if (recoverableErrors !== null) {
+    reportRecoverableErrors(root, recoverableErrors);
+  }
 
   // We should now be after the startViewTransition's .ready call which is late enough
   // to start animating any pseudo-elements. We do this before flushing any passive
@@ -5508,7 +5663,7 @@ function retryTimedOutBoundary(boundaryFiber: Fiber, retryLane: Lane) {
   if (retryLane === NoLane) {
     // TODO: Assign this to `suspenseState.retryLane`? to avoid
     // unnecessary entanglement?
-    retryLane = claimNextRetryLane();
+    retryLane = claimNextRetryLane(NoLanes);
   }
   // TODO: Special case idle priority?
   const root = enqueueConcurrentRenderForLane(boundaryFiber, retryLane);

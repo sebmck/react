@@ -95,6 +95,7 @@ import {
   Placement,
   Ref,
   RefStatic,
+  MaySuspendCommit,
   Snapshot,
   StaticMask,
   StoreConsistency,
@@ -514,10 +515,14 @@ export function compareOnlyComponent(
 export let flagsOfOnlyUpdates: Flags = NoFlags;
 
 // What compareOnlyComponent found, if it can be committed without a fiber for the root.
-export function takeOnlyUpdates(): ListedUpdate | null {
+export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
+  // The stores have to be compared again before a render that can pause commits.
+  const needsRoot = isTransition ? StoreConsistency : NoFlags;
   if (
     comparedStatus !== UpdatedDirectly ||
-    (staticFlagsOfUpdates & Snapshot) !== NoFlags
+    // The commit may have to wait for an image or a stylesheet with the last one.
+    (staticFlagsOfUpdates & (Snapshot | MaySuspendCommit)) !== NoFlags ||
+    (flagsOfUpdates & needsRoot) !== NoFlags
   ) {
     return null;
   }
@@ -527,7 +532,7 @@ export function takeOnlyUpdates(): ListedUpdate | null {
     enterContainer();
     const added = createAddedInstances(firstUpdate, ownerOfList);
     leaveContainer();
-    if (added === null) {
+    if (added === null || (added & needsRoot) !== NoFlags) {
       comparedStatus = NeedsFiber;
       return null;
     }

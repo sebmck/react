@@ -56,6 +56,7 @@ import {
   includesOnlyNonUrgentLanes,
   mergeLanes,
   includesSomeLane,
+  isTransitionLane,
   GestureLane,
   UpdateLanes,
   peekRunningActionThenable,
@@ -1354,10 +1355,6 @@ function processUpdatesOfHook<S, A>(
   hook: Hook,
   reducer: (S, A) => S,
 ): [S, Dispatch<A>] {
-  // If this pass renders again because of an update from the render phase, that update
-  // goes on top of what the last one did. It doesn't persist past this render, so it's
-  // not added to the current hook.
-  const current = isReusedHook ? null : currentHook;
   const queue: HookQueue<S, A> | null = hook.queue;
 
   if (queue === null) {
@@ -1372,7 +1369,15 @@ function processUpdatesOfHook<S, A>(
   // useOptimistic, because useOptimistic accepts a new baseState on
   // every render. We don't need to call markWorkInProgressReceivedUpdate then,
   // because baseState is derived from other reactive values.
-  const hadUpdates = hasUpdates(hook);
+  if (!hasUpdates(hook)) {
+    hook.memoizedState = hook.baseState;
+    return [hook.memoizedState, queue.dispatch as any];
+  }
+
+  // If this pass renders again because of an update from the render phase, that update
+  // goes on top of what the last one did. It doesn't persist past this render, so it's
+  // not added to the current hook.
+  const current = isReusedHook ? null : currentHook;
   const prevState: S = hook.memoizedState;
   resetDidReadFromEntangledAsyncAction();
   const newState = applyUpdates<S, A>(
@@ -1386,13 +1391,11 @@ function processUpdatesOfHook<S, A>(
 
   // Mark that the fiber performed work, but only if the new state is
   // different from the current state.
-  if (hadUpdates) {
-    queue.lastRenderedState = newState;
-    queue.lastRenderId = currentRenderId;
-    if (!is(newState, prevState)) {
-      markWorkInProgressReceivedUpdate();
-      suspendIfUpdateReadFromEntangledAsyncAction();
-    }
+  queue.lastRenderedState = newState;
+  queue.lastRenderId = currentRenderId;
+  if (!is(newState, prevState)) {
+    markWorkInProgressReceivedUpdate();
+    suspendIfUpdateReadFromEntangledAsyncAction();
   }
   hook.memoizedState = newState;
 
@@ -2897,7 +2900,9 @@ function scheduleHookUpdate<S, A>(
   const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
-    entangleTransitionsOfQueue(root, queue, lane);
+    if (isTransitionLane(lane)) {
+      entangleTransitionsOfQueue(root, queue, lane);
+    }
   }
   return root;
 }

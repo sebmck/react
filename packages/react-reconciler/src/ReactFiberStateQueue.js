@@ -58,7 +58,6 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 
 import {enableGestureTransition} from 'shared/ReactFeatureFlags';
-import assign from 'shared/assign';
 
 import {
   NoLane,
@@ -66,7 +65,9 @@ import {
   OffscreenLane,
   GestureLane,
   isGestureRender,
+  includesSomeLane,
   isSubsetOfLanes,
+  lanesOfRunningActions,
   mergeLanes,
   removeLanes,
   peekRunningActionThenable,
@@ -290,19 +291,21 @@ export function applyUpdates<S, A>(
       markSkippedUpdateLanes(remainingLane);
     }
     if (newBaseQueue !== null) {
-      newBaseQueue.push(
-        assign(
-          {},
-          update,
-          enableGestureTransition && !shouldSkipUpdate
-            ? // It's no longer a gesture update.
-              {lane: NoLane, gesture: null}
-            : // An update that isn't skipped is going to be committed so we never
-              // want to uncommit it. Using NoLane works because 0 is a subset of all
-              // bitmasks, so this will never be skipped by the check above.
-              {lane: shouldSkipUpdate ? updateLane : NoLane},
-        ),
-      );
+      const remainingUpdate: StateUpdate<S, A> = {
+        // An update that isn't skipped is going to be committed so we never
+        // want to uncommit it. Using NoLane works because 0 is a subset of all
+        // bitmasks, so this will never be skipped by the check above.
+        lane: shouldSkipUpdate ? updateLane : NoLane,
+        revertLane,
+        action: update.action,
+        hasEagerState: update.hasEagerState,
+        eagerState: update.eagerState,
+      } as any;
+      if (enableGestureTransition) {
+        // If it's not skipped, it's no longer a gesture update.
+        remainingUpdate.gesture = shouldSkipUpdate ? update.gesture : null;
+      }
+      newBaseQueue.push(remainingUpdate);
     }
     if (shouldSkipUpdate) {
       continue;
@@ -311,7 +314,10 @@ export function applyUpdates<S, A>(
     // Check if this update is part of a pending async action. If so,
     // we'll need to suspend until the action has finished, so that it's
     // batched together with future updates in the same action.
-    if (revertLane === NoLane) {
+    if (
+      revertLane === NoLane &&
+      includesSomeLane(updateLane, lanesOfRunningActions)
+    ) {
       const actionThenable = peekRunningActionThenable(updateLane);
       if (actionThenable !== null) {
         pendingActionThenable = actionThenable;
