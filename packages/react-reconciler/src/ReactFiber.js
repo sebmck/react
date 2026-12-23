@@ -225,6 +225,9 @@ export function isFunctionClassComponent(
 
 // What a fiber starts with each time that it begins.
 function copyCurrent(workInProgress: Fiber, current: Fiber): void {
+  // If this began before a pause, something may have committed since then in which the
+  // component read a context for the first time.
+  workInProgress.flags |= current.flags & StaticMask;
   workInProgress.type = current.type;
   workInProgress.stateNode = current.stateNode;
   workInProgress.childLanes = current.childLanes;

@@ -3049,4 +3049,47 @@ describe('ReactDOMEarlyRender', () => {
       },
     );
   });
+
+  // A paused render keeps the fibers that it created before the urgent commit.
+  it('updates a component that first read a context while a render was paused', async () => {
+    const Theme = React.createContext('light');
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    let setTheme;
+    let setIsThemed;
+    let setPage;
+    const Panel = React.memo(() => {
+      const [isThemed, _setIsThemed] = React.useState(false);
+      setIsThemed = _setIsThemed;
+      return isThemed ? React.use(Theme) : 'no theme';
+    });
+    const Data = ({page}) => (page === 1 ? React.use(data) : null);
+    function Page() {
+      const [page, _setPage] = React.useState(0);
+      setPage = _setPage;
+      return (
+        <React.Suspense fallback="loading">
+          <Panel />
+          <Data page={page} />
+        </React.Suspense>
+      );
+    }
+    const page = <Page />;
+    function App() {
+      const [theme, _setTheme] = React.useState('light');
+      setTheme = _setTheme;
+      return <Theme value={theme}>{page}</Theme>;
+    }
+    await act(() => root.render(<App />));
+    expect(container.textContent).toBe('no theme');
+
+    await act(() => React.startTransition(() => setPage(1)));
+    ReactDOM.flushSync(() => setIsThemed(true));
+    expect(container.textContent).toBe('light');
+    await act(() => resolve(' with data'));
+    expect(container.textContent).toBe('light with data');
+
+    await act(() => setTheme('dark'));
+    expect(container.textContent).toBe('dark with data');
+  });
 });
