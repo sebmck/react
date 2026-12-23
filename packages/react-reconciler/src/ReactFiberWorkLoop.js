@@ -5119,7 +5119,10 @@ function isRetryingPendingPromise(
     return false;
   }
   const threadIDs = pingCache.get(wakeable);
-  return threadIDs !== undefined && threadIDs.has(lanes);
+  return (
+    threadIDs === lanes ||
+    (typeof threadIDs === 'object' && threadIDs.has(lanes))
+  );
 }
 
 export function attachPingListener(
@@ -5151,23 +5154,25 @@ function addPingListener(
   // We only need to do this in concurrent mode. Legacy Suspense always
   // commits fallbacks synchronously, so there are no pings.
   let pingCache = root.pingCache;
-  let threadIDs;
   if (pingCache === null) {
     pingCache = root.pingCache = new WeakMap();
-    threadIDs = new Set<mixed>();
-    pingCache.set(wakeable, threadIDs);
-  } else {
-    threadIDs = pingCache.get(wakeable);
-    if (threadIDs === undefined) {
-      threadIDs = new Set();
-      pingCache.set(wakeable, threadIDs);
+  }
+  // Most promises are read in a single render. Only allocate a set when
+  // another combination of lanes suspends on the same promise.
+  const threadIDs = pingCache.get(wakeable);
+  if (threadIDs === undefined) {
+    pingCache.set(wakeable, lanes);
+  } else if (typeof threadIDs === 'number') {
+    if (threadIDs === lanes) {
+      return false;
     }
+    pingCache.set(wakeable, new Set([threadIDs, lanes]));
+  } else {
+    if (threadIDs.has(lanes)) {
+      return false;
+    }
+    threadIDs.add(lanes);
   }
-  if (threadIDs.has(lanes)) {
-    return false;
-  }
-  // Memoize using the thread ID to prevent redundant listeners.
-  threadIDs.add(lanes);
   const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
   if (enableUpdaterTracking) {
     if (isDevToolsPresent) {

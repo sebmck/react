@@ -222,7 +222,7 @@ type BaseFiberRootProperties = {
   // The currently active root fiber. This is the mutable root of the tree.
   current: Fiber,
 
-  pingCache: WeakMap<Wakeable, Set<mixed>> | Map<Wakeable, Set<mixed>> | null,
+  pingCache: WeakMap<Wakeable, Lanes | Set<Lanes>> | null,
 
   // Timeout handle returned by setTimeout. Used to cancel a pending timeout, if
   // it's superseded by a new one.
