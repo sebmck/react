@@ -226,14 +226,14 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#19150](https://github.com/react/react/issues/19150) | Asks for an option to make onChange work like the browser's change event. | 4 | 5 | Open |
 | [#9657](https://github.com/react/react/issues/9657) | Proposes to rename onChange to onInput and to make both work like in browsers. | 4 | 5 | Open |
 | [#3965](https://github.com/react/react/issues/3965) | Move a component to another parent without losing its state. | 4 | 5 | Open |
-| [#38119](https://github.com/react/react/issues/38119) | With temporaryReferences, encodeReply turns an object without a prototype into an opaque reference instead of throwing, so the server silently loses its data. | 3 | 1 | Fixed in [`9e11a90`](https://github.com/sebmck/react/commit/9e11a90935) |
+| [#38119](https://github.com/react/react/issues/38119) | With temporaryReferences, encodeReply turns an object without a prototype into an opaque reference instead of throwing, so the server silently loses its data. | 3 | 1 | Fixed in [`46cb63e`](https://github.com/sebmck/react/commit/46cb63ebb2) |
 | [#34217](https://github.com/react/react/issues/34217) | Server rendering adds a preload link for every \<img> that isn't lazy, which makes the HTML larger and surprises people. | 3 | 1 | Open |
 | [#10389](https://github.com/react/react/issues/10389) | \<video muted> gets no muted attribute on the client, only the property. | 3 | 1 | Open |
 | [#34663](https://github.com/react/react/issues/34663) | On custom elements, aria-invalid={true} becomes an empty attribute, and setting a property that only has a getter, like form, throws. | 3 | 2 | The property without a setter is fixed. aria-invalid is open |
 | [#34142](https://github.com/react/react/issues/34142) | Temporal objects cannot be passed to Client Components. | 3 | 2 | Open |
 | [#33341](https://github.com/react/react/issues/33341) | \<title>{name} \| Page\</title> gives an empty title, and on the client there's not even a warning. | 3 | 2 | Fixed in [`57bcdce`](https://github.com/sebmck/react/commit/57bcdce389) |
 | [#32251](https://github.com/react/react/issues/32251) | aria-disabled={true} on a custom element becomes an empty attribute, which doesn't mean true to screen readers. | 3 | 2 | Open |
-| [#25038](https://github.com/react/react/issues/25038) | If the root renders nothing but the server sent HTML, the HTML stays without an error. | 3 | 2 | Fixed in [`a6be3a5`](https://github.com/sebmck/react/commit/a6be3a52ca) |
+| [#25038](https://github.com/react/react/issues/25038) | If the root renders nothing but the server sent HTML, the HTML stays without an error. | 3 | 2 | Fixed in [`d39841b`](https://github.com/sebmck/react/commit/d39841b955) |
 | [#24740](https://github.com/react/react/issues/24740) | hidden="until-found" is turned into a plain hidden attribute, so browser search can't find the content. | 3 | 2 | Open |
 | [#13651](https://github.com/react/react/issues/13651) | A number input keeps showing "01" if the state is the number 1. | 3 | 2 | Open |
 | [#13499](https://github.com/react/react/issues/13499) | Typing only "e" in a number input doesn't call onChange, and a controlled one shows it anyway. | 3 | 2 | Open |
