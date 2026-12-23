@@ -946,6 +946,43 @@ describe('ReactDOMReleasesMemory', () => {
     expect(datas.map(ref => ref.deref()).filter(Boolean)).toEqual([]);
   });
 
+  it('releases the props and elements of updated rows when removed', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    const updated = [];
+    function Row(props) {
+      const element = <b>{props.value}</b>;
+      if (props.value === 1) {
+        updated.push(new WeakRef(props), new WeakRef(element));
+      }
+      return element;
+    }
+    function App({value}) {
+      return (
+        <section>
+          {Array.from({length: 20}, (_, i) => (
+            <Row key={i} value={value} />
+          ))}
+        </section>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App value={0} />));
+    await act(() => root.render(<App value={1} />));
+    expect(container.textContent).toBe('1'.repeat(20));
+    expect(updated.length).toBe(40);
+    // Leave the last update's records unused so they can't drop references
+    // just because another component rendered.
+    await act(() => root.render(<div />));
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(updated.filter(ref => ref.deref() !== undefined)).toHaveLength(0);
+    await act(() => root.unmount());
+  });
+
   it('releases the last elements that were created', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
