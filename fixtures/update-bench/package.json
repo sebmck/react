@@ -35,6 +35,7 @@
     "scenarios": "node scenarios.js",
     "compare-apps": "node compare-apps.js",
     "compare-apps-in-browser": "node compare-apps-in-browser.js",
+    "compare-older-apps-in-browser": "node compare-older-apps-in-browser.js",
     "search": "node search.js",
     "compare-props": "node compare-props.js",
     "check-failed-calls": "node check-failed-calls.js",

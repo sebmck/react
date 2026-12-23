@@ -1,0 +1,31 @@
+diff --git a/packages/react-reconciler/src/ReactChildFiber.js b/packages/react-reconciler/src/ReactChildFiber.js
+index 5760b49f9c..84223e20d9 100644
+--- a/packages/react-reconciler/src/ReactChildFiber.js
++++ b/packages/react-reconciler/src/ReactChildFiber.js
+@@ -925,6 +925,9 @@ function reconcileChildrenArray(
+             // If the existing child was an optimistic key, we may still match on the index.
+             existingChildren.get(-newIdx - 1)) ||
+           null;
++        if (current !== null && current.index !== newIdx) {
++          current = null;
++        }
+       }
+     }
+     const newFiber = updateChild(returnFiber, current, child, lanes);
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index fb4ac3f543..dd12ed2450 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1477,7 +1477,11 @@ function updateRestOfChildren(
+     }
+     const place = getPlace(getKey(nextChild), i);
+     const existing = places.get(place);
+-    if (existing === undefined || isReplaced(existing, nextChild)) {
++    if (
++      existing === undefined ||
++      existing.index !== i ||
++      isReplaced(existing, nextChild)
++    ) {
+       if (!addChild(parent, nextChild, i, true)) {
+         return NeedsFiber;
+       }

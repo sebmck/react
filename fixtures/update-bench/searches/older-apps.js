@@ -18,7 +18,7 @@ function getText(node) {
   return copy?.textContent;
 }
 
-async function runOlderApp(page, random, canTakeNodes) {
+async function runOlderApp(page, random, canTakeNodes, addWidgets) {
   const {React, ReactDOM, document} = page;
   const {Event} = document.defaultView;
   const h = React.createElement;
@@ -373,6 +373,17 @@ async function runOlderApp(page, random, canTakeNodes) {
   };
   const kindNames = Object.keys(kinds);
 
+  // In a real browser, there's more, see compare-older-apps-in-browser.js.
+  const widgets =
+    addWidgets?.((id, before) => {
+      const from = nodes.findIndex(node => node.id === id);
+      const to = nodes.findIndex(node => node.id === before);
+      if (from !== -1 && to !== -1) {
+        nodes.splice(to, 0, ...nodes.splice(from, 1));
+        renderAll();
+      }
+    }) ?? null;
+
   const createNode = depth => {
     const id = `node${nextId++}`;
     const node = {id, model: pick(models), type: null, kind: '', children: []};
@@ -388,6 +399,10 @@ async function runOlderApp(page, random, canTakeNodes) {
       node.type = WithCatch;
       node.kind = 'around';
       node.throws = true;
+    }
+    if (widgets !== null && random(3) > 0) {
+      node.type = widgets.type;
+      node.kind = widgets.pickKind();
     }
     if (depth < 2) {
       node.children = Array.from({length: random(4)}, () =>
@@ -412,9 +427,15 @@ async function runOlderApp(page, random, canTakeNodes) {
   // Without any state above them.
   const root = page.createRoot();
   const renderAll = () => root.render(h('main', null, nodes.map(show)));
+  const finishStep = async description => {
+    await page.settle();
+    await widgets?.settle();
+    const elements = widgets?.read() ?? [];
+    page.step(description);
+    page.steps.at(-1).elements = elements;
+  };
   renderAll();
-  await page.settle();
-  page.step('mount');
+  await finishStep('mount');
 
   // What other code does with elements of React. Most of that works, as long as it doesn't
   // take away any.
@@ -613,13 +634,22 @@ async function runOlderApp(page, random, canTakeNodes) {
 
   for (let i = 0; i < 8; i++) {
     const what = [];
+    if (widgets !== null) {
+      for (let j = random(4); j > 0; j--) {
+        what.push(await widgets.use());
+      }
+      // It may have rendered, and the browser needs a frame to notice.
+      await page.settle();
+      await widgets.settle();
+    }
     if (random(2) === 0) {
       what.push(changeElements());
     }
     if (random(3) === 0) {
       what.push(useFields());
     }
-    const name = pick(names);
+    const name =
+      widgets !== null && random(2) === 0 ? 'render other nodes' : pick(names);
     what.push(name);
     switch (random(5)) {
       case 0:
@@ -648,7 +678,7 @@ async function runOlderApp(page, random, canTakeNodes) {
       .forEach(({localName, value: shown, checked}) =>
         page.log(`${localName} has ${shown} ${checked}`)
       );
-    page.step(what.join(', '));
+    await finishStep(what.join(', '));
   }
 }
 

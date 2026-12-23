@@ -67,6 +67,8 @@ async function loadVersion(name, folder, isDevelopment = false) {
     name,
     folder,
     files: getLoadedFiles(result.metafile, folder),
+    // For a real browser, which has to run it there.
+    code,
     createReact: new Function(code),
   };
 }
@@ -88,6 +90,10 @@ async function loadDecisions(folder, load) {
 function installGlobals(globals) {
   const previous = new Map();
   for (const name in globals) {
+    if (globalThis[name] === globals[name]) {
+      // A real browser has these.
+      continue;
+    }
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, {
       value: globals[name],

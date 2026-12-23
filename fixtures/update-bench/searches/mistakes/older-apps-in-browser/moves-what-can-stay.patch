@@ -1,0 +1,26 @@
+diff --git a/packages/react-reconciler/src/ReactChildFiber.js b/packages/react-reconciler/src/ReactChildFiber.js
+index 5760b49f9c..c0ea01008d 100644
+--- a/packages/react-reconciler/src/ReactChildFiber.js
++++ b/packages/react-reconciler/src/ReactChildFiber.js
+@@ -634,7 +634,7 @@ function placeChild(
+   const current = newFiber.alternate;
+   if (current !== null) {
+     const oldIndex = current.index;
+-    if (oldIndex < lastPlacedIndex) {
++    if (oldIndex < lastPlacedIndex || lastPlacedIndex > 0) {
+       // This is a move. The fiber already existed, so this is not a new
+       // mount; don't set PlacementDEV, which would cause StrictMode to
+       // re-run the effects in its subtree as if it had remounted.
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index fb4ac3f543..31856f4bdb 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1485,7 +1485,7 @@ function updateRestOfChildren(
+       continue;
+     }
+     places.delete(place);
+-    const hasMoved = existing.index < lastIndex;
++    const hasMoved = existing.index < lastIndex || lastIndex > 0;
+     if (!hasMoved) {
+       lastIndex = existing.index;
+     } else if (mayAnimateMoves || !canChangeChildrenDirectly(parent)) {
