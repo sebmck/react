@@ -61,7 +61,8 @@
       "isOptimisticKey"
     ],
     "canRenderAdded": [
-      "canAddElement"
+      "canAddElement",
+      "maySuspendCommit"
     ],
     "checkIfContextChanged": [
       "objectIs",
@@ -296,8 +297,7 @@
       "updateFiberProps"
     ],
     "createInstancesOfAdded": [
-      "createOwnInstance",
-      "getChildHostContext"
+      "finishAdded"
     ],
     "createOwnInstance": [
       "appendAllChildren",
@@ -392,6 +392,9 @@
     "findPlaces": [
       "getPlace",
       "isOptimisticKey"
+    ],
+    "finishAdded": [
+      "createOwnInstance"
     ],
     "finishEventHandler": [
       "needsStateRestore"

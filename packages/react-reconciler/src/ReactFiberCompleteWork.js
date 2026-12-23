@@ -1918,36 +1918,71 @@ export function setCreatesInstancesLater(createsLater: boolean): void {
 let creationErrors: WeakMap<Fiber, {error: mixed}> | null = null;
 
 // Returns false if something in it isn't complete, or can't be created. The normal loop goes
-// on with that then, but doesn't have to render what's complete.
+// on with that then, but doesn't have to render what's complete. What's added can be very
+// deep, so this doesn't call itself.
 export function createInstancesOfAdded(
-  fiber: Fiber,
+  added: Fiber,
   hostContext: HostContext,
   container: Container,
 ): boolean {
+  // What's around the elements and portals that this is in.
+  const outer: Array<any> = [];
+  let context = hostContext;
+  let currentContainer = container;
+  let fiber = added;
+  while (true) {
+    const {tag, child} = fiber;
+    if (child !== null && (fiber.mode & NotStartedMode) === NoMode) {
+      if (tag === HostComponent) {
+        outer.push(context);
+        context = getChildHostContext(context, fiber.type);
+      } else if (tag === HostPortal) {
+        outer.push(context, currentContainer);
+        currentContainer = fiber.stateNode.containerInfo;
+        context = getRootHostContext(currentContainer);
+      }
+      fiber = child;
+      continue;
+    }
+    finishAdded(fiber, context, currentContainer);
+    while (fiber !== added && fiber.sibling === null) {
+      fiber = fiber.return as any;
+      if (fiber.tag === HostComponent) {
+        context = outer.pop() as any;
+      } else if (fiber.tag === HostPortal) {
+        currentContainer = outer.pop() as any;
+        context = outer.pop() as any;
+      }
+      finishAdded(fiber, context, currentContainer);
+    }
+    if (fiber === added) {
+      break;
+    }
+    fiber = fiber.sibling as any;
+  }
+  return (added.mode & (IncompleteMode | NotStartedMode)) === NoMode;
+}
+
+// Everything in it is finished.
+function finishAdded(
+  fiber: Fiber,
+  hostContext: HostContext,
+  container: Container,
+): void {
   if ((fiber.mode & NotStartedMode) !== NoMode) {
-    return false;
+    return;
   }
-  const {tag} = fiber;
-  let contextInside = hostContext;
-  let containerInside = container;
-  if (tag === HostComponent) {
-    contextInside = getChildHostContext(hostContext, fiber.type);
-  } else if (tag === HostPortal) {
-    containerInside = fiber.stateNode.containerInfo;
-    contextInside = getRootHostContext(containerInside);
-  }
-  let isComplete = (fiber.mode & IncompleteMode) === NoMode;
   let child = fiber.child;
   while (child !== null) {
-    if (!createInstancesOfAdded(child, contextInside, containerInside)) {
-      isComplete = false;
+    if ((child.mode & (IncompleteMode | NotStartedMode)) !== NoMode) {
+      fiber.mode |= IncompleteMode;
     }
     fiber.subtreeFlags |= (child.flags | child.subtreeFlags) & Update;
     child = child.sibling;
   }
   if (
-    isComplete &&
-    (tag === HostComponent || tag === HostText) &&
+    (fiber.mode & IncompleteMode) === NoMode &&
+    (fiber.tag === HostComponent || fiber.tag === HostText) &&
     fiber.stateNode === null
   ) {
     try {
@@ -1963,17 +1998,13 @@ export function createInstancesOfAdded(
         createOwnInstance(fiber, hostContext, container);
       }
     } catch (error) {
-      isComplete = false;
+      fiber.mode |= IncompleteMode;
       if (creationErrors === null) {
         creationErrors = new WeakMap();
       }
       creationErrors.set(fiber, {error});
     }
   }
-  if (!isComplete) {
-    fiber.mode |= IncompleteMode;
-  }
-  return isComplete;
 }
 
 // Creates the instance of an element or a text. What's in it has to have its own already.
