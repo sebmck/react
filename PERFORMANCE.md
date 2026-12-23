@@ -147,7 +147,7 @@ Most of what's slower above takes microseconds, so we also measured four apps: r
 | Our own app: change the theme once, all threads | 16.6 ms | 11.3 ms | 🟢 32% less |
 | antd: the first two letters, all threads | 32.4 ms | 37.4 ms | 🔴 15% more |
 
-"All threads" is what the processor does in total, so it's about battery and not about waiting.
+"All threads" is what the processor does in total, so it's about battery and not about waiting. The numbers in this table are older, from release dff0c46727. For antd's first letters, a [newer count](#the-apps-we-test) says 13% fewer instructions, but with everything on one thread. We haven't looked into the difference yet.
 
 **About half of the memory that apps save comes from the format, not from React.** Our packages are ES modules. React today only has CommonJS, and for that, esbuild adds small functions to every file that imports React, over 16,000 in antd. With both as CommonJS, antd keeps 15% less, react-admin 10% and tldraw 4%. That was measured on Linux after 20 actions, and we haven't tried other bundlers.
 
@@ -471,29 +471,35 @@ Our own benchmarks only have the kinds of components that we thought of. So we a
 | [tldraw](fixtures/update-bench/src/library-apps/tldraw.js) 3.15.6 | A drawing with 60 shapes | Choose a tool, select everything, move a shape, change the theme |
 | [Our own](fixtures/update-bench/src/realistic-app.js) | An online shop's tasks, orders and news. Its ordinary page has 790 components and about 1,800 elements, more than 9 out of 10 websites | Type, check boxes, change the theme, go to another page. It also has a list of 1,000 products, a table of 1,000 orders, a feed, and 100 parts that load their own data |
 
-This is how many more or fewer instructions an action takes than with React today, with [release dff0c46727](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 100. It's all of the page's work, not only React's:
+This is how many more or fewer instructions an action takes than with React today, with [release 3e6c119b69](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 320, because V8 isn't done before that. It's all of the page's work, not only React's:
 
 | | The first times | After many times |
 | --- | --- | --- |
-| Our own: type | 🔴 3% more | Unclear, about 4% more |
-| Our own: check all boxes | 🟢 12% fewer | ⚪ 1% fewer |
-| Our own: change the theme | 🟢 11% fewer | 🟢 3% fewer |
-| Our own: go to another page | ⚪ 1% more | ⚪ The same |
-| react-admin: check all boxes | ⚪ 1% more | 🟢 3% fewer |
-| react-admin: type | 🟢 2% fewer | ⚪ Unclear, about 1% fewer |
-| react-admin: go to another page | 🟢 3% fewer | 🟢 3% fewer |
-| antd: type | 🟢 10% fewer | 🟢 10% fewer |
-| antd: check a box | 🟢 6% fewer | 🟢 7% fewer |
-| antd: go to another page | 🟢 2% fewer | ⚪ 2% fewer |
+| Our own: type | ⚪ 1% more | ⚪ 2% fewer |
+| Our own: check all boxes | 🟢 13% fewer | 🟢 2% fewer |
+| Our own: change the theme | 🟢 8% fewer | 🟢 5% fewer |
+| Our own: go to another page | ⚪ 1% fewer | ⚪ 2% fewer |
+| Our own: check a box in a card | 🟢 5% fewer | 🟢 3% fewer |
+| Our own: open and close a dialog | ⚪ 1% more | ⚪ The same |
+| react-admin: check all boxes | ⚪ 1% fewer | 🟢 4% fewer |
+| react-admin: check a box in a row | 🟢 4% fewer | 🟢 7% fewer |
+| react-admin: change the theme | 🟢 6% fewer | ⚪ The same |
+| react-admin: type | 🟢 4% fewer | 🟢 2% fewer |
+| react-admin: go to another page | 🟢 3% fewer | 🟢 4% fewer |
+| antd: type | 🟢 11% fewer | 🟢 12% fewer |
+| antd: check a box | 🟢 8% fewer | 🟢 8% fewer |
+| antd: go to another page | ⚪ 2% fewer | 🟢 3% fewer |
+| antd: change the theme | Unclear | Unclear |
 | tldraw: choose a tool | 🟢 7% fewer | 🟢 4% fewer |
-| tldraw: select everything | 🔴 3% more | ⚪ 2% more |
-| tldraw: move a shape | 🟢 18% fewer | ⚪ 1% more |
+| tldraw: select everything | 🔴 3% more | ⚪ 1% more |
+| tldraw: move a shape | 🟢 24% fewer | ⚪ Unclear |
+| tldraw: change the theme | 🟢 3% fewer | ⚪ 2% fewer |
 
-⚪ is within 2%. The very first two actions cost more in some places: typing in our own app and selecting everything in tldraw take about 11% more then. So what we work on is the first few times.
+⚪ is within 2%, or unclear. The very first two times cost more in three places: selecting everything in tldraw takes 10% more then, and moving a shape there and typing in our own app 3% more. So what we work on is the first few times.
 
 - **How it's counted:** each number is from at least 4 rounds, and two halves of the rounds agree within 1%. Both versions have to show the same page. If they don't agree after 20 rounds, it says "unclear".
 - **They're counts, not times.** Other work on the machine changes them less, but an instruction isn't always equally fast. So we use them to find what got slower, and measure the time after that.
-- **Add up all actions from the first one on.** V8 compiles at another moment in each build, so counting only some of the first can show anything. Moving a shape in tldraw seemed to take 31% more once, and selecting everything 11%. Added up from the start, the latter is 1%.
+- **Add up all actions from the first one on.** V8 compiles at another moment in each build, so counting only some of the first can show anything. Moving a shape in tldraw seemed to take 31% more once, and selecting everything 11%. Added up from the start, the latter was 1%.
 - **They only compare with the same versions** of the libraries, on the same kind of processor. The top of [library-apps.js](fixtures/update-bench/library-apps.js) says what to install.
 
 ## Profiling
