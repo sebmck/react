@@ -1,3 +1,4 @@
+import * as React from 'react';
 import {
   Activity,
   Component,
@@ -99,6 +100,36 @@ function Data({promise}) {
   }, [value]);
   return <p>{value}</p>;
 }
+
+// One for each boundary, because in an app they wait for different data too.
+const neverResolves = [new Promise(() => {}), new Promise(() => {})];
+
+function RowThatWaits() {
+  return use(neverResolves[1]);
+}
+
+// Shows the fallback of the outer boundary all the time. React still renders what's in it with
+// each value, to request its data. `content` waits too, and doesn't change.
+const createWaitingCase = content => ({
+  App: forValue(value => (
+    <div>
+      <p title={value} />
+      <Suspense fallback={<i>Loading</i>}>
+        <Data promise={neverResolves[0]} />
+        {content}
+        <RowThatTells value={value} />
+      </Suspense>
+    </div>
+  )),
+  // It only gets to that row after it showed the fallback again.
+  async update(value) {
+    const isRendered = new Promise(resolve => (onRender = resolve));
+    flushSync(() => setValue(value));
+    await isRendered;
+  },
+  isAsync: true,
+  warmUp: 10000,
+});
 
 // An app whose only state is a number. `create` returns what's on the page for it.
 const forValue = create =>
@@ -473,6 +504,13 @@ const CASES = {
     isAsync: true,
     warmUp: 10000,
   },
+  'a row updates next to a boundary that waits, in one that waits too':
+    createWaitingCase(
+      <Suspense fallback={<i>Loading</i>}>
+        <RowThatWaits />
+        <Row index={1} value={0} />
+      </Suspense>
+    ),
   '10 components inside of each other': {
     App: forValue(value => <Nested depth={10} value={value} />),
   },
@@ -593,6 +631,21 @@ const CASES = {
     batch: 20,
   },
 };
+// React 19 doesn't have it.
+const {SuspenseList} = React;
+if (SuspenseList !== undefined) {
+  CASES[
+    'a row updates next to a SuspenseList that waits, in a boundary that waits too'
+  ] = createWaitingCase(
+    <SuspenseList revealOrder="forwards" tail="collapsed">
+      {range(4, i => (
+        <Suspense key={i} fallback={<i>Loading</i>}>
+          {i === 1 ? <RowThatWaits /> : <Row index={i} value={0} />}
+        </Suspense>
+      ))}
+    </SuspenseList>
+  );
+}
 CASES['scroll in a page with 100 rows'] = createUnusedEventCase(() => {
   const copy = container.cloneNode(true);
   document.body.append(copy);
@@ -611,6 +664,12 @@ for (const name of [
   'show other elements',
   'swap two of 3 rows',
   'move the last of 3 memo rows',
+  'a row updates next to a boundary that waits, in one that waits too',
+  ...(SuspenseList !== undefined
+    ? [
+        'a row updates next to a SuspenseList that waits, in a boundary that waits too',
+      ]
+    : []),
 ]) {
   CASES[`${name}, the first 500 times`] = createFirstTimes(CASES[name]);
 }

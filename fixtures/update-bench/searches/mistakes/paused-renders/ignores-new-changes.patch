@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index d63ddd4fc5..c12e81079e 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -1200,7 +1200,7 @@ export function isRenderOutdated(
+     return false;
+   }
+   return (
+-    readNodeChanges(root, current).self > since || isMountOutdated(work, since)
++    isMountOutdated(work, since)
+   );
+ }
+ 

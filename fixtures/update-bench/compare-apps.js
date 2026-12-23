@@ -12,6 +12,9 @@
  *   callbacks and event handlers ran
  * - the errors that were reported
  *
+ * For each build alone, it also counts how often every effect, ref and class was mounted and
+ * cleaned up. In the end, when everything is unmounted, both have to be the same.
+ *
  * How to run it
  *
  *   yarn compare-apps <build a> <build b> [first seed] [last seed] [features]
@@ -148,6 +151,7 @@ const {
   SKIPPED_BY_NEXT,
 } = require('./src/random-time');
 const {createClock, loadDecisions} = require('./src/compare-runs');
+const {installViewTransitions} = require('./src/stand-in-view-transitions');
 const {
   createSharedComponents,
   createWaitingActions,
@@ -2280,105 +2284,6 @@ async function runSteps(session, trees) {
   await finishStep(session, 'unmount');
 }
 
-// Stands in for the browser. It logs which elements have a name and a class before and
-// after the update. What changes its text also changes its size, and moves what's after it.
-function installViewTransitions(window, log) {
-  const {document, Element} = window;
-  const getNames = () =>
-    [...document.querySelectorAll('*')].flatMap((element, i) => {
-      const {viewTransitionName, viewTransitionClass} = element.style;
-      return viewTransitionName
-        ? [
-            `${i} ${element.tagName} ${
-              viewTransitionName.startsWith('named') ||
-              viewTransitionName === 'root' ||
-              viewTransitionName === 'none'
-                ? viewTransitionName
-                : 'auto'
-            } ${viewTransitionClass || ''}`,
-          ]
-        : [];
-    });
-  Element.prototype.animate = () => ({
-    cancel() {},
-    finished: Promise.resolve(),
-  });
-  Element.prototype.getAnimations = () => [];
-  // Where the text of each element starts and ends, until something changes.
-  let positions = null;
-  const observer = new window.MutationObserver(() => {});
-  observer.observe(document, {
-    childList: true,
-    characterData: true,
-    subtree: true,
-  });
-  const getPositions = () => {
-    if (observer.takeRecords().length > 0 || positions === null) {
-      positions = new Map();
-      let end = 0;
-      const visit = node => {
-        const start = end;
-        if (node.nodeType === 3) {
-          end += node.data.length;
-        }
-        for (
-          let child = node.firstChild;
-          child !== null;
-          child = child.nextSibling
-        ) {
-          visit(child);
-        }
-        positions.set(node, [start, end]);
-      };
-      visit(document.documentElement);
-    }
-    return positions;
-  };
-  Element.prototype.getBoundingClientRect = function () {
-    const [top, end] = getPositions().get(this) || [0, 0];
-    const bottom = end + 1;
-    return {
-      x: 0,
-      y: top,
-      left: 0,
-      top,
-      width: 100,
-      height: bottom - top,
-      right: 100,
-      bottom,
-    };
-  };
-  Object.defineProperty(document, 'fonts', {
-    value: {status: 'loaded', ready: Promise.resolve()},
-  });
-  window.innerHeight = 1e6;
-  window.CSS = {escape: string => string};
-  globalThis.CSS = window.CSS;
-  globalThis.getComputedStyle = window.getComputedStyle = element => ({
-    display:
-      element.style.display ||
-      (/^(DIV|P|UL|LI|NAV|SECTION|ASIDE)$/.test(element.tagName)
-        ? 'block'
-        : 'inline'),
-    position: 'static',
-    clipPath: 'none',
-    overflow: 'visible',
-    filter: 'none',
-    mixBlendMode: 'normal',
-    contain: 'none',
-    mask: 'none',
-    borderRadius: '0px',
-  });
-  document.startViewTransition = ({update}) => {
-    log('transition before: ' + getNames().join(', '));
-    const finished = Promise.resolve().then(async () => {
-      await update();
-      log('transition after: ' + getNames().join(', '));
-    });
-    return {ready: finished, finished, skipTransition() {}};
-  };
-}
-
 // Makes up the app of this seed, and runs it with one version.
 async function runApp(version, seed, options) {
   const {window} = new JSDOM(
@@ -2507,6 +2412,70 @@ function compareStep(a, b) {
     };
   }
   return null;
+}
+
+// What the apps log when something mounts, and when it's cleaned up. The first group is
+// what both have in common.
+const MOUNTS_AND_CLEANUPS = [
+  [/^(insertion|layout) effect (.*)$/, /^(insertion|layout) cleanup (.*)$/],
+  [/^(effect) (?!cleanup |of |event )(.*)$/, /^(effect) cleanup (.*)$/],
+  [
+    /^(ref) (?!cleanup )(\S+) (?!null$)\S+$/,
+    /^(ref) (?:cleanup )?(\S+)(?: null)?$/,
+  ],
+  [/^(own ref) (\S+) \S+ (?!null$)\S+$/, /^(own ref) (\S+) \S+ null$/],
+  [/^(did)Mount (\S+)$/, /^(will)Unmount (\S+) .*$/],
+  [/^(subscribe) (.*)$/, /^(unsubscribe) (.*)$/],
+  [/^(late) effect (.*)$/, /^(late) cleanup (.*)$/],
+  [/^(row theme) (?!cleanup )(.*)$/, /^(row theme) cleanup (.*)$/],
+  [/^(row) (?!cleanup |effect |theme )(.*) since .*$/, /^(row) cleanup (.*)$/],
+  [/^(long row) effect (?!cleanup )(.*)$/, /^(long row) effect cleanup (.*)$/],
+  [
+    /^(long row) (?!cleanup |effect )(.*) since .*$/,
+    /^(long row) cleanup (.*)$/,
+  ],
+  [/^(long class) mount (.*)$/, /^(long class) unmount (.*)$/],
+];
+
+// Everything is unmounted in the end. By then, each effect, ref and class that mounted has to
+// be cleaned up, exactly once. This looks at each version alone, so it also finds what's
+// wrong in both, and doesn't mind if they commit in another order.
+function findLostCleanups(run) {
+  const counts = new Map();
+  const problems = [];
+  run.steps.forEach((step, stepIndex) => {
+    for (const message of step.log) {
+      for (const [mount, cleanup] of MOUNTS_AND_CLEANUPS) {
+        const mounted = mount.exec(message);
+        const cleanedUp = mounted === null ? cleanup.exec(message) : null;
+        const match = mounted || cleanedUp;
+        if (match === null) {
+          continue;
+        }
+        const key = [
+          MOUNTS_AND_CLEANUPS.findIndex(pair => pair[0] === mount),
+          match[1].replace(/^(will|unsubscribe)$/, name =>
+            name === 'will' ? 'did' : 'subscribe'
+          ),
+          match[2],
+        ].join(' ');
+        const count = (counts.get(key) || 0) + (mounted !== null ? 1 : -1);
+        counts.set(key, count);
+        if (count < 0) {
+          problems.push(
+            `step ${stepIndex}: "${message}", but it's not mounted`
+          );
+        }
+        break;
+      }
+    }
+  });
+  counts.forEach((count, key) => {
+    if (count > 0) {
+      problems.push(`${key}: ${count} never cleaned up`);
+    }
+  });
+  return problems;
 }
 
 // Only finds the first one, because what's after it is often a result of it.
@@ -2692,8 +2661,10 @@ async function main() {
   printWhatIsCompared([versionA, versionB], options);
 
   const differences = [];
+  const lostCleanups = [];
   const totals = {
     apps: 0,
+    lostInA: 0,
     steps: 0,
     interrupted: 0,
     timeCounts: new Map(),
@@ -2730,6 +2701,13 @@ async function main() {
     if (options.verbose) {
       printEveryStep(seed, runA, runB);
     }
+    if (findLostCleanups(runA).length > 0) {
+      totals.lostInA++;
+    }
+    const problems = findLostCleanups(runB);
+    if (problems.length > 0) {
+      lostCleanups.push({seed, problems});
+    }
     const difference = findDifference(runA, runB);
     if (difference !== null) {
       const decision = await findDecision(runB, decisions, seed, options);
@@ -2750,7 +2728,15 @@ async function main() {
         'Use SHOW=<number> to see them.'
     );
   }
-  process.exitCode = differences.length > 0 ? 1 : 0;
+  console.log(
+    '\napps where something was not cleaned up exactly once: ' +
+      `${totals.lostInA} in a, ${lostCleanups.length} in b`
+  );
+  lostCleanups.slice(0, options.maxShown).forEach(({seed, problems}) => {
+    console.log(`  Seed ${seed}`);
+    problems.slice(0, 10).forEach(problem => console.log(`    ${problem}`));
+  });
+  process.exitCode = differences.length > 0 || lostCleanups.length > 0 ? 1 : 0;
 }
 
 if (require.main === module) {
