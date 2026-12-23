@@ -29,8 +29,10 @@ describe('ReactDOMChangedOutside', () => {
   let container;
   let root;
   let errors;
+  let isTestOver;
 
   beforeEach(() => {
+    isTestOver = false;
     jest.resetModules();
     resetTranslation();
     React = require('react');
@@ -50,6 +52,7 @@ describe('ReactDOMChangedOutside', () => {
   });
 
   afterEach(() => {
+    isTestOver = true;
     container.remove();
   });
 
@@ -499,71 +502,87 @@ describe('ReactDOMChangedOutside', () => {
     });
   });
 
-  it('keeps the order of portals in one container, whatever is missing', async () => {
-    const random = (
-      seed => n =>
-        (seed = (seed * 48271) % 2147483647) % n
-    )(7);
-    for (let round = 0; round < 300; round++) {
-      const target = document.createElement('div');
-      const count = 1 + random(3);
-      const make = () =>
-        Array.from({length: count}, () =>
-          Array.from({length: 1 + random(4)}, (_, i) =>
-            random(2) ? 't' + random(9) + ' ' : <i key={i}>e{random(9)}</i>,
-          ),
+  it.each([
+    7, 2146774898, 411778485, 39047185, 1702010238, 1989707282, 1061588104,
+    2038801204, 38663155, 313227313,
+  ])(
+    'keeps the order of portals in one container, whatever is missing (seed %i)',
+    async firstSeed => {
+      let seed = firstSeed;
+      const random = n => (seed = (seed * 48271) % 2147483647) % n;
+      // If this takes too long, it doesn't go on during the next test.
+      for (let round = 0; round < 30 && !isTestOver; round++) {
+        const target = document.createElement('div');
+        const count = 1 + random(3);
+        const make = () =>
+          Array.from({length: count}, () =>
+            Array.from({length: 1 + random(4)}, (_, i) =>
+              random(2) ? 't' + random(9) + ' ' : <i key={i}>e{random(9)}</i>,
+            ),
+          );
+        const App = ({parts}) =>
+          parts.map((part, i) =>
+            ReactDOM.createPortal(part, target, String(i)),
+          );
+        const testRoot = ReactDOMClient.createRoot(
+          document.createElement('div'),
         );
-      const App = ({parts}) =>
-        parts.map((part, i) => ReactDOM.createPortal(part, target, String(i)));
-      const testRoot = ReactDOMClient.createRoot(document.createElement('div'));
-      let parts = make();
-      await act(() => testRoot.render(<App parts={parts} />));
-      const foreign = document.createElement('hr');
-      if (random(2)) {
-        target.insertBefore(
-          foreign,
-          target.childNodes[random(target.childNodes.length + 1)] || null,
-        );
-      }
-      const texts = Array.from(target.childNodes).filter(n => n.nodeType === 3);
-      texts.forEach(text => {
-        if (random(2)) {
-          const font = document.createElement('font');
-          font.style.verticalAlign = 'inherit';
-          font.textContent = 'x';
-          text.replaceWith(font);
-        }
-      });
-      const hadFont = target.querySelector('font') !== null;
-      parts = parts.map(part =>
-        part.map((item, i) =>
-          typeof item === 'string' ? 'n' + random(9) + ' ' : item,
-        ),
-      );
-      await act(() => testRoot.render(<App parts={parts} />));
-      foreign.remove();
-      const expected = parts
-        .map(part =>
-          part
-            .map(item =>
-              typeof item === 'string' ? item : 'e' + item.props.children[1],
+        try {
+          let parts = make();
+          await act(() => testRoot.render(<App parts={parts} />));
+          const foreign = document.createElement('hr');
+          if (random(2)) {
+            target.insertBefore(
+              foreign,
+              target.childNodes[random(target.childNodes.length + 1)] || null,
+            );
+          }
+          const texts = Array.from(target.childNodes).filter(
+            n => n.nodeType === 3,
+          );
+          texts.forEach(text => {
+            if (random(2)) {
+              const font = document.createElement('font');
+              font.style.verticalAlign = 'inherit';
+              font.textContent = 'x';
+              text.replaceWith(font);
+            }
+          });
+          const hadFont = target.querySelector('font') !== null;
+          parts = parts.map(part =>
+            part.map((item, i) =>
+              typeof item === 'string' ? 'n' + random(9) + ' ' : item,
+            ),
+          );
+          await act(() => testRoot.render(<App parts={parts} />));
+          foreign.remove();
+          const expected = parts
+            .map(part =>
+              part
+                .map(item =>
+                  typeof item === 'string'
+                    ? item
+                    : 'e' + item.props.children[1],
+                )
+                .join(''),
             )
-            .join(''),
-        )
-        .join('');
-      if (hadFont && target.textContent !== expected) {
-        throw new Error(
-          'round ' +
-            round +
-            ': ' +
-            target.innerHTML +
-            ' instead of ' +
-            expected,
-        );
+            .join('');
+          if (hadFont && target.textContent !== expected) {
+            throw new Error(
+              'round ' +
+                round +
+                ': ' +
+                target.innerHTML +
+                ' instead of ' +
+                expected,
+            );
+          }
+        } finally {
+          await act(() => testRoot.unmount());
+        }
       }
-      await act(() => testRoot.unmount());
-    }
-  });
+    },
+  );
 
   it('repairs a container once if many portals in it change', async () => {
     const target = document.createElement('div');
