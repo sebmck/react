@@ -663,6 +663,22 @@ const checks = [
     ['a', false],
   ],
   [
+    'removedForm',
+    'is still in memory, and someone clicked on it',
+    async page => {
+      await page.click('form input');
+      await page.evaluate(() => {
+        window.form = new WeakRef(document.querySelector('form'));
+        window.closeForm();
+        // React and the browser can still know what they changed last.
+        window.update();
+        window.update();
+      });
+      return isFormInMemory(page);
+    },
+    false,
+  ],
+  [
     'fieldNamedReset',
     '#38043',
     async page => {

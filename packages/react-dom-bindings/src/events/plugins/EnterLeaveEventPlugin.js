@@ -50,11 +50,14 @@ type LastMove = {
   // What the mouse was over last, with all parents. Empty after an out event, because
   // React may not hear about what the mouse is over next.
   path: Array<any>,
+  // Whether these are only WeakRefs, see releaseRemovedElements.
+  isWeak?: boolean,
 };
 const lastMoves: {[eventTypePrefix: string]: LastMove} = {
   mouse: {next: null, path: []},
   pointer: {next: null, path: []},
 };
+let didMouseMove: boolean = false;
 // What was the last move before an over event. Each root around the element gets the
 // event, so this is the same for all of them.
 const movesBefore: WeakMap<AnyNativeEvent, LastMove> = new WeakMap();
@@ -69,7 +72,7 @@ function isMouse(nativeEvent: any): boolean {
 function getMoveBefore(eventTypePrefix: string, nativeEvent: any): LastMove {
   let move = movesBefore.get(nativeEvent);
   if (move === undefined) {
-    move = lastMoves[eventTypePrefix];
+    move = holdElements(lastMoves[eventTypePrefix]);
     movesBefore.set(nativeEvent, move);
     lastMoves[eventTypePrefix] = {
       next: null,
@@ -152,6 +155,8 @@ function extractEvents(
   // Where an over event without an out event came from.
   let overFrom: null | Fiber = null;
 
+  didMouseMove = true;
+
   if (isOverEvent && isReplayingEvent(nativeEvent)) {
     // The element wasn't hydrated when the mouse got there. From now on, it's what the
     // mouse was over last. What was that before can have been removed.
@@ -204,7 +209,8 @@ function extractEvents(
   let from;
   let to;
   if (isOutEvent) {
-    lastMoves[eventTypePrefix] = {next: related, path: []};
+    // An event that a script made may not have it.
+    lastMoves[eventTypePrefix] = {next: related || null, path: []};
     from = targetInst;
     to = related
       ? getMountedElement(getClosestInstanceFromNode(related as any))
@@ -279,4 +285,37 @@ function extractEvents(
   }
 }
 
-export {registerEvents, extractEvents};
+// If what the mouse was over is removed, nothing says so until the mouse moves or someone taps
+// again. Until then, this would keep it in memory, with the whole page that it was in. It can
+// also come back, for example if an app moves it to another place. So this still knows it, but
+// doesn't keep it.
+function releaseRemovedElements(): void {
+  for (const eventTypePrefix in lastMoves) {
+    const move = lastMoves[eventTypePrefix];
+    if (
+      !move.isWeak &&
+      wasSomethingRemoved(move) &&
+      typeof WeakRef === 'function'
+    ) {
+      lastMoves[eventTypePrefix] = {
+        next: move.next && (new WeakRef(move.next) as any),
+        path: move.path.map(node => new WeakRef(node)),
+        isWeak: true,
+      };
+    }
+  }
+}
+
+// Stands for what isn't even in memory anymore.
+const goneElement: any = {isConnected: false};
+
+function holdElements(move: LastMove): LastMove {
+  return move.isWeak
+    ? {
+        next: move.next && ((move.next as any).deref() || goneElement),
+        path: move.path.map(ref => ref.deref() || goneElement),
+      }
+    : move;
+}
+
+export {didMouseMove, registerEvents, extractEvents, releaseRemovedElements};

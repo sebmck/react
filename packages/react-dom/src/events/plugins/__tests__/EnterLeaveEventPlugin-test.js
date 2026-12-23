@@ -940,4 +940,49 @@ describe('EnterLeaveEventPlugin', () => {
     await dispatch('mouseover', text, list.firstChild);
     expect(log).toEqual([]);
   });
+
+  it('does not enter an element again that moved with its container', async () => {
+    const log = [];
+    const kept = document.createElement('div');
+    function Slot() {
+      const ref = React.useRef(null);
+      React.useLayoutEffect(() => {
+        ref.current.appendChild(kept);
+      }, []);
+      return <div ref={ref} />;
+    }
+    function App({slot}) {
+      return (
+        <main>
+          <Slot key={slot} />
+          {ReactDOM.createPortal(
+            <button
+              onMouseEnter={() => log.push('enter')}
+              onMouseLeave={() => log.push('leave')}
+            />,
+            kept,
+          )}
+        </main>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App slot="a" />));
+    const button = kept.firstChild;
+    const move = (target, type, relatedTarget) =>
+      act(() =>
+        target.dispatchEvent(
+          new MouseEvent(type, {bubbles: true, relatedTarget}),
+        ),
+      );
+    await move(button, 'mouseover', null);
+    expect(log).toEqual(['enter']);
+    // The first slot goes, with the button in it, and a layout effect puts it into the new one.
+    await act(() => root.render(<App slot="b" />));
+    expect(container.contains(button)).toBe(true);
+    // Browsers look again what's under the mouse.
+    await move(button, 'mouseover', container.querySelector('main'));
+    expect(log).toEqual(['enter']);
+    await move(button, 'mouseout', null);
+    expect(log).toEqual(['enter', 'leave']);
+  });
 });

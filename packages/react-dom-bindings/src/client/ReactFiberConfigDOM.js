@@ -116,6 +116,10 @@ import {
   updatedAncestorInfoDev,
 } from './validateDOMNesting';
 import {
+  didMouseMove,
+  releaseRemovedElements,
+} from '../events/plugins/EnterLeaveEventPlugin';
+import {
   focusedField,
   forgetRemovedField,
 } from '../events/plugins/SelectEventPlugin';
@@ -419,8 +423,13 @@ export const prepareForCallback = rememberFocus;
 export function resetAfterCommit(containerInfo: Container): void {
   try {
     // This calls focus() of the element, and an app can replace that.
-    if (restoreFocus(containerInfo) && focusedField !== null) {
-      forgetRemovedField();
+    if (restoreFocus(containerInfo)) {
+      if (focusedField !== null) {
+        forgetRemovedField();
+      }
+      if (didMouseMove) {
+        releaseRemovedElements();
+      }
     }
   } finally {
     ReactBrowserEventEmitterSetEnabled(true);
