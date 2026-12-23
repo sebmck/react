@@ -159,8 +159,13 @@ function repairParent(key: Fiber, hasFailed: boolean): boolean {
     return false;
   }
   const children: Array<Fiber> = [];
+  // Only the topmost fiber of what's removed has lost its parent, and that can be far above.
+  let top: Fiber = fiber;
+  while (top.return !== null) {
+    top = top.return;
+  }
   // Otherwise, a portal is gone.
-  if (fiber.return !== null || fiber.tag === HostRoot) {
+  if (top.tag === HostRoot) {
     collectChildren(fiber, children);
   }
   // Something else can also have children in here, for example another portal.
