@@ -550,17 +550,203 @@ describe('EnterLeaveEventPlugin', () => {
     ]);
     log.length = 0;
     await move(button, inside, ['mouseout', 'mouseover']);
-    expect(log).toEqual(['leave button', 'leave parent']);
+    // It's still inside of the parent.
+    expect(log).toEqual(['leave button']);
     // The browser removes what the mouse is over, so it only says where it is now.
     log.length = 0;
     await move(inside, button, ['mouseover']);
-    expect(log).toEqual([
-      'over button',
-      'over parent',
-      'enter parent',
-      'enter button',
-    ]);
+    expect(log).toEqual(['over button', 'over parent', 'enter button']);
   });
+
+  describe.each(['Mouse', 'Pointer'])(
+    'if the mouse gets to what is not hydrated yet (%s)',
+    kind => {
+      let log;
+      let resolve;
+      let root;
+      let setIsThere;
+      const get = tag => container.querySelector(tag);
+      const listen = name => ({
+        ['on' + kind + 'Enter']: () => log.push('enter ' + name),
+        ['on' + kind + 'Leave']: () => log.push('leave ' + name),
+      });
+      const dispatch = (type, target, relatedTarget) =>
+        act(() =>
+          target.dispatchEvent(
+            new MouseEvent(kind.toLowerCase() + type, {
+              bubbles: true,
+              cancelable: true,
+              relatedTarget,
+            }),
+          ),
+        );
+
+      beforeEach(async () => {
+        log = [];
+        let isClient = false;
+        const promise = new Promise(r => (resolve = r));
+        const Late = () => {
+          if (isClient) {
+            React.use(promise);
+          }
+          return <i {...listen('late')}>late</i>;
+        };
+        const late = (
+          <React.Suspense fallback={null}>
+            <Late />
+          </React.Suspense>
+        );
+        const never = new Promise(() => {});
+        const Never = () => {
+          if (isClient) {
+            React.use(never);
+          }
+          return <em>never</em>;
+        };
+        const LateParent = () => {
+          const [isThere, set] = React.useState(true);
+          setIsThere = set;
+          return isThere ? late : null;
+        };
+        const App = () => (
+          <div {...listen('parent')}>
+            <b {...listen('first')} />
+            <s />
+            <button disabled={true} {...listen('disabled')} />
+            <LateParent />
+            <React.Suspense fallback={null}>
+              <Never />
+            </React.Suspense>
+            <u {...listen('last')} />
+          </div>
+        );
+        const ReactDOMServer = require('react-dom/server');
+        container.innerHTML = ReactDOMServer.renderToString(<App />);
+        isClient = true;
+        await act(() => {
+          root = ReactDOMClient.hydrateRoot(container, <App />);
+        });
+      });
+      afterEach(() => act(() => root.unmount()));
+
+      // Chromium sends no out event if something appears where the mouse is.
+      describe.each([true, false])('with an out event: %s', hasOutEvent => {
+        const moveToLate = async () => {
+          await dispatch('over', get('b'), document.body);
+          expect(log).toEqual(['enter parent', 'enter first']);
+          log.length = 0;
+          if (hasOutEvent) {
+            await dispatch('out', get('b'), get('i'));
+            expect(log).toEqual(['leave first']);
+          }
+          await dispatch('over', get('i'), get('b'));
+        };
+
+        it('does not enter the parent again', async () => {
+          await moveToLate();
+          await dispatch('out', get('i'), get('u'));
+          await dispatch('over', get('u'), get('i'));
+          expect(log).toEqual(['leave first', 'enter last']);
+          log.length = 0;
+          await dispatch('out', get('u'), document.body);
+          expect(log).toEqual(['leave last', 'leave parent']);
+        });
+
+        it('does not enter the parent again once it hydrates', async () => {
+          await moveToLate();
+          await act(() => resolve());
+          expect(log).toEqual(['leave first', 'enter late']);
+          log.length = 0;
+          await dispatch('out', get('i'), document.body);
+          expect(log).toEqual(['leave late', 'leave parent']);
+        });
+
+        it('does not enter the parent again if it goes away', async () => {
+          await moveToLate();
+          const late = get('i');
+          await act(() => setIsThere(false));
+          expect(get('i')).toBe(null);
+          await dispatch('over', get('u'), late);
+          expect(log).toEqual(['leave first', 'enter last']);
+        });
+      });
+
+      it('leaves an element if there is no out event, also if all is hydrated', async () => {
+        await act(() => resolve());
+        await dispatch('over', get('b'), document.body);
+        log.length = 0;
+        await dispatch('over', get('i'), get('b'));
+        expect(log).toEqual(['leave first', 'enter late']);
+        log.length = 0;
+        await dispatch('out', get('i'), get('b'));
+        await dispatch('over', get('b'), get('i'));
+        expect(log).toEqual(['leave late', 'enter first']);
+      });
+
+      it.each(['div', 's'])(
+        'does not enter the parent again if nothing was called on the way (from <%s>)',
+        async tag => {
+          await dispatch('over', get(tag), document.body);
+          expect(log).toEqual(['enter parent']);
+          await dispatch('out', get(tag), get('i'));
+          await dispatch('over', get('i'), get(tag));
+          await act(() => resolve());
+          expect(log).toEqual(['enter parent', 'enter late']);
+        },
+      );
+
+      it('leaves the parent if the mouse leaves the window from there', async () => {
+        await dispatch('over', get('b'), document.body);
+        await dispatch('out', get('b'), get('i'));
+        await dispatch('over', get('i'), get('b'));
+        log.length = 0;
+        await dispatch('out', get('i'), null);
+        expect(log).toEqual(['leave parent']);
+        log.length = 0;
+        await act(() => resolve());
+        await dispatch('over', get('u'), null);
+        expect(log).toEqual(['enter parent', 'enter last']);
+      });
+
+      it('enters what has hydrated while the mouse was somewhere else', async () => {
+        await dispatch('over', get('b'), document.body);
+        await dispatch('out', get('b'), get('i'));
+        await dispatch('over', get('i'), get('b'));
+        // This doesn't hydrate either.
+        await dispatch('out', get('i'), get('em'));
+        await dispatch('over', get('em'), get('i'));
+        await act(() => resolve());
+        log.length = 0;
+        await dispatch('out', get('em'), get('i'));
+        await dispatch('over', get('i'), get('em'));
+        expect(log).toEqual(['enter late']);
+      });
+
+      it('does not leave a disabled button that it did not enter', async () => {
+        await dispatch('over', get('b'), document.body);
+        await dispatch('out', get('b'), get('button'));
+        await dispatch('over', get('i'), get('button'));
+        await act(() => resolve());
+        // Only the events of the mouse aren't called for it.
+        const ofButton = kind === 'Pointer' ? ['enter', 'leave'] : [];
+        expect(log).toEqual([
+          'enter parent',
+          'enter first',
+          'leave first',
+          ...ofButton.map(it => it + ' disabled'),
+          'enter late',
+        ]);
+      });
+
+      it('enters the parent if the mouse comes from outside', async () => {
+        await dispatch('over', get('i'), document.body);
+        expect(log).toEqual([]);
+        await dispatch('out', get('i'), get('u'));
+        await dispatch('over', get('u'), get('i'));
+        expect(log).toEqual(['enter parent', 'enter last']);
+      });
+    },
+  );
 
   it('enters an element if HTML from the server that is not hydrated yet was replaced', async () => {
     const log = [];
