@@ -26,7 +26,9 @@ function installViewTransitions(window, log) {
   Element.prototype.getAnimations = () => [];
   // Where the text of each element starts and ends, until something changes.
   let positions = null;
-  const observer = new window.MutationObserver(() => {});
+  const observer = new window.MutationObserver(() => {
+    positions = null;
+  });
   observer.observe(document, {
     childList: true,
     characterData: true,
