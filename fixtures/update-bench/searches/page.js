@@ -101,7 +101,10 @@ function createPage(version, options) {
   const errors = [];
   let calls = [];
   const restoreGlobals = installGlobals({
-    onReactCommit: () => commits.push(calls.length),
+    onReactCommit() {
+      commitCount++;
+      commits.push(calls.length);
+    },
     window,
     document,
     navigator: window.navigator,
@@ -195,6 +198,7 @@ function createPage(version, options) {
   let pauseCount = 0;
   let updateCount = 0;
   let checkCount = 0;
+  let commitCount = 0;
   // What `rendered` has logged. Another version can call components more or less often.
   let renders = [];
   // How much was called before each commit was done, except for its passive effects.
@@ -532,6 +536,7 @@ function createPage(version, options) {
     page,
     keys,
     getCheckCount: () => checkCount,
+    getCommitCount: () => commitCount,
     // The page can look right although React's tree isn't. Then something of this is missing.
     async checkEverything() {
       const finish = async description => {
@@ -612,14 +617,21 @@ function createPage(version, options) {
 
 // Runs a random app of a search. Returns its steps, and what's wrong without comparing it.
 async function runApp(search, version, random, options) {
-  const {page, keys, checkEverything, unmount, restoreGlobals, getCheckCount} =
-    createPage(version, {
-      ...options,
-      // Code of the app reads what isn't there, or jsdom doesn't have something.
-      canAppFail: search.canAppFail,
-      // Something else moves or removes what React made, so the page isn't like its tree.
-      isChangedOutside: search.isChangedOutside,
-    });
+  const {
+    page,
+    keys,
+    checkEverything,
+    unmount,
+    restoreGlobals,
+    getCheckCount,
+    getCommitCount,
+  } = createPage(version, {
+    ...options,
+    // Code of the app reads what isn't there, or jsdom doesn't have something.
+    canAppFail: search.canAppFail,
+    // Something else moves or removes what React made, so the page isn't like its tree.
+    isChangedOutside: search.isChangedOutside,
+  });
   let searchError = null;
   try {
     await search.run(page, random);
@@ -631,6 +643,10 @@ async function runApp(search, version, random, options) {
     page.fail(`The search itself failed: ${error.stack}`);
   } finally {
     restoreGlobals();
+  }
+  if (searchError === null && getCommitCount() === 0) {
+    // Then effects could move into another commit, and nothing here would notice.
+    throw new Error("The app is done, but it wasn't told about any commit.");
   }
   return {
     steps: page.steps,

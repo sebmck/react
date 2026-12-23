@@ -1,0 +1,20 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index b4c7f09bc5..4051830dac 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -2504,6 +2504,7 @@ function performUpdateOfComponent(
+     if (repairPage !== null) {
+       recoverableErrors = repairPage(null);
+     }
++    requestPaint();
+     if (hasLayoutEffects) {
+       commitDirectLayoutEffects(root, lanes, updates, Infinity);
+     }
+@@ -2547,7 +2548,6 @@ function performUpdateOfComponent(
+     componentWithOtherWork = fiber;
+     rootWithOtherWork = root;
+   }
+-  requestPaint();
+   if (recoverableErrors !== null) {
+     reportRecoverableErrors(root, recoverableErrors);
+   }
