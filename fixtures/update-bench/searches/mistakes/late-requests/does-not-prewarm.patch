@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberLane.js b/packages/react-reconciler/src/ReactFiberLane.js
+index 3408b07622..5218ca6d44 100644
+--- a/packages/react-reconciler/src/ReactFiberLane.js
++++ b/packages/react-reconciler/src/ReactFiberLane.js
+@@ -285,7 +285,7 @@ export function getNextLanes(
+     nextLanes = getHighestPriorityLanes(root, unblockedLanes);
+   } else if (!rootHasPendingCommit) {
+     // Nothing has been pinged. Check for lanes that need to be prewarmed.
+-    const lanesToPrewarm = candidateLanes & ~warmLanes;
++    const lanesToPrewarm = NoLanes;
+     // Finish the current prewarm before starting another one. Otherwise,
+     // an update and the deferred render that it spawns keep interrupting
+     // each other, and neither gets warm.
