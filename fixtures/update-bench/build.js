@@ -31,6 +31,7 @@ const CHANNEL = process.env.CHANNEL ?? 'experimental';
 const IS_FAST = process.env.FAST === '1';
 // This file is in a build that's only for checking behavior.
 const FAST_BUILD_MARKER = 'not-for-benchmarks';
+const COMMIT_FILE = 'commit';
 const IS_COMPLETE = process.env.COMPLETE === '1';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
@@ -201,6 +202,16 @@ function main() {
       if (IS_FAST) {
         fs.writeFileSync(path.join(resultFolder, FAST_BUILD_MARKER), '');
       }
+      // So that a number says which version it's from.
+      const version = execFileSync(
+        'git',
+        ['rev-parse', '--verify', `${commit ?? 'HEAD'}^{commit}`],
+        {cwd: REPOSITORY, encoding: 'utf8'}
+      ).trim();
+      fs.writeFileSync(
+        path.join(resultFolder, COMMIT_FILE),
+        commit === undefined ? `${version} with changes` : version
+      );
     }
   );
 }
@@ -210,6 +221,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  COMMIT_FILE,
   FAST_BUILD_MARKER,
   REPOSITORY,
   linkPackages,

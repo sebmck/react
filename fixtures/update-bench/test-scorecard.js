@@ -6,7 +6,9 @@
 //   yarn test-scorecard
 
 const assert = require('assert');
+const {spawnSync} = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const accepted = require('./scorecard-accepted.json');
 const {CHECKS} = require('./scorecard-checks');
@@ -192,6 +194,74 @@ check('no output at all', getResult('server', '', 1, FIFTY), 'failed');
       job
     ),
     'unfinished'
+  );
+}
+
+// 5. The numbers. Each case is a folder of results, for one or more benchmarks.
+{
+  const SCRIPTS = fs
+    .readFileSync(path.join(__dirname, 'check-numbers.js'), 'utf8')
+    .match(/const SCRIPTS = \[([^]*?)\]/)[1]
+    .match(/[\w-]+/g);
+  const BROWSERS = ['chromium', 'firefox', 'webkit'];
+  const run = (
+    title,
+    scripts,
+    browsers,
+    [ours, copy, version],
+    isRight,
+    says
+  ) => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'numbers-'));
+    for (const script of scripts) {
+      for (const browser of browsers) {
+        fs.writeFileSync(
+          path.join(folder, `${script}-${browser}.json`),
+          JSON.stringify({
+            script,
+            browser,
+            builds: [
+              {name: 'today', root: '/a', commit: 'b'},
+              {name: 'today again', root: '/a', commit: 'b'},
+              {name: 'ours', root: '/b', commit: version},
+            ],
+            runs: {click: {today: [1], 'today again': [copy], ours: [ours]}},
+          })
+        );
+      }
+    }
+    const {status, stdout} = spawnSync(
+      process.execPath,
+      [path.join(__dirname, 'check-numbers.js'), folder, COMMIT],
+      {encoding: 'utf8'}
+    );
+    fs.rmSync(folder, {recursive: true});
+    const passed = (status === 0) === isRight && stdout.includes(says);
+    failed += passed ? 0 : 1;
+    console.log(`${passed ? 'ok  ' : 'FAIL'} numbers: ${title}`);
+  };
+  const right = [1, 1, COMMIT];
+  run('all are there', SCRIPTS, BROWSERS, right, true, 'is from this release');
+  run('none', [], [], right, false, '| small: everything | chromium |');
+  run(
+    'one benchmark',
+    ['small'],
+    BROWSERS,
+    right,
+    false,
+    'updates: everything'
+  );
+  run('no WebKit', SCRIPTS, BROWSERS.slice(0, 2), right, false, 'webkit |');
+  run('another version', SCRIPTS, BROWSERS, [1, 1, 'c'], false, '| c |');
+  run('slower', SCRIPTS, BROWSERS, [1.4, 1, COMMIT], true, '40% slower');
+  run('noise', SCRIPTS, BROWSERS, [1.4, 1.45, COMMIT], false, 'by 45%');
+  run(
+    'unclear',
+    SCRIPTS,
+    BROWSERS,
+    [1.06, 1.07, COMMIT],
+    true,
+    'Unclear, because'
   );
 }
 

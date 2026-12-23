@@ -52,6 +52,7 @@
     "test-loaded-files": "node test-loaded-files.js",
     "scorecard": "node scorecard.js",
     "test-scorecard": "node test-scorecard.js",
-    "long-session": "node long-session.js"
+    "long-session": "node long-session.js",
+    "check-numbers": "node check-numbers.js"
   }
 }
