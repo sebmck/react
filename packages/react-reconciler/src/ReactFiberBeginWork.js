@@ -2485,6 +2485,11 @@ function updateSuspenseFallbackChildren(
     currentPrimaryChildFragment.subtreeFlags & StaticMask;
   let fallbackChildFragment;
   if (currentFallbackChildFragment !== null) {
+    if (workInProgress.deletions === null) {
+      // The attempt to show the content was going to delete the fallback. It stays now, so
+      // this commit deletes nothing.
+      workInProgress.flags &= ~ChildDeletion;
+    }
     fallbackChildFragment = createWorkInProgress(
       currentFallbackChildFragment,
       fallbackChildren,

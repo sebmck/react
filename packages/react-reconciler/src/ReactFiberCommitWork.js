@@ -18,6 +18,7 @@ import type {
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import {
+  includesOnlyRetries,
   includesLoadingIndicatorLanes,
   includesOnlySuspenseyCommitEligibleLanes,
 } from './ReactFiberLane';
@@ -349,7 +350,13 @@ export function commitBeforeMutationEffects(
   const isViewTransitionEligible =
     canAnimateCommit &&
     // If only the state of components changed, nothing on the page can move.
-    (flags & (MutationMask & ~DirectUpdate)) !== NoFlags;
+    (flags & (MutationMask & ~DirectUpdate)) !== NoFlags &&
+    // A retry that suspended again only listens to its data. If it shows something, or it
+    // changes the page, there are other flags.
+    !(
+      includesOnlyRetries(committedLanes) &&
+      (flags & (MutationMask & ~(DirectUpdate | Update | Ref))) === NoFlags
+    );
 
   if (isViewTransitionEligible || (flags & BeforeMutationMask) !== NoFlags) {
     nextEffect = firstChild;

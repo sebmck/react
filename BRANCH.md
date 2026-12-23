@@ -437,6 +437,7 @@ Everything that an app could notice when it changes from React today to this bra
 | A `ref` that changed doesn't count as a change to the page in a view transition. An inline `ref` is new in every render | It's animated | Nothing |
 | After a view transition, an inline element [gets back its own `display` and margins](https://github.com/sebmck/react/commit/bdee475cca) | It can keep `display: block` and a margin of 0 | Nothing |
 | If a context changes above a boundary that shows its fallback, what's hidden in it doesn't render again until its data is there | It renders again right away, without anyone seeing it | Nothing |
+| If data arrives, but nothing on the page changes yet, for example because other data is still missing, no view transition starts. So if only an effect moves something then, that isn't animated | A view transition runs with nothing to animate, or with what the effect moved. The page can't be clicked during that | Nothing, unless an effect moves something: do that with state in a transition instead |
 | A `Profiler` only calls `onPostCommit` if something in it rendered, and the `startTime` of a render that continued is when it first began | It also calls it with a duration of 0 | Nothing |
 | In a browser without `Reflect`, such as Safari 9, the stack of a class component has [its name, but not its file](https://github.com/sebmck/react/commit/13f4ff41c5) | It has the file too | Nothing |
 

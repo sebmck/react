@@ -1,0 +1,69 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 2105b94d65..ac6f667015 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -21,6 +21,7 @@ import type {
+ import type {Fiber, FiberRoot} from './ReactInternalTypes';
+ import type {Lanes} from './ReactFiberLane';
+ import {
++  includesOnlyRetries,
+   includesLoadingIndicatorLanes,
+   includesOnlySuspenseyCommitEligibleLanes,
+   includesOnlyViewTransitionEligibleLanes,
+@@ -345,6 +346,46 @@ function isHydratingParent(current: Fiber, finishedWork: Fiber): boolean {
+   }
+ }
+ 
++// Whether a retry does more than to listen to data again.
++function changesPage(fiber: Fiber): boolean {
++  let {flags} = fiber;
++  if (fiber.deletions === null) {
++    // The fallback was going to be deleted, and stayed.
++    flags &= ~ChildDeletion;
++  }
++  if (
++    fiber.tag !== HostComponent &&
++    fiber.tag !== HostText &&
++    fiber.tag !== HostHoistable &&
++    fiber.tag !== HostSingleton
++  ) {
++    flags &= ~Update;
++  }
++  if (
++    (flags &
++      (Placement |
++        Update |
++        ChildDeletion |
++        ContentReset |
++        Hydrating |
++        Visibility |
++        FormReset)) !==
++    NoFlags
++  ) {
++    return true;
++  }
++  if ((fiber.subtreeFlags & MutationMask) !== NoFlags) {
++    let child = fiber.child;
++    while (child !== null) {
++      if (changesPage(child)) {
++        return true;
++      }
++      child = child.sibling;
++    }
++  }
++  return false;
++}
++
+ export function commitBeforeMutationEffects(
+   root: FiberRoot,
+   firstChild: Fiber,
+@@ -355,7 +396,8 @@ export function commitBeforeMutationEffects(
+ 
+   const isViewTransitionEligible =
+     enableViewTransition &&
+-    includesOnlyViewTransitionEligibleLanes(committedLanes);
++    includesOnlyViewTransitionEligibleLanes(committedLanes) &&
++    (!includesOnlyRetries(committedLanes) || changesPage(firstChild));
+ 
+   nextEffect = firstChild;
+   commitBeforeMutationEffects_begin(isViewTransitionEligible);

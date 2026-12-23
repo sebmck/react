@@ -176,6 +176,7 @@ It lists what changed most, the largest first, in percent of an average action: 
   - `contexts`: a context that's a child of an element, like `<b>{Theme}</b>`, always shows its latest value. That's a bug in React today.
   - `fields`: if someone changed several fields of a component before it hydrated, the app hears about all of them. If a field changes in the event that hydrates it, its handlers run once, in that event.
   - `resets`: a reset, also after an action, sets controlled fields to their state.
+  - `retries`: a retry that suspends again, and changes nothing on the page, doesn't start a view transition.
   - `refs`: a changed `ref` doesn't count as a change in a view transition.
   - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
   - `names`: elements don't keep the names of a view transition that's done.

@@ -2580,6 +2580,41 @@ describe('ReactDOMViewTransition', () => {
       expect(count).toBe(0);
     });
 
+    it('does not start a view transition if a retry suspends again', async () => {
+      const startViewTransitionSpy = jest.fn(document.startViewTransition);
+      document.startViewTransition = startViewTransitionSpy;
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <ViewTransition>
+            <main>
+              <p>Next to it</p>
+              <Suspense fallback={<p>Loading</p>}>
+                <AsyncText text="A" />
+                <AsyncText text="B" />
+              </Suspense>
+            </main>
+          </ViewTransition>,
+        ),
+      );
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe('Next to itLoading');
+      // The retry only rendered to request B.
+      expect(textCache.has('B')).toBe(true);
+      expect(startViewTransitionSpy).not.toHaveBeenCalled();
+
+      // This one doesn't get any further either.
+      await act(() => resolveText('A'));
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe('Next to itLoading');
+      expect(startViewTransitionSpy).not.toHaveBeenCalled();
+
+      await act(() => resolveText('B'));
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe('Next to itAB');
+      expect(startViewTransitionSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('does not start a view transition for an update to what was removed', async () => {
       let setShown;
       let setRemoved;
