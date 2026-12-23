@@ -97,7 +97,6 @@ type EarlyFailure = {
   thenables: Array<Thenable<any>> | null,
 };
 
-// There's one for each component in each update, so everything in here adds up.
 export type EarlyRender = {
   // DidBailOut if nothing changed, or shouldComponentUpdate returned false.
   children: any,
@@ -175,6 +174,10 @@ export function getEarlyRender(work: Fiber): EarlyRender | null {
   return (work.flags & DirectUpdate) === NoFlags ? render : null;
 }
 
+function getRenderedLanes(work: Fiber, render: EarlyRender | null): Lanes {
+  return render !== null ? render.renderedLanes : work.childLanes;
+}
+
 // Returns the fiber if it was already rendered with these props, or if it's memoized,
 // with equal ones.
 export function getEarlyRenderedWork(
@@ -211,22 +214,17 @@ export function getEarlyRenderedProps(current: Fiber): any {
 
 let mountCount = 0;
 
-function renderWork(
+// If a component didn't return, this says why, until createEarlyRender takes it.
+let failureOfComponent: EarlyFailure | null = null;
+
+// Returns what the component returned.
+function callComponent(
   // It's null for a component that's added.
   current: Fiber | null,
   work: Fiber,
   renderLanes: Lanes,
-): EarlyRender {
-  const render: EarlyRender = {
-    children: null,
-    failure: null,
-    lanes: 0,
-    renderedLanes: renderLanes,
-    change: lastChange,
-    order: current === null ? mountCount++ : 0,
-    work,
-    isKept: false,
-  };
+): any {
+  let children = null;
   const isProfiling =
     enableProfilerTimer && (work.mode & ProfileMode) !== NoMode;
   const startTime = isProfiling ? getProfilerTime() : 0;
@@ -240,7 +238,7 @@ function renderWork(
           : renderFunctionComponent;
   prepareToRenderEarly(current, work);
   try {
-    render.children = __DEV__
+    children = __DEV__
       ? runWithFiberInDEV(
           work,
           renderComponent,
@@ -257,14 +255,16 @@ function renderWork(
           work.pendingProps,
           renderLanes,
         );
-    render.lanes = work.lanes;
   } catch (thrownValue) {
     if (thrownValue === SuspenseException) {
       // The fiber waits for the same one.
       getSuspendedThenable();
-      render.failure = {error: null, thenables: getThenablesUsedBeforeThrow()};
+      failureOfComponent = {
+        error: null,
+        thenables: getThenablesUsedBeforeThrow(),
+      };
     } else {
-      render.failure = {
+      failureOfComponent = {
         error:
           thrownValue === SuspenseActionException
             ? getSuspendedThenable()
@@ -282,12 +282,64 @@ function renderWork(
     work.actualDuration = work.selfBaseDuration = duration;
     excludeFromProfilerTimer(duration);
   }
-  if (render.children !== DidBailOut) {
+  if (children !== DidBailOut) {
     // React DevTools reads this flag.
     work.flags |= PerformedWork;
   }
+  return children;
+}
+
+function createEarlyRender(
+  work: Fiber,
+  children: any,
+  renderedLanes: Lanes,
+  change: number,
+  order: number,
+): EarlyRender {
+  const render: EarlyRender = {
+    children,
+    failure: failureOfComponent,
+    lanes: failureOfComponent === null ? work.lanes : NoLanes,
+    renderedLanes,
+    change,
+    order,
+    work,
+    isKept: false,
+  };
+  // It would keep the error or the promise in memory.
+  failureOfComponent = null;
   setEarlyRender(work, render);
   return render;
+}
+
+// Most updates commit right after they rendered. So what a component returned stays in
+// fields of its fiber that have no other use before it's a part of the tree, and there's only
+// an object for it if it has to wait. Then these fields get their own values.
+function keepInFiber(
+  work: Fiber,
+  children: any,
+  renderedLanes: Lanes,
+  change: number,
+): void {
+  work.deletions = children;
+  work.childLanes = renderedLanes;
+  work.subtreeFlags = change;
+}
+
+// This also gets a class that had an object already, if another render used its instance
+// during a pause. Then there are no children here, but nothing reads them: that render's
+// commit marks the component as changed, so it renders again.
+function takeOutOfFiber(permanent: Fiber, work: Fiber): void {
+  createEarlyRender(
+    work,
+    work.deletions,
+    work.childLanes,
+    work.subtreeFlags,
+    0,
+  );
+  work.deletions = null;
+  work.childLanes = permanent.childLanes;
+  work.subtreeFlags = NoFlags;
 }
 
 // Renders a component that an update adds. Returns null if there's more to do than to
@@ -322,7 +374,15 @@ export function mountEarly(
     fiber.tag = SimpleMemoComponent;
     fiber.type = __DEV__ ? resolveTypeForHotReloading(type) : type;
   }
-  const render = renderWork(null, fiber, renderLanes);
+  const order = mountCount++;
+  const change = lastChange;
+  const render = createEarlyRender(
+    fiber,
+    callComponent(null, fiber, renderLanes),
+    renderLanes,
+    change,
+    order,
+  );
   return isMountComplete(fiber, render) ? render : null;
 }
 
@@ -525,13 +585,22 @@ export function renderEarly(
   // For component stacks. It gets the real one if it needs its fiber.
   work.return = current.return;
   work.ref = nextRef;
-  renderWork(current, work, renderLanes);
+  const change = lastChange;
+  const children = callComponent(current, work, renderLanes);
+  if (failureOfComponent !== null) {
+    createEarlyRender(work, children, renderLanes, change, 0);
+  } else {
+    keepInFiber(work, children, renderLanes, change);
+  }
   return work;
 }
 
 // Called when it needs its fiber after all. The next time that it's compared, or when the
 // fiber begins, it finds what it rendered.
 export function connectEarlyWork(permanent: Fiber, work: Fiber): void {
+  if (getEarlyRender(work) === null) {
+    takeOutOfFiber(permanent, work);
+  }
   const previousWork = permanent.alternate;
   if (previousWork === work) {
     return;
@@ -602,15 +671,16 @@ export function needsFiberForEffects(work: Fiber): boolean {
 // Whether there's more to do than to move its state.
 export function needsFiberAfterRender(
   work: Fiber,
-  render: EarlyRender,
+  // Null if what it returned is still in the fiber.
+  render: EarlyRender | null,
 ): boolean {
   const permanent: Fiber = work.alternate as any;
   return (
-    render.failure !== null ||
+    (render !== null && render.failure !== null) ||
     // It scheduled a deferred render. What's around it has to know about that.
     removeLanes(
-      render.lanes,
-      removeLanes(permanent.lanes, render.renderedLanes),
+      render !== null ? render.lanes : work.lanes,
+      removeLanes(permanent.lanes, getRenderedLanes(work, render)),
     ) !== NoLanes ||
     needsFiberForEffects(work)
   );
@@ -668,8 +738,11 @@ export function commitEarlyRender(
     }
   }
   if (permanent.lanes !== NoLanes) {
-    const {renderedLanes} = getEarlyRender(work) as any;
-    finishLanes(permanent, renderedLanes, parentWithFiber);
+    finishLanes(
+      permanent,
+      getRenderedLanes(work, getEarlyRender(work)),
+      parentWithFiber,
+    );
   }
   if (work.tag === ClassComponent) {
     setEarlyRender(work, null);
@@ -680,6 +753,7 @@ export function commitEarlyRender(
   permanent.updateQueue = work.updateQueue;
   permanent.dependencies = work.dependencies;
   permanent.flags = work.flags;
+  work.deletions = null;
   work.type = type;
   work.memoizedProps = permanent.memoizedProps;
   work.memoizedState = memoizedState;

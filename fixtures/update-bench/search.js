@@ -54,6 +54,7 @@ const {
   findSmallest,
   describe,
 } = require('./src/compare-with-today');
+const {checkLoadedFiles} = require('./src/loaded-files');
 
 const FOLDER = path.join(__dirname, 'searches');
 const MISTAKES = path.join(FOLDER, 'mistakes');
@@ -69,14 +70,18 @@ const allNames = fs
   .filter(file => file.endsWith('.js') && file !== 'page.js')
   .map(file => path.basename(file, '.js'));
 
+function loadVersions(folders) {
+  return Promise.all(
+    folders.map((folder, i) => loadVersion('ab'[i], folder, IS_DEVELOPMENT))
+  );
+}
+
 // Runs a part of the apps of one search, in a process of its own.
 async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   // It needs jsdom, which only the processes that run apps have to load.
   const {runApp} = require('./searches/page');
   const search = require(path.join(FOLDER, name));
-  const [a, b] = await Promise.all(
-    folders.map((folder, i) => loadVersion('ab'[i], folder, IS_DEVELOPMENT))
-  );
+  const [a, b] = await loadVersions(folders);
   const results = [];
   if (isForToday) {
     for (const seed of seeds) {
@@ -102,6 +107,8 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   }
   const run = (version, seed) => {
     process.send({seed, version: version.name});
+    // For coverage.js.
+    globalThis.currentRandomApp = `${name} ${seed}`;
     return runApp(search, version, createRandom(seed), {
       ...options,
       isDocument: seed % 4 === 0,
@@ -216,6 +223,7 @@ function printWrong(results, shown) {
 
 async function compareBuilds(names, folders) {
   const start = Date.now();
+  checkLoadedFiles(await loadVersions(folders));
   const all = await runSearches(names, folders, getDefaultCount);
   const shown = Number(process.env.SHOW || 2);
   let hasFailed = false;

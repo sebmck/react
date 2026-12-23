@@ -847,6 +847,36 @@ describe('ReactDOMFormFields', () => {
     },
   );
 
+  it.each([true, false])(
+    'renders between two changes from before hydration (a click hydrates them: %s)',
+    async isHydratedByClick => {
+      function App() {
+        const [count, setCount] = React.useState(0);
+        const onChange = () => setCount(count + 1);
+        return (
+          <React.Suspense fallback="Loading">
+            <button id="button">{count}</button>
+            <input type="checkbox" id="first" onChange={onChange} />
+            <input type="checkbox" id="second" onChange={onChange} />
+          </React.Suspense>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      find('first').click();
+      find('second').click();
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+        if (isHydratedByClick) {
+          find('button').click();
+        }
+      });
+      expect(find('button').textContent).toBe('2');
+      expect(find('first').checked).toBe(true);
+      expect(find('second').checked).toBe(true);
+    },
+  );
+
   it.each(['input', 'checkbox', 'textarea', 'select'])(
     'keeps a change of a %s from before hydration if another field sets its state',
     async kind => {

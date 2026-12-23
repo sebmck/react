@@ -269,6 +269,18 @@ function flushSyncWorkAcrossRoots_impl(lanesToForceSync: Lanes | Lane) {
   isFlushingWork = false;
 }
 
+// Events that are replayed at the end of a commit are events of their own. So each of them
+// renders what it updated before the next one, also if something is being flushed right now.
+export function flushWorkDuring(replayEvents: () => void): void {
+  const wasFlushingWork = isFlushingWork;
+  isFlushingWork = false;
+  try {
+    replayEvents();
+  } finally {
+    isFlushingWork = wasFlushingWork;
+  }
+}
+
 // In Firefox, other tasks run while alert() or the debugger blocks the current one.
 // If that one is a render or commit, they can't do anything until it's finished.
 function shouldSkipTask(): boolean {

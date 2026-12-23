@@ -206,6 +206,13 @@ const classComponentUpdater = {
   },
 };
 
+// A PureComponent whose parent already compared its props, and found that they changed.
+let instanceWithChangedProps: any = null;
+
+export function setInstanceWithChangedProps(instance: any): void {
+  instanceWithChangedProps = instance;
+}
+
 function checkShouldComponentUpdate(
   workInProgress: Fiber,
   ctor: any,
@@ -250,7 +257,10 @@ function checkShouldComponentUpdate(
 
   if (ctor.prototype && ctor.prototype.isPureReactComponent) {
     return (
-      !shallowEqual(oldProps, newProps) || !shallowEqual(oldState, newState)
+      // With default props, they can be equal after all.
+      (instanceWithChangedProps === instance && !ctor.defaultProps) ||
+      !shallowEqual(oldProps, newProps) ||
+      !shallowEqual(oldState, newState)
     );
   }
 

@@ -355,7 +355,6 @@ let prevNodes: Array<any> = NONE;
 let nextNodes: Array<any> = NONE;
 let prevPosition: number = 0;
 let nextPosition: number = 0;
-let canAdd: boolean = false;
 
 // Returns the position after the children that start here.
 function getEnd(items: Array<any>, start: number): number {
@@ -443,8 +442,7 @@ function compareChildren(nextChildren: any): PlainStatus {
           // sure, because everything before that has the same key as before.
           (!isNew && !isGone && (hasKey(prevChild) || hasKey(nextChild))) ||
           (hasNode &&
-            (!canAdd ||
-              isArray(nextChild) ||
+            (isArray(nextChild) ||
               (__DEV__ && isList && needsWarning(nextChildren, nextChild))))
         ) {
           return PlainNeedsFibers;
@@ -672,7 +670,6 @@ export function comparePlainChildren(
   fiber: Fiber,
   nextChildren: any,
   canUpdate: boolean,
-  canAddChildren: boolean,
   // Returns null if this render already added a lot. Then it can go on with a fiber.
   getHostContextIfPossible: (fiber: Fiber, count: number) => HostContext | null,
 ): PlainStatus {
@@ -686,7 +683,6 @@ export function comparePlainChildren(
   prevItem = 0;
   listedItems = [];
   plainNodeCount = nodes.length;
-  canAdd = canAddChildren;
   // Without siblings, a text is a property of the element around it, and not a node.
   const status = isText(nextChildren)
     ? PlainNeedsFibers
@@ -760,10 +756,17 @@ export function commitPlainChildren(
   prevItem = nextItem = prevPosition = nextPosition = 0;
   isCommitting = true;
   updateChildren(fiber.stateNode, null as any, fiber);
-  const standIns = getKnownStandIns(before);
   if (before.nodes === after.nodes) {
     after.standIns = before.standIns;
-  } else if (standIns !== undefined) {
+  } else {
+    keepStandIns(before, after);
+  }
+}
+
+// In a function of its own, because it has a closure. That costs memory each time.
+function keepStandIns(before: PlainContent, after: PlainContent): void {
+  const standIns = getKnownStandIns(before);
+  if (standIns !== undefined) {
     // What stays keeps its own.
     const kept = createStandInList(
       after.nodes.map(node => standIns.fibers[before.nodes.indexOf(node)]),

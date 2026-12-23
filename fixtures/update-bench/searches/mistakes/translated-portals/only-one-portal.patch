@@ -1,0 +1,13 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+index 28fd71a5ba..f8f17de351 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+@@ -222,7 +222,7 @@ function getHostContainers(): Map<Element, Map<Fiber, boolean>> {
+   }
+   const found: Map<Element, Map<Fiber, boolean>> = new Map();
+   hostContainers = found;
+-  if (hasPortals) {
++  if (false) {
+     forEachContainer(target => {
+       const root = getInstanceFromNode(target as any);
+       if (root !== null && root.tag === HostRoot) {

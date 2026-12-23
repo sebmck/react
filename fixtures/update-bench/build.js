@@ -31,6 +31,7 @@ const CHANNEL = process.env.CHANNEL ?? 'experimental';
 const IS_FAST = process.env.FAST === '1';
 // This file is in a build that's only for checking behavior.
 const FAST_BUILD_MARKER = 'not-for-benchmarks';
+const COMMIT_FILE = 'commit';
 const IS_COMPLETE = process.env.COMPLETE === '1';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
@@ -117,22 +118,24 @@ function hasJava() {
   return spawnSync('java', ['-version']).status === 0;
 }
 
-// Calls `callback` with a temporary copy of the repository, that has everything to
-// build or test it.
+// Puts a copy of the repository into an empty folder, with everything to build or test it.
+function createCopy(folder, commit) {
+  copySource(folder, commit);
+  for (const patch of (process.env.PATCHES || '').split(',').filter(Boolean)) {
+    execFileSync('git', ['apply', path.resolve(patch)], {cwd: folder});
+  }
+  linkPackages(
+    path.join(REPOSITORY, 'node_modules'),
+    path.join(folder, 'node_modules')
+  );
+  addMissingPackages(folder);
+}
+
+// Calls `callback` with a copy that's gone after it.
 function withCopy(commit, callback) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-copy-'));
   try {
-    copySource(folder, commit);
-    for (const patch of (process.env.PATCHES || '')
-      .split(',')
-      .filter(Boolean)) {
-      execFileSync('git', ['apply', path.resolve(patch)], {cwd: folder});
-    }
-    linkPackages(
-      path.join(REPOSITORY, 'node_modules'),
-      path.join(folder, 'node_modules')
-    );
-    addMissingPackages(folder);
+    createCopy(folder, commit);
     return callback(folder);
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});
@@ -201,6 +204,16 @@ function main() {
       if (IS_FAST) {
         fs.writeFileSync(path.join(resultFolder, FAST_BUILD_MARKER), '');
       }
+      // So that a number says which version it's from.
+      const version = execFileSync(
+        'git',
+        ['rev-parse', '--verify', `${commit ?? 'HEAD'}^{commit}`],
+        {cwd: REPOSITORY, encoding: 'utf8'}
+      ).trim();
+      fs.writeFileSync(
+        path.join(resultFolder, COMMIT_FILE),
+        commit === undefined ? `${version} with changes` : version
+      );
     }
   );
 }
@@ -210,9 +223,11 @@ if (require.main === module) {
 }
 
 module.exports = {
+  COMMIT_FILE,
   FAST_BUILD_MARKER,
   REPOSITORY,
   linkPackages,
+  createCopy,
   withCopy,
   buildInCopy,
 };

@@ -8,24 +8,32 @@
 
 /* eslint-disable no-new-func */
 
-const {joinFunctionsIn} = require('../plugins/join-functions-plugin');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const {
+  joinFunctions,
+  joinFunctionsIn,
+  getAddedCharacters,
+} = require('../plugins/join-functions-plugin');
 
-// Joins all functions that can be joined.
+// Joins all functions that can be joined, or only the shortest ones.
 function join(code, maxAddedCharacters = Infinity) {
   const functions = code.split(/^(?=function )/m).filter(it => it !== '\n');
-  const mostUpdates = {};
+  const updates = {};
   functions.forEach(text => {
     const [, name] = /^function (\w+)/.exec(text) ?? [];
-    mostUpdates[name] = Array.from(
+    updates[name] = Array.from(
       text.replace(/^function \w+/, '').matchAll(/(\w+)\(/g),
       ([, called]) => called
     );
   });
-  return joinFunctionsIn(
-    code,
-    {mostUpdates, someUpdates: {}, joined: []},
-    maxAddedCharacters
-  ).code;
+  let total = 0;
+  const joined = Array.from(getAddedCharacters(code, updates))
+    .sort((a, b) => a[1] - b[1])
+    .filter(([, added]) => (total += added) <= maxAddedCharacters)
+    .map(([name]) => name);
+  return joinFunctionsIn(code, {updates, joined}).code;
 }
 
 function run(code) {
@@ -106,6 +114,21 @@ function get(value) {
   return value;
 }`);
     expect(countCalls(joined, 'get')).toBe(0);
+  });
+
+  it('does not make a RegExp again each time a function uses it', () => {
+    expectSameResult(`
+function main(a, b) {
+  const count = countMatches(/a/g, 'abaca');
+  return count;
+}
+function countMatches(expression, text) {
+  let count = 0;
+  while (isOn() && expression.exec(text) !== null) {
+    count++;
+  }
+  return count;
+}`);
   });
 
   it('evaluates each argument once, also if it is not used', () => {
@@ -271,54 +294,91 @@ function even(n) {
 function odd(n) {
   return n === 0 ? false : even(n - 1);
 }`;
-    const joined = joinFunctionsIn(
-      code,
-      {
-        mostUpdates: {even: ['odd'], odd: ['even']},
-        someUpdates: {},
-        joined: [],
-      },
-      Infinity
-    ).code;
+    const joined = joinFunctionsIn(code, {
+      updates: {even: ['odd'], odd: ['even']},
+      joined: ['even', 'odd'],
+    }).code;
     expect(countCalls(joined, 'even')).toBe(1);
     expect(countCalls(joined, 'odd')).toBe(1);
   });
 
-  it('ignores names that do not exist anymore', () => {
-    const joined = joinFunctionsIn(
-      'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}',
-      {
-        mostUpdates: {a: ['gone', 'b'], gone: ['b']},
-        someUpdates: {old: ['a']},
-        joined: ['gone', 'b'],
-      },
-      Infinity
-    ).code;
-    expect(countCalls(joined, 'b')).toBe(0);
+  it('ignores calls that do not exist anymore', () => {
+    const {code} = joinFunctions({
+      updates: {a: ['gone', 'b'], gone: ['b'], old: ['a']},
+      joined: ['b'],
+    }).renderChunk(
+      'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}'
+    );
+    expect(countCalls(code, 'b')).toBe(0);
+  });
+
+  it('stops if something that was joined before is not joined anywhere', () => {
+    const plugin = joinFunctions({updates: {a: ['b']}, joined: ['b']});
+    const b = 'function b() {\n  return 1;\n}';
+    // It has another name.
+    expect(() =>
+      plugin.renderChunk(
+        'function a() {\n  return c();\n}\nfunction c() {\n  return 1;\n}'
+      )
+    ).toThrow("there's no function with that name anymore");
+    // So does the one that calls it.
+    expect(() =>
+      plugin.renderChunk(`function c() {\n  return b();\n}\n${b}`)
+    ).toThrow('none of the functions in `updates` calls it anymore');
+    // Another function came in between.
+    expect(() =>
+      plugin.renderChunk(
+        `function a() {\n  return c();\n}\nfunction c() {\n  return b();\n}\n${b}`
+      )
+    ).toThrow('yarn start-functions');
+    // It isn't a declaration anymore.
+    expect(() =>
+      plugin.renderChunk('function a() {\n  return b();\n}\nconst b = () => 1;')
+    ).toThrow("there's no function with that name anymore");
+  });
+
+  it('uses another list, so that making one never changes ours', () => {
+    const file = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'join-functions-')),
+      'list.json'
+    );
+    fs.writeFileSync(
+      file,
+      JSON.stringify({start: [], updates: {a: ['b']}, joined: ['b']})
+    );
+    process.env.START_FUNCTIONS = file;
+    try {
+      jest.resetModules();
+      const {code} = require('../plugins/join-functions-plugin')
+        .joinFunctions()
+        .renderChunk(
+          'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}'
+        );
+      expect(countCalls(code, 'b')).toBe(0);
+    } finally {
+      delete process.env.START_FUNCTIONS;
+      fs.rmSync(path.dirname(file), {recursive: true});
+    }
   });
 
   it('stops if something that was joined before cannot be joined anymore', () => {
     const list = {
-      mostUpdates: {a: ['b']},
-      someUpdates: {},
+      updates: {a: ['b']},
       joined: ['b'],
     };
     const joinWith = text =>
-      joinFunctionsIn(
-        `function a() {\n  return b(1);\n}\n${text}`,
-        list,
-        Infinity
-      );
-    expect(joinWith('function b(value) {\n  return value;\n}').joined).toEqual([
-      'b',
-    ]);
+      joinFunctions(list).renderChunk(
+        `function a() {\n  return b(1);\n}\n${text}`
+      ).code;
+    const joined = joinWith('function b(value) {\n  return value;\n}');
+    expect(countCalls(joined, 'b')).toBe(0);
     expect(() =>
       joinWith('function b(value) {\n  return () => value;\n}')
     ).toThrow('there is another function in it');
     expect(() =>
       joinWith('function b(value) {\n  return value ? a() : 1;\n}')
     ).not.toThrow();
-    list.mostUpdates.b = ['a'];
+    list.updates.b = ['a'];
     expect(() =>
       joinWith('function b(value) {\n  return value ? a() : 1;\n}')
     ).toThrow('it can call itself');

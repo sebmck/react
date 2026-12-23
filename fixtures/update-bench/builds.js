@@ -4,9 +4,29 @@ const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 const playwright = require('playwright');
-const {FAST_BUILD_MARKER} = require('./build');
+const {COMMIT_FILE, FAST_BUILD_MARKER} = require('./build');
+const {getLoadedFiles} = require('./src/loaded-files');
 
 const PACKAGES = ['react', 'react-dom', 'scheduler'];
+
+// Which commit a build is from, or null. The packages of a release have it in their version.
+function findCommit(root) {
+  const file = path.join(root, COMMIT_FILE);
+  if (fs.existsSync(file)) {
+    return fs.readFileSync(file, 'utf8');
+  }
+  const client = path.join(
+    root,
+    'react-dom/cjs/react-dom-client.production.js'
+  );
+  return (
+    (fs.existsSync(client) &&
+      fs
+        .readFileSync(client, 'utf8')
+        .match(/["']\d+\.\d+\.\d+[^"']*[+-]([0-9a-f]{10})["'-]/)?.[1]) ||
+    null
+  );
+}
 
 // Each argument is a folder that has react, react-dom and scheduler in it.
 function findBuilds(folders, {allowFastBuilds = false} = {}) {
@@ -27,7 +47,7 @@ function findBuilds(folders, {allowFastBuilds = false} = {}) {
       );
       process.exit(2);
     }
-    return {name: path.basename(given), root};
+    return {name: path.basename(given), root, commit: findCommit(root)};
   });
 }
 
@@ -79,6 +99,7 @@ async function bundleWithBuild(build, file, options) {
     entryPoints: [path.join(__dirname, file)],
     bundle: true,
     write: false,
+    metafile: true,
     format: 'iife',
     banner: STRICT,
     jsx: 'automatic',
@@ -106,7 +127,9 @@ async function bundleWithBuild(build, file, options) {
       },
     ],
   });
-  return result.outputFiles[0];
+  const bundle = result.outputFiles[0];
+  bundle.files = getLoadedFiles(result.metafile, build.root);
+  return bundle;
 }
 
 // Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this
@@ -238,8 +261,39 @@ const UNCLEAR =
 
 const savedRuns = {};
 
-// With JSON=<file>, the benchmarks also write down each run, for each build.
+function addToResults(label, builds, runs) {
+  const script = path.basename(process.argv[1], '.js');
+  const browserName = process.env.BROWSER || 'chromium';
+  const result = {
+    script,
+    browser: browserName === 'chrome' ? 'chromium' : browserName,
+    builds: builds.map(({name, root, commit}) => ({name, root, commit})),
+    runs: {},
+  };
+  fs.mkdirSync(process.env.RESULTS, {recursive: true});
+  const file = path.join(
+    process.env.RESULTS,
+    `${script}-${result.browser}.json`
+  );
+  if (fs.existsSync(file)) {
+    // Another part of the cases, or the same ones with a slower processor.
+    const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (JSON.stringify(before.builds) === JSON.stringify(result.builds)) {
+      result.runs = before.runs;
+    }
+  }
+  result.runs[label] = Object.fromEntries(
+    builds.map((build, i) => [build.name, runs[i]])
+  );
+  fs.writeFileSync(file, JSON.stringify(result, null, 2) + '\n');
+}
+
+// With JSON=<file>, the benchmarks also write down each run, for each build. RESULTS=<folder>
+// does that too, in a file for each benchmark and browser, for check-numbers.js.
 function saveRuns(label, builds, runs) {
+  if (process.env.RESULTS !== undefined) {
+    addToResults(label, builds, runs);
+  }
   if (process.env.JSON === undefined) {
     return;
   }

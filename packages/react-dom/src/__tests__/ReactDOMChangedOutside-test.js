@@ -331,6 +331,327 @@ describe('ReactDOMChangedOutside', () => {
     expect(observer.takeRecords()).toEqual([]);
   });
 
+  ['Chrome', 'Edge', 'Firefox'].forEach(name => {
+    it(`keeps the texts of two portals that ${name} translated together`, async () => {
+      const target = document.createElement('div');
+      const Portal = ({text}) => ReactDOM.createPortal([text, '!'], target);
+      const otherRoot = ReactDOMClient.createRoot(document.createElement('p'));
+      const App = ({text}) => (
+        <>
+          <Portal text={text} />
+          <Portal text="two" />
+        </>
+      );
+      await render(<App text="one" />);
+      await act(() => otherRoot.render(<Portal text="three" />));
+      const getTarget = () => target.textContent.replace(/[[\]]/g, '');
+      translators[name](target);
+      await render(<App text="1" />);
+      expect(getTarget()).toBe('1!two!three!');
+      translators[name](target);
+      await act(() => otherRoot.render(<Portal text="3" />));
+      expect(getTarget()).toBe('1!two!3!');
+      translators[name](target);
+      // Only the first one goes.
+      await render(<Portal key="other" text="two" />);
+      expect(getTarget().split('!').sort()).toEqual(['', '3', 'two']);
+      if (name !== 'Firefox') {
+        // That one leaves nothing that tells its translation from a bug.
+        expect(errors).toEqual([]);
+      }
+      await act(() => otherRoot.unmount());
+    });
+
+    // A hidden text is empty, so it isn't translated.
+    it(`shows and hides texts next to one that ${name} translated`, async () => {
+      const App = ({isShown, count}) => (
+        <p>
+          <React.Activity mode={isShown ? 'visible' : 'hidden'}>
+            {Array.from({length: 12}, (_, i) => i + ' ')}
+            <b>bold</b>
+          </React.Activity>
+          {'count '}
+          {count}
+          <i>!</i>
+        </p>
+      );
+      const getVisible = () =>
+        Array.from(container.firstChild.childNodes, node =>
+          node.style && node.style.display === 'none' ? '' : node.textContent,
+        )
+          .join('')
+          .replace(/[[\]]/g, '');
+      const all = '0 1 2 3 4 5 6 7 8 9 10 11 bold';
+      await render(<App isShown={false} count={0} />);
+      for (let i = 1; i < 5; i++) {
+        translators[name](container);
+        const isShown = i % 2 === 1;
+        await render(<App isShown={isShown} count={i} />);
+        expect(getVisible()).toBe((isShown ? all : '') + 'count ' + i + '!');
+      }
+    });
+  });
+
+  it('shows and hides texts that Firefox used for another one', async () => {
+    const App = ({isShown}) => (
+      <p>
+        <React.Activity mode={isShown ? 'visible' : 'hidden'}>
+          {'some '}
+          {'text '}
+          <b>bold</b>
+        </React.Activity>
+        {'other '}
+        {'text'}
+      </p>
+    );
+    const getVisible = () => {
+      const bold = container.querySelector('b');
+      return bold.style.display === 'none'
+        ? getText().replace('bold', '')
+        : getText();
+    };
+    await render(<App isShown={false} />);
+    translators.Firefox(container);
+    // The translation of the other two is in a hidden text now.
+    await render(<App isShown={true} />);
+    expect(getVisible()).toBe('some text boldother text');
+    await render(<App isShown={false} />);
+    translators.Firefox(container);
+    await render(<App isShown={true} />);
+    translators.Firefox(container);
+    await render(<App isShown={false} />);
+    expect(getVisible()).toBe('other text');
+  });
+
+  ['Chrome', 'Edge'].forEach(name => {
+    it(`shows its own texts again next to a translation of ${name}`, async () => {
+      const target = document.createElement('div');
+      const Portal = ({text}) => ReactDOM.createPortal(text, target);
+      const App = ({text}) => (
+        <>
+          <Portal text={text} />
+          <Portal text={<i>between</i>} />
+          <Portal text="other" />
+          <p>
+            {text}
+            <b>bold</b>
+            {'own '}
+            <u>line</u>
+            {'text'}
+          </p>
+        </>
+      );
+      await render(<App text="one" />);
+      const other = target.lastChild;
+      const own = container.querySelector('p').childNodes[2];
+      other.nodeValue = 'changed';
+      own.nodeValue = 'my ';
+      // Only the first text is translated.
+      const first = document.createElement('div');
+      first.append(target.firstChild);
+      translators[name](first);
+      target.prepend(...first.childNodes);
+      await render(<App text="two" />);
+      // It can't always tell what the page changed from a translation, so it never keeps that.
+      expect(target.textContent).toBe('twobetweenother');
+      // There's no translation in this one, but React found one before.
+      container.querySelector('p').lastChild.nodeValue = 'words';
+      await render(<App text="three" />);
+      expect(container.textContent).toBe('threeboldmy linewords');
+    });
+  });
+
+  ['Chrome', 'Edge'].forEach(name => {
+    it(`updates all texts after an inserted element found a translation of ${name}`, async () => {
+      const App = ({isOpen, count}) => (
+        <>
+          <p>
+            {isOpen ? <b>new</b> : null}
+            {Array.from({length: 12}, (_, i) => [
+              <i key={'i' + i} />,
+              i + ':' + count + ' ',
+            ])}
+          </p>
+          <p>
+            <u />
+            {'last ' + count}
+          </p>
+        </>
+      );
+      const Lead = ({isOpen, count}) => (
+        <>
+          <div>
+            {isOpen ? <b>new</b> : null}
+            {'lead'}
+          </div>
+          <App isOpen={false} count={count} />
+        </>
+      );
+      await render(<Lead isOpen={false} count={0} />);
+      const [first, second] = container.querySelectorAll('p');
+      translators[name](container.querySelector('div'));
+      translators[name](second);
+      await render(<Lead isOpen={true} count={0} />);
+      expect(container.querySelector('div').textContent).toBe('newlead');
+      await render(<Lead isOpen={true} count={1} />);
+      expect(first.textContent).toContain('11:1');
+      expect(second.textContent).toBe('last 1');
+    });
+  });
+
+  it('keeps the order of portals in one container, whatever is missing', async () => {
+    const random = (
+      seed => n =>
+        (seed = (seed * 48271) % 2147483647) % n
+    )(7);
+    for (let round = 0; round < 300; round++) {
+      const target = document.createElement('div');
+      const count = 1 + random(3);
+      const make = () =>
+        Array.from({length: count}, () =>
+          Array.from({length: 1 + random(4)}, (_, i) =>
+            random(2) ? 't' + random(9) + ' ' : <i key={i}>e{random(9)}</i>,
+          ),
+        );
+      const App = ({parts}) =>
+        parts.map((part, i) => ReactDOM.createPortal(part, target, String(i)));
+      const testRoot = ReactDOMClient.createRoot(document.createElement('div'));
+      let parts = make();
+      await act(() => testRoot.render(<App parts={parts} />));
+      const foreign = document.createElement('hr');
+      if (random(2)) {
+        target.insertBefore(
+          foreign,
+          target.childNodes[random(target.childNodes.length + 1)] || null,
+        );
+      }
+      const texts = Array.from(target.childNodes).filter(n => n.nodeType === 3);
+      texts.forEach(text => {
+        if (random(2)) {
+          const font = document.createElement('font');
+          font.style.verticalAlign = 'inherit';
+          font.textContent = 'x';
+          text.replaceWith(font);
+        }
+      });
+      const hadFont = target.querySelector('font') !== null;
+      parts = parts.map(part =>
+        part.map((item, i) =>
+          typeof item === 'string' ? 'n' + random(9) + ' ' : item,
+        ),
+      );
+      await act(() => testRoot.render(<App parts={parts} />));
+      foreign.remove();
+      const expected = parts
+        .map(part =>
+          part
+            .map(item =>
+              typeof item === 'string' ? item : 'e' + item.props.children[1],
+            )
+            .join(''),
+        )
+        .join('');
+      if (hadFont && target.textContent !== expected) {
+        throw new Error(
+          'round ' +
+            round +
+            ': ' +
+            target.innerHTML +
+            ' instead of ' +
+            expected,
+        );
+      }
+      await act(() => testRoot.unmount());
+    }
+  });
+
+  it('repairs a container once if many portals in it change', async () => {
+    const target = document.createElement('div');
+    const App = ({count}) =>
+      Array.from({length: 50}, (_, i) =>
+        ReactDOM.createPortal([count, ' tip'], target, String(i)),
+      );
+    await render(<App count={0} />);
+    translators.Edge(target);
+    const {get} = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes');
+    let reads = 0;
+    Object.defineProperty(target, 'childNodes', {
+      get() {
+        reads++;
+        return get.call(this);
+      },
+    });
+    await render(<App count={1} />);
+    expect(reads).toBe(1);
+    expect(target.textContent).toBe('1 tip'.repeat(50));
+  });
+
+  it('looks for portals once if many containers change', async () => {
+    const count = 40;
+    const targets = Array.from({length: count}, () =>
+      document.createElement('div'),
+    );
+    const App = ({text}) =>
+      targets.map((target, i) =>
+        ReactDOM.createPortal([text, ' tip'], target, String(i)),
+      );
+    await render(<App text="one" />);
+    targets.forEach(target => translators.Edge(target));
+    // To find the roots, React asks for the target of each reference to a container.
+    const deref = jest.spyOn(WeakRef.prototype, 'deref');
+    await render(<App text="two" />);
+    const reads = deref.mock.calls.length;
+    deref.mockRestore();
+    expect(targets.map(target => target.textContent)).toEqual(
+      Array(count).fill('two tip'),
+    );
+    // That's once for each container, and one for the root.
+    expect(reads).toBe(count + 1);
+  });
+
+  it('updates a text that Edge translated if others show and hide at once', async () => {
+    const never = new Promise(() => {});
+    const Loads = ({isLoading}) => (isLoading ? React.use(never) : null);
+    const App = ({isShown}) => (
+      <p>
+        <React.Activity mode={isShown ? 'visible' : 'hidden'}>
+          <Suspense fallback="Loading ">
+            {Array.from({length: 12}, (_, i) => i + ' ')}
+            <Loads isLoading={isShown} />
+          </Suspense>
+        </React.Activity>
+        <b>
+          {String(isShown)} {'text'}
+        </b>
+      </p>
+    );
+    await render(<App isShown={false} />);
+    translators.Edge(container);
+    await render(<App isShown={true} />);
+    expect(getText()).toBe('Loading true text');
+  });
+
+  it('updates a text that Edge translated after many that are new', async () => {
+    const App = ({count, rows}) => (
+      <div>
+        {Array.from({length: rows}, (_, i) => (
+          <p key={i}>
+            {count} {'row'}
+          </p>
+        ))}
+        <footer>
+          {count} {'rows'}
+        </footer>
+      </div>
+    );
+    await render(<App count={0} rows={0} />);
+    translators.Edge(container);
+    await render(<App count={1} rows={20} />);
+    translators.Edge(container.querySelector('footer'));
+    await render(<App count={2} rows={20} />);
+    expect(getText()).toBe('2 row'.repeat(20) + '2 rows');
+  });
+
   it('keeps a boundary together that is not hydrated yet', async () => {
     let isLoading = false;
     const never = new Promise(() => {});

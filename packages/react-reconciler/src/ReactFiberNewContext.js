@@ -63,11 +63,7 @@ if (__DEV__) {
   rendererSigil = {};
 }
 
-// The component that rendered last. It still reads contexts for a generator in its children, or
-// for the compare function of `memo` and the init function of `lazy`. This is in an object
-// that's new for each render, because V8 has to remember each pointer from something old, like
-// this file, to something new. There's one of these for each component.
-let reader: {fiber: Fiber | null} = {fiber: null};
+let currentlyRenderingFiber: Fiber | null = null;
 let lastContextDependency: ContextDependency<mixed> | null = null;
 
 let isDisallowedContextReadInDEV: boolean = false;
@@ -75,7 +71,7 @@ let isDisallowedContextReadInDEV: boolean = false;
 export function resetContextDependencies(): void {
   // This is called right before React yields execution, to ensure `readContext`
   // cannot be called outside the render phase.
-  reader = {fiber: null};
+  currentlyRenderingFiber = null;
   lastContextDependency = null;
   if (__DEV__) {
     isDisallowedContextReadInDEV = false;
@@ -520,7 +516,15 @@ export function prepareToReadContext(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): void {
-  reader.fiber = workInProgress;
+  currentlyRenderingFiber = workInProgress;
+  lastContextDependency = null;
+  workInProgress.dependencies = null;
+}
+
+// The same for a component with hooks. Those know which one renders, so this doesn't have to
+// remember it as well.
+export function prepareHooksToReadContext(workInProgress: Fiber): void {
+  currentlyRenderingFiber = null;
   lastContextDependency = null;
   workInProgress.dependencies = null;
 }
@@ -534,7 +538,21 @@ export function continueToReadContext(component: Fiber): void {
     lastContextDependency = dependency;
     dependency = dependency.next;
   }
-  reader.fiber = component;
+  currentlyRenderingFiber = component;
+}
+
+export function readContextOfHooks<T>(
+  // Null if it's a class that renders.
+  component: Fiber | null,
+  context: ReactContext<T>,
+): T {
+  if (__DEV__) {
+    warnIfReadIsDisallowed();
+  }
+  return readContextForConsumer(
+    component !== null ? component : currentlyRenderingFiber,
+    context,
+  );
 }
 
 function warnIfReadIsDisallowed(): void {
@@ -556,7 +574,7 @@ export function readContext<T>(context: ReactContext<T>): T {
   if (__DEV__) {
     warnIfReadIsDisallowed();
   }
-  return readContextForConsumer(reader.fiber, context);
+  return readContextForConsumer(currentlyRenderingFiber, context);
 }
 
 // Reads a context that is used as a child.

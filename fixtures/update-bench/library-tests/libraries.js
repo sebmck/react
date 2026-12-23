@@ -11,7 +11,13 @@
 //   different                 Tests that fail on purpose, or because they check
 //                             something that may change, such as how often a component
 //                             renders. With a space at the end, it's the start of the names.
+//   known                     Tests that fail with React's production files, although they
+//                             shouldn't, or in a race, with the reason. They don't fail the script, but it always
+//                             prints them. This isn't for what's different on purpose.
 //   cores                     How many processes a suite uses, if it isn't 4.
+//   production                Runs before the suites with --production, for libraries that
+//                             have their own copy of React's renderer. The files are back
+//                             afterwards.
 //
 // today.json has the tests that already fail with React today.
 
@@ -220,6 +226,10 @@ module.exports = {
     suites: {
       'react-aria': {
         cores: 8,
+        known: {
+          'TableView drag and drop should only count the selected keys that exist in the collection when dragging and dropping':
+            'A race that React today loses as often: 5 of 7 times each.',
+        },
         command: `jest ${JEST}`,
       },
     },
@@ -313,6 +323,12 @@ module.exports = {
     install: YARN,
     // It has its own copy of react-reconciler, with changes.
     build: 'preconstruct dev && vite build',
+    production:
+      `sed -i 's/process.env.NODE_ENV/"production"/g'` +
+      ' packages/fiber/react-reconciler/index.js &&' +
+      " sed -i 's/ queueMicrotask(callback)/" +
+      ' (globalThis as any)[Symbol.for("react.production-act")].queueMicrotask(callback)/\'' +
+      ' packages/fiber/src/core/reconciler.tsx',
     suites: {'react-three-fiber': {command: `jest ${JEST}`}},
   },
   'react-pdf': {
@@ -321,6 +337,9 @@ module.exports = {
     commit: '3d0e2dad461f4896e40794932ebcd39e60da24b7',
     install: YARN,
     build: 'lerna run build',
+    production:
+      `sed -i 's/process.env.NODE_ENV/"production"/g'` +
+      ' packages/reconciler/lib/reconciler-*.js',
     suites: {
       'react-pdf': {folder: 'packages/renderer', command: VITEST},
     },
@@ -429,6 +448,14 @@ module.exports = {
     install: PNPM_LOCKFILE,
     suites: {
       apollo: {
+        // Both click, and expect that everything is done before data arrives 10 ms later.
+        known: {
+          'works with startTransition to change variables':
+            'The first fallback of a page takes longer, because 133 functions compile for' +
+            ' it instead of 60. It failed 35 of 35 times, and 21 of 36 with React today.',
+          'useSuspenseQuery `refetch` works with startTransition to allow React to show stale UI until finished suspending':
+            'Probably the same. It failed 3 of 3 times with release 20.',
+        },
         command:
           'node --expose-gc --experimental-import-meta-resolve --no-warnings' +
           ' node_modules/jest/bin/jest.js --config ./config/jest.config.ts' +

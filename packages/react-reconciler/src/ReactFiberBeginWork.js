@@ -7,6 +7,7 @@
  * @flow
  */
 
+import forgetStack from 'shared/forgetStack';
 import type {
   ReactConsumerType,
   ReactContext,
@@ -226,11 +227,13 @@ import {
   propagateParentContextChangesToDeferredTree,
   checkIfContextChanged,
   readContext,
+  prepareHooksToReadContext,
   continueToReadContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
 } from './ReactFiberNewContext';
 import {
+  forgetRenderedComponent,
   getPropsWithoutRef,
   keepPropsWithoutRef,
   renderWithHooks,
@@ -298,10 +301,12 @@ import {resolveLazy} from './ReactFiberThenable';
 
 // A special exception that's used to unwind the stack when an update flows
 // into a dehydrated boundary.
-export const SelectiveHydrationException: mixed = new Error(
-  "This is not a real error. It's an implementation detail of React's " +
-    "selective hydration feature. If this leaks into userspace, it's a bug in " +
-    'React. Please file an issue.',
+export const SelectiveHydrationException: mixed = forgetStack(
+  new Error(
+    "This is not a real error. It's an implementation detail of React's " +
+      "selective hydration feature. If this leaks into userspace, it's a bug in " +
+      'React. Please file an issue.',
+  ),
 );
 
 let didReceiveUpdate: boolean = false;
@@ -452,7 +457,7 @@ export function renderForwardRef(
     'ref' in nextProps ? getPropsWithoutRef(current, nextProps) : nextProps;
 
   // The rest is a fork of updateFunctionComponent
-  prepareToReadContext(workInProgress, renderLanes);
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1238,6 +1243,7 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
   if (early.failure !== null) {
     throw early.failure.error;
   }
+  forgetRenderedComponent();
   continueToReadContext(workInProgress);
   workInProgress.lanes = early.lanes;
   const current = workInProgress.alternate;
@@ -1255,7 +1261,7 @@ export function renderFunctionComponent(
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  prepareToReadContext(workInProgress, renderLanes);
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1363,7 +1369,7 @@ export function replayFunctionComponent(
   // after its data resolves. It's a simplified version of
   // updateFunctionComponent that reuses the hooks from the previous attempt.
 
-  prepareToReadContext(workInProgress, renderLanes);
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1503,6 +1509,7 @@ export function renderClassComponent(
   renderLanes: Lanes,
 ): any {
   const nextProps = resolveClassComponentProps(Component, unresolvedProps);
+  forgetRenderedComponent();
   prepareToReadContext(workInProgress, renderLanes);
   let shouldUpdate = true;
   if (workInProgress.stateNode === null) {
@@ -1801,7 +1808,6 @@ function updateHostComponent(
       nextProps.children,
       // It clones what changed.
       !isGestureRender(renderLanes),
-      true,
       getHostContext,
     );
     if (status !== PlainNeedsFibers) {
@@ -2727,8 +2733,9 @@ export function updateDehydratedBoundary(
       } else if (isPending) {
         // The rest of its HTML is on the way, so it's as if it had suspended. Rendering it
         // here would most likely suspend too, and be done after the server. If the server
-        // fails, it says so, and this becomes a fallback. The callback waits for either.
-        workInProgress.flags |= DidCapture | Callback;
+        // fails, it says so, and this becomes a fallback. The callback waits for either. The
+        // update is there because it's added in the mutation phase.
+        workInProgress.flags |= DidCapture | Callback | Update;
         workInProgress.child = current.child;
         return null;
       } else {
@@ -3349,6 +3356,7 @@ export function renderContextConsumer(
     }
   }
 
+  forgetRenderedComponent();
   prepareToReadContext(workInProgress, renderLanes);
   const newValue = readContext(context);
   if (enableSchedulingProfiler) {

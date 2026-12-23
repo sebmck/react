@@ -1,0 +1,10 @@
+{
+  "size: *": "The size is the same in each browser",
+  "memory: *, in firefox": "Only Chromium says how much memory a page needs",
+  "memory: *, in webkit": "Only Chromium says how much memory a page needs",
+  "scenarios: *, CPU *, in firefox": "Only Chromium can have a slower processor",
+  "scenarios: *, CPU *, in webkit": "Only Chromium can have a slower processor",
+  "scenarios: *, painted, in webkit": "WebKit always waits for the next frame of a screen, so this says nothing about the page",
+  "scenarios: Server*, in firefox": "A server has no browser",
+  "scenarios: Server*, in webkit": "A server has no browser"
+}

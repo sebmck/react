@@ -2278,6 +2278,94 @@ describe('ReactDOMEarlyRender', () => {
     }
   });
 
+  it('has nothing to do for a PureComponent with equal props', async () => {
+    const previousHook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const updated = [];
+    let renderer;
+    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject(internals) {
+        renderer = internals;
+        return 1;
+      },
+      onCommitFiberRoot(id, fiberRoot) {
+        renderer.forEachDirectUpdate(fiberRoot.current, fiber => {
+          updated.push(
+            typeof fiber.type === 'string' ? fiber.type : fiber.type.name,
+          );
+        });
+      },
+      onCommitFiberUnmount() {},
+      onPostCommitFiberRoot() {},
+    };
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactDOMClient = require('react-dom/client');
+      act = require('internal-test-utils').act;
+      root = ReactDOMClient.createRoot(container);
+      class Row extends React.PureComponent {
+        render() {
+          return <li>{this.props.text}</li>;
+        }
+      }
+      await mount(
+        changed => (
+          <ul>
+            {['a', 'b', 'c'].map(text => (
+              <Row key={text} text={text === changed ? 'changed' : text} />
+            ))}
+          </ul>
+        ),
+        null,
+      );
+      // Each row that's in here had a fiber and an entry in the list, so a long list has
+      // a lot of garbage in each update.
+      await act(() => setApp('b'));
+      expect(updated).toEqual(['li', 'Row', 'ul', 'App']);
+      expect(container.innerHTML).toBe(
+        '<ul><li>a</li><li>changed</li><li>c</li></ul>',
+      );
+    } finally {
+      if (previousHook === undefined) {
+        delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+      } else {
+        global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
+      }
+    }
+  });
+
+  it('shows an update of a PureComponent next to something that waits', async () => {
+    const {flushSync} = require('react-dom');
+    const waits = new Promise(() => {});
+    const Waits = ({value}) => (value === 0 ? 'ready' : React.use(waits));
+    let row;
+    class Row extends React.PureComponent {
+      state = {count: 0};
+      render() {
+        row = this;
+        return <b>{this.state.count}</b>;
+      }
+    }
+    await mount(
+      value => (
+        <div>
+          <Waits value={value} />
+          <Row />
+        </div>
+      ),
+      0,
+    );
+    expect(container.textContent).toBe('ready0');
+    await act(async () => {
+      flushSync(() => setApp(1));
+      await null;
+      await null;
+      row.setState({count: 1});
+    });
+    expect(container.textContent).toBe('ready1');
+  });
+
   it('updates random apps to what a new root renders', async () => {
     const Context = React.createContext(0);
     const Plain = ({node}) => create(node);
@@ -2699,5 +2787,85 @@ describe('ReactDOMEarlyRender', () => {
     }
     expect(container.textContent).toBe('30 2 1');
     expect(renders).toBe(0);
+  });
+
+  // Like a request that starts while a component renders. React today starts such a component
+  // again, so this may show the row of another try. But it must not show one that got an
+  // update without that update.
+  describe('if a component gets an update before it is on the page', () => {
+    it.each([
+      [1, true, false],
+      [2, true, false],
+      [3, true, false],
+      [1, true, true],
+      [2, true, true],
+      [3, true, true],
+      [1, false, false],
+      [2, false, false],
+      [3, false, false],
+      [1, false, true],
+      [2, false, true],
+      [3, false, true],
+    ])(
+      'shows it (stops after %s, in the list: %s, with a ref: %s)',
+      async (count, isInList, hasRef) => {
+        spyOnDev(console, 'error').mockImplementation(() => {});
+        const setters = [];
+        function Row() {
+          const [id] = React.useState(() => setters.length);
+          const [value, setValue] = React.useState('old');
+          const ref = React.useRef(null);
+          setters[id] = setValue;
+          Scheduler.log('row');
+          return (
+            <b data-id={id} ref={hasRef ? ref : null}>
+              {value}
+            </b>
+          );
+        }
+        function Slow() {
+          Scheduler.log('slow');
+          return null;
+        }
+        let setShown;
+        function App() {
+          const [isShown, _setShown] = React.useState(false);
+          setShown = _setShown;
+          const slow = [1, 2, 3].map(key => (
+            <Slow key={key} isShown={isShown} />
+          ));
+          return (
+            <main>
+              <ul>
+                <li>first</li>
+                {isShown ? (
+                  <li>
+                    <Row />
+                  </li>
+                ) : null}
+                {isInList ? slow : null}
+              </ul>
+              {isInList ? null : slow}
+            </main>
+          );
+        }
+        container = document.createElement('div');
+        root = ReactDOMClient.createRoot(container);
+        await act(() => root.render(<App />));
+        Scheduler.unstable_clearLog();
+        await act(async () => {
+          React.startTransition(() => setShown(true));
+          await waitFor(['row', 'slow', 'slow'].slice(0, count));
+          expect(container.querySelector('b')).toBe(null);
+          ReactDOM.flushSync(() => setters[0]('new'));
+        });
+        Scheduler.unstable_clearLog();
+        const {textContent, dataset} = container.querySelector('b');
+        expect({id: dataset.id, textContent}).toEqual({
+          id: dataset.id,
+          textContent: dataset.id === '0' ? 'new' : 'old',
+        });
+      },
+    );
   });
 });

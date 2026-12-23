@@ -156,6 +156,7 @@ import {
   isTranslation,
   startCheckingTexts,
   markChangedOutside,
+  markPortalMounted,
 } from './ReactDOMChangedOutside';
 import {isHostParent} from 'react-reconciler/src/ReactFiberCommitHostEffects';
 import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
@@ -847,6 +848,7 @@ export const scheduleBeforePaint: null | ((callback: () => void) => mixed) =
 export {getClosestInstanceFromNode as getInstanceFromNode};
 
 export function preparePortalMount(portalInstance: Instance): void {
+  markPortalMounted();
   listenToAllSupportedEvents(portalInstance);
 }
 
@@ -1378,7 +1380,7 @@ export function hideInstance(instance: Instance): void {
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
-  checkText(textInstance, textInstance.nodeValue as any);
+  checkTextInPage(textInstance, true);
   rememberFocusOfEditor();
   textInstance.nodeValue = '';
 }
@@ -1413,7 +1415,8 @@ export function unhideTextInstance(
   textInstance: TextInstance,
   text: string,
 ): void {
-  checkText(textInstance, textInstance.nodeValue as any);
+  // An update can already have set the new text. Something else is a translation.
+  checkText(textInstance, textInstance.nodeValue && text, true);
   rememberFocusOfEditor();
   textInstance.nodeValue = text;
 }

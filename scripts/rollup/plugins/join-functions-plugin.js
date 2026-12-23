@@ -9,14 +9,13 @@
 // although less code runs.
 //
 // Closure already does this for most functions with a single caller, because that makes the
-// file smaller. This is for the others. It makes the file larger, so it only takes those
-// that an update needs, up to MAX_ADDED_CHARACTERS. The shortest ones come first, and those
-// that most small updates need before those that only some do.
+// file smaller. This is for the others. It makes the file larger, so it only takes those in
+// `joined` of startFunctions.json, and only puts them where `updates` says that a small
+// update calls them. fixtures/update-bench/start-functions.js chooses them.
 //
-// Which ones that are is in startFunctions.json. It only has names, and one that doesn't
-// exist anymore does nothing. So an old list only makes this less useful. But if one of those
-// in `joined` changes in a way that this doesn't support, the build stops and says why.
-// Otherwise updates would get slower again and nobody would notice.
+// If one of those in `joined` isn't there anymore, or changed in a way that this doesn't
+// support, the build stops and says why. Otherwise updates would get slower again and nobody
+// would notice. In `updates`, names that don't exist anymore do nothing.
 //
 // It has to run before Closure, because it needs code with statements, and because Closure
 // shortens what this leaves behind.
@@ -27,11 +26,9 @@ const {
   traverse,
   types: t,
 } = require('@babel/core');
-const LIST = require('../startFunctions.json');
+// The script that makes the list also builds with others.
+const LIST = require(process.env.START_FUNCTIONS || '../startFunctions.json');
 
-const MAX_ADDED_CHARACTERS = 7000;
-// One that most small updates need is worth as much as this many that few of them need.
-const WEIGHT_OF_MOST_UPDATES = 3;
 // Closure would put a function that no update needs into one that every update needs, if
 // that's its only caller. Then browsers compile both. So those that are longer stay out.
 const MAX_RARE_CHARACTERS = 300;
@@ -61,7 +58,10 @@ function getMinifiedLength(functionPath) {
 // Whether something has the same value for as long as the function around it runs.
 function isConstant({node, scope}) {
   return (
-    (t.isLiteral(node) && !t.isTemplateLiteral(node)) ||
+    // Each time a RegExp literal runs, it makes a new object, with a lastIndex of its own.
+    (t.isLiteral(node) &&
+      !t.isTemplateLiteral(node) &&
+      !t.isRegExpLiteral(node)) ||
     isUndefined(node) ||
     (node.type === 'Identifier' &&
       scope.getBinding(node.name)?.constant === true)
@@ -661,28 +661,20 @@ function isRecursive(name, calls) {
   return seen.has(name);
 }
 
-function joinFunctionsIn(
-  code,
-  {mostUpdates, someUpdates, joined: joinedBefore},
-  maxAddedCharacters = MAX_ADDED_CHARACTERS
-) {
-  const joiner = new FunctionJoiner(code);
-  const {functions, references} = joiner;
+// The functions that updates call and that can be put into their callers, with those calls and
+// about how much longer that makes the file. And why it isn't possible for others.
+function findJoinableFunctions({functions, references}, updates) {
   const calls = new Map();
-  for (const list of [mostUpdates, someUpdates]) {
-    for (const [name, called] of Object.entries(list)) {
-      if (functions.has(name)) {
-        calls.set(name, [
-          ...(calls.get(name) ?? []),
-          ...called.filter(it => functions.has(it)),
-        ]);
-      }
+  for (const [name, called] of Object.entries(updates)) {
+    if (functions.has(name)) {
+      calls.set(
+        name,
+        called.filter(it => functions.has(it))
+      );
     }
   }
-  const functionsInMostUpdates = new Set(Object.values(mostUpdates).flat());
   const functionsInUpdates = sortByCalls(calls);
-
-  const candidates = [];
+  const joinable = new Map();
   const obstacles = new Map();
   for (const name of functionsInUpdates) {
     const all = references.get(name);
@@ -697,30 +689,41 @@ function joinFunctionsIn(
     } else if (inUpdates.length > 0) {
       const copies =
         inUpdates.length - (inUpdates.length === all.length ? 1 : 0);
-      const added = getMinifiedLength(functions.get(name)) * copies;
-      candidates.push({
-        name,
+      joinable.set(name, {
         inUpdates,
-        added,
-        // How much it costs for what it's worth.
-        price: functionsInMostUpdates.has(name)
-          ? added / WEIGHT_OF_MOST_UPDATES
-          : added,
+        added: getMinifiedLength(functions.get(name)) * copies,
       });
     }
   }
-  candidates.sort((a, b) => a.price - b.price || (a.name < b.name ? -1 : 1));
-  let total = 0;
-  const joined = new Set();
-  for (const {name, inUpdates, added} of candidates) {
-    total += added;
-    if (total > maxAddedCharacters) {
-      break;
+  return {functionsInUpdates, joinable, obstacles};
+}
+
+// How many characters the file gets longer for each function that can be joined.
+function getAddedCharacters(code, updates) {
+  const {joinable} = findJoinableFunctions(new FunctionJoiner(code), updates);
+  return new Map(Array.from(joinable, ([name, {added}]) => [name, added]));
+}
+
+// Returns the new code, and why some of those in `joined` couldn't be joined.
+function joinFunctionsIn(code, {updates, joined}) {
+  const joiner = new FunctionJoiner(code);
+  const {functions, references} = joiner;
+  const {functionsInUpdates, joinable, obstacles} = findJoinableFunctions(
+    joiner,
+    updates
+  );
+  for (const name of joined) {
+    if (!functions.has(name)) {
+      obstacles.set(name, "there's no function with that name anymore");
+    } else if (!joinable.has(name) && !obstacles.has(name)) {
+      obstacles.set(
+        name,
+        'none of the functions in `updates` calls it anymore'
+      );
     }
-    joined.add(name);
     // All calls or none, because browsers still have to compile it for a single one. Copies
     // of a call have this too, so what's joined doesn't lose it.
-    for (const {node} of inUpdates) {
+    for (const {node} of joinable.get(name)?.inUpdates ?? []) {
       node.extra = {isJoined: true};
     }
   }
@@ -761,7 +764,6 @@ function joinFunctionsIn(
       } else {
         const {callee} = call.node;
         impossible.add(callee);
-        joined.delete(callee.name);
         obstacles.set(
           callee.name,
           `${name}() calls it in the middle of something else that has to happen ` +
@@ -770,28 +772,30 @@ function joinFunctionsIn(
       }
     }
   }
-  for (const name of joinedBefore) {
-    if (obstacles.has(name)) {
-      throw new Error(
-        `The build made ${name}() a part of the functions that call it, so that small ` +
-          `updates are faster. That isn't possible anymore, because ${obstacles.get(name)}. ` +
-          'Change that, or run `yarn start-functions` in fixtures/update-bench if it has ' +
-          'to be like that.'
-      );
-    }
-  }
-  return {code: joiner.getCode(), joined: Array.from(joined).sort()};
+  return {
+    code: joiner.getCode(),
+    obstacles: new Map(
+      Array.from(obstacles).filter(([name]) => joined.includes(name))
+    ),
+  };
 }
 
-function joinFunctions() {
+function joinFunctions(list = LIST) {
   return {
     name: 'join-functions',
-    renderChunk(code) {
-      return Object.keys(LIST.mostUpdates).length === 0
-        ? null
-        : {code: joinFunctionsIn(code, LIST).code};
+    renderChunk(chunk) {
+      const {code, obstacles} = joinFunctionsIn(chunk, list);
+      for (const [name, obstacle] of obstacles) {
+        throw new Error(
+          `The build made ${name}() a part of the functions that call it, so that small ` +
+            `updates are faster. That isn't possible anymore, because ${obstacle}. ` +
+            'Change that, or run `yarn start-functions` in fixtures/update-bench if it has ' +
+            'to be like that.'
+        );
+      }
+      return {code};
     },
   };
 }
 
-module.exports = {joinFunctions, joinFunctionsIn};
+module.exports = {joinFunctions, joinFunctionsIn, getAddedCharacters};

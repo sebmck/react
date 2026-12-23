@@ -12,6 +12,7 @@
 #   REACT         A build. It takes the place of each folder in COPIES.
 #   COPIES        The copies of React in the library, one in each line.
 #   TOOLS         The folders of node, aube and yarn, one in each line.
+#   SHARED        A folder that it can also write to, as /mnt/shared.
 #   BROWSERS      The folder where Playwright has its browsers.
 set -e
 if [ -z "$INSIDE" ]; then
@@ -48,6 +49,10 @@ while read -r tool; do
 done <<<"$TOOLS"
 if [ -d "$BROWSERS" ]; then
   read_only "$BROWSERS" /mnt/installed-browsers
+fi
+if [ -n "$SHARED" ]; then
+  mkdir /mnt/shared
+  mount --bind "$SHARED" /mnt/shared
 fi
 if [ -n "$REACT" ]; then
   read_only "$REACT" /mnt/react

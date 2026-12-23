@@ -57,6 +57,7 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 
+import isArray from 'shared/isArray';
 import {enableGestureTransition} from 'shared/ReactFeatureFlags';
 
 import {
@@ -87,10 +88,13 @@ export type StateUpdate<S, A> = {
   eagerState: S | null,
 };
 
+// Nearly always, there's only one. Then it's the update itself, without a list for it.
+export type StateUpdates<S, A> = StateUpdate<S, A> | Array<StateUpdate<S, A>>;
+
 // What a fiber and its work-in-progress have in common.
 export type StateQueue<S, A> = {
   // The updates that no render has seen yet.
-  pending: Array<StateUpdate<S, A>> | null,
+  pending: StateUpdates<S, A> | null,
   ...
 };
 
@@ -98,7 +102,7 @@ export type StateQueue<S, A> = {
 // work-in-progress can have the same one.
 export type QueuedState<S, A> = {
   baseState: S,
-  baseQueue: Array<StateUpdate<S, A>> | null,
+  baseQueue: StateUpdates<S, A> | null,
   queue: any,
   ...
 };
@@ -131,19 +135,27 @@ export function addPendingUpdate<S, A>(
   queue: StateQueue<S, A>,
   update: StateUpdate<S, A>,
 ): void {
-  if (queue.pending === null) {
-    queue.pending = [update];
+  const {pending} = queue;
+  if (pending === null) {
+    queue.pending = update;
+  } else if (isArray(pending)) {
+    pending.push(update);
   } else {
-    queue.pending.push(update);
+    queue.pending = [pending, update];
   }
 }
 
 export function addBaseUpdates<S, A>(
   state: QueuedState<S, A>,
-  updates: Array<StateUpdate<S, A>>,
+  updates: StateUpdates<S, A>,
 ): void {
+  const {baseQueue} = state;
   state.baseQueue =
-    state.baseQueue === null ? updates : state.baseQueue.concat(updates);
+    baseQueue === null
+      ? updates
+      : isArray(baseQueue)
+        ? baseQueue.concat(updates)
+        : [baseQueue].concat(updates);
 }
 
 export function hasUpdates(state: QueuedState<any, any>): boolean {
@@ -209,8 +221,13 @@ export function applyUpdates<S, A>(
 
   let newBaseState = newState;
   let newBaseQueue: Array<StateUpdate<S, A>> | null = null;
-  for (let i = 0; i < updates.length; i++) {
-    const update = updates[i];
+  const list: Array<StateUpdate<S, A>> | null = isArray(updates)
+    ? updates
+    : null;
+  const count = list !== null ? list.length : 1;
+  for (let i = 0; i < count; i++) {
+    const update: StateUpdate<S, A> =
+      list !== null ? list[i] : (updates as any);
     // An extra OffscreenLane bit is added to updates that were made to
     // a hidden tree, so that we can distinguish them from updates that were
     // already there when the tree was hidden.

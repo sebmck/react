@@ -11,6 +11,7 @@ const {
   createWaitingActions,
 } = require('./random-components');
 const {createInputComponents} = require('./random-inputs');
+const {createRareComponents} = require('./random-rare-components');
 
 // These are only in an app if they're asked for, so that seeds stay the same apps.
 const EXTRA_FEATURES = [
@@ -30,6 +31,8 @@ const EXTRA_FEATURES = [
   // Content that takes longer to render, and waits for one thing after the other. Work is
   // done one task at a time, so renders also stop because their time is over.
   'slow',
+  // What few apps use, see random-rare-components.js.
+  'rare',
 ];
 
 const REVEAL_ORDERS = ['forwards', 'backwards', 'together', 'independent'];
@@ -133,7 +136,7 @@ function createRandomTree(random, features = []) {
       children: [],
       row: null,
     };
-    if (kind === 'inputs') {
+    if (kind === 'inputs' || kind === 'rare') {
       node.pick = random(1e9);
     }
     if (kind === 'controls') {
@@ -918,9 +921,11 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
       app.isServer ? null : ReactDOM.createPortal(children, document.body),
     waitForAction: () => app.actions.wait(),
     isHydrated: true,
+    isServer: app.isServer,
     countsChanges: true,
   };
   const shared = createSharedComponents(React, tools);
+  const Rare = createRareComponents(React, ReactDOM, tools);
   const inputs = createInputComponents(React, tools);
 
   // Components that don't use `value` don't get it, so that memo can skip them.
@@ -971,6 +976,8 @@ function createComponents({React, ReactDOM, Scheduler}, app) {
         return createElement(shared.AllKindsOfChildren, {node, id, value});
       case 'inputs':
         return createElement(inputs.Input, {node, id, value});
+      case 'rare':
+        return createElement(Rare, {node, id, value});
       case 'editable':
         return createElement(shared.EditableText, {node, id});
       case 'forms':

@@ -32,7 +32,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | --- | --- | --- |
 | **Is it faster?** | Small updates and long lists mostly are: in Chrome, 37 of 53 small cases are faster and 3 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
-| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
+| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 59% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
 | **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
 
 ## How the numbers stay honest
@@ -75,121 +75,163 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 
 **In a browser, nearly all of React's code runs in at least one of our checks: 98% of its functions and 93% of its branches. On a server, much of it doesn't.** This is what's worst:
 
+<!-- coverage-files -->
+
 | File | Functions that run | Branches that run |
 | --- | --- | --- |
-| `react-dom/server` for the edge, `renderToString` for browsers | 🔴 57% and 48% | 🔴 30% and 18% |
+| Server Components, the loader for Node | 🔴 0% | 🔴 0% |
+| `react-dom`, on the server with Server Components | 🔴 4% | 🔴 3% |
+| `renderToString` for browsers and the edge | 🔴 48% | 🔴 18% |
+| `react`, on the server with Server Components | 🔴 37% | 🔴 22% |
+| `react-dom/server` for the edge | 🔴 59% | 🔴 33% |
 | `react-dom/server` for browsers | 🔴 72% | 🔴 47% |
-| `renderToString` for Node | 🔴 74% | 🔴 50% |
-| Server Components, on the server: for browsers, the edge and Node | 🔴 71%, 75% and 81% | 🔴 47%, 53% and 59% |
-| `scheduler`, the one that apps use | 🔴 68% | 🔴 59% |
-| Server Components, in the client: for browsers, the edge and Node | 🟡 82%, 81% and 77% | 🔴 65%, 66% and 67% |
-| `react-dom/server` for Node | 🟢 91% | 🟡 79% |
-| `react` | 🟢 95% | 🟡 83% |
+| Server Components, on the server for browsers | 🔴 70% | 🔴 47% |
+| `renderToString` for Node | 🟡 75% | 🔴 51% |
+| Server Components, on the server for the edge | 🔴 74% | 🔴 53% |
+| Server Components, on the server for Node | 🟡 81% | 🔴 59% |
+| `scheduler` | 🔴 68% | 🔴 59% |
+| Server Components, in the client for browsers | 🟡 82% | 🔴 65% |
+| Server Components, in the client for the edge | 🟡 81% | 🔴 66% |
+| Server Components, in the client for Node | 🟡 77% | 🔴 67% |
+| `react-dom` | 🔴 67% | 🔴 72% |
+| `react-dom/server` for Node | 🟢 92% | 🟡 79% |
+| `react` | 🟢 93% | 🟡 83% |
 | `react-dom/client` | 🟢 98% | 🟢 93% |
+
+<!-- /coverage-files -->
 
 🔴 is less than 75%, and 🟡 less than 90%. The servers for browsers and the edge are mostly the same code as the one for Node. But they're files of their own, and most of our checks only use the one for Node.
 
-**That code runs doesn't mean that anything checks what it does.** A test can go through a line and not notice that it's wrong. So we also plant mistakes in React and count how many our checks notice. That isn't done yet.
+**That code runs doesn't mean that anything checks what it does.** A test can go through a line and not notice that it's wrong. So we also planted 100 mistakes in `react-dom/client`, chosen at random before we looked at any: a condition turned around, a part of one ignored, or a statement left out.
 
-This is which checks reach the 1,868 functions and 9,109 branches of `react-dom/client`:
+**Of the 89 mistakes that make a difference, our checks noticed 78, so about 9 in 10.** For the other 11, a test was missing. Now each has one.
 
-| | Functions | Branches | Branches that only these reach |
+- **Who noticed:** React's own tests and ours noticed 69 of them. Random apps and browsers noticed 9 more, for which no test failed.
+- **How sure that is:** with 89 mistakes, the real share is somewhere between 79 and 93%. The new tests are only for these 11, so there are more like them: about 1 in 10 mistakes still gets through.
+- **The other 11 of the 100 make no difference** that we could find, for example a value that's only worked out twice.
+- **What it doesn't say:** nothing about the server, or about mistakes of another kind. The tests of libraries, Firefox and WebKit didn't run on them, so they may notice more.
+
+Of the 1,169 tests that this branch added, we checked whether each can fail, by undoing the change it's for or by breaking the code on purpose, and for a few only by reading. Two couldn't and are repaired, and one we couldn't check. That says that a test can fail, not how many mistakes the tests would find.
+
+This is which checks reach `react-dom/client`:
+
+<!-- coverage-checks -->
+
+| Of 1,893 functions and 9,205 branches | Functions | Branches | Branches that only these reach |
 | --- | --- | --- | --- |
-| Benchmarks | 73% | 57% | 1 |
-| Checks in Chromium, Firefox and WebKit | 77% | 63% | 20 |
-| The tests of 33 libraries, such as MUI and React Router | 82% | 70% | 42 |
-| Random apps and pages, also hydrated and from a server | 88% | 80% | 105 |
-| React's own tests, with ours | 97% | 90% | 663 |
-| **All of them** | **98%** | **93%** | |
-| All of them without React's own tests | 92% | 86% | |
+| Benchmarks | 72% | 57% | 2 |
+| The tests of libraries | 81% | 67% | 33 |
+| Random apps | 78% | 71% | 24 |
+| Checks in Firefox | 86% | 74% | 0 |
+| Checks in Chromium | 86% | 75% | 0 |
+| Checks in WebKit | 86% | 75% | 0 |
+| Random pages from a server, also hydrated | 86% | 76% | 24 |
+| React’s own tests, with ours | 97% | 91% | 594 |
+| **All of them** | 98% | 93% |  |
+| All without React’s own tests | 93% | 87% |  |
 
-- **What nothing reaches:** 38 functions and 625 branches. The largest groups are `root.unstable_scheduleHydration`, stylesheets that change or are hidden, images that a view transition waits for, `xlink` attributes in SVG, and errors that shouldn't happen.
-- **How it's counted:** we change a build so that each function and each branch writes down that it ran, and run the checks with it. Branches are each `if`, `else`, `?:`, `&&`, `||`, `??`, `case` and `catch`, and an `if` without `else` counts both ways. It's the production build before Closure makes it smaller, so that functions still have their names. What isn't in the shipped file doesn't count.
+<!-- /coverage-checks -->
+
+<!-- coverage-version -->
+
+These numbers are from [ce0c1b17f5](https://github.com/sebmck/react/commit/ce0c1b17f5161fece21d6defe43bcd7bab19b82e), in the stable channel. Of `react-dom/client`, nothing reaches 39 functions and 626 branches.
+
+<!-- /coverage-version -->
+
+- **What nothing reaches:** the largest groups are `root.unstable_scheduleHydration`, stylesheets that change or are hidden, images that a view transition waits for, `xlink` attributes in SVG, and errors that shouldn't happen.
+- **How it's counted:** we change a build so that each function and each branch writes down that it ran, and run the checks with it. Branches are each `if`, `else`, `?:`, `&&`, `||`, `??`, `case` and `catch`, and an `if` without `else` counts both ways. It's the production build before Closure makes it smaller, so that functions still have their names. What isn't in the shipped file doesn't count. A few branches can't be told apart between development and production. If only a test for development reached one of those, it counts as never reached.
 - **A page that's used for long:** we clicked, typed and moved around at random in an app for 17 minutes, four times, with release a225940c1c next to React today. After each of the 44,500 steps, both pages were the same. Nothing leaked: memory settles after the first quarter in both, and event listeners don't add up. Ours needs about 0.5 MB more all along, 5.7 MB instead of 5.2. That was in Chrome.
-- **What isn't in here:** the experimental channel, code that only development has, React Native, and real Safari. The benchmarks and Chromium reach a bit more than this, because Chrome kept some pages from telling us what ran.
-- **Which version:** [release 3e6c119b69](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69), in the stable channel.
+- **What isn't in here:** the experimental channel, code that only development has, React Native, and real Safari.
+- **Do it again:** `yarn coverage /tmp/coverage` in `fixtures/update-bench` makes these tables.
 
 ### Which features are used
 
 This counts in how many tests, random apps and pages each feature is used. **These have a gap somewhere,** with the largest first:
 
-| | React’s tests | Libraries’ tests | Random apps | Pages in Chromium, Firefox, WebKit | Benchmarks |
+<!-- coverage-gaps -->
+
+|  | React’s tests | Libraries’ tests | Random apps and pages | Pages in Chromium, Firefox, WebKit | Benchmarks |
 | --- | --- | --- | --- | --- | --- |
 | The compiler’s cache | 3 | 🔴 0 | 🔴 0 | 🔴 0 | 🔴 0 |
 | `useDebugValue` | 9 | 10,132 | 🔴 0 | 🔴 0 | 🔴 0 |
-| `useImperativeHandle` | 6 | 11,821 | 1,533 | 🔴 0 | 🔴 0 |
-| `forwardRef` | 55 | 22,625 | 1,141 | 🔴 0 | 🔴 0 |
-| preload and preinit | 29 | 9 | 937 | 🔴 0 | 🔴 0 |
-| `SuspenseList` | 87 | 🔴 0 | 656 | 🔴 0 | 2 |
-| `useEffectEvent` | 3 | 10 | 245 | 🔴 0 | 1 |
-| Events before hydrating | 2 | 🔴 0 | 163 | 27, 11, 39 | 🔴 0 |
-| `useReducer` | 22 | 11,901 | 856 | 🔴 0 | 22 |
-| `useMemo` | 135 | 28,056 | 3,473 | 🔴 0 | 27 |
-| `useSyncExternalStore` | 87 | 17,662 | 3,362 | 🔴 0 | 30 |
-| Error boundaries | 65 | 212 | 1,984 | 🔴 0 | 1 |
-| `lazy` | 65 | 21 | 1,547 | 🔴 0 | 7 |
-| `Profiler` | 11 | 742 | 1,101 | 🔴 0 | 1 |
-| `StrictMode` | 64 | 15,656 | 578 | 🔴 0 | 1 |
-| Refs of fragments | 118 | 1 | 1,221 | 🔴 0 | 1 |
-| `Context.Consumer` | 34 | 40 | 1,299 | 🔴 0 | 1 |
-| `useDeferredValue` | 17 | 85 | 2,038 | 🔴 0 | 1 |
-| `useTransition` | 50 | 42 | 580 | 🔴 0 | 2 |
-| `useOptimistic` | 23 | 763 | 2,079 | 🔴 0 | 1 |
-| `dangerouslySetInnerHTML` | 58 | 65 | 1,073 | 🔴 0 | 1 |
-| Custom elements | 69 | 🔴 0 | 1,171 | 1, 1, 1 | 🔴 0 |
-| `useInsertionEffect` | 16 | 21,334 | 5,103 | 70, 70, 70 | 🔴 0 |
-| View transitions | 75 | 11 | 1,089 | 1, 1, 1 | 🔴 0 |
-| `textarea` | 92 | 146 | 1,530 | 10, 15, 10 | 🔴 0 |
-| Typing with an IME | 15 | 37 | 🔴 0, see below | 7, 10, 7 | 🔴 0 |
-| HTML that doesn’t match | 386 | 4 | 866 | 231, 186, 63 | 🔴 0 |
-| `useFormStatus` | 19 | 🔴 0 | 2,056 | 1, 1, 1 | 1 |
+| Custom elements | 69 | 🔴 0 | 1,254 | 21, 20, 21 | 🔴 0 |
+| Events before hydrating | 2 | 🔴 0 | 527 | 29, 7, 38 | 🔴 0 |
+| `useImperativeHandle` | 6 | 11,821 | 1,292 | 27, 22, 27 | 🔴 0 |
+| `useInsertionEffect` | 22 | 22,223 | 6,644 | 400, 367, 400 | 🔴 0 |
+| `forwardRef` | 55 | 23,537 | 1,017 | 20, 15, 20 | 🔴 0 |
+| `SuspenseList` | 91 | 🔴 0 | 688 | 39, 33, 39 | 1 |
+| `useFormStatus` | 19 | 🔴 0 | 2,369 | 80, 67, 80 | 1 |
+| View transitions | 76 | 11 | 1,055 | 52, 48, 52 | 🔴 0 |
+| `textarea` | 92 | 180 | 1,842 | 33, 43, 33 | 🔴 0 |
+| `preload` and `preinit` | 29 | 9 | 712 | 23, 21, 23 | 🔴 0 |
+| Typing with an IME | 15 | 39 | 675 | 23, 25, 23 | 🔴 0 |
+| HTML that doesn’t match | 395 | 4 | 1,345 | 264, 88, 112 | 🔴 0 |
+| `useEffectEvent` | 3 | 10 | 255 | 6, 4, 6 | 1 |
 
-<details><summary>The other 34 features, which every kind of check uses</summary>
+<!-- /coverage-gaps -->
 
-| | React’s tests | Libraries’ tests | Random apps | Pages in Chromium, Firefox, WebKit | Benchmarks |
+<details><summary>The other features, which every kind of check uses</summary>
+
+<!-- coverage-features -->
+
+|  | React’s tests | Libraries’ tests | Random apps and pages | Pages in Chromium, Firefox, WebKit | Benchmarks |
 | --- | --- | --- | --- | --- | --- |
-| `Activity` | 131 | 44 | 4,781 | 1, 1, 1 | 7 |
-| Async actions | 110 | 12 | 2,114 | 1, 1, 1 | 1 |
-| `useActionState` | 42 | 29 | 2,173 | 1, 1, 1 | 1 |
-| Forms with actions | 48 | 156 | 2,408 | 4, 4, 4 | 1 |
-| Forms that reset | 42 | 29 | 2,340 | 4, 4, 4 | 1 |
-| `<html>`, `<head>` and `<body>` | 77 | 1 | 1,812 | 4, 3, 4 | 2 |
-| Portals | 86 | 7,763 | 4,267 | 4, 2, 2 | 8 |
-| Stylesheets and scripts | 35 | 34 | 1,505 | 4, 3, 4 | 2 |
-| Mouse enters or leaves | 58 | 4,834 | 964 | 172, 134, 169 | 2 |
-| `useRef` | 149 | 28,356 | 3,952 | 77, 77, 77 | 5 |
-| `style` | 97 | 17,493 | 1,199 | 7, 5, 5 | 22 |
-| refs | 632 | 26,232 | 7,313 | 77, 77, 77 | 6 |
-| A fallback that shows | 131 | 586 | 3,540 | 9, 13, 9 | 14 |
-| Suspense that hydrates | 165 | 12 | 923 | 369, 380, 369 | 10 |
-| `select` | 120 | 315 | 979 | 11, 11, 11 | 19 |
-| `hydrateRoot` | 1,091 | 116 | 991 | 371, 402, 371 | 14 |
-| `useCallback` | 17 | 27,685 | 4,615 | 70, 70, 70 | 26 |
-| `useId` | 31 | 18,385 | 4,441 | 70, 70, 70 | 22 |
-| `onSelect` | 63 | 9,595 | 968 | 177, 139, 172 | 25 |
-| use with a promise | 277 | 629 | 6,130 | 370, 365, 370 | 28 |
-| `onChange` | 153 | 9,763 | 1,769 | 146, 144, 144 | 30 |
-| Class components | 677 | 3,236 | 9,927 | 70, 70, 70 | 32 |
-| `useContext` | 122 | 27,554 | 7,319 | 69, 69, 69 | 33 |
-| Transitions | 476 | 777 | 9,274 | 260, 290, 260 | 39 |
-| `Suspense` | 381 | 1,977 | 7,971 | 371, 383, 371 | 45 |
-| `useEffect` | 186 | 27,403 | 8,623 | 325, 356, 325 | 51 |
-| `input` | 359 | 10,780 | 5,720 | 120, 125, 120 | 53 |
-| Any event | 976 | 16,146 | 5,477 | 489, 502, 486 | 56 |
-| Fragments | 453 | 10,413 | 10,226 | 445, 450, 445 | 64 |
-| Providers | 185 | 25,216 | 7,137 | 69, 69, 69 | 71 |
-| `memo` | 226 | 5,244 | 7,789 | 70, 70, 70 | 73 |
-| `useLayoutEffect` | 232 | 26,605 | 9,339 | 72, 72, 72 | 75 |
-| Elements that are removed | 1,117 | 30,815 | 10,991 | 91, 92, 89 | 81 |
-| `useState` | 878 | 26,665 | 10,277 | 500, 521, 498 | 199 |
+| Error boundaries | 69 | 212 | 2,071 | 35, 33, 35 | 1 |
+| `Profiler` | 12 | 812 | 949 | 21, 18, 21 | 1 |
+| `StrictMode` | 65 | 16,553 | 543 | 52, 45, 52 | 1 |
+| Refs of fragments | 118 | 1 | 929 | 24, 22, 24 | 1 |
+| `Context.Consumer` | 34 | 43 | 1,278 | 48, 39, 48 | 1 |
+| `useDeferredValue` | 17 | 128 | 2,712 | 50, 42, 50 | 1 |
+| Async actions | 110 | 12 | 2,138 | 72, 65, 72 | 1 |
+| `useOptimistic` | 23 | 767 | 2,352 | 81, 68, 81 | 1 |
+| `useActionState` | 42 | 29 | 2,482 | 80, 66, 80 | 1 |
+| Forms with actions | 49 | 156 | 2,432 | 75, 68, 75 | 1 |
+| Forms that reset | 43 | 29 | 2,360 | 75, 66, 75 | 1 |
+| `dangerouslySetInnerHTML` | 58 | 93 | 1,226 | 56, 46, 56 | 1 |
+| Stylesheets and scripts | 35 | 34 | 1,269 | 32, 35, 32 | 1 |
+| `<html>`, `<head>` and `<body>` | 77 | 1 | 2,670 | 4, 10, 4 | 1 |
+| `useTransition` | 50 | 48 | 673 | 7, 4, 7 | 2 |
+| Mouse enters or leaves | 58 | 5,607 | 1,478 | 171, 126, 169 | 2 |
+| `useRef` | 149 | 29,456 | 3,675 | 407, 370, 407 | 5 |
+| Refs | 633 | 24,646 | 8,709 | 407, 370, 407 | 6 |
+| `lazy` | 66 | 28 | 1,664 | 58, 46, 58 | 7 |
+| `Activity` | 132 | 44 | 6,444 | 89, 75, 89 | 7 |
+| Portals | 88 | 8,019 | 4,824 | 82, 65, 81 | 8 |
+| Suspense that hydrates | 202 | 12 | 1,797 | 369, 331, 367 | 11 |
+| A fallback that shows | 168 | 609 | 4,305 | 83, 89, 83 | 12 |
+| `hydrateRoot` | 1,129 | 116 | 1,874 | 371, 366, 371 | 15 |
+| `useReducer` | 23 | 12,655 | 1,113 | 16, 11, 16 | 23 |
+| `useCallback` | 17 | 28,776 | 7,673 | 354, 324, 354 | 27 |
+| `select` | 123 | 357 | 1,464 | 34, 24, 34 | 19 |
+| `style` | 97 | 18,328 | 951 | 25, 17, 24 | 21 |
+| `onSelect` | 62 | 10,596 | 2,114 | 210, 162, 176 | 22 |
+| `useId` | 32 | 19,256 | 4,883 | 400, 367, 400 | 23 |
+| `use` with a promise | 315 | 672 | 8,127 | 461, 403, 461 | 27 |
+| `useMemo` | 136 | 29,183 | 3,770 | 87, 74, 87 | 28 |
+| `onChange` | 153 | 2,690 | 1,995 | 176, 120, 174 | 30 |
+| `useSyncExternalStore` | 87 | 18,549 | 4,611 | 58, 48, 58 | 31 |
+| Class components | 687 | 3,291 | 10,626 | 400, 367, 400 | 33 |
+| `useContext` | 123 | 28,538 | 7,814 | 391, 358, 391 | 33 |
+| Transitions | 500 | 806 | 12,201 | 590, 585, 590 | 33 |
+| `Suspense` | 421 | 2,917 | 10,140 | 469, 423, 467 | 44 |
+| `useEffect` | 201 | 28,484 | 11,032 | 655, 614, 655 | 49 |
+| `input` | 364 | 11,233 | 5,678 | 444, 413, 444 | 52 |
+| Any event | 982 | 17,206 | 5,814 | 781, 749, 770 | 54 |
+| Fragments | 493 | 11,119 | 11,231 | 775, 703, 775 | 61 |
+| `memo` | 242 | 5,824 | 10,484 | 399, 366, 399 | 68 |
+| `useLayoutEffect` | 241 | 27,697 | 12,398 | 402, 369, 402 | 70 |
+| Context providers | 194 | 26,158 | 8,225 | 392, 359, 392 | 71 |
+| Elements that are removed | 1,188 | 31,964 | 14,089 | 420, 411, 419 | 73 |
+| `useState` | 914 | 27,644 | 14,405 | 829, 758, 828 | 182 |
+
+<!-- /coverage-features -->
 
 </details>
 
-- **How many there are:** 3,822 of React's tests and ours, 31,092 of the libraries', 10,991 random apps, about 500 pages in each browser, and 215 pages in benchmarks. It only counts those that render something in the client.
-- **In browsers, the random apps are too simple.** They have no `Suspense` that waits, no error boundaries and none of the newer hooks. The same apps run with all of that, but without a real browser.
-- **Until this table, no random app had** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. Now about 1,000 of 2,000 more use each of them, and they did the same as with React today.
+- **What counts as a use:** a test, a random app or a page that renders something with it in the client.
+- **In browsers, 100 of the random apps have everything.** Until now, theirs had no `Suspense` that waits, no error boundaries and none of the newer hooks.
+- **No random app had some of these before:** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. 1,000 random apps with them do the same as with React today, except for what's different on purpose: React today overwrites a field while someone writes in it with an IME.
 - **`useDebugValue` does nothing in production,** and random apps only run that here.
-- **The random apps with an IME didn't test it.** We counted 1,057, but they never focused the field, so React's code for it never ran. A review found that, and the next version does it.
 - **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that all of our releases before e3aeae89e4 got it wrong. Now, searches for that and for apps written like older ones run for each release.
 - **What isn't in the table:** the server and Server Components, see the files above. DevTools and the experimental channel have checks of their own, which aren't counted here. View transitions have 13 more pages for that channel.
 - **Safari:** nothing. WebKit from Playwright is close to it, but it isn't Safari.

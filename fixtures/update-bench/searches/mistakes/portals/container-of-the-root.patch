@@ -1,0 +1,14 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index 50df534638..389404820b 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1822,8 +1822,7 @@ function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
+   if (lastParent !== parent) {
+     enterContainer();
+     lastParent = parent;
+-    portalOfLastParent =
+-      portalDepth > 0 ? getPortalAround(parent, ownerOfList) : null;
++    portalOfLastParent = null;
+     contextInLastParent = null;
+   }
+   const portal = portalOfLastParent;

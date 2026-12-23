@@ -1578,7 +1578,8 @@ function createReactNoop(
         depth: number,
       ) {
         log('  '.repeat(depth + 1) + 'QUEUED UPDATES');
-        const updates = (updateQueue.baseQueue || []).concat(
+        const updates = [].concat(
+          updateQueue.baseQueue || [],
           updateQueue.queue.pending || [],
         );
         updates.forEach(update => {

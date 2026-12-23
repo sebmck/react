@@ -810,6 +810,26 @@ async function repeat(callback, isAsync, from, times) {
   return (getTime() - start) / times;
 }
 
+// Real apps create elements with many kinds of props. V8 finds a prop faster in up to four
+// kinds, and JSX's own function reads some for each element. Without these, some cases had
+// four or five kinds, depending on when the browser collected garbage. Then the same build
+// took a sixth more instructions in some runs than in others.
+const elementsOfManyKinds = [];
+
+function createManyKindsOfElements() {
+  for (let i = 0; i < 1000; i++) {
+    elementsOfManyKinds.length = 0;
+    elementsOfManyKinds.push(
+      <a id="" />,
+      <a href="" />,
+      <a rel="" />,
+      <a lang="" />,
+      <a dir="" />,
+      <a role="" />
+    );
+  }
+}
+
 // Returns the durations of a step, and of the same without React, in ms. Also the page, to
 // compare it with other builds.
 window.measureCase = async (name, moreBatches) => {
@@ -829,6 +849,7 @@ window.measureCase = async (name, moreBatches) => {
   if (options.createRoot !== undefined) {
     root = options.createRoot();
   }
+  createManyKindsOfElements();
   flushSync(() => root.render(<App />));
   if (isAsync) {
     // The first data of Suspense.

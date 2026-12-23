@@ -23,7 +23,11 @@ import type {
   MemoCache,
 } from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
-import type {BasicStateAction, StateUpdate} from './ReactFiberStateQueue';
+import type {
+  BasicStateAction,
+  StateUpdate,
+  StateUpdates,
+} from './ReactFiberStateQueue';
 import type {HookFlags} from './ReactHookEffectTags';
 import type {Flags} from './ReactFiberFlags';
 import type {StoreSnapshot} from './ReactFiberStoreSnapshot';
@@ -65,7 +69,10 @@ import {
   ContinuousEventPriority,
   higherEventPriority,
 } from './ReactEventPriorities';
-import {readContext, checkIfContextChanged} from './ReactFiberNewContext';
+import {
+  readContextOfHooks,
+  checkIfContextChanged,
+} from './ReactFiberNewContext';
 import {checkIfSnapshotChanged} from './ReactFiberStoreSnapshot';
 import {
   addPendingUpdate,
@@ -173,7 +180,7 @@ import {scheduleGesture} from './ReactFiberGestureScheduler';
 import hasOwn from 'shared/hasOwn';
 
 export type HookQueue<S, A> = {
-  pending: Array<StateUpdate<S, A>> | null,
+  pending: StateUpdates<S, A> | null,
   dispatch: (A => mixed) | null,
   fiber: Fiber,
   lastRenderedState: S | null,
@@ -196,7 +203,7 @@ if (__DEV__) {
 export type Hook = {
   memoizedState: any,
   baseState: any,
-  baseQueue: Array<StateUpdate<any, any>> | null,
+  baseQueue: StateUpdates<any, any> | null,
   queue: any,
   next: Hook | null,
 };
@@ -250,7 +257,11 @@ type Dispatch<A> = A => void;
 let renderLanes: Lanes = NoLanes;
 // The work-in-progress fiber. I've named it differently to distinguish it from
 // the work-in-progress hook.
+// Stays the one that rendered last, until another one renders or the render ends. It still
+// reads contexts for a generator in its children, or for the compare function of `memo` and
+// the init function of `lazy`.
 let currentlyRenderingFiber: Fiber = null as any;
+let isRendering: boolean = false;
 
 // Hooks are stored as a linked list on the fiber's memoizedState field. The
 // current hook list is the list that belongs to the current fiber. The
@@ -474,8 +485,7 @@ function warnIfAsyncClientComponent(Component: Function) {
 }
 
 function checkIsRendering(): void {
-  // $FlowFixMe[invalid-compare]
-  if (currentlyRenderingFiber === null) {
+  if (!isRendering) {
     throw new Error(
       'Invalid hook call. Hooks can only be called inside of the body of a function component. This could happen for' +
         ' one of the following reasons:\n' +
@@ -546,6 +556,7 @@ export function renderWithHooks<Props, SecondArg>(
 ): any {
   renderLanes = nextRenderLanes;
   currentlyRenderingFiber = workInProgress;
+  isRendering = true;
   isRerender = false;
 
   if (__DEV__) {
@@ -735,7 +746,7 @@ function finishRenderingHooks<Props, SecondArg>(
     currentHook !== null && currentHook.next !== null;
 
   renderLanes = NoLanes;
-  currentlyRenderingFiber = null as any;
+  isRendering = false;
 
   currentHook = null;
   workInProgressHook = null;
@@ -856,6 +867,7 @@ function renderWithHooksAgain<Props, SecondArg>(
   // be scheduled. Use a counter to prevent infinite loops.
 
   currentlyRenderingFiber = workInProgress;
+  isRendering = true;
   isRerender = true;
 
   let numberOfReRenders: number = 0;
@@ -908,14 +920,20 @@ export function renderTransitionAwareHostComponentWithHooks(
   workInProgress: Fiber,
   lanes: Lanes,
 ): TransitionStatus {
-  return renderWithHooks(
-    current,
-    workInProgress,
-    TransitionAwareHostComponent,
-    null,
-    null,
-    lanes,
-  );
+  // The form isn't the one that reads contexts for what's in it.
+  const component = currentlyRenderingFiber;
+  try {
+    return renderWithHooks(
+      current,
+      workInProgress,
+      TransitionAwareHostComponent,
+      null,
+      null,
+      lanes,
+    );
+  } finally {
+    currentlyRenderingFiber = component;
+  }
 }
 
 export function TransitionAwareHostComponent(): TransitionStatus {
@@ -996,13 +1014,18 @@ export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
   }
 }
 
+// Called if something without hooks reads contexts next, or nothing does.
+export function forgetRenderedComponent(): void {
+  currentlyRenderingFiber = null as any;
+}
+
 export function resetHooksAfterThrow(): void {
   // This is called immediaetly after a throw. It shouldn't reset the entire
   // module state, because the work loop might decide to replay the component
   // again without rewinding.
   //
   // It should only prevent hooks from being called outside of a component.
-  currentlyRenderingFiber = null as any;
+  isRendering = false;
 }
 
 export function resetHooksOnUnwind(workInProgress: Fiber): void {
@@ -1027,7 +1050,7 @@ export function resetHooksOnUnwind(workInProgress: Fiber): void {
   }
 
   renderLanes = NoLanes;
-  currentlyRenderingFiber = null as any;
+  isRendering = false;
 
   currentHook = null;
   workInProgressHook = null;
@@ -1197,6 +1220,8 @@ function useThenable<T>(thenable: Thenable<T>): T {
     index,
     __DEV__ ? currentlyRenderingFiber : null,
   );
+  // Unlike a context, only the component itself can use it.
+  checkIsRendering();
 
   // When something suspends with `use`, the component is called again, with the
   // hooks of the previous attempt. Hooks that come after the `use` that suspended
@@ -2821,6 +2846,10 @@ function useTransition(): [
   return [isPending, start];
 }
 
+function readContext<T>(context: ReactContext<T>): T {
+  return readContextOfHooks(currentlyRenderingFiber, context);
+}
+
 function useHostTransitionStatus(): TransitionStatus {
   checkIsRendering();
   return readContext(HostTransitionContext);
@@ -3170,11 +3199,7 @@ function dispatchOptimisticUpdate<S, A>(
 }
 
 function isRenderPhaseUpdate(fiber: Fiber): boolean {
-  return (
-    // $FlowFixMe[invalid-compare]
-    currentlyRenderingFiber !== null &&
-    isSameNode(fiber, currentlyRenderingFiber)
-  );
+  return isRendering && isSameNode(fiber, currentlyRenderingFiber);
 }
 
 function enqueueRenderPhaseUpdate<S, A>(

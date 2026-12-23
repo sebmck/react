@@ -72,6 +72,139 @@ describe('ReactDOMDirectUpdates', () => {
     return {reads, text: list.textContent};
   }
 
+  it('gives a PureComponent its own props back after a render was given up', async () => {
+    let instance;
+    let setValue;
+    const Slow = ({value}) => {
+      Scheduler.log('Slow ' + value);
+      return null;
+    };
+    class Row extends React.PureComponent {
+      state = {shown: 'nothing'};
+      render() {
+        instance = this;
+        return <p onClick={this.show}>{this.props.value}</p>;
+      }
+      show = () => this.setState({shown: this.props.value});
+    }
+    const App = ({title}) => {
+      const [value, set] = React.useState('A');
+      setValue = set;
+      return (
+        <div title={title}>
+          <Row value={value} />
+          <Slow value={value} />
+          <Slow value={value} />
+        </div>
+      );
+    };
+    await render(<App title="1" />);
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      React.startTransition(() => setValue('B'));
+      // The row has rendered with the new value, and isn't on the page yet.
+      await waitFor(['Slow B']);
+      expect(container.textContent).toBe('A');
+      ReactDOM.flushSync(() => root.render(<App title="2" />));
+      expect(container.firstChild.title).toBe('2');
+      expect(container.textContent).toBe('A');
+      expect(instance.props.value).toBe('A');
+    });
+    Scheduler.unstable_clearLog();
+    expect(container.textContent).toBe('B');
+    expect(instance.props.value).toBe('B');
+    await act(() => container.querySelector('p').click());
+    expect(instance.state.shown).toBe('B');
+  });
+
+  it('only renders a PureComponent again for what changed', async () => {
+    const {assertConsoleErrorDev} = require('internal-test-utils');
+    const Context = React.createContext('light');
+    const log = [];
+    class Row extends React.PureComponent {
+      static contextType = Context;
+      state = {count: 0};
+      render() {
+        log.push(`row ${this.props.id} ${this.context} ${this.state.count}`);
+        return (
+          <li onClick={() => this.setState({count: this.state.count + 1})}>
+            <Theme />
+          </li>
+        );
+      }
+    }
+    class Derived extends React.PureComponent {
+      state = {calls: 0};
+      static getDerivedStateFromProps(props, state) {
+        return {calls: state.calls + 1};
+      }
+      render() {
+        return <b>{this.state.calls}</b>;
+      }
+    }
+    class Asks extends React.PureComponent {
+      shouldComponentUpdate() {
+        return true;
+      }
+      render() {
+        log.push('asks');
+        return null;
+      }
+    }
+    const Theme = () => <i>{React.useContext(Context)}</i>;
+    class WithRef extends React.PureComponent {
+      render() {
+        log.push('with ref');
+        return <u />;
+      }
+    }
+    const App = ({theme, title, itemRef}) => (
+      <Context value={theme}>
+        <ul title={title}>
+          <Row id={1} />
+          <Row id={2} />
+          <Derived />
+          <Asks />
+          <WithRef ref={itemRef} />
+        </ul>
+      </Context>
+    );
+    const first = React.createRef();
+    const second = React.createRef();
+    const update = async element => {
+      log.length = 0;
+      await render(element);
+      return log.slice();
+    };
+    await update(<App theme="light" title="1" itemRef={first} />);
+    assertConsoleErrorDev([
+      'Asks has a method called shouldComponentUpdate(). shouldComponentUpdate should ' +
+        'not be used when extending React.PureComponent. Please extend React.Component ' +
+        'if shouldComponentUpdate is used.\n    in App (at **)',
+    ]);
+    expect(container.querySelector('b').textContent).toBe('1');
+    const withRef = first.current;
+    expect(withRef).not.toBe(null);
+
+    expect(
+      await update(<App theme="light" title="2" itemRef={first} />),
+    ).toEqual(['asks']);
+    expect(container.querySelector('b').textContent).toBe('2');
+
+    await update(<App theme="light" title="2" itemRef={second} />);
+    expect(first.current).toBe(null);
+    expect(second.current).toBe(withRef);
+
+    log.length = 0;
+    await act(() => container.querySelectorAll('li')[1].click());
+    expect(log).toEqual(['row 2 light 1']);
+
+    expect(
+      await update(<App theme="dark" title="3" itemRef={second} />),
+    ).toEqual(['row 1 dark 0', 'row 2 dark 1', 'asks']);
+    expect(container.querySelector('i').textContent).toBe('dark');
+  });
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
@@ -4270,6 +4403,31 @@ describe('ReactDOMDirectUpdates', () => {
       expect(errors).toEqual([]);
     });
 
+    // Then the form renders after the component, with hooks of its own.
+    it('in a form that had an action', async () => {
+      const Text = React.memo(
+        ({value}) => <b>{value}</b>,
+        () => {
+          Scheduler.log('compare ' + React.use(Theme));
+          return false;
+        },
+      );
+      await renderInTheme(({value}) => (
+        <form action={async () => {}}>
+          <Text value={value} />
+        </form>
+      ));
+      await act(() => container.querySelector('form').requestSubmit());
+      Scheduler.unstable_clearLog();
+      await update(() => setValue(1));
+      assertLog(['compare light']);
+      // The component around the form renders again, not only the form.
+      await update(() => setTheme('dark'));
+      assertLog(['compare dark']);
+      expect(container.textContent).toBe('1');
+      expect(errors).toEqual([]);
+    });
+
     it('in the init function of lazy', async () => {
       const createLazy = () =>
         React.lazy(() => {
@@ -4290,6 +4448,253 @@ describe('ReactDOMDirectUpdates', () => {
       await update(() => setValue(1));
       expect(container.innerHTML).toBe('<p><b>dark</b></p>');
       expect(errors).toEqual([]);
+    });
+  });
+
+  describe('adds and removes what is in a portal', () => {
+    let otherDocument;
+    let outside;
+    let svg;
+
+    beforeEach(() => {
+      otherDocument = document.implementation.createHTMLDocument('');
+      outside = otherDocument.body;
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    });
+
+    const Row = ({id}) => (
+      <li>
+        <b>{id}</b> <i title={id}>text</i>
+      </li>
+    );
+    const getNodes = parent => Array.from(parent.querySelectorAll('*'));
+
+    it('with the document and namespace of its container', async () => {
+      const create = jest.spyOn(document, 'createElement');
+      const App = ({ids}) => (
+        <main>
+          <p>{ids.length}</p>
+          {ids.map(id => (
+            <u key={id}>{id}</u>
+          ))}
+          {ReactDOM.createPortal(
+            <ul>
+              {ids.map(id => (
+                <Row key={id} id={id} />
+              ))}
+            </ul>,
+            outside,
+          )}
+          {ReactDOM.createPortal(
+            <g>
+              {ids.map(id => (
+                <a key={id}>{id}</a>
+              ))}
+            </g>,
+            svg,
+          )}
+        </main>
+      );
+      await render(<App ids={['a']} />);
+      const steps = [['a', 'b', 'c'], ['c'], ['d', 'c', 'e'], []];
+      for (let i = 0; i < steps.length; i++) {
+        const ids = steps[i];
+        create.mockClear();
+        await act(() =>
+          ReactDOM.flushSync(() => root.render(<App ids={ids} />)),
+        );
+        const items = ids
+          .map(id => `<li><b>${id}</b> <i title="${id}">text</i></li>`)
+          .join('');
+        expect(outside.innerHTML).toBe(`<ul>${items}</ul>`);
+        expect(container.querySelectorAll('u').length).toBe(ids.length);
+        expect(svg.textContent).toBe(ids.join(''));
+        getNodes(svg).forEach(node =>
+          expect(node.namespaceURI).toBe(svg.namespaceURI),
+        );
+        // Those would only move to the other document when they're inserted.
+        const names = create.mock.calls.map(([name]) => name);
+        expect(names).not.toContain('li');
+        expect(names).not.toContain('b');
+        expect(names).not.toContain('i');
+      }
+    });
+
+    it('if only a component in it updates', async () => {
+      const create = jest.spyOn(document, 'createElement');
+      let setIds;
+      let clicked = null;
+      const List = () => {
+        const [ids, set] = React.useState(['a']);
+        setIds = set;
+        return (
+          <ul onClick={event => (clicked = event.target.textContent)}>
+            {ids.map(id => (
+              <Row key={id} id={id} />
+            ))}
+          </ul>
+        );
+      };
+      const App = () => {
+        Scheduler.log('App');
+        return ReactDOM.createPortal(<List />, outside);
+      };
+      await render(<App />);
+      Scheduler.unstable_clearLog();
+      create.mockClear();
+      await act(() => ReactDOM.flushSync(() => setIds(['b', 'a', 'c'])));
+      expect(outside.textContent).toBe('b texta textc text');
+      expect(create).not.toHaveBeenCalled();
+      outside
+        .querySelector('li')
+        .querySelector('b')
+        .dispatchEvent(new Event('click', {bubbles: true}));
+      expect(clicked).toBe('b');
+      await act(() => ReactDOM.flushSync(() => setIds(['c'])));
+      expect(outside.textContent).toBe('c text');
+      await act(() => setIds(['c', 'd']));
+      expect(outside.textContent).toBe('c textd text');
+      expect(Scheduler.unstable_clearLog()).toEqual([]);
+    });
+
+    it('if it is a portal in a portal, or next to one', async () => {
+      const App = ({value}) => (
+        <main>
+          {ReactDOM.createPortal(
+            <div>
+              {value % 2 === 1 && <b>{value}</b>}
+              {ReactDOM.createPortal(
+                <g>
+                  {value % 2 === 1 && <a>{value}</a>}
+                  <text>{value}</text>
+                </g>,
+                svg,
+              )}
+              <p>
+                {value % 2 === 1 && <i>{value}</i>}
+                <u>{value}</u>
+              </p>
+            </div>,
+            outside,
+          )}
+          <section>{value % 2 === 1 && <s>{value}</s>}</section>
+        </main>
+      );
+      await render(<App value={0} />);
+      for (let value = 3; value >= 0; value--) {
+        await act(() =>
+          ReactDOM.flushSync(() => root.render(<App value={value} />)),
+        );
+        const text = value % 2 === 1 ? String(value) : '';
+        expect(container.textContent).toBe(text);
+        expect(outside.textContent).toBe(text + text + value);
+        expect(svg.textContent).toBe(text + value);
+        getNodes(svg).forEach(node =>
+          expect(node.namespaceURI).toBe(svg.namespaceURI),
+        );
+        getNodes(container).forEach(node => {
+          expect(node.ownerDocument).toBe(document);
+          expect(node.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+        });
+      }
+    });
+  });
+
+  // Without a boundary, the page stays as it is until the data is there. What's next to it can
+  // still update.
+  [true, false].forEach(isAfter =>
+    it(`${isAfter ? 'shows' : 'waits with'} an update of a memoized component ${
+      isAfter ? 'after' : 'before'
+    } something that suspends`, async () => {
+      let resolve;
+      const promise = new Promise(_resolve => {
+        resolve = _resolve;
+      });
+      const Waits = ({isWaiting}) => (isWaiting ? React.use(promise) : 'old ');
+      let setCount;
+      const Row = React.memo(() => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <b>{count}</b>;
+      });
+      let setIsWaiting;
+      const App = () => {
+        const [isWaiting, _setIsWaiting] = React.useState(false);
+        setIsWaiting = _setIsWaiting;
+        const waits = <Waits key="waits" isWaiting={isWaiting} />;
+        const row = <Row key="row" />;
+        return <p>{isAfter ? [waits, row] : [row, waits]}</p>;
+      };
+      await render(<App />);
+      await act(async () => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        await null;
+        setCount(1);
+      });
+      expect(container.innerHTML).toBe(
+        isAfter ? '<p>old <b>1</b></p>' : '<p><b>0</b>old </p>',
+      );
+      await act(() => resolve('new '));
+      expect(container.innerHTML).toBe(
+        isAfter ? '<p>new <b>1</b></p>' : '<p><b>1</b>new </p>',
+      );
+    }),
+  );
+
+  // These are in the same lane as what waits.
+  describe('if something waits before a memoized component', () => {
+    let setIsWaiting;
+    let setCount;
+
+    beforeEach(async () => {
+      const promise = new Promise(() => {});
+      const Waits = ({isWaiting}) => (isWaiting ? React.use(promise) : 'old ');
+      const Row = React.memo(() => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <b>{count}</b>;
+      });
+      const App = () => {
+        const [isWaiting, _setIsWaiting] = React.useState(false);
+        setIsWaiting = _setIsWaiting;
+        return (
+          <p>
+            <Waits isWaiting={isWaiting} />
+            <Row />
+          </p>
+        );
+      };
+      await render(<App />);
+      expect(container.innerHTML).toBe('<p>old <b>0</b></p>');
+    });
+
+    it('unmounts the root right away', async () => {
+      await act(() => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        root.unmount();
+        expect(container.innerHTML).toBe('');
+      });
+    });
+
+    it('renders nothing right away', async () => {
+      await act(() => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        ReactDOM.flushSync(() => root.render(null));
+        expect(container.innerHTML).toBe('');
+      });
+    });
+
+    it('shows the next update right away if nothing waits anymore', async () => {
+      await act(() => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        // This one can't show while something waits in the same lane.
+        ReactDOM.flushSync(() => setCount(1));
+        ReactDOM.flushSync(() => {
+          setIsWaiting(false);
+          setCount(2);
+        });
+        expect(container.innerHTML).toBe('<p>old <b>2</b></p>');
+      });
     });
   });
 });

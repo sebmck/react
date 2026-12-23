@@ -23,6 +23,8 @@
  *   SHOW=10     Print the first 10 differences, instead of 3.
  *   VERBOSE=1   Print every step of the second build.
  *   DEV=1       Use development builds. Make them with DEV=1 for this.
+ *   DECISIONS=<folder>   Differences that are on purpose, see compare-apps.js. What one of
+ *               these builds explains is only counted.
  *
  *   It exits with 1 if anything was different.
  *
@@ -39,6 +41,7 @@
 // This comes from the root of the repository.
 const {JSDOM} = require('jsdom');
 const {findBuilds, bundleWithBuild} = require('./builds');
+const {loadDecisions} = require('./src/compare-runs');
 const {createRandom} = require('./src/compare-runs');
 
 const IS_DEV = process.env.DEV === '1';
@@ -575,6 +578,10 @@ async function main() {
   const [a, b] = await Promise.all(
     findBuilds([folderA, folderB], {allowFastBuilds: true}).map(loadVersion)
   );
+  const decisions = await loadDecisions(process.env.DECISIONS, (name, folder) =>
+    loadVersion({name, root: folder})
+  );
+  const explained = new Map();
   const differencesShown = Number(process.env.SHOW || 3);
   let differences = 0;
   let steps = 0;
@@ -591,9 +598,21 @@ async function main() {
         console.log([step.title, ...step.lines].join('\n  ') + '\n');
       }
     }
-    const index = stepsA.findIndex(
-      (step, i) => JSON.stringify(step) !== JSON.stringify(stepsB[i])
-    );
+    const isSame = (step, i) =>
+      JSON.stringify(step) === JSON.stringify(stepsB[i]);
+    const index = stepsA.findIndex((step, i) => !isSame(step, i));
+    if (index !== -1) {
+      const decision = decisions.find(version =>
+        runElement(version, seed).every(isSame)
+      );
+      if (decision !== undefined) {
+        explained.set(decision.name, [
+          ...(explained.get(decision.name) ?? []),
+          seed,
+        ]);
+        continue;
+      }
+    }
     if (index !== -1 && differences++ < differencesShown) {
       printDifference(seed, stepsA, stepsB, index);
     }
@@ -604,6 +623,9 @@ elements that were different: ${differences}
 steps: ${steps}
 listeners that ran: ${listeners}
 elements that threw an error: ${elementsWithErrors}`);
+  for (const [name, seeds] of explained) {
+    console.log(`  different because of "${name}": ${seeds.join(', ')}`);
+  }
   // Timers in jsdom would keep this running.
   process.exit(differences > 0 ? 1 : 0);
 }

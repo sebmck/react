@@ -367,6 +367,57 @@ const checks = [
     },
   ],
   [
+    'rowsInPortals',
+    async page => {
+      const results = [];
+      const read = async () => {
+        await settle(page);
+        results.push([
+          await readLog(page),
+          await page.evaluate(() => {
+            const inside = window.frame.contentDocument;
+            window.known ??= new Map();
+            return [...inside.querySelectorAll('li, input, i')]
+              .concat([...document.querySelectorAll('#svg *')])
+              .map(node => {
+                if (!window.known.has(node)) {
+                  window.known.set(node, window.known.size);
+                }
+                const namespace = node.namespaceURI.split('/').pop();
+                const {width} = node.getBoundingClientRect();
+                return `${window.known.get(node)} ${node.localName} ${node.id} ${namespace} ${node.ownerDocument === inside} ${width > 0}`;
+              });
+          }),
+          await page.evaluate(() => [
+            window.frame.contentDocument.body.textContent,
+            window.frame.contentDocument.activeElement.id,
+            window.frame.contentDocument.getElementById('input-a')?.value,
+          ]),
+        ]);
+      };
+      await read();
+      const input = page.frameLocator('#frame').locator('#input-a');
+      await input.click();
+      await input.fill('typed');
+      for (const keys of [
+        ['a', 'b', 'c', 'd'],
+        ['x', 'a', 'b', 'c', 'd'],
+        ['x', 'a', 'y', 'd'],
+        ['d', 'y', 'a', 'x'],
+        ['a', 'z'],
+        [],
+        ['a', 'b'],
+      ]) {
+        await update(page, 'keys', keys);
+        await read();
+      }
+      await page.click('#shape-b circle');
+      await page.frameLocator('#frame').locator('#row-b i').click();
+      await read();
+      return results;
+    },
+  ],
+  [
     'removedIframe',
     async page => {
       const results = [];

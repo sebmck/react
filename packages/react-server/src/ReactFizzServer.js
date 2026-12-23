@@ -2214,6 +2214,8 @@ function unblockSuspenseListRow(
     unblockedRow = unblockedRow.next;
   }
   request.allPendingTasks--;
+  // This can also happen while the page is written, and then no task finishes after it.
+  completeAllIfReady(request);
 }
 
 function trackPostponedSuspenseListRow(

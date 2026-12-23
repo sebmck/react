@@ -53,6 +53,7 @@
  *                     and data that doesn't load, effects, refs, and cleanups.
  *     inputs          Each hook with a value from each place that it can come from: own
  *                     state, props, contexts, stores, promises and others.
+ *     rare            What few apps use: the components in random-rare-components.js.
  *     deep            Components inside of up to 150 levels that stay the same: elements,
  *                     memo, classes, providers, boundaries, and others. Also updates in
  *                     the middle of a render, from effects, and with other priorities.
@@ -149,6 +150,10 @@ const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {STRICT, findBuilds} = require('./builds');
 const {createInputComponents} = require('./src/random-inputs');
 const {
+  createRareComponents,
+  pickCompositionStep,
+} = require('./src/random-rare-components');
+const {
   getRenderTime,
   watchTime,
   letPromisesSettle,
@@ -163,6 +168,7 @@ const {
   createClock,
   loadDecisions,
 } = require('./src/compare-runs');
+const {checkLoadedFiles, getLoadedFiles} = require('./src/loaded-files');
 const {installViewTransitions} = require('./src/stand-in-view-transitions');
 const {
   createSharedComponents,
@@ -192,6 +198,7 @@ const EXTRA_FEATURES = [
   'forms',
   'throws',
   'inputs',
+  'rare',
   'deep',
   'time',
   'roots',
@@ -253,6 +260,7 @@ function getComponentKinds(features) {
         feature === 'forms' ||
         feature === 'throws' ||
         feature === 'inputs' ||
+        feature === 'rare' ||
         feature === 'deep'
       ) {
         kinds.push(feature, feature);
@@ -299,7 +307,7 @@ function createRandomTree(random, kinds) {
       children: [],
       row: null,
     };
-    if (kind === 'inputs') {
+    if (kind === 'inputs' || kind === 'rare') {
       node.pick = random(1e9);
     }
     const childCount = getRandomChildCount(random, kind, depth);
@@ -1587,6 +1595,7 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     countsChanges: app.time === null,
   };
   const shared = createSharedComponents(React, tools);
+  const Rare = createRareComponents(React, ReactDOM, tools);
   const inputs = createInputComponents(React, tools);
 
   // None of these levels has anything to do for an update of what's inside.
@@ -1726,6 +1735,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(shared.AllKindsOfChildren, {node, id, value});
       case 'inputs':
         return createElement(inputs.Input, {node, id, value});
+      case 'rare':
+        return createElement(Rare, {node, id, value});
       case 'editable':
         return createElement(shared.EditableText, {node, id});
       case 'forms':
@@ -1800,12 +1811,19 @@ async function loadVersion(name, folder) {
     },
     bundle: true,
     write: false,
+    metafile: true,
     format: 'iife',
     banner: STRICT,
     globalName: 'version',
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
-  return {name, folder, code, createReact: new Function(code)};
+  return {
+    name,
+    folder,
+    files: getLoadedFiles(result.metafile, folder),
+    code,
+    createReact: new Function(code),
+  };
 }
 
 // React expects a browser, so this puts the globals it uses in place. Returns a
@@ -1824,6 +1842,7 @@ function installGlobals(window, clock, reportError) {
       navigator: window.navigator,
       FormData: window.FormData,
       HTMLFormElement: window.HTMLFormElement,
+      Node: window.Node,
     }),
   };
   const previous = new Map();
@@ -1970,6 +1989,13 @@ function doRandomStep(session) {
     const step = pickFormStep(session, window.document);
     if (step !== null) {
       return doFormStep(session, step, pickIds, update);
+    }
+  }
+  if (session.options.features.includes('rare') && random(8) === 0) {
+    const step = pickCompositionStep(session);
+    if (step !== null) {
+      step.run();
+      return finishStep(session, step.description);
     }
   }
   if (app.time !== null && random(4) > 0) {
@@ -2681,6 +2707,7 @@ async function main() {
   versionB.devToolsFile = process.env.DEVTOOLS;
   const decisions = await loadDecisions(options.decisionsFolder, loadVersion);
   printWhatIsCompared([versionA, versionB], options);
+  checkLoadedFiles([versionA, versionB]);
 
   const differences = [];
   const lostCleanups = [];
@@ -2699,6 +2726,8 @@ async function main() {
   };
 
   for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
+    // For coverage.js.
+    globalThis.currentRandomApp = `app ${seed} with ${options.features}`;
     const runA = await runApp(versionA, seed, options);
     const runB = await runApp(versionB, seed, options);
     totals.apps++;

@@ -6,8 +6,13 @@ const baseConfig = require('./config.base');
 
 process.env.IS_BUILD = true;
 
+// BUILD_NAME is another folder in build. The scorecard in fixtures/update-bench tests what an
+// app gets in production with that.
 const NODE_MODULES_DIR =
-  process.env.RELEASE_CHANNEL === 'stable' ? 'oss-stable' : 'oss-experimental';
+  process.env.BUILD_NAME ??
+  (process.env.RELEASE_CHANNEL === 'stable'
+    ? 'oss-stable'
+    : 'oss-experimental');
 
 // Find all folders in packages/* with package.json
 const packagesRoot = join(__dirname, '..', '..', 'packages');

@@ -1,0 +1,13 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+index cc16f9f49b..d3efc9dace 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+@@ -184,7 +184,7 @@ function collectNodes(parent: Fiber, isHidden: boolean, nodes: Nodes): void {
+   let child = getCurrentFirstChild(parent);
+   while (child !== null) {
+     if (child.tag === HostText) {
+-      nodes.set(child.stateNode, isHidden ? '' : child.memoizedProps);
++      nodes.set(child.stateNode, child.stateNode.nodeValue ? child.memoizedProps : '');
+     } else if (child.tag === HostComponent) {
+       nodes.set(child.stateNode, null);
+     } else if (child.tag === DehydratedFragment) {
