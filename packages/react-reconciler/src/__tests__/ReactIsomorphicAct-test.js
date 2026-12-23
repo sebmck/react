@@ -19,9 +19,12 @@ let useState;
 let DiscreteEventPriority;
 let startTransition;
 let waitForMicrotasks;
+let Scheduler;
 
 describe('isomorphic act()', () => {
   beforeEach(() => {
+    // Some of these leave a root that still waits for data.
+    jest.resetModules();
     React = require('react');
 
     ReactNoop = require('react-noop-renderer');
@@ -35,6 +38,7 @@ describe('isomorphic act()', () => {
     startTransition = React.startTransition;
 
     waitForMicrotasks = require('internal-test-utils').waitForMicrotasks;
+    Scheduler = require('scheduler');
   });
 
   beforeEach(() => {
@@ -225,6 +229,105 @@ describe('isomorphic act()', () => {
         'depend on asynchronous data, you must await the result:\n\n' +
         'await act(() => ...)',
     );
+  });
+
+  // https://github.com/react/react/issues/29855
+  // @gate __DEV__
+  it('continues once the data is there if `act` was not awaited', async () => {
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    const Data = () => use(promise);
+    // It warns that this should be awaited.
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    const App = ({children}) => (
+      <Suspense fallback="Loading">{children}</Suspense>
+    );
+    const root = ReactNoop.createRoot();
+    const otherRoot = ReactNoop.createRoot();
+    // Many tests do this, because Testing Library's render() does.
+    act(() => {
+      root.render(
+        <App>
+          <Data />
+        </App>,
+      );
+      otherRoot.render('Other');
+    });
+    await waitForMicrotasks();
+
+    // Something else waits for the result.
+    global.IS_REACT_ACT_ENVIRONMENT = false;
+    resolve('Data');
+    for (let i = 0; i < 3; i++) {
+      await waitForMicrotasks();
+      Scheduler.unstable_flushAllWithoutAsserting();
+      // React waits a moment before it replaces a fallback.
+      Scheduler.unstable_advanceTime(500);
+      jest.advanceTimersByTime(500);
+    }
+    expect(root).toMatchRenderedOutput('Data');
+    expect(otherRoot).toMatchRenderedOutput('Other');
+  });
+
+  // @gate __DEV__
+  it('leaves the rest to the Scheduler if `act` was not awaited', async () => {
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    let renders = 0;
+    const never = new Promise(() => {});
+    const Data = () => {
+      renders++;
+      return use(never);
+    };
+    const root = ReactNoop.createRoot();
+    const otherRoot = ReactNoop.createRoot();
+    act(() => {
+      startTransition(() => root.render(<Data />));
+      startTransition(() => otherRoot.render('Other'));
+    });
+    const rendersInAct = renders;
+    await waitForMicrotasks();
+    await waitForMicrotasks();
+    // The test can be over, so it's not `act` that continues.
+    expect(renders).toBe(rendersInAct);
+
+    // It was behind the first one in the queue.
+    Scheduler.unstable_flushAllWithoutAsserting();
+    expect(otherRoot).toMatchRenderedOutput('Other');
+  });
+
+  // @gate __DEV__
+  it('still waits for data if `act` is awaited late', async () => {
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    const Data = () => use(promise);
+    const root = ReactNoop.createRoot();
+    const result = act(() => {
+      startTransition(() => root.render(<Data />));
+    });
+    await waitForMicrotasks();
+    await waitForMicrotasks();
+    waitForMicrotasks().then(() => resolve('Data'));
+    await result;
+    expect(root).toMatchRenderedOutput('Data');
+  });
+
+  // @gate __DEV__
+  it('leaves nothing to the Scheduler if data arrives before `act` is awaited', async () => {
+    // It arrives between the call and the await, and React warns about that.
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    const promise = Promise.resolve('Data');
+    const Data = () => use(promise);
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <Suspense fallback="Loading">
+          <Data />
+        </Suspense>,
+      ),
+    );
+    expect(root).toMatchRenderedOutput('Data');
+    expect(Scheduler.unstable_hasPendingWork()).toBe(false);
   });
 
   // @gate __DEV__

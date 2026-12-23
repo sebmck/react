@@ -56,6 +56,8 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
     // This tracks whether the `act` call is awaited. In certain cases, not
     // awaiting it is a mistake, so we will detect that and warn.
     let didAwaitActCall = false;
+    // Whether the renderers continue without the queue, because it wasn't awaited in time.
+    let didGiveUpQueue = false;
     try {
       result = callback();
     } catch (error) {
@@ -181,6 +183,15 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
         // Warn if something suspends but the `act` call is not awaited.
         // In a future release, consider making this an error.
         if (queue.length !== 0) {
+          queueMacrotask(() => {
+            const {continueAfterAct} = ReactSharedInternals;
+            // An older renderer doesn't know that the queue can be empty.
+            if (!didAwaitActCall && continueAfterAct !== null) {
+              didGiveUpQueue = true;
+              queue.length = 0;
+              continueAfterAct();
+            }
+          });
           queueSeveralMicrotasks(() => {
             if (!didAwaitActCall && !didWarnNoAwaitAct) {
               didWarnNoAwaitAct = true;
@@ -224,6 +235,11 @@ export function act<T>(callback: () => T | Thenable<T>): Thenable<T> {
             // If the `act` call is awaited, restore the queue we were
             // using before (see long comment above) so we can flush it.
             ReactSharedInternals.actQueue = queue;
+            const {continueAfterAct} = ReactSharedInternals;
+            if (didGiveUpQueue && continueAfterAct !== null) {
+              // Now it goes into the queue again.
+              continueAfterAct();
+            }
             queueMacrotask(() =>
               // Recursively flush tasks scheduled by a microtask.
               recursivelyFlushAsyncActWork(returnValue, resolve, reject),

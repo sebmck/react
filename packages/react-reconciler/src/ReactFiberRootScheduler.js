@@ -83,6 +83,7 @@ import {
 } from './ReactFiberConfig';
 
 import ReactSharedInternals from 'shared/ReactSharedInternals';
+import isArray from 'shared/isArray';
 import {
   resetNestedUpdateFlag,
   syncNestedUpdateFlag,
@@ -136,6 +137,24 @@ let currentEventUpdatedTransitionLanes: Lanes = NoLanes;
 
 // The lane of the action that the code that is running belongs to, if we know.
 let currentActionLane: Lane = NoLane;
+
+if (__DEV__) {
+  const continueOtherRenderers = ReactSharedInternals.continueAfterAct;
+  // Called when `act` has emptied its queue, because nobody awaits it. The roots see that their
+  // tasks are gone, and schedule them again, with the Scheduler or in the current queue.
+  ReactSharedInternals.continueAfterAct = () => {
+    ensureScheduleIsScheduled();
+    if (getRootWithPendingPassiveEffects() !== null) {
+      scheduleCallback(NormalSchedulerPriority, () => {
+        flushPendingEffects();
+        return null;
+      });
+    }
+    if (continueOtherRenderers != null) {
+      continueOtherRenderers();
+    }
+  };
+}
 
 export function ensureRootIsScheduled(root: FiberRoot): void {
   // This function is called whenever a root receives an update. It does two
@@ -525,14 +544,7 @@ function scheduleTaskForRootDuringMicrotask(
 
     if (
       newCallbackPriority === existingCallbackPriority &&
-      // Special case related to `act`. If the currently scheduled task is a
-      // Scheduler task, rather than an `act` task, cancel it and re-schedule
-      // on the `act` queue.
-      !(
-        __DEV__ &&
-        ReactSharedInternals.actQueue !== null &&
-        existingCallbackNode !== fakeActCallbackNode
-      )
+      !(__DEV__ && isInOtherActQueue(existingCallbackNode))
     ) {
       // The priority hasn't changed. We can reuse the existing task.
       return newCallbackPriority;
@@ -572,7 +584,7 @@ function scheduleTaskForRootDuringMicrotask(
       newCallbackPriority === InputContinuousLane &&
       scheduleBeforePaint != null &&
       !didScheduleBeforePaint &&
-      newCallbackNode !== fakeActCallbackNode
+      !(__DEV__ && isArray(newCallbackNode))
     ) {
       didScheduleBeforePaint = true;
       scheduleBeforePaint(renderContinuousUpdatesBeforePaint);
@@ -594,7 +606,7 @@ function renderContinuousUpdatesBeforePaint(): void {
       root.callbackPriority === InputContinuousLane &&
       root.callbackNode !== null &&
       // An update inside of `act` waits for the end of it.
-      !(__DEV__ && root.callbackNode === fakeActCallbackNode)
+      !(__DEV__ && isArray(root.callbackNode))
     ) {
       performWorkOnRootViaSchedulerTask(root, false);
     }
@@ -726,7 +738,15 @@ function performSyncWorkOnRoot(
   return performWorkOnRoot(root, lanes, forceSync, areTransitionsEager);
 }
 
-const fakeActCallbackNode = {};
+// A task of `act` is represented by the queue that it's in. If the currently scheduled task
+// isn't in the queue of this `act` scope, for example because it's a Scheduler task, it has to
+// be scheduled again. The same is true without a scope, if the queue that it was in is empty.
+function isInOtherActQueue(callbackNode: any): boolean {
+  const {actQueue} = ReactSharedInternals;
+  return actQueue !== null
+    ? callbackNode !== actQueue
+    : isArray(callbackNode) && callbackNode.length === 0;
+}
 
 function scheduleCallback(
   priorityLevel: PriorityLevel,
@@ -737,16 +757,15 @@ function scheduleCallback(
     // Instead of scheduling work in the host environment, add it to a
     // fake internal queue that's managed by the `act` implementation.
     ReactSharedInternals.actQueue.push(callback);
-    return fakeActCallbackNode;
+    return ReactSharedInternals.actQueue;
   } else {
     return Scheduler_scheduleCallback(priorityLevel, callback);
   }
 }
 
 function cancelCallback(callbackNode: mixed) {
-  if (__DEV__ && callbackNode === fakeActCallbackNode) {
-    // Special `act` case: check if this is the fake callback node used by
-    // the `act` implementation.
+  if (__DEV__ && isArray(callbackNode)) {
+    // Special `act` case: the task is in its queue.
   } else if (callbackNode !== null) {
     Scheduler_cancelCallback(callbackNode);
   }

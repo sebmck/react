@@ -48,6 +48,8 @@ export type SharedStateClient = {
 
   // ReactCurrentActQueue
   actQueue: null | Array<RendererTask>,
+  // Makes the renderers schedule what was in a queue that `act` gave up.
+  continueAfterAct: null | (() => void),
 
   // When zero this means we're outside an async startTransition.
   asyncTransitions: number,
@@ -91,6 +93,7 @@ if (enableGestureTransition) {
 
 if (__DEV__) {
   ReactSharedInternals.actQueue = null;
+  ReactSharedInternals.continueAfterAct = null;
   ReactSharedInternals.asyncTransitions = 0;
   ReactSharedInternals.isBatchingLegacy = false;
   ReactSharedInternals.didScheduleLegacyUpdate = false;
