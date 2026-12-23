@@ -1,10 +1,55 @@
+diff --git a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
+index 971257a2ba..f682794df0 100644
+--- a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
++++ b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
+@@ -428,3 +428,38 @@ function attemptReplayContinuousQueuedEventInMap(
+ 
++// The app renders after each change that's replayed, and that writes its old values into the
++// fields whose events didn't run yet. So this puts back what was in them.
++const fieldsToRestore: WeakMap<EventTarget, () => void> = new WeakMap();
++
++// Returns a function that puts back what's in a field now. It uses the setters of the
++// browser, because the ones that React adds to a field would tell it that nothing changed.
++function rememberField(target: any): () => void {
++  if (target.nodeName === 'SELECT') {
++    const selected = Array.from(target.options, option => option.selected);
++    return () => {
++      selected.forEach((isSelected, i) => {
++        if (target.options[i] && target.options[i].selected !== isSelected) {
++          target.options[i].selected = isSelected;
++        }
++      });
++    };
++  }
++  const name =
++    target.type === 'checkbox' || target.type === 'radio' ? 'checked' : 'value';
++  const value = target[name];
++  const {set}: any = Object.getOwnPropertyDescriptor(
++    Object.getPrototypeOf(target),
++    name,
++  );
++  return () => {
++    if (target[name] !== value) {
++      set.call(target, value);
++    }
++  };
++}
++
+ function replayChangeEvent(target: EventTarget): void {
++  const restoreField = fieldsToRestore.get(target);
++  if (restoreField !== undefined) {
++    restoreField();
++  }
+   // Dispatch a fake "change" event for the input.
+@@ -486,2 +521,3 @@ export function queueChangeEvent(target: EventTarget): void {
+     queuedChangeEventTargets.push(target);
++    fieldsToRestore.set(target, rememberField(target));
+     if (!hasScheduledReplayAttempt) {
 diff --git a/packages/react-reconciler/src/ReactFiberRootScheduler.js b/packages/react-reconciler/src/ReactFiberRootScheduler.js
 index 5e2403a93f..59b4f4ff5d 100644
 --- a/packages/react-reconciler/src/ReactFiberRootScheduler.js
 +++ b/packages/react-reconciler/src/ReactFiberRootScheduler.js
-@@ -218,6 +218,18 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
-   isFlushingWork = false;
- }
+@@ -220,2 +220,14 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
  
 +// Events that are replayed at the end of a commit are events of their own. So each of them
 +// renders what it updated before the next one, also if something is being flushed right now.
@@ -19,39 +64,25 @@ index 5e2403a93f..59b4f4ff5d 100644
 +}
 +
  function processRootScheduleInImmediateTask() {
-   if (enableProfilerTimer && enableComponentPerformanceTrack) {
-     // Track the currently executing event if there is one so we can ignore this
 diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
 index 2e042f34fc..6f35d4a61f 100644
 --- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
 +++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
-@@ -402,6 +402,7 @@ import {
-   flushSyncWorkOnAllRoots,
-   requestTransitionLane,
+@@ -404,2 +404,3 @@ import {
    peekTransitionLane,
 +  flushWorkDuring,
  } from './ReactFiberRootScheduler';
- import {getMaskedContext, getUnmaskedContext} from './ReactFiberLegacyContext';
- import {logUncaughtError} from './ReactFiberErrorLogger';
-@@ -4500,7 +4501,7 @@ function flushSpawnedWork(): void {
-   // Eagerly flush any event replaying that we unblocked within this commit.
-   // This ensures that those are observed before we render any new changes.
+@@ -4502,3 +4503,3 @@ function flushSpawnedWork(): void {
    if (supportsHydration) {
 -    flushHydrationEvents();
 +    flushWorkDuring(flushHydrationEvents);
    }
- 
-   // If layout work was scheduled, flush it now.
 diff --git a/packages/shared/ReactFeatureFlags.js b/packages/shared/ReactFeatureFlags.js
 index 0ad6f0d52c..c36d133db4 100644
 --- a/packages/shared/ReactFeatureFlags.js
 +++ b/packages/shared/ReactFeatureFlags.js
-@@ -112,7 +112,7 @@ export const enableFizzBlockingRender = __EXPERIMENTAL__; // rel="expect"
- 
- export const enableSrcObject = __EXPERIMENTAL__;
+@@ -114,3 +114,3 @@ export const enableSrcObject = __EXPERIMENTAL__;
  
 -export const enableHydrationChangeEvent = __EXPERIMENTAL__;
 +export const enableHydrationChangeEvent: boolean = true;
- 
- export const enableDefaultTransitionIndicator = __EXPERIMENTAL__;
  
