@@ -1013,7 +1013,9 @@ function forgetComparisons(): void {
   }
 }
 
-// The same as startRender if nothing is paused or kept, and the lane doesn't animate.
+// All that a render needs if nothing is paused or kept, and the lane doesn't animate. A mount
+// calls it too, see startRender, so V8 has compiled it when something updates.
+/** @noinline */
 export function startOnlyUpdate(root: FiberRoot, lanes: Lanes): void {
   forgetComparisons();
   currentRenderId = ++lastRenderId;
@@ -1039,19 +1041,10 @@ export function startRender(
   lanes: Lanes,
   entangledLanes: Lanes,
 ): PausedRender | null {
-  forgetComparisons();
-  currentRenderId = ++lastRenderId;
-  changeOfInstances = ++lastChange;
-  currentRootRenderLanes = lanes;
-  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
+  startOnlyUpdate(root, lanes);
   mayAnimateMoves =
     hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
-
-  currentRoot = root;
-  uncommittedRenderIdBefore = lastUncommittedRenderId;
-  lastUncommittedRenderId = currentRenderId;
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);
-  forgetAttempt();
 
   const pausedRenders = root.pausedRenders;
   return pausedRenders === null

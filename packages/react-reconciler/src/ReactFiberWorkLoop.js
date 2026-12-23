@@ -2436,14 +2436,9 @@ function performUpdateOfComponent(
   }
   resetHydrationState();
   const didCompare = compareOnlyComponent(fiber, current, lanes);
-  // Otherwise the last component stays in memory, with its previous state.
-  resetContextDependencies();
-  forgetRenderedComponent();
-  popDispatcher(previousDispatcher);
-  popAsyncDispatcher(previousAsyncDispatcher);
+  stopRendering(NoContext, previousDispatcher, previousAsyncDispatcher);
   workInProgressRoot = null;
   workInProgressRootRenderLanes = NoLanes;
-  executionContext = NoContext;
   if (!didCompare) {
     finishOnlyUpdate();
     return false;
@@ -3139,6 +3134,21 @@ export function shouldRemainOnPreviousScreen(): boolean {
   return false;
 }
 
+// Puts back what was there before a render, also if it only pauses.
+/** @noinline */
+function stopRendering(
+  prevExecutionContext: ExecutionContext,
+  prevDispatcher: any,
+  prevAsyncDispatcher: any,
+): void {
+  // Otherwise the last component stays in memory, with its previous state.
+  resetContextDependencies();
+  forgetRenderedComponent();
+  executionContext = prevExecutionContext;
+  popDispatcher(prevDispatcher);
+  popAsyncDispatcher(prevAsyncDispatcher);
+}
+
 function pushDispatcher(container: any) {
   const prevDispatcher = ReactSharedInternals.H;
   ReactSharedInternals.H = HooksDispatcher;
@@ -3501,12 +3511,7 @@ function renderRoot(
     root.shellSuspendCounter++;
   }
 
-  resetContextDependencies();
-  forgetRenderedComponent();
-
-  executionContext = prevExecutionContext;
-  popDispatcher(prevDispatcher);
-  popAsyncDispatcher(prevAsyncDispatcher);
+  stopRendering(prevExecutionContext, prevDispatcher, prevAsyncDispatcher);
 
   if (enableSchedulingProfiler) {
     if (isConcurrent && workInProgress !== null) {
