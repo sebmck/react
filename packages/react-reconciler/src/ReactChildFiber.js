@@ -1106,6 +1106,18 @@ function reconcileChildFibersImpl(
   // Without a key, only the first child can be the same as an only one.
   let current = currentFirstChild;
   if (typeof child === 'object') {
+    // A new single element needs neither a lookup nor a placement on mount.
+    if (
+      !__DEV__ &&
+      current === null &&
+      !shouldTrackSideEffects &&
+      child.$$typeof === REACT_ELEMENT_TYPE
+    ) {
+      const fiber = createFiberFromElement(child, returnFiber.mode, lanes);
+      coerceRef(fiber, child);
+      fiber.return = returnFiber;
+      return fiber;
+    }
     // If the top level item is an array, we treat it as a set of children,
     // not as a fragment. Nested arrays on the other hand will be treated as
     // fragment nodes.
