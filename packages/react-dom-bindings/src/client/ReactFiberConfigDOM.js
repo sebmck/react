@@ -6276,14 +6276,19 @@ export function suspendOnActiveViewTransition(
   state: SuspendedState,
   rootContainer: Container,
 ): boolean {
-  const ownerDocument =
+  const ownerDocument: any =
     rootContainer.nodeType === DOCUMENT_NODE
       ? rootContainer
       : rootContainer.ownerDocument;
-  state.viewTransitionDocument = ownerDocument as any;
-  // $FlowFixMe[prop-missing]
+  state.viewTransitionDocument = ownerDocument;
+  const {defaultView} = ownerDocument;
   const activeViewTransition = ownerDocument.__reactViewTransition;
-  if (activeViewTransition == null) {
+  if (
+    activeViewTransition == null ||
+    // If the iframe around the page was removed, some browsers never finish it.
+    !defaultView ||
+    !defaultView.document
+  ) {
     return false;
   }
   waitForLoading(state, activeViewTransition.finished);
