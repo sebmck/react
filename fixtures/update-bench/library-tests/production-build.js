@@ -30,6 +30,13 @@ const RENDERERS = [
   'react-test-renderer/index.js',
 ];
 
+// The ES modules that have to be there. Without one of them, its CommonJS file would run
+// again, and everything would pass.
+const NEEDED_MODULES = {
+  react: ['react.production.js'],
+  'react-dom': ['react-dom.production.js', 'react-dom-client.production.js'],
+};
+
 // Bundlers such as Vite take the ES modules, which our build processes further. Tests can't
 // load those everywhere, so this turns them into CommonJS, and puts them where the other
 // production files are. An entry can have its code in other files, so it's bundled with
@@ -38,9 +45,9 @@ function useModules(folder) {
   const {buildSync} = require('esbuild');
   const modules = path.join(folder, 'esm');
   if (!fs.existsSync(modules)) {
-    return 0;
+    return [];
   }
-  let count = 0;
+  const used = [];
   for (const file of fs.readdirSync(modules)) {
     const original = path.join(folder, 'cjs', file);
     if (!file.endsWith('.production.js') || !fs.existsSync(original)) {
@@ -66,9 +73,9 @@ function useModules(folder) {
       `'use strict';\n\nconst all = require('./module.${file}');\n` +
         [...names].map(name => `exports.${name} = all.${name};\n`).join('')
     );
-    count++;
+    used.push(file);
   }
-  return count;
+  return used;
 }
 
 const CHOICE =
@@ -88,13 +95,13 @@ function makeProductionBuild(build, target, shouldUseModules) {
     }
     const {name} = entry;
     const folder = path.join(target, name);
-    if (
-      shouldUseModules &&
-      useModules(folder) === 0 &&
-      ['react', 'react-dom'].includes(name)
-    ) {
-      // Otherwise the CommonJS files would run again, and everything would pass.
-      throw new Error(`Where are the ES modules of ${name} in ${build}?`);
+    if (shouldUseModules) {
+      const used = useModules(folder);
+      for (const file of NEEDED_MODULES[name] || []) {
+        if (!used.includes(file)) {
+          throw new Error(`Where is ${name}/esm/${file} in ${build}?`);
+        }
+      }
     }
     for (const file of fs.readdirSync(folder)) {
       const entryFile = path.join(folder, file);
