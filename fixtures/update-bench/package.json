@@ -37,6 +37,8 @@
     "compare-apps-in-browser": "node compare-apps-in-browser.js",
     "compare-older-apps-in-browser": "node compare-older-apps-in-browser.js",
     "search": "node search.js",
+    "search-field": "node search-field.js",
+    "check-shapes": "node check-shapes.js",
     "compare-props": "node compare-props.js",
     "check-failed-calls": "node check-failed-calls.js",
     "check-fixtures": "node check-fixtures.js",

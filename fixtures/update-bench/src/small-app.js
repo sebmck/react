@@ -9,6 +9,7 @@ import {
   use,
   useActionState,
   useContext,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -371,6 +372,24 @@ function PendingCounter() {
     onCommit?.();
   }, [value]);
   return <p title={isPending ? 'pending' : 'done'}>{value}</p>;
+}
+
+const DeferredText = memo(function DeferredText({value}) {
+  useLayoutEffect(() => {
+    onCommit?.();
+  }, [value]);
+  return <p>{value}</p>;
+});
+
+function DeferredValue() {
+  const [value, set] = useState(0);
+  setValue = set;
+  return (
+    <div>
+      <p title={value} />
+      <DeferredText value={useDeferredValue(value)} />
+    </div>
+  );
 }
 
 function SendButton() {
@@ -776,6 +795,16 @@ const CASES = {
     )),
     // It isn't in the HTML.
     getState: () => container.firstChild.value,
+  },
+  // Like a letter in a search field. The rest of the update never gets its turn here.
+  'one element next to a deferred value, flushSync': {
+    App: DeferredValue,
+    getState: () => container.querySelector('p').title,
+  },
+  'one element, and then a deferred value': {
+    App: DeferredValue,
+    update: value => waitForCommit(() => flushSync(() => setValue(value))),
+    isAsync: true,
   },
   'start a transition with useTransition': {
     App: PendingCounter,
