@@ -1,7 +1,8 @@
 'use strict';
 
 // Measures a search field whose list follows with useDeferredValue: the letter, which has to
-// be there at once, its list, and letters that come while the list still renders.
+// be there at once, its list, and letters that come soon after each other. With 1,000 rows,
+// the list of the one before often still renders then. With 50, it's done.
 //
 //   yarn search-field <build> [more builds]
 //
@@ -50,9 +51,7 @@ async function measure(script, rows, gap) {
         'letters 2 to 21, their list': getMean(next.lists),
         'a letter after 100 others': getMean(warm.letters),
         'a letter after 100 others, its list': getMean(warm.lists),
-        'a letter while a list renders': getMean(
-          interruptions.letters.slice(1)
-        ),
+        'a letter soon after another': getMean(interruptions.letters.slice(1)),
       },
     };
   } finally {
