@@ -1090,8 +1090,10 @@ function updateComponent(
       markSkippedUpdateLanes(fiber.lanes);
       return updateInside(fiber, false);
     }
-    // So it doesn't compare them again.
-    setInstanceWithChangedProps(instance);
+    if (!fiber.type.defaultProps) {
+      // So it doesn't compare them again. With default props, they can be equal after all.
+      setInstanceWithChangedProps(instance);
+    }
   }
   const work = renderEarly(
     fiber,

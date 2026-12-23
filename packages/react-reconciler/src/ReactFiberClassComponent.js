@@ -223,6 +223,9 @@ function checkShouldComponentUpdate(
   nextContext: any,
 ) {
   const instance = workInProgress.stateNode;
+  if (instance === instanceWithChangedProps) {
+    return true;
+  }
   if (typeof instance.shouldComponentUpdate === 'function') {
     let shouldUpdate = instance.shouldComponentUpdate(
       newProps,
@@ -257,10 +260,7 @@ function checkShouldComponentUpdate(
 
   if (ctor.prototype && ctor.prototype.isPureReactComponent) {
     return (
-      // With default props, they can be equal after all.
-      (instanceWithChangedProps === instance && !ctor.defaultProps) ||
-      !shallowEqual(oldProps, newProps) ||
-      !shallowEqual(oldState, newState)
+      !shallowEqual(oldProps, newProps) || !shallowEqual(oldState, newState)
     );
   }
 

@@ -336,6 +336,10 @@ describe('ReactPureComponent', () => {
     expect(takeLog()).toEqual(['should update']);
     expect(instance.props).toEqual({text: 'default', children: 'a'});
 
+    // These aren't equal, but they are with the default props.
+    await act(() => update({children: 'a', text: undefined}));
+    expect(takeLog()).toEqual(['should update']);
+
     await act(() => {
       update({children: 'a'});
       instance.forceUpdate();
