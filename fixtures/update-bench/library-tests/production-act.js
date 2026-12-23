@@ -41,12 +41,19 @@ function leaveTasks(tasks) {
       if (!state.leftTasks.includes(task) || task.callback === null) {
         return;
       }
-      const continuation = task.callback(didTimeout);
-      if (typeof continuation === 'function' && task.callback !== null) {
-        task.callback = continuation;
-        return run;
+      let continuation;
+      try {
+        continuation = (0, task.callback)(didTimeout);
+      } finally {
+        if (typeof continuation === 'function' && task.callback !== null) {
+          task.callback = continuation;
+        } else {
+          // It's done, or it threw. Someone can still await its `act`.
+          task.callback = null;
+          state.leftTasks = state.leftTasks.filter(left => left !== task);
+        }
       }
-      state.leftTasks.splice(state.leftTasks.indexOf(task), 1);
+      return task.callback !== null ? run : undefined;
     };
     state.scheduleCallback(3, run);
   }

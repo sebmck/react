@@ -38,8 +38,9 @@ function useModules(folder) {
   const {buildSync} = require('esbuild');
   const modules = path.join(folder, 'esm');
   if (!fs.existsSync(modules)) {
-    return;
+    return 0;
   }
+  let count = 0;
   for (const file of fs.readdirSync(modules)) {
     const original = path.join(folder, 'cjs', file);
     if (!file.endsWith('.production.js') || !fs.existsSync(original)) {
@@ -65,7 +66,9 @@ function useModules(folder) {
       `'use strict';\n\nconst all = require('./module.${file}');\n` +
         [...names].map(name => `exports.${name} = all.${name};\n`).join('')
     );
+    count++;
   }
+  return count;
 }
 
 const CHOICE =
@@ -80,8 +83,13 @@ function makeProductionBuild(build, target, shouldUseModules) {
   );
   for (const name of fs.readdirSync(target)) {
     const folder = path.join(target, name);
-    if (shouldUseModules) {
-      useModules(folder);
+    if (
+      shouldUseModules &&
+      useModules(folder) === 0 &&
+      ['react', 'react-dom'].includes(name)
+    ) {
+      // Otherwise the CommonJS files would run again, and everything would pass.
+      throw new Error(`Where are the ES modules of ${name} in ${build}?`);
     }
     for (const file of fs.readdirSync(folder)) {
       const entry = path.join(folder, file);

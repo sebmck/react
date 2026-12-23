@@ -16,8 +16,9 @@
 //                             prints them. This isn't for what's different on purpose.
 //   cores                     How many processes a suite uses, if it isn't 4.
 //   production                Runs before the suites with --production, for libraries that
-//                             have their own copy of React's renderer. The files are back
-//                             afterwards.
+//                             have their own copy of React's renderer. So they test our
+//                             `react` and `scheduler`, not our renderer. The files are
+//                             back afterwards.
 //
 // today.json has the tests that already fail with React today.
 
@@ -328,7 +329,9 @@ module.exports = {
       ' packages/fiber/react-reconciler/index.js &&' +
       " sed -i 's/ queueMicrotask(callback)/" +
       ' (globalThis as any)[Symbol.for("react.production-act")].queueMicrotask(callback)/\'' +
-      ' packages/fiber/src/core/reconciler.tsx',
+      ' packages/fiber/src/core/reconciler.tsx &&' +
+      ' ! grep -q process.env.NODE_ENV packages/fiber/react-reconciler/index.js &&' +
+      ' grep -q react.production-act packages/fiber/src/core/reconciler.tsx',
     suites: {'react-three-fiber': {command: `jest ${JEST}`}},
   },
   'react-pdf': {
@@ -339,7 +342,8 @@ module.exports = {
     build: 'lerna run build',
     production:
       `sed -i 's/process.env.NODE_ENV/"production"/g'` +
-      ' packages/reconciler/lib/reconciler-*.js',
+      ' packages/reconciler/lib/reconciler-*.js &&' +
+      ' ! grep -q process.env.NODE_ENV packages/reconciler/lib/reconciler-*.js',
     suites: {
       'react-pdf': {folder: 'packages/renderer', command: VITEST},
     },
