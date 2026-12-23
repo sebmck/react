@@ -1409,6 +1409,26 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('same<b>2</b>2');
   });
 
+  it('updates a context that is a child next to a component that reads it', async () => {
+    const Context = React.createContext('none');
+    const Reads = () => <i>{React.useContext(Context)}</i>;
+    const Unchanged = React.memo(() => (
+      <p>
+        <Reads />
+        <b>{Context}</b>
+      </p>
+    ));
+    const App = ({value}) => (
+      <Context value={value}>
+        <Unchanged />
+      </Context>
+    );
+    await render(<App value="a" />);
+    expect(container.innerHTML).toBe('<p><i>a</i><b>a</b></p>');
+    await render(<App value="b" />);
+    expect(container.innerHTML).toBe('<p><i>b</i><b>b</b></p>');
+  });
+
   it('attaches the refs of added elements twice in StrictMode', async () => {
     const log = [];
     const ref = node => {
