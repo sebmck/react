@@ -1,5 +1,5 @@
 diff --git a/packages/react-dom-bindings/src/client/ReactDOMComponent.js b/packages/react-dom-bindings/src/client/ReactDOMComponent.js
-index ca2491664c..881d0594b4 100644
+index ca2491664c..3a6d5984f4 100644
 --- a/packages/react-dom-bindings/src/client/ReactDOMComponent.js
 +++ b/packages/react-dom-bindings/src/client/ReactDOMComponent.js
 @@ -33,7 +33,10 @@ import {
@@ -13,10 +13,49 @@ index ca2491664c..881d0594b4 100644
  import {validateOptionProps} from './ReactDOMOption';
  import {
    validateSelectProps,
-@@ -3397,6 +3400,29 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
+@@ -3397,6 +3400,70 @@ export function diffHydratedText(textNode: Text, text: string): null | string {
    return textNode.nodeValue;
  }
  
++// The defaults from before a reset. They come back when it's done.
++const changedDefaults: Map<any, boolean> = new Map();
++
++function changeDefault(node: any, key: string, value: boolean): void {
++  if (node[key] !== value) {
++    if (changedDefaults.size === 0) {
++      setTimeout(finishFormReset);
++    }
++    if (!changedDefaults.has(node)) {
++      changedDefaults.set(node, !value);
++    }
++    node[key] = value;
++  }
++}
++
++export function finishFormReset(): void {
++  const options: any = [];
++  changedDefaults.forEach((value, node) => {
++    if (isCheckable(node)) {
++      const {checked} = node;
++      node.checked = checked;
++      node.defaultChecked = value;
++    } else {
++      options.push([node, node.selected, value]);
++    }
++  });
++  changedDefaults.clear();
++  options.forEach(([node, , value]: any) => {
++    node.defaultSelected = value;
++  });
++  [true, false].forEach(isSelected =>
++    options.forEach(([node, wasSelected]: any) => {
++      if (wasSelected === isSelected) {
++        node.selected = isSelected;
++      }
++    }),
++  );
++}
++
 +function prepareFormReset(form: any): void {
 +  const fields: any = form.elements;
 +  for (let i = 0; i < fields.length; i++) {
@@ -27,13 +66,15 @@ index ca2491664c..881d0594b4 100644
 +    }
 +    if (isCheckable(field)) {
 +      if (props.checked != null) {
-+        field.defaultChecked = field.checked = toChecked(props.checked);
++        const checked = toChecked(props.checked);
++        changeDefault(field, 'defaultChecked', checked);
++        field.checked = checked;
 +      }
 +    } else if (props.value != null && field.options) {
 +      restoreControlledSelectState(field, props);
 +      for (let j = 0; j < field.options.length; j++) {
 +        const option = field.options[j];
-+        option.defaultSelected = option.selected;
++        changeDefault(option, 'defaultSelected', option.selected);
 +      }
 +    }
 +    resetTrackedValue(field);
@@ -43,7 +84,7 @@ index ca2491664c..881d0594b4 100644
  export function restoreControlledState(
    domElement: Element,
    tag: string,
-@@ -3412,5 +3438,8 @@ export function restoreControlledState(
+@@ -3412,5 +3479,8 @@ export function restoreControlledState(
      case 'select':
        restoreControlledSelectState(domElement, props);
        return;
@@ -134,3 +175,16 @@ index b66beff4a0..a6d793d7b8 100644
    const targetNode = targetInst ? getNodeFromInstance(targetInst) : window;
  
    let getTargetInstFunc, handleEventFunc;
+diff --git a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+--- a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
++++ b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+@@ -82,4 +82,5 @@ import type {SingletonType} from './ReactDOMComponent';
+ import type {SingletonType} from './ReactDOMComponent';
+ import {
++  finishFormReset,
+   setInitialProperties,
+   updateProperties,
+@@ -7010,2 +7011,3 @@
++  finishFormReset();
+   ReactBrowserEventEmitterSetEnabled(false);
+ }
