@@ -105,6 +105,8 @@ import {
   AffectedParentLayout,
   ViewTransitionNamedStatic,
   PortalStatic,
+  LayoutStatic,
+  PassiveStatic,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -2782,11 +2784,23 @@ function disappearLayoutEffects(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
+// Everything that does something when it's shown or hidden has LayoutStatic, so an element
+// without it inside can be skipped as a whole. That's not true for other parents: a
+// fragment with a ref above needs to know the nodes until the next element.
+function mayHaveLayoutEffects(parentFiber: Fiber, flags: Flags): boolean {
+  return (
+    parentFiber.tag !== HostComponent ||
+    (parentFiber.subtreeFlags & flags) !== NoFlags
+  );
+}
+
 function recursivelyTraverseDisappearLayoutEffects(
   parentFiber: Fiber,
   layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
 ) {
-  // TODO (Offscreen) Check: subtreeflags & (RefStatic | LayoutStatic)
+  if (!mayHaveLayoutEffects(parentFiber, LayoutStatic)) {
+    return;
+  }
   let child = parentFiber.child;
   while (child !== null) {
     disappearLayoutEffects(child, layoutEffectTraversalFlags);
@@ -3109,6 +3123,9 @@ function recursivelyTraverseReappearLayoutEffects(
   parentFiber: Fiber,
   layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
 ) {
+  if (!mayHaveLayoutEffects(parentFiber, LayoutStatic | LayoutMask)) {
+    return;
+  }
   // This function visits both newly finished work and nodes that were re-used
   // from a previously committed tree. We cannot check non-static flags if the
   // node was reused.
@@ -3780,6 +3797,14 @@ function commitPassiveMountOnFiber(
   popDeepEquality(prevDeepEquality);
 }
 
+// If an Offscreen is hidden, its own flags don't always know what's inside of it.
+function mayHavePassiveEffects(parentFiber: Fiber): boolean {
+  return (
+    parentFiber.tag === OffscreenComponent ||
+    (parentFiber.subtreeFlags & PassiveStatic) !== NoFlags
+  );
+}
+
 function recursivelyTraverseReconnectPassiveEffects(
   finishedRoot: FiberRoot,
   parentFiber: Fiber,
@@ -3799,7 +3824,12 @@ function recursivelyTraverseReconnectPassiveEffects(
         (parentFiber.alternate === null ||
           parentFiber.alternate.child !== parentFiber.child)));
 
-  // TODO (Offscreen) Check: flags & (RefStatic | LayoutStatic)
+  if (
+    !childShouldIncludeWorkInProgressEffects &&
+    !mayHavePassiveEffects(parentFiber)
+  ) {
+    return;
+  }
   let child = parentFiber.child;
   while (child !== null) {
     if (enableProfilerTimer && enableComponentPerformanceTrack) {
@@ -4488,7 +4518,12 @@ function recursivelyTraverseDisconnectPassiveEffects(
     }
   }
 
-  // TODO: Check PassiveStatic flag
+  if (
+    !childShouldIncludeWorkInProgressEffects &&
+    !mayHavePassiveEffects(parentFiber)
+  ) {
+    return;
+  }
   let child = parentFiber.child;
   while (child !== null) {
     disconnectPassiveEffect(child, childShouldIncludeWorkInProgressEffects);

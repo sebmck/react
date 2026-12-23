@@ -75,7 +75,7 @@ import {
   updateChildrenDirectly,
 } from './ReactFiberDirectUpdates';
 import {getEarlyRenderedWork, takeMount} from './ReactFiberEarlyRender';
-import {hasChangedProvider} from './ReactFiberNewContext';
+import {hasChangedProvider, mayReadContext} from './ReactFiberNewContext';
 import {includesSomeLane} from './ReactFiberLane';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {reuseChild, reuseMountedChildren} from './ReactFiberPausedRender';
@@ -2009,7 +2009,7 @@ function addMissingChildren(
       nextKept = nextKept.sibling;
     } else if (
       outdated !== undefined ||
-      ((mayHaveContextChange ||
+      (((mayHaveContextChange && mayReadContext(child)) ||
         includesSomeLane(child.lanes | child.childLanes, renderLanes)) &&
         // These are done, but they keep their lanes until it commits.
         (updatedChildren === null || !updatedChildren.has(child)))

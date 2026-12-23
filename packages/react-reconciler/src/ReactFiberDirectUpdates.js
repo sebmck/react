@@ -67,6 +67,7 @@ import {getChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
   checkIfContextChanged,
   hasChangedProvider,
+  mayReadContext,
   popProvider,
   pushProvider,
 } from './ReactFiberNewContext';
@@ -78,6 +79,7 @@ import {
   shouldPauseRender,
 } from './ReactFiberWorkLoop';
 import {
+  compareMemo,
   currentRenderId,
   hasChildToReuse,
   hasViewTransitions,
@@ -356,7 +358,7 @@ function hasOwnWork(fiber: Fiber): boolean {
 }
 
 function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
-  if (!didContextChange && !hasWork(fiber)) {
+  if (!hasWork(fiber) && !(didContextChange && mayReadContext(fiber))) {
     return Unchanged;
   }
   const props = fiber.memoizedProps;
@@ -864,10 +866,13 @@ function updateMemo(
   ) {
     return needFiber(fiber, nextProps, nextRef);
   }
-  const compare = customCompare || shallowEqual;
   if (fiber.ref === nextRef) {
     try {
-      if (compare(component.memoizedProps, nextProps)) {
+      if (
+        customCompare !== null
+          ? compareMemo(fiber, customCompare, nextProps)
+          : shallowEqual(component.memoizedProps, nextProps)
+      ) {
         return updateInside(fiber, nextProps, nextRef, null);
       }
     } catch {

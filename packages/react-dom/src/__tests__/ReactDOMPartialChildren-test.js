@@ -48,6 +48,216 @@ describe('ReactDOMPartialChildren', () => {
     );
   }
 
+  it('only visits possible readers when a context changes', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const A = React.createContext(0);
+    const B = React.createContext(0);
+    const set = [];
+    function Reader({context}) {
+      return <b>{React.useContext(context)}</b>;
+    }
+    function Row({index}) {
+      const [show, setShow] = React.useState(index === 499 || index === 3);
+      set[index] = setShow;
+      return <li>{show && <Reader context={index === 3 ? B : A} />}</li>;
+    }
+    const rows = Array.from({length: 500}, (_, i) => <Row key={i} index={i} />);
+    const list = <ul>{rows}</ul>;
+    const render = (a, b) =>
+      root.render(
+        <A value={a}>
+          <B value={b}>{list}</B>
+        </A>,
+      );
+    await act(() => render(0, 0));
+    const ul = container.firstChild;
+    const key = Object.keys(ul).find(name => name.startsWith('__reactFiber'));
+    let reads = 0;
+    let row = ul[key].child;
+    while (row !== null) {
+      let dependencies = row.dependencies;
+      Object.defineProperty(row, 'dependencies', {
+        get() {
+          reads++;
+          return dependencies;
+        },
+        set(next) {
+          dependencies = next;
+        },
+      });
+      row = row.sibling;
+    }
+    await act(() => render(1, 0));
+    expect(ul.textContent).toBe('01');
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(50);
+    reads = 0;
+    await act(() => render(2, 1));
+    expect(ul.textContent).toBe('12');
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(50);
+
+    // A state change mounts a new consumer outside of the rows we visited.
+    await act(() => set[200](true));
+    await act(() => render(3, 2));
+    expect(ul.textContent).toBe('233');
+    // Don't miss a simultaneous state update in another row.
+    await act(() => {
+      set[400](true);
+      render(4, 3);
+    });
+    expect(ul.textContent).toBe('3444');
+    await act(() => render(5, 4));
+    expect(ul.textContent).toBe('4555');
+  });
+
+  it('finds new readers after changing the contents and order of rows', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const C = React.createContext(0);
+    function Reader({id}) {
+      return <b>{id + ':' + React.useContext(C)}</b>;
+    }
+    const ids = Array.from({length: 64}, (_, i) => i);
+    const list = (order, extra) => (
+      <section>
+        {order.map(id => (
+          <div key={id}>
+            {id === 2 || (extra && id === 40) ? <Reader id={id} /> : null}
+          </div>
+        ))}
+      </section>
+    );
+    const render = (children, value) =>
+      act(() => root.render(<C value={value}>{children}</C>));
+    const initial = list(ids, false);
+    await render(initial, 0);
+    await render(initial, 1);
+    expect(container.textContent).toBe('2:1');
+    const added = list(ids, true);
+    await render(added, 1);
+    await render(added, 2);
+    await render(added, 3);
+    expect(container.textContent).toBe('2:340:3');
+    const reversed = list(ids.slice().reverse(), true);
+    await render(reversed, 3);
+    await render(reversed, 4);
+    expect(container.textContent).toBe('40:42:4');
+    const removed = list(ids.slice(3), true);
+    await render(removed, 4);
+    await render(removed, 5);
+    expect(container.textContent).toBe('40:5');
+  });
+
+  describe('if only something deep inside reads a context', () => {
+    let Context;
+    let update;
+    let Outer;
+    let Reader;
+    let root;
+
+    beforeEach(() => {
+      root = ReactDOMClient.createRoot(container);
+      Context = React.createContext(0);
+      Reader = () => <b>{React.useContext(Context)}</b>;
+      // Nothing here renders if only the context changes.
+      Outer = React.memo(({children}) => {
+        const [state, setState] = React.useState(0);
+        update = setState;
+        return (
+          <div title={state}>
+            <section>
+              {state > 0 ? <u /> : null}
+              {children(state)}
+            </section>
+          </div>
+        );
+      });
+    });
+
+    const render = (value, children) =>
+      root.render(
+        <Context value={value}>
+          <main>
+            <Outer>{children}</Outer>
+          </main>
+        </Context>,
+      );
+
+    it('updates it if it reads that for the first time in an update', async () => {
+      const Changing = React.memo(() => {
+        const [reads, setReads] = React.useState(false);
+        update = setReads;
+        return <b>{reads ? React.use(Context) : 'nothing'}</b>;
+      });
+      const content = (
+        <p>
+          <Changing />
+        </p>
+      );
+      const children = () => content;
+      await act(() => render(0, children));
+      await act(() => update(true));
+      expect(container.textContent).toBe('0');
+      await act(() => render(1, children));
+      expect(container.textContent).toBe('1');
+    });
+
+    it('updates it if hidden content waits to render', async () => {
+      const content = (
+        <p>
+          <Reader />
+        </p>
+      );
+      const children = () => (
+        <React.Activity mode="hidden">{content}</React.Activity>
+      );
+      await act(() => render(0, children));
+      await act(() => {
+        ReactDOM.flushSync(() => update(1));
+        // The hidden content hasn't rendered since what's around it did.
+        ReactDOM.flushSync(() => render(1, children));
+      });
+      expect(container.textContent).toBe('1');
+    });
+
+    it('updates it behind a fallback inside of another one', async () => {
+      const promises = {};
+      const resolve = {};
+      ['outer', 'inner'].forEach(name => {
+        promises[name] = new Promise(r => (resolve[name] = r));
+      });
+      const Waits = ({name}) => {
+        React.use(promises[name]);
+        return null;
+      };
+      const content = (
+        <p>
+          <Reader />
+        </p>
+      );
+      const children = state => (
+        <React.Suspense fallback="outer">
+          <i>
+            <React.Suspense fallback="inner">
+              {content}
+              {state > 0 ? <Waits name="inner" /> : null}
+            </React.Suspense>
+          </i>
+          {state > 1 ? <Waits name="outer" /> : null}
+        </React.Suspense>
+      );
+      await act(() => render(0, children));
+      await act(() => update(1));
+      expect(container.textContent).toBe('0inner');
+      await act(() => update(2));
+      expect(container.textContent).toBe('0innerouter');
+      await act(() => render(1, children));
+      await act(() => resolve.outer());
+      await act(() => resolve.inner());
+      expect(container.textContent).toBe('1');
+    });
+  });
+
   it('visits a few updated rows in tree order without scanning the list', async () => {
     const root = ReactDOMClient.createRoot(container);
     const setters = [];
@@ -99,6 +309,180 @@ describe('ReactDOMPartialChildren', () => {
     expect(list.firstChild.textContent).toBe('5');
     expect(reads).toBeLessThan(100);
     await act(() => root.unmount());
+  });
+
+  describe('when many components update at once', () => {
+    let setters;
+    beforeEach(() => {
+      setters = [];
+    });
+
+    function Counter({index}) {
+      const [value, setValue] = React.useState(0);
+      setters[index] = setValue;
+      return <b>{value}</b>;
+    }
+
+    function Levels({depth, children}) {
+      return depth === 0 ? (
+        children
+      ) : (
+        <Levels depth={depth - 1}>{children}</Levels>
+      );
+    }
+
+    function createCounters(from, to) {
+      return Array.from({length: to - from}, (_, i) => (
+        <Counter key={i} index={from + i} />
+      ));
+    }
+
+    function getTexts(node) {
+      return Array.from(node.querySelectorAll('b'), b => +b.textContent);
+    }
+
+    function countMarks(node) {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      const marks = {count: 0};
+      let parent = node[key].return;
+      while (parent !== null) {
+        let childLanes = parent.childLanes;
+        Object.defineProperty(parent, 'childLanes', {
+          get() {
+            return childLanes;
+          },
+          set(next) {
+            marks.count++;
+            childLanes = next;
+          },
+        });
+        parent = parent.return;
+      }
+      return marks;
+    }
+
+    it('marks each parent once', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <Levels depth={50}>
+            <p>{createCounters(0, 100)}</p>
+          </Levels>,
+        ),
+      );
+      const marks = countMarks(container.firstChild);
+      await act(() => setters.forEach(setValue => setValue(1)));
+      expect(getTexts(container)).toEqual(Array(100).fill(1));
+      expect(marks.count).toBeGreaterThan(0);
+      // The first few mark all of them, and rendering also sets it a few times.
+      expect(marks.count).toBeLessThan(1000);
+      await act(() => root.unmount());
+    });
+
+    it('keeps updates with different priorities apart', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <Levels depth={5}>
+            <Levels depth={5}>{createCounters(0, 10)}</Levels>
+            {createCounters(10, 20)}
+          </Levels>,
+        ),
+      );
+      await act(() => {
+        setters.forEach((setValue, i) => {
+          if (i % 2 === 0) {
+            React.startTransition(() => setValue(1));
+          } else {
+            setValue(2);
+          }
+        });
+        ReactDOM.flushSync(() => setters[19](3));
+        expect(getTexts(container)[19]).toBe(3);
+      });
+      expect(getTexts(container)).toEqual(
+        Array.from({length: 20}, (_, i) =>
+          i === 19 ? 3 : i % 2 === 0 ? 1 : 2,
+        ),
+      );
+      await act(() => root.unmount());
+    });
+
+    it('finds out for each of them whether it is hidden', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      const show = mode =>
+        root.render(
+          <Levels depth={5}>
+            {createCounters(0, 10)}
+            <React.Activity mode={mode}>
+              <Levels depth={5}>{createCounters(10, 20)}</Levels>
+              <React.Activity mode="hidden">
+                {createCounters(20, 30)}
+              </React.Activity>
+            </React.Activity>
+            {createCounters(30, 40)}
+          </Levels>,
+        );
+      await act(() => show('hidden'));
+      for (let value = 1; value <= 3; value++) {
+        await act(() => {
+          // The hidden ones come first, last, and in between.
+          for (let i = 0; i < 40; i++) {
+            setters[(i * 17 + value * 10) % 40](value);
+          }
+        });
+        expect(getTexts(container)).toEqual(Array(40).fill(value));
+        await act(() => show(value % 2 === 1 ? 'visible' : 'hidden'));
+        expect(getTexts(container)).toEqual(Array(40).fill(value));
+      }
+      await act(() => root.unmount());
+    });
+
+    it('updates portals, other roots, and what was not removed', async () => {
+      const other = document.createElement('div');
+      const target = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const otherRoot = ReactDOMClient.createRoot(other);
+      const show = isShown =>
+        root.render(
+          <Levels depth={5}>
+            {createCounters(0, 10)}
+            {ReactDOM.createPortal(createCounters(10, 20), target)}
+            {isShown ? (
+              <Levels depth={5}>{createCounters(20, 30)}</Levels>
+            ) : null}
+          </Levels>,
+        );
+      await act(() => {
+        show(true);
+        otherRoot.render(<Levels depth={5}>{createCounters(30, 40)}</Levels>);
+      });
+      const update = value => {
+        // One of each after the other.
+        for (let i = 0; i < 40; i++) {
+          setters[(i * 11) % 40](value);
+        }
+      };
+      await act(() => update(1));
+      expect(getTexts(container)).toEqual(Array(20).fill(1));
+      expect(getTexts(target)).toEqual(Array(10).fill(1));
+      expect(getTexts(other)).toEqual(Array(10).fill(1));
+
+      await act(() => {
+        update(2);
+        show(false);
+      });
+      await act(() => update(3));
+      expect(getTexts(container)).toEqual(Array(10).fill(3));
+      expect(getTexts(target)).toEqual(Array(10).fill(3));
+      expect(getTexts(other)).toEqual(Array(10).fill(3));
+      await act(() => {
+        root.unmount();
+        otherRoot.unmount();
+      });
+    });
   });
 
   it('keeps pending rows across an urgent update and a reorder', async () => {

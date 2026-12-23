@@ -718,12 +718,74 @@ function forgetAttempt(): void {
   setMounts(null);
 }
 
+// The last time that a memo component called its own comparison. It stays on the permanent
+// fiber, which has no other use for its stateNode, so that updates don't create one each.
+type MemoComparison = {
+  compare: (any, any) => boolean,
+  // null once another render started, because these may be from one that was given up.
+  nextProps: any,
+  areEqual: boolean,
+  next: MemoComparison | null,
+};
+
+// Those of the current render.
+let lastComparison: MemoComparison | null = null;
+
+// The children can be compared again if one of them needs something else, and when they
+// begin. An app can see how often its comparison is called, so that's once per render.
+export function compareMemo(
+  permanent: Fiber,
+  // While someone edits the app, the permanent fiber can have an older one.
+  compare: (any, any) => boolean,
+  nextProps: any,
+): boolean {
+  let last: MemoComparison | null = permanent.stateNode;
+  if (
+    last !== null &&
+    last.nextProps === nextProps &&
+    last.compare === compare
+  ) {
+    return last.areEqual;
+  }
+  // Those have default props.
+  const prevProps = (permanent.child as any as Fiber).memoizedProps;
+  const areEqual = !!compare(prevProps, nextProps);
+  if (last === null) {
+    last = {
+      compare,
+      nextProps: null,
+      areEqual,
+      next: null,
+    } as MemoComparison;
+    permanent.stateNode = last;
+  }
+  if (last.nextProps === null) {
+    last.next = lastComparison;
+    lastComparison = last;
+  }
+  last.compare = compare;
+  last.nextProps = nextProps;
+  last.areEqual = areEqual;
+  return areEqual;
+}
+
+function forgetComparisons(): void {
+  let comparison = lastComparison;
+  lastComparison = null;
+  while (comparison !== null) {
+    const next: MemoComparison | null = comparison.next;
+    comparison.nextProps = comparison.next = null;
+    comparison = next;
+  }
+}
+
 // Called when a render starts. If it continues a paused one, returns that.
 export function startRender(
   root: FiberRoot,
   lanes: Lanes,
   entangledLanes: Lanes,
 ): PausedRender | null {
+  forgetComparisons();
   currentRenderId = ++lastRenderId;
   changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;

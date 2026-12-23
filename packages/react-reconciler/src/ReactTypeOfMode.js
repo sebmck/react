@@ -36,6 +36,9 @@ export const OtherChildrenMode = /*           */ 0b1000000000;
 export const IncompleteMode = /*             */ 0b10000000000;
 // It has to begin, because it didn't, or because it suspended.
 export const NotStartedMode = /*            */ 0b100000000000;
+// An update has marked all the parents of this one. Only while updates are added to their
+// queues, see finishQueueingConcurrentUpdates.
+export const ParentsMarkedMode = /*        */ 0b1000000000000;
 export const ModesOfOneFiber: TypeOfMode =
   IncompleteMode |
   NotStartedMode |
