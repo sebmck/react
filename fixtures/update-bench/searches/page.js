@@ -8,6 +8,9 @@ const {createClock, installGlobals} = require('../src/compare-runs');
 
 const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
+// How often it may still have something to do after it had time for everything.
+const MAX_ROUNDS = 40;
+
 let window = null;
 
 // Without what React writes to hide something, because that makes the lines long.
@@ -295,6 +298,20 @@ function createPage(version, options) {
     letTimePass(milliseconds) {
       Scheduler.unstable_advanceTime(milliseconds);
       clock.runDueTimers();
+    },
+
+    // Fails if React always finds something to do, although nothing happens. While data is
+    // missing, the page looks right then, but takes all of the processor.
+    async comeToRest() {
+      await nextTask();
+      for (let i = 0; Scheduler.unstable_hasPendingWork(); i++) {
+        if (i === MAX_ROUNDS) {
+          page.fail('it renders again and again');
+          return;
+        }
+        await page.tasks();
+        await nextTask();
+      }
     },
 
     // Until there's nothing left to do.

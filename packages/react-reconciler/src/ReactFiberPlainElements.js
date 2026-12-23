@@ -11,7 +11,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {HostContext, Instance} from './ReactFiberConfig';
 
 import isArray from 'shared/isArray';
-import {REACT_ELEMENT_TYPE, REACT_OPTIMISTIC_KEY} from 'shared/ReactSymbols';
+import {REACT_ELEMENT_TYPE, isOptimisticKey} from 'shared/ReactSymbols';
 import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 
 import {mountChildFibers} from './ReactChildFiber';
@@ -86,7 +86,7 @@ function isPlainElement(child: any): boolean {
     child.$$typeof === REACT_ELEMENT_TYPE &&
     typeof child.type === 'string' &&
     child.props.ref == null &&
-    !(enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) &&
+    !(enableOptimisticKey && isOptimisticKey(child.key)) &&
     // The fiber has a copy of this.
     (!__DEV__ || child._debugInfo == null)
   );

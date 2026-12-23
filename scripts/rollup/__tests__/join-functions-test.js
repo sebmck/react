@@ -441,7 +441,22 @@ function createProgram(seed) {
             depth > (index === 0 ? 2 : 1)
               ? `{ log(${v()}); }`
               : block(visible, depth + 1, isLoop);
-          switch (next(22)) {
+          switch (next(25)) {
+            // Finally can leave a function in another way than what it wanted to return.
+            case 22: {
+              const label = `leave${labels++}`;
+              const leave = `if (${v()}) ${pick([`throw new Error('left')`, `break ${label}`, `continue ${label}`])};`;
+              const inside = `try { if (${v()}) { return ${v()}; } log(${v()}); } finally { ${leave} }`;
+              return `${label}: for (let k${labels} = 0; k${labels} < 2 && isOn(); k${labels}++) { ${pick([inside, `try { ${inside} } catch (error) { log(${v()}); }`])} }`;
+            }
+            // A call that is a statement of its own.
+            case 23:
+            case 24: {
+              const callee = index + 1 + next(count);
+              return callee < count
+                ? `${pick(['', 'state = ', 'other = '])}f${callee}(${v()}, ${v()});`
+                : `log(${v()});`;
+            }
             case 0:
             case 1: {
               const name = pick(names);

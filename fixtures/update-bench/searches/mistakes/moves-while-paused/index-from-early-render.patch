@@ -1,0 +1,19 @@
+diff --git b/packages/react-reconciler/src/ReactChildFiber.js a/packages/react-reconciler/src/ReactChildFiber.js
+index 6121236027..10ae23a87e 100644
+--- b/packages/react-reconciler/src/ReactChildFiber.js
++++ a/packages/react-reconciler/src/ReactChildFiber.js
+@@ -464,13 +464,8 @@ function createOrTakeFiber(
+ }
+ 
+ export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+-  const earlyWork = getEarlyRenderedWork(current, pendingProps);
+-  if (earlyWork !== null) {
+-    // It can have moved if the render was paused since.
+-    earlyWork.index = current.index;
+-    return earlyWork;
+-  }
+   return (
++    getEarlyRenderedWork(current, pendingProps) ||
+     reuseChild(current, pendingProps) ||
+     createWorkInProgress(current, pendingProps)
+   );

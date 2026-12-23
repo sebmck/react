@@ -66,6 +66,10 @@ type PointerEventType = Event & {
 type QueuedReplayableEvent = {
   blockedOn: null | Container | ActivityInstance | SuspenseInstance,
   nativeEvent: AnyNativeEvent,
+  // In a shadow root, the browser changes target and relatedTarget to the host
+  // or to null once the event is over. So remember what they were.
+  target: EventTarget,
+  eventToReplay: AnyNativeEvent,
   targetContainers: Array<EventTarget>,
 };
 
@@ -94,6 +98,10 @@ type QueuedHydrationTarget = {
   priority: EventPriority,
 };
 const queuedExplicitHydrationTargets: Array<QueuedHydrationTarget> = [];
+
+function cloneEvent(nativeEvent: AnyNativeEvent): AnyNativeEvent {
+  return new nativeEvent.constructor(nativeEvent.type, nativeEvent as any);
+}
 
 // Resets the replaying for this type of continuous event to no event.
 function clearIfContinuousEvent(
@@ -131,6 +139,8 @@ function queueIfContinuousEvent(
     queuedEvents.set(pointerId, {
       blockedOn,
       nativeEvent,
+      target: nativeEvent.target,
+      eventToReplay: cloneEvent(nativeEvent),
       targetContainers: [targetContainer],
     });
     const fiber = getInstanceFromNode(blockedOn);
@@ -208,16 +218,12 @@ function attemptReplayContinuousQueuedEvent(
   const targetContainers = queuedEvent.targetContainers;
   while (targetContainers.length > 0) {
     const nextBlockedOn = findInstanceBlockingTarget(
-      getEventTarget(queuedEvent.nativeEvent),
+      getEventTarget(queuedEvent),
     );
     if (nextBlockedOn === null) {
-      const nativeEvent = queuedEvent.nativeEvent;
-      const nativeEventClone = new nativeEvent.constructor(
-        nativeEvent.type,
-        nativeEvent as any,
-      );
+      const nativeEventClone = cloneEvent(queuedEvent.eventToReplay);
       setReplayingEvent(nativeEventClone);
-      nativeEvent.target.dispatchEvent(nativeEventClone);
+      queuedEvent.target.dispatchEvent(nativeEventClone);
       resetReplayingEvent();
     } else {
       // We're still blocked. Try again later.

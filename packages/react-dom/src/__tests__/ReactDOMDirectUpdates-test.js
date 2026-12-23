@@ -1779,6 +1779,35 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('renders what is in new elements after components before them', async () => {
+    const log = [];
+    const Row = ({name}) => {
+      log.push(name);
+      return <b>{name}</b>;
+    };
+    const App = ({ids}) => (
+      <main>
+        <React.Profiler id="needs a fiber" onRender={() => {}}>
+          <Row name={'before ' + ids.join()} />
+        </React.Profiler>
+        <ul>
+          {ids.map(id => (
+            <li key={id}>
+              <Row name={id} />
+            </li>
+          ))}
+        </ul>
+      </main>
+    );
+    await render(<App ids={['a', 'b']} />);
+    log.length = 0;
+    await act(() =>
+      ReactDOM.flushSync(() => root.render(<App ids={['c', 'b', 'a']} />)),
+    );
+    expect(log).toEqual(['before c,b,a', 'c', 'b', 'a']);
+    expect(container.textContent).toBe('before c,b,acba');
+  });
+
   it('updates elements in the same order as components next to them', async () => {
     // A custom element runs code as soon as an attribute changes, and can look at
     // what's next to it.
@@ -3995,6 +4024,37 @@ describe('ReactDOMDirectUpdates', () => {
       });
     });
 
+    // A portal always has all of its rows. A row that rendered before the pause and that didn't
+    // begin yet is used again then.
+    it('keeps the order of rows in a portal', async () => {
+      const PortalRow = React.memo(({id}) => {
+        const [count, setCount] = React.useState(0);
+        setCounts[id] = () => setCount(previous => previous + 1);
+        Scheduler.log(id);
+        return (
+          <li>
+            {id + count}
+            <Inner />
+          </li>
+        );
+      });
+      const list = document.createElement('ul');
+      const Portal = () => {
+        const [rows, _setRows] = React.useState(['a', 'b']);
+        setRows = _setRows;
+        return ReactDOM.createPortal(
+          rows.map(id => <PortalRow key={id} id={id} />),
+          list,
+        );
+      };
+      await render(<Portal />);
+      Scheduler.unstable_clearLog();
+      await changeWhilePaused(['a', 'b'], ['b', 'a']);
+      expect(list.textContent).toBe('b1a1');
+      await act(() => setRows(['a', 'b']));
+      expect(list.textContent).toBe('a1b1');
+    });
+
     // The list was a circle after this, so looking for the next element never ended.
     it('can move rows again after they moved during a pause', async () => {
       await changeWhilePaused([], ['c', 'a', 'b']);
@@ -4006,6 +4066,13 @@ describe('ReactDOMDirectUpdates', () => {
 
   // A transition removed it and paused. What it had to clean up was decided then.
   it('cleans up an effect that mounts in something while its removal is paused', async () => {
+    let setOther;
+    // If only one component updates, that goes another way.
+    const Other = () => {
+      const [value, setValue] = React.useState(0);
+      setOther = setValue;
+      return value;
+    };
     const log = [];
     let setIsShown;
     let addRow;
@@ -4047,14 +4114,22 @@ describe('ReactDOMDirectUpdates', () => {
         </>
       );
     };
-    await render(<App />);
+    await render(
+      <>
+        <Other />
+        <App />
+      </>,
+    );
     Scheduler.unstable_clearLog();
-    React.startTransition(() => setIsShown(false));
+    React.startTransition(() => {
+      setIsShown(false);
+      setOther(1);
+    });
     await waitFor(['slow']);
     ReactDOM.flushSync(addRow);
     expect(container.querySelector('li')).not.toBe(null);
     await waitForAll(['slow']);
-    expect(container.innerHTML).toBe('<main><div></div></main>falsefalse');
+    expect(container.innerHTML).toBe('1<main><div></div></main>falsefalse');
     expect(log).toEqual(['mount', 'cleanup']);
   });
 
@@ -4086,5 +4161,135 @@ describe('ReactDOMDirectUpdates', () => {
     await act(() => ReactDOM.flushSync(() => root.render(<App value={1} />)));
     expect(log).toEqual(['A', 'B']);
     expect(container.textContent).toBe('11');
+  });
+
+  // React runs these after the component around them rendered.
+  describe('reads a context', () => {
+    let Theme;
+    let setTheme;
+    let setValue;
+    let errors;
+    let assertLog;
+    let assertConsoleErrorDev;
+
+    beforeEach(() => {
+      ({assertLog, assertConsoleErrorDev} = require('internal-test-utils'));
+    });
+
+    const renderInTheme = async Component => {
+      errors = [];
+      Theme = React.createContext('');
+      const Inner = React.memo(() => {
+        const [value, set] = React.useState(0);
+        setValue = set;
+        return <Component value={value} />;
+      });
+      const App = () => {
+        const [theme, set] = React.useState('light');
+        setTheme = set;
+        return (
+          <Theme value={theme}>
+            <Inner />
+          </Theme>
+        );
+      };
+      await act(() => root.unmount());
+      root = ReactDOMClient.createRoot(container, {
+        onRecoverableError: error => errors.push(error.message),
+        onUncaughtError: error => errors.push(error.message),
+      });
+      await render(<App />);
+    };
+    const update = change => act(() => ReactDOM.flushSync(change));
+
+    const checkGenerator = async Component => {
+      await renderInTheme(Component);
+      if (Component.constructor.name !== 'GeneratorFunction') {
+        assertConsoleErrorDev([
+          'Using Iterators as children is unsupported and will likely yield ' +
+            'unexpected results because enumerating a generator mutates it. ' +
+            'You may convert it to an array with `Array.from()` or the ' +
+            '`[...spread]` operator before rendering. You can also use an ' +
+            'Iterable that can iterate multiple times over the same items.\n' +
+            '    in ul (at **)\n' +
+            '    in GeneratorAsChild (at **)\n' +
+            '    in **/ReactDOMDirectUpdates-test.js:**:** (at **)\n' +
+            '    in App (at **)',
+        ]);
+      }
+      assertLog(['render 0']);
+      expect(container.textContent).toBe('light0');
+      await update(() => setValue(1));
+      assertLog(['render 1']);
+      expect(container.textContent).toBe('light1');
+      await update(() => setTheme('dark'));
+      assertLog(['render 1']);
+      expect(container.textContent).toBe('dark1');
+      expect(errors).toEqual([]);
+    };
+    function* createItems(value) {
+      yield <li key="theme">{React.use(Theme)}</li>;
+      yield <li key="value">{value}</li>;
+    }
+
+    it('in a generator that is a child', () =>
+      checkGenerator(function GeneratorAsChild({value}) {
+        Scheduler.log('render ' + value);
+        return <ul>{createItems(value)}</ul>;
+      }));
+
+    it('in a component that is a generator', () =>
+      checkGenerator(function* ({value}) {
+        Scheduler.log('render ' + value);
+        yield* createItems(value);
+      }));
+
+    it('in the compare function of memo', async () => {
+      const Text = React.memo(
+        ({value}) => <b>{value}</b>,
+        () => {
+          Scheduler.log('compare ' + React.use(Theme));
+          return false;
+        },
+      );
+      await renderInTheme(({value}) => (
+        <p>
+          <Text value={value} />
+        </p>
+      ));
+      assertLog([]);
+      await update(() => setValue(1));
+      assertLog(['compare light']);
+      expect(container.innerHTML).toBe('<p><b>1</b></p>');
+      // The component around it renders again.
+      await update(() => setTheme('dark'));
+      assertLog(['compare dark']);
+      await update(() => setValue(2));
+      assertLog(['compare dark']);
+      expect(container.innerHTML).toBe('<p><b>2</b></p>');
+      expect(errors).toEqual([]);
+    });
+
+    it('in the init function of lazy', async () => {
+      const createLazy = () =>
+        React.lazy(() => {
+          const theme = React.use(Theme);
+          return {
+            then(resolve) {
+              resolve({default: () => <b>{theme}</b>});
+            },
+          };
+        });
+      const First = createLazy();
+      const Second = createLazy();
+      await renderInTheme(({value}) => (
+        <p>{value === 0 ? <First /> : <Second />}</p>
+      ));
+      expect(container.innerHTML).toBe('<p><b>light</b></p>');
+      await update(() => setTheme('dark'));
+      await update(() => setValue(1));
+      expect(container.innerHTML).toBe('<p><b>dark</b></p>');
+      expect(errors).toEqual([]);
+    });
   });
 });

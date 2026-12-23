@@ -8,7 +8,7 @@
 import {ATTRIBUTE_NAME_CHAR} from './isAttributeNameSafe';
 import isCustomElement from './isCustomElement';
 import possibleStandardNames from './possibleStandardNames';
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 
 const warnedProperties = {};
 const EVENT_NAME_REGEX = /^on./;
@@ -22,7 +22,7 @@ const rARIACamel = __DEV__
 
 function validateProperty(tagName, name, value, eventRegistry) {
   if (__DEV__) {
-    if (hasOwnProperty.call(warnedProperties, name) && warnedProperties[name]) {
+    if (hasOwn(warnedProperties, name) && warnedProperties[name]) {
       return true;
     }
 

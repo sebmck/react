@@ -7,13 +7,14 @@
 
 import getComponentNameFromType from 'shared/getComponentNameFromType';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 import assign from 'shared/assign';
 import {
   REACT_ELEMENT_TYPE,
-  REACT_FRAGMENT_TYPE,
   REACT_LAZY_TYPE,
   REACT_OPTIMISTIC_KEY,
+  isOptimisticKey,
+  isFragmentType,
 } from 'shared/ReactSymbols';
 import {checkKeyStringCoercion} from 'shared/CheckStringCoercion';
 import isArray from 'shared/isArray';
@@ -27,7 +28,7 @@ const createTask =
     : () => null;
 
 function getTaskName(type) {
-  if (type === REACT_FRAGMENT_TYPE) {
+  if (isFragmentType(type)) {
     return '<>';
   }
   if (
@@ -99,7 +100,7 @@ if (__DEV__) {
 
 function hasValidRef(config) {
   if (__DEV__) {
-    if (hasOwnProperty.call(config, 'ref')) {
+    if (hasOwn(config, 'ref')) {
       const getter = Object.getOwnPropertyDescriptor(config, 'ref').get;
       if (getter && getter.isReactWarning) {
         return false;
@@ -111,7 +112,7 @@ function hasValidRef(config) {
 
 function hasValidKey(config) {
   if (__DEV__) {
-    if (hasOwnProperty.call(config, 'key')) {
+    if (hasOwn(config, 'key')) {
       const getter = Object.getOwnPropertyDescriptor(config, 'key').get;
       if (getter && getter.isReactWarning) {
         return false;
@@ -321,7 +322,7 @@ export function jsxProd(type, config, maybeKey) {
   // <div {...props} key="Hi" />, because we aren't currently able to tell if
   // key is explicitly declared to be undefined or not.
   if (maybeKey !== undefined) {
-    if (enableOptimisticKey && maybeKey === REACT_OPTIMISTIC_KEY) {
+    if (enableOptimisticKey && isOptimisticKey(maybeKey)) {
       key = REACT_OPTIMISTIC_KEY;
     } else {
       if (__DEV__) {
@@ -332,7 +333,7 @@ export function jsxProd(type, config, maybeKey) {
   }
 
   if (hasValidKey(config)) {
-    if (enableOptimisticKey && config.key === REACT_OPTIMISTIC_KEY) {
+    if (enableOptimisticKey && isOptimisticKey(config.key)) {
       key = REACT_OPTIMISTIC_KEY;
     } else {
       if (__DEV__) {
@@ -533,7 +534,7 @@ function jsxDEVImpl(
     }
 
     // Warn about key spread regardless of whether the type is valid.
-    if (hasOwnProperty.call(config, 'key')) {
+    if (hasOwn(config, 'key')) {
       const componentName = getComponentNameFromType(type);
       const keys = Object.keys(config).filter(k => k !== 'key');
       const beforeExample =
@@ -568,7 +569,7 @@ function jsxDEVImpl(
     // <div {...props} key="Hi" />, because we aren't currently able to tell if
     // key is explicitly declared to be undefined or not.
     if (maybeKey !== undefined) {
-      if (enableOptimisticKey && maybeKey === REACT_OPTIMISTIC_KEY) {
+      if (enableOptimisticKey && isOptimisticKey(maybeKey)) {
         key = REACT_OPTIMISTIC_KEY;
       } else {
         if (__DEV__) {
@@ -579,7 +580,7 @@ function jsxDEVImpl(
     }
 
     if (hasValidKey(config)) {
-      if (enableOptimisticKey && config.key === REACT_OPTIMISTIC_KEY) {
+      if (enableOptimisticKey && isOptimisticKey(config.key)) {
         key = REACT_OPTIMISTIC_KEY;
       } else {
         if (__DEV__) {
@@ -679,7 +680,7 @@ export function createElement(type, config, children) {
     }
 
     if (hasValidKey(config)) {
-      if (enableOptimisticKey && config.key === REACT_OPTIMISTIC_KEY) {
+      if (enableOptimisticKey && isOptimisticKey(config.key)) {
         key = REACT_OPTIMISTIC_KEY;
       } else {
         if (__DEV__) {
@@ -692,7 +693,7 @@ export function createElement(type, config, children) {
     // Remaining properties are added to a new props object
     for (propName in config) {
       if (
-        hasOwnProperty.call(config, propName) &&
+        hasOwn(config, propName) &&
         // Skip over reserved prop names
         propName !== 'key' &&
         // Even though we don't use these anymore in the runtime, we don't want
@@ -815,7 +816,7 @@ export function cloneElement(element, config, children) {
       owner = __DEV__ ? getOwner() : undefined;
     }
     if (hasValidKey(config)) {
-      if (enableOptimisticKey && config.key === REACT_OPTIMISTIC_KEY) {
+      if (enableOptimisticKey && isOptimisticKey(config.key)) {
         key = REACT_OPTIMISTIC_KEY;
       } else {
         if (__DEV__) {
@@ -828,7 +829,7 @@ export function cloneElement(element, config, children) {
     // Remaining properties override existing props
     for (propName in config) {
       if (
-        hasOwnProperty.call(config, propName) &&
+        hasOwn(config, propName) &&
         // Skip over reserved prop names
         propName !== 'key' &&
         // ...and maybe these, too, though we currently rely on them for

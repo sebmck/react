@@ -43,6 +43,7 @@
     "compareOnlyComponent": [
       "canGoInside",
       "compareUnchanged",
+      "getPermanentFiber",
       "leaveContainer",
       "markSkippedUpdateLanes",
       "startDirectUpdates"
@@ -57,8 +58,6 @@
       "includesSomeLane"
     ],
     "createUnconnectedWork": [
-      "copyCurrent",
-      "createFiber",
       "markFiberOwner"
     ],
     "dispatchSetState": [
@@ -71,6 +70,7 @@
       "getCurrentFiber",
       "getPermanentFiber",
       "isRenderPhaseUpdate",
+      "objectIs",
       "scheduleHookUpdate"
     ],
     "endLaneStorageEvent": [
@@ -147,12 +147,19 @@
     "hasOwnWork": [
       "includesSomeLane"
     ],
+    "hasSameAttributes": [
+      "hasOwn",
+      "objectIs"
+    ],
     "hasWork": [
       "includesSomeLane"
     ],
     "holdRootLanes": [
       "holdLane",
       "pickArbitraryLaneIndex"
+    ],
+    "isAttributeNameSafe": [
+      "hasOwn"
     ],
     "jsxProd": [
       "ReactElement",
@@ -237,6 +244,7 @@
       "applyUpdates",
       "hasUpdates",
       "markWorkInProgressReceivedUpdate",
+      "objectIs",
       "resetDidReadFromEntangledAsyncAction",
       "suspendIfUpdateReadFromEntangledAsyncAction"
     ],
@@ -332,9 +340,7 @@
       "updateNode"
     ],
     "updateChildren": [
-      "isArray",
-      "rendersNothing",
-      "unwrapTopLevelFragment",
+      "isOptimisticKey",
       "updateChild"
     ],
     "updateComponent": [
@@ -376,6 +382,7 @@
       "canChangeChildrenDirectly",
       "create",
       "getKey",
+      "isOptimisticKey",
       "pushAdded"
     ],
     "addLaneToQueue": [
@@ -383,6 +390,9 @@
     ],
     "appendChild": [
       "rememberFocus"
+    ],
+    "areHookInputsEqual": [
+      "objectIs"
     ],
     "batchedUpdates": [
       "finishEventHandler",
@@ -394,9 +404,11 @@
     "canRemoveDirectly": [
       "canChangeChildrenDirectly",
       "canRemoveTree",
-      "getFlagsOfTree"
+      "getFlagsOfTree",
+      "isOptimisticKey"
     ],
     "checkIfContextChanged": [
+      "objectIs",
       "readCurrentValue"
     ],
     "checkText": [
@@ -565,6 +577,9 @@
       "mount",
       "takeMount"
     ],
+    "createFiber": [
+      "addDevelopmentFields"
+    ],
     "createFiberFromElement": [
       "createFiberFromTypeAndProps"
     ],
@@ -644,7 +659,8 @@
       "getNearestMountedFiber"
     ],
     "findPlaces": [
-      "getPlace"
+      "getPlace",
+      "isOptimisticKey"
     ],
     "finishEarlyMount": [
       "isEarlyRenderedType"
@@ -770,6 +786,9 @@
       "insertBefore",
       "isHostContainer",
       "trackHostMutation"
+    ],
+    "isPlainElement": [
+      "isOptimisticKey"
     ],
     "isSamePlace": [
       "getKey",
@@ -930,6 +949,9 @@
       "createOnlyAdded",
       "getFlagsToRunEffects"
     ],
+    "unwrapTopLevelFragment": [
+      "isFragmentType"
+    ],
     "updateByTag": [
       "updateProvider"
     ],
@@ -956,7 +978,10 @@
       "addChangesOfList",
       "addChild",
       "canRemoveDirectly",
+      "isArray",
       "isSamePlace",
+      "rendersNothing",
+      "unwrapTopLevelFragment",
       "updateChildrenByPlace"
     ],
     "updateChildrenByPlace": [
@@ -978,6 +1003,7 @@
       "updateInside"
     ],
     "updateProvider": [
+      "objectIs",
       "popProvider",
       "pushProvider",
       "pushUpdate",
@@ -1005,6 +1031,7 @@
   "joined": [
     "addBaseUpdates",
     "addChildLanesToNode",
+    "addDevelopmentFields",
     "addLanesToNode",
     "addPendingUpdate",
     "addWaitingUpdate",
@@ -1032,6 +1059,7 @@
     "createDirectly",
     "createHook",
     "createStateUpdate",
+    "detachDeletedInstance",
     "detachFiberMutation",
     "disconnectEarlyWork",
     "endLaneStorageEvent",
@@ -1054,6 +1082,7 @@
     "forgetChildrenWithWork",
     "forgetComparisons",
     "forgetKeptEarlyRenders",
+    "forgetPreviousSiblings",
     "getAddedStaticFlags",
     "getAttributeAlias_default",
     "getConcurrentlyUpdatedLanesForRoot",
@@ -1083,6 +1112,7 @@
     "isEnabled",
     "isFragmentInstanceHostBoundary",
     "isFragmentInstanceParent",
+    "isFragmentType",
     "isInteractive",
     "isRenderPhaseUpdate",
     "isSameChild",
@@ -1151,7 +1181,6 @@
     "takeOnlyUpdates",
     "throwIfInfiniteUpdateLoopDetected",
     "unsuspendLanes",
-    "unwrapTopLevelFragment",
     "updateChild$1",
     "updateFiberProps",
     "updateProperties",

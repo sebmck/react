@@ -1662,4 +1662,78 @@ describe('ReactDOMServerSelectiveHydration', () => {
     // Should have successfully hydrated with no errors.
     expect(insideRef.current).not.toBe(null);
   });
+
+  // Once an event is over, the browser changes its target to the host if it came
+  // from outside of the shadow root, and to null if it came from inside of it.
+  describe.each([
+    ['from outside of', false],
+    ['from inside of', true],
+  ])('in a shadow root, %s it', (_, isFromInside) => {
+    it.each([
+      ['mouseover', 'onMouseOver', 'MouseEvent'],
+      ['pointerover', 'onPointerOver', 'MouseEvent'],
+      ['focusin', 'onFocus', 'FocusEvent'],
+      ['dragenter', 'onDragEnter', 'MouseEvent'],
+      ['gotpointercapture', 'onGotPointerCapture', 'MouseEvent'],
+    ])('replays %s', async (eventName, propName, constructorName) => {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      let isClient = false;
+      const calls = [];
+      function Child() {
+        if (isClient) {
+          React.use(promise);
+        }
+        const props = {
+          [propName]: event => calls.push([event.target, event.relatedTarget]),
+        };
+        return <button {...props}>text</button>;
+      }
+      const App = () => (
+        <>
+          <a href="#">link</a>
+          <Suspense fallback="Loading">
+            <Child />
+          </Suspense>
+        </>
+      );
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const container = document.createElement('div');
+      host.attachShadow({mode: 'open'}).appendChild(container);
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const button = container.querySelector('button');
+      isClient = true;
+      const errors = [];
+      let root;
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />, {
+          onRecoverableError: error => errors.push(error),
+        });
+      });
+      const relatedTarget = isFromInside
+        ? container.querySelector('a')
+        : document.body;
+      const event = new window[constructorName](eventName, {
+        bubbles: true,
+        composed: true,
+        relatedTarget,
+      });
+      await act(() => {
+        button.dispatchEvent(event);
+      });
+      expect(event.target).toBe(isFromInside ? null : host);
+      expect(calls).toEqual([]);
+
+      await act(() => resolve());
+      expect(errors).toEqual([]);
+      expect(calls.length).toBe(1);
+      expect(calls[0][0]).toBe(button);
+      if (eventName !== 'gotpointercapture') {
+        expect(calls[0][1]).toBe(relatedTarget);
+      }
+      await act(() => root.unmount());
+      document.body.removeChild(host);
+    });
+  });
 });

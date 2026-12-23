@@ -193,6 +193,10 @@ function mount(
   return true;
 }
 
+// Components have to wait if one before them does, so that they render in order. The same
+// goes for those in new elements.
+let canMountComponents = true;
+
 function mountNode(
   fiber: Fiber,
   hostContext: HostContext,
@@ -245,6 +249,9 @@ function mountNode(
     case SimpleMemoComponent:
     case ContextConsumer:
     case MemoComponent: {
+      if (!canMountComponents) {
+        return false;
+      }
       const render = mountEarly(fiber, renderLanes);
       if (fiber.ref !== null) {
         fiber.flags |= Ref | RefStatic;
@@ -437,16 +444,15 @@ export function createDirectly(
   index: number,
   hostContext: HostContext,
   renderLanes: Lanes,
-  // Components have to wait if one before them does, so that they render in order.
   canRenderNow: boolean,
 ): Fiber | null {
+  canMountComponents = canRenderNow;
   let fiber;
   if (isText(nextChild)) {
     // eslint-disable-next-line react-internal/safe-string-coercion
     fiber = createFiberFromText('' + nextChild, parent.mode, NoLanes);
   } else if (
     nextChild.$$typeof === REACT_ELEMENT_TYPE &&
-    (typeof nextChild.type === 'string' || canRenderNow) &&
     (!__DEV__ || nextChild._debugInfo == null)
   ) {
     fiber =

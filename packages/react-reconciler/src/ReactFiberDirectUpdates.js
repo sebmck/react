@@ -15,7 +15,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {EarlyRender} from './ReactFiberEarlyRender';
 
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
 import {
@@ -26,9 +26,9 @@ import {
 import shallowEqual from 'shared/shallowEqual';
 import {
   REACT_ELEMENT_TYPE,
-  REACT_FRAGMENT_TYPE,
-  REACT_OPTIMISTIC_KEY,
   REACT_PORTAL_TYPE,
+  isOptimisticKey,
+  isFragmentType,
 } from 'shared/ReactSymbols';
 
 import {isLazyType} from './ReactFiberThenable';
@@ -62,6 +62,7 @@ import {DidBailOut} from './ReactFiberBeginWork';
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {setRootHostContainer} from './ReactFiberHostContext';
 import {
+  PermanentFiberId,
   getChildrenWithWork,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
@@ -239,26 +240,15 @@ export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
   }
   let count = 0;
   for (const name in nextProps) {
-    if (
-      name !== 'children' &&
-      name !== 'ref' &&
-      hasOwnProperty.call(nextProps, name)
-    ) {
-      if (
-        !is(prevProps[name], nextProps[name]) ||
-        !hasOwnProperty.call(prevProps, name)
-      ) {
+    if (name !== 'children' && name !== 'ref' && hasOwn(nextProps, name)) {
+      if (!is(prevProps[name], nextProps[name]) || !hasOwn(prevProps, name)) {
         return false;
       }
       count++;
     }
   }
   for (const name in prevProps) {
-    if (
-      name !== 'children' &&
-      name !== 'ref' &&
-      hasOwnProperty.call(prevProps, name)
-    ) {
+    if (name !== 'children' && name !== 'ref' && hasOwn(prevProps, name)) {
       count--;
     }
   }
@@ -315,7 +305,10 @@ let ownerOfList: Fiber = null as any;
 let childOfOwner: Fiber = null as any;
 // The list that's being made.
 let firstUpdate: ListedUpdate | null = null;
-let lastUpdate: ListedUpdate | null = null;
+// Its end is in an object that's as new as the list. V8 has to remember each pointer from
+// something old to something new, and a variable of this file is old. There's one of these for
+// each component that updates.
+let listEnd: {update: ListedUpdate | null} = {update: null};
 // What the one with the list needs for these. The layout phase attaches refs and runs
 // effects if it has Callback. Only a root uses that for something else as well, and both can
 // be done in one commit. The static flags are only those that something has for the first time.
@@ -447,24 +440,28 @@ export function compareOnlyComponent(
   let providers: Array<Fiber> | null = null;
   let child = updated;
   let parent = child.return;
-  while (parent !== root) {
+  while (true) {
     // If it was removed, it doesn't lead to the root anymore.
     if (parent === null) {
       return false;
     }
-    if (parent.alternate !== null && getPermanentFiber(parent) !== parent) {
-      // A render that was given up worked on it, for example because of an error. If the
-      // child was removed since, it still leads there.
-      parent = getPermanentFiber(parent);
-      let sibling = parent.child;
+    const permanentParent = getPermanentFiber(parent);
+    if (permanentParent !== parent || child.renderId !== PermanentFiberId) {
+      // It leads to the root as well if it never mounted, because something suspended or
+      // threw, or if it was removed after a render that was given up worked on its parent.
+      // Then it isn't one of the children. Each node is only looked for once.
+      let sibling = permanentParent.child;
       while (sibling !== child) {
         if (sibling === null) {
           return false;
         }
         sibling = sibling.sibling;
       }
-      child.return = parent;
-      continue;
+      child.renderId = PermanentFiberId;
+      child.return = parent = permanentParent;
+    }
+    if (parent === root) {
+      break;
     }
     if (
       !canGoInside(parent) ||
@@ -537,7 +534,7 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
   }
   flagsOfOnlyUpdates = flags | (didChangeChildren ? Placement : NoFlags);
   const first = firstUpdate;
-  comparedComponent = firstUpdate = lastUpdate = null;
+  comparedComponent = firstUpdate = listEnd.update = null;
   return first;
 }
 
@@ -800,8 +797,8 @@ function addUpdate(
   } else {
     previous.next = update;
   }
-  if (previous === lastUpdate) {
-    lastUpdate = update;
+  if (previous === listEnd.update) {
+    listEnd.update = update;
   }
   return update;
 }
@@ -825,7 +822,7 @@ function pushUpdate(
     }
   }
   addUpdate(
-    lastUpdate,
+    listEnd.update,
     fiber,
     Updated,
     nextProps,
@@ -863,14 +860,14 @@ export function canAddElement(count: number = 1): boolean {
 
 // Something that's added runs its effects between those of its siblings.
 function pushAdded(added: Fiber, parent: Fiber): void {
-  addUpdate(lastUpdate, added, Added, parent, undefined, null);
+  addUpdate(listEnd.update, added, Added, parent, undefined, null);
   didAddDirectly = didChangeChildren = true;
   flagsOfUpdates |= HostUpdate;
 }
 
 // It moves after what's in it changed, and before its own props, ref and effects do.
 function pushMoved(moved: Fiber, parent: Fiber): void {
-  const own = lastUpdate;
+  const own = listEnd.update;
   if (own !== null && own.fiber === moved) {
     const {change, props, ref, plainNodes, work} = own;
     addUpdate(own, moved, change, props, ref, work).plainNodes = plainNodes;
@@ -990,7 +987,7 @@ function updateChangedElement(
       return AlwaysNeedsFiber;
     }
     pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef);
-    (lastUpdate as any).plainNodes = plainNodes;
+    (listEnd.update as any).plainNodes = plainNodes;
     if (
       (flagsOfUpdates & HostUpdate) === NoFlags &&
       (mayAnimateMoves || needsHostUpdate(fiber.type, prevProps, nextProps))
@@ -1228,7 +1225,7 @@ function isSameFragment(fiber: Fiber, nextChild: any): boolean {
   const element: any = nextChild;
   return (
     element.$$typeof === REACT_ELEMENT_TYPE &&
-    element.type === REACT_FRAGMENT_TYPE &&
+    isFragmentType(element.type) &&
     element.key === fiber.key &&
     element.props.ref === undefined
   );
@@ -1239,7 +1236,7 @@ function isSameFragment(fiber: Fiber, nextChild: any): boolean {
 export function unwrapTopLevelFragment(children: any): any {
   return typeof children === 'object' &&
     children !== null &&
-    children.type === REACT_FRAGMENT_TYPE &&
+    isFragmentType(children.type) &&
     children.key === null &&
     children.props.ref === undefined
     ? children.props.children
@@ -1345,7 +1342,7 @@ function isReplaced(child: Fiber, nextChild: any): boolean {
     ? child.tag !== HostText
     : nextChild.$$typeof === REACT_ELEMENT_TYPE &&
         child.elementType !== nextChild.type &&
-        nextChild.type !== REACT_FRAGMENT_TYPE &&
+        !isFragmentType(nextChild.type) &&
         // It can be the same once it's loaded.
         !isLazyType(nextChild.type) &&
         !isLazyType(child.elementType) &&
@@ -1366,7 +1363,7 @@ function findPlaces(firstChild: Fiber): Map<string | number, Fiber> | null {
     const place = getPlace(child.key, child.index);
     if (
       places.has(place) ||
-      (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY)
+      (enableOptimisticKey && isOptimisticKey(child.key))
     ) {
       return null;
     }
@@ -1402,7 +1399,7 @@ function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
   if (
     !canChangeChildrenDirectly(parent) ||
     // It could be the same as one with another key.
-    (enableOptimisticKey && removed.key === REACT_OPTIMISTIC_KEY) ||
+    (enableOptimisticKey && isOptimisticKey(removed.key)) ||
     !canRemoveTree(removed)
   ) {
     return false;
@@ -1425,7 +1422,7 @@ function addChild(
 ): boolean {
   if (
     !canChangeChildrenDirectly(parent) ||
-    (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY) ||
+    (enableOptimisticKey && isOptimisticKey(getKey(nextChild))) ||
     (__DEV__ && isList && needsKeyWarning(nextChild))
   ) {
     return false;
@@ -1488,6 +1485,22 @@ function updateRestOfChildren(
 }
 
 function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
+  const onlyChild = parent.child;
+  if (
+    onlyChild !== null &&
+    onlyChild.sibling === null &&
+    onlyChild.index === 0 &&
+    onlyChild.elementType !== null &&
+    typeof children === 'object' &&
+    children !== null &&
+    onlyChild.elementType === children.type &&
+    onlyChild.key === children.key &&
+    !(enableOptimisticKey && isOptimisticKey(onlyChild.key))
+  ) {
+    // Most components return one element, also each row of a list. So this leaves out what's
+    // only needed for several children.
+    return updateChild(onlyChild, children);
+  }
   const nextChildren = unwrapTopLevelFragment(children);
   if (__DEV__ && hasDuplicateKeys(nextChildren)) {
     return NeedsFiber;
@@ -1498,7 +1511,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
   let child: Fiber | null = parent.child;
   // What it removes goes right after what's before the parent, and then what has another
   // index now. So what it adds after that can go by the index.
-  const before = lastUpdate;
+  const before = listEnd.update;
   let removed = NONE;
   let reindexed: Array<any> = NONE;
   for (let i = 0; i < count; i++) {
@@ -1527,7 +1540,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       child !== null &&
       !isSamePlace(child, nextChild, i, isList)
     ) {
-      if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
+      if (enableOptimisticKey && isOptimisticKey(child.key)) {
         // It's the same as the next one, whatever key that has.
         return NeedsFiber;
       }
@@ -1586,7 +1599,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       status = UpdatedDirectly;
       continue;
     }
-    if (enableOptimisticKey && existing.key === REACT_OPTIMISTIC_KEY) {
+    if (enableOptimisticKey && isOptimisticKey(existing.key)) {
       return NeedsFiber;
     }
     if (existing.index !== i) {
@@ -1824,7 +1837,7 @@ export function markStructureChanged(permanentParent: Fiber): void {
 // Called when a commit is done. These are only for comparing, but what they point to would
 // stay in memory until the next update, even if its root is gone.
 export function releaseComparedFibers(): void {
-  firstUpdate = lastUpdate = null;
+  firstUpdate = listEnd.update = null;
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
@@ -1847,7 +1860,8 @@ export function startDirectUpdates(
   didAddDirectly = didChangeChildren = false;
   addedElements = 0;
   comparedDepth = 0;
-  firstUpdate = lastUpdate = null;
+  firstUpdate = null;
+  listEnd = {update: null};
   flagsOfUpdates = staticFlagsOfUpdates = NoFlags;
 }
 
@@ -1895,7 +1909,7 @@ export function updateDirectly(
 ): boolean {
   childOfOwner = child;
   canRenderNow = isBeforeFibers;
-  const previous = lastUpdate;
+  const previous = listEnd.update;
   const prevFlags = flagsOfUpdates;
   const prevStaticFlags = staticFlagsOfUpdates;
   const status = updateNode(child, nextProps, nextRef);
@@ -1906,7 +1920,7 @@ export function updateDirectly(
   }
   if (status > UpdatedDirectly) {
     keepEarlyRenders(previous === null ? firstUpdate : previous.next);
-    lastUpdate = previous;
+    listEnd.update = previous;
     if (previous === null) {
       firstUpdate = null;
     } else {

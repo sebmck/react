@@ -222,6 +222,7 @@ import {
   propagateParentContextChangesToDeferredTree,
   checkIfContextChanged,
   readContext,
+  continueToReadContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
 } from './ReactFiberNewContext';
@@ -1211,6 +1212,7 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
   if (early.failure !== null) {
     throw early.failure.error;
   }
+  continueToReadContext(workInProgress);
   workInProgress.lanes = early.lanes;
   const current = workInProgress.alternate;
   if (current !== null && needsFiberForEffects(workInProgress)) {

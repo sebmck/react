@@ -16,6 +16,12 @@ const {
 } = require('./builds');
 
 const ROUNDS = Number(process.env.ROUNDS || 7);
+// With a library that requires React, bundlers can put React into a function that runs later.
+// V8 can compile less into the code then. 8 of the 32 libraries in library-tests need one.
+const APP =
+  process.env.LIBRARY === '0'
+    ? 'src/small-app.js'
+    : 'src/small-with-library-app.js';
 
 // Each run has its own browser. So nothing is compiled before, and one that happened to
 // start badly only changes one run.
@@ -50,7 +56,7 @@ async function main() {
   }
   const scripts = [];
   for (const build of builds) {
-    scripts.push((await bundleWithBuild(build, 'src/small-app.js')).text);
+    scripts.push((await bundleWithBuild(build, APP)).text);
   }
   const namesOfBuilds = [];
   for (const script of scripts) {

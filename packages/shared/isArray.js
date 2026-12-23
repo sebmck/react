@@ -12,10 +12,9 @@ declare function isArray<T>(
   // eslint-disable-next-line
 ): v is T extends $ReadOnlyArray<mixed> ? T : empty;
 
-const isArrayImpl = Array.isArray;
-
+// See hasOwn.
 function isArray(a: mixed): boolean {
-  return isArrayImpl(a);
+  return Array.isArray(a);
 }
 
 export default isArray;

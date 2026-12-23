@@ -26,6 +26,12 @@
  *   cleaned up exactly once. That's for a SuspenseList, because React today often
  *   doesn't end or shows rows twice if one hydrates.
  *
+ *   yarn compare-hydration --mistakes
+ *
+ *   Checks that this still finds something. It builds the current commit with and
+ *   without each patch in hydration-mistakes, compares the two, and fails if they look
+ *   the same. The folder of a patch says which features the apps need for it.
+ *
  *   A seed is one app with everything that happens to it, and it's always the
  *   same one. The default is seeds 1 to 70. `features` adds more to the apps,
  *   some of these with commas in between: children, editable, forms, throws, inputs,
@@ -93,7 +99,9 @@
  *   - How long anything takes. Time only passes when the test says so.
  */
 
+const {execFile, execFileSync} = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const {Worker} = require('worker_threads');
 // This comes from the root of the repository.
@@ -127,7 +135,7 @@ const TIME_BETWEEN_ATTEMPTS = 600;
 // difference, and how often it runs the app again for one difference. The first
 // has to be more than an app has, for a build that had almost nothing left.
 const MAX_STOP_DISTANCE = 200;
-const MAX_ATTEMPTS = 500;
+const MAX_ATTEMPTS = 1000;
 // If every app is different, that would take hours. So this ends the search for one app.
 const MAX_SEARCH_TIME = Number(process.env.MAX_SEARCH || 180) * 1000;
 // If one step of an app takes this long, it never ends.
@@ -289,7 +297,13 @@ function workOnComponents(session, componentCount) {
       Scheduler.unstable_advanceTime(6);
     }
   } else {
-    Scheduler.unstable_flushNumberOfYields(componentCount);
+    if (componentCount >= 1) {
+      Scheduler.unstable_flushNumberOfYields(Math.floor(componentCount));
+    }
+    if (componentCount % 1 !== 0) {
+      // And until it commits.
+      Scheduler.unstable_flushUntilNextPaint();
+    }
   }
   if (
     Scheduler.unstable_hasPendingWork() &&
@@ -1156,10 +1170,7 @@ async function findRealDifference(firstRunA, runB, runAgain) {
         return;
       }
       const {componentCount, log} = runB.stops[index];
-      for (const count of [
-        componentCount,
-        ...getNearbyCounts(componentCount),
-      ]) {
+      for (const count of getNearbyCounts(componentCount)) {
         didGiveUp = didGiveUp || Date.now() > endTime;
         if (betterCounts !== null || attemptsLeft === 0 || didGiveUp) {
           return;
@@ -1194,12 +1205,14 @@ async function findRealDifference(firstRunA, runB, runAgain) {
 }
 
 function getNearbyCounts(componentCount) {
-  const counts = [];
+  // With a half, it goes on after that many components until it commits. If a build has less
+  // left to render, it can commit a boundary before the next event.
+  const counts = [componentCount, componentCount + 0.5];
   for (let distance = 1; distance <= MAX_STOP_DISTANCE; distance++) {
     if (componentCount >= distance) {
-      counts.push(componentCount - distance);
+      counts.push(componentCount - distance, componentCount - distance + 0.5);
     }
-    counts.push(componentCount + distance);
+    counts.push(componentCount + distance, componentCount + distance + 0.5);
   }
   return counts;
 }
@@ -1349,7 +1362,87 @@ function addCounts(total, counts) {
   }
 }
 
+// Compares two builds in as many processes as there are processors, or CORES. Returns how many of the
+// apps were different.
+async function countDifferentApps(folders, lastSeed, features) {
+  const APPS_PER_PROCESS = 10;
+  const waiting = [];
+  for (let first = 1; first <= lastSeed; first += APPS_PER_PROCESS) {
+    waiting.push(first);
+  }
+  let count = 0;
+  const runNext = async () => {
+    while (waiting.length > 0) {
+      const first = waiting.shift();
+      const args = [first, first + APPS_PER_PROCESS - 1, features].map(String);
+      const output = await new Promise(resolve =>
+        execFile(
+          process.execPath,
+          [__filename, ...folders, ...args],
+          {env: {...process.env, MAX_SEARCH: '5'}, maxBuffer: 1e9},
+          (_, stdout) => resolve(stdout)
+        )
+      );
+      const match = output.match(/^apps that were different: (\d+)/m);
+      if (match === null) {
+        throw new Error(`The comparison failed:\n${output}`);
+      }
+      count += Number(match[1]);
+    }
+  };
+  const processes = Number(process.env.CORES || os.availableParallelism());
+  await Promise.all(Array.from({length: processes}, runNext));
+  return count;
+}
+
+async function checkMistakes() {
+  const APPS = 400;
+  const patchFolder = path.join(__dirname, 'hydration-mistakes');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hydration-mistakes-'));
+  const build = (name, env) => {
+    execFileSync(
+      process.execPath,
+      [path.join(__dirname, 'build.js'), path.join(folder, name), 'HEAD'],
+      {
+        stdio: ['ignore', 'ignore', 'inherit'],
+        env: {...process.env, FAST: '1', ...env},
+      }
+    );
+    return path.join(folder, name);
+  };
+  try {
+    const right = build('right', {SERVER: '1'});
+    for (const features of fs.readdirSync(patchFolder)) {
+      for (const file of fs.readdirSync(path.join(patchFolder, features))) {
+        const name = path.basename(file, '.patch');
+        let result;
+        try {
+          const patch = path.join(patchFolder, features, file);
+          const wrong = build(name, {PATCHES: patch});
+          const count = await countDifferentApps(
+            [right, wrong],
+            APPS,
+            features
+          );
+          result = `${count === 0 ? "didn't find it" : 'found'} (${count} of ${APPS} apps)`;
+          process.exitCode ||= count === 0 ? 1 : 0;
+        } catch (error) {
+          process.exitCode = 1;
+          result = `couldn't be checked: ${error.message}`;
+        }
+        console.log(`${name}: ${result}`);
+      }
+    }
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true});
+  }
+}
+
 async function main() {
+  if (process.argv[2] === '--mistakes') {
+    await checkMistakes();
+    return;
+  }
   const options = parseArguments();
   const {folders, serverFolder, firstSeed, lastSeed, features} = options;
   const versionA = await loadVersion('a', folders[0]);

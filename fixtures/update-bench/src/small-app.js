@@ -93,6 +93,13 @@ function Nested({depth, value}) {
   );
 }
 
+// Libraries that are compiled for older versions of React use this instead of JSX.
+function NestedWithCreateElement({depth, value}) {
+  return depth === 1
+    ? React.createElement('p', {title: value})
+    : React.createElement(NestedWithCreateElement, {depth: depth - 1, value});
+}
+
 function ListPage() {
   return (
     <main>
@@ -593,6 +600,11 @@ const CASES = {
   },
   '40 components inside of each other': {
     App: forValue(value => <Nested depth={40} value={value} />),
+  },
+  '40 components inside of each other, with createElement': {
+    App: forValue(value => (
+      <NestedWithCreateElement depth={40} value={value} />
+    )),
   },
   'a context changes that none of 100 rows read': {
     App: forValue(value => (

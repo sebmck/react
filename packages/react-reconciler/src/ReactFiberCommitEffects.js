@@ -91,7 +91,7 @@ import {
 } from './ReactFiberCallUserSpace';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 
 function shouldProfile(current: Fiber): boolean {
   return (current.mode & ProfileMode) !== NoMode;
@@ -782,7 +782,7 @@ function commitAttachRef(finishedWork: Fiber) {
         // phase (markRef).
         if (typeof ref === 'string') {
           console.error('String refs are no longer supported.');
-        } else if (!hasOwnProperty.call(ref, 'current')) {
+        } else if (!hasOwn(ref, 'current')) {
           console.error(
             'Unexpected ref object provided for %s. ' +
               'Use either a ref-setter function or React.createRef().',

@@ -29,8 +29,8 @@ const PIXEL = Buffer.from(
 );
 
 // These run in the page. `expected` is what each app has to show in the end. No view
-// transition may take longer to update the page than `update` ms, unless it's expected, and nobody may see the
-// last content later than `total` ms after the start.
+// transition may take longer to update the page than `update` ms, unless it's expected, and
+// nobody may see the last content later than `total` ms after the start.
 const cases = [
   {
     name: '5 apps at once',
@@ -278,7 +278,11 @@ async function runCase(
     const name = `view transition ${index + 1}`;
     if (entry.error) {
       problems.push(`${name}: ${entry.error}`);
-    } else if (!(entry.updated - entry.start < update * window.slowness)) {
+    } else if (
+      // One that has just started isn't done yet.
+      (entry.updated ?? performance.now()) - entry.start >=
+      update * window.slowness
+    ) {
       problems.push(`${name} froze the page`);
     }
   }

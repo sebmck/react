@@ -34,12 +34,12 @@ import {
   getIteratorFn,
   ASYNC_ITERATOR,
   REACT_ELEMENT_TYPE,
-  REACT_FRAGMENT_TYPE,
   REACT_PORTAL_TYPE,
   REACT_LAZY_TYPE,
   REACT_CONTEXT_TYPE,
   REACT_LEGACY_ELEMENT_TYPE,
-  REACT_OPTIMISTIC_KEY,
+  isOptimisticKey,
+  isFragmentType,
 } from 'shared/ReactSymbols';
 import {
   HostRoot,
@@ -100,7 +100,7 @@ import {
 } from './ReactFiberEarlyRender';
 import {hasChangedProvider, mayReadContext} from './ReactFiberNewContext';
 import is from 'shared/objectIs';
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 import {includesSomeLane} from './ReactFiberLane';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {
@@ -464,8 +464,13 @@ function createOrTakeFiber(
 }
 
 export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+  const earlyWork = getEarlyRenderedWork(current, pendingProps);
+  if (earlyWork !== null) {
+    // It can have moved if the render was paused since.
+    earlyWork.index = current.index;
+    return earlyWork;
+  }
   return (
-    getEarlyRenderedWork(current, pendingProps) ||
     reuseChild(current, pendingProps) ||
     createWorkInProgress(current, pendingProps)
   );
@@ -502,7 +507,7 @@ function isSameType(fiber: Fiber, element: ReactElement): boolean {
 // Whether an only child can be what had an optimistic key before. If another one
 // has the key already, it's that one.
 function canHaveKey(child: Fiber, key: ReactKey): boolean {
-  if (child.key !== REACT_OPTIMISTIC_KEY) {
+  if (!isOptimisticKey(child.key)) {
     return false;
   }
   let sibling = child.sibling;
@@ -592,16 +597,13 @@ function mapRemainingChildren(
   while (existingChild !== null) {
     if (existingChild.key === null) {
       existingChildren.set(existingChild.index, existingChild);
-    } else if (
-      enableOptimisticKey &&
-      existingChild.key === REACT_OPTIMISTIC_KEY
-    ) {
+    } else if (enableOptimisticKey && isOptimisticKey(existingChild.key)) {
       // For optimistic keys, we store the negative index (minus one) to differentiate
       // them from the regular indices. We'll look this up regardless of what the new
       // key is, if there's no other match.
       existingChildren.set(-existingChild.index - 1, existingChild);
     } else {
-      existingChildren.set(existingChild.key, existingChild);
+      existingChildren.set(existingChild.key as any, existingChild);
     }
     existingChild = existingChild.sibling;
   }
@@ -675,7 +677,7 @@ function resolveChild(
       // the top level anymore, but one that something lazy resolves to is.
       if (
         !isTopLevel ||
-        child.type !== REACT_FRAGMENT_TYPE ||
+        !isFragmentType(child.type) ||
         child.key !== null ||
         child.props.ref !== undefined
       ) {
@@ -764,7 +766,7 @@ function updateChild(
     pushDebugInfo(child._debugInfo);
     if (
       current !== null &&
-      (child.type === REACT_FRAGMENT_TYPE
+      (isFragmentType(child.type)
         ? current.tag === Fragment
         : isSameType(current, child))
     ) {
@@ -929,7 +931,7 @@ function reconcileChildrenArray(
     currentDebugInfo = prevDebugInfo;
     if (__DEV__) {
       // A new list could have many of them, and each one would warn.
-      if (!isMounting && child.type === REACT_FRAGMENT_TYPE) {
+      if (!isMounting && isFragmentType(child.type)) {
         validateFragmentProps(child, newFiber, returnFiber);
       }
       knownKeys = warnOnInvalidKey(
@@ -947,7 +949,7 @@ function reconcileChildrenArray(
       } else if (existingChildren !== null) {
         // What's left in the end is deleted.
         existingChildren.delete(
-          enableOptimisticKey && current.key === REACT_OPTIMISTIC_KEY
+          enableOptimisticKey && isOptimisticKey(current.key)
             ? -newIdx - 1
             : current.key === null
               ? newIdx
@@ -1147,7 +1149,7 @@ function reconcileChildFibersImpl(
     }
   }
   const newFiber = updateChild(returnFiber, current, child, lanes);
-  if (__DEV__ && child.type === REACT_FRAGMENT_TYPE) {
+  if (__DEV__ && isFragmentType(child.type)) {
     validateFragmentProps(child, newFiber, returnFiber);
   }
   if (shouldTrackSideEffects) {
@@ -1557,12 +1559,10 @@ function hasSameProps(prevProps: any, nextProps: any): boolean {
   return (
     is(prevProps.children, nextProps.children) &&
     // If they're undefined, they may also be missing in one of them.
-    hasOwnProperty.call(prevProps, 'children') ===
-      hasOwnProperty.call(nextProps, 'children') &&
+    hasOwn(prevProps, 'children') === hasOwn(nextProps, 'children') &&
     // For a component, it's a prop like the others.
     is(prevProps.ref, nextProps.ref) &&
-    hasOwnProperty.call(prevProps, 'ref') ===
-      hasOwnProperty.call(nextProps, 'ref') &&
+    hasOwn(prevProps, 'ref') === hasOwn(nextProps, 'ref') &&
     hasSameAttributes(prevProps, nextProps)
   );
 }

@@ -14,6 +14,7 @@ let React;
 let ReactDOM;
 let ReactDOMClient;
 let act;
+let assertConsoleErrorDev;
 let getFieldName;
 let container;
 let root;
@@ -27,7 +28,11 @@ describe('ReactDOMOnlyUpdate', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    ({act, getFieldName} = require('internal-test-utils'));
+    ({
+      act,
+      assertConsoleErrorDev,
+      getFieldName,
+    } = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -1594,6 +1599,144 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(getText()).toBe('1');
       });
       expect(getText()).toBe('1');
+      expectNothingPending();
+    });
+  });
+
+  describe('a component that never mounted', () => {
+    // Each time that React tries to mount it, it has another one. A request that started
+    // while it rendered can have any of them.
+    let setters;
+
+    function Late() {
+      const [state, set] = React.useState(0);
+      setters.add(set);
+      React.useLayoutEffect(() => {
+        log.push('layout ' + state);
+        return () => log.push('layout cleanup ' + state);
+      });
+      React.useEffect(() => {
+        log.push('passive ' + state);
+        return () => log.push('passive cleanup ' + state);
+      });
+      return 'late ' + state;
+    }
+
+    function updateEachAttempt(text) {
+      expect(container.textContent).toBe(text);
+      for (let i = 1; i < 4; i++) {
+        setters.forEach(set => {
+          ReactDOM.flushSync(() => set(i));
+          expect(container.textContent).toBe(text);
+        });
+      }
+    }
+
+    function createRootThatLogsErrors() {
+      setters = new Set();
+      const onError = error => log.push(error.message);
+      root.unmount();
+      root = ReactDOMClient.createRoot(container, {
+        onCaughtError() {},
+        onRecoverableError: onError,
+        onUncaughtError: onError,
+      });
+    }
+
+    it('is not updated if something next to it threw', async () => {
+      class Catch extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          const {error} = this.state;
+          return error !== null ? error.message : this.props.children;
+        }
+      }
+      const Next = () => {
+        throw new Error('failed');
+      };
+      createRootThatLogsErrors();
+      await act(() =>
+        root.render(
+          <Catch>
+            <Late />
+            <Next />
+          </Catch>,
+        ),
+      );
+      await act(() => updateEachAttempt('failed'));
+      assertConsoleErrorDev([
+        "Can't perform a React state update on a component that hasn't mounted yet. " +
+          'This indicates that you have a side-effect in your render function that ' +
+          'asynchronously tries to update the component. Move this work to useEffect instead.\n' +
+          '    in Late (at **)',
+      ]);
+      expect(container.textContent).toBe('failed');
+      expect(log).toEqual([]);
+      expectNothingPending();
+    });
+
+    it('is not updated if it suspended and something else is shown now', async () => {
+      const never = new Promise(() => {});
+      const Next = () => React.use(never);
+      let setPage;
+      const App = () => {
+        const [page, set] = React.useState('first');
+        setPage = set;
+        return (
+          <React.Suspense fallback="loading">
+            {page === 'first' ? (
+              <p>
+                <Late />
+                <Next />
+              </p>
+            ) : (
+              page
+            )}
+          </React.Suspense>
+        );
+      };
+      createRootThatLogsErrors();
+      await act(() => {
+        // Before React tries it again.
+        ReactDOM.flushSync(() => root.render(<App />));
+        expect(container.textContent).toBe('loading');
+        ReactDOM.flushSync(() => setPage('other page'));
+        updateEachAttempt('other page');
+      });
+      expect(container.textContent).toBe('other page');
+      expect(log).toEqual([]);
+      expectNothingPending();
+    });
+
+    it('is updated once it did mount', async () => {
+      let resolve;
+      const promise = new Promise(r => {
+        resolve = r;
+      });
+      let setMounted;
+      const Mounted = () => {
+        const [state, set] = React.useState(0);
+        setMounted = set;
+        return 'late ' + state;
+      };
+      const Next = () => React.use(promise);
+      await mount(
+        <React.Suspense fallback="loading">
+          <Mounted />
+          <Next />
+        </React.Suspense>,
+      );
+      expect(getHTML()).toBe('loading');
+      await act(() => resolve(' and data'));
+      commitsOfRoot = 0;
+      for (let i = 1; i < 4; i++) {
+        await act(() => ReactDOM.flushSync(() => setMounted(i)));
+        expect(container.textContent).toBe(`late ${i} and data`);
+      }
+      expectNoCommitOfRoot();
       expectNothingPending();
     });
   });

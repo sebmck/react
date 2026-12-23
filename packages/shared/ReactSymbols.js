@@ -69,3 +69,14 @@ export const REACT_OPTIMISTIC_KEY: ReactOptimisticKey = Symbol.for(
 // We use a boolean since in our code we often expect string (key) or number (index),
 // so by pretending to be a boolean we cover a lot of cases that don't consider this case.
 export type ReactOptimisticKey = true;
+
+// V8 doesn't know the value of our symbols in every bundle, see hasOwn. Comparing one with
+// something that's usually no symbol, like a key or a component, takes a call then. The type is
+// checked first so that it doesn't get that far.
+export function isOptimisticKey(key: mixed): boolean {
+  return typeof key === 'symbol' && (key as any) === REACT_OPTIMISTIC_KEY;
+}
+
+export function isFragmentType(type: mixed): boolean {
+  return typeof type === 'symbol' && type === REACT_FRAGMENT_TYPE;
+}
