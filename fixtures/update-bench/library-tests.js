@@ -268,6 +268,7 @@ async function runSuite({library, suite, name}, build, today) {
   let all;
   // The failures so far, with the message of the first time.
   let failures;
+  let failedFirst = [];
   let files = '';
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const run = `${name.replace(/\W+/g, '-')}-${attempt}`;
@@ -283,6 +284,7 @@ async function runSuite({library, suite, name}, build, today) {
     if (attempt === 1) {
       all = tests;
       failures = new Map(failed);
+      failedFirst = [...failures.keys()];
     } else {
       for (const id of failures.keys()) {
         if (tests.has(id) && tests.get(id).status !== 'failed') {
@@ -298,7 +300,8 @@ async function runSuite({library, suite, name}, build, today) {
       .map(file => path.basename(file))
       .join(' ');
   }
-  return {tests: all.size, failures};
+  const flaky = [...failedFirst].filter(id => !failures.has(id));
+  return {tests: all.size, failures, flaky};
 }
 
 // Starts the ones that use the most cores first, as long as there are enough.
@@ -407,7 +410,7 @@ async function main() {
     let count = 0;
     let known = 0;
     let suites = 0;
-    await runAll(jobs, ({name}, {tests, failures, error}) => {
+    await runAll(jobs, ({name}, {tests, failures, flaky, error}) => {
       if (error) {
         throw error;
       }
@@ -417,6 +420,11 @@ async function main() {
         today[name] = {tests, failed: [...failures.keys()].sort()};
         console.log(`${name}: ${tests} tests, ${failures.size} fail`);
         return;
+      }
+      if (flaky.length > 0) {
+        // If it's the same one each time, it can still be a race.
+        console.log(`\n${name}: ${flaky.length} only failed at first`);
+        flaky.forEach(id => console.log(`  ${id}`));
       }
       const expected = today[name]?.tests || 0;
       known += today[name]?.failed.length || 0;
