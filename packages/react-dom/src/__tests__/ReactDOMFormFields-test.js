@@ -640,6 +640,236 @@ describe('ReactDOMFormFields', () => {
     expect(select.value).toBe('a');
   });
 
+  it.each(['checkbox', 'radio', 'input', 'textarea', 'select'])(
+    'uses the original event once when it hydrates %s',
+    async kind => {
+      const checkable = kind === 'checkbox' || kind === 'radio';
+      function App() {
+        const [value, setValue] = React.useState(checkable ? false : '');
+        const handlers = {
+          onClick: event => log.push(event.nativeEvent),
+          onInput: event => log.push(event.nativeEvent),
+          onChange: event => {
+            log.push(event.nativeEvent);
+            setValue(checkable ? previous => !previous : event.target.value);
+          },
+        };
+        if (checkable) {
+          return <input type={kind} checked={value} {...handlers} />;
+        }
+        if (kind === 'select') {
+          return (
+            <select value={value} {...handlers}>
+              <option value="" />
+              <option>b</option>
+            </select>
+          );
+        }
+        return React.createElement(kind, {value, ...handlers});
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const field = container.firstChild;
+      const first = checkable
+        ? new MouseEvent('click', {bubbles: true})
+        : new Event('input', {bubbles: true});
+      const change = new Event('change', {bubbles: true});
+      await act(() => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+        if (!checkable) {
+          field.value = 'b';
+        }
+        field.dispatchEvent(first);
+        if (kind === 'select') {
+          field.dispatchEvent(change);
+        }
+      });
+      expect(log).toHaveLength(checkable ? 3 : 2);
+      expect(log[0]).toBe(first);
+      expect(log[1]).toBe(kind === 'select' ? change : first);
+      expect(checkable ? field.checked : field.value).toBe(
+        checkable ? true : 'b',
+      );
+    },
+  );
+
+  it.each(['native', 'missing', 'stopped'])(
+    'keeps a selection during hydration when the change after input is %s',
+    async kind => {
+      const input = new Event('input', {bubbles: true});
+      const change = new Event('change', {bubbles: true});
+      function App() {
+        const [text, setText] = React.useState('');
+        return (
+          <>
+            <input
+              id="text"
+              value={text}
+              onChange={e => setText(e.target.value)}
+            />
+            <select
+              id="select"
+              title={text}
+              value="a"
+              onInput={e => log.push(e.nativeEvent)}
+              onChange={e => log.push(e.nativeEvent, e.target.value)}>
+              <option>a</option>
+              <option>b</option>
+            </select>
+          </>
+        );
+      }
+      await act(() => root.unmount());
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const select = find('select');
+      select.value = 'b';
+      await act(async () => {
+        root = ReactDOMClient.hydrateRoot(container, <App />);
+        select.dispatchEvent(input);
+        await null;
+        typeText(find('text'), 'hi');
+        if (kind === 'stopped') {
+          select.addEventListener('change', event => event.stopPropagation(), {
+            once: true,
+          });
+        }
+        if (kind !== 'missing') {
+          select.dispatchEvent(change);
+        }
+      });
+      expect(log).toHaveLength(3);
+      expect(log[0]).toBe(input);
+      if (kind === 'native') {
+        expect(log[1]).toBe(change);
+      } else {
+        expect(log[1]).not.toBe(change);
+      }
+      expect(log[2]).toBe('b');
+      expect(select.value).toBe('a');
+      expect(find('text').value).toBe('hi');
+    },
+  );
+
+  it('replays another edited field before the click that hydrates a checkbox', async () => {
+    function App() {
+      const [text, setText] = React.useState('');
+      const [checked, setChecked] = React.useState(false);
+      return (
+        <>
+          <input
+            id="checkbox"
+            type="checkbox"
+            checked={checked}
+            title={text}
+            onChange={e => {
+              log.push(e.target.checked);
+              setChecked(previous => !previous);
+            }}
+          />
+          <input
+            id="text"
+            value={text}
+            onChange={e => {
+              log.push(e.target.value);
+              setText(e.target.value);
+            }}
+          />
+        </>
+      );
+    }
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    find('text').value = 'hi';
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <App />);
+      find('checkbox').click();
+    });
+    expect(log).toEqual(['hi', true]);
+    expect(find('checkbox').checked).toBe(true);
+    expect(find('text').value).toBe('hi');
+    await act(() => find('checkbox').click());
+    expect(log).toEqual(['hi', true, false]);
+    expect(find('checkbox').checked).toBe(false);
+  });
+
+  it('keeps the edit that hydrates a field when a replayed change sets its value', async () => {
+    function App() {
+      const [value, setValue] = React.useState('');
+      return (
+        <>
+          <input
+            id="first"
+            defaultValue=""
+            onChange={event => {
+              log.push(event.target.value);
+              setValue('from first');
+            }}
+          />
+          <input
+            id="second"
+            value={value}
+            onChange={event => {
+              log.push(event.target.value);
+              setValue(event.target.value);
+            }}
+          />
+        </>
+      );
+    }
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    find('first').value = 'one';
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <App />);
+      typeText(find('second'), 'two');
+    });
+    jest.runAllTimers();
+    expect(log).toEqual(['one', 'two']);
+    expect(find('second').value).toBe('two');
+  });
+
+  it('replays a click once if the checkbox stays suspended during the click', async () => {
+    let suspended = false;
+    let finish;
+    const promise = new Promise(resolve => {
+      finish = resolve;
+    });
+    function App() {
+      const [checked, setChecked] = React.useState(false);
+      if (suspended) {
+        throw promise;
+      }
+      return (
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={event => {
+            log.push(event.target.checked);
+            setChecked(previous => !previous);
+          }}
+        />
+      );
+    }
+    const app = (
+      <React.Suspense fallback={null}>
+        <App />
+      </React.Suspense>
+    );
+    await act(() => root.unmount());
+    container.innerHTML = ReactDOMServer.renderToString(app);
+    suspended = true;
+    const field = container.firstElementChild;
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, app);
+      field.click();
+    });
+    expect(log).toEqual([]);
+    suspended = false;
+    await act(async () => finish());
+    expect(log).toEqual([true]);
+    expect(field.checked).toBe(true);
+  });
+
   it('keeps all changes from before hydration if the fields share a component', async () => {
     let state;
     function App() {

@@ -13,6 +13,7 @@ import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
+import {finishSelectChange} from '../ReactDOMMissedChanges';
 import {SyntheticEvent} from '../SyntheticEvent';
 import isTextInputElement from '../isTextInputElement';
 
@@ -53,6 +54,9 @@ function isChangeEvent(
     (type === 'input' && target.type === 'file') ||
     isCustomElement(type, targetInst.memoizedProps)
   ) {
+    if (type === 'select' && domEventName === 'change') {
+      finishSelectChange(target);
+    }
     return domEventName === 'change';
   }
   const isClick = domEventName === 'click';
