@@ -451,6 +451,7 @@ Everything that an app could notice when it changes from React today to this bra
 | An update inside a hidden `Activity` can wait for up to 300 ms if something outside of it shows its fallback. Once the `Activity` is shown, the update is there from the start | It's applied to the hidden content sooner | Nothing. If a test reads hidden content, let that time pass first |
 | An initializer of `useState` that reads something outside of React, like `localStorage`, can run earlier if the page gets interrupted, and doesn't run again | With an urgent update in between, it runs again | Use `useSyncExternalStore` for values that can change |
 | In a transition, React calls `getSnapshot` of a store once more for each component that read the same value, so that two components never show different ones | Only for components that read another value | Nothing. It has to be fast and without side effects anyway |
+| If the comparison of a `memo` component reads a context, a component next to it can render less often when that context changes. React puts such a read down to the component that rendered last, here only as long as that one isn't finished | It renders each time | Nothing, but a comparison shouldn't read a context. What's on the page is the same in everything that we tried |
 | The comparison of a `memo` component can run before the components next to it render | It runs after them | Don't rely on side effects in it |
 | If several transitions wait, the oldest one finishes first | After every 10th transition, a newer one can be first | Nothing |
 | In rare cases, components in a list render in another order than their siblings: in 16 of about 5,850 random renders. Their effects keep the order | From top to bottom | Don't rely on the order in which components render |
@@ -518,7 +519,7 @@ Don't change these without asking. If one changes, update it here.
 | Fixes made here don't go into the pull request | It stays as it is, and this branch moves on without it |
 | Lists move the same rows as in React today | Moving fewer is faster, but then other rows move, and that can reset an iframe, a video or the focus |
 | If the HTML of a page is still arriving, hydration waits for what's missing, for at most 3 to 10 seconds | Otherwise React hydrates faster than the browser reads the HTML, and throws away a page that's right. A real mismatch directly in `<body>` is repaired later because of that |
-| After 100 levels of elements with new props, comparing continues from a fiber | It's recursive there, and a deep tree would overflow the stack. Levels that don't change have no limit, because going through them isn't recursive |
+| After 200 levels of elements with new props, comparing continues from a fiber | It's recursive there, and a deep tree would overflow the stack. Levels that don't change have no limit, because going through them isn't recursive |
 | A render that can pause adds at most 200 elements at once | They're all created in one go, and that would block the page |
 
 ## 💡 Ideas
