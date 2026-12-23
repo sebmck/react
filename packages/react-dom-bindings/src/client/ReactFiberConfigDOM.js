@@ -792,35 +792,6 @@ export function canSkipUpdate(type: string): boolean {
   }
 }
 
-export const supportsElementsWithoutFibers: boolean = true;
-
-// Whether an element only has to be created and get its attributes. The others do more
-// once they're on the page, are found or placed in another way, or run code of the app.
-export function canCreateWithoutFiber(type: string, props: Props): boolean {
-  switch (type) {
-    case 'img':
-    case 'title':
-    case 'meta':
-    case 'link':
-    case 'style':
-    case 'script':
-    case 'html':
-    case 'head':
-    case 'body':
-      return false;
-    default:
-      return (
-        canSkipUpdate(type) &&
-        !props.autoFocus &&
-        // Custom elements.
-        type.indexOf('-') === -1 &&
-        props.is == null
-      );
-  }
-}
-
-export {precacheFiberNode as connectInstance};
-
 // If only the children of an element changed, there's nothing to update, but it has to point
 // to its latest props. The previous ones have all of the elements that were in it.
 export {updateFiberProps as setInstanceProps};

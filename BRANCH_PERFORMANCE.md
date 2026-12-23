@@ -856,7 +856,7 @@ The first row is what kind of work it is, and the second which function it was f
 | Updates without fibers | 1.0 KB | 9.0 KB | 🔴 +7.9 KB | Only what changed is compared and updated |
 | Scheduling and the render loop | 9.1 KB | 14.0 KB | 🔴 +4.8 KB | Also goes on after a pause, and has a short way for the update of one component |
 | Pausing renders | 0 | 3.9 KB | 🔴 +3.9 KB | An interrupted render goes on later instead of starting over |
-| Elements without fibers | 0 | 1.4 KB | 🔴 +1.4 KB | Plain elements need less memory |
+| Elements without fibers | 0 | 1.4 KB | 🔴 +1.4 KB | Plain elements need less memory. [Gone since](BRANCH.md#-lessons-and-dead-ends) |
 | One tree instead of two | 0.8 KB | 1.3 KB | 🔴 +0.4 KB | Each component has one permanent fiber |
 | Events, forms and properties | 19.6 KB | 19.3 KB | 🟢 -0.3 KB | With all the fixes for forms |
 | React, the scheduler and shared code | 2.8 KB | 1.7 KB | 🟢 -1.0 KB | Bundlers leave out more of what an app doesn't use |
@@ -873,7 +873,7 @@ The first row is what kind of work it is, and the second which function it was f
 | --- | --- | --- |
 | **Updates without fibers.** Most updates change the page directly, without copying React's internal tree first | 5.3 KB | 25 to 48% more work if all rows of a list update. In a realistic app, 9% more to change the theme, and 3% to type |
 | **Paused renders.** A render that's interrupted continues later | 4.5 KB | A page doesn't open until someone stops typing, 5.9 s instead of 1.0 |
-| **Plain elements.** Elements with only elements and text in them get no fibers | 2.0 KB | 10,000 rows need 11.6 MB instead of 8.8. In an ordinary app, it makes no clear difference |
+| **Plain elements.** Elements with only elements and text in them get no fibers. [Gone since](BRANCH.md#-lessons-and-dead-ends), because it was worth the least | 2.0 KB | 10,000 rows need 11.6 MB instead of 8.8. In an ordinary app, it makes no clear difference |
 | **Comparing children where they are,** and leaving out those that have nothing to do | 1.0 KB | 10 to 60% more work for nearly all rows |
 | **Actions that don't wait for each other** | 1.1 KB | A fast one waits for the slowest |
 | **Pages that a translator changed** | 0.8 KB | React throws, or shows old text |

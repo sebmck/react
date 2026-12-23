@@ -34,8 +34,8 @@ const hooks = {
     hook.connect = renderer =>
       connect({
         ...renderer,
-        readTree(root, isKnown, withContent, callback) {
-          renderer.readTree(root, isKnown, withContent, info =>
+        readTree(root, isKnown, callback) {
+          renderer.readTree(root, isKnown, info =>
             callback(isKnown === null ? info : {...info, children: null}),
           );
         },

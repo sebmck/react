@@ -32,7 +32,6 @@ const DidCapture = 0b10000000;
 type ReadTree = (
   root: DevToolsNode,
   isKnown: ((node: DevToolsNode) => boolean) | null,
-  withContent: boolean,
   callback: (info: DevToolsNodeInfo) => void,
 ) => void;
 
@@ -151,10 +150,7 @@ export type NodeTree = {
   // Updates the tree with what the last commit changed, and returns its root.
   commit: (rootNode: DevToolsNode) => FiberRoot,
   getRoot: (rootNode: DevToolsNode) => FiberRoot,
-  // Whether elements have what's in them if those are only elements and text.
-  setHasContent: (hasContent: boolean) => void,
-  // Updates everything, for example after setHasContent. The backend has to forget the
-  // tree before.
+  // Updates everything. The backend has to forget the tree before.
   readAgain: () => void,
   // Returns the version of any node, also if it renders for the first time right now.
   getVersion: (node: DevToolsNode) => Fiber,
@@ -177,7 +173,6 @@ export function createNodeTree(
   const mountedRoots: Set<DevToolsNode> = new Set();
   // What the last commit removed.
   let removed: Array<NodeVersion> = [];
-  let hasContent = true;
 
   let commitNumber = 0;
 
@@ -383,10 +378,6 @@ export function createNodeTree(
     removed = [];
   }
 
-  function setHasContent(nextHasContent: boolean): void {
-    hasContent = nextHasContent;
-  }
-
   function readAgain(): void {
     mountedRoots.forEach(rootNode => {
       update(rootNode, false);
@@ -418,7 +409,7 @@ export function createNodeTree(
       }
       setInfo(version, info);
     };
-    readTree(rootNode, onlyChanges ? isKnown : null, hasContent, readInfo);
+    readTree(rootNode, onlyChanges ? isKnown : null, readInfo);
     for (let i = 0; i < changes.length; i++) {
       markParents(changes[i]);
     }
@@ -491,7 +482,6 @@ export function createNodeTree(
   return {
     commit: rootNode => commit(rootNode) as any,
     getRoot: rootNode => getRoot(rootNode) as any,
-    setHasContent,
     readAgain,
     getVersion,
     getNode: (version: any) => version.node,

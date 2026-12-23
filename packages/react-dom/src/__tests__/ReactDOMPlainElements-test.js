@@ -14,87 +14,21 @@ let ReactDOM;
 let ReactDOMClient;
 let act;
 let container;
-let getFieldName;
 
-// Elements in an element get no fibers until something needs them. These check
-// that nobody can tell.
+// Elements that only have elements and text in them, which most of a page is made of.
 describe('ReactDOMPlainElements', () => {
   beforeEach(() => {
     jest.resetModules();
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    ({act, getFieldName} = require('internal-test-utils'));
+    act = require('internal-test-utils').act;
     container = document.createElement('div');
     document.body.appendChild(container);
   });
 
   afterEach(() => {
     document.body.removeChild(container);
-  });
-
-  function expectNoNewFibers() {
-    // The root, the component and the outer element.
-    expect(countFibers(container)).toBe(3);
-  }
-
-  function countFibers(node) {
-    const key = Object.keys(node).find(name =>
-      name.startsWith('__reactContainer'),
-    );
-    let count = 0;
-    const fibers = [node[key]];
-    while (fibers.length > 0) {
-      count++;
-      for (let child = fibers.pop().child; child; child = child.sibling) {
-        fibers.push(child);
-      }
-    }
-    return count;
-  }
-
-  it('does not create fibers for elements in an element', async () => {
-    function Row() {
-      return (
-        <li>
-          <b>name</b>
-          <i>
-            <u>deep</u> text
-          </i>
-        </li>
-      );
-    }
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => root.render(<Row />));
-    expect(container.innerHTML).toBe(
-      '<li><b>name</b><i><u>deep</u> text</i></li>',
-    );
-    // The root, the component and the li.
-    expect(countFibers(container)).toBe(3);
-  });
-
-  it('does not create fibers for elements in what is added later', async () => {
-    const Row = ({name}) => (
-      <li>
-        <b>{name}</b>
-        <i>
-          <u>deep</u> text
-        </i>
-      </li>
-    );
-    const List = ({names}) => (
-      <ul>
-        {names.map(name => (
-          <Row key={name} name={name} />
-        ))}
-      </ul>
-    );
-    const root = ReactDOMClient.createRoot(container);
-    await act(() => root.render(<List names={['a']} />));
-    await act(() => root.render(<List names={['a', 'b', 'c']} />));
-    expect(container.textContent).toBe('adeep textbdeep textcdeep text');
-    // The root, the list, the ul, and the component and the li of each row.
-    expect(countFibers(container)).toBe(9);
   });
 
   it('updates attributes and text of the same nodes', async () => {
@@ -243,7 +177,6 @@ describe('ReactDOMPlainElements', () => {
         </main>,
       ),
     );
-    expect(countFibers(container)).toBe(2);
     const move = (type, from, to) =>
       from.dispatchEvent(
         new MouseEvent(type, {bubbles: true, relatedTarget: to}),
@@ -339,67 +272,6 @@ describe('ReactDOMPlainElements', () => {
     children.length = 1;
     last.dispatchEvent(new MouseEvent('click', {bubbles: true}));
     expect(log).toEqual(['click']);
-  });
-
-  it('only keeps fibers of the last elements that had events', async () => {
-    // Each element that has a list of fibers, for each map of lists.
-    const maps = [];
-    const NativeWeakMap = global.WeakMap;
-    global.WeakMap = class extends NativeWeakMap {
-      set(owner, list) {
-        if (list && list[getFieldName(list, 'fibers')]) {
-          if (!this.parents) {
-            this.parents = new Set();
-            maps.push(this);
-          }
-          this.parents.add(owner);
-        }
-        return super.set(owner, list);
-      }
-    };
-    try {
-      jest.resetModules();
-      React = require('react');
-      ReactDOMClient = require('react-dom/client');
-      act = require('internal-test-utils').act;
-      const updates = [];
-      const Row = ({index}) => {
-        const [isLive, setLive] = React.useState(false);
-        updates[index] = setLive;
-        return (
-          <p>
-            <b>{index}</b>
-            {isLive ? <u /> : null}
-            <i>text</i>
-          </p>
-        );
-      };
-      const root = ReactDOMClient.createRoot(container);
-      await act(() =>
-        root.render(
-          <div onClick={() => {}}>
-            {Array.from({length: 100}, (_, i) => (
-              <Row key={i} index={i} />
-            ))}
-          </div>,
-        ),
-      );
-      const targets = container.querySelectorAll('b');
-      for (let i = 0; i < targets.length; i++) {
-        targets[i].dispatchEvent(new MouseEvent('click', {bubbles: true}));
-        if (i % 5 === 4) {
-          await act(() => updates.forEach(setLive => setLive(i % 2 === 0)));
-        }
-      }
-      const parents = new Set();
-      maps.slice(-2).forEach(map => {
-        map.parents.forEach(parent => parents.add(parent));
-      });
-      expect(parents.size).toBeGreaterThan(1);
-      expect(parents.size).toBeLessThan(20);
-    } finally {
-      global.WeakMap = NativeWeakMap;
-    }
   });
 
   it('does not go through all elements again for each event', async () => {
@@ -510,7 +382,6 @@ describe('ReactDOMPlainElements', () => {
     await act(() => root.render(<App n={2} />));
     expect(a.textContent).toBe('a2');
     expect(b.textContent).toBe('b2');
-    // They get fibers now, for the same nodes.
     await act(() => root.render(<App n={3} />));
     expect(a.textContent).toBe('a3');
     expect(b.textContent).toBe('b3');
@@ -583,7 +454,7 @@ describe('ReactDOMPlainElements', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('uses fibers for what needs them', async () => {
+  it('updates elements next to refs, components and portals', async () => {
     const ref = React.createRef();
     const log = [];
     function App({n}) {
@@ -656,7 +527,7 @@ describe('ReactDOMPlainElements', () => {
     expect(container.querySelector('b')).toBe(b);
   });
 
-  it('continues a paused render after another one needed fibers', async () => {
+  it('continues a paused render after another one updated it', async () => {
     const setters = {};
     function Item({name}) {
       const [items, setItems] = React.useState(['a']);
@@ -707,7 +578,7 @@ describe('ReactDOMPlainElements', () => {
     );
   });
 
-  it('adds and removes elements without creating fibers', async () => {
+  it('adds and removes elements', async () => {
     const App = ({state}) => (
       <div>
         {state.includes('a') ? <a title={state}>a</a> : null}
@@ -741,7 +612,6 @@ describe('ReactDOMPlainElements', () => {
           '</div>',
       );
       expect(container.querySelector('b')).toBe(b);
-      expectNoNewFibers();
     }
   });
 
@@ -854,11 +724,9 @@ describe('ReactDOMPlainElements', () => {
     const [a, b] = container.querySelectorAll('li');
     await render(['a', 'b', 'c', 'd']);
     expect(container.textContent).toBe('abcd');
-    expectNoNewFibers();
     const c = container.querySelectorAll('li')[2];
     await render(['a', 'b', 'c']);
     expect(container.textContent).toBe('abc');
-    expectNoNewFibers();
     // This one moves, and has to stay the same node.
     await render([null, 'a', 'c', 'b']);
     expect(Array.from(container.querySelectorAll('li'))).toEqual([a, c, b]);
@@ -884,7 +752,6 @@ describe('ReactDOMPlainElements', () => {
     expect(container.querySelector('p').namespaceURI).toBe(
       'http://www.w3.org/1999/xhtml',
     );
-    expectNoNewFibers();
   });
 
   it('sends events to what the same commit added, and not to what it removed', async () => {
@@ -1030,8 +897,6 @@ describe('ReactDOMPlainElements', () => {
       );
     }
 
-    // Hydrating only looks for elements without fibers after the first 2,000, so this has a row
-    // at the end of a long list.
     const createPage = (n, onClick) => (
       <main>
         <ul>
@@ -1046,12 +911,6 @@ describe('ReactDOMPlainElements', () => {
         <Row n={n} onClick={onClick} />
       </main>
     );
-
-    function getFiber(node) {
-      return node[
-        Object.keys(node).find(name => name.startsWith('__reactFiber'))
-      ];
-    }
 
     async function hydrate(element, change) {
       const ReactDOMServer = require('react-dom/server');
@@ -1070,12 +929,11 @@ describe('ReactDOMPlainElements', () => {
       return {root, nodes, errors, row: container.querySelector('main > li')};
     }
 
-    it('hydrates a large page without fibers, updates and gets events', async () => {
+    it('hydrates a large page, updates and gets events', async () => {
       const log = [];
       const onClick = () => log.push('click');
       const {root, nodes, errors, row} = await hydrate(createPage(1, onClick));
       expect(errors).toEqual([]);
-      expect(getFiber(row).child).toBe(null);
       row.querySelector('u').click();
       expect(log).toEqual(['click']);
       await act(() => root.render(createPage(2, onClick)));
@@ -1083,16 +941,15 @@ describe('ReactDOMPlainElements', () => {
       expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
     });
 
-    it('hydrates a small page with fibers', async () => {
+    it('hydrates a small page, and updates', async () => {
       const {root, nodes, errors} = await hydrate(<Row n={1} />);
       expect(errors).toEqual([]);
-      expect(getFiber(container.firstChild).child).not.toBe(null);
       await act(() => root.render(<Row n={2} />));
       expect(container.textContent).toBe('Row 2deep text 2 4');
       expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
     });
 
-    it('renders again if something without fibers is different', async () => {
+    it('renders again if something at the end of a large page is different', async () => {
       const {errors} = await hydrate(createPage(1), () => {
         container.querySelector('u').textContent = 'other';
       });

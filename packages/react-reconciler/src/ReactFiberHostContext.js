@@ -91,7 +91,7 @@ function setRootHostContainer(container: Container | null): void {
 }
 
 // While something is created in a portal that has no fiber, this is the container.
-export type ReplacedHostContainer = {
+type ReplacedHostContainer = {
   container: Container | null,
   context: HostContext | null,
 };

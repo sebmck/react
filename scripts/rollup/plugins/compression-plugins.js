@@ -26,7 +26,6 @@ const RECONCILER_ORDER = [
   'ReactFiberPermanentTree',
   'ReactChildFiber',
   'ReactFiberDirectChildren',
-  'ReactFiberPlainElements',
   'ReactFiberBeginWork',
   'ReactFiberUnwindWork',
   'ReactFiberCompleteWork',

@@ -29,8 +29,6 @@ import {
   ActivityComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 
-import {standIns} from 'react-reconciler/src/ReactFiberPermanentFiber';
-
 import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
 const randomKey = Math.random().toString(36).slice(2);
@@ -43,10 +41,10 @@ const internalScrollTimer = '__reactScroll$' + randomKey;
 const internalLoadPendingKey = '__reactLoad$' + randomKey;
 
 export function detachDeletedInstance(node: Instance): void {
-  // The one that was added last goes first. In the other order, this takes the largest
-  // part of removing a tree.
-  delete (node as any)[internalPropsKey];
-  delete (node as any)[internalInstanceKey];
+  // Deleting them would take a sixth of the time to remove 1,000 rows. Nothing asks whether
+  // they're there, only for their value.
+  (node as any)[internalPropsKey] = undefined;
+  (node as any)[internalInstanceKey] = undefined;
 }
 
 export function precacheFiberNode(
@@ -83,7 +81,7 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
   let targetInst: void | Fiber = (targetNode as any)[internalInstanceKey];
   if (targetInst) {
     // Don't return HostRoot, SuspenseComponent or ActivityComponent here.
-    return standIns.getFiberOfNode(targetInst, targetNode);
+    return targetInst;
   }
   // If the direct event target isn't a React owned DOM node, we need to look
   // to see if one of its parents is a React owned DOM node.
@@ -148,7 +146,7 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
           // below since it will bail out on the isMounted check later.
         }
       }
-      return standIns.getFiberOfNode(targetInst, parentNode);
+      return targetInst;
     }
     targetNode = parentNode;
     parentNode = targetNode.parentNode;
@@ -175,7 +173,7 @@ export function getInstanceFromNode(node: Node): Fiber | null {
       tag === HostSingleton ||
       tag === HostRoot
     ) {
-      return standIns.getFiberOfNode(inst, node);
+      return inst;
     } else {
       return null;
     }

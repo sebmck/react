@@ -241,7 +241,6 @@ import {
   getFirstUpdate,
   flagsOfOnlyUpdates,
 } from './ReactFiberDirectUpdates';
-import {getPlainContent} from './ReactFiberPlainElements';
 import {
   forgetPreviousSiblings,
   getFlagsOfTree,
@@ -1776,8 +1775,6 @@ function commitMutationEffectsOnHoistable(
         finishedWork,
         finishedWork.memoizedProps,
         current.memoizedProps,
-        null,
-        null,
       );
     }
   }
@@ -1818,7 +1815,7 @@ function commitMutationEffectsOnRareFiber(
         if (current !== null && flags & (Update | HostUpdate)) {
           const newProps = finishedWork.memoizedProps;
           const oldProps = current.memoizedProps;
-          commitHostUpdate(finishedWork, newProps, oldProps, null, null);
+          commitHostUpdate(finishedWork, newProps, oldProps);
         }
         break;
       }
@@ -2232,13 +2229,7 @@ function commitMutationEffectsOnFiber(
             const newProps = finishedWork.memoizedProps;
             const oldProps =
               current !== null ? current.memoizedProps : newProps;
-            commitHostUpdate(
-              finishedWork,
-              newProps,
-              oldProps,
-              current !== null ? getPlainContent(current) : null,
-              getPlainContent(finishedWork),
-            );
+            commitHostUpdate(finishedWork, newProps, oldProps);
           }
         }
 

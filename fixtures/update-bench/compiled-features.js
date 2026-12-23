@@ -45,11 +45,6 @@ const FEATURES = [
     /^ReactFiberDirect(Updates|Children)$/,
     /^(performOnlyUpdate|commitDirectUpdates?|cloneChildrenWithWork)$/,
   ],
-  [
-    'Elements without fibers',
-    /^ReactFiberPlainElements$/,
-    /^hydratePlainChildren$/,
-  ],
   ['One tree instead of two', /^ReactFiberPermanent(Tree|Fiber)$/],
   [
     'What the page changed itself',

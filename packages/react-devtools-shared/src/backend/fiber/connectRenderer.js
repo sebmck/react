@@ -36,7 +36,6 @@ export type NodeRenderer = {
   readTree: (
     root: DevToolsNode,
     isKnown: ((node: DevToolsNode) => boolean) | null,
-    withContent: boolean,
     callback: (info: DevToolsNodeInfo) => void,
   ) => void,
   readParents: (
@@ -81,7 +80,7 @@ function connectRenderer(nodeRenderer: NodeRenderer): {
     ...rest
   } = nodeRenderer as any;
   const tree = createNodeTree(readTree, readParents, null);
-  const {getNode, getNodeOfRoot, getVersion, setHasContent, readAgain} = tree;
+  const {getNode, getNodeOfRoot, getVersion, readAgain} = tree;
 
   let shouldError: (fiber: Fiber) => ?boolean = () => null;
   let shouldSuspend: (fiber: Fiber) => boolean = () => false;
@@ -100,7 +99,6 @@ function connectRenderer(nodeRenderer: NodeRenderer): {
     renderer: {
       ...rest,
       currentDispatcherRef: dispatcherRef,
-      setHasContent,
       readAgain,
       getCurrentFiber: () => {
         const node = getRenderingNode();
@@ -226,12 +224,10 @@ function isFromOtherRelease(version: string): boolean {
 // of React that have fibers like the backend expects them, and for another release of ours,
 // because its fields can have other names. DevTools say that they don't support that one.
 export function readTreeOfFibers(internals: any): TreeOfFibers | null {
-  const {dispatcherRef, forEachDirectUpdate, getFirstStandIn, ...rest} =
-    internals;
+  const {dispatcherRef, forEachDirectUpdate, ...rest} = internals;
   if (
     dispatcherRef === undefined ||
     forEachDirectUpdate === undefined ||
-    getFirstStandIn === undefined ||
     isFromOtherRelease(internals.version)
   ) {
     return null;
@@ -242,7 +238,6 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
   const rootNodes: WeakMap<Fiber, DevToolsNode> = new WeakMap();
   const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
     forEachDirectUpdate,
-    getFirstStandIn,
     {
       get: fiber => (fiber.tag === HostRoot ? rootNodes : nodes).get(fiber),
       set: (fiber, node) =>
@@ -253,7 +248,7 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
       ? {...longFieldNames, ...shortFieldNames}
       : longFieldNames,
   );
-  const {commit, getRoot, setHasContent, readAgain} = createNodeTree(
+  const {commit, getRoot, readAgain} = createNodeTree(
     readTree,
     readParents,
     node => {
@@ -264,7 +259,6 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
     renderer: {
       ...rest,
       currentDispatcherRef: dispatcherRef,
-      setHasContent,
       readAgain,
     },
     commit: root => commit(getNode(root.current)),

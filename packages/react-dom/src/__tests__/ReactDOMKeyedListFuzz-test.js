@@ -363,9 +363,11 @@ describe('ReactDOMKeyedListFuzz', () => {
     // Something else may still have it.
     const node = container.querySelector('li');
     await act(() => root.render(<App items={[]} />));
-    expect(Object.keys(node).filter(key => key.startsWith('__react'))).toEqual(
-      [],
-    );
+    expect(
+      Object.keys(node).filter(
+        key => key.startsWith('__react') && node[key] !== undefined,
+      ),
+    ).toEqual([]);
   });
 
   // In a list with more than 32 children, a commit remembers where it was. That's only right

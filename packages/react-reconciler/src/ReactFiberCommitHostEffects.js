@@ -7,7 +7,6 @@
  * @flow
  */
 
-import type {PlainContent} from './ReactFiberPlainElements';
 import type {
   Instance,
   TextInstance,
@@ -128,7 +127,6 @@ import {
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {checkMovedText, trackHostMutation} from './ReactFiberMutationTracking';
-import {commitPlainChildren, getPlainContent} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
@@ -209,13 +207,9 @@ export function commitHostUpdate(
   finishedWork: Fiber,
   newProps: any,
   oldProps: any,
-  // What has no fibers in it, before and after.
-  prevContent: PlainContent | null,
-  nextContent: PlainContent | null,
 ): void {
   const {type, stateNode: instance} = finishedWork;
   try {
-    commitPlainChildren(finishedWork, prevContent, nextContent);
     if (!needsHostUpdate(type, oldProps, newProps)) {
       // Only something inside of it changed.
       setInstanceProps(instance, newProps);
@@ -259,7 +253,6 @@ function commitDirectUpdate(
   nextRef: any,
   isHidden: boolean,
   permanentParent: Fiber | null,
-  plainContent: PlainContent | null,
 ): void {
   const addedFlags =
     work !== null || nextRef !== undefined
@@ -274,16 +267,7 @@ function commitDirectUpdate(
     if (nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
     }
-    commitHostUpdate(
-      leaf,
-      nextProps,
-      leaf.memoizedProps,
-      getPlainContent(leaf),
-      plainContent,
-    );
-    if (plainContent !== null) {
-      leaf.updateQueue = plainContent;
-    }
+    commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
   } else if (work !== null) {
     if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {
       safelyDetachRef(leaf, leaf.return);
@@ -430,7 +414,6 @@ export function commitDirectUpdates(
           update.ref,
           isHidden,
           permanentParent,
-          update.plainContent,
         );
     }
     update = update.next;

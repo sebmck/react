@@ -68,10 +68,6 @@ export const isPrimaryRenderer = $$$config.isPrimaryRenderer;
 export const warnsIfNotActing = $$$config.warnsIfNotActing;
 export const canMoveInitialChildren = $$$config.canMoveInitialChildren;
 export const canSkipUpdate = $$$config.canSkipUpdate;
-export const supportsElementsWithoutFibers =
-  $$$config.supportsElementsWithoutFibers;
-export const canCreateWithoutFiber = $$$config.canCreateWithoutFiber;
-export const connectInstance = $$$config.connectInstance;
 export const setInstanceProps = $$$config.setInstanceProps;
 export const supportsMutation = $$$config.supportsMutation;
 export const supportsPersistence = $$$config.supportsPersistence;

@@ -63,7 +63,6 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {getPlainContent, mountPlainChildren} from './ReactFiberPlainElements';
 import {Added, Removed, forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {continueWithRows} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
@@ -115,7 +114,6 @@ import {
   mayResourceSuspendCommit,
   preloadInstance,
   preloadResource,
-  getChildHostContext,
 } from './ReactFiberConfig';
 import {
   contextStackCursor,
@@ -1836,16 +1834,7 @@ function completeWork(
           // TODO: For persistent renderers, we should pass children as part
           // of the initial instance creation
           markCloned(workInProgress);
-          if (getPlainContent(workInProgress) !== null) {
-            mountPlainChildren(
-              workInProgress,
-              instance,
-              getChildHostContext(currentHostContext, type),
-              null,
-            );
-          } else {
-            appendAllChildren(instance, workInProgress, false, false);
-          }
+          appendAllChildren(instance, workInProgress, false, false);
           workInProgress.stateNode = instance;
 
           // Certain renderers require commit-time effects for initial mount.

@@ -5,7 +5,7 @@
 const {execFileSync} = require('child_process');
 
 const PARTS = [
-  ['children', /ReactChildFiber|DirectUpdates|DirectChildren|PlainElements/],
+  ['children', /ReactChildFiber|DirectUpdates|DirectChildren/],
   [
     'hooks',
     /FiberHooks|FiberThenable|FiberCacheComponent|ReactHooks|FiberAct\b/,

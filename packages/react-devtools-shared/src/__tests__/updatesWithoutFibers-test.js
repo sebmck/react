@@ -375,7 +375,7 @@ describe('updates without fibers', () => {
   });
 
   // @reactVersion >= 18.0
-  it('finds the component of elements that were added without a fiber', () => {
+  it('finds the component of elements that were added', () => {
     const App = ({value}) => (
       <section>
         {value > 0 ? <b title={value} /> : null}
@@ -399,7 +399,7 @@ describe('updates without fibers', () => {
     }
     utils.act(() => render(null));
     expect(store.numElements).toBe(0);
-    // Without any component, and removed without a fiber.
+    // Without any component.
     utils.act(() => render(<p title="p" />));
     expect(store.roots).toHaveLength(1);
     utils.act(() => render(null));
@@ -444,7 +444,7 @@ describe('updates without fibers', () => {
   });
 
   // @reactVersion >= 18.0
-  it('shows a component that was added to an element without fibers', () => {
+  it('shows a component that was added to an element', () => {
     const Leaf = ({value}) => <i>{value}</i>;
     mount(value => (
       <section>

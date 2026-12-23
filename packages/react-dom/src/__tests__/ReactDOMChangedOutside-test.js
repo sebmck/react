@@ -64,10 +64,10 @@ describe('ReactDOMChangedOutside', () => {
     return children;
   }
 
-  // The first element has everything in it without fibers. The second one has them.
+  // The second one also has a component in it.
   const kinds = {
     plain: props => <p {...props} />,
-    fibers: ({children}) => (
+    withComponent: ({children}) => (
       <p>
         {children}
         <Passthrough>{null}</Passthrough>

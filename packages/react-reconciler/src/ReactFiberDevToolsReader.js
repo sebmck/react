@@ -90,7 +90,7 @@ export type DevToolsRootInfo = {
 };
 
 // Whether DevTools were told before what a node is like. They weren't if it's mounted by this
-// commit, or if it's an element that had no fiber so far.
+// commit.
 type IsKnown = (node: DevToolsNode) => boolean;
 
 export type DevToolsReader = {
@@ -99,7 +99,6 @@ export type DevToolsReader = {
   readTree: (
     root: DevToolsNode,
     isKnown: IsKnown | null,
-    withContent: boolean,
     callback: (info: DevToolsNodeInfo) => void,
   ) => void,
   readParents: (
@@ -162,7 +161,6 @@ export function createDevToolsReader(
       change: number | null,
     ) => void,
   ) => void,
-  getFirstStandIn: (fiber: Fiber) => Fiber | null,
   nodes: DevToolsNodes,
   fieldNames: DevToolsFieldNames,
 ): DevToolsReader {
@@ -305,7 +303,6 @@ export function createDevToolsReader(
   function readAll(
     firstFiber: Fiber,
     didRender: boolean,
-    withContent: boolean,
     callback: (info: DevToolsNodeInfo) => void,
   ): void {
     // Trees can be deeper than the stack.
@@ -317,9 +314,7 @@ export function createDevToolsReader(
       const node: DevToolsNode = pendingNodes.pop() as any;
       let children: Array<DevToolsNode> = NoChildren;
       let selfDuration: any = (fiber as any)[actualDurationName];
-      let child =
-        getFirstChildInFinishedTree(fiber) ||
-        (withContent ? getFirstStandIn(fiber) : null);
+      let child = getFirstChildInFinishedTree(fiber);
       while (child !== null) {
         // Most have none or one. An empty array makes space for many when it gets the first.
         const childNode = getNode(child);
@@ -350,39 +345,18 @@ export function createDevToolsReader(
   function readChildren(
     fiber: Fiber,
     isKnown: IsKnown,
-    withContent: boolean,
     callback: (info: DevToolsNodeInfo) => void,
   ): Array<DevToolsNode> {
     const children = [];
     let child = getFirstChildInFinishedTree(fiber);
-    if (child !== null) {
-      while (child !== null) {
-        if (!isKnown(getNode(child))) {
-          readAll(child, true, withContent, callback);
-        }
-        children.push(getNode(child));
-        child = getSiblingInFinishedTree(child, fiber);
-      }
-      return children;
-    }
-    // Elements that only have elements and text in them have no fibers for those. So
-    // nothing else tells if they changed.
-    child = withContent ? getFirstStandIn(fiber) : null;
     while (child !== null) {
+      if (!isKnown(getNode(child))) {
+        readAll(child, true, callback);
+      }
       children.push(getNode(child));
-      readAll(child, false, withContent, callback);
-      child = child.sibling;
+      child = getSiblingInFinishedTree(child, fiber);
     }
     return children;
-  }
-
-  // Whether a fiber may have other children than before. The ones without fibers come from
-  // the props.
-  function mayHaveOtherContent(fiber: Fiber, previousProps: any): boolean {
-    return (
-      fiber.child === null &&
-      (fiber as any)[memoizedPropsName] !== previousProps
-    );
   }
 
   // Calls back with a fiber that was worked on, and with what's in its list of changes.
@@ -391,12 +365,11 @@ export function createDevToolsReader(
     fiber: Fiber,
     pending: Array<Fiber>,
     isKnown: IsKnown,
-    withContent: boolean,
     callback: (info: DevToolsNodeInfo) => void,
   ): void {
     const permanent: Fiber | null = fiber.alternate;
     if (permanent === null) {
-      readAll(fiber, true, withContent, callback);
+      readAll(fiber, true, callback);
       return;
     }
 
@@ -433,7 +406,7 @@ export function createDevToolsReader(
         addChangedParent(previousProps);
         if (change === Added) {
           selfDuration -= (updated as any)[actualDurationName] as any;
-          readAll(updated, true, withContent, callback);
+          readAll(updated, true, callback);
         }
         return;
       }
@@ -448,9 +421,8 @@ export function createDevToolsReader(
         describe(
           getNode(updated),
           updated,
-          (changedParents !== null && changedParents.delete(updated)) ||
-            (withContent && mayHaveOtherContent(updated, previousProps))
-            ? readChildren(updated, isKnown, withContent, callback)
+          changedParents !== null && changedParents.delete(updated)
+            ? readChildren(updated, isKnown, callback)
             : null,
           work !== null
             ? // It's the one that has the previous state now, but not other flags.
@@ -468,7 +440,7 @@ export function createDevToolsReader(
           describe(
             getNode(parent),
             parent,
-            readChildren(parent, isKnown, withContent, callback),
+            readChildren(parent, isKnown, callback),
             false,
             0,
           ),
@@ -480,11 +452,7 @@ export function createDevToolsReader(
       describe(
         getNode(fiber),
         fiber,
-        didOwnChildrenChange ||
-          (withContent &&
-            mayHaveOtherContent(fiber, (permanent as any)[memoizedPropsName]))
-          ? readChildren(fiber, isKnown, withContent, callback)
-          : null,
+        didOwnChildrenChange ? readChildren(fiber, isKnown, callback) : null,
         ((fiber as any)[flagsName] & PerformedWork) !== 0,
         selfDuration,
       ),
@@ -495,23 +463,19 @@ export function createDevToolsReader(
   // commits. If `isKnown` is null, it's every node, at any time. The order isn't defined,
   // but a node that's new comes before what's in it. What's around a node that changed
   // only comes too if it changed itself.
-  //
-  // Elements that only have elements and text in them have no fibers for those. If nobody
-  // looks at elements, it's a lot faster to leave out what's in them.
   function readTree(
     rootNode: DevToolsNode,
     isKnown: IsKnown | null,
-    withContent: boolean,
     callback: (info: DevToolsNodeInfo) => void,
   ): void {
     const root: Fiber = (getFiber(rootNode).stateNode as FiberRoot).current;
     if (isKnown === null) {
-      readAll(root, false, withContent, callback);
+      readAll(root, false, callback);
       return;
     }
     const pending: Array<Fiber> = [root];
     while (pending.length > 0) {
-      readWork(pending.pop() as any, pending, isKnown, withContent, callback);
+      readWork(pending.pop() as any, pending, isKnown, callback);
     }
   }
 

@@ -901,7 +901,54 @@ describe('ReactDOMReleasesMemory', () => {
     ]);
   });
 
-  it('releases the last elements that were created without a fiber', async () => {
+  it('releases everything that removed nodes had, if something else still has the nodes', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    const datas = [];
+    function Row({id}) {
+      const data = {id};
+      datas.push(new WeakRef(data));
+      return (
+        <section onClick={() => data}>
+          <p>
+            <b onClick={() => data}>{id}</b>
+          </p>
+        </section>
+      );
+    }
+    const App = ({ids}) => (
+      <main>
+        {ids.map(id => (
+          <Row key={id} id={id} />
+        ))}
+        <i onClick={() => datas.length}>
+          {ids.length > 1 ? <u onClick={() => ids} /> : null}
+        </i>
+      </main>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App ids={['a', 'b']} />));
+    const nodes = Array.from(container.querySelectorAll('section, p, b, u'));
+    // Some in an update, with the elements in them, and the rest together with the root.
+    await act(() => root.render(<App ids={['a']} />));
+    await act(() => root.unmount());
+    expect(nodes.length).toBe(7);
+    nodes.forEach(node => {
+      const values = Object.keys(node)
+        .filter(name => name.startsWith('__react'))
+        .map(name => node[name]);
+      expect(values.filter(value => value !== undefined)).toEqual([]);
+    });
+    // Weak references are kept until the current task is done.
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(datas.map(ref => ref.deref()).filter(Boolean)).toEqual([]);
+  });
+
+  it('releases the last elements that were created', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
     const {setImmediate} = require('timers');

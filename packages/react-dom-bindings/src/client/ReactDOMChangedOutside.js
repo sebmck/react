@@ -251,10 +251,7 @@ function repairParent(
   hostParent: Fiber,
   hasFailed: boolean,
 ): boolean {
-  // An element that has no fiber only gets the current props if we ask for it again.
-  const fiber = getCurrentFiber(
-    getInstanceFromNode(hostParent.stateNode) || hostParent,
-  );
+  const fiber = getCurrentFiber(hostParent);
   const isContainer = isHostContainer(fiber);
   // Only the topmost fiber of what's removed has lost its parent, and that can be far above.
   let top: Fiber = fiber;

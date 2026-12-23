@@ -35,7 +35,7 @@ I'm not on the React team, and I don't know if any of this will end up in React.
 Compared to React today:
 
 - **An interrupted render can continue.** If someone types while a page opens, it takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over. That works with a router too, although [not in every app yet](#known-gaps).
-- **Long lists need less memory.** 10,000 rows take less than half after an update, and 23% less after they mount. An ordinary page [needs a bit more](#known-gaps).
+- **Long lists need less memory.** 10,000 rows take about 40% less after an update, and about as much after they mount. An ordinary page [needs a bit more](#known-gaps).
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
 - **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. Of the last 4,000 apps and pages, 2 differ in a way that we can't explain yet. Some others differ, but only [on purpose](#-differences-from-react-today).
 
@@ -191,7 +191,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 - **One way to update.** An update is a list of changes, and there's one way to compare, render and commit, not a fast one and a slow one.
 - **Remove what two trees needed.** Hooks, update queues and effects still have parts that are only there because React used to keep two fibers for each node.
-- **Keep less in memory.** Most fibers are for plain elements like `<b>`, which have nothing to remember. They may not need one at all.
+- **Keep less in memory.** Most fibers are for plain elements like `<b>`, which have nothing to remember. Leaving them out [wasn't worth its size](#-lessons-and-dead-ends), so each fiber has to need less.
 - **Simplify the rest of what ships.** That's events, properties, forms, hydration, scheduling and everything else in `react-dom/client`, also if it's older than this branch.
 - **Let a compiler help, but never need it.** Everything has to be fast with plain JSX. What a compiler knows can make it faster still.
 - **Solve what wasn't possible before.** Several problems that people have with React may have an answer now, see [Experiments](#-experiments).
@@ -354,8 +354,7 @@ What we work on, in this order:
 3. **A list of changes.** If only props, text or simple children changed, there are no fibers for that. The changes go in a list on the nearest fiber that the render does have, in the order in which React visits the tree. The commit goes through the list.
 4. **Components that render early.** While React compares the children of a parent, it also renders the components in there. If one only returned changed elements, its state goes in the list too. If it needs more, for example because it suspended, it continues with a fiber, and isn't called again.
 5. **Straight to the update.** If nothing changes between a component and the nearest fiber above it, React goes through without creating fibers, and renders only that component.
-6. **Elements without fibers.** An element that only has elements and text in it gets a fiber, but what's in it doesn't. It keeps a list of their DOM nodes, and they're created, hydrated, compared and updated from the previous and next elements. If one of them needs more, like a ref or a component, a render creates the fibers for all of them first. A page from a server only does this after its first 2,000 elements.
-7. **Paused renders.** An interrupted render is kept. When it continues, only what changed in the meantime begins again.
+6. **Paused renders.** An interrupted render is kept. When it continues, only what changed in the meantime begins again.
 
 These are all in `packages/react-reconciler/src`. Start with the first two:
 
@@ -365,7 +364,6 @@ These are all in `packages/react-reconciler/src`. Start with the first two:
 | `ReactFiberDirectUpdates.js` | The list, and comparing children for it |
 | `ReactFiberDirectChildren.js` | Adding and removing nodes through the list |
 | `ReactFiberEarlyRender.js` | Rendering components while their parent is compared |
-| `ReactFiberPlainElements.js` | Elements without fibers |
 | `ReactFiberPausedRender.js` | Keeping and continuing a render |
 
 ### What always has to be true
@@ -440,6 +438,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If a context changes above a boundary that shows its fallback, what's hidden in it doesn't render again until its data is there | It renders again right away, without anyone seeing it | Nothing |
 | If something waits for data behind a fallback, and an update comes before React has requested the rest of the data in there, that is still requested right away. Content in a hidden `Activity` renders after that, so it can come up to 300 ms later | The rest is only requested once something else has arrived | Nothing |
 | If data arrives, but nothing on the page changes yet, for example because other data is still missing, no view transition starts. So if only an effect moves something then, that isn't animated | A view transition runs with nothing to animate, or with what the effect moved. The page can't be clicked during that | Nothing, unless an effect moves something: do that with state in a transition instead |
+| An element that React removed still has the properties `__reactFiber$…` and `__reactProps$…`, but with `undefined` in them | They're deleted | Nothing. If a tool looks for them by name, it should check that there's something in them |
 | A `Profiler` only calls `onPostCommit` if something in it rendered, and the `startTime` of a render that continued is when it first began | It also calls it with a duration of 0 | Nothing |
 | In a browser without `Reflect`, such as Safari 9, the stack of a class component has [its name, but not its file](https://github.com/sebmck/react/commit/13f4ff41c5) | It has the file too | Nothing |
 
@@ -489,8 +488,7 @@ Don't change these without asking. If one changes, update it here.
 | Lists move the same rows as in React today | Moving fewer is faster, but then other rows move, and that can reset an iframe, a video or the focus |
 | If the HTML of a page is still arriving, hydration waits for what's missing, for at most 3 to 10 seconds | Otherwise React hydrates faster than the browser reads the HTML, and throws away a page that's right. A real mismatch directly in `<body>` is repaired later because of that |
 | After 100 levels of elements with new props, comparing continues from a fiber | It's recursive there, and a deep tree would overflow the stack. Levels that don't change have no limit, because going through them isn't recursive |
-| A page from a server only looks for elements that need no fibers after its first 2,000 elements | In our realistic page, 4 of 5 needed fibers anyway, so looking for them took longer than it saved. In a list of 10,000 rows, nearly all still have none |
-| A render that can pause adds at most 200 elements at once without fibers | They're all created in one go, and that would block the page |
+| A render that can pause adds at most 200 elements at once | They're all created in one go, and that would block the page |
 
 ## 💡 Ideas
 
@@ -640,7 +638,7 @@ These have nothing to do with async rendering:
 
 | Question | Branch | Answer |
 | --- | --- | --- |
-| Can plain elements have no fiber at all? | [Merged](https://github.com/sebmck/react/commit/926e3d09d3) | Yes. 10,000 rows take 24% less memory and mount 12% faster. It costs 1.6 KB, because everything with a ref, a form or a component in it still needs the code for fibers |
+| Can plain elements have no fiber at all? | [Merged](https://github.com/sebmck/react/commit/926e3d09d3) | Yes, but it's [gone again](#-lessons-and-dead-ends). 10,000 rows took 24% less memory, and most apps got nothing for its 3 KB |
 | Can an app ship only the parts of React that it uses? Someone who never uses view transitions downloads them too. | [`sebmck/wip-pay-for-use`](https://github.com/sebmck/react/tree/sebmck/wip-pay-for-use) | Partly: apps that never hydrate [don't ship hydration](https://github.com/sebmck/react/commit/9e98260642). Leaving out view transitions [didn't help real apps](#-ideas) |
 | Can React's own code start faster? Browsers compile each function when it's called for the first time, and everyone waits for that once per visit. | Not public yet | Just started |
 | Where does the time of a whole app go, also in the browser's engine and in the processor? Until now, we only looked at the parts we were changing. | Not public yet | Just started |
@@ -970,6 +968,7 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 
 ## 🎓 Lessons and dead ends
 
+- **Elements without fibers.** An element with only elements and text in it had a fiber, but what was in it didn't. That was for long lists, and it won there: 10,000 rows took 9.4 MB after an update instead of 12.3 (React today 21.1), and hydrating them 87 ms instead of 91 (88). But most elements in real apps have a component somewhere in them, so they needed fibers anyway. A table with 1,000 rows only took 3% less memory, a feed with 2,000 posts 4%, and an ordinary page needed 1 to 4% more, because the code takes memory too. It cost 3.0 KB, a quarter of what we have more than React today, and 1,600 lines, because events, hydration, DevTools and arrays that change in place all had to work in two ways. If someone tries it again: it's only worth it if it replaces fibers for elements, and doesn't come on top of them.
 - **Components without fibers, only in production.** Faster, but development took another path, so it tested something else than what people use. Rendering early replaced it, and works the same in both.
 - **Added and removed nodes in their own list.** It didn't say where between their siblings their effects belong, so anything with effects around them went back to fibers. As entries in the one list, the order is right by itself.
 - **Keep a page that's opening also without `memo`, and render it once more after it's open.** If someone types in the same component, it opens in 1.1 s instead of 6. But for about a second, it can show something old, which React today never does, and effects without a list of dependencies run twice. Rows with `memo`, or the React Compiler, solve it without that, and make typing fast after the page is open too.

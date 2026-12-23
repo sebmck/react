@@ -70,11 +70,6 @@ import {
 } from './ReactFiberEarlyRender';
 import {NoLanes} from './ReactFiberLane';
 import {popProvider, pushProvider} from './ReactFiberNewContext';
-import {
-  listPlainChildren,
-  mountPlainChildren,
-  plainNodeCount,
-} from './ReactFiberPlainElements';
 import {getProfilerTime} from './ReactProfilerTimer';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
@@ -95,9 +90,8 @@ import {
 
 // Things like `{isOpen ? <b>open</b> : null}` add or remove an element in an update.
 // If it's only made of elements, text and components, that's all there is to do. So it
-// doesn't
-// need fibers for the elements around it. The new ones are created while comparing,
-// and added to the permanent tree and the page when that commits.
+// doesn't need fibers for the elements around it. The new ones are created while
+// comparing, and added to the permanent tree and the page when that commits.
 
 // Whether something can be removed without a fiber around it.
 export function canRemoveTree(fiber: Fiber): boolean {
@@ -295,7 +289,6 @@ function mountNode(
         (supportsResources && isHostHoistableType(type, props, hostContext)) ||
         maySuspendCommit(type, props) ||
         (!shouldSetTextContent(type, props) &&
-          !mountPlain(fiber) &&
           !mountChildren(
             fiber,
             props.children,
@@ -311,16 +304,6 @@ function mountNode(
     default:
       return false;
   }
-}
-
-// Everything in it is created at once, so that has to fit in what this render can add.
-function mountPlain(fiber: Fiber): boolean {
-  const content = listPlainChildren(fiber.type, fiber.pendingProps.children);
-  if (content !== null && canAddElement(plainNodeCount)) {
-    fiber.updateQueue = content;
-    return true;
-  }
-  return false;
 }
 
 function createInstances(
@@ -365,14 +348,6 @@ function createInstances(
     const {type, pendingProps: props} = fiber;
     const instance = createInstance(type, props, container, hostContext, fiber);
     appendAllChildren(instance, fiber, false, false);
-    if (fiber.updateQueue !== null) {
-      mountPlainChildren(
-        fiber,
-        instance,
-        getChildHostContext(hostContext, type),
-        null,
-      );
-    }
     fiber.stateNode = instance;
     if (finalizeInitialChildren(instance, type, props, hostContext)) {
       // There's more to do once it's on the page, like to focus it.

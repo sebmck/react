@@ -8,7 +8,6 @@
  */
 
 import type {HostContext} from './ReactFiberConfig';
-import type {PlainContent} from './ReactFiberPlainElements';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
@@ -64,7 +63,6 @@ import {
   setInstanceWithChangedProps,
 } from './ReactFiberClassComponent';
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
-import type {ReplacedHostContainer} from './ReactFiberHostContext';
 import {
   replaceHostContainer,
   restoreHostContainer,
@@ -111,15 +109,6 @@ import {
   StoreConsistency,
   Update,
 } from './ReactFiberFlags';
-import {
-  PlainNeedsFibers,
-  PlainNeedsOwnFiber,
-  PlainUpdated,
-  comparePlainChildren,
-  getPlainContent,
-  nextPlainContent,
-  releasePlainContent,
-} from './ReactFiberPlainElements';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
   ActivityComponent,
@@ -162,8 +151,6 @@ export type ListedUpdate = {
   props: any,
   // Its next ref, or undefined if that's the same.
   ref: any,
-  // The next nodes of an element that has no fibers for what's in it.
-  plainContent: PlainContent | null,
   // The fiber that it was rendered with if it's a component.
   work: Fiber | null,
   next: ListedUpdate | null,
@@ -788,7 +775,6 @@ function canUpdateRefDirectly(fiber: Fiber, nextRef: any): boolean {
     case HostComponent:
     case ClassComponent:
       return typeof nextRef === 'function' || typeof nextRef === 'object';
-    case Fragment:
     case ActivityComponent:
       return false;
     default:
@@ -812,7 +798,6 @@ function addUpdate(
     child: childOfOwner,
     props,
     ref,
-    plainContent: null,
     work,
     next: previous === null ? firstUpdate : previous.next,
   };
@@ -866,7 +851,7 @@ function pushUpdate(
   return UpdatedDirectly;
 }
 
-// How many elements the node that's compared now adds without fibers. They're all
+// How many elements the node that's compared now adds. They're all
 // created at once, so if this render can pause, there can't be too many of them.
 const MAX_ADDED_AT_ONCE = 200;
 let addedElements: number = 0;
@@ -874,11 +859,11 @@ let didAddDirectly: boolean = false;
 // Whether a child was added, removed or moved.
 let didChangeChildren: boolean = false;
 
-export function canAddElement(count: number = 1): boolean {
+export function canAddElement(): boolean {
   if (shouldPauseComparing()) {
     return false;
   }
-  addedElements += count;
+  addedElements++;
   return addedElements <= MAX_ADDED_AT_ONCE || !canPauseRender();
 }
 
@@ -893,12 +878,11 @@ function pushAdded(added: Fiber, parent: Fiber): void {
 function pushMoved(moved: Fiber, parent: Fiber): void {
   const own = listEnd.update;
   if (own !== null && own.fiber === moved) {
-    const {change, props, ref, plainContent, work} = own;
-    addUpdate(own, moved, change, props, ref, work).plainContent = plainContent;
+    addUpdate(own, moved, own.change, own.props, own.ref, own.work);
     own.change = Moved;
     own.props = parent;
     own.ref = undefined;
-    own.plainContent = own.work = null;
+    own.work = null;
   } else {
     addUpdate(own, moved, Moved, parent, undefined, null);
   }
@@ -910,7 +894,7 @@ function pushMoved(moved: Fiber, parent: Fiber): void {
 const NODES_PER_CHECK = 16;
 let nodesUntilCheck = 0;
 
-export function shouldPauseComparing(): boolean {
+function shouldPauseComparing(): boolean {
   if (nodesUntilCheck > 0) {
     nodesUntilCheck--;
     return false;
@@ -921,21 +905,6 @@ export function shouldPauseComparing(): boolean {
   }
   nodesUntilCheck = NODES_PER_CHECK;
   return false;
-}
-
-// Set while plain elements are added in a portal.
-let containerOutsideOfPortal: ReplacedHostContainer | null = null;
-
-function getContextToAdd(fiber: Fiber, count: number): HostContext | null {
-  if (count !== 0 && !canAddElement(count)) {
-    return null;
-  }
-  enterContainer();
-  const portal = portalDepth > 0 ? getPortalAround(fiber, ownerOfList) : null;
-  if (portal !== null) {
-    containerOutsideOfPortal = replaceHostContainer(portal);
-  }
-  return getHostContextInside(fiber, portal || ownerOfList);
 }
 
 function updateChangedElement(
@@ -960,13 +929,10 @@ function updateChangedElement(
   }
 
   let status: DirectUpdateStatus = Unchanged;
-  let plainContent = null;
   const hasTextContent = shouldSetTextContent(fiber.type, nextProps);
   if (
     isText(prevChildren) !== isText(nextChildren) ||
-    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent ||
-    // Only if the app changed the previous props.
-    (hasTextContent && getPlainContent(fiber) !== null)
+    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent
   ) {
     return NeedsFiber;
   }
@@ -974,33 +940,8 @@ function updateChangedElement(
     // It's a property of the element. In other renderers, it's a child. A <textarea>
     // or <noscript> never has other children, also if they aren't text.
     status = prevChildren !== nextChildren ? UpdatedDirectly : Unchanged;
-  } else if (!isSameContent(fiber, prevChildren, nextChildren)) {
-    let plainStatus;
-    try {
-      plainStatus = comparePlainChildren(
-        fiber,
-        nextChildren,
-        true,
-        getContextToAdd,
-      );
-    } finally {
-      if (containerOutsideOfPortal !== null) {
-        restoreHostContainer(containerOutsideOfPortal);
-        containerOutsideOfPortal = null;
-      }
-    }
-    if (plainStatus === PlainNeedsOwnFiber) {
-      return NeedsFiber;
-    }
-    if (plainStatus === PlainNeedsFibers) {
-      status = updateChildren(fiber, nextChildren);
-    } else if (plainStatus === PlainUpdated) {
-      flagsOfUpdates |= HostUpdate;
-      status = UpdatedDirectly;
-      plainContent = nextPlainContent;
-    }
   } else {
-    status = updateInsideChanged(fiber);
+    status = updateChildrenOfProps(fiber, prevProps, nextProps);
   }
   if (status > UpdatedDirectly) {
     return status;
@@ -1020,7 +961,6 @@ function updateChangedElement(
       return AlwaysNeedsFiber;
     }
     pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef);
-    (listEnd.update as any).plainContent = plainContent;
     if (
       (flagsOfUpdates & HostUpdate) === NoFlags &&
       (mayAnimateMoves || needsHostUpdate(fiber.type, prevProps, nextProps))
@@ -1177,9 +1117,6 @@ function updateMemo(
 
 // Its props are its children.
 function updateFragment(fiber: Fiber, nextChildren: any): DirectUpdateStatus {
-  if (fiber.ref !== null) {
-    return AlwaysNeedsFiber;
-  }
   const status = updateChildren(fiber, nextChildren);
   if (status === Unchanged) {
     // Like for an element, it has to know that these are the last ones that it showed.
@@ -1290,9 +1227,6 @@ function isSameContent(
 
 // Usually, nobody changed it. That's a lot faster to find out than to compare each child.
 function hasSameChildren(parent: Fiber, children: Array<any>): boolean {
-  if (getPlainContent(parent) !== null) {
-    return false;
-  }
   let child = parent.child;
   for (let i = 0; i < children.length; i++) {
     const element = children[i];
@@ -1386,7 +1320,7 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
 }
 
 // The normal way to add a child warns if it has no key.
-export function needsKeyWarning(child: any): boolean {
+function needsKeyWarning(child: any): boolean {
   return (
     typeof child === 'object' &&
     child !== null &&
@@ -1957,7 +1891,6 @@ export function releaseComparedFibers(): void {
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
-  releasePlainContent();
   ownerOfList = childOfOwner = null as any;
   lastParent = null;
 }

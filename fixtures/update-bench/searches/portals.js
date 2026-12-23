@@ -159,7 +159,6 @@ async function runPortals(page, random, isChangedOutside) {
       case 'text':
         return h('i', {key: id}, id, version % 3 === 0 ? null : version);
       case 'plain':
-        // Elements without a component or a ref have no fibers.
         return h(
           tag,
           {key: id, id, className: version % 2 === 0 ? 'even' : 'odd'},

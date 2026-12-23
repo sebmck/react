@@ -867,13 +867,6 @@ export function attach(
           break;
       }
     });
-
-    if (typeof renderer.setHasContent === 'function') {
-      // If elements are hidden, a click on one finds the closest one that we know.
-      renderer.setHasContent(
-        !hideElementsWithTypes.has(ElementTypeHostComponent),
-      );
-    }
   }
 
   if (Array.isArray(componentFiltersOrComponentFiltersPromise)) {

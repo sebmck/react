@@ -70,15 +70,6 @@
       "getFlagsOfTree",
       "setPreviousSibling"
     ],
-    "commitChild": [
-      "commitTextUpdate",
-      "trackHostMutation"
-    ],
-    "commitChildren": [
-      "commitChild",
-      "getEnd",
-      "hasNoNode"
-    ],
     "commitDeletionEffects": [
       "commitDeletionEffectsOnFiber",
       "detachFiberMutation",
@@ -116,9 +107,9 @@
     "commitDirectUpdate": [
       "commitEarlyRender",
       "commitEffects",
+      "commitHostTextUpdate",
       "commitHostUpdate",
       "getAddedStaticFlags",
-      "getPlainContent",
       "hasEffectsInPhase"
     ],
     "commitDirectUpdates": [
@@ -164,8 +155,11 @@
       "removeChild",
       "trackHostMutation"
     ],
+    "commitHostTextUpdate": [
+      "commitTextUpdate",
+      "trackHostMutation"
+    ],
     "commitHostUpdate": [
-      "commitPlainChildren",
       "commitUpdate",
       "needsHostUpdate",
       "updateFiberProps"
@@ -212,10 +206,6 @@
       "getParentFragmentInstances",
       "insertOrAppendPlacementNode"
     ],
-    "commitPlainChildren": [
-      "commitChildren",
-      "getKnownStandIns"
-    ],
     "commitReconciliationEffects": [
       "commitHostPlacement"
     ],
@@ -233,11 +223,6 @@
       "updateFiberProps",
       "updateProperties"
     ],
-    "compareChild": [
-      "hasNoItems",
-      "hasSameAttributes",
-      "isPlainElement"
-    ],
     "compareNode": [
       "updateByTag"
     ],
@@ -247,19 +232,6 @@
       "leaveContainer",
       "markSkippedUpdateLanes",
       "startDirectUpdates"
-    ],
-    "comparePlainChildren": [
-      "compareSameShape",
-      "getPlainContent",
-      "isText"
-    ],
-    "compareSameShape": [
-      "compareChild",
-      "getEnd",
-      "hasNoNode",
-      "isArray",
-      "isSameElement",
-      "isText"
     ],
     "compareUnchanged": [
       "canGoInside",
@@ -544,6 +516,9 @@
     "getNextLanesToFlushSync": [
       "getLanesOfEqualOrHigherPriority"
     ],
+    "getNextProps": [
+      "isText"
+    ],
     "getOldestTransitionLane": [
       "pickArbitraryLaneIndex"
     ],
@@ -573,12 +548,6 @@
     ],
     "getSiblingInFinishedTree": [
       "hasPartialChildren"
-    ],
-    "hasNoItems": [
-      "shouldSetTextContent"
-    ],
-    "hasNoNode": [
-      "rendersNothing"
     ],
     "hasOwnWork": [
       "checkIfContextChanged",
@@ -612,9 +581,6 @@
       "insertBefore",
       "isHostContainer",
       "trackHostMutation"
-    ],
-    "isPlainElement": [
-      "isOptimisticKey"
     ],
     "isSameContent": [
       "isArray",
@@ -833,9 +799,6 @@
     "readContextOfHooks": [
       "readContextForConsumer"
     ],
-    "releaseComparedFibers": [
-      "releasePlainContent"
-    ],
     "rememberFocus": [
       "getSelectionInformation"
     ],
@@ -958,18 +921,14 @@
     ],
     "updateChangedElement": [
       "canSkipUpdate",
-      "comparePlainChildren",
-      "getPlainContent",
       "hasSameAttributes",
-      "isSameContent",
       "isText",
       "maySuspendCommit",
       "needsHostUpdate",
       "pushUpdate",
       "shouldPauseComparing",
       "shouldSetTextContent",
-      "updateChildren",
-      "updateInsideChanged"
+      "updateChildrenOfProps"
     ],
     "updateChild$1": [
       "getNextProps",
@@ -981,6 +940,7 @@
       "canRemoveDirectly",
       "isArray",
       "isOptimisticKey",
+      "isReplaced",
       "isSamePlace",
       "rendersNothing",
       "unwrapTopLevelFragment",
@@ -994,6 +954,7 @@
     ],
     "updateChildrenOfProps": [
       "isSameContent",
+      "updateChildren",
       "updateInsideChanged"
     ],
     "updateComponent": [
@@ -1021,6 +982,7 @@
       "updateInside"
     ],
     "updateNode": [
+      "pushUpdate",
       "updateElement"
     ],
     "updateProperties": [
@@ -1069,6 +1031,7 @@
     "addPendingUpdate",
     "addWaitingUpdate",
     "basicStateReducer",
+    "canSkipUpdate",
     "checkDidRenderIdHook",
     "checkIsRendering",
     "compareOnlyComponent",
@@ -1077,13 +1040,13 @@
     "createStateUpdate",
     "ensureRootIsScheduled",
     "flushSyncWork$1",
-    "forgetAttempt",
     "forgetChildrenWithWork",
     "forgetComparisons",
     "forgetKeptEarlyRenders",
     "getAttributeAlias",
     "getCurrentFiber",
     "hasChildToReuse",
+    "isArray",
     "markRootUpdated",
     "markRootUpdated$1",
     "needsFiberForEffects",

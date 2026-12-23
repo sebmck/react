@@ -31,7 +31,6 @@ import {commitHydrationCallbacks} from './ReactFiberCommitWork';
 import {completeDehydratedBoundary} from './ReactFiberCompleteWork';
 import {
   claimHydratableSingleton,
-  hydratePlainChildren,
   popHydrationParent,
   popHydrationParentOnInterruptedWork,
   prepareToHydrateHostInstance,
@@ -155,7 +154,6 @@ export type HydrationImplementation = {
   completeDehydratedBoundary: typeof completeDehydratedBoundary,
   flushHydrationEvents: typeof flushHydrationEvents,
   getTreeId: typeof getTreeId,
-  hydratePlainChildren: typeof hydratePlainChildren,
   mountHydratingBoundary: typeof mountHydratingBoundary,
   isStarved: typeof isStarved,
   markInterrupted: typeof markInterrupted,
@@ -190,7 +188,6 @@ function createHydrationImplementation(): HydrationImplementation {
     completeDehydratedBoundary,
     flushHydrationEvents,
     getTreeId,
-    hydratePlainChildren,
     mountHydratingBoundary,
     isStarved,
     markInterrupted,

@@ -186,7 +186,7 @@ describe('connecting to React', () => {
         };
         const tree = [];
         try {
-          readTree(root, null, true, info => tree.push({...info}));
+          readTree(root, null, info => tree.push({...info}));
         } catch (error) {
           // It's a root of the other renderer.
           return;
@@ -236,7 +236,6 @@ describe('connecting to React', () => {
           rendererPackageName: 'react-dom',
           dispatcherRef: {H: null},
           forEachDirectUpdate() {},
-          getFirstStandIn: () => null,
         });
         return hook.rendererInterfaces.has(id);
       };

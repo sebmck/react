@@ -159,8 +159,6 @@ export type ReactRenderer = {
     oldPath: Array<string | number>,
     newPath: Array<string | number>,
   ) => void,
-  // Whether the tree has elements that are inside of others and have no component in them.
-  setHasContent?: (hasContent: boolean) => void,
   readAgain?: () => void,
   // Whether overrideProps and the others work for classes too.
   overridesClassProps?: boolean,
