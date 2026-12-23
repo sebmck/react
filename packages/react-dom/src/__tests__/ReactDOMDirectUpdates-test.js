@@ -4108,4 +4108,43 @@ describe('ReactDOMDirectUpdates', () => {
     expect(log).toEqual(['A', 'B']);
     expect(container.textContent).toBe('11');
   });
+
+  it('focuses what is deep inside of an added row, and uses the document of a portal in one', async () => {
+    const otherDocument = document.implementation.createHTMLDocument('');
+    const Row = ({name}) => (
+      <li>
+        <p>
+          <span>{name}</span>
+          {name === 'C' && (
+            <label>
+              <input autoFocus={true} />
+            </label>
+          )}
+        </p>
+        {name === 'B' &&
+          ReactDOM.createPortal(
+            <div>
+              <b>{name}</b>
+            </div>,
+            otherDocument.body,
+          )}
+      </li>
+    );
+    const App = ({names}) => (
+      <main>
+        <ul>
+          {names.map(name => (
+            <Row key={name} name={name} />
+          ))}
+        </ul>
+      </main>
+    );
+    await render(<App names={['A']} />);
+    const createElement = jest.spyOn(otherDocument, 'createElement');
+    await render(<App names={['A', 'B', 'C', 'D']} />);
+    expect(container.textContent).toBe('ABCD');
+    expect(document.activeElement).toBe(container.querySelector('input'));
+    expect(otherDocument.body.innerHTML).toBe('<div><b>B</b></div>');
+    expect(createElement).toHaveBeenCalledTimes(2);
+  });
 });

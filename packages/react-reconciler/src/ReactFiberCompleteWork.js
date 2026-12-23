@@ -16,6 +16,7 @@ import type {
   Type,
   Props,
   Container,
+  HostContext,
   ChildSet,
   Resource,
 } from './ReactFiberConfig';
@@ -171,6 +172,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {popTreeContext} from './ReactFiberTreeContext';
 import {suspendCommit} from './ReactFiberThenable';
+import {runWithFiberInDEV} from './ReactCurrentFiber';
 import type {Flags} from './ReactFiberFlags';
 
 /**
@@ -523,6 +525,90 @@ function updateHostComponent(
 // not created until the complete phase. For our existing use cases, host nodes
 // that suspend don't have children, so it doesn't matter. But that might not
 // always be true in the future.
+// Creating a fiber and its node one after the other mixes them in memory. With thousands
+// of new rows, each garbage collection takes longer then. So what's added to a list gets
+// all of its fibers first, and its nodes after that.
+export type DelayedNodes = {
+  parent: Fiber,
+  container: Container,
+  // For each node its fiber and host context. Children are before their parent.
+  queue: Array<any>,
+  // One of them has to do something once it's on the page, for example to focus it.
+  hasUpdate: boolean,
+};
+
+let delayedNodes: DelayedNodes | null = null;
+
+export function setDelayedNodes(nodes: DelayedNodes | null): void {
+  delayedNodes = nodes;
+}
+
+function createOrDelayNode(fiber: Fiber, hostContext: HostContext): void {
+  const nodes = delayedNodes;
+  if (
+    nodes !== null &&
+    // A portal has another one, and it's only known while what's in there completes.
+    nodes.container === getRootHostContainer()
+  ) {
+    nodes.queue.push(fiber, hostContext);
+  } else {
+    createNode(fiber, hostContext);
+  }
+}
+
+function createNode(fiber: Fiber, hostContext: HostContext): void {
+  const container = getRootHostContainer();
+  const {type, pendingProps: props} = fiber;
+  // TODO: For persistent renderers, we should pass children as part
+  // of the initial instance creation
+  markCloned(fiber);
+  if (fiber.tag === HostText) {
+    fiber.stateNode = createTextInstance(props, container, hostContext, fiber);
+    return;
+  }
+  const instance = createInstance(type, props, container, hostContext, fiber);
+  if (getPlainNodes(fiber) !== null) {
+    fiber.updateQueue = mountPlainChildren(
+      fiber,
+      instance,
+      getChildHostContext(hostContext, type),
+      null,
+    );
+  } else {
+    appendAllChildren(instance, fiber, false, false);
+  }
+  fiber.stateNode = instance;
+
+  // Certain renderers require commit-time effects for initial mount.
+  // (eg DOM renderer supports auto-focus for certain elements).
+  // Make sure such renderers get scheduled for later work.
+  if (finalizeInitialChildren(instance, type, props, hostContext)) {
+    markUpdate(fiber);
+  }
+}
+
+export function createDelayedNodes(nodes: DelayedNodes): void {
+  const {parent, queue} = nodes;
+  nodes.queue = [];
+  for (let i = 0; i < queue.length; i += 2) {
+    const fiber: Fiber = queue[i];
+    if (__DEV__) {
+      runWithFiberInDEV(fiber, createNode, fiber, queue[i + 1]);
+    } else {
+      createNode(fiber, queue[i + 1]);
+    }
+    if ((fiber.flags & Update) !== NoFlags) {
+      nodes.hasUpdate = true;
+      // Those around it completed before this.
+      let node: Fiber = fiber.return as any;
+      while (node !== parent) {
+        node.subtreeFlags |= Update;
+        node = node.return as any;
+      }
+    }
+  }
+}
+
 function preloadInstanceAndSuspendIfNeeded(
   workInProgress: Fiber,
   type: Type,
@@ -569,6 +655,9 @@ function preloadInstanceAndSuspendIfNeeded(
     // preload the instance if necessary. Even if this is an urgent render there
     // could be benefits to preloading early.
     // @TODO we should probably do the preload in begin work
+    if (delayedNodes !== null && workInProgress.stateNode === null) {
+      createDelayedNodes(delayedNodes);
+    }
     const isReady = preloadInstance(workInProgress.stateNode, type, newProps);
     if (!isReady) {
       if (shouldRemainOnPreviousScreen()) {
@@ -1690,42 +1779,7 @@ function completeWork(
             workInProgress.flags |= Hydrating;
           }
         } else {
-          const rootContainerInstance = getRootHostContainer();
-          const instance = createInstance(
-            type,
-            newProps,
-            rootContainerInstance,
-            currentHostContext,
-            workInProgress,
-          );
-          // TODO: For persistent renderers, we should pass children as part
-          // of the initial instance creation
-          markCloned(workInProgress);
-          if (getPlainNodes(workInProgress) !== null) {
-            workInProgress.updateQueue = mountPlainChildren(
-              workInProgress,
-              instance,
-              getChildHostContext(currentHostContext, type),
-              null,
-            );
-          } else {
-            appendAllChildren(instance, workInProgress, false, false);
-          }
-          workInProgress.stateNode = instance;
-
-          // Certain renderers require commit-time effects for initial mount.
-          // (eg DOM renderer supports auto-focus for certain elements).
-          // Make sure such renderers get scheduled for later work.
-          if (
-            finalizeInitialChildren(
-              instance,
-              type,
-              newProps,
-              currentHostContext,
-            )
-          ) {
-            markUpdate(workInProgress);
-          }
+          createOrDelayNode(workInProgress, currentHostContext);
         }
       }
       bubbleProperties(workInProgress);
@@ -1763,19 +1817,12 @@ function completeWork(
           }
           // This can happen when we abort work.
         }
-        const rootContainerInstance = getRootHostContainer();
         const currentHostContext = getHostContext();
         const wasHydrated = popHydrationState(workInProgress);
         if (wasHydrated) {
           hydration.prepareToHydrateHostTextInstance(workInProgress);
         } else {
-          markCloned(workInProgress);
-          workInProgress.stateNode = createTextInstance(
-            newText,
-            rootContainerInstance,
-            currentHostContext,
-            workInProgress,
-          );
+          createOrDelayNode(workInProgress, currentHostContext);
         }
       }
       bubbleProperties(workInProgress);

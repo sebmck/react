@@ -18,6 +18,8 @@ import type {EarlyRender} from './ReactFiberEarlyRender';
 import hasOwnProperty from 'shared/hasOwnProperty';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
+import {createDelayedNodes, setDelayedNodes} from './ReactFiberCompleteWork';
+import type {DelayedNodes} from './ReactFiberCompleteWork';
 import {
   enableCPUSuspense,
   enableOptimisticKey,
@@ -35,6 +37,7 @@ import {createOrTakeFiber, reuseOrCreateWork} from './ReactChildFiber';
 import {createFiberFromText, createWorkInProgress} from './ReactFiber';
 import {
   getHostContext,
+  getRootHostContainer,
   popHostContext,
   pushHostContext,
 } from './ReactFiberHostContext';
@@ -1439,7 +1442,12 @@ function getContextToAdd(parent: Fiber): HostContext | null {
 // Creates a new child, and adds it to the page when this commits. Returns false if that
 // failed, or has to wait. Then it's created again with a fiber around it.
 /** @noinline */
-function addChild(parent: Fiber, nextChild: any, index: number): boolean {
+function addChild(
+  parent: Fiber,
+  nextChild: any,
+  index: number,
+  nodes: DelayedNodes,
+): boolean {
   // It waits if one of the children before it needs a fiber.
   if (!canRenderNow || shouldPauseRender()) {
     return false;
@@ -1454,7 +1462,10 @@ function addChild(parent: Fiber, nextChild: any, index: number): boolean {
   }
   fiber.return = parent;
   fiber.index = index;
-  if (!mountDirectly(fiber)) {
+  setDelayedNodes(nodes);
+  const didMount = mountDirectly(fiber);
+  setDelayedNodes(null);
+  if (!didMount) {
     return false;
   }
   const flags = fiber.flags | fiber.subtreeFlags;
@@ -1466,6 +1477,33 @@ function addChild(parent: Fiber, nextChild: any, index: number): boolean {
       ((flags & LayoutMask) !== NoFlags ? Callback : NoFlags) |
       (flags & (Passive | StoreConsistency | StaticMask)),
   );
+  return true;
+}
+
+// Returns false if a node can't be created. It throws again when it has a fiber around it.
+function createAddedNodes(
+  nodes: DelayedNodes,
+  before: ListedUpdate | null,
+): boolean {
+  try {
+    createDelayedNodes(nodes);
+  } catch {
+    return false;
+  }
+  if (nodes.hasUpdate) {
+    let update = before === null ? firstUpdate : before.next;
+    while (update !== null) {
+      const {fiber} = update;
+      if (
+        (update.flags & Placement) !== NoFlags &&
+        ((fiber.flags | fiber.subtreeFlags) & Update) !== NoFlags
+      ) {
+        update.flags |= Callback;
+      }
+      update = update.next;
+    }
+    flagsOfList |= Callback;
+  }
   return true;
 }
 
@@ -1655,6 +1693,7 @@ function updateDifferentChildren(
   }
   let parentWork = workOfParent;
   let hasPushedParents = false;
+  let nodes: DelayedNodes | null = null;
   let lastIndex = -1;
   for (let i = firstIndex; i < nextChildren.length; i++) {
     const nextChild = nextChildren[i];
@@ -1665,7 +1704,15 @@ function updateDifferentChildren(
     if (child === null) {
       // Several in a row only need the context of the parent once.
       hasPushedParents = hasPushedParents || pushParents(parent);
-      if (!hasPushedParents || !addChild(parent, nextChild, i)) {
+      if (nodes === null) {
+        nodes = {
+          parent,
+          container: getRootHostContainer(),
+          queue: [],
+          hasUpdate: false,
+        };
+      }
+      if (!hasPushedParents || !addChild(parent, nextChild, i, nodes)) {
         popParents(parent);
         return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
       }
@@ -1691,6 +1738,9 @@ function updateDifferentChildren(
   }
   if (hasPushedParents) {
     popParents(parent);
+  }
+  if (nodes !== null && !createAddedNodes(nodes, before)) {
+    return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
   }
   if (parentWork === null) {
     return UpdatedDirectly;
