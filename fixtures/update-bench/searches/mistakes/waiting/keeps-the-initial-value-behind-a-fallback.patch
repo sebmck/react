@@ -1,0 +1,10 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index fb2488e4ed..3b32976e61 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -1420,4 +1420,3 @@ function hasWorkBehindFallback(work: Fiber): boolean {
+     work.alternate === null &&
+-    (includesUpdate(work.lanes) ||
+-      (work.lanes !== NoLanes && isEarlyRenderedType(work)))
++    includesUpdate(work.lanes)
+   );

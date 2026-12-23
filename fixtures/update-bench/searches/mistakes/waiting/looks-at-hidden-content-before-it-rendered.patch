@@ -1,0 +1,8 @@
+diff --git a/packages/react-reconciler/src/ReactFiberBeginWork.js b/packages/react-reconciler/src/ReactFiberBeginWork.js
+index 8fca96620e..b963e25512 100644
+--- a/packages/react-reconciler/src/ReactFiberBeginWork.js
++++ b/packages/react-reconciler/src/ReactFiberBeginWork.js
+@@ -1004,3 +1004,2 @@ function hasNothingToPrerender(
+   return (
+-    prevProps !== null &&
+     // An array can change in place.

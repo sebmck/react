@@ -14,6 +14,8 @@
 //   DEV=1            Development builds. STRICT=1 also puts StrictMode around each app.
 //   PAUSE=0          Renders never pause. Then each commit has to be the same too.
 //   SHOW=10          Print the first 10 differences of each search, instead of 2.
+//   SERVER=<build>   For `waiting`: half of its pages come from the server of this build, which
+//                    build.js has to make with SERVER=1.
 //   JOBS=4           How many run at the same time. The default is CORES, which the queue of a
 //                    server sets, or one for each processor.
 //
@@ -342,7 +344,7 @@ function build(folder, patch) {
     [path.join(__dirname, 'build.js'), folder, 'HEAD'],
     {
       stdio: ['ignore', 'ignore', 'inherit'],
-      env: {...process.env, FAST: '1', PATCHES: patch ?? ''},
+      env: {...process.env, FAST: '1', SERVER: '1', PATCHES: patch ?? ''},
     }
   );
 }
@@ -359,6 +361,8 @@ async function checkMistakes(names) {
   try {
     const right = path.join(folder, 'right');
     build(right);
+    // Some mistakes only break pages that come from a server.
+    process.env.SERVER = right;
     let hasFailed = false;
     for (const name of names) {
       const mistakes = getMistakes(name);
