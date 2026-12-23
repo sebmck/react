@@ -146,6 +146,7 @@ import {
   getBumpedLaneForHydration,
   pickArbitraryLane,
   getLaneInstancesOfRunningActions,
+  lanesOfRunningActions,
 } from './ReactFiberLane';
 import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
 import {
@@ -928,6 +929,9 @@ function getDeferredLanes(
   prevState: OffscreenState | null,
   renderLanes: Lanes,
 ): Array<LaneInstance> | null {
+  if (lanesOfRunningActions === NoLanes) {
+    return null;
+  }
   let prevLanes: Lanes = NoLanes;
   let prevDeferredLanes: Array<LaneInstance> | null = null;
   if (prevState !== null) {
