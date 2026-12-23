@@ -637,7 +637,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 | What's slower | State |
 | --- | --- |
-| The first 500 small updates | 🧪 Solved, but not merged yet. React asks once at the start whether anything special is going on. If not, it leaves out what it doesn't need, which was about a third of the work. [The times](#known-gaps) are as good as today's or better, except for a parent that renders again, which is still 7% slower. It's being reviewed, and comes after the smaller core |
+| The first 500 small updates | 🧪 Solved, but not merged yet. React asks once at the start whether anything special is going on. If not, it leaves out what it doesn't need, which was about a third of the work. [The times](#known-gaps) are as good as today's or better, except for a parent that renders again, which is still 7% slower. Two agents have reviewed it and found six bugs, which are fixed. It comes after the smaller core |
 | `Activity` and `Suspense` | 🔨 `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 24%. For `Suspense`, we wanted to [leave out a render that nobody needs](https://github.com/sebmck/react/issues/15), but a review found cases where it's needed: if data arrives within about 300 ms after the fallback, a second fallback can appear for a moment. So we're looking for a better rule |
 | Type into 1 of 1,000 fields that share their state | 🔨 0.70 ms instead of 0.55 to 0.60. One of our fixes for forms from this afternoon causes it |
 | Swap or move one of a few rows | 🧪 Moving rows without fibers takes swapping two of 3 from 1.30 µs to 1.10, and React today takes 1.00. With 40 rows it's 7.65 µs, and React today takes 9.90. It waits for the smaller core |
