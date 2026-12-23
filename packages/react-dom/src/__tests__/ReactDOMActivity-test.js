@@ -543,15 +543,22 @@ describe('ReactDOMActivity', () => {
       React.useLayoutEffect(() => {}, []);
       return <b />;
     };
+    // This one always gets a fiber, and so does the class that renders it.
+    class Legacy extends React.Component {
+      UNSAFE_componentWillUpdate() {}
+      render() {
+        return null;
+      }
+    }
     class Counter extends React.Component {
       state = {count: 0};
-      // This one always gets a fiber.
       UNSAFE_componentWillUpdate() {}
       render() {
         instance = this;
         return [
-          <i key="count">{this.state.count}</i>,
           this.props.hasEffect ? <Effect key="effect" /> : null,
+          <i key="count">{this.state.count}</i>,
+          <Legacy key="legacy" />,
         ];
       }
     }
@@ -560,9 +567,13 @@ describe('ReactDOMActivity', () => {
       act(() =>
         ReactDOM.flushSync(() =>
           root.render(
-            <Activity mode={mode}>
-              <Counter hasEffect={hasEffect} />
-            </Activity>,
+            <div>
+              <Activity mode={mode}>
+                <p>
+                  <Counter hasEffect={hasEffect} />
+                </p>
+              </Activity>
+            </div>,
           ),
         ),
       );
@@ -571,12 +582,12 @@ describe('ReactDOMActivity', () => {
     await act(() =>
       instance.setState({count: 1}, () => Scheduler.log('callback')),
     );
-    assertLog([]);
     await show('visible', false);
     assertLog(['callback']);
-    // What's added has an effect, so the commit looks at the class for that phase.
+    // What's added has a layout effect, so the commit looks at the class in that phase.
     await show('visible', true);
-    await show('hidden', false);
+    assertLog([]);
+    await show('visible', false);
     await show('visible', true);
     assertLog([]);
   });
