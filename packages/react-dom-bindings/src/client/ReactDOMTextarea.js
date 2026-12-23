@@ -88,6 +88,7 @@ export function updateTextarea(
       stringValue ??
       (isArray(children) ? children[0] : children) ??
       '',
+    defaultValue == null && stringValue !== null,
   );
 }
 

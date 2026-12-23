@@ -181,6 +181,9 @@ export function updateInput(
   //  2. The defaultValue React property
   //  3. Otherwise there should be no change
   if (value != null) {
+    // Then the default doesn't change the value anymore. It does for a range in WebKit,
+    // because its steps start at the default.
+    const isWritten = canWrite && currentType !== 'range';
     if (
       currentType === 'number' &&
       // We explicitly want to coerce to number here if possible.
@@ -191,14 +194,14 @@ export function updateInput(
       // "0.0" for 0). Mirror what's displayed, like the value setter does.
       // Not redundant with the assignment above: browsers sanitize invalid
       // assigned values to "", in which case we sync the React value below.
-      updateDefaultValue(node, node.value);
+      updateDefaultValue(node, node.value, isWritten);
     } else {
-      updateDefaultValue(node, value);
+      updateDefaultValue(node, value, isWritten);
     }
   } else if (defaultValue != null) {
-    updateDefaultValue(node, defaultValue);
+    updateDefaultValue(node, defaultValue, false);
   } else if (lastProps.defaultValue != null) {
-    updateDefaultValue(node, null);
+    updateDefaultValue(node, null, false);
   }
 
   // The checked attribute only changes when it needs
