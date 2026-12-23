@@ -690,8 +690,8 @@ Measured on [`7364769`](https://github.com/sebmck/react/commit/736476934b) and [
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 85.5 KB | 🔴 24% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 79.6 KB | 🔴 16% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 82.9 KB | 🔴 20% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 77.1 KB | 🔴 12% larger |
 | Memory of an ordinary page. After 200 updates | 2.55 MB | 2.69 MB | 🔴 6% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.7 MB | 🟢 27% less |
 | Memory after an update. 10,000 rows | 21.1 MB | 9.2 MB | 🟢 2.3x less |
