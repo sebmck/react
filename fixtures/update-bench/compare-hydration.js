@@ -127,7 +127,7 @@ const TIME_BETWEEN_ATTEMPTS = 600;
 // difference, and how often it runs the app again for one difference. The first
 // has to be more than an app has, for a build that had almost nothing left.
 const MAX_STOP_DISTANCE = 200;
-const MAX_ATTEMPTS = 500;
+const MAX_ATTEMPTS = 1000;
 // If every app is different, that would take hours. So this ends the search for one app.
 const MAX_SEARCH_TIME = Number(process.env.MAX_SEARCH || 180) * 1000;
 // If one step of an app takes this long, it never ends.
@@ -289,7 +289,13 @@ function workOnComponents(session, componentCount) {
       Scheduler.unstable_advanceTime(6);
     }
   } else {
-    Scheduler.unstable_flushNumberOfYields(componentCount);
+    if (componentCount >= 1) {
+      Scheduler.unstable_flushNumberOfYields(Math.floor(componentCount));
+    }
+    if (componentCount % 1 !== 0) {
+      // And until it commits.
+      Scheduler.unstable_flushUntilNextPaint();
+    }
   }
   if (
     Scheduler.unstable_hasPendingWork() &&
@@ -1156,10 +1162,7 @@ async function findRealDifference(firstRunA, runB, runAgain) {
         return;
       }
       const {componentCount, log} = runB.stops[index];
-      for (const count of [
-        componentCount,
-        ...getNearbyCounts(componentCount),
-      ]) {
+      for (const count of getNearbyCounts(componentCount)) {
         didGiveUp = didGiveUp || Date.now() > endTime;
         if (betterCounts !== null || attemptsLeft === 0 || didGiveUp) {
           return;
@@ -1194,12 +1197,14 @@ async function findRealDifference(firstRunA, runB, runAgain) {
 }
 
 function getNearbyCounts(componentCount) {
-  const counts = [];
+  // With a half, it goes on after that many components until it commits. If a build has less
+  // left to render, it can commit a boundary before the next event.
+  const counts = [componentCount, componentCount + 0.5];
   for (let distance = 1; distance <= MAX_STOP_DISTANCE; distance++) {
     if (componentCount >= distance) {
-      counts.push(componentCount - distance);
+      counts.push(componentCount - distance, componentCount - distance + 0.5);
     }
-    counts.push(componentCount + distance);
+    counts.push(componentCount + distance, componentCount + distance + 0.5);
   }
   return counts;
 }
